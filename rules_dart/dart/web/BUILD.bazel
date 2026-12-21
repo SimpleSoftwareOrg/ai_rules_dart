@@ -1,0 +1,7 @@
+# Internal to rules_flutter. No promise; may change in any release.
+alias(
+    name = "chrome_headless_shell",
+    actual = "@dart_chrome_headless_shell//:chrome_headless_shell",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)

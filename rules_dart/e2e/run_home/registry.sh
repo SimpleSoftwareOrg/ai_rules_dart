@@ -92,6 +92,7 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart/internal:ide_path||n/a|refuse'
   '@rules_dart//dart/internal:ide_test||n/a|refuse'
   '@rules_dart//dart/private:analyzer_sdk_summary_input||n/a|refuse'
+  '@rules_dart//dart/web:chrome_headless_shell||n/a|refuse'
   '@rules_dart//dart/guard:directive_guard||n/a|refuse'
   '@rules_dart//dart/pub/plan:plan_lib||n/a|refuse'
   '@rules_dart//dart/runfiles:runfiles||n/a|refuse'

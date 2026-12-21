@@ -92,6 +92,7 @@ void main(List<String> args) {
 
   _registerImportCheckTests(build);
   _registerExeMirrorsTest(build);
+  _registerChromeHeadlessShellLazyTest(() => bazel, () => scratch);
   _registerHangTest(() => bazel, () => scratch);
   _registerLauncherConfigTests();
   _registerLockfileModeTests();
@@ -173,6 +174,49 @@ void _registerExeMirrorsTest(_Build build) {
       );
     });
   });
+}
+
+/// Loading the public alias's package must not fetch the browser repository:
+/// it is fetched only when a target uses it.
+void _registerChromeHeadlessShellLazyTest(
+  _BazelConfig Function() bazel,
+  Directory Function() scratch,
+) {
+  test(
+    'loading the web package does not fetch dart_chrome_headless_shell',
+    () async {
+      final _BazelConfig config = bazel();
+      final String emptyCache = p.join(
+        scratch().path,
+        'empty_repository_cache',
+      );
+      Directory(emptyCache).createSync(recursive: true);
+      final ProcessResult result = await _spawnBazel(config, [
+        'query',
+        '--lockfile_mode=${config.lockfileMode}',
+        '--repository_cache=$emptyCache',
+        '@rules_dart//dart/web:chrome_headless_shell',
+      ]);
+      final output = '${result.stdout}${result.stderr}';
+      expect(result.exitCode, 0, reason: output);
+      expect(output, contains('@rules_dart//dart/web:chrome_headless_shell'));
+      final List<String> fetched = _fetchedRepositories(config.outputBase);
+      expect(
+        fetched.where((name) => name.contains('dart_chrome_headless_shell')),
+        isEmpty,
+        reason: 'the query fetched: $fetched',
+      );
+    },
+  );
+}
+
+List<String> _fetchedRepositories(String outputBase) {
+  final external = Directory(p.join(outputBase, 'external'));
+  if (!external.existsSync()) return const [];
+  return [
+    for (final FileSystemEntity entry in external.listSync())
+      p.basename(entry.path),
+  ]..sort();
 }
 
 /// Hangs a real server by loading a package that never ends, for what

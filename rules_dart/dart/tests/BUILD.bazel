@@ -23,6 +23,7 @@ load(":architecture_invariants_test.bzl", "architecture_invariants_test_suite")
 load(":build_hooks_test.bzl", "build_hooks_test_suite")
 load(":build_runner_checked_in_test.bzl", "build_runner_checked_in_test_suite")
 load(":build_runner_config_test.bzl", "build_runner_config_test_suite")
+load(":chrome_headless_shell_test.bzl", "chrome_headless_shell_test_suite")
 load(":closure_facts_test.bzl", "closure_facts_test_suite")
 load(":code_asset_test.bzl", "code_asset_test_suite")
 load(":common_test.bzl", "common_test_suite")
@@ -150,6 +151,8 @@ executable_package_test_suite(name = "executable_package_test")
 build_runner_config_test_suite(name = "build_runner_config_test")
 
 build_runner_checked_in_test_suite(name = "build_runner_checked_in_test")
+
+chrome_headless_shell_test_suite(name = "chrome_headless_shell_test")
 
 foreign_tool_config_test_suite(name = "foreign_tool_config_test")
 
@@ -343,6 +346,47 @@ provider_shape_probe(
 build_test(
     name = "provider_shape_test",
     targets = [":provider_shape_probe_target"],
+)
+
+# The public alias resolves to the browser from the lazy
+# `@dart_chrome_headless_shell` repository on the hosts Chrome for Testing
+# pins; elsewhere it is skipped and the repository rule fails on use.
+config_setting(
+    name = "chrome_headless_shell_linux_x64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+config_setting(
+    name = "chrome_headless_shell_macos_arm64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+config_setting(
+    name = "chrome_headless_shell_macos_x64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+build_test(
+    name = "chrome_headless_shell_alias_test",
+    size = "small",
+    # Manual like the alias, so wildcard builds and tests do not fetch the browser.
+    tags = ["manual"],
+    target_compatible_with = select({
+        ":chrome_headless_shell_linux_x64": [],
+        ":chrome_headless_shell_macos_arm64": [],
+        ":chrome_headless_shell_macos_x64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    targets = ["//dart/web:chrome_headless_shell"],
 )
 
 library_import_check_test(
