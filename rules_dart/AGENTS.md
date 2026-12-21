@@ -140,3 +140,19 @@ be decided in Dart (`//release:release` in `rules_dart/tools`) is decided there.
    ones next to the file you edited. A new rule file that no pattern in
    `ci-owners.json` matches belongs to its module's core and starts the wide set
    of jobs; add a pattern in the same change when it belongs to one subsystem.
+8. **Two lint sets for local variable types.** This module's own
+   `analysis_options.yaml` (used when no nearer options file exists) enables
+   `specify_nonobvious_local_variable_types` and
+   `omit_obvious_local_variable_types` with `omit_local_variable_types` off:
+   type non-obvious locals and drop the type on obvious ones (bad
+   `final runfiles = Runfiles.tryCreate();`, good
+   `final Runfiles? runfiles = Runfiles.tryCreate();`). An options file whose
+   `include:` names `package:very_good_analysis/analysis_options.yaml` enables
+   `omit_local_variable_types`: bad
+   `final Runfiles? runfiles = Runfiles.tryCreate();`, good
+   `final runfiles = Runfiles.tryCreate();`. Walk up to the nearest
+   `analysis_options.yaml`: this module's own is the first set; otherwise read
+   its `include:` (any other `include:`, e.g. `flutter_lints` or `lints`, or
+   none sets neither). Only Bazel's `dart_analyze` aspect, part of `bazel test`
+   of the package, checks it, so run that `bazel test` after changing a `.dart`
+   file and before pushing.
