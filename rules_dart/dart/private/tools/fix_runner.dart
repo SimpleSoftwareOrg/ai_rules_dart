@@ -34,7 +34,8 @@ void main(List<String> rawArgs) {
 /// in tests.
 void runFix(
   List<String> rawArgs, {
-  ProcessResult Function(String dart, String target)? runDartFix,
+  ProcessResult Function(String dart, String target, List<String> codes)?
+  runDartFix,
 }) {
   // The project may be named by a layout manifest: built here, before
   // anything reads it, and removed once the fixes are written.
@@ -54,7 +55,12 @@ void runFix(
 
 void _fix(
   List<String> args, {
-  required ProcessResult Function(String dart, String target) runDartFix,
+  required ProcessResult Function(
+    String dart,
+    String target,
+    List<String> codes,
+  )
+  runDartFix,
 }) {
   final _FixArgs parsed = _parseFixArgs(args);
 
@@ -65,7 +71,7 @@ void _fix(
       parsed.scratch,
       staged.writeBack.keys,
     );
-    final ProcessResult result = runDartFix(parsed.dart, target);
+    final ProcessResult result = runDartFix(parsed.dart, target, parsed.codes);
 
     // Bazel echoes any action output, and this action runs whenever fixes are
     // asked for: its progress chatter is printed only when it fails. What it
@@ -88,6 +94,7 @@ typedef _FixArgs = ({
   String fixes,
   String manifest,
   String eligible,
+  List<String> codes,
 });
 
 /// Parses the command line, exiting 64 on an unknown or missing argument.
@@ -98,6 +105,7 @@ _FixArgs _parseFixArgs(List<String> args) {
   String? fixes;
   String? manifest;
   String? eligible;
+  final codes = <String>[];
   for (var i = 0; i < args.length; i++) {
     switch (args[i]) {
       case '--dart':
@@ -112,9 +120,15 @@ _FixArgs _parseFixArgs(List<String> args) {
         manifest = args[++i];
       case '--eligible':
         eligible = args[++i];
+      case '--code':
+        codes.add(args[++i]);
       default:
-        stderr.writeln('fix_runner: unknown argument ${args[i]}');
-        exit(64);
+        if (args[i].startsWith('--code=')) {
+          codes.add(args[i].substring('--code='.length));
+        } else {
+          stderr.writeln('fix_runner: unknown argument ${args[i]}');
+          exit(64);
+        }
     }
   }
   if (dart == null ||
@@ -136,6 +150,7 @@ _FixArgs _parseFixArgs(List<String> args) {
     fixes: fixes,
     manifest: manifest,
     eligible: eligible,
+    codes: codes,
   );
 }
 
@@ -267,10 +282,23 @@ String fixTargetDirectory(String scratch, Iterable<String> eligible) {
   return candidatePath;
 }
 
-/// Runs `dart fix --apply` over [target] with a hermetic home directory.
-ProcessResult runDartFixProcess(String dart, String target) => withPrivateHome(
+/// Runs `dart fix --apply` over [target] with a hermetic home directory,
+/// restricting to [codes] when non-empty.
+///
+/// Stock `dart fix --code=<code>` applies that code's fixes whether or not the
+/// project's options enable its lint, so the scratch options need no change.
+ProcessResult runDartFixProcess(
+  String dart,
+  String target,
+  List<String> codes,
+) => withPrivateHome(
   'rules_dart_fix_home.',
-  (env) => Process.runSync(dart, ['fix', '--apply', target], environment: env),
+  (env) => Process.runSync(dart, [
+    'fix',
+    '--apply',
+    for (final code in codes) '--code=$code',
+    target,
+  ], environment: env),
 );
 
 /// Copies each changed write-back-eligible file into the fixes directory and

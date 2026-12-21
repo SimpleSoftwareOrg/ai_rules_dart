@@ -1721,6 +1721,24 @@ bazel run //:fix              # write the fixes into your sources
 bazel run //:fix -- --dry-run # print them as a diff, change nothing
 ```
 
+Select only some fix codes with the repeatable
+`@rules_dart//dart:fix_codes` build setting, which reaches
+`dart fix --apply --code=<code>`:
+
+```sh
+bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides
+bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides \
+    --@rules_dart//dart:fix_codes=prefer_final_locals
+bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides -- --dry-run
+```
+
+A selected code's fixes apply even when the project's options do not enable
+its lint, as with stock `dart fix --code`. The build setting is empty by
+default, which applies every enabled fix. The fixes are computed by a build
+action before the applier runs, so `-- --code=...` cannot select them: the
+applier refuses it and prints the build setting to use instead. An unknown
+code fails with `dart fix`'s error.
+
 Generated files are never rewritten: only files Bazel records as sources are
 eligible, so codegen output stays resolvable to its importers without being
 edited. A target tagged `no-dart-analyze` can still be fixed. To inspect what a
