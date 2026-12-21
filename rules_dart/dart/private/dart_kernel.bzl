@@ -5,9 +5,11 @@ executable's own kernel. With 30 tests, `package:test` is compiled 30 times, and
 one-line edit in a leaf library recompiles every test that reaches it.
 
 Every `dart_test`, `dart_binary(compile_mode = "kernel")` and linked
-`dart_binary(compile_mode = "jit-snapshot")` compiles this way, splitting the
-work along `dart_library` boundaries; only a `dart_binary` with `modular_kernel = False`
-(the rule set's own tools) compiles from sources. Each library
+`dart_binary` in `exe`, `aot-snapshot` or `jit-snapshot` mode compiles this way,
+splitting the work along `dart_library` boundaries; a binary compiles from
+sources when `link_modules = False` or it is otherwise ineligible, and
+`modular_kernel = False` compiles a `kernel` binary from sources (the rule set's
+own tools). Each library
 compiles its own sources into a module: a `.kmod` directory of one kernel per
 component of its sources (without the source text), a `.koutline` directory
 holding the module's outline, which is what a dependant compiles against, and an

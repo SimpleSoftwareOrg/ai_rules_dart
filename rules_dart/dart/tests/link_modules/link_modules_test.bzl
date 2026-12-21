@@ -13,6 +13,13 @@ visibility(["//dart/tests/..."])
 _CHAIN = ["//dart/tests/modular_chain_fixture/chain_top"]
 _MIRRORS = ["//dart/tests/link_modules:mirrors_dep"]
 
+# On Windows a `jit-snapshot` binary stays on the source path and trains
+# through `dart compile`: no `DartKernelLink`, and a `DartCompile` action.
+_NOT_WINDOWS = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
 def _dart_inputs(action):
     """The `.dart` input paths of an action."""
     return [f.path for f in action.inputs.to_list() if f.extension == "dart"]
@@ -299,7 +306,12 @@ def link_modules_test_suite(name):
         if case == "product_off":
             rule_fn = _jit_test_config_test
         fixture = _fixture(jit_base + case + "_fixture", "jit-snapshot", **attrs)
-        rule_fn(name = jit_base + case + "_test", target_under_test = fixture, size = "small")
+        rule_fn(
+            name = jit_base + case + "_test",
+            size = "small",
+            target_compatible_with = _NOT_WINDOWS,
+            target_under_test = fixture,
+        )
         tests.append(":" + jit_base + case + "_test")
     for case, attrs in [
         ("setting_off", {}),
@@ -307,7 +319,12 @@ def link_modules_test_suite(name):
     ]:
         rule_fn = _jit_off_setting_test if case == "setting_off" else _jit_dbg_test
         fixture = _fixture(jit_base + case + "_fixture", "jit-snapshot", **attrs)
-        rule_fn(name = jit_base + case + "_test", target_under_test = fixture, size = "small")
+        rule_fn(
+            name = jit_base + case + "_test",
+            size = "small",
+            target_compatible_with = _NOT_WINDOWS,
+            target_under_test = fixture,
+        )
         tests.append(":" + jit_base + case + "_test")
     kernel = _fixture(name + "_kernel_fixture", "kernel", link_modules = True)
     _source_kernel_test(name = name + "_kernel_test", target_under_test = kernel, size = "small")

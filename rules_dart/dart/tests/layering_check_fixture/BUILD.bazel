@@ -222,6 +222,11 @@ layering_binary_test(
     expect_linked = 1,
     expect_module_checks = 3,
     expect_stamps = 1,
+    # Windows `jit-snapshot` binaries stay on the source path.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
     target_under_test = ":app_linked_jit",
 )
 

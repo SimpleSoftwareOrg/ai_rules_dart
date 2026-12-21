@@ -34,6 +34,13 @@ def _no_own_vm_modules_impl(ctx):
 
 _LIBRARY_VM_MODULES = str(Label("//dart:library_vm_modules"))
 
+# Windows `jit-snapshot` binaries stay on the source path, so they link
+# no modules.
+_NOT_WINDOWS = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
 _no_own_vm_modules_test = analysistest.make(
     _no_own_vm_modules_impl,
     config_settings = {_LIBRARY_VM_MODULES: False},
@@ -214,6 +221,7 @@ def library_vm_modules_test_suite(name):
     _executable_links_without_lib_modules_test(
         name = name + "_opt_out_jit",
         size = "small",
+        target_compatible_with = _NOT_WINDOWS,
         target_under_test = ":" + name + "_jit",
     )
     _executable_links_without_lib_modules_test(
