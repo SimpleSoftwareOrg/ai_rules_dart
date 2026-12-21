@@ -93,8 +93,9 @@ fresh() {
   git -C "$clone" config user.name t
   git -C "$clone" remote add origin "$origin"
   git -C "$origin" for-each-ref --format='delete %(refname)' | git -C "$origin" update-ref --stdin
-  mkdir -p "$clone/rules_flutter" "$clone/rules_dart/tools"
+  mkdir -p "$clone/rules_flutter" "$clone/rules_dart/tools" "$clone/examples/flutter_app"
   touch "$clone/rules_dart/tools/.keep"
+  echo 'bazel_dep(name = "ai_rules_flutter", version = "0.50.0", repo_name = "rules_flutter")' >"$clone/examples/flutter_app/MODULE.bazel"
   : >"$work/data/releases"
   day=0
   commit 0.43.0
@@ -388,6 +389,7 @@ BCR_PUBLISH_ENABLED=true
 release rules_dart 0.99.0
 git -C "$clone" checkout -q main
 fake "a release from a commit that is not on main" "the release rules_dart-v0.99.0 is not used: the commit of the tag rules_dart-v0.99.0 is not on main"
+check "a refused release still writes examples empty" grep -Fxq "examples=" <<<"$out"
 BCR_PUBLISH_ENABLED=""
 sed -i.bak '/0.99.0/d' "$work/data/releases"
 fake "its tag alone" "the newest tag rules_dart-v0.99.0 is not on main: tag a higher version with the tag workflow, or delete it while the tag ruleset is off"
@@ -569,6 +571,21 @@ decide "three failures: held" "- - - - - -"
 export BCR_PUBLISH_ENABLED=""
 decide "the switch is off" "- - - - - -"
 says "off" "registry: off"
+
+# ---- Examples follow a rules_flutter release ----
+fresh
+day=1
+commit
+nightly
+release rules_flutter 0.51.0
+out="$(cd "$clone" && NOW="$(at "$day" 12)" bash "$here/auto_release.sh" 2>"$work/log")"
+check "an examples pull request is asked for" grep -Fxq "examples=0.51.0" <<<"$out"
+for n in 1 2 3; do
+  report '{"decide": {"result": "success", "outputs": {}}, "examples": {"result": "failure", "outputs": {}}}' "$n"
+done
+out="$(cd "$clone" && NOW="$(at "$day" 12)" bash "$here/auto_release.sh" 2>"$work/log")"
+check "examples held after three failures" not grep -Fxq "examples=0.51.0" <<<"$out"
+says "examples held: told" "examples of rules_flutter: held, it failed 3 times in a row"
 
 echo "auto_release_test: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

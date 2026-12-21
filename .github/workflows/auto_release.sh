@@ -11,6 +11,7 @@
 # Outputs (to GITHUB_OUTPUT when it is set, each one always, empty for "nothing to do"):
 #   module, version, sha   release this module as this version from this commit
 #   floor                  the rules_dart version whose floor commit main still lacks
+#   examples               the rules_flutter version main's examples still miss
 #   dart_tag, flutter_tag  the release to publish to the registry
 #   attention              what waits for a person
 #   outage                 only when it fails: GitHub or Sigstore gave no answer about a release
@@ -196,7 +197,7 @@ for m in rules_dart rules_flutter; do
 done
 if [ "$trusted" = false ]; then
   say "nothing is done until a person has looked at that"
-  for name in module version sha floor dart_tag flutter_tag; do output "$name" ""; done
+  for name in module version sha floor examples dart_tag flutter_tag; do output "$name" ""; done
   output attention "$attention"
   exit 0
 fi
@@ -345,10 +346,22 @@ else
   say "registry: off (BCR_PUBLISH_ENABLED is not true)"
 fi
 
+# The examples follow the newest release of each module: rules_dart through
+# the floor commit, rules_flutter through the examples pull request. A base
+# without examples has nothing to move.
+examples=""
+if git -C "$repo" show refs/remotes/origin/main:examples/flutter_app/MODULE.bazel >"$tmp/example_module" 2>/dev/null; then
+  current="$(sed -n 's/^bazel_dep(name = "ai_rules_flutter", version = "\([^"]*\)".*/\1/p' "$tmp/example_module" | head -n 1)"
+  if [ -n "$current" ] && newer "$flutter" "$current" && ! held examples "examples of rules_flutter"; then
+    examples="$flutter"
+  fi
+fi
+
 output module "$module"
 output version "$version"
 output sha "$sha"
 output floor "$floor"
+output examples "$examples"
 output dart_tag "$dart_tag"
 output flutter_tag "$flutter_tag"
 output attention "$attention"

@@ -46,6 +46,8 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         for sub in ("rules_dart/docs", "rules_flutter/docs"):
             for md in (sc.ROOT / sub).glob("*.md"):
                 paths.append(str(md.relative_to(sc.ROOT)))
+        for module_file in sorted((sc.ROOT / "examples").glob("*/MODULE.bazel")):
+            paths.append(str(module_file.relative_to(sc.ROOT)))
         for rel in sorted(set(paths)):
             src = sc.ROOT / rel
             if not src.is_file():
@@ -251,6 +253,26 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         self.assertTrue(
             any("doc.md" in e and "mod-bad" in e and "1.2.3" in e and "1.2.5" in e for e in mismatch_errors),
             mismatch_errors,
+        )
+
+    def test_example_module_overrides_match_bazel_dep(self) -> None:
+        example = (sc.ROOT / "examples/flutter_app/MODULE.bazel").read_text(encoding="utf-8")
+        version = re.search(r'bazel_dep\(name = "ai_rules_flutter", version = "([^"]+)"', example).group(1)
+        other = "1.2.0" if version != "1.2.0" else "1.2.1"
+        bad = example.replace(
+            f'strip_prefix = "rules_flutter-{version}"', f'strip_prefix = "rules_flutter-{other}"', 1
+        )
+        self.assertNotEqual(bad, example)
+        errors = self._with_temp_repo({"examples/flutter_app/MODULE.bazel": bad})
+        self.assertTrue(
+            any(
+                "examples/flutter_app/MODULE.bazel" in e
+                and "ai_rules_flutter" in e
+                and version in e
+                and other in e
+                for e in errors
+            ),
+            errors,
         )
 
     def test_local_checkout_rewrite_uses_posix_paths(self) -> None:

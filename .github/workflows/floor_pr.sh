@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # The floor pull request after a rules_dart release (RELEASING.md step 7): sets the rules_flutter
-# floor on ai_rules_dart to the released version with `floor set`, commits it on a branch, refuses
-# unless `floor verify` says the commit is exactly that change, and pushes the branch. With --merge
-# it also proves an open pull request of that branch (below).
+# floor on ai_rules_dart to the released version with `floor set` (which also moves the examples'
+# ai_rules_dart pin), commits it on a branch, refuses unless `floor verify` says the commit is exactly
+# that change, and pushes the branch. With --module=rules_flutter it instead moves the examples'
+# ai_rules_flutter pin to that release with `examples set` and verifies it with `examples verify`.
+# With --merge it also proves an open pull request of that branch (below).
 #
-#   floor_pr.sh [--dry-run] [--merge] <version|tag>   e.g. 0.41.0, v0.41.0 or rules_dart-v0.41.0
+#   floor_pr.sh [--dry-run] [--merge] [--module=rules_dart|rules_flutter] <version|tag>
+#     e.g. 0.41.0, v0.41.0 or rules_dart-v0.41.0
 #
 # It neither opens nor merges the pull request: both take the maintainer's token (PUBLISH_TOKEN),
 # which must not be in a job that runs Bazel or anything else from outside: every process of a job can
@@ -68,32 +71,51 @@ todo() { # todo <action> <name=value>...: what the job with the token has to do
 dry=false
 merge=false
 version=""
+module="${MODULE:-rules_dart}"
 for a in "$@"; do
   case "$a" in
     --dry-run) dry=true ;;
     --merge) merge=true ;;
-    -*) die "unknown option $a (usage: floor_pr.sh [--dry-run] [--merge] <version>)" ;;
+    --module=*) module="${a#--module=}" ;;
+    -*) die "unknown option $a (usage: floor_pr.sh [--dry-run] [--merge] [--module=rules_dart|rules_flutter] <version>)" ;;
     *) [ -z "$version" ] || die "one version only"; version="$a" ;;
   esac
 done
 version="${version#rules_dart-}"
+version="${version#rules_flutter-}"
 version="${version#v}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version must look like 1.2.3, got '$version'"
+[[ "$module" =~ ^rules_(dart|flutter)$ ]] || die "the module must be rules_dart or rules_flutter, got '$module'"
 : "${REPO:?floor_pr: REPO is required}"
+if [ "$module" != rules_dart ]; then
+  [ -z "${GITHUB_OUTPUT:-}" ] || echo "module=$module" >>"$GITHUB_OUTPUT"
+fi
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(git rev-parse --show-toplevel)" || die "not inside a git checkout"
-branch="release/floor-$version"
 baseref="${FLOOR_BASE:-main}"
 read -r -a tool <<<"${FLOOR_TOOL:-bazel run --ui_event_filters=-info --noshow_progress --show_result=0 //release:release --}"
-title="chore(flutter): require ai_rules_dart $version"
-message="$title
+if [ "$module" = rules_dart ]; then
+  branch="release/floor-$version"
+  title="chore(flutter): require ai_rules_dart $version"
+  message="$title
 
 rules_flutter takes the floor of its ai_rules_dart dependency to the release
 rules_dart-v$version. Written by \`floor set $version\`, as RELEASING.md step 7
 prescribes, by the floor pull request automation.
 
 Changelog: Requires \`ai_rules_dart\` $version or newer"
+else
+  branch="release/examples-$version"
+  title="chore(flutter): point examples at rules_flutter $version"
+  message="$title
+
+The examples pin the release rules_flutter-v$version for ai_rules_flutter,
+with the sha256 digest GitHub records for its archive. Written by the release
+automation.
+
+Changelog: skip"
+fi
 floor_tool() { (cd "$repo/rules_dart/tools" && "${tool[@]}" "$@"); }
 
 [ -z "$(git -C "$repo" status --porcelain)" ] || die "the checkout has uncommitted changes"
@@ -103,42 +125,62 @@ base="$(git -C "$repo" rev-parse "refs/remotes/origin/$baseref")"
 git -C "$repo" checkout -q --detach "$base"
 
 rc=0
-refusal="$(cd "$repo" && GITHUB_OUTPUT="" bash "$here/release_check.sh" rules_dart "rules_dart-v$version" 2>&1 >/dev/null)" || rc=$?
+refusal="$(cd "$repo" && GITHUB_OUTPUT="" bash "$here/release_check.sh" "$module" "$module-v$version" 2>&1 >/dev/null)" || rc=$?
 case "$rc" in
   0) ;;
-  3) attention "no floor for rules_dart $version: $(tail -n 1 <<<"$refusal"); if the release is right, write the floor by hand (RELEASING.md step 7)" ;;
+  3)
+    if [ "$module" = rules_dart ]; then
+      attention "no floor for rules_dart $version: $(tail -n 1 <<<"$refusal"); if the release is right, write the floor by hand (RELEASING.md step 7)"
+    else
+      attention "no example update for rules_flutter $version: $(tail -n 1 <<<"$refusal")"
+    fi
+    ;;
   *)
-    [ -z "${GITHUB_OUTPUT:-}" ] || echo "outage=the release rules_dart-v$version could not be checked: GitHub or Sigstore did not answer" >>"$GITHUB_OUTPUT"
-    echo "::error title=floor pull request::no floor yet: the release rules_dart-v$version could not be checked, GitHub or Sigstore did not answer; run this job again"
+    [ -z "${GITHUB_OUTPUT:-}" ] || echo "outage=the release $module-v$version could not be checked: GitHub or Sigstore did not answer" >>"$GITHUB_OUTPUT"
+    echo "::error title=floor pull request::no floor yet: the release $module-v$version could not be checked, GitHub or Sigstore did not answer; run this job again"
     die "$refusal"
     ;;
 esac
 
-current="$(floor_tool floor check --root="$repo")" ||
-  die "floor check fails on $baseref ($base): the floor is inconsistent there, fix it first"
+if [ "$module" = rules_dart ]; then
+  current="$(floor_tool floor check --root="$repo")" ||
+    die "floor check fails on $baseref ($base): the floor is inconsistent there, fix it first"
+else
+  current="$(floor_tool examples current --root="$repo" --module="$module")" ||
+    die "examples current fails on $baseref ($base)"
+fi
 if [ "$current" = "$version" ]; then
-  note "main already requires ai_rules_dart $version: nothing to do"
+  if [ "$module" = rules_dart ]; then
+    note "main already requires ai_rules_dart $version: nothing to do"
+  else
+    note "main examples already name $module $version: nothing to do"
+  fi
   exit 0
 fi
-if [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" = "$current" ]; then
-  note "main requires ai_rules_dart $current, newer than $version: nothing to do"
+if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" = "$current" ]; then
+  if [ "$module" = rules_dart ]; then
+    note "main requires ai_rules_dart $current, newer than $version: nothing to do"
+  else
+    note "main examples name $module $current, newer than $version: nothing to do"
+  fi
   exit 0
 fi
 
-# The sha256 SRI integrity of the released rules_dart archive, from the digest GitHub records for
-# the release asset. The README quick-start archive_override names it beside the floor version.
+# The sha256 SRI integrity of the released module archive, from the digest GitHub records for
+# the release asset. The README quick-start and examples archive_overrides name it beside the
+# release version.
 release_integrity() {
-  local tag="rules_dart-v$version" archive="rules_dart-v$version.tar.gz" digest hex b64
+  local tag="$module-v$version" archive="$module-v$version.tar.gz" digest hex b64
   digest="$(gh api "repos/$REPO/releases/tags/$tag" \
     --jq "[.assets[]? | select(.name == \"$archive\") | .digest][0] // empty")" ||
     die "cannot read the release $tag from the GitHub API for the integrity of $archive"
   if [[ ! "$digest" =~ ^sha256:([0-9a-fA-F]{64})$ ]]; then
-    die "the release $tag records no sha256 digest for $archive (got '${digest:-nothing}'); cannot rewrite the README archive_override integrity"
+    die "the release $tag records no sha256 digest for $archive (got '${digest:-nothing}'); cannot rewrite the archive_override integrity"
   fi
   hex="${BASH_REMATCH[1]}"
   hex="$(tr 'A-F' 'a-f' <<<"$hex")"
   b64="$(printf '%s' "$hex" | xxd -r -p | base64 | tr -d '\n')" ||
-    die "cannot convert the $tag digest to the README archive_override integrity"
+    die "cannot convert the $tag digest to the archive_override integrity"
   [ -n "$b64" ] || die "the $tag digest for $archive is empty"
   printf 'sha256-%s\n' "$b64"
 }
@@ -152,14 +194,20 @@ pulls_of_branch() {
 pulls="$(pulls_of_branch)" || die "listing the pull requests of $branch failed"
 pull="$(jq -cn --arg base "$baseref" 'first(inputs | select(.state == "open" and .base == $base))' <<<"$pulls")"
 
-verify_floor() { # verify_floor <base> <head>: whether that change is exactly the floor change
-  local out
-  if out="$(floor_tool floor verify --base="$1" --head="$2" "$version" --integrity="$integrity" --root="$repo" 2>&1)"; then
+verify_floor() { # verify_floor <base> <head>: whether that change is exactly the release change
+  local out what="floor" cmd
+  if [ "$module" = rules_dart ]; then
+    cmd=(floor verify --base="$1" --head="$2" "$version" --integrity="$integrity" --root="$repo")
+  else
+    what="examples"
+    cmd=(examples verify --base="$1" --head="$2" "$version" --module="$module" --integrity="$integrity" --root="$repo")
+  fi
+  if out="$(floor_tool "${cmd[@]}" 2>&1)"; then
     return 0
   fi
   echo "$out" >&2
   # The tool's own refusal, not a Bazel that failed to build or start it.
-  grep -Fq "is not exactly" <<<"$out" || die "floor verify did not run"
+  grep -Fq "is not exactly" <<<"$out" || die "$what verify did not run"
   return 1
 }
 problem=""
@@ -273,8 +321,15 @@ if grep -Eq "[[:space:]]refs/heads/${branch//./[.]}\$" <<<"$heads"; then # ls-re
   note "branch $branch exists without an open pull request: checking it ($head)"
 else
   git -C "$repo" checkout -q -b "$branch"
-  floor_tool floor set "$version" --integrity="$integrity" --root="$repo" || die "floor set $version failed"
-  git -C "$repo" add -A rules_flutter
+  if [ "$module" = rules_dart ]; then
+    floor_tool floor set "$version" --integrity="$integrity" --root="$repo" || die "floor set $version failed"
+    git -C "$repo" add -A rules_flutter
+    [ ! -d "$repo/examples" ] || git -C "$repo" add -A examples
+  else
+    floor_tool examples set "$version" --module="$module" --integrity="$integrity" --root="$repo" ||
+      die "examples set $version failed"
+    git -C "$repo" add -A examples
+  fi
   git -C "$repo" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
     commit -q -m "$message"
   head="$(git -C "$repo" rev-parse HEAD)"

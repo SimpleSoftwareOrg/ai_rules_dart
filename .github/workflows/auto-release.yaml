@@ -15,8 +15,8 @@ on:
   workflow_run:
     workflows: ["Dart CI", "Dart Full matrix", "Flutter CI", "Flutter Full", "PR commit messages"]
     types: [completed]
-    # The floor branch: its pull request is merged when its checks are done.
-    branches: [main, "release/floor-*"]
+    # The floor and examples branches: their pull requests are merged when their checks are done.
+    branches: [main, "release/floor-*", "release/examples-*"]
   schedule:
     - cron: "40 */4 * * *"
   workflow_dispatch:
@@ -44,6 +44,7 @@ jobs:
       version: ${{ steps.decide.outputs.version }}
       sha: ${{ steps.decide.outputs.sha }}
       floor: ${{ steps.decide.outputs.floor }}
+      examples: ${{ steps.decide.outputs.examples }}
       dart_tag: ${{ steps.decide.outputs.dart_tag }}
       flutter_tag: ${{ steps.decide.outputs.flutter_tag }}
       attention: ${{ steps.decide.outputs.attention }}
@@ -99,6 +100,9 @@ jobs:
       attestations: write
       actions: write
       checks: read
+      pull-requests: read
+      statuses: write
+    secrets: inherit
   # Opens the floor pull request when dart-release.yaml's own job did not, and merges it once
   # floor_pr.sh has proven it.
   floor:
@@ -107,6 +111,21 @@ jobs:
     uses: ./.github/workflows/dart-floor-pr.yaml
     with:
       version: ${{ needs.decide.outputs.floor }}
+      merge: true
+    secrets: inherit # PUBLISH_TOKEN of the environment `release`
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+      statuses: write
+  # Opens or merges the examples pull request for a rules_flutter release.
+  examples:
+    needs: decide
+    if: needs.decide.outputs.examples != ''
+    uses: ./.github/workflows/dart-floor-pr.yaml
+    with:
+      version: ${{ needs.decide.outputs.examples }}
+      module: rules_flutter
       merge: true
     secrets: inherit # PUBLISH_TOKEN of the environment `release`
     permissions:
@@ -134,7 +153,7 @@ jobs:
       contents: read
   # Failures, and what waits for a person, in one issue.
   report:
-    needs: [decide, dart, flutter, floor, registry-dart, registry-flutter]
+    needs: [decide, dart, flutter, floor, examples, registry-dart, registry-flutter]
     if: always() && needs.decide.result != 'skipped'
     runs-on: ubuntu-latest
     concurrency:

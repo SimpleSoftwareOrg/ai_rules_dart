@@ -242,6 +242,12 @@ void main() {
         ..writeAsStringSync(
           'bazel_dep(name = "bazel_skylib", version = "1")\n',
         );
+      File(p.join(root.path, 'examples/dart_server/MODULE.bazel'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(_exampleDart);
+      File(p.join(root.path, 'examples/flutter_app/MODULE.bazel'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(_exampleFlutter);
       for (final s in floorSites) {
         final File f = File(p.join(root.path, s.path))
           ..createSync(recursive: true);
@@ -287,6 +293,8 @@ void main() {
           'rules_flutter/flutter/tests/dependency_floors.json',
           'rules_flutter/docs/dependencies.md',
           'rules_flutter/README.md',
+          'examples/dart_server/MODULE.bazel',
+          'examples/flutter_app/MODULE.bazel',
         ]),
       );
       expect(declaredFloor(root.path), '0.29.0');
@@ -308,6 +316,74 @@ void main() {
             .readAsStringSync(),
         contains('bazel_skylib'),
       );
+      final String dartExample = File(
+        p.join(root.path, 'examples/dart_server/MODULE.bazel'),
+      ).readAsStringSync();
+      expect(dartExample, contains('version = "0.29.0"'));
+      expect(dartExample, contains('strip_prefix = "rules_dart-0.29.0"'));
+      expect(dartExample, contains('integrity = "$floorIntegrity"'));
+      expect(dartExample, isNot(contains('0.28.3')));
+      final String flutterExample = File(
+        p.join(root.path, 'examples/flutter_app/MODULE.bazel'),
+      ).readAsStringSync();
+      expect(
+        flutterExample,
+        contains('bazel_dep(name = "ai_rules_flutter", version = "1.0.0"'),
+      );
+      expect(flutterExample, contains('rules_flutter-v1.0.0'));
+      expect(flutterExample, contains('version = "0.29.0"'));
+    });
+    test('examples set and check cover another module', () {
+      final List<String> changed = setExamples(
+        root.path,
+        'ai_rules_flutter',
+        '1.1.0',
+        integrity: floorIntegrity,
+      );
+      expect(changed, ['examples/flutter_app/MODULE.bazel']);
+      expect(
+        checkExamples(
+          root.path,
+          'ai_rules_flutter',
+          '1.1.0',
+          integrity: floorIntegrity,
+        ),
+        isEmpty,
+      );
+      expect(exampleVersion(root.path, 'ai_rules_flutter'), '1.1.0');
+      expect(exampleVersion(root.path, 'ai_rules_dart'), '0.28.3');
+      final String flutterExample = File(
+        p.join(root.path, 'examples/flutter_app/MODULE.bazel'),
+      ).readAsStringSync();
+      expect(
+        flutterExample,
+        contains('bazel_dep(name = "ai_rules_flutter", version = "1.1.0"'),
+      );
+      expect(flutterExample, contains('strip_prefix = "rules_flutter-1.1.0"'));
+      expect(flutterExample, contains('integrity = "$floorIntegrity"'));
+      expect(flutterExample, contains('rules_flutter-v1.1.0'));
+      expect(flutterExample, contains('strip_prefix = "rules_dart-0.28.3"'));
+      // The examples that do not depend on the module are untouched.
+      expect(
+        File(p.join(root.path, 'examples/dart_server/MODULE.bazel'))
+            .readAsStringSync(),
+        _exampleDart,
+      );
+    });
+    test('examples check names a stale or missing override', () {
+      File(p.join(root.path, 'examples/dart_server/MODULE.bazel'))
+          .writeAsStringSync(
+            _exampleDart
+                .replaceAll('rules_dart-0.28.3', 'rules_dart-0.27.0')
+                .replaceAll('rules_dart-v0.28.3', 'rules_dart-v0.27.0'),
+          );
+      final List<String> problems = checkExamples(
+        root.path,
+        'ai_rules_dart',
+        '0.28.3',
+      );
+      expect(problems, hasLength(2));
+      expect(problems, everyElement(contains('examples/dart_server')));
     });
     test('refuses a floor that is not a bare version', () {
       expect(
@@ -348,16 +424,17 @@ void main() {
         root.path,
         integrity: 'sha256-new=',
       );
-      expect(problems, hasLength(1));
+      expect(problems, hasLength(3));
+      final String readme = problems.firstWhere((p) => p.contains('README.md'));
       expect(
-        problems.single,
+        readme,
         allOf(
-          contains('README.md'),
           contains('integrity'),
           contains('sha256-new='),
           contains('sha256-old'),
         ),
       );
+      expect(problems.where((p) => p.contains('examples/')), hasLength(2));
     });
     test('names the README archive_override without integrity', () {
       final File readme = File(p.join(root.path, 'rules_flutter/README.md'));
@@ -486,6 +563,47 @@ void main() {
           expect(await verify(head, '0.28.3'), contains(contains('not newer')));
         },
       );
+      test(
+        'accepts exactly what examples set writes for another module',
+        () async {
+          setExamples(
+            root.path,
+            'ai_rules_flutter',
+            '1.1.0',
+            integrity: floorIntegrity,
+          );
+          final String head = await commitAll('examples');
+          final List<String> problems = await verifyExamplesDiff(
+            root.path,
+            base: base,
+            head: head,
+            module: 'ai_rules_flutter',
+            version: '1.1.0',
+            integrity: floorIntegrity,
+          );
+          expect(problems, isEmpty);
+        },
+      );
+      test('refuses an extra file in an examples change', () async {
+        setExamples(
+          root.path,
+          'ai_rules_flutter',
+          '1.1.0',
+          integrity: floorIntegrity,
+        );
+        File(p.join(root.path, 'examples/flutter_app/extra.txt'))
+            .writeAsStringSync('x\n');
+        final String head = await commitAll('examples');
+        final List<String> problems = await verifyExamplesDiff(
+          root.path,
+          base: base,
+          head: head,
+          module: 'ai_rules_flutter',
+          version: '1.1.0',
+          integrity: floorIntegrity,
+        );
+        expect(problems, contains(contains('extra.txt: not a plain')));
+      });
     });
   });
 
@@ -1072,3 +1190,37 @@ const _sample = <String, String>{
       '    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/'
       'rules_dart-v0.28.3/rules_dart-v0.28.3.tar.gz"])',
 };
+
+const _exampleDart = '''
+module(name = "dart_server_example")
+
+bazel_dep(name = "ai_rules_dart", version = "0.28.3", repo_name = "rules_dart")
+
+archive_override(
+    module_name = "ai_rules_dart",
+    integrity = "sha256-old",
+    strip_prefix = "rules_dart-0.28.3",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.3/rules_dart-v0.28.3.tar.gz"],
+)
+''';
+
+const _exampleFlutter = '''
+module(name = "flutter_app_example")
+
+bazel_dep(name = "ai_rules_flutter", version = "1.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "0.28.3", repo_name = "rules_dart")
+
+archive_override(
+    module_name = "ai_rules_flutter",
+    integrity = "sha256-old",
+    strip_prefix = "rules_flutter-1.0.0",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.0.0/rules_flutter-v1.0.0.tar.gz"],
+)
+
+archive_override(
+    module_name = "ai_rules_dart",
+    integrity = "sha256-old",
+    strip_prefix = "rules_dart-0.28.3",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.28.3/rules_dart-v0.28.3.tar.gz"],
+)
+''';

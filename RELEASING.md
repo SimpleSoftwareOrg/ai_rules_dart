@@ -578,8 +578,8 @@ must then hold `<tag>/<file>`.
    `.github/workflows/floor_pr.sh 0.29.0`: a check that the release is our own, `floor set 0.29.0` on `main`, a commit
    `chore(flutter): require ai_rules_dart 0.29.0` with the trailer `Changelog: Requires `ai_rules_dart` 0.29.0 or
    newer`, a check by `floor verify` that the commit is exactly that change, the branch `release/floor-0.29.0` and the
-   pull request. With the automatic releases on, `auto-release.yaml` merges it (`floor_pr.sh --merge`); else a person
-   does. A second job with `PUBLISH_TOKEN` opens and merges it; it runs nothing but `gh`, because whatever runs in a
+   pull request. The same commit moves `examples/*/MODULE.bazel` to the new `ai_rules_dart` release. With the automatic
+   releases on, `auto-release.yaml` merges it (`floor_pr.sh --merge`); else a person does. A second job with `PUBLISH_TOKEN` opens and merges it; it runs nothing but `gh`, because whatever runs in a
    job can read the job's secrets, and looks again at the branch, the pull request and `main` first.
    - `floor verify --base=REF --head=REF X.Y.Z` writes the floor on a copy of `rules_flutter/` as REF has it and
      demands that the head changes exactly those files, as ordinary modified files, with exactly those bytes. A stray
@@ -610,9 +610,10 @@ must then hold `<tag>/<file>`.
    version in `rules_flutter/MODULE.bazel` (`bazel_dep` on `ai_rules_dart`), the floor table
    (`flutter/tests/dependency_floors.json`), `docs/dependencies.md`, `docs/ARCHITECTURE.md`, the README (including the
    `ai_rules_dart` `archive_override`'s URL, `strip_prefix` and `integrity`) and every e2e workspace that names a
-   floor; `bazel run //release:release -- floor check` fails, listing the places, when they differ. Inside the
-   repository the number is inert (`local_path_override`), and a rehearsal showed the lockfiles identical before and
-   after (`bazel run //refresh_locks -- --check rules_flutter` confirms). Commit it as
+   floor, the `examples/*/MODULE.bazel` that name `ai_rules_dart`; `bazel run //release:release -- floor check` fails,
+   listing the places, when they differ. Inside the repository the number is inert (`local_path_override`), and a
+   rehearsal showed the lockfiles identical before and after (`bazel run //refresh_locks -- --check rules_flutter`
+   confirms). Commit it as
    `chore(flutter): require ai_rules_dart 0.29.0` with the trailer `Changelog: Requires `ai_rules_dart` 0.29.0 or
    newer`, check it with `floor verify --base=origin/main --head=HEAD --integrity=sha256-... 0.29.0`, and get
    `Flutter CI` green on the branch (`gh workflow run flutter-ci.yaml --ref <branch>`). After the merge,
@@ -623,8 +624,11 @@ must then hold `<tag>/<file>`.
 8. As steps 1 to 6 with the `flutter-` workflows, `--module=rules_flutter` and `rules_flutter-v…`. `flutter-tag.yaml`
    refuses the tag while the floor names a `rules_dart` that has no published (non-draft) release
    `rules_dart-v<floor>`, and `release_prep.sh` downloads that archive, checks its sha256 against the digest GitHub
-   recorded for the release asset, and puts both `archive_override` blocks in the notes. The registry entry of
-   `rules_flutter` needs `ai_rules_dart` at the floor on the registry first.
+   recorded for the release asset, and puts both `archive_override` blocks in the notes. After the release,
+   `flutter-release.yaml` opens a pull request (`release/examples-<version>`, the same script with
+   `--module=rules_flutter`) that moves `examples/flutter_app/MODULE.bazel` to the new `ai_rules_flutter` release;
+   `auto-release.yaml` merges it like the floor pull request. The registry entry of `rules_flutter` needs
+   `ai_rules_dart` at the floor on the registry first.
 
 ## A line is added or dropped
 
