@@ -722,11 +722,11 @@ def _module_execution_requirements_test_impl(ctx):
     return unittest.end(env)
 
 def _worker_startup_args_test_impl(ctx):
-    """Both `DartKernel` and `DartKernelBig` pass pool heap/RSS limits and keep thresholds."""
+    """Both `DartKernel` and `DartKernelBig` pass the shared VM flags, pool RSS limits and keep thresholds, without an old-generation heap cap."""
     env = unittest.begin(ctx)
     for count, expected_mnemonic, expected_flags in [
-        (1, "DartKernel", ["--old_gen_heap_size=1536", "--new_gen_semi_max_size=8", "--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
-        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--old_gen_heap_size=3072", "--new_gen_semi_max_size=8", "--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
+        (1, "DartKernel", ["--new_gen_semi_max_size=8", "--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
+        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--new_gen_semi_max_size=8", "--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
     ]:
         added = []
         runs = []
@@ -786,6 +786,7 @@ def _worker_startup_args_test_impl(ctx):
         asserts.equals(env, expected_mnemonic, runs[0]["mnemonic"])
         asserts.equals(env, "1", runs[0]["execution_requirements"].get("supports-path-mapping"))
         startup = [v.path if hasattr(v, "path") else v for v in added if type(v) == "string" or hasattr(v, "path")]
+        asserts.false(env, any([a.startswith("--old_gen_heap_size") for a in startup]), "%s has no old-generation heap cap: %s" % (expected_mnemonic, startup))
         asserts.equals(env, expected_flags, startup[:len(expected_flags)], "unexpected startup flags for %s" % expected_mnemonic)
     return unittest.end(env)
 

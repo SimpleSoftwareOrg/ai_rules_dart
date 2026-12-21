@@ -10,8 +10,9 @@ load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error")
 
 # VM flags of the long-lived workers that `dartaotruntime` runs (the module
-# compiler and the analyzer), after their `--old_gen_heap_size`. Measured at
-# 12,810 files:
+# compiler and the analyzer). The workers have no old-generation heap cap: the
+# VM grows the old generation as the work needs, as plain `dart` does. Measured
+# at 12,810 files:
 # - `--new_gen_semi_max_size=8`: a young generation of at most 8 MB per
 #   semispace, instead of the VM's 32 MB; with every worker busy at once, an
 #   edit's peak is where they add up. Body-edit peak -9 %, the workers' peak

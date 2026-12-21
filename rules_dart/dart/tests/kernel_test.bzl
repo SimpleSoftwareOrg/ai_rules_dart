@@ -47,6 +47,7 @@ load(
     "stable_entry_path",
     "stable_path",
 )
+load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS")
 load(
     "//dart/private:closure_facts.bzl",
     "name_key",
@@ -106,8 +107,9 @@ def _kernel_mnemonic_test_impl(ctx):
     asserts.equals(env, "DartKernel", kernel_mnemonic([struct(uri = "package:p/", file = None, dir = "d")]), "a source directory is one source: a pub package stays in the small pool")
     asserts.equals(env, ["--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES], kernel_keep_args("DartKernelBig"), "the worker flag comes from the same constant")
     asserts.equals(env, ["--keep-module-min-sources=0"], kernel_keep_args("DartKernel"), "small modules keep no state in the small pool")
-    asserts.equals(env, ["--old_gen_heap_size=1536", "--new_gen_semi_max_size=8", "--dontneed_on_sweep"], kernel_worker_vm_flags("DartKernel"), "the small pool caps both heap generations and returns swept holes")
-    asserts.equals(env, ["--old_gen_heap_size=3072", "--new_gen_semi_max_size=8", "--dontneed_on_sweep"], kernel_worker_vm_flags("DartKernelBig"), "the big pool caps both heap generations and returns swept holes")
+    vm_flags = kernel_worker_vm_flags()
+    asserts.false(env, any([a.startswith("--old_gen_heap_size") for a in vm_flags]), "kernel workers have no old-generation heap cap")
+    asserts.equals(env, AOT_WORKER_VM_FLAGS, vm_flags, "kernel workers cap the young generation and return swept holes")
     asserts.equals(
         env,
         ["--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"],
