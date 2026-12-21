@@ -2,17 +2,17 @@
 
 Which Bazel symbol and mapping outputs map to Firebase Crashlytics and Sentry, how to upload them safely after `bazel build`, and what changes when `obfuscate` is off.
 
-> **Validation status.** File names, output groups, and Android `<name>_crashlytics_upload` commands below were verified against `flutter/private/apple_symbols.bzl`, `flutter/private/desktop_symbols.bzl`, `flutter/private/flutter_aot_compile.bzl`, `flutter/private/flutter_ios_application.bzl`, `flutter/private/flutter_web_application.bzl`, and `flutter/private/android_model/tools/CrashlyticsUpload.java` (`e2e/android_crashlytics` tests `<name>_crashlytics_upload -- --dry-run` without `firebase` on `PATH`, and execution against a fake `firebase` script via `FIREBASE_CLI`). Live uploads to Firebase Crashlytics and Sentry (`dart run sentry_dart_plugin` / `upload-symbols`) against real or mock servers have **not yet been executed** here and remain tracked on [`#538`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/538), [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536) (iOS upload run target), and [`#537`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/537) (combined release symbol zip).
+> **Validation status.** File names, output groups, and the `<name>_crashlytics_upload` / `flutter_symbols_upload` commands below were checked against `flutter/private/apple_symbols.bzl`, `flutter/private/desktop_symbols.bzl`, `flutter/private/flutter_aot_compile.bzl`, `flutter/private/flutter_ios_application.bzl`, `flutter/private/flutter_web_application.bzl`, `flutter/private/flutter_symbols_upload.bzl`, `flutter/private/tools/symbols_upload.dart`, and `flutter/private/android_model/tools/CrashlyticsUpload.java` (`e2e/android_crashlytics` tests `<name>_crashlytics_upload -- --dry-run` without `firebase` on `PATH`, and execution against a fake `firebase` script via `FIREBASE_CLI`; `//flutter/tests:symbols_upload_test` runs the `flutter_symbols_upload` presets against a fake uploader tool). Live uploads to Firebase Crashlytics and Sentry (`dart run sentry_dart_plugin`, `upload-symbols`, `sentry-cli`) against real or mock servers have **not yet been executed** here. Combined release symbol archives use `flutter_symbols_archive` (see [Keep these files for every release](../README.md#keep-these-files-for-every-release)).
 
 ## Symbol files
 
 | File | Made by | Firebase Crashlytics | Sentry |
 | --- | --- | --- | --- |
-| `<application>.<platform>-<arch>.symbols` (for example `<application>.android-arm64.symbols`, `ios-arm64`, `darwin-arm64`, `linux-x64`, `windows-x64`) | `split_debug_info = True` on `flutter_application` (`debug_info` output group; collected by `<name>_symbols` on Android, iOS, macOS, Linux, and Windows) | `firebase crashlytics:symbols:upload --app=<APP_ID> <folder>` (automated for Android via `bazel run //:<name>_crashlytics_upload`; iOS tracked in [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536)) | `dart run sentry_dart_plugin --sentry-define=symbols_path=<dir>` (copy all `.symbols` files into `<dir>`) |
+| `<application>.<platform>-<arch>.symbols` (for example `<application>.android-arm64.symbols`, `ios-arm64`, `darwin-arm64`, `linux-x64`, `windows-x64`) | `split_debug_info = True` on `flutter_application` (`debug_info` output group; collected by `<name>_symbols` on Android, iOS, macOS, Linux, and Windows) | `firebase crashlytics:symbols:upload --app=<APP_ID> <folder>` (automated for Android via `bazel run //:<name>_crashlytics_upload`; on iOS stage the `.symbols` files for Firebase CLI because `flutter_symbols_upload`'s `crashlytics` preset uploads `.dSYM` bundles only, see [Uploading iOS symbols](ios-release.md#uploading-ios-symbols-flutter_symbols_upload)) | `dart run sentry_dart_plugin --sentry-define=symbols_path=<dir>` (copy all `.symbols` files into `<dir>`), or on iOS `flutter_symbols_upload` with `service = "sentry"` (`sentry-cli debug-files upload`) |
 | `<application>.<platform>-<arch>.obfuscation_map.json` | `obfuscate = True` on `flutter_application` (`obfuscation_map` output group; also in `<name>_symbols`) | Not used (Crashlytics uses the `.symbols` DWARF file to deobfuscate Dart stacks) | `dart run sentry_dart_plugin --sentry-define=dart_symbol_map_path=<file>` |
 | `mapping.txt` | Android R8 minification (`<name>_mapping` on `flutter_android_app`) | `firebase crashlytics:mappingfile:upload --app=<APP_ID> --resource-file=<values.xml> <mapping.txt>` (automated via `bazel run //:<name>_crashlytics_upload`) | `sentry-cli upload-proguard <mapping.txt>` |
-| `.so.sym` / `.so.dbg` in AAB (`BUNDLE-METADATA/com.android.tools.build.debugsymbols/<abi>/`) | `flutter_android_app(..., variant = "release")` when AGP `ndk { debugSymbolLevel }` emits native symbol tables | Consumed by Google Play when you upload the `.aab` (or upload unstripped native `.so` debug files via `firebase crashlytics:symbols:upload`) | `sentry-cli debug-files upload <unstripped_native_dir>` |
-| `.dSYM` bundles (`<app>.app.dSYM`, `App.framework.dSYM`, `Flutter.framework.dSYM`, plugin `.dSYM`s) | `--apple_generate_dsym` (`--output_groups=+dsyms` on `flutter_ios_app`, or `xcarchive` `dSYMs/`; `flutter_macos_app` does not currently emit `App.framework.dSYM`, `Flutter.framework.dSYM`, or plugin `.dSYM`s) | Firebase Apple `upload-symbols -gsp GoogleService-Info.plist -p ios <dsym_dir>` (iOS `bazel run` target tracked in [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536)) | `sentry-cli debug-files upload --include-sources <dsym_dir>` (or include in `symbols_path` for `sentry_dart_plugin`) |
+| `.so.sym` / `.so.dbg` in AAB (`BUNDLE-METADATA/com.android.tools.build.debugsymbols/<abi>/`) | `flutter_android_app(..., variant = "release")` when AGP `ndk { debugSymbolLevel }` emits native symbol tables | Read by Google Play when you upload the `.aab` | `sentry-cli debug-files upload <unstripped_native_dir>` |
+| `.dSYM` bundles (`<app>.app.dSYM`, `App.framework.dSYM`, `Flutter.framework.dSYM`, plugin `.dSYM`s) | `--apple_generate_dsym` (`--output_groups=+dsyms` on `flutter_ios_app`, or `xcarchive` `dSYMs/`; `flutter_macos_app` does not currently emit `App.framework.dSYM`, `Flutter.framework.dSYM`, or plugin `.dSYM`s) | `flutter_symbols_upload` with `service = "crashlytics"` (`<tool> -gsp <plist> -p ios <dsyms>`, for example `@firebase_ios_sdk//:upload-symbols`); see [Uploading iOS symbols](ios-release.md#uploading-ios-symbols-flutter_symbols_upload) | `flutter_symbols_upload` with `service = "sentry"` (`<tool> debug-files upload <paths>`, for example `@sentry//:sentry-cli`), or `sentry-cli debug-files upload --include-sources <dsym_dir>` (or include in `symbols_path` for `sentry_dart_plugin`) |
 | Web source maps (`*.dart.js.map` / `*.wasm.map`) | `source_maps = True` on `flutter_web_app` / `flutter_web_bundle` | Not supported (Crashlytics does not ingest Flutter web source maps) | `dart run sentry_dart_plugin --sentry-define=upload_source_maps=true` (or `sentry-cli sourcemaps upload`) |
 
 ## Security rules
@@ -71,9 +71,22 @@ GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json \
 firebase crashlytics:symbols:upload --app=<APP_ID> <symbols_folder>
 ```
 
-### iOS and manual uploads
+### iOS (`flutter_symbols_upload`) and manual uploads
 
-Until [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536) adds a dedicated iOS upload target, stage your `.symbols` files into a directory for `firebase crashlytics:symbols:upload --app=<APP_ID> <symbols_folder>`, and upload Apple `.dSYM` bundles from your `.xcarchive/dSYMs/` directory with Firebase's Apple `upload-symbols` tool:
+Use `flutter_symbols_upload` from `@rules_flutter//flutter:ios.bzl` to create a `bazel run` target that invokes the upload tool outside the build. `service = "crashlytics"` requires `config` (such as `ios/Runner/GoogleService-Info.plist`) and runs `<tool> -gsp <config> -p ios <dsyms>` (for example `@firebase_ios_sdk//:upload-symbols`); it sends the app's `.dSYM` bundles, not Dart `.symbols`. `service = "sentry"` runs `<tool> debug-files upload` with the `.dSYM` bundles, `.symbols` files, and obfuscation maps (for example `@sentry//:sentry-cli`). See [Uploading iOS symbols](ios-release.md#uploading-ios-symbols-flutter_symbols_upload) for the target definitions, including `service = "custom"`, and for the runtime token rules. Preview the command, then run the upload in release mode with dSYM generation enabled:
+
+```sh
+bazel run -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:upload_crashlytics -- --dry-run
+bazel run -c opt --ios_multi_cpus=arm64 --apple_generate_dsym //:upload_crashlytics
+```
+
+Use the same `bazel run` flags with `//:upload_sentry` (or `//:upload_custom`). For Crashlytics Dart `.symbols` on iOS, stage the `.symbols` files from `<name>_symbols` into a directory and run Firebase CLI:
+
+```sh
+firebase crashlytics:symbols:upload --app=<APP_ID> <symbols_folder>
+```
+
+For a manual `.dSYM` upload without a target, upload Apple `.dSYM` bundles from your `.xcarchive/dSYMs/` directory with Firebase's Apple `upload-symbols` tool:
 
 ```sh
 /path/to/upload-symbols -gsp ios/Runner/GoogleService-Info.plist -p ios bazel-bin/my_app_ios_release.xcarchive/dSYMs
