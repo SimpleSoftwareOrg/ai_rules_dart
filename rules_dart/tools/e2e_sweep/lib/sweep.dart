@@ -220,6 +220,7 @@ const Map<String, HostPlan> linuxPlans = {
       "Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side",
       "Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side",
       "Flutter 3.50.1, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side",
+      'a SwiftPM plugin binary target with a wrong checksum fails the fetch, naming the plugin',
     ],
   ),
   'rules_flutter/apple_pin': HostPlan(

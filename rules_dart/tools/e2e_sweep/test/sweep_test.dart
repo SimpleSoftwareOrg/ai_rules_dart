@@ -133,7 +133,13 @@ more
 
     test('Linux runs ios_lock_refusals but its simulator builds', () {
       final HostPlan plan = linuxPlans['rules_flutter/ios_lock_refusals']!;
-      expect(plan.commands, hasLength(13));
+      expect(plan.commands, hasLength(14));
+      expect(
+        plan.commands,
+        contains(
+          'a SwiftPM plugin binary target with a wrong checksum fails the fetch, naming the plugin',
+        ),
+      );
       expect(plan.commands.where((c) => c.contains('simulator')), isEmpty);
       expect(plan.commands.where((c) => c.contains('on a Mac')), isEmpty);
       expect(plan.needs, isNull);

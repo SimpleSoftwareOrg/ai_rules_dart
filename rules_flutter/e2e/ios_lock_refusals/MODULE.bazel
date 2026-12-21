@@ -1,13 +1,16 @@
-"""E2e test: apps that use no plugin, from locks that hold plugins the rules refuse on Apple targets.
+"""E2e test: apps that use no plugin beside refused plugins, and a SwiftPM plugin binary target with a
+wrong checksum.
 
-A refusal belongs to the build that reaches the refused thing. Each package holds an app without
-plugins and without a model, its widget test, and a lock that `flutter pub get` wrote for its pubspec
-(on Flutter 3.47.7; `line_3_50/` has the lock of 3.50.1):
+A refusal belongs to the build that reaches the refused thing. Each of the first packages holds an app
+without plugins and without a model, its widget test, and a lock that `flutter pub get` wrote for its
+pubspec (on Flutter 3.47.7; `line_3_50/` has the lock of 3.50.1):
 
 - `macos_refused`: plugins whose macOS side is refused without a `Package.resolved`. On a Mac an app's
   `pub_packages` are analysed for the execution platform, which is macOS.
 - `fetch_refused`: refused_plugin, whose podspec declares resources the rules do not build
   for plugins.
+- `binary_mismatch`: mismatch_plugin, whose own `Package.swift` declares a binary target the model
+  gives a wrong checksum: fetching it fails the build, naming the plugin.
 - `app`: the README's example of an app with its own registrant and a bridging header.
 
 On Linux `--config=linux_analysis` analyses the Apple graph with a macOS execution platform, which is
@@ -48,8 +51,15 @@ flutter.pub(
     name = "own_registrant",
     lock = "//app:pubspec.lock",
 )
+flutter.pub(
+    name = "binary_mismatch",
+    lock = "//binary_mismatch:pubspec.lock",
+    swiftpm_model = "//binary_mismatch:swiftpm_model.json",
+)
 use_repo(
     flutter,
+    "binary_mismatch",
+    "binary_mismatch__mismatch_plugin",
     "fetch_refused",
     # The refused sides, built by name where e2e.yaml shows that the refusals still fire.
     "fetch_refused__refused_plugin",
@@ -57,6 +67,8 @@ use_repo(
     "macos_refused",
     "macos_refused__firebase_core",
     "own_registrant",
+    # The plugin's own binary target repository, fetched by the binary mismatch command.
+    "swift_binary_own_BadBinary_0000000000000000000000000000000000000000000000000000000000000000",
 )
 
 register_toolchains("@flutter_toolchains//:all")
