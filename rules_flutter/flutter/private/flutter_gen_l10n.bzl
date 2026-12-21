@@ -25,11 +25,13 @@ difference, when they disagree.
 """
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:project.bzl", "add_project_files", "project_test_files", "project_test_tree")
+load("@rules_dart//dart/internal:project.bzl", "add_project_files", "project_test_files", "project_test_tree", _project_dart_test_yaml = "project_dart_test_yaml")
 load("//flutter/private:flutter_assets_tool.bzl", "flutter_assets_tool_of")
 load("//flutter/private:flutter_library.bzl", "flutter_library")
 
 visibility(["//flutter/..."])
+
+project_dart_test_yaml = _project_dart_test_yaml
 
 # The one gen-l10n target a package gets, and the library of its Dart files.
 L10N_TARGET = "_gen_l10n"

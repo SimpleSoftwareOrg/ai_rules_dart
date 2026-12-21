@@ -250,6 +250,35 @@ def project_test_files(kwargs, project, rule_name, tree = None):
 
 # A helper of the macros, not a macro of its own.
 # buildifier: disable=unnamed-macro
+def project_dart_test_yaml(kwargs):
+    """The project's `dart_test.yaml` in its `pubspec`'s directory, or None.
+
+    The file must be in the package being evaluated: a `pubspec` naming a
+    file of another package is not globbed, and neither is a target whose
+    `pubspec` is not a plain label. Without a `pubspec`, the package's own
+    directory is the project's.
+
+    Args:
+      kwargs: The target's arguments.
+
+    Returns:
+      The package-relative path of `dart_test.yaml`, or None when absent.
+    """
+    pubspec = kwargs.get("pubspec")
+    directory = ""
+    if pubspec != None:
+        if type(pubspec) not in ("string", "Label"):
+            return None
+        label = native.package_relative_label(pubspec)
+        if label.repo_name != native.repo_name() or label.package != native.package_name():
+            return None
+        directory = label.name.rpartition("/")[0]
+    path = (directory + "/" if directory else "") + "dart_test.yaml"
+    found = native.glob([path], allow_empty = True)
+    return found[0] if found else None
+
+# A helper of the macros, not a macro of its own.
+# buildifier: disable=unnamed-macro
 def project_test_dir(kwargs, project):
     """Runs a test in its project's directory with the project's `dart_test.yaml`.
 
@@ -265,7 +294,9 @@ def project_test_dir(kwargs, project):
         return
     if "pubspec" not in kwargs:
         kwargs["pubspec"] = "pubspec.yaml"
-    add_project_files(kwargs, "data", native.glob(["dart_test.yaml"], allow_empty = True))
+    dart_test_yaml = project_dart_test_yaml(kwargs)
+    if dart_test_yaml:
+        add_project_files(kwargs, "data", [dart_test_yaml])
 
 def _unlabelable_fixtures_impl(ctx):
     fail(("{n} file(s) under the project's test/ cannot be Bazel labels, so no test of " +

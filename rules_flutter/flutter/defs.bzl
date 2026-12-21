@@ -64,7 +64,7 @@ load("//flutter/private:flutter_bundle_info.bzl", _flutter_bundle_info = "flutte
 load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
 load("//flutter/private:flutter_desktop_export.bzl", _flutter_desktop_export = "flutter_desktop_export")
 load("//flutter/private:flutter_dist.bzl", _flutter_dist = "flutter_dist")
-load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_language_version", "project_license", "project_pubspec_identity", "project_test_data")
+load("//flutter/private:flutter_gen_l10n.bzl", "l10n_attach", "project_dart_test_yaml", "project_language_version", "project_license", "project_pubspec_identity", "project_test_data")
 load("//flutter/private:flutter_integration_test.bzl", _flutter_integration_test = "flutter_integration_test")
 load("//flutter/private:flutter_kernel_target.bzl", _flutter_kernel_target = "flutter_kernel_target")
 load("//flutter/private:flutter_library.bzl", _flutter_library = "flutter_library")
@@ -241,4 +241,8 @@ def flutter_test(name, **kwargs):
     # `module_deps` is internal: the rule's initializer sets it for a tracked test. Naming it next to a copy of
     # `kwargs` keeps it out of the public API (`docs/public_api_test.py` excludes such keywords).
     rule_kwargs = {k: v for k, v in kwargs.items()}
+    if "dart_test_yaml_file" not in rule_kwargs:
+        dart_test_yaml_file = project_dart_test_yaml(kwargs)
+        if dart_test_yaml_file:
+            rule_kwargs["dart_test_yaml_file"] = dart_test_yaml_file
     _flutter_test(name = name, module_deps = None, **rule_kwargs)

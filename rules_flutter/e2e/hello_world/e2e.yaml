@@ -55,3 +55,20 @@ commands:
     expect:
       non_zero: true
       output_contains: coverage:ignore-start
+  - name: flutter_test reports what dart_test.yaml would change
+    run: bazel test //dart_test_yaml:dart_test_yaml_report_test --test_output=all
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'flutter_test: dart_test.yaml key "platforms" has no effect'
+        - 'flutter_test: dart_test.yaml would skip "slow widget test" (slow in e2e); set dart_test_yaml = "apply" to apply'
+        - 'flutter_test: flaky widget test: attempt 2 of 3'
+  - name: flutter_test applies dart_test.yaml
+    run: bazel test //dart_test_yaml:dart_test_yaml_apply_test --test_output=all
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'flutter_test: dart_test.yaml key "platforms" has no effect'
+        - 'flutter_test: dart_test.yaml skipped "slow widget test" (slow in e2e)'
+        - '  SKIP  slow widget test (slow in e2e)'
+        - 'flutter_test: flaky widget test: attempt 2 of 3'

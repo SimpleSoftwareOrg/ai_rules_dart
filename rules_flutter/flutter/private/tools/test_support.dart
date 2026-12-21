@@ -253,6 +253,7 @@ RunningTest trackTestRun({
   required Map<int, Completer<void>> pending,
   required Map<int, void Function(Object?)> inbound,
   required void Function(TestFailureSummary) noteFailure,
+  void Function(String status, String result)? onStateChange,
 }) {
   final tracked = RunningTest(
     outputId: channel.outputId,
@@ -266,6 +267,7 @@ RunningTest trackTestRun({
     completer: tracked.completer,
     output: tracked.output,
     noteFailure: noteFailure,
+    onStateChange: onStateChange,
   );
   return tracked;
 }
@@ -281,12 +283,16 @@ void Function(Object?) testMessageHandler({
   required Completer<void> completer,
   required StringBuffer output,
   required void Function(TestFailureSummary) noteFailure,
+  void Function(String status, String result)? onStateChange,
 }) {
   return (data) {
     final Map<String, dynamic> msg = (data as Map).cast<String, dynamic>();
     switch (msg['type']) {
       case 'state-change':
-        break;
+        onStateChange?.call(
+          msg['status'] as String? ?? '',
+          msg['result'] as String? ?? '',
+        );
       case 'error':
         final Map<String, dynamic> err = (msg['error'] as Map)
             .cast<String, dynamic>();

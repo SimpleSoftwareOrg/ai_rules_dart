@@ -1548,4 +1548,81 @@ int f(int n) {
       );
     });
   });
+
+  group('RetryAttempts', () {
+    support.TestFailureSummary failure(String message) =>
+        support.TestFailureSummary(
+          message: message,
+          type: 'TestFailure',
+          stackChain: '',
+        );
+
+    test('a case failing once with retry: 2 passes on its second attempt', () {
+      final lines = <String>[];
+      final attempts = runner.RetryAttempts(
+        reportName: 'flaky case',
+        retry: 2,
+        log: lines.add,
+      );
+      attempts.onStateChange('running', 'success');
+      attempts.noteFailure(failure('first attempt failed'));
+      attempts.onStateChange('complete', 'failure');
+      attempts.onStateChange('running', 'success');
+      attempts.onStateChange('complete', 'success');
+
+      expect(attempts.attempts, 2);
+      expect(lines, ['flutter_test: flaky case: attempt 2 of 3']);
+      expect(attempts.failure, isNull);
+    });
+
+    test(
+      'a case that always fails runs three times and keeps only the last '
+      'failure',
+      () {
+        final lines = <String>[];
+        final attempts = runner.RetryAttempts(
+          reportName: 'always fails',
+          retry: 2,
+          log: lines.add,
+        );
+        for (var i = 1; i <= 3; i++) {
+          attempts.onStateChange('running', 'success');
+          attempts.noteFailure(failure('attempt $i failed'));
+          attempts.onStateChange('complete', 'failure');
+        }
+
+        expect(attempts.attempts, 3);
+        expect(lines, [
+          'flutter_test: always fails: attempt 2 of 3',
+          'flutter_test: always fails: attempt 3 of 3',
+        ]);
+        expect(attempts.failure?.message, 'attempt 3 failed');
+      },
+    );
+
+    test('noRetry is carried in the initial handshake', () {
+      final Map<String, Object?> metadata = support.defaultSuiteMetadata(
+        'none',
+        const {},
+      );
+      expect(
+        runner.buildInitialMessage(
+          testPath: 'test/widget_test.dart',
+          metadata: metadata,
+          platform: const {},
+          noRetry: false,
+        )['noRetry'],
+        isFalse,
+      );
+      expect(
+        runner.buildInitialMessage(
+          testPath: 'test/widget_test.dart',
+          metadata: metadata,
+          platform: const {},
+          noRetry: true,
+        )['noRetry'],
+        isTrue,
+      );
+    });
+  });
 }

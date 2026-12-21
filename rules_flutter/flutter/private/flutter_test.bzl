@@ -340,11 +340,30 @@ def _test_snapshot_dir(ctx):
                 return snap
     return None
 
+def _dart_test_yaml_json(ctx):
+    """Converts the project's `dart_test.yaml` to JSON in a build action, or None without one."""
+    yaml = ctx.file.dart_test_yaml_file
+    if not yaml:
+        return None
+    output = ctx.actions.declare_file(ctx.label.name + ".dart_test.yaml.json")
+    ctx.actions.run_shell(
+        command = '"$1" --batch "$2" > "$3"',
+        arguments = [ctx.file._yaml2json.path, yaml.path, output.path],
+        inputs = [yaml],
+        tools = [ctx.file._yaml2json],
+        outputs = [output],
+        mnemonic = "DartTestYamlToJson",
+        progress_message = "Converting dart_test.yaml for %s" % ctx.label,
+        toolchain = None,
+    )
+    return output
+
 def _flutter_test_run(ctx, artifacts, native_assets, sources):
     # The entrypoint's own `@Tags`, extracted at build time (see
     # `extract_library_tags_action`): the runner injects them as the root
     # group's metadata, so they inherit down to every test in the suite.
     library_tags = extract_library_tags_action(ctx, ctx.file.main)
+    dart_test_yaml = _dart_test_yaml_json(ctx)
 
     # Under `bazel coverage`, build the URI-to-exec-path map and stage
     # instrumented Dart sources into runfiles so the runner emits workspace
@@ -385,6 +404,8 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
             library_tags = library_tags,
             coverage_map = coverage_map,
             coverage_generated = coverage_generated,
+            dart_test_yaml = dart_test_yaml,
+            dart_test_yaml_mode = ctx.attr.dart_test_yaml,
         ),
         selection = _make_test_selection(
             test_path = ctx.file.main.short_path,
@@ -627,6 +648,29 @@ _TEST_ATTRS["_test_snapshot"] = attr.label(
     providers = [BuildSettingInfo],
 )
 
+_TEST_ATTRS["dart_test_yaml"] = attr.string(
+    default = "report",
+    values = ["report", "apply"],
+    doc = "How the test uses the project's `dart_test.yaml` (taken from the " +
+          "`pubspec`'s directory when that is in the test's Bazel package): " +
+          "`\"report\"` (the default) leaves results " +
+          "unchanged and prints the tests its `skip` and `retry` would change; " +
+          "`\"apply\"` uses its `skip`, `timeout`, `retry` and `add_tags` keys " +
+          "at the top level and under `tags:`.",
+)
+_TEST_ATTRS["dart_test_yaml_file"] = attr.label(
+    allow_single_file = [".yaml"],
+    doc = "The project's `dart_test.yaml`, which the `flutter_test` macro sets to " +
+          "the file in the `pubspec`'s directory when that is in the test's Bazel " +
+          "package (the package's directory without one); unset when the project " +
+          "has none. Rarely set directly: name another YAML file to use instead.",
+)
+_TEST_ATTRS["_yaml2json"] = attr.label(
+    default = Label("@rules_dart//dart/pub/private:yaml2json_bin"),
+    allow_single_file = True,
+    cfg = "exec",
+    doc = "The pinned `yaml2json` binary that converts `dart_test.yaml` to JSON.",
+)
 _TEST_ATTRS["enable_impeller"] = attr.bool(
     doc = "Render with Impeller in flutter_tester, as `flutter test " +
           "--enable-impeller` does, instead of software Skia. A test that " +

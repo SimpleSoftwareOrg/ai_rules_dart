@@ -827,6 +827,8 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `asset_transformers` (attribute)
     - `build_name` (attribute)
     - `build_number` (attribute)
+    - `dart_test_yaml` (attribute)
+    - `dart_test_yaml_file` (attribute)
     - `data` (attribute)
     - `defines` (attribute)
     - `deps` (attribute)

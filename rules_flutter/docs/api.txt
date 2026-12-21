@@ -265,6 +265,8 @@
 @rules_flutter//flutter:defs.bzl flutter_test kwarg asset_transformers LABEL_STRING_DICT default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg build_name STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg build_number STRING default=(none)
+@rules_flutter//flutter:defs.bzl flutter_test kwarg dart_test_yaml STRING default="report"
+@rules_flutter//flutter:defs.bzl flutter_test kwarg dart_test_yaml_file LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg data LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg defines STRING_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg deps LABEL_LIST default=(none)
