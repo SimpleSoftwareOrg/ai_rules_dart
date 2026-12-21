@@ -6,11 +6,7 @@ exports_files(
 filegroup(
     name = "windows_runner_srcs",
     srcs = glob(
-        [
-            "windows/*.cpp",
-            "windows/*.cc",
-            "windows/*.c",
-        ],
+        ["windows/*.cpp"],
         allow_empty = True,
     ),
     visibility = ["//flutter:__subpackages__"],
