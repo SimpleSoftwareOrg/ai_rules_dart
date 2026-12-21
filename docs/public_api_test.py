@@ -66,7 +66,7 @@ NEVER_PUBLIC = {"private", "internal", "tests", "test", "testdata", "e2e", "exam
 # Top-level folders of a module that hold its own development tools and docs.
 MODULE_ONLY = {"ai-docs", "dev", "docs", "lint", "third_party", "tool", "tools"}
 # The tools in those folders that users run.
-PUBLIC_TOOLS = ("rules_flutter/tools/apple_pin/", "rules_flutter/tools/doctor/", "rules_flutter/tools/flutter_dev/", "rules_flutter/tools/swiftpm_pin/")
+PUBLIC_TOOLS = ("rules_flutter/tools/apple_pin/", "rules_flutter/tools/doctor/", "rules_flutter/tools/flutter_dev/", "rules_flutter/tools/swiftpm_pin/", "rules_flutter/tools/update_goldens/")
 
 # The Starlark calls whose result is a named kind of API.
 KINDS = {

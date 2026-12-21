@@ -1,0 +1,34 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+dart_library(
+    name = "lib",
+    package_name = "update_goldens",
+    srcs = glob(["lib/**/*.dart"]),
+    visibility = ["//visibility:private"],
+    deps = [
+        "@tool_deps//:args",
+        "@tool_deps//:path",
+    ],
+)
+
+# Updates the goldens of many `flutter_test` targets in one command:
+#   bazel run @rules_flutter//tools/update_goldens -- //app/... //widgets/...
+dart_binary(
+    name = "update_goldens",
+    package_name = "update_goldens",
+    compile_mode = "exe",
+    main = "bin/update_goldens.dart",
+    visibility = ["//visibility:public"],
+    deps = [":lib"],
+)
+
+dart_test(
+    name = "update_goldens_test",
+    size = "small",
+    main = "test/update_goldens_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:path",
+        "@tool_deps//:test",
+    ],
+)

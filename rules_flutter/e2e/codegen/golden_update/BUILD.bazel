@@ -1,0 +1,100 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_test")
+
+_HOST_COMPATIBLE = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+# Stale golden fixtures for the `update_goldens` command in `e2e.yaml`. They
+# are tagged `manual` so `bazel test //...` does not run them; the e2e command
+# updates the three `stale_*_test` goldens, sees `failing_test` fail for
+# another reason, skips `skipped_test` (`no-golden-update`), and leaves out
+# `plain_test` (no `.png` in data and no `matchesGoldenFile`).
+
+flutter_test(
+    name = "stale_1_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    data = ["goldens/stale_1.png"],
+    main = "stale_1_test.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "stale_2_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    data = ["goldens/stale_2.png"],
+    main = "stale_2_test.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "stale_3_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    data = ["goldens/stale_3.png"],
+    main = "stale_3_test.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "failing_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    data = ["goldens/failing.png"],
+    main = "failing_test.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "skipped_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    data = ["goldens/skipped.png"],
+    main = "skipped_test.dart",
+    tags = [
+        "manual",
+        "no-golden-update",
+    ],
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "plain_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    main = "plain_test.dart",
+    tags = ["manual"],
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)

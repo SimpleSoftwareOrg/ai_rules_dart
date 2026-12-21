@@ -33,6 +33,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//dart:dart` | Runs the Dart CLI bundled with the registered Flutter SDK. | `bazel run @rules_flutter//dart:dart -- --version` |
 | `@rules_flutter//tools/apple_pin:apple_pin` | Resolves CocoaPods dependencies via pod install and writes the apple_model pin. | `bazel run @rules_flutter//tools/apple_pin -- --project-dir . --out apple_model.json` |
 | `@rules_flutter//tools/swiftpm_pin:swiftpm_pin` | Resolves Swift Package Manager dependencies and writes the swiftpm_model pin. | `bazel run @rules_flutter//tools/swiftpm_pin -- --project-dir . --out swiftpm_model.json` |
+| `@rules_flutter//tools/update_goldens` | Updates the goldens of many Flutter test targets in one run. | `bazel run @rules_flutter//tools/update_goldens -- //app/... //widgets/...` |
 
 ## Flags
 

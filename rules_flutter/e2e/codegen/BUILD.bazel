@@ -444,6 +444,13 @@ dart_binary(
     main = "tools/update_goldens_check.dart",
 )
 
+# Prepares the git repository the `update_goldens` e2e command reads changed
+# PNGs from in the staged workspace.
+dart_binary(
+    name = "golden_update_git_init",
+    main = "tools/golden_update_git_init.dart",
+)
+
 # --- Localizations (l10n.yaml) ---
 # Exercises: gen-l10n from the project's l10n.yaml, as `flutter test` runs it,
 # with no l10n target here: every test of this package depends on what it
