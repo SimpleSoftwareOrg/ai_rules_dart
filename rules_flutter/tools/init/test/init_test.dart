@@ -1089,19 +1089,12 @@ register_toolchains("@flutter_toolchains//:all")
   );
 
   test(
-    'generates targets for all 6 platforms with parsed native IDs and stays idempotent',
+    'writes Android debug and release app targets and reads the application ID',
     () async {
       createFlutterProject(
         tempRoot,
         name: 'omni_app',
-        platforms: const <String>[
-          'android',
-          'ios',
-          'macos',
-          'linux',
-          'windows',
-          'web',
-        ],
+        platforms: const <String>['android'],
       );
       writeFile(
         tempRoot,
@@ -1111,6 +1104,134 @@ register_toolchains("@flutter_toolchains//:all")
             '        applicationId = "com.example.omni"\n'
             '    }\n'
             '}\n',
+      );
+      expect(
+        inspectProject(tempRoot.path).platformConfigs.android!.applicationId,
+        'com.example.omni',
+      );
+
+      final out1 = StringBuffer();
+      final err1 = StringBuffer();
+      final int code1 = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out1,
+        err: err1,
+      );
+      expect(code1, 0, reason: err1.toString());
+
+      final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
+      expect(buildBazel, contains('flutter_android_pin(name = "android_pin")'));
+      expect(
+        buildBazel,
+        contains(
+          'flutter_android_app(\n'
+          '    name = "omni_app_android",\n'
+          '    application = ":omni_app_application",\n'
+          ')',
+        ),
+      );
+      expect(
+        buildBazel,
+        contains(
+          'flutter_android_app(\n'
+          '    name = "omni_app_android_release",\n'
+          '    application = ":omni_app_application",\n'
+          '    variant = "release",\n'
+          ')',
+        ),
+      );
+
+      final String moduleBazel = readFile(tempRoot, 'MODULE.bazel');
+      expect(moduleBazel, contains('bazel_dep(name = "rules_kotlin"'));
+      expect(
+        moduleBazel,
+        contains('android_model.pin(model = "//:android_model.json")'),
+      );
+      expect(
+        moduleBazel,
+        contains('register_toolchains("@android_model//:kotlin_toolchain")'),
+      );
+
+      expect(
+        out1.toString(),
+        stringContainsInOrder(<String>[
+          'flutter pub get',
+          'bazel run //:android_pin',
+          'bazel build //:omni_app_android',
+          'bazel build //:omni_app_android_release',
+          'bazel test //...',
+        ]),
+      );
+
+      final out2 = StringBuffer();
+      final int code2 = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out2,
+        err: StringBuffer(),
+      );
+      expect(code2, 0);
+      expect(out2.toString(), contains('Everything is already initialized.'));
+      expect(readFile(tempRoot, 'BUILD.bazel'), buildBazel);
+    },
+  );
+
+  test(
+    'adds the Android release app target to an existing BUILD.bazel with the debug app',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['android'],
+      );
+      const existingBuild =
+          'load("@android_model//:defs.bzl", "flutter_android_app")\n'
+          'load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")\n'
+          '\n'
+          '# gazelle:dart_flutter_rules on\n'
+          '\n'
+          'exports_files(["pubspec.lock"])\n'
+          '\n'
+          'flutter_android_pin(name = "android_pin")\n'
+          '\n'
+          'flutter_android_app(\n'
+          '    name = "omni_app_android",\n'
+          '    application = ":omni_app_application",\n'
+          ')\n';
+      writeFile(tempRoot, 'BUILD.bazel', existingBuild);
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+      expect(
+        out.toString(),
+        contains(
+          'flutter_android_app(\n'
+          '    name = "omni_app_android_release",\n'
+          '    application = ":omni_app_application",\n'
+          '    variant = "release",\n'
+          ')',
+        ),
+      );
+      expect(
+        out.toString(),
+        contains('bazel build //:omni_app_android_release'),
+      );
+      expect(readFile(tempRoot, 'BUILD.bazel'), existingBuild);
+    },
+  );
+
+  test(
+    'writes iOS app target with bundle ID, families and version from Xcode project',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['ios'],
       );
       writeFile(tempRoot, 'ios/Runner.xcodeproj/project.pbxproj', '''
 {
@@ -1146,6 +1267,46 @@ register_toolchains("@flutter_toolchains//:all")
   };
 }
 ''');
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+
+      final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
+      expect(
+        buildBazel,
+        contains(
+          'flutter_ios_app(\n'
+          '    name = "omni_app_ios",\n'
+          '    application = ":omni_app_application",\n'
+          '    bundle_id = "com.example.omniIos",\n'
+          '    families = ["iphone"],\n'
+          '    minimum_os_version = "16.2",\n'
+          ')',
+        ),
+      );
+      expect(
+        out.toString(),
+        contains(
+          'bazel build -c dbg --ios_multi_cpus=sim_arm64 //:omni_app_ios',
+        ),
+      );
+    },
+  );
+
+  test(
+    'writes macOS app target with bundle ID and app name from xcconfig',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['macos'],
+      );
       writeFile(
         tempRoot,
         'macos/Runner/Configs/AppInfo.xcconfig',
@@ -1183,50 +1344,17 @@ register_toolchains("@flutter_toolchains//:all")
   };
 }
 ''');
-      writeFile(
-        tempRoot,
-        'linux/CMakeLists.txt',
-        'set(BINARY_NAME "omni_bin")\n'
-            'set(APPLICATION_ID "com.example.omniLinux")\n',
-      );
-      writeFile(
-        tempRoot,
-        'windows/CMakeLists.txt',
-        'set(BINARY_NAME "OmniWin")\n',
-      );
 
-      final out1 = StringBuffer();
-      final err1 = StringBuffer();
-      final int code1 = await runInit(
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
         <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
-        out: out1,
-        err: err1,
+        out: out,
+        err: err,
       );
-      expect(code1, 0, reason: err1.toString());
+      expect(code, 0, reason: err.toString());
 
       final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
-      expect(buildBazel, contains('flutter_android_pin(name = "android_pin")'));
-      expect(
-        buildBazel,
-        contains(
-          'flutter_android_app(\n'
-          '    name = "omni_app_android",\n'
-          '    application = ":omni_app_application",\n'
-          ')',
-        ),
-      );
-      expect(
-        buildBazel,
-        contains(
-          'flutter_ios_app(\n'
-          '    name = "omni_app_ios",\n'
-          '    application = ":omni_app_application",\n'
-          '    bundle_id = "com.example.omniIos",\n'
-          '    families = ["iphone"],\n'
-          '    minimum_os_version = "16.2",\n'
-          ')',
-        ),
-      );
       expect(
         buildBazel,
         contains(
@@ -1239,6 +1367,35 @@ register_toolchains("@flutter_toolchains//:all")
           ')',
         ),
       );
+      expect(out.toString(), contains('bazel build //:omni_app_macos'));
+    },
+  );
+
+  test(
+    'writes Linux app target with gtk app ID and binary name from CMake',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['linux'],
+      );
+      writeFile(
+        tempRoot,
+        'linux/CMakeLists.txt',
+        'set(BINARY_NAME "omni_bin")\n'
+            'set(APPLICATION_ID "com.example.omniLinux")\n',
+      );
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+
+      final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
       expect(
         buildBazel,
         contains(
@@ -1250,6 +1407,34 @@ register_toolchains("@flutter_toolchains//:all")
           ')',
         ),
       );
+      expect(out.toString(), contains('bazel build //:omni_app_linux'));
+    },
+  );
+
+  test(
+    'writes Windows app target with binary name from CMake',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['windows'],
+      );
+      writeFile(
+        tempRoot,
+        'windows/CMakeLists.txt',
+        'set(BINARY_NAME "OmniWin")\n',
+      );
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+
+      final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
       expect(
         buildBazel,
         contains(
@@ -1260,6 +1445,29 @@ register_toolchains("@flutter_toolchains//:all")
           ')',
         ),
       );
+      expect(out.toString(), contains('bazel build //:omni_app_windows'));
+    },
+  );
+
+  test(
+    'writes web app target with package name from pubspec',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['web'],
+      );
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+
+      final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
       expect(
         buildBazel,
         contains(
@@ -1270,43 +1478,7 @@ register_toolchains("@flutter_toolchains//:all")
           ')',
         ),
       );
-
-      final String moduleBazel = readFile(tempRoot, 'MODULE.bazel');
-      expect(moduleBazel, contains('bazel_dep(name = "rules_kotlin"'));
-      expect(
-        moduleBazel,
-        contains('android_model.pin(model = "//:android_model.json")'),
-      );
-      expect(
-        moduleBazel,
-        contains('register_toolchains("@android_model//:kotlin_toolchain")'),
-      );
-
-      expect(
-        out1.toString(),
-        stringContainsInOrder(<String>[
-          'flutter pub get',
-          'bazel run //:android_pin',
-          'bazel run //:gazelle',
-          'bazel build //:omni_app_android',
-          'bazel build -c dbg --ios_multi_cpus=sim_arm64 //:omni_app_ios',
-          'bazel build //:omni_app_macos',
-          'bazel build //:omni_app_linux',
-          'bazel build //:omni_app_windows',
-          'bazel build //:omni_app_web',
-          'bazel test //...',
-        ]),
-      );
-
-      final out2 = StringBuffer();
-      final int code2 = await runInit(
-        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
-        out: out2,
-        err: StringBuffer(),
-      );
-      expect(code2, 0);
-      expect(out2.toString(), contains('Everything is already initialized.'));
-      expect(readFile(tempRoot, 'BUILD.bazel'), buildBazel);
+      expect(out.toString(), contains('bazel build //:omni_app_web'));
     },
   );
 

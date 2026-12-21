@@ -104,6 +104,7 @@ PlatformTargetsPlan planPlatformTargets(
   if (cfg.android != null) {
     final AndroidPlatformInfo android = cfg.android!;
     final appName = '${pkg}_android';
+    final releaseName = '${appName}_release';
     if (!_hasRuleCall(existing, 'flutter_android_pin')) {
       addLoad('@rules_flutter//flutter:android.bzl', 'flutter_android_pin');
       blocks.add('flutter_android_pin(name = "android_pin")');
@@ -116,20 +117,40 @@ PlatformTargetsPlan planPlatformTargets(
       final buf = StringBuffer();
       if (android.flavors.isNotEmpty) {
         buf.writeln(
-          '# Product flavors found (${_commentText(android.flavors.join(', '))}): building the default variant; add flutter_android_app(variant = "<flavor>Debug") for others.',
+          '# Product flavors found (${_commentText(android.flavors.join(', '))}): building the default variants; add flutter_android_app(variant = "<flavor>Debug") or "<flavor>Release" for others.',
         );
         warnings.add(
           'android/app/build.gradle defines productFlavors (${android.flavors.join(', ')}); '
-          'generated default flutter_android_app only.',
+          'generated default flutter_android_app targets only.',
         );
       }
       buf.writeln('flutter_android_app(');
       buf.writeln('    name = "$appName",');
       buf.writeln('    application = ":$appTarget",');
       buf.writeln(')');
+      buf.writeln();
+      buf.writeln('flutter_android_app(');
+      buf.writeln('    name = "$releaseName",');
+      buf.writeln('    application = ":$appTarget",');
+      buf.writeln('    variant = "release",');
+      buf.writeln(')');
       blocks.add(buf.toString());
+    } else if (!_hasRuleCallNamed(
+      existing,
+      'flutter_android_app',
+      releaseName,
+    )) {
+      addLoad('@android_model//:defs.bzl', 'flutter_android_app');
+      blocks.add(
+        'flutter_android_app(\n'
+        '    name = "$releaseName",\n'
+        '    application = ":$appTarget",\n'
+        '    variant = "release",\n'
+        ')',
+      );
     }
     buildCommands.add(labelFor(appName));
+    buildCommands.add(labelFor(releaseName));
   }
 
   if (cfg.ios != null) {
@@ -478,6 +499,24 @@ String? _findExistingRuleName(String stripped, String ruleName) {
     if (nameMatch != null) return nameMatch.group(1);
   }
   return null;
+}
+
+bool _hasRuleCallNamed(
+  String stripped,
+  String ruleName,
+  String targetName,
+) {
+  for (final Match m in RegExp(
+    '\\b${RegExp.escape(ruleName)}\\s*\\(',
+  ).allMatches(stripped)) {
+    final String? body = _balancedParen(stripped, m.end - 1);
+    if (body == null) continue;
+    final Match? nameMatch = RegExp(
+      r'name\s*=\s*["\x27]([^"\x27]+)["\x27]',
+    ).firstMatch(body);
+    if (nameMatch?.group(1) == targetName) return true;
+  }
+  return false;
 }
 
 bool _isSymbolLoaded(String stripped, String bzlLabel, String symbol) {
