@@ -1196,9 +1196,14 @@ can reach (they come before the worker's snapshot), and which no setting turns
 off. `dartaotruntime` starts each module compiler (`DartKernel`,
 `DartKernelBig`, Dart and Flutter modules alike) and each analyzer
 (`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
-`DartAnalyzerSummaryBig`) with an old-generation cap
-(`--old_gen_heap_size`, 1,536 MB, or 3,072 MB in the `Big` pools) and
-two flags. `--new_gen_semi_max_size=8` caps the young generation at 8 MB per
+`DartAnalyzerSummaryBig`) with no old-generation cap: the VM grows the old
+generation as the work needs, as plain `dart` does. An old-generation cap
+(1,536 MB, or 3,072 MB in the `Big` pools) made the VM stop with an
+out-of-memory error (`Exhausted heap space`) on large modules in 1.2.0. The
+memory the rules save comes from two flags and the worker's own eviction
+(`--evict-others-above-mb` and `--max-rss-mb` for the module compiler,
+described below, and `RULES_DART_ANALYSIS_MAX_RSS_MB` for the analyzer).
+`--new_gen_semi_max_size=8` caps the young generation at 8 MB per
 semispace instead of the VM's 32 MB. `--dontneed_on_sweep` has the VM's sweeper
 hand the free space inside partly used heap pages back to the system
 (`madvise`; Windows ignores it). On a 12,810-file Dart and Flutter workspace

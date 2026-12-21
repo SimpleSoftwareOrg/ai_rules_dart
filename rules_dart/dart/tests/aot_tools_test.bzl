@@ -42,7 +42,7 @@ def _check_action(env, action):
     env.expect.that_bool(any([a.endswith(".dill") and "kernel_link" in a for a in action.argv])).equals(False)
     env.expect.that_bool(any([a.endswith("analyzer_summary.dill") for a in action.argv])).equals(False)
 
-    # The first argument after the VM flags (`--old_gen_heap_size=...`, ...) is the snapshot.
+    # The first argument after the VM flags (AOT_WORKER_VM_FLAGS) is the snapshot.
     env.expect.that_bool([a for a in action.argv[1:] if not a.startswith("--")][0].endswith(".aot")).equals(True)
 
 def _actions_run_aot_test_impl(env, target):
@@ -111,6 +111,13 @@ def _assert_non_aot_keeps_sdk_inputs(env, action):
     env.expect.that_bool("vm_platform_strong.dill" in names).equals(True)
     env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(True)
 
+def _assert_analysis_worker_vm_flags(env, action):
+    """Asserts `AOT_WORKER_VM_FLAGS` lead the action, with no old-generation heap cap, then the snapshot."""
+    env.expect.that_bool(any([a.startswith("--old_gen_heap_size") for a in action.argv])).equals(False)
+    for i in range(len(AOT_WORKER_VM_FLAGS)):
+        env.expect.that_str(action.argv[1 + i]).equals(AOT_WORKER_VM_FLAGS[i])
+    env.expect.that_str(action.argv[1 + len(AOT_WORKER_VM_FLAGS)]).contains("analyzer_summary.aot")
+
 def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
     """Asserts default AOT `DartAnalyzerSummary` and `DartAnalyze` omit SDK `lib/` and runtime files."""
     summary_actions = [a for a in target.actions if a.mnemonic in ("DartAnalyzerSummary", "DartAnalyzerSummaryBig")]
@@ -120,11 +127,8 @@ def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
     for action in summary_actions + analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
         is_big = action.mnemonic.endswith("Big")
-        expected_heap = "--old_gen_heap_size=%d" % (3072 if is_big else 1536)
         expected_rss = "2560" if is_big else "1536"
-        env.expect.that_str(action.argv[1]).equals(expected_heap)
-        env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
-        env.expect.that_str(action.argv[3]).equals("--dontneed_on_sweep")
+        _assert_analysis_worker_vm_flags(env, action)
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals(expected_rss)
 
@@ -135,9 +139,7 @@ def _analyze_fallback_omits_sdk_inputs_test_impl(env, target):
     for action in analyze_actions:
         _assert_aot_omits_sdk_sources_and_vm(env, action)
         is_big = action.mnemonic.endswith("Big")
-        env.expect.that_str(action.argv[1]).equals("--old_gen_heap_size=%d" % (3072 if is_big else 1536))
-        env.expect.that_str(action.argv[2]).equals("--new_gen_semi_max_size=8")
-        env.expect.that_str(action.argv[3]).equals("--dontneed_on_sweep")
+        _assert_analysis_worker_vm_flags(env, action)
         env.expect.that_bool(any([a.startswith("--analysis-max-rss-mb=") for a in action.argv])).equals(False)
         env.expect.that_str(action.env.get("RULES_DART_ANALYSIS_MAX_RSS_MB", "")).equals("2560" if is_big else "1536")
 

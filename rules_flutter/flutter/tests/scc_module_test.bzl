@@ -57,7 +57,10 @@ def _merged_impl(ctx):
         asserts.true(env, "--keep-module-min-sources=0" in action.argv, "a small Flutter module disables keeping: %s" % action.argv)
         asserts.true(env, "--evict-others-above-mb=1024" in action.argv, "a small Flutter module uses the small pool soft eviction limit: %s" % action.argv)
         asserts.true(env, "--max-rss-mb=1536" in action.argv, "a small Flutter module uses the small pool hard RSS limit: %s" % action.argv)
-        asserts.true(env, "--old_gen_heap_size=1536" in action.argv, "a small Flutter module caps old-gen heap: %s" % action.argv)
+        asserts.false(env, any([a.startswith("--old_gen_heap_size") for a in action.argv]), "a small Flutter module has no old-generation heap cap: %s" % action.argv)
+        asserts.equals(env, "--new_gen_semi_max_size=8", action.argv[1], "argv[1] is the young generation cap: %s" % action.argv)
+        asserts.equals(env, "--dontneed_on_sweep", action.argv[2], "argv[2] returns swept heap holes to the OS: %s" % action.argv)
+        asserts.true(env, action.argv[3].endswith("module_compiler.aot"), "the snapshot follows the VM flags: %s" % action.argv)
         outs = [f.basename for f in action.outputs.to_list() if f.basename.endswith(".kmod")]
         asserts.equals(env, ["merged.flutter.kmod"], outs)
         asserts.equals(env, _SOURCES, sorted(_flag_values(action.argv, "--source")), "every member's source, named by its member's package")

@@ -99,22 +99,21 @@ def analysis_mnemonic(base, source_count):
     """
     return base + "Big" if source_count >= BIG_ANALYSIS_MIN_SOURCES else base
 
-def analysis_worker_arguments(launch, dart_sdk_info, mnemonic):
+def analysis_worker_arguments(launch, dart_sdk_info):
     """Returns leading startup arguments for `DartAnalyze*` and `DartAnalyzerSummary*` workers.
+
+    The VM has no old-generation heap cap here, so it grows the old generation
+    as the work needs, as plain `dart` does.
 
     Args:
       launch: Struct returned by `aot_tool_launch`.
       dart_sdk_info: The `DartSdkInfo` executing the worker.
-      mnemonic: Action mnemonic from `analysis_mnemonic`.
 
     Returns:
       A list of leading startup arguments before the per-request params file:
-      under `dartaotruntime`, `--old_gen_heap_size=...` and `AOT_WORKER_VM_FLAGS`
-      first.
+      under `dartaotruntime`, `AOT_WORKER_VM_FLAGS` first.
     """
-    is_big = mnemonic.endswith("Big")
-    heap_mb = 3072 if is_big else 1536
-    vm_flags = ["--old_gen_heap_size=%d" % heap_mb] + AOT_WORKER_VM_FLAGS if launch.executable != dart_sdk_info.dart else []
+    vm_flags = AOT_WORKER_VM_FLAGS if launch.executable != dart_sdk_info.dart else []
     return vm_flags + launch.prefix
 
 def analysis_worker_env(dart_sdk_info, beside, mnemonic):
@@ -1235,7 +1234,7 @@ def _summary_run_action(ctx, info, own_records, action, closure):
     mnemonic = analysis_mnemonic("DartAnalyzerSummary", len(action.srcs))
     ctx.actions.run(
         executable = launch.executable,
-        arguments = analysis_worker_arguments(launch, dart_sdk_info, mnemonic) + [args],
+        arguments = analysis_worker_arguments(launch, dart_sdk_info) + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      action.srcs + action.uncovered_inputs,

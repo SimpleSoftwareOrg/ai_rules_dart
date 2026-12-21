@@ -13,7 +13,7 @@ Verifies on real Bazel actions (without `--experimental_output_paths=strip`) tha
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 load("//dart:utils.bzl", "dart_info")
-load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS", "aot_tool_launch")
 load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect", "library_import_check")
@@ -270,14 +270,15 @@ def _dart_kernel_path_mapping_test_impl(ctx):
     asserts.true(env, compiler != None, "module_compiler.aot is an input")
     if runtime != None:
         asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
-    asserts.equals(env, "--old_gen_heap_size=1536", argv[1], "argv[1] is small pool heap cap")
-    asserts.equals(env, "--new_gen_semi_max_size=8", argv[2], "argv[2] is the young generation cap")
-    asserts.equals(env, "--dontneed_on_sweep", argv[3], "argv[3] returns swept heap holes to the OS")
+    asserts.false(env, any([a.startswith("--old_gen_heap_size") for a in argv]), "DartKernel has no old-generation heap cap")
+    asserts.equals(env, AOT_WORKER_VM_FLAGS, argv[1:3], "argv[1:3] are the worker VM flags")
+    asserts.equals(env, "--new_gen_semi_max_size=8", argv[1], "argv[1] is the young generation cap")
+    asserts.equals(env, "--dontneed_on_sweep", argv[2], "argv[2] returns swept heap holes to the OS")
     if compiler != None:
-        asserts.equals(env, compiler.path, argv[4], "argv[4] is module_compiler.aot path")
-    asserts.equals(env, "--evict-others-above-mb=1024", argv[5], "argv[5] is small pool soft eviction flag")
-    asserts.equals(env, "--max-rss-mb=1536", argv[6], "argv[6] is small pool hard rss cap")
-    asserts.equals(env, "--keep-module-min-sources=0", argv[7], "argv[7] disables module keeping in small pool")
+        asserts.equals(env, compiler.path, argv[3], "argv[3] is module_compiler.aot path")
+    asserts.equals(env, "--evict-others-above-mb=1024", argv[4], "argv[4] is small pool soft eviction flag")
+    asserts.equals(env, "--max-rss-mb=1536", argv[5], "argv[5] is small pool hard rss cap")
+    asserts.equals(env, "--keep-module-min-sources=0", argv[6], "argv[6] disables module keeping in small pool")
 
     kmod = _output_by_suffix(action, ".kmod")
     koutline_raw = _output_by_suffix(action, ".koutline.raw")
@@ -333,18 +334,19 @@ def _dart_kernel_big_path_mapping_test_impl(ctx):
     asserts.true(env, compiler != None, "module_compiler.aot is an input")
     if runtime != None:
         asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
-    asserts.equals(env, "--old_gen_heap_size=3072", argv[1], "argv[1] is big pool heap cap")
-    asserts.equals(env, "--new_gen_semi_max_size=8", argv[2], "argv[2] is the young generation cap")
-    asserts.equals(env, "--dontneed_on_sweep", argv[3], "argv[3] returns swept heap holes to the OS")
+    asserts.false(env, any([a.startswith("--old_gen_heap_size") for a in argv]), "DartKernelBig has no old-generation heap cap")
+    asserts.equals(env, AOT_WORKER_VM_FLAGS, argv[1:3], "argv[1:3] are the worker VM flags")
+    asserts.equals(env, "--new_gen_semi_max_size=8", argv[1], "argv[1] is the young generation cap")
+    asserts.equals(env, "--dontneed_on_sweep", argv[2], "argv[2] returns swept heap holes to the OS")
     if compiler != None:
-        asserts.equals(env, compiler.path, argv[4], "argv[4] is module_compiler.aot path")
-    asserts.equals(env, "--evict-others-above-mb=2048", argv[5], "argv[5] is big pool soft eviction flag")
-    asserts.equals(env, "--max-rss-mb=3072", argv[6], "argv[6] is big pool hard rss cap")
+        asserts.equals(env, compiler.path, argv[3], "argv[3] is module_compiler.aot path")
+    asserts.equals(env, "--evict-others-above-mb=2048", argv[4], "argv[4] is big pool soft eviction flag")
+    asserts.equals(env, "--max-rss-mb=3072", argv[5], "argv[5] is big pool hard rss cap")
     asserts.equals(
         env,
         "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES,
-        argv[7],
-        "argv[7] is DartKernelBig keep threshold flag",
+        argv[6],
+        "argv[6] is DartKernelBig keep threshold flag",
     )
 
     kmod = _output_by_suffix(action, ".kmod")

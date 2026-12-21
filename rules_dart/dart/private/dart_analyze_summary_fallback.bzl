@@ -111,7 +111,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         session_inputs.append(digests)
     ctx.actions.run(
         executable = launch.executable,
-        arguments = analysis_worker_arguments(launch, dart_sdk_info, mnemonic) + [args],
+        arguments = analysis_worker_arguments(launch, dart_sdk_info) + [args],
         inputs = depset(
             direct = launch.inputs + [sdk_summary] +
                      ([baseline] if baseline != None else []),

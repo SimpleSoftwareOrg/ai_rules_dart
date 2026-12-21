@@ -1136,15 +1136,13 @@ def _kmod_args(args, request):
 # Over these megabytes after a request, a module compiler worker drops
 # idle kept modules and the front-end states of other targets and environments,
 # never the one in use (`--evict-others-above-mb`), or drops even the active
-# state when over the hard limit (`--max-rss-mb`). `dartaotruntime` gets
-# `--old_gen_heap_size` in MB per mnemonic pool.
+# state when over the hard limit (`--max-rss-mb`). `dartaotruntime` gets no
+# old-generation heap cap: the VM grows the old generation as the work needs.
 _SMALL_EVICT_OTHERS_ABOVE_MB = 1024
 _SMALL_MAX_RSS_MB = 1536
-_SMALL_OLD_GEN_HEAP_MB = 1536
 
 _BIG_EVICT_OTHERS_ABOVE_MB = 2048
 _BIG_MAX_RSS_MB = 3072
-_BIG_OLD_GEN_HEAP_MB = 3072
 
 # A module of at least `KEEP_MODULE_MIN_SOURCES` sources is one the worker keeps
 # for its next request (the worker's `--keep-module-min-sources`, which
@@ -1187,17 +1185,16 @@ def kernel_keep_args(mnemonic):
     """
     return ["--keep-module-min-sources=%d" % (KEEP_MODULE_MIN_SOURCES if mnemonic == "DartKernelBig" else 0)]
 
-def kernel_worker_vm_flags(mnemonic):
+def kernel_worker_vm_flags():
     """VM flags passed before `module_compiler` to `dartaotruntime`.
 
-    Args:
-      mnemonic: The action's mnemonic, from `kernel_mnemonic`.
+    The VM has no old-generation heap cap here, so it grows the old generation
+    as the work needs, as plain `dart` does.
 
     Returns:
-      A list of VM flags: `--old_gen_heap_size=...`, then `AOT_WORKER_VM_FLAGS`.
+      A list of VM flags: `AOT_WORKER_VM_FLAGS`.
     """
-    mb = _BIG_OLD_GEN_HEAP_MB if mnemonic == "DartKernelBig" else _SMALL_OLD_GEN_HEAP_MB
-    return ["--old_gen_heap_size=%d" % mb] + AOT_WORKER_VM_FLAGS
+    return list(AOT_WORKER_VM_FLAGS)
 
 def kernel_worker_flags(mnemonic):
     """Default worker flags passed after `module_compiler`.
@@ -1226,7 +1223,7 @@ def kernel_worker_startup_args(ctx, tool, mnemonic):
       An `Args` object for the worker startup flags.
     """
     args = ctx.actions.args()
-    args.add_all(kernel_worker_vm_flags(mnemonic))
+    args.add_all(kernel_worker_vm_flags())
     args.add(tool)
     args.add_all(kernel_worker_flags(mnemonic))
     return args
