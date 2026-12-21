@@ -65,6 +65,8 @@ expect "flutter: docs of both modules" flutter 0 inert $'rules_flutter/docs/andr
 expect "flutter: the README's provider tables are tested" flutter 1 "relevant rules_flutter/README.md" "rules_flutter/README.md"
 expect "flutter: rules_flutter docs/api/ is tested by //docs:api_docs_test" flutter 1 "relevant rules_flutter/docs/api/README.md" "rules_flutter/docs/api/README.md"
 expect "flutter: release-pipelines.md is tested by //docs:release_pipelines_doc_test" flutter 1 "relevant rules_flutter/docs/release-pipelines.md" "rules_flutter/docs/release-pipelines.md"
+expect "flutter: crash-symbols.md is tested by //docs:crash_symbols_doc_test" flutter 1 "relevant rules_flutter/docs/crash-symbols.md" "rules_flutter/docs/crash-symbols.md"
+expect "flutter: crash-symbols snippet is tested by //docs:crash_symbols_doc_test" flutter 1 "relevant rules_flutter/docs/snippets/crash-symbols/upload_sentry_symbols.sh" "rules_flutter/docs/snippets/crash-symbols/upload_sentry_symbols.sh"
 expect "flutter: release tooling" flutter 0 inert $'rules_dart/tools/release/lib/floor.dart\nrules_dart/tools/changelog/bin/x.dart\n.github/release.json'
 expect "flutter: rules_dart/dart is a dependency" flutter 1 "relevant rules_dart/dart/private/dart_kernel.bzl" $'rules_dart/docs/a.md\nrules_dart/dart/private/dart_kernel.bzl'
 expect "flutter: third_party is a dependency" flutter 1 "relevant rules_dart/third_party/dart_linter/x.dart" "rules_dart/third_party/dart_linter/x.dart"
@@ -93,6 +95,7 @@ expect "others: an Apple workspace is still relevant for flutter" flutter 1 "rel
 expect "others: the README is read by a unit test only" flutter-others 0 inert "rules_flutter/README.md"
 expect "others: docs/api/ is read by a unit test only" flutter-others 0 inert "rules_flutter/docs/api/README.md"
 expect "others: release-pipelines and its snippets are read by a unit test only" flutter-others 0 inert $'rules_flutter/docs/release-pipelines.md\nrules_flutter/docs/snippets/release-pipelines/attest.sh'
+expect "others: crash-symbols and its snippet are read by a unit test only" flutter-others 0 inert $'rules_flutter/docs/crash-symbols.md\nrules_flutter/docs/snippets/crash-symbols/upload_sentry_symbols.sh'
 expect "others: the workflow itself" flutter-others 1 "relevant .github/workflows/flutter-ci.yaml" ".github/workflows/flutter-ci.yaml"
 # The evidence: the legs that skip on this answer name none of the listed workspaces.
 if [ -f "$here/workflows/flutter-ci.yaml" ]; then

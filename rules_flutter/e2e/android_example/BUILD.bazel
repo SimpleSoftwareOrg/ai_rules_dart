@@ -1,5 +1,6 @@
 load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_analysis_test", "dart_test")
@@ -9,6 +10,17 @@ load("@rules_flutter//flutter:web.bzl", "flutter_web_bundle")
 load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
+
+# Keeps this workspace's copy of the documented Sentry upload script equal to
+# the docs snippet shown in rules_flutter/docs/crash-symbols.md.
+# rules_flutter/.bazelignore excludes e2e, so //docs cannot name this file.
+diff_test(
+    name = "upload_sentry_symbols_doc_test",
+    size = "small",
+    failure_message = "rules_flutter/e2e/android_example/scripts/upload_sentry_symbols.sh differs from rules_flutter/docs/snippets/crash-symbols/upload_sentry_symbols.sh, which rules_flutter/docs/crash-symbols.md shows. Copy one over the other.",
+    file1 = "scripts/upload_sentry_symbols.sh",
+    file2 = "@rules_flutter//docs:snippets/crash-symbols/upload_sentry_symbols.sh",
+)
 
 # =============================================================================
 # Shared: Flutter application (Dart compilation)
