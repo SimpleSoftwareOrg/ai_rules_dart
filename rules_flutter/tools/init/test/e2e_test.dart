@@ -238,6 +238,46 @@ Next commands:
     );
   });
 
+  test('accepts a printed build check when init has no tests', () {
+    const output = '''
+Next commands:
+  bazel run //:android_pin
+  bazel build //:init_e2e_android
+  bazel build //...
+''';
+    final InitOutput parsed = parseInitOutput(output);
+    final InitRunPlan plan = planInitRun(parsed);
+    expect(plan.tests, isEmpty);
+    expect(
+      plan.builds.map((InitCommand c) => c.raw).toList(),
+      <String>[
+        'bazel build //:init_e2e_android',
+        'bazel build //...',
+      ],
+    );
+    expect(plan.builds.last.isBazelBuild, isTrue);
+    // The printed build check already runs with the other builds.
+    expect(initFallbackCheckArgs(plan), isNull);
+
+    // If init printed no wildcard build, e2e falls back to a build check.
+    final InitRunPlan noWildcard = planInitRun(
+      parseInitOutput('''
+Next commands:
+  bazel build //:init_e2e_android
+'''),
+    );
+    expect(initFallbackCheckArgs(noWildcard), <String>['build', '//...']);
+
+    // A plan with test commands never gets a build fallback.
+    final InitRunPlan withTests = planInitRun(
+      parseInitOutput('''
+Next commands:
+  bazel test //...
+'''),
+    );
+    expect(initFallbackCheckArgs(withTests), isNull);
+  });
+
   test('applies only the MODULE.bazel addition and skips other files', () {
     final Directory dir = Directory.systemTemp.createTempSync(
       'init_e2e_apply_',
@@ -389,6 +429,27 @@ FAIL: //:widget_test (see /another/missing/test.log)
     expect(options.bazel, 'bazel');
     expect(options.org, 'dev.rdf');
     expect(options.projectName, 'init_e2e');
+    expect(options.template, 'app');
+    for (final template in <String>[
+      'package',
+      'plugin',
+      'plugin_ffi',
+    ]) {
+      final InitE2eOptions selected = parseInitE2eOptions(
+        <String>['--template=$template'],
+        environment: <String, String>{},
+        fallbackCwd: '/elsewhere',
+      );
+      expect(selected.template, template);
+    }
+    expect(
+      () => parseInitE2eOptions(
+        <String>['--template=module'],
+        environment: <String, String>{},
+        fallbackCwd: '/elsewhere',
+      ),
+      throwsA(isA<InitE2eException>()),
+    );
     final InitE2eOptions explicit = parseInitE2eOptions(
       <String>[
         '--matrix',
@@ -404,5 +465,126 @@ FAIL: //:widget_test (see /another/missing/test.log)
     expect(explicit.rulesDart, '/b/rd');
     expect(explicit.bazel, '/bin/bazel');
     expect(explicit.line, isNull);
+    expect(explicit.template, 'app');
+  });
+
+  test('builds flutter create arguments per template', () {
+    List<String> args(String template) => buildFlutterCreateArgs(
+      template: template,
+      org: 'dev.rdf',
+      projectName: 'init_e2e',
+      projectDir: '/tmp/out/app',
+    );
+    expect(
+      args('app'),
+      <String>[
+        'create',
+        '-t',
+        'app',
+        '--platforms=android,web,linux',
+        '--org',
+        'dev.rdf',
+        '--project-name',
+        'init_e2e',
+        '/tmp/out/app',
+      ],
+    );
+    expect(
+      args('package'),
+      <String>[
+        'create',
+        '-t',
+        'package',
+        '--org',
+        'dev.rdf',
+        '--project-name',
+        'init_e2e',
+        '/tmp/out/app',
+      ],
+    );
+    for (final template in <String>['plugin', 'plugin_ffi']) {
+      expect(
+        args(template),
+        <String>[
+          'create',
+          '-t',
+          template,
+          '--platforms=android,linux',
+          '--org',
+          'dev.rdf',
+          '--project-name',
+          'init_e2e',
+          '/tmp/out/app',
+        ],
+      );
+    }
+    expect(
+      () => buildFlutterCreateArgs(
+        template: 'module',
+        org: 'dev.rdf',
+        projectName: 'init_e2e',
+        projectDir: '/tmp/out/app',
+      ),
+      throwsArgumentError,
+    );
+  });
+
+  test('requires build platforms per template', () {
+    const android = InitCommand(
+      raw: 'bazel build //:init_e2e_android',
+      tokens: <String>[
+        'bazel',
+        'build',
+        '//:init_e2e_android',
+      ],
+    );
+    const androidRelease = InitCommand(
+      raw: 'bazel build //:init_e2e_android_release',
+      tokens: <String>[
+        'bazel',
+        'build',
+        '//:init_e2e_android_release',
+      ],
+    );
+    const linux = InitCommand(
+      raw: 'bazel build //:init_e2e_linux',
+      tokens: <String>[
+        'bazel',
+        'build',
+        '//:init_e2e_linux',
+      ],
+    );
+    const appBuilds = <InitCommand>[
+      android,
+      androidRelease,
+      linux,
+    ];
+    const pluginBuilds = <InitCommand>[
+      InitCommand(
+        raw: 'bazel build //...',
+        tokens: <String>['bazel', 'build', '//...'],
+      ),
+    ];
+    for (final template in <String>[
+      'package',
+      'plugin',
+      'plugin_ffi',
+    ]) {
+      expect(
+        missingInitBuildPlatforms(pluginBuilds, template: template),
+        isEmpty,
+      );
+      expect(
+        missingInitBuildPlatforms(
+          const <InitCommand>[],
+          template: template,
+        ),
+        isEmpty,
+      );
+    }
+    expect(
+      missingInitBuildPlatforms(appBuilds),
+      <String>['web'],
+    );
   });
 }

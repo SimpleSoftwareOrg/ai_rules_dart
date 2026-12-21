@@ -4,6 +4,7 @@ library;
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:rules_flutter_init/src/init_support.dart' as shared;
 import 'package:rules_flutter_init/src/inspect.dart';
 import 'package:rules_flutter_init/src/options.dart';
 import 'package:rules_flutter_init/src/plan.dart';
@@ -80,7 +81,30 @@ Future<int> runInit(
     return 1;
   }
 
+  if (layout.kind == FlutterProjectKind.module) {
+    stderrSink.writeln(
+      'init: `flutter create -t module` (add-to-app) projects are not '
+      'initialized by this tool.',
+    );
+    stderrSink.writeln(
+      '  Build the module as an ordinary `flutter_application` and package it '
+      'for the native host:',
+    );
+    stderrSink.writeln(
+      '  iOS: flutter_ios_xcframeworks (the iOS add-to-app guide in the rules_flutter docs)',
+    );
+    stderrSink.writeln(
+      '  Android AAR: rules_flutter/README.md#android-library-aar-for-a-native-host-app '
+      '(flutter_android_aar)',
+    );
+    return 1;
+  }
+
   final InitPlan plan = buildInitPlan(layout);
+  final filePlan = shared.InitFilePlan(
+    creates: plan.creates,
+    additions: plan.additions,
+  );
   final pubArgs = <String>[
     'run',
     '$rulesFlutterPrefix//flutter:pub',
@@ -106,23 +130,7 @@ Future<int> runInit(
     return 0;
   }
 
-  for (final PlannedFileCreate create in plan.creates) {
-    final file = File(create.absolutePath);
-    file.parent.createSync(recursive: true);
-    file.writeAsStringSync(create.content);
-    stdoutSink.writeln('Created ${create.displayPath}');
-  }
-
-  for (final ExistingFileAddition addition in plan.additions) {
-    stdoutSink.writeln();
-    stdoutSink.writeln(
-      'Existing file left unchanged: ${addition.displayPath} (${addition.reason})',
-    );
-    stdoutSink.writeln('Add to ${addition.displayPath}:');
-    stdoutSink.writeln('---');
-    stdoutSink.writeln(addition.snippet);
-    stdoutSink.writeln('---');
-  }
+  filePlan.write(stdoutSink);
 
   bool hasLock = layout.hasPubspecLock;
   if (!hasLock && options.runPub && plan.canRunPubGet) {
@@ -170,6 +178,7 @@ Future<int> runInit(
   }
 
   _printWarnings(stdoutSink, plan.warnings);
+  _printNotes(stdoutSink, plan.notes);
 
   _printNextCommands(
     stdoutSink,
@@ -203,21 +212,11 @@ void _printDryRun(
     out.writeln('Everything is already initialized.');
   }
 
-  for (final PlannedFileCreate create in plan.creates) {
-    out.writeln();
-    out.writeln(formatCreateDiff(create));
-  }
-
-  for (final ExistingFileAddition addition in plan.additions) {
-    out.writeln();
-    out.writeln(
-      'Existing file left unchanged: ${addition.displayPath} (${addition.reason})',
-    );
-    out.writeln('Add to ${addition.displayPath}:');
-    out.writeln('---');
-    out.writeln(addition.snippet);
-    out.writeln('---');
-  }
+  final filePlan = shared.InitFilePlan(
+    creates: plan.creates,
+    additions: plan.additions,
+  );
+  filePlan.printDryRun(out);
 
   if (!layout.hasPubspecLock && options.runPub) {
     out.writeln();
@@ -235,6 +234,7 @@ void _printDryRun(
   }
 
   _printWarnings(out, plan.warnings);
+  _printNotes(out, plan.notes);
 
   _printNextCommands(
     out,
@@ -253,6 +253,14 @@ void _printWarnings(StringSink out, List<String> warnings) {
   out.writeln();
   for (final warning in warnings) {
     out.writeln('Warning: $warning');
+  }
+}
+
+void _printNotes(StringSink out, List<String> notes) {
+  if (notes.isEmpty) return;
+  out.writeln();
+  for (final note in notes) {
+    out.writeln('Note: $note');
   }
 }
 
@@ -311,10 +319,14 @@ void _printNextCommands(
   for (final String buildArgs in plan.buildCommands) {
     out.writeln('  ${options.bazel} build $buildArgs');
   }
-  final testTarget = layout.isSubfolder
+  final checkTarget = layout.isSubfolder
       ? '//${layout.packagePrefix}/...'
       : '//...';
-  out.writeln('  ${options.bazel} test $testTarget');
+  if (plan.hasTests) {
+    out.writeln('  ${options.bazel} test $checkTarget');
+  } else {
+    out.writeln('  ${options.bazel} build $checkTarget');
+  }
 }
 
 Future<CommandResult> _defaultCommandRunner(
