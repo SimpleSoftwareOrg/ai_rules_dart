@@ -449,6 +449,7 @@ dart_binary(
         "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
+        "vm_options.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "exe",
@@ -469,6 +470,7 @@ dart_binary(
     srcs = [
         "private_home.dart",
         "test_runner_workspace.dart",
+        "vm_options.dart",
         "windows_job.dart",
     ],
     code_assets_from_deps = False,
@@ -521,6 +523,7 @@ dart_test(
         "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
+        "vm_options.dart",
     ],
     args = [
         "$(rlocationpath :test_runner)",
@@ -558,6 +561,7 @@ dart_test(
         "test_runner_coverage_vm.dart",
         "test_runner_packages.dart",
         "test_runner_workspace.dart",
+        "vm_options.dart",
     ],
     main = "test_runner_cleanup_test.dart",
     deps = [
@@ -1580,6 +1584,7 @@ dart_test(
         "kernel_launcher.dart",
         "private_home.dart",
         "test_runner_workspace.dart",
+        "vm_options.dart",
         "windows_job.dart",
     ],
     # The launcher binary itself: the signal tests start it and signal it.

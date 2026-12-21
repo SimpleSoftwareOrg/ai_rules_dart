@@ -9,6 +9,7 @@ import 'test_runner_coverage.dart';
 import 'test_runner_coverage_vm.dart';
 import 'test_runner_packages.dart';
 import 'test_runner_workspace.dart' as staging;
+import 'vm_options.dart';
 
 /// Runs a `dart_test`'s pre-compiled kernel with asserts enabled.
 ///
@@ -43,6 +44,12 @@ import 'test_runner_workspace.dart' as staging;
 /// test log, so a failure in one shuffled order can be run again in the same
 /// order. A plain `main` has no cases to shuffle, so every such argument is
 /// taken out before it starts.
+///
+/// `--debug` (only under `bazel run`, where `BUILD_WORKSPACE_DIRECTORY` is
+/// set) starts the VM service and pauses so a debugger can attach before the
+/// test runs. The plain-`main` path waits with `--pause-isolates-on-start`;
+/// the `package:test` path waits with `--pause-after-load` and turns off all
+/// time limits.
 ///
 /// Under `bazel coverage` (`COVERAGE_OUTPUT_FILE` set) the VM is started so
 /// that its isolates can be collected, and the LCOV is written when it exits;
@@ -80,6 +87,16 @@ Future<void> main(List<String> args) async {
       : File(manifest).readAsLinesSync();
   final String? workspace = _workspaceName(env, dillKey);
   final CoverageConfig? coverage = _coverageConfig(env, r);
+  final LauncherArgs launcherArgs;
+  try {
+    launcherArgs = parseLauncherArgs(
+      args,
+      workspaceDir: env['BUILD_WORKSPACE_DIRECTORY'],
+    );
+  } on FormatException catch (e) {
+    stderr.writeln('dart_test: ${e.message}');
+    exit(64);
+  }
 
   // Empty counts as unset, so a test that starts another `dart_test` binary
   // can keep its own runner settings from leaking into the child.
@@ -89,11 +106,12 @@ Future<void> main(List<String> args) async {
       await _runDirectly(
         dart,
         dill,
-        args,
+        _withoutSeedFlags(launcherArgs.rest),
         manifest: manifest,
         manifestLines: manifestLines,
         workspace: workspace,
         coverage: coverage,
+        debug: launcherArgs.debug,
       ),
     );
   }
@@ -127,7 +145,9 @@ Future<void> main(List<String> args) async {
         manifestLines: manifestLines,
         workspace: workspace,
       ),
-      args: args,
+      args: launcherArgs.rest,
+      seed: launcherArgs.seed,
+      debug: launcherArgs.debug,
       coverage: coverage,
     ),
   );
@@ -173,7 +193,10 @@ void deleteScratchQuietly(FileSystemEntity entity) =>
 ///
 /// Returns 1 with an error message on stderr if an unsupported feature was
 /// requested, or null if the test can proceed.
-int? _checkPlainMainRequirements(Map<String, String> env) {
+int? _checkPlainMainRequirements(
+  Map<String, String> env, {
+  bool debug = false,
+}) {
   if (env.containsKey('TESTBRIDGE_TEST_ONLY')) {
     stderr.writeln(
       'dart_test: --test_filter needs a test written with package:test; this '
@@ -181,7 +204,7 @@ int? _checkPlainMainRequirements(Map<String, String> env) {
     );
     return 1;
   }
-  if (env.containsKey('TEST_TOTAL_SHARDS')) {
+  if (!debug && env.containsKey('TEST_TOTAL_SHARDS')) {
     stderr.writeln(
       'dart_test: shard_count needs a test written with package:test; this '
       'one has a plain main() and cannot be split.',
@@ -207,6 +230,24 @@ int? _checkPlainMainRequirements(Map<String, String> env) {
   return null;
 }
 
+/// The VM command line for a plain `main()` run.
+List<String> directVmCommand({
+  required String dart,
+  required String packageConfig,
+  required String dill,
+  required List<String> args,
+  bool debug = false,
+  List<String> coverageFlags = const [],
+}) => [
+  dart,
+  ...coverageFlags,
+  if (debug) ...debugPlainMainVmFlags,
+  '--packages=$packageConfig',
+  '--enable-asserts',
+  dill,
+  ...args,
+];
+
 Future<int> _runDirectly(
   String dart,
   String dill,
@@ -215,12 +256,13 @@ Future<int> _runDirectly(
   required List<String>? manifestLines,
   required String? workspace,
   required CoverageConfig? coverage,
+  required bool debug,
 }) async {
   final Map<String, String> env = Platform.environment;
   // A plain `main` has no notion of test cases, so there is nothing to filter,
   // split or select by tag. Running every case anyway would report a filtered or
   // sharded run that never happened.
-  final int? refusal = _checkPlainMainRequirements(env);
+  final int? refusal = _checkPlainMainRequirements(env, debug: debug);
   if (refusal != null) return refusal;
   final bool inPlace = staging.workspaceInPlace(
     manifest: manifest,
@@ -254,15 +296,17 @@ Future<int> _runDirectly(
     packageConfig,
     _packageConfigText(manifest, workspace, manifestLines: manifestLines),
   );
+  final List<String> command = directVmCommand(
+    dart: dart,
+    packageConfig: packageConfig.path,
+    dill: dill,
+    args: args,
+    debug: debug,
+    coverageFlags: coverage?.vmFlags ?? const [],
+  );
   final Process vm = await Process.start(
-    dart,
-    [
-      ...?coverage?.vmFlags,
-      '--packages=${packageConfig.path}',
-      '--enable-asserts',
-      dill,
-      ..._withoutSeedFlags(args),
-    ],
+    command.first,
+    command.sublist(1),
     workingDirectory: _runDirectory(inPlace ? null : scratch.path, env),
     environment: childEnv.isEmpty ? null : childEnv,
     includeParentEnvironment: false,
@@ -322,6 +366,8 @@ Future<int> _runUnderRunner({
   required _SuiteSource source,
   required _SuiteWorkspace workspace,
   required List<String> args,
+  required String? seed,
+  required bool debug,
   required CoverageConfig? coverage,
 }) async {
   final Map<String, String> env = Platform.environment;
@@ -357,28 +403,28 @@ Future<int> _runUnderRunner({
     tmp: tmp,
   );
   final String report = staging.joinPaths(tmp.path, 'results.json');
-  final _LauncherArgs launcherArgs = _splitSeed(args);
+  final List<String> command = suiteVmCommand(
+    dart: vm.dart,
+    runner: vm.runner,
+    precompiled: pre.precompiled,
+    testPath: source.testPath,
+    report: report,
+    env: env,
+    seed: seed,
+    debug: debug,
+    coverageFlags: coverage?.vmFlags ?? const [],
+  );
 
   final Process vmProcess = await Process.start(
-    vm.dart,
-    [
-      ...?coverage?.vmFlags,
-      ...suiteCommand(
-        runner: vm.runner,
-        precompiled: pre.precompiled,
-        testPath: source.testPath,
-        report: report,
-        env: env,
-        seed: launcherArgs.seed,
-      ),
-    ],
+    command.first,
+    command.sublist(1),
     workingDirectory: _runDirectory(inPlace ? null : tmp.path, env),
     environment: {
       ...withoutRulesDartControls(env),
       ..._childRunfilesEnv(env, workspace.manifest),
-      // The test's `main` gets the launcher's arguments less the seed, which
-      // went to the runner above.
-      'RULES_DART_TEST_ARGS': jsonEncode(launcherArgs.rest),
+      // The test's `main` gets the launcher's arguments less the seed and
+      // `--debug`, which went to the runner above.
+      'RULES_DART_TEST_ARGS': jsonEncode(args),
       // The runner reads a per-user config (`~/.dart_test.yaml`, or
       // `%LOCALAPPDATA%\DartTest.yaml`) unless this names one. A path that
       // does not exist means none: a developer's own settings must not change
@@ -619,23 +665,35 @@ const _seedFlag = '--test-randomize-ordering-seed=';
 /// integer (which it reduces to 32 bits and prints back).
 final _seedValue = RegExp(r'^(?:random|[+-]?[0-9]+)$');
 
-/// The launcher's arguments, split into the ordering seed for
-/// `package:test`'s runner, if one was given, and the arguments the test's
-/// own `main` gets.
-typedef _LauncherArgs = ({String? seed, List<String> rest});
+/// The launcher's arguments: the ordering seed for `package:test`'s runner,
+/// whether `--debug` was asked for, and the arguments the test's own `main`
+/// gets.
+typedef LauncherArgs = ({bool debug, String? seed, List<String> rest});
 
-/// The launcher's [args] split into the ordering seed for `package:test`'s
-/// runner and the arguments the test's own `main` gets.
+/// Takes the runner's own options out of [args]: the ordering seed and
+/// `--debug`.
 ///
 /// Every `--test-randomize-ordering-seed=<value>` whose value the runner takes
 /// is taken out of [args]. The last one wins, as a repeated flag does on any
 /// command line, so a seed given with `--test_arg` overrides one in the
-/// target's own `args`. Every other argument, a seed flag with a value the
-/// runner would not take among them, stays where it was.
-_LauncherArgs _splitSeed(List<String> args) {
+/// target's own `args`. A seed flag with a value the runner would not take
+/// stays where it was.
+///
+/// `--debug` is refused unless [workspaceDir] (`BUILD_WORKSPACE_DIRECTORY`) is
+/// set, because a debug run waits for a person and a `bazel test` action has
+/// no person to wait for. Throws [FormatException] for that case.
+LauncherArgs parseLauncherArgs(
+  List<String> args, {
+  required String? workspaceDir,
+}) {
   String? seed;
+  var debug = false;
   final rest = <String>[];
   for (final arg in args) {
+    if (arg == '--debug') {
+      debug = true;
+      continue;
+    }
     final String? value = arg.startsWith(_seedFlag)
         ? arg.substring(_seedFlag.length)
         : null;
@@ -645,7 +703,10 @@ _LauncherArgs _splitSeed(List<String> args) {
       rest.add(arg);
     }
   }
-  return (seed: seed, rest: rest);
+  if (debug && (workspaceDir == null || workspaceDir.isEmpty)) {
+    throw const FormatException('--debug waits for a person; use bazel run');
+  }
+  return (debug: debug, seed: seed, rest: rest);
 }
 
 /// [args] without any `--test-randomize-ordering-seed=...` argument.
@@ -660,6 +721,9 @@ List<String> _withoutSeedFlags(List<String> args) => [
 /// The runner command line for one suite run.
 ///
 /// A [seed] goes to the runner as its one `--test-randomize-ordering-seed`.
+/// Under [debug] the runner waits before the first test (`--pause-after-load`)
+/// and turns off the suite's and cases' time limits, and sharding is skipped
+/// so a sharded target runs every case.
 List<String> suiteCommand({
   required String runner,
   required String precompiled,
@@ -667,6 +731,7 @@ List<String> suiteCommand({
   required String report,
   required Map<String, String> env,
   required String? seed,
+  bool debug = false,
 }) {
   final String? filter = env['TESTBRIDGE_TEST_ONLY'];
   final String? totalShards = env['TEST_TOTAL_SHARDS'];
@@ -686,9 +751,11 @@ List<String> suiteCommand({
     '--precompiled=$precompiled',
     '--reporter=expanded',
     // Bazel's timeout replaces `package:test`'s 30-second default. Not
-    // `none`: in `package:test` a suite-level `none` also overrides the
-    // timeout a test states on its own case, and that one is the author's.
-    '--timeout=${_suiteTimeout(env)}',
+    // `none` normally: in `package:test` a suite-level `none` also overrides
+    // the timeout a test states on its own case, and that one is the author's.
+    // `--debug` waits for a person, so every limit is off then.
+    '--timeout=${debug ? 'none' : _suiteTimeout(env)}',
+    if (debug) '--pause-after-load',
     '--file-reporter=json:$report',
     if (filter != null && filter.isNotEmpty) ...['--name', filter],
     if (includeTags != null && includeTags.isNotEmpty) ...[
@@ -699,7 +766,7 @@ List<String> suiteCommand({
       '--exclude-tags',
       excludeTags,
     ],
-    if (totalShards != null && shardIndex != null) ...[
+    if (!debug && totalShards != null && shardIndex != null) ...[
       '--total-shards',
       totalShards,
       '--shard-index',
@@ -711,6 +778,32 @@ List<String> suiteCommand({
     testPath,
   ];
 }
+
+/// The VM command line for one `package:test` suite run.
+List<String> suiteVmCommand({
+  required String dart,
+  required String runner,
+  required String precompiled,
+  required String testPath,
+  required String report,
+  required Map<String, String> env,
+  required String? seed,
+  bool debug = false,
+  List<String> coverageFlags = const [],
+}) => [
+  dart,
+  ...coverageFlags,
+  if (debug) ...debugVmServiceFlags,
+  ...suiteCommand(
+    runner: runner,
+    precompiled: precompiled,
+    testPath: testPath,
+    report: report,
+    env: env,
+    seed: seed,
+    debug: debug,
+  ),
+];
 
 /// Waits for the suite VM, deleting the combined dill it no longer needs.
 Future<int> _waitForSuite(Process vm, {required File? combined}) async {

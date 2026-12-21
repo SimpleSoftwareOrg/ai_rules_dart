@@ -30,6 +30,11 @@
 /// comparator in the bootstrap reads. It is accepted only under `bazel run`,
 /// where `BUILD_WORKSPACE_DIRECTORY` names a source tree to write to.
 ///
+/// Debugging: `--debug` starts `flutter_tester` with its VM service and
+/// `--start-paused`, prints the service URI in the form IDEs read, and turns
+/// off every time limit while the debugger is attached. It is accepted only
+/// under `bazel run` for the same reason as `--update-goldens`.
+///
 /// Bazel's test protocol wins wherever it has one. The suite's default timeout
 /// is Bazel's own (`TEST_TIMEOUT`), not `package:test`'s 30 seconds; a test's
 /// own `timeout:` still applies — see [suiteTimeout].
@@ -66,10 +71,11 @@ typedef _Shutdown = ({bool killedAfterTimeout, int testerExit});
 bool parseUpdateGoldens(List<String> args, String? workspaceDir) {
   var update = false;
   for (final arg in args) {
+    if (arg == '--debug') continue;
     if (arg != '--update-goldens') {
       throw FormatException(
-        'flutter_test runner: unrecognised argument "$arg". The only '
-        'supported argument is --update-goldens.',
+        'flutter_test runner: unrecognised argument "$arg". The supported '
+        'arguments are --debug and --update-goldens.',
       );
     }
     update = true;
@@ -82,6 +88,32 @@ bool parseUpdateGoldens(List<String> args, String? workspaceDir) {
     );
   }
   return update;
+}
+
+/// Whether `--debug` was asked for, and it was allowed.
+///
+/// [workspaceDir] is `BUILD_WORKSPACE_DIRECTORY`, which `bazel run` sets and
+/// `bazel test` does not. A debug run waits for a person at a breakpoint, so
+/// it is refused under `bazel test`. Throws [FormatException] for an
+/// unrecognised argument or a `--debug` under `bazel test`.
+bool parseDebug(List<String> args, String? workspaceDir) {
+  var debug = false;
+  for (final arg in args) {
+    if (arg == '--update-goldens') continue;
+    if (arg != '--debug') {
+      throw FormatException(
+        'flutter_test runner: unrecognised argument "$arg". The supported '
+        'arguments are --debug and --update-goldens.',
+      );
+    }
+    debug = true;
+  }
+  if (debug && (workspaceDir == null || workspaceDir.isEmpty)) {
+    throw const FormatException(
+      'flutter_test runner: --debug waits for a person; use bazel run',
+    );
+  }
+  return debug;
 }
 
 /// Copies diff images a custom golden comparator wrote beside its `basedir`
@@ -212,6 +244,7 @@ Map<String, Object?> buildInitialMessage({
   required Map<String, Object?> metadata,
   required Map<String, Object?> platform,
   required bool noRetry,
+  bool ignoreTimeouts = false,
 }) => {
   'type': 'initial',
   'metadata': metadata,
@@ -224,7 +257,7 @@ Map<String, Object?> buildInitialMessage({
   'foldTraceOnly': const <String>[],
   'path': testPath,
   'asciiGlyphs': !stdout.supportsAnsiEscapes,
-  'ignoreTimeouts': false,
+  'ignoreTimeouts': ignoreTimeouts,
 };
 
 /// Returns [group] with the entries of every group, nested ones included,
@@ -255,14 +288,15 @@ void main(List<String> args) async {
   final r = Runfiles.create();
 
   final bool updateGoldens;
+  final bool debug;
   final int? seed;
+  final String? workspaceDir =
+      Platform.environment['BUILD_WORKSPACE_DIRECTORY'];
   try {
     final SeedArgs parsed = extractSeed(args);
     seed = parsed.seed;
-    updateGoldens = parseUpdateGoldens(
-      parsed.rest,
-      Platform.environment['BUILD_WORKSPACE_DIRECTORY'],
-    );
+    updateGoldens = parseUpdateGoldens(parsed.rest, workspaceDir);
+    debug = parseDebug(parsed.rest, workspaceDir);
   } on FormatException catch (e) {
     stderr.writeln(e.message);
     exit(64);
@@ -355,7 +389,10 @@ void main(List<String> args) async {
 
   final TestSelection selection;
   try {
-    selection = TestSelection.fromEnvironment(Platform.environment);
+    selection = TestSelection.fromEnvironment(
+      Platform.environment,
+      allShards: debug,
+    );
   } on FormatException catch (e) {
     stderr.writeln('flutter_test runner: ${e.message}');
     exit(64);
@@ -405,6 +442,7 @@ void main(List<String> args) async {
       resolveCoverageSource: resolveCoverageSource,
       branchCoverage: branchCoverage,
       updateGoldens: updateGoldens,
+      debug: debug,
       seed: seed,
       selection: selection,
       libraryTags: libraryTags,
@@ -530,6 +568,7 @@ class FlutterTestRun {
     required this.libraryTags,
     required this.xmlOutput,
     required this.impeller,
+    this.debug = false,
     this.snapshotDir,
     this.snapshotFiles = sharedCoreSnapshot,
     this.coverageUriMap,
@@ -598,6 +637,9 @@ class FlutterTestRun {
 
   /// Whether to update golden files instead of comparing against them.
   final bool updateGoldens;
+
+  /// Whether to start the VM service paused and wait for a debugger.
+  final bool debug;
 
   /// Seed for the case order; null keeps declaration order.
   final int? seed;
@@ -682,6 +724,7 @@ List<String> buildTesterCommand({
   required String dill,
   required bool enableVmService,
   required bool impeller,
+  bool debug = false,
   String? snapshotDir,
   SnapshotFiles snapshotFiles = sharedCoreSnapshot,
 }) {
@@ -694,7 +737,11 @@ List<String> buildTesterCommand({
       '--isolate-snapshot-data=${snapshotFiles.isolateData}',
       '--isolate-snapshot-instr=${snapshotFiles.isolateInstr}',
     ],
-    if (enableVmService) '--vm-service-port=0' else '--disable-vm-service',
+    if (enableVmService || debug)
+      debugVmServicePortFlag
+    else
+      '--disable-vm-service',
+    if (debug) debugStartPausedFlag,
     '--icu-data-file-path=$icu',
     '--enable-checked-mode',
     '--verify-entry-points',
@@ -735,6 +782,13 @@ Future<int> _runOnce(FlutterTestRun run) async {
     effectiveDill = combinedDill.path;
   }
   final _Harness harness = await _Harness.bind();
+  StreamSubscription<ProcessSignal>? interrupt;
+  if (run.debug) {
+    interrupt = ProcessSignal.sigint.watch().listen((_) {
+      harness.killTester();
+      exit(130);
+    });
+  }
   try {
     final int exitCode = await harness.run(run, effectiveDill);
     if (exitCode != 0) {
@@ -745,6 +799,7 @@ Future<int> _runOnce(FlutterTestRun run) async {
     }
     return exitCode;
   } finally {
+    await interrupt?.cancel();
     await harness.dispose();
     if (combinedDill != null && combinedDill.existsSync()) {
       cleanupQuietly(combinedDill.deleteSync);
@@ -765,9 +820,13 @@ class _Harness {
   WebSocket? _ws;
   coverage.CoverageConnection? _coverageConnection;
   bool _socketClosed = false;
+  bool _debug = false;
 
   /// Started when [run] begins; the coverage bound is measured against it.
   final Stopwatch _clock = Stopwatch();
+
+  /// Kills the tester process if it is running.
+  void killTester() => _process?.kill(ProcessSignal.sigkill);
 
   /// Per-channel inbound dispatchers, keyed by inputId.
   final Map<int, void Function(Object?)> _inbound = {};
@@ -867,13 +926,16 @@ class _Harness {
   /// prepared (the base `.dill` pre-appended when the rule shares one).
   Future<int> run(FlutterTestRun run, String effectiveDill) async {
     _clock.start();
+    _debug = run.debug;
+    final bool debug = run.debug;
     final bool hasEmptyScope =
         run.coverageUriMap != null &&
         coverage.hasEmptyCoverageScope(
           run.coverageUriMap!,
           run.coverageManifest,
         );
-    final bool enableVmService = run.coverageOutput != null && !hasEmptyScope;
+    final bool enableVmService =
+        debug || (run.coverageOutput != null && !hasEmptyScope);
     _process = await _spawnTester(
       buildTesterCommand(
         tester: run.tester,
@@ -884,6 +946,7 @@ class _Harness {
         snapshotFiles: run.snapshotFiles,
         enableVmService: enableVmService,
         impeller: run.impeller,
+        debug: debug,
       ),
       run.updateGoldens,
       assetsDir: run.assetsDir,
@@ -892,15 +955,24 @@ class _Harness {
     );
 
     // Capture flutter_tester output so engine errors are visible. In coverage
-    // mode we also need to scan stdout for the VM service URI.
+    // or debug mode we also need to scan stdout for the VM service URI.
     final vmServiceUriCompleter = Completer<Uri>();
-    _watchTesterOutput(_process!, enableVmService, vmServiceUriCompleter);
+    _watchTesterOutput(
+      _process!,
+      enableVmService,
+      vmServiceUriCompleter,
+      debug: debug,
+    );
 
     final ({bool failed, Uri? uri}) coverageService =
-        await _readCoverageServiceUri(enableVmService, vmServiceUriCompleter);
+        await _readCoverageServiceUri(
+          enableVmService,
+          vmServiceUriCompleter,
+          debug: debug,
+        );
     if (coverageService.failed) return 1;
     final Uri? coverageVmServiceUri = coverageService.uri;
-    if (coverageVmServiceUri != null) {
+    if (run.coverageOutput != null && coverageVmServiceUri != null) {
       _coverageConnection = coverage.CoverageConnection.open(
         coverageVmServiceUri,
       );
@@ -920,7 +992,7 @@ class _Harness {
 
     // Send the initial suite handshake.
     final Map<String, Object?> suiteMetadata = defaultSuiteMetadata(
-      suiteTimeout(Platform.environment['TEST_TIMEOUT']),
+      debug ? 'none' : suiteTimeout(Platform.environment['TEST_TIMEOUT']),
       run.libraryTags,
     );
     final DartTestYaml? dartTestYaml = run.dartTestYaml;
@@ -928,21 +1000,26 @@ class _Harness {
         dartTestYaml != null && dartTestYaml.mode == DartTestYamlMode.apply
         ? applyDartTestYaml(suiteMetadata, dartTestYaml)
         : suiteMetadata;
+    if (debug) effectiveMetadata['timeout'] = 'none';
     _send(
       0,
       _initialMessage(
         run.testPath,
         effectiveMetadata,
         noRetry: run.updateGoldens,
+        ignoreTimeouts: debug,
       ),
     );
 
     // Bounded inside Bazel's own budget, like each test below, so a suite that
     // never finishes loading is reported here rather than killed silently.
-    final Map<String, dynamic>? root = await suiteReady.future.timeout(
-      testCeiling(Platform.environment['TEST_TIMEOUT']),
-      onTimeout: () => null,
-    );
+    // A debug run waits for a person, so it has no ceiling.
+    final Map<String, dynamic>? root = debug
+        ? await suiteReady.future
+        : await suiteReady.future.timeout(
+            testCeiling(Platform.environment['TEST_TIMEOUT']),
+            onTimeout: () => null,
+          );
 
     if (root != null && dartTestYaml != null) {
       if (dartTestYaml.mode == DartTestYamlMode.report) {
@@ -974,6 +1051,7 @@ class _Harness {
       coverageManifest: run.coverageManifest,
       resolveCoverageSource: run.resolveCoverageSource,
       coverageConnection: _coverageConnection,
+      debug: debug,
       branchCoverage: run.branchCoverage,
     );
     if (coverageError != null) {
@@ -1065,27 +1143,45 @@ class _Harness {
   }
 
   /// Forwards `flutter_tester`'s stdout/stderr to ours, watching stdout for
-  /// the VM service URI in coverage mode.
+  /// the VM service URI in coverage or debug mode.
   void _watchTesterOutput(
     Process process,
     bool enableVmService,
-    Completer<Uri> vmServiceUriCompleter,
-  ) {
+    Completer<Uri> vmServiceUriCompleter, {
+    required bool debug,
+  }) {
     final vmServicePattern = RegExp(
       r'(?:Observatory|The Dart VM service is) (?:listening on|listening on) (http\S+)',
     );
     process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((line) {
-          stderr.writeln('[flutter_tester] $line');
-          if (enableVmService && !vmServiceUriCompleter.isCompleted) {
-            final RegExpMatch? m = vmServicePattern.firstMatch(line);
-            if (m != null) {
-              vmServiceUriCompleter.complete(Uri.parse(m.group(1)!));
+        .listen(
+          (line) {
+            var announced = false;
+            if (enableVmService && !vmServiceUriCompleter.isCompleted) {
+              final RegExpMatch? m = vmServicePattern.firstMatch(line);
+              if (m != null) {
+                final Uri uri = Uri.parse(m.group(1)!);
+                vmServiceUriCompleter.complete(uri);
+                if (debug) {
+                  stdout.writeln(vmServiceListeningLine(uri));
+                  announced = true;
+                }
+              }
             }
-          }
-        });
+            if (!announced) stderr.writeln('[flutter_tester] $line');
+          },
+          onDone: () {
+            if (enableVmService && !vmServiceUriCompleter.isCompleted) {
+              vmServiceUriCompleter.completeError(
+                StateError(
+                  'flutter_tester exited before the VM service started',
+                ),
+              );
+            }
+          },
+        );
     process.stderr
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -1094,24 +1190,28 @@ class _Harness {
         });
   }
 
-  /// Waits for the VM service URI in coverage mode.
+  /// Waits for the VM service URI in coverage or debug mode.
   ///
   /// A coverage run that cannot reach the VM service cannot produce what it
   /// exists for, so [failed] is set rather than running the whole suite first
   /// and failing at collection.
   Future<({Uri? uri, bool failed})> _readCoverageServiceUri(
     bool enableVmService,
-    Completer<Uri> vmServiceUriCompleter,
-  ) async {
+    Completer<Uri> vmServiceUriCompleter, {
+    required bool debug,
+  }) async {
     if (!enableVmService) return (uri: null, failed: false);
     try {
-      final Uri uri = await vmServiceUriCompleter.future.timeout(
-        const Duration(seconds: 30),
-      );
+      final Uri uri = debug
+          ? await vmServiceUriCompleter.future
+          : await vmServiceUriCompleter.future.timeout(
+              const Duration(seconds: 30),
+            );
       return (uri: uri, failed: false);
     } catch (e) {
       stderr.writeln(
-        'flutter_test (coverage): failed to bring up the VM service: $e',
+        '${debug ? 'flutter_test' : 'flutter_test (coverage)'}: '
+        'failed to bring up the VM service: $e',
       );
       return (uri: null, failed: true);
     }
@@ -1234,12 +1334,14 @@ class _Harness {
   /// reason given. The bound is what is left of the test's `TEST_TIMEOUT`
   /// budget after [elapsed] ([coverageBound]), so a loaded machine that
   /// slows the collection is not failed while the test still had budget.
+  /// Under [debug] the run waits for a person, so there is no bound.
   static Future<String?> _collectCoverage({
     required Duration elapsed,
     required bool enableVmService,
     required Uri? coverageVmServiceUri,
     required String? coverageOutput,
     required List<String> coverageLibraries,
+    required bool debug,
     Map<String, String>? coverageUriMap,
     Set<String>? coverageManifest,
     coverage.SourceFileResolver? resolveCoverageSource,
@@ -1263,7 +1365,7 @@ class _Harness {
       return null;
     }
     try {
-      final coverage.CoverageResult result = await coverage
+      final Future<coverage.CoverageResult> collection = coverage
           .collectCoverageResult(
             coverageVmServiceUri,
             coverageLibraries,
@@ -1272,10 +1374,12 @@ class _Harness {
             uriMap: coverageUriMap,
             manifest: coverageManifest,
             branchCoverage: branchCoverage,
-          )
-          .timeout(
-            coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
           );
+      final coverage.CoverageResult result = await (debug
+          ? collection
+          : collection.timeout(
+              coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
+            ));
       // Every healthy run yields at least one coverable script unless every
       // matched file/line was excluded by `// coverage:ignore-*`. Only an empty
       // VM report means collection reached no source at all.
@@ -1346,10 +1450,13 @@ class _Harness {
   /// a paused coverage run then reaches Bazel's outer test timeout with no
   /// diagnostic of its own.
   Future<_DialBack> _awaitDialBack() async {
-    final _DialBack? outcome = await Future.any([
+    final Future<_DialBack?> wait = Future.any([
       _server.first.then<_DialBack?>(_BootstrapConnected.new),
       _process!.exitCode.then<_DialBack?>(_TesterExited.new),
-    ]).timeout(_dialBackBound, onTimeout: () => null);
+    ]);
+    final _DialBack? outcome = _debug
+        ? await wait
+        : await wait.timeout(_dialBackBound, onTimeout: () => null);
     return outcome ?? const _DialBackTimedOut();
   }
 
@@ -1440,13 +1547,20 @@ class _Harness {
     // without yielding never lets it fire. This ceiling stays just inside
     // Bazel's limit, so a wedged test is named as a failure here instead of the
     // whole target being killed with no word on which test hung. Kill the tester and treat
-    // the socket as gone so the remaining tests bail out fast.
-    final Duration ceiling = testCeiling(Platform.environment['TEST_TIMEOUT']);
-    await _awaitTestCompletion(
-      completer: tracked.completer,
-      ceiling: ceiling,
-      reportName: reportName,
-    );
+    // the socket as gone so the remaining tests bail out fast. Under `--debug`
+    // a person is attached, so there is no ceiling.
+    if (_debug) {
+      await tracked.completer.future;
+    } else {
+      final Duration ceiling = testCeiling(
+        Platform.environment['TEST_TIMEOUT'],
+      );
+      await _awaitTestCompletion(
+        completer: tracked.completer,
+        ceiling: ceiling,
+        reportName: reportName,
+      );
+    }
     _pendingTests.remove(tracked.inputId);
     _inbound.remove(tracked.inputId);
 
@@ -1509,11 +1623,13 @@ class _Harness {
     String testPath,
     Map<String, Object?> metadata, {
     required bool noRetry,
+    bool ignoreTimeouts = false,
   }) => buildInitialMessage(
     testPath: testPath,
     metadata: metadata,
     platform: _suitePlatform(),
     noRetry: noRetry,
+    ignoreTimeouts: ignoreTimeouts,
   );
 
   /// Built-in `Runtime.vm` and `Compiler.kernel` serialize as plain identifiers.

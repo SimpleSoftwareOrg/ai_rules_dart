@@ -12,6 +12,17 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+/// The `flutter_tester` flag that starts its VM service on a free port.
+const String debugVmServicePortFlag = '--vm-service-port=0';
+
+/// The `flutter_tester` flag that pauses the test isolate until a debugger
+/// resumes it.
+const String debugStartPausedFlag = '--start-paused';
+
+/// The line that announces [uri] to a debugger, in the form IDEs read.
+String vmServiceListeningLine(Uri uri) =>
+    'The Dart VM service is listening on $uri';
+
 /// The per-test ceiling the wedged-test backstop waits out.
 ///
 /// Bazel exports the target's timeout in `TEST_TIMEOUT` (seconds), so honour

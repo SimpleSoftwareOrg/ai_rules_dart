@@ -2542,6 +2542,37 @@ bazel coverage --@rules_flutter//flutter:branch_coverage --combined_report=lcov 
 
 Matching `flutter test --coverage` and `package:coverage`, `// coverage:ignore-line`, `// coverage:ignore-start` / `// coverage:ignore-end`, and `// coverage:ignore-file` directives are honoured by default, and unbalanced `ignore-start` / `ignore-end` directives fail coverage collection. Because `flutter_prebuilt_test` has no `deps` or `srcs` attributes, it continues to emit the VM's script URIs rather than workspace paths.
 
+#### Debugging a test
+
+Start a test under `bazel run` with `--debug`. It starts `flutter_tester` with the VM service, pauses before the test runs, prints the address IDEs read, and turns off all time limits:
+
+```sh
+bazel run //:widget_test -- --debug
+```
+
+The runner prints one line such as:
+
+```text
+The Dart VM service is listening on http://127.0.0.1:52345/AbC=/
+```
+
+`--debug` waits for a person, so `bazel test --test_arg=--debug` fails at once with `--debug waits for a person; use bazel run`. It can be combined with `--update-goldens`, and a sharded target runs all its cases. Press Ctrl+C to stop the run; `flutter_tester` ends with it.
+
+In VS Code, add an attach configuration to `.vscode/launch.json` and paste the printed URI as `vmServiceUri`:
+
+```json
+{
+  "name": "Bazel test (debug)",
+  "type": "dart",
+  "request": "attach",
+  "vmServiceUri": "http://127.0.0.1:52345/AbC=/"
+}
+```
+
+Set breakpoints in `lib/` or the test file, start the configuration, and resume when the debugger attaches. In IntelliJ and Android Studio, choose **Run -> Attach to Process** (or **Attach to Dart VM**) and enter the same URI in the Dart VM Service field, set breakpoints, then resume the isolate.
+
+Do not set `DART_VM_OPTIONS`: the Flutter test VM reads it and fails with `Unrecognized flags: ...` instead of starting the test. Use `--debug` instead.
+
 #### Modular compilation and the test action's cache key
 
 Each library in a `flutter_test` closure is compiled once into its own outline kernel (a separate, action-cached build action), and the test action links the entry module against those outlines and runs the resulting kernel under `flutter_tester`. Editing one library therefore recompiles only that library's outline plus the link — other libraries' outlines are reused.

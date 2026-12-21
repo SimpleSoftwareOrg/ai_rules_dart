@@ -12,7 +12,7 @@
 | `retry: <n>` on a case                           | works; for a whole target use `--flaky_test_attempts=<n>` (`flaky = True` gets 3 attempts at the default)                                       |
 | `--timeout <duration>`                           | `size` or `timeout` on the target; a `timeout:` on a case still applies                                                                         |
 | `--coverage-path <file>`                         | `bazel coverage --combined_report=lcov ...`, which writes `bazel-out/_coverage/_coverage_report.dat`                                            |
-| `--pause-after-load`                             | not yet (see also: [#587](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/587))                                                       |
+| `--pause-after-load`                             | `bazel run //<pkg>:<target> -- --debug` (see [Debugging a test](#debugging-a-test))                                                             |
 | `-P`, `--preset`                                 | not yet (see also: [#734](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/734)); a preset the file selects with `add_presets` applies |
 | `-p chrome`                                      | not yet (see also: [#592](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/592))                                                       |
 
@@ -59,7 +59,7 @@ A per-user `~/.dart_test.yaml` is ignored: the runner points
 | `platforms`                                                | error     | Only `vm` is built; another platform fails to load its suite.                                                                                |
 | `compilers`                                                | error     | Leave unset (the default is `kernel`); another compiler fails with the precompiled suite.                                                    |
 | `concurrency`                                              | no effect | One target is one suite; use `--local_test_jobs` across targets.                                                                             |
-| `pause_after_load`                                         | error     | Waits for a debugger; not supported yet ([#587](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/587)).                             |
+| `pause_after_load`                                         | error     | Use `bazel run //<pkg>:<target> -- --debug` instead (see [Debugging a test](#debugging-a-test)).                                             |
 | `run_skipped`                                              | applies   | Runs skipped tests.                                                                                                                          |
 | `reporter`                                                 | no effect | The runner passes `--reporter=expanded`; use `--test_output`.                                                                                |
 | `file_reporters`                                           | applies   | Writes relative to the test's working directory; Bazel does not collect the file. A `json` entry is overridden by the runner's own report.   |
@@ -74,6 +74,49 @@ A per-user `~/.dart_test.yaml` is ignored: the runner points
 
 A malformed file, an unknown value type, a missing `include` file or an unknown
 preset name fails the test before it runs.
+
+## Debugging a test
+
+Start the test under `bazel run` with `--debug`. It starts the VM service, pauses
+before the first test, prints the address IDEs read, and turns off the suite's
+and cases' time limits:
+
+```sh
+bazel run //app:widget_test -- --debug
+```
+
+The runner prints one line such as:
+
+```text
+The Dart VM service is listening on http://127.0.0.1:52345/AbC=/
+```
+
+`--debug` waits for a person, so `bazel test --test_arg=--debug` fails with
+`--debug waits for a person; use bazel run`. It can be combined with
+`--test-randomize-ordering-seed=`; a sharded target runs all its cases.
+
+In VS Code, add an attach configuration to `.vscode/launch.json` and paste the
+printed URI as `vmServiceUri`:
+
+```json
+{
+  "name": "Bazel test (debug)",
+  "type": "dart",
+  "request": "attach",
+  "vmServiceUri": "http://127.0.0.1:52345/AbC=/"
+}
+```
+
+Set breakpoints in `lib/` or the test file, start the configuration, and resume
+when the debugger attaches. In IntelliJ and Android Studio, choose
+**Run -> Attach to Process** (or **Attach to Dart VM**) and enter the same URI
+in the Dart VM Service field, set breakpoints, then resume the isolate. Press
+Ctrl+C in the terminal to stop the run.
+
+Do not set `DART_VM_OPTIONS` for `bazel test` or `bazel run`: the precompiled
+launcher reads it at startup and fails with `Setting VM flags failed:
+Unrecognized flags: ...`. Use `--debug` (or `RULES_DART_VM_OPTIONS` on
+`dart_binary`) instead.
 
 ## Coverage
 
@@ -245,7 +288,8 @@ bazel run -c opt //:bench
 Do not set `DART_VM_OPTIONS` for `bazel test` or `bazel run`. A `dart_test`
 fails when it is set: the precompiled test launcher reads it at startup and
 stops with `Setting VM flags failed: Unrecognized flags: ...`. A compiled `exe`
-binary and the `kernel` launcher read it the same way.
+binary and the `kernel` launcher read it the same way. For tests, use
+`--debug` (see [Debugging a test](#debugging-a-test)).
 
 There is no VM-option attribute on `dart_test` today. `--test_arg` reaches the
 test's `main` (apart from the ordering seed), and `defines` are compile-time.

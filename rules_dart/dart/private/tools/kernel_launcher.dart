@@ -6,7 +6,10 @@ import 'package:runfiles/runfiles.dart';
 
 import 'private_home.dart';
 import 'test_runner_workspace.dart' as staging;
+import 'vm_options.dart';
 import 'windows_job.dart';
+
+export 'vm_options.dart' show launchVmOptions;
 
 /// Runs a `dart_binary(compile_mode = "kernel", launcher = True)` kernel with
 /// the Dart VM that compiled it.
@@ -115,29 +118,6 @@ Future<void> main(List<String> args) async {
 }
 
 void _stderrLine(String line) => stderr.writeln('kernel_launcher: $line');
-
-/// The VM options a run starts with: the launcher config's `vm_options`
-/// (the target's attribute, then the build flag), then the space-separated
-/// `RULES_DART_VM_OPTIONS` environment variable.
-List<String> launchVmOptions(
-  Map<String, dynamic> config,
-  Map<String, String> env,
-) {
-  final options = <String>[];
-  final Object? configured = config['vm_options'];
-  if (configured is List) {
-    for (final Object? option in configured) {
-      if (option is String && option.isNotEmpty) options.add(option);
-    }
-  }
-  final String? fromEnv = env['RULES_DART_VM_OPTIONS'];
-  if (fromEnv != null) {
-    for (final String option in fromEnv.split(RegExp(r'\s+'))) {
-      if (option.isNotEmpty) options.add(option);
-    }
-  }
-  return options;
-}
 
 /// Puts the launcher in a kill-on-close job; a failure is reported, not hidden:
 /// the program still runs, but ending the launcher may leave the VM behind.
