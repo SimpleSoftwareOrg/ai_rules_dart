@@ -111,8 +111,8 @@ flutter_linux_registrant_gen(
 # Approach 1: Flutter-generated runner (flutter_linux_app)
 #
 # Recommended for most users. Requires linux/runner/ from `flutter create`.
-# The macro auto-discovers C++ runner files, uses the flutter create
-# registrant, and assembles the bundle automatically.
+# The macro auto-discovers C++ runner files, generates the plugin registrant
+# from the build graph, and assembles the bundle automatically.
 # =============================================================================
 
 cc_binary(

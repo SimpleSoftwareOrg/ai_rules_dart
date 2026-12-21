@@ -413,6 +413,11 @@ path_package_test_suite(name = "path_package_test")
 
 registrant_twin_test_suite(name = "registrant_twin_test")
 
+test_suite(
+    name = "stale_registrant_test",
+    tests = ["//flutter/tests/stale_registrant_fixture:stale_registrant_test"],
+)
+
 scc_module_test_suite(name = "scc_module_test")
 
 analysis_closure_shape_test_suite(name = "analysis_closure_shape_test")
@@ -856,6 +861,9 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/registrant_twin_fixture/other:BUILD.bazel",
     "//flutter/tests/registrant_twin_fixture/plugin:BUILD.bazel",
     "//flutter/tests/resources_fixture:BUILD.bazel",
+    "//flutter/tests/stale_registrant_fixture:BUILD.bazel",
+    "//flutter/tests/stale_registrant_fixture:stale_registrant_test.bzl",
+    "//flutter/tests/stale_registrant_fixture/linux_plugin:BUILD.bazel",
     "//flutter/tests/scc_arch_guard:BUILD.bazel",
     "//flutter/tests/scc_arch_guard:flutter_pub_scc_target_test.bzl",
     "//flutter/tests/scc_module_fixture:BUILD.bazel",

@@ -215,7 +215,7 @@ The file is older than the plugins of the app. Write it again: run `flutter pub 
 To turn this check off: --features=-flutter_registrant_check
 ```
 
-**Cause:** A checked-in desktop plugin registrant (`generated_plugin_registrant.{cc,h}` or `GeneratedPluginRegistrant.swift`) is older than the plugins in `pubspec.lock`, so calling that plugin at runtime raises `MissingPluginException`.
+**Cause:** A checked-in Linux or Windows plugin registrant (`generated_plugin_registrant.{cc,h}`) is older than the plugins in `pubspec.lock`, so calling that plugin at runtime raises `MissingPluginException`. The default `generated_registrant = True` ignores the checked-in file, so this names a project that sets `generated_registrant = False` or a Tier 2 runner that passes the checked-in file.
 
 **Fix:** Regenerate the desktop registrant with `flutter pub get` in the app directory and commit the updated file:
 

@@ -1,12 +1,19 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 
 # An app whose committed `windows/flutter/generated_plugin_registrant.cc` was
-# written before the native plugin `native_greeter` was added. With
-# `generated_registrant = False` the app compiles that file, and the registrant
-# check fails the build and names the plugin, the file and `flutter pub get`.
-# The plugin has no C++ of its own; the check reads only its metadata. Manual:
-# `bazel test //...` must not build a red target.
+# written before the native plugin `native_greeter` was added.
+#
+# `:app` (`generated_registrant = False`) compiles the committed file: the
+# plugin would be compiled and never registered, so the registrant check fails
+# the build instead. The Windows CI job builds it (it must fail and name the
+# plugin) and with the check off. Manual: `bazel test //...` must not build a
+# red target.
+#
+# `:app_generated` generates its registrant from the plugins, the default, so
+# it registers `native_greeter` although the committed file does not (#454);
+# `registers_native_greeter_test` looks for the registration in its runner.
 
 flutter_application(
     name = "app_flutter",
@@ -25,4 +32,23 @@ flutter_windows_app(
     generated_registrant = False,
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:windows"],
+)
+
+flutter_windows_app(
+    name = "app_generated",
+    application = ":app_flutter",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
+dart_test(
+    name = "registers_native_greeter_test",
+    size = "small",
+    data = [":app_generated"],
+    env = {
+        "APP_BUNDLE": "$(rlocationpath :app_generated)",
+    },
+    main = "test/registers_native_greeter_test.dart",
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = ["@rules_dart//dart/runfiles"],
 )

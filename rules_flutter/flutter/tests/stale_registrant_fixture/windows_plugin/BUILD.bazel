@@ -1,0 +1,17 @@
+load("//flutter:defs.bzl", "flutter_plugin")
+
+package(default_visibility = ["//flutter/tests/stale_registrant_fixture:__pkg__"])
+
+flutter_plugin(
+    name = "windows_plugin",
+    package_name = "stale_windows_plugin",
+    srcs = ["lib/windows_plugin.dart"],
+    platforms = ["windows"],
+    plugin_class = "StaleWindowsPlugin",
+    tags = ["manual"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
