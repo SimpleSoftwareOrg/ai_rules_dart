@@ -315,12 +315,15 @@ objc_library(
     tags = ["manual"],
 )
 
+# Its own empty plist: rules_apple merges an embedded framework's plist into
+# the app's root Info.plist, and the rules_flutter runner template's APP_NAME
+# values would collide with ios/Runner/Info.plist's.
 ios_framework(
     name = "dsym_probe_framework",
     bundle_id = "com.rulesflutter.ios.example.dsymprobe",
     bundle_name = "DsymProbePlugin",
     families = ["iphone"],
-    infoplists = ["@rules_flutter//flutter/private/runners/ios:Info.plist"],
+    infoplists = ["ios/DsymProbe/Info.plist"],
     minimum_os_version = IOS_MINIMUM_OS_VERSION,
     tags = ["manual"],
     deps = [":dsym_probe_objc"],
