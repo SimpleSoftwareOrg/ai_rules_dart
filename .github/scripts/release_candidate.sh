@@ -134,7 +134,9 @@ step_archives() {
     >"$out/archives/rules_dart-v$version.notes.txt" || die "release_prep.sh rules_dart-v$version failed"
   [ -f "$out/archives/$dart_archive" ] || die "release_prep.sh wrote no $dart_archive"
 
-  floor_tool floor set "$version" --root="$clone" >&2 || die "floor set $version failed"
+  local dart_integrity="sha256-$(openssl dgst -sha256 -binary "$out/archives/$dart_archive" | openssl base64 -A)"
+  floor_tool floor set "$version" --integrity="$dart_integrity" --root="$clone" >&2 ||
+    die "floor set $version failed"
   if [ -n "$(g status --porcelain)" ]; then
     g add -A
     GIT_AUTHOR_DATE="$date" GIT_COMMITTER_DATE="$date" g -c user.name=release-candidate \
@@ -145,7 +147,7 @@ rules_flutter takes the floor of its ai_rules_dart dependency to $version, for t
 candidate (RELEASING.md). Made in a scratch clone and never pushed.
 
 Changelog: Requires \`ai_rules_dart\` $version or newer"
-    floor_tool floor verify --base="$commit" --head=HEAD "$version" --root="$clone" >&2 ||
+    floor_tool floor verify --base="$commit" --head=HEAD "$version" --integrity="$dart_integrity" --root="$clone" >&2 ||
       die "floor verify: the floor commit is not exactly \`floor set $version\`"
     floor_commit="$(g rev-parse HEAD)"
     g diff --name-only "$commit" "$floor_commit" >"$out/work/floor.files"

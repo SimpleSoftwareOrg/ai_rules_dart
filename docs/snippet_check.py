@@ -382,6 +382,108 @@ def _check_starlark(
     return tree, errors
 
 
+def _keyword_string(call: ast.Call, name: str) -> str | None:
+    """Returns a string keyword argument of a call, or None."""
+    for kw in call.keywords:
+        if kw.arg == name and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+            return kw.value.value
+    return None
+
+
+def _keyword_strings(call: ast.Call, name: str) -> list[str]:
+    """Returns the string items of a list/tuple keyword argument (or a single string)."""
+    for kw in call.keywords:
+        if kw.arg != name:
+            continue
+        if isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+            return [kw.value.value]
+        if isinstance(kw.value, (ast.List, ast.Tuple)):
+            return [
+                elt.value
+                for elt in kw.value.elts
+                if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+            ]
+    return []
+
+
+def _check_module_override_versions(tree: ast.Module, where: str, block_id: str) -> list[str]:
+    """Requires archive_override strip_prefix/urls to name the bazel_dep version of that module."""
+    errors: list[str] = []
+    deps: dict[str, list[str]] = {}
+    overrides: list[tuple[str, ast.Call]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        if node.func.id == "bazel_dep":
+            name = _keyword_string(node, "name")
+            version = _keyword_string(node, "version")
+            if name is not None and version is not None:
+                deps.setdefault(name, []).append(version)
+        elif node.func.id == "archive_override":
+            module = _keyword_string(node, "module_name")
+            if module is not None:
+                overrides.append((module, node))
+
+    for module, call in overrides:
+        versions = deps.get(module)
+        if not versions:
+            continue
+        module_dir = module[3:] if module.startswith("ai_") else module
+        prefix = _keyword_string(call, "strip_prefix")
+        urls = _keyword_strings(call, "urls") or _keyword_strings(call, "url")
+        prefix_ver: str | None = None
+        if prefix is not None:
+            marker = f"{module_dir}-"
+            prefix_ver = prefix[len(marker):] if prefix.startswith(marker) else prefix
+        url_versions: list[tuple[str, str, str]] = []
+        for url in urls:
+            dir_match = re.search(
+                rf"/{re.escape(module_dir)}-v([^/\"\s]+)/", url
+            )
+            file_match = re.search(
+                rf"/{re.escape(module_dir)}-v([^/\"\s]+)\.tar\.gz", url
+            )
+            url_version = (
+                dir_match.group(1)
+                if dir_match
+                else file_match.group(1) if file_match else "missing"
+            )
+            url_versions.append(
+                (
+                    url,
+                    url_version,
+                    dir_match.group(1) if dir_match else "",
+                    file_match.group(1) if file_match else "",
+                )
+            )
+        for dep_version in versions:
+            want_prefix = f"{module_dir}-{dep_version}"
+            if prefix != want_prefix:
+                override_version = prefix_ver if prefix_ver is not None else "missing"
+                errors.append(
+                    f"{where}: block '{block_id}' bazel_dep {module} version '{dep_version}' does not match "
+                    f"archive_override strip_prefix '{prefix}' (version '{override_version}'); expected '{want_prefix}'"
+                )
+            if not urls:
+                errors.append(
+                    f"{where}: block '{block_id}' bazel_dep {module} version '{dep_version}' has an "
+                    f"archive_override without urls naming '{module_dir}-v{dep_version}'"
+                )
+            want_url = f"{module_dir}-v{dep_version}/{module_dir}-v{dep_version}.tar.gz"
+            for url, url_version, dir_ver, file_ver in url_versions:
+                if not url.endswith(want_url):
+                    override_version = url_version
+                    if dir_ver and dir_ver != dep_version:
+                        override_version = dir_ver
+                    elif file_ver and file_ver != dep_version:
+                        override_version = file_ver
+                    errors.append(
+                        f"{where}: block '{block_id}' bazel_dep {module} version '{dep_version}' does not match "
+                        f"archive_override urls '{url}' (version '{override_version}'); expected '{want_url}'"
+                    )
+    return errors
+
+
 def _check_yaml_block(content: str, where: str) -> tuple[dict | None, list[str]]:
     """Checks YAML syntax with PyYAML (when available) plus a strict stdlib YAML validator."""
     errors: list[str] = []
@@ -676,6 +778,8 @@ def _validate_doc_blocks(
         elif b.lang == "starlark":
             tree, star_errs = _check_starlark(b.content, where, root)
             errors.extend(star_errs)
+            if tree is not None:
+                errors.extend(_check_module_override_versions(tree, where, b.id))
             if tree is not None and b.id in ("start-build", "step-3-build"):
                 build_trees[b.id] = tree
 
@@ -798,6 +902,7 @@ def _rewrite_for_local_checkout(module_text: str, root: pathlib.Path, doc_rel: s
         flags=re.S,
     )
     text = text.replace('version = "<version>"', 'version = "0.0.0"')
+    text = text.replace('version = "<dart-version>"', 'version = "0.0.0"')
     dart_path = (root / "rules_dart").resolve().as_posix()
     overrides = [
         f'local_path_override(\n    module_name = "ai_rules_dart",\n    path = "{dart_path}",\n)\n'

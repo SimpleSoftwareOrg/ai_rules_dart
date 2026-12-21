@@ -29,6 +29,18 @@ fail() {
   exit 1
 }
 sha_hex() { openssl dgst -sha256 "$1" | awk '{print $NF}'; }
+sri() { printf 'sha256-%s' "$(openssl dgst -sha256 -binary "$1" | openssl base64 -A)"; }
+assert_floor_integrity() {
+  local cmd="$1" want="$2"
+  awk -v cmd="$cmd" -v want="--integrity=$want" '
+    $1 == "floor" && $2 == cmd {
+      seen++; ok = 0
+      for (i = 3; i <= NF; i++) if ($i == want) ok = 1
+      if (!ok) { print "bad floor " cmd ": " $0 > "/dev/stderr"; bad = 1 }
+    }
+    END { if (!seen) { print "no floor " cmd > "/dev/stderr"; bad = 1 }; exit bad }
+  ' "$FAKE/floor.calls" || fail "floor $cmd did not get --integrity=$want: $(cat "$FAKE/floor.calls")"
+}
 
 # A fake bazel: `floor set` and `floor verify` of the release tool, and shutdown.
 cat >"$work/bin/bazel" <<'FAKE'
@@ -52,12 +64,14 @@ for a in "$@"; do
 done
 case "$1 $2" in
   "floor set")
+    printf '%s\n' "$*" >>"$FAKE/floor.calls"
     sed -i.bak "s/name = \"ai_rules_dart\", version = \"[^\"]*\"/name = \"ai_rules_dart\", version = \"$version\"/" \
       "$root/rules_flutter/MODULE.bazel"
     rm "$root/rules_flutter/MODULE.bazel.bak"
     echo "floor $version" >"$root/rules_flutter/floor.md"
     ;;
   "floor verify")
+    printf '%s\n' "$*" >>"$FAKE/floor.calls"
     [ ! -f "$FAKE/verify.fail" ] || exit 1
     [ "$(git -C "$root" diff --name-only "$base" "$head" | tr '\n' ' ')" = "rules_flutter/MODULE.bazel rules_flutter/floor.md " ]
     ;;
@@ -234,6 +248,10 @@ for m in rules_dart rules_flutter; do
     fail "candidate.txt lacks the line of $m: $(cat "$out/candidate.txt")"
 done
 grep -qx "commit $cand" "$out/candidate.txt" || fail "candidate.txt lacks the commit"
+dart_sri="$(sri "$out/archives/rules_dart-v1.0.0.tar.gz")"
+assert_floor_integrity set "$dart_sri"
+assert_floor_integrity verify "$dart_sri"
+echo "ok: floor set and floor verify get the archive's integrity"
 floor1="$(sed -n 's/^floor commit \([0-9a-f]*\) .*/\1/p' "$out/candidate.txt")"
 [ -n "$floor1" ] || fail "no floor commit: $(cat "$out/candidate.txt")"
 # rules_dart-v1.0.0 is tagged at $cand (not $floor1), so export-subst matches the candidate commit.
@@ -256,6 +274,8 @@ run --commit="$cand" --out="$work/out2" --step=archives >"$work/a2.log" 2>&1 || 
 for m in rules_dart rules_flutter; do
   cmp -s "$out/archives/$m-v1.0.0.tar.gz" "$work/out2/archives/$m-v1.0.0.tar.gz" || fail "$m differs on a second run"
 done
+assert_floor_integrity set "$dart_sri"
+assert_floor_integrity verify "$dart_sri"
 echo "ok: a second run makes the same bytes"
 
 expect_fail() {

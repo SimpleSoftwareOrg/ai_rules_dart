@@ -24,7 +24,7 @@ startup --windows_enable_symlinks
 ```starlark
 # MODULE.bazel
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "<dart-version>", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",

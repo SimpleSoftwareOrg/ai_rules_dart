@@ -220,6 +220,7 @@ void main() {
     });
   });
 
+  const String floorIntegrity = 'sha256-abc123=';
   group('floor', () {
     late Directory root;
     setUp(() {
@@ -273,7 +274,11 @@ void main() {
       );
     });
     test('set writes one version at every place and check then passes', () {
-      final List<String> changed = setFloor(root.path, '0.29.0');
+      final List<String> changed = setFloor(
+        root.path,
+        '0.29.0',
+        integrity: floorIntegrity,
+      );
       expect(
         changed,
         containsAll([
@@ -291,6 +296,12 @@ void main() {
       ).readAsStringSync();
       expect(RegExp('0\\.29\\.0').allMatches(table), hasLength(3));
       expect(table, isNot(contains('0.28.3')));
+      final String readme = File(p.join(root.path, 'rules_flutter/README.md'))
+          .readAsStringSync();
+      expect(readme, contains('strip_prefix = "rules_dart-0.29.0"'));
+      expect(readme, contains('integrity = "$floorIntegrity"'));
+      expect(readme, contains('rules_dart-v0.29.0/rules_dart-v0.29.0.tar.gz'));
+      expect(readme, isNot(contains('0.28.3')));
       // The other dependency of the unrelated module file is untouched.
       expect(
         File(p.join(root.path, 'rules_flutter/e2e/other/MODULE.bazel'))
@@ -299,7 +310,98 @@ void main() {
       );
     });
     test('refuses a floor that is not a bare version', () {
-      expect(() => setFloor(root.path, 'v0.29.0'), throwsFormatException);
+      expect(
+        () => setFloor(root.path, 'v0.29.0', integrity: floorIntegrity),
+        throwsFormatException,
+      );
+    });
+    test('refuses to rewrite the README override without an integrity', () {
+      expect(
+        () => setFloor(root.path, '0.29.0'),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('integrity'), contains('0.29.0')),
+          ),
+        ),
+      );
+    });
+    test('names the README archive_override version when it disagrees', () {
+      final File readme = File(p.join(root.path, 'rules_flutter/README.md'));
+      readme.writeAsStringSync(
+        readme.readAsStringSync().replaceAll(
+          'rules_dart-0.28.3',
+          'rules_dart-0.27.0',
+        ),
+      );
+      final List<String> problems = checkFloor(root.path);
+      expect(problems, hasLength(1));
+      expect(
+        problems.single,
+        allOf(contains('README.md'), contains('0.27.0'), contains('0.28.3')),
+      );
+    });
+    test('names the README archive_override integrity when it disagrees', () {
+      expect(checkFloor(root.path, integrity: 'sha256-old'), isEmpty);
+      final List<String> problems = checkFloor(
+        root.path,
+        integrity: 'sha256-new=',
+      );
+      expect(problems, hasLength(1));
+      expect(
+        problems.single,
+        allOf(
+          contains('README.md'),
+          contains('integrity'),
+          contains('sha256-new='),
+          contains('sha256-old'),
+        ),
+      );
+    });
+    test('names the README archive_override without integrity', () {
+      final File readme = File(p.join(root.path, 'rules_flutter/README.md'));
+      readme.writeAsStringSync(
+        readme.readAsStringSync().replaceAll(
+          '    integrity = "sha256-old",\n',
+          '',
+        ),
+      );
+      expect(
+        checkFloor(root.path).single,
+        allOf(
+          contains('README.md'),
+          contains('integrity'),
+          contains('no integrity'),
+        ),
+      );
+    });
+    test('names the README archive_override when it is gone', () {
+      final File readme = File(p.join(root.path, 'rules_flutter/README.md'));
+      readme.writeAsStringSync(
+        readme.readAsStringSync().replaceAll(
+          RegExp(r'archive_override\([^)]*\)', dotAll: true),
+          '',
+        ),
+      );
+      expect(
+        checkFloor(root.path).single,
+        allOf(
+          contains('README.md'),
+          contains('archive_override'),
+          contains('gone'),
+        ),
+      );
+      expect(
+        () => setFloor(root.path, '0.29.0', integrity: floorIntegrity),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('archive_override'), contains('gone')),
+          ),
+        ),
+      );
     });
 
     group('verify', () {
@@ -311,7 +413,13 @@ void main() {
       }
 
       Future<List<String>> verify(String head, [String version = '0.29.0']) =>
-          verifyFloorDiff(root.path, base: base, head: head, version: version);
+          verifyFloorDiff(
+            root.path,
+            base: base,
+            head: head,
+            version: version,
+            integrity: floorIntegrity,
+          );
 
       setUp(() async {
         await git(root.path, ['init', '-q']);
@@ -325,14 +433,14 @@ void main() {
       });
 
       test('accepts exactly what floor set writes', () async {
-        setFloor(root.path, '0.29.0');
+        setFloor(root.path, '0.29.0', integrity: floorIntegrity);
         expect(await verify(await commitAll('floor')), isEmpty);
       });
       test('refuses an empty diff', () async {
         expect(await verify(base), ['no file differs between $base and $base']);
       });
       test('refuses a line that rides along in a floor file', () async {
-        setFloor(root.path, '0.29.0');
+        setFloor(root.path, '0.29.0', integrity: floorIntegrity);
         final File readme = File(p.join(root.path, 'rules_flutter/README.md'));
         readme.writeAsStringSync('${readme.readAsStringSync()}\nsneaky\n');
         final List<String> problems = await verify(await commitAll('floor'));
@@ -340,7 +448,7 @@ void main() {
         expect(problems.single, contains('rules_flutter/README.md: differs'));
       });
       test('refuses a file the floor does not write', () async {
-        setFloor(root.path, '0.29.0');
+        setFloor(root.path, '0.29.0', integrity: floorIntegrity);
         File(p.join(root.path, 'rules_flutter/e2e/other/MODULE.bazel'))
             .writeAsStringSync(
               'bazel_dep(name = "bazel_skylib", version = "2")\n',
@@ -349,14 +457,14 @@ void main() {
         expect(problems.single, contains('does not write it'));
       });
       test('refuses a new file', () async {
-        setFloor(root.path, '0.29.0');
+        setFloor(root.path, '0.29.0', integrity: floorIntegrity);
         File(p.join(root.path, 'rules_flutter/extra.txt'))
             .writeAsStringSync('x\n');
         final List<String> added = await verify(await commitAll('floor'));
         expect(added, contains(contains('extra.txt: not a plain')));
       });
       test('refuses a floor site the diff leaves out', () async {
-        setFloor(root.path, '0.29.0');
+        setFloor(root.path, '0.29.0', integrity: floorIntegrity);
         await git(root.path, [
           'checkout',
           '-q',
@@ -371,7 +479,7 @@ void main() {
       test(
         'refuses another version than the one named, and a downgrade',
         () async {
-          setFloor(root.path, '0.29.1');
+          setFloor(root.path, '0.29.1', integrity: floorIntegrity);
           final String head = await commitAll('floor');
           expect(await verify(head), isNotEmpty);
           expect(await verify(head, '0.29.1'), isEmpty);
@@ -957,5 +1065,10 @@ const _sample = <String, String>{
   'README module table':
       '| Every app | `ai_rules_dart` 0.28.3 (repo_name `rules_dart`) | x |',
   'README override snippet':
-      'bazel_dep(name = "ai_rules_dart", version = "0.28.3", repo_name = "r")',
+      'bazel_dep(name = "ai_rules_dart", version = "0.28.3", repo_name = "r")\n'
+      'archive_override(module_name = "ai_rules_dart", '
+      'strip_prefix = "rules_dart-0.28.3",\n'
+      '    integrity = "sha256-old",\n'
+      '    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/'
+      'rules_dart-v0.28.3/rules_dart-v0.28.3.tar.gz"])',
 };
