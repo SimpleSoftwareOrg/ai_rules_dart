@@ -1,0 +1,32 @@
+"E2e test: popular Flutter test packages (alchemist, mocktail, leak tracking, text contrast, web widget test)"
+
+module(name = "rules_flutter_test_libs")
+
+bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "1.3.1", repo_name = "rules_dart")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+
+local_path_override(
+    module_name = "ai_rules_flutter",
+    path = "../..",
+)
+
+local_path_override(
+    module_name = "ai_rules_dart",
+    path = "../../../rules_dart",
+)
+
+flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
+flutter.pub(
+    name = "deps",
+    lock = "//:pubspec.lock",
+)
+use_repo(
+    flutter,
+    "deps",
+    "flutter_chrome_headless_shell",
+    "flutter_toolchains",
+    "flutter_web_sdk",
+)
+
+register_toolchains("@flutter_toolchains//:all")

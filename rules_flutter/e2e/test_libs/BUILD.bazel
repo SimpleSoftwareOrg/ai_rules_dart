@@ -1,0 +1,102 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options")
+load(
+    "@rules_flutter//flutter:defs.bzl",
+    "flutter_integration_test",
+    "flutter_library",
+    "flutter_test",
+)
+
+_COMMON_TEST_DEPS = [
+    ":test_libs_lib",
+    "@deps//:alchemist",
+    "@deps//:flutter",
+    "@deps//:flutter_test",
+    "@deps//:leak_tracker_flutter_testing",
+]
+
+flutter_library(
+    name = "test_libs_lib",
+    package_name = "test_libs",
+    srcs = glob(["lib/**/*.dart"]),
+    visibility = ["//visibility:public"],
+    deps = ["@deps//:flutter"],
+)
+
+# The app's pubspec is named so the bundle holds MaterialIcons and the fonts
+# `flutter_test_config.dart` loads.
+flutter_test(
+    name = "fonts_test",
+    package_name = "test_libs",
+    main = "test/fonts_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = _COMMON_TEST_DEPS,
+)
+
+flutter_test(
+    name = "mocktail_test",
+    package_name = "test_libs",
+    main = "test/mocktail_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = _COMMON_TEST_DEPS + ["@deps//:mocktail"],
+)
+
+flutter_test(
+    name = "leak_tracking_test",
+    package_name = "test_libs",
+    main = "test/leak_tracking_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = _COMMON_TEST_DEPS,
+)
+
+flutter_test(
+    name = "text_contrast_test",
+    package_name = "test_libs",
+    main = "test/text_contrast_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = _COMMON_TEST_DEPS,
+)
+
+# The committed PNGs are stale stand-ins, so the first compare fails; the
+# update rewrites the ones the host compares in the staged copy and the
+# compare then passes.
+flutter_test(
+    name = "alchemist_golden_test",
+    package_name = "test_libs",
+    main = "test/alchemist_golden_test.dart",
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = _COMMON_TEST_DEPS,
+)
+
+flutter_test(
+    name = "tags_test",
+    package_name = "test_libs",
+    main = "test/tags_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = _COMMON_TEST_DEPS,
+)
+
+flutter_integration_test(
+    name = "web_widget_test",
+    package_name = "test_libs",
+    srcs = ["integration_test/web_widget_test.dart"],
+    platform = "web",
+    pubspec = "pubspec.yaml",
+    deps = [
+        ":test_libs_lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    deps = ["@deps//:very_good_analysis"],
+)
+
+dart_analysis_config(
+    name = "analysis_config",
+    options = [":options"],
+)

@@ -1,0 +1,44 @@
+schema: mivr-e2e-spec/1
+commands:
+  # The committed PNGs are stand-ins, so the first compare fails with a pixel
+  # mismatch; the update rewrites the ones the host compares in the staged copy
+  # and the compare then passes.
+  - name: stale alchemist golden fails
+    run: bazel test //:alchemist_golden_test --test_output=errors
+    expect:
+      non_zero: true
+      output_contains:
+        - Pixel test failed
+  - name: update alchemist golden
+    run: bazel run //:alchemist_golden_test -- --update-goldens
+    expect:
+      exit_code: 0
+  - name: updated alchemist golden passes
+    run: bazel test //:alchemist_golden_test --test_output=errors
+    min_tests_executed: 1
+  - name: test all targets
+    run: bazel test //... --test_output=errors
+    min_tests_executed: 7
+  - name: test filter selects one case
+    run: bazel test //:tags_test --test_filter='slow' --test_output=errors
+    min_tests_executed: 1
+  - name: include_tags selects the tagged case
+    run: bazel test //:tags_test --test_env=FLUTTER_TEST_TAGS=slow --test_output=errors
+    min_tests_executed: 1
+  - name: exclude_tags skips the tagged case
+    run: bazel test //:tags_test --test_env=FLUTTER_TEST_EXCLUDE_TAGS=slow --test_output=errors
+    min_tests_executed: 1
+  - name: randomized order seed
+    run: bazel test //:tags_test --test_arg=--test-randomize-ordering-seed=1 --test_output=errors
+    min_tests_executed: 2
+    expect:
+      test_log_contains:
+        - --test-randomize-ordering-seed=1
+  - name: rerun and cap parallel test targets
+    run: bazel test //:text_contrast_test --local_test_jobs=1 --runs_per_test=2 --test_output=errors
+    min_tests_executed: 1
+  - name: collect flutter_test coverage
+    run: bazel coverage //:text_contrast_test --combined_report=lcov --instrumentation_filter='^//:test_libs_lib$' --test_output=errors
+  - name: web widget test in headless Chrome
+    run: bazel test //:web_widget_test --test_output=errors
+    min_tests_executed: 1
