@@ -268,6 +268,22 @@ jobs 54 "9 release / floor / prove success"
 proof 9 "$H2"
 bot 54
 gate pass "the floor proof in a tag run on main" "$M2" 8
+run 56 flutter-tag.yaml refs="$REPO/.github/workflows/flutter-release.yaml@0123,$FLOOR"
+jobs 56 "11 release / examples-pr / prove success"
+proof 11 "$H2"
+bot 56
+gate pass "the floor proof in a Flutter tag run on main" "$M2" 8
+run 56 flutter-tag.yaml refs="$REPO/.github/workflows/flutter-release.yaml@0123" branch=feature
+gate fail "a Flutter tag run on a branch" "$M2" 8
+run 57 flutter-release.yaml branch=rules_flutter-v0.46.0 refs="$FLOOR"
+jobs 57 "12 examples-pr / prove success"
+proof 12 "$H2"
+bot 57
+gate pass "the floor proof in a Flutter release on its tag" "$M2" 8
+run 57 flutter-release.yaml refs="$FLOOR"
+gate fail "the Flutter release workflow on main" "$M2" 8
+run 57 flutter-release.yaml branch=rules_dart-v0.46.0 refs="$FLOOR"
+gate fail "the Flutter release workflow on another module's tag" "$M2" 8
 run 55 dart-ci.yaml refs="$FLOOR"
 jobs 55 "10 floor / prove success"
 proof 10 "$H2"

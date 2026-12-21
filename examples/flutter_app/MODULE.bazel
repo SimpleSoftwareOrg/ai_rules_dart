@@ -2,8 +2,8 @@
 
 module(name = "flutter_app_example")
 
-bazel_dep(name = "ai_rules_flutter", version = "1.1.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_flutter", version = "1.3.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_dart", version = "1.3.1", repo_name = "rules_dart")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_kotlin", version = "2.4.20")
@@ -11,16 +11,16 @@ bazel_dep(name = "rules_java", version = "9.9.0")
 
 archive_override(
     module_name = "ai_rules_flutter",
-    integrity = "sha256-UKB8oCwX4bbc98qRHFFK2DE0PA+aKrgA60BKCDqPQ8k=",
-    strip_prefix = "rules_flutter-1.1.0",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.1.0/rules_flutter-v1.1.0.tar.gz"],
+    integrity = "sha256-Kpz05aZR+EY26oAX3zIcU53inGPwcPlivq8tk+WyoqQ=",
+    strip_prefix = "rules_flutter-1.3.0",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.3.0/rules_flutter-v1.3.0.tar.gz"],
 )
 
 archive_override(
     module_name = "ai_rules_dart",
-    integrity = "sha256-ghgASPT3WY5YxMl3CobaNkSVKx8nat32CeAX2LlZfk0=",
-    strip_prefix = "rules_dart-1.1.0",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.1.0/rules_dart-v1.1.0.tar.gz"],
+    integrity = "sha256-wWF5ixg2dn8nLoCgDdy782EdDxl0J2gkpyXxSj67BKQ=",
+    strip_prefix = "rules_dart-1.3.1",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.3.1/rules_dart-v1.3.1.tar.gz"],
 )
 
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")

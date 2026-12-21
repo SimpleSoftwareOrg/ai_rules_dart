@@ -43,13 +43,30 @@ Commands (each takes --module=rules_dart|rules_flutter)
   floor set X.Y.Z [--integrity=sha256-...]
                          Write that floor at all of them, including the
                          README archive_override URL, strip_prefix and
-                         integrity of the ai_rules_dart release.
+                         integrity of the ai_rules_dart release, and the
+                         examples that depend on ai_rules_dart.
   floor verify --base=REF --head=REF [--integrity=sha256-...] X.Y.Z
                          Exit 0 and print `floor-only X.Y.Z` only when the
                          change from REF to REF is exactly what `floor set
                          X.Y.Z` writes on REF's tree: the same files, the
                          same bytes, nothing else. Else list what differs and
                          exit 1. The floor PR automation refuses with it.
+  examples current --module=M
+                         Print the version all examples name for module M, or
+                         nothing when they disagree or none names it.
+  examples check X.Y.Z --module=M [--integrity=sha256-...]
+                         Fail, listing the places, unless every example that
+                         depends on module M names X.Y.Z in its bazel_dep and
+                         archive_override.
+  examples set X.Y.Z --module=M --integrity=sha256-...
+                         Write X.Y.Z and that release integrity into every
+                         example that depends on module M.
+  examples verify --base=REF --head=REF X.Y.Z --module=M
+                  [--integrity=sha256-...]
+                         Exit 0 and print `examples-only M X.Y.Z` only when
+                         the change from REF to REF is exactly what `examples
+                         set X.Y.Z --module=M` writes on REF's tree. Else list
+                         what differs and exit 1.
   tools build --platform=P --out=DIR [--work=DIR] [--bazel=CMD]
                          Build the module's prebuilt tool set twice, in two
                          consumer workspaces of the checkout with no cache,
@@ -110,6 +127,8 @@ Future<void> main(List<String> args) async {
     switch (command) {
       case 'floor':
         await _floor(root, rest, options);
+      case 'examples':
+        await _examples(root, rest, options);
       case 'tools':
         await _tools(root, rest, options);
       default:
@@ -183,6 +202,97 @@ Future<void> _floor(
   stderr.write(
     'usage: floor check | floor set X.Y.Z [--integrity=sha256-...] | '
     'floor verify --base=REF --head=REF [--integrity=sha256-...] X.Y.Z\n',
+  );
+  exit(2);
+}
+
+Future<void> _examples(
+  String root,
+  List<String> rest,
+  Map<String, String> options,
+) async {
+  final String? asked = options['module'];
+  final String? module = switch (asked) {
+    'rules_dart' || 'ai_rules_dart' => 'ai_rules_dart',
+    'rules_flutter' || 'ai_rules_flutter' => 'ai_rules_flutter',
+    _ => null,
+  };
+  if (module == null) {
+    stderr.writeln(
+      'release: examples needs --module=rules_dart or rules_flutter',
+    );
+    exit(2);
+  }
+  if (rest.length == 1 && rest.first == 'current') {
+    final String? version = exampleVersion(root, module);
+    if (version != null) stdout.writeln(version);
+    return;
+  }
+  if (rest.length == 2 && rest.first == 'check') {
+    final String version = rest.last;
+    final List<String> problems = checkExamples(
+      root,
+      module,
+      version,
+      integrity: options['integrity'],
+    );
+    if (problems.isEmpty) {
+      stdout.writeln('examples $module $version');
+      return;
+    }
+    problems.forEach(stderr.writeln);
+    stderr.writeln(
+      'release: ${problems.length} place(s) do not name $module $version',
+    );
+    exit(1);
+  }
+  if (rest.length == 2 && rest.first == 'set') {
+    final String version = rest.last;
+    final List<String> changed = setExamples(
+      root,
+      module,
+      version,
+      integrity: options['integrity'],
+    );
+    stdout.writeln(
+      'examples $module $version: changed ${changed.length} file(s)',
+    );
+    changed.forEach((f) => stdout.writeln('  $f'));
+    return;
+  }
+  if (rest.length == 2 && rest.first == 'verify') {
+    final String? base = options['base'];
+    final String? head = options['head'];
+    if (base == null || head == null) {
+      stderr.writeln(
+        'release: examples verify needs --base=REF and --head=REF',
+      );
+      exit(2);
+    }
+    final String version = rest.last;
+    final List<String> problems = await verifyExamplesDiff(
+      root,
+      base: base,
+      head: head,
+      module: module,
+      version: version,
+      integrity: options['integrity'],
+    );
+    if (problems.isEmpty) {
+      stdout.writeln('examples-only $module $version');
+      return;
+    }
+    problems.forEach(stderr.writeln);
+    stderr.writeln(
+      'release: $base..$head is not exactly `examples set $version` for '
+      '$module',
+    );
+    exit(1);
+  }
+  stderr.write(
+    'usage: examples current --module=M | examples check X.Y.Z --module=M | '
+    'examples set X.Y.Z --module=M --integrity=sha256-... | examples verify '
+    '--base=REF --head=REF X.Y.Z --module=M [--integrity=sha256-...]\n',
   );
   exit(2);
 }

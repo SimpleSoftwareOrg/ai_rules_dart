@@ -9,8 +9,9 @@
 #   - agent-review.yaml on main, named `agent review PR#<pr> <head>` for this pull request and head (its run-name),
 #     ended in success (it fails when changes are requested);
 #   - the floor pull request's proof (floor_pr.sh, in dart-floor-pr.yaml, which links the CALLING run): a run of
-#     auto-release.yaml, dart-tag.yaml or dart-floor-pr.yaml on main, or of dart-release.yaml on a rules_dart-v* tag,
-#     that calls dart-floor-pr.yaml (its referenced_workflows), with a job `prove` that passed and whose log says
+#     auto-release.yaml, dart-tag.yaml, dart-floor-pr.yaml or flutter-tag.yaml on main, or of dart-release.yaml on a
+#     rules_dart-v* tag or flutter-release.yaml on a rules_flutter-v* tag, that calls dart-floor-pr.yaml (its
+#     referenced_workflows), with a job `prove` that passed and whose log says
 #     `floor_pr: proven: <head> is exactly`. Such a run's name is the workflow's ("Auto release"): nothing else in it
 #     names the pull request or the head.
 # Anyone else with write access can set a status, from their own pull request's workflow too, and can enqueue: their
@@ -87,7 +88,7 @@ jobs:
                     return
                   fi
                   ;;
-                ".github/workflows/auto-release.yaml|main" | ".github/workflows/dart-tag.yaml|main" | ".github/workflows/dart-floor-pr.yaml|main" | ".github/workflows/dart-release.yaml|rules_dart-v"*)
+                ".github/workflows/auto-release.yaml|main" | ".github/workflows/dart-tag.yaml|main" | ".github/workflows/dart-floor-pr.yaml|main" | ".github/workflows/flutter-tag.yaml|main" | ".github/workflows/dart-release.yaml|rules_dart-v"* | ".github/workflows/flutter-release.yaml|rules_flutter-v"*)
                   if [ "$path" != .github/workflows/dart-floor-pr.yaml ] && [[ ",$refs," != *",$REPO/.github/workflows/dart-floor-pr.yaml@"* ]]; then
                     echo "the run $id does not call dart-floor-pr.yaml"
                     return

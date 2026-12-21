@@ -865,6 +865,22 @@ def _validate_doc_blocks(
     return errors
 
 
+def _check_example_modules(root: pathlib.Path) -> list[str]:
+    """Checks the examples' MODULE.bazel against the same Starlark and override rules."""
+    errors: list[str] = []
+    examples = root / "examples"
+    if not examples.is_dir():
+        return errors
+    for module_file in sorted(examples.glob("*/MODULE.bazel")):
+        rel = module_file.relative_to(root).as_posix()
+        text = module_file.read_text(encoding="utf-8")
+        tree, star_errs = _check_starlark(text, rel, root)
+        errors.extend(star_errs)
+        if tree is not None:
+            errors.extend(_check_module_override_versions(tree, rel, "MODULE.bazel"))
+    return errors
+
+
 def check_repo(root: pathlib.Path = ROOT) -> list[str]:
     """Verifies all documented files in [root], returning human-readable errors."""
     errors: list[str] = []
@@ -883,6 +899,7 @@ def check_repo(root: pathlib.Path = ROOT) -> list[str]:
             errors.extend(_check_markdown_links(doc_path, rel_path, end_marker="## Why build Flutter with Bazel"))
         else:
             errors.extend(_check_markdown_links(doc_path, rel_path))
+    errors.extend(_check_example_modules(root))
     return errors
 
 
