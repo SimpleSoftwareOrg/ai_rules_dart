@@ -67,6 +67,72 @@ void main() {
     }
   }
 
+  String moduleWithGazelle(String gazelleLine) =>
+      'module(name = "counter_app")\n'
+      'bazel_dep(name = "ai_rules_flutter", version = "0.51.0", repo_name = "rules_flutter")\n'
+      'bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")\n'
+      '$gazelleLine\n'
+      'flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")\n'
+      'flutter.toolchain(flutter_version = "3.47.9")\n'
+      'flutter.pub(name = "deps", lock = "//:pubspec.lock")\n'
+      'use_repo(flutter, "deps", "flutter_toolchains")\n'
+      'register_toolchains("@flutter_toolchains//:all")\n';
+
+  String buildWithDirectives(List<String> directives) =>
+      '${directives.join('\n')}\n'
+      'exports_files(["pubspec.lock"])\n'
+      '\n'
+      'load("@gazelle//:def.bzl", "gazelle", "gazelle_binary")\n'
+      '\n'
+      'gazelle_binary(\n'
+      '    name = "gazelle_bin",\n'
+      '    languages = ["@rules_dart//gazelle/dart"],\n'
+      '    tags = ["manual"],\n'
+      ')\n'
+      '\n'
+      'gazelle(\n'
+      '    name = "gazelle",\n'
+      '    data = ["@deps//flutter:plugins.json"],\n'
+      '    gazelle = "gazelle_bin",\n'
+      '    tags = ["manual"],\n'
+      ')\n';
+
+  Future<String> dryRun(
+    Directory dir, {
+    List<String> args = const <String>[],
+  }) async {
+    final out = StringBuffer();
+    final err = StringBuffer();
+    final int code = await runInit(
+      <String>['--cwd=${dir.path}', '--dry-run', ...args],
+      out: out,
+      err: err,
+      commandRunner:
+          (
+            String executable,
+            List<String> arguments, {
+            required String workingDirectory,
+          }) {
+            fail('dry-run must not run subprocesses: $arguments');
+          },
+    );
+    expect(code, 0, reason: err.toString());
+    return out.toString();
+  }
+
+  Future<String> dryRunProject(
+    Directory dir, {
+    required String module,
+    String? build,
+  }) {
+    createFlutterProject(dir, platforms: const <String>[]);
+    writeFile(dir, 'MODULE.bazel', module);
+    if (build != null) {
+      writeFile(dir, 'BUILD.bazel', build);
+    }
+    return dryRun(dir);
+  }
+
   test(
     'initializes a fresh Flutter project and preserves existing files',
     () async {
@@ -352,6 +418,377 @@ register_toolchains("@flutter_toolchains//:all")
         contains('Existing file left unchanged: .gitignore'),
       );
       expect(out.toString(), contains('Next commands:'));
+    },
+  );
+
+  test(
+    '--dry-run prints the Gazelle Would run message and writes nothing',
+    () async {
+      final String module = moduleWithGazelle(
+        'bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String build = buildWithDirectives(
+        const <String>['# gazelle:dart_flutter_rules on'],
+      );
+      createFlutterProject(tempRoot, platforms: const <String>[]);
+      writeFile(tempRoot, 'MODULE.bazel', module);
+      writeFile(tempRoot, 'BUILD.bazel', build);
+
+      final String out = await dryRun(tempRoot);
+      expect(
+        out,
+        contains(
+          'Dry run in ${p.canonicalize(tempRoot.path)} (no files written):',
+        ),
+      );
+      expect(out.split('\n'), contains('Would run: bazel run //:gazelle'));
+      for (final relPath in const <String>[
+        '.bazelversion',
+        '.bazelrc',
+        '.gitignore',
+        'analysis_options.yaml',
+      ]) {
+        expect(File(p.join(tempRoot.path, relPath)).existsSync(), isFalse);
+      }
+      expect(readFile(tempRoot, 'MODULE.bazel'), module);
+      expect(readFile(tempRoot, 'BUILD.bazel'), build);
+
+      final String noGazelleOut = await dryRun(
+        tempRoot,
+        args: const <String>['--no-gazelle'],
+      );
+      expect(
+        noGazelleOut,
+        isNot(contains('Would run: bazel run //:gazelle')),
+      );
+
+      File(p.join(tempRoot.path, 'pubspec.lock')).deleteSync();
+      final String noPubOut = await dryRun(
+        tempRoot,
+        args: const <String>['--no-pub'],
+      );
+      expect(noPubOut, isNot(contains('Would run: bazel run //:gazelle')));
+
+      final String pubThenGazelleOut = await dryRun(tempRoot);
+      expect(
+        pubThenGazelleOut,
+        contains('Would run: bazel run //:gazelle'),
+      );
+      expect(
+        File(p.join(tempRoot.path, '.bazelversion')).existsSync(),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'handles comments around triple-quoted Starlark strings',
+    () async {
+      final String doubleQuotedModule = moduleWithGazelle(
+        '"""note: say "hi # not a comment"""; '
+        'bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String doubleQuotedOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'double_quoted')),
+        module: doubleQuotedModule,
+      );
+      expect(
+        doubleQuotedOut,
+        isNot(contains('Existing file left unchanged: MODULE.bazel')),
+      );
+      expect(
+        doubleQuotedOut,
+        isNot(contains('bazel_dep(name = "gazelle"')),
+      );
+
+      final String singleQuotedModule = moduleWithGazelle(
+        "'''note: say 'hi # not a comment'''; "
+        'bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String singleQuotedOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'single_quoted')),
+        module: singleQuotedModule,
+      );
+      expect(
+        singleQuotedOut,
+        isNot(contains('Existing file left unchanged: MODULE.bazel')),
+      );
+      expect(
+        singleQuotedOut,
+        isNot(contains('bazel_dep(name = "gazelle"')),
+      );
+
+      final String commentedModule = moduleWithGazelle(
+        '# bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String commentedOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'commented')),
+        module: commentedModule,
+      );
+      expect(
+        commentedOut,
+        contains('Existing file left unchanged: MODULE.bazel'),
+      );
+      expect(commentedOut, contains('bazel_dep(name = "gazelle"'));
+
+      final String trailingCommentModule = moduleWithGazelle(
+        '"""note""" # bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String trailingCommentOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'trailing_comment')),
+        module: trailingCommentModule,
+      );
+      expect(
+        trailingCommentOut,
+        contains('Existing file left unchanged: MODULE.bazel'),
+      );
+
+      final String unterminatedDoubleModule = moduleWithGazelle(
+        '"""unterminated " # bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String unterminatedDoubleOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'unterminated_double')),
+        module: unterminatedDoubleModule,
+      );
+      expect(
+        unterminatedDoubleOut,
+        isNot(contains('Existing file left unchanged: MODULE.bazel')),
+      );
+
+      final String unterminatedSingleModule = moduleWithGazelle(
+        '\'\'\'unterminated \' # bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String unterminatedSingleOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'unterminated_single')),
+        module: unterminatedSingleModule,
+      );
+      expect(
+        unterminatedSingleOut,
+        isNot(contains('Existing file left unchanged: MODULE.bazel')),
+      );
+    },
+  );
+
+  test(
+    'balances parentheses inside triple-quoted flutter.pub arguments',
+    () async {
+      const doubleQuotedModule =
+          'module(name = "counter_app")\n'
+          'bazel_dep(name = "ai_rules_flutter", version = "0.51.0", repo_name = "rules_flutter")\n'
+          'bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")\n'
+          'bazel_dep(name = "gazelle", version = "0.54.0")\n'
+          '\n'
+          'flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")\n'
+          'flutter.toolchain(flutter_version = "3.47.9")\n'
+          'flutter.pub(\n'
+          '    name = "deps",\n'
+          '    doc = """say "hi ) bye" # x\n'
+          '""",\n'
+          '    lock = "//:pubspec.lock",\n'
+          ')\n'
+          'use_repo(flutter, "deps", "flutter_toolchains")\n'
+          'register_toolchains("@flutter_toolchains//:all")\n';
+      final String doubleQuotedOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'double_paren')),
+        module: doubleQuotedModule,
+      );
+      expect(
+        doubleQuotedOut,
+        isNot(contains('Existing file left unchanged: MODULE.bazel')),
+      );
+
+      const singleQuotedModule =
+          'module(name = "counter_app")\n'
+          'bazel_dep(name = "ai_rules_flutter", version = "0.51.0", repo_name = "rules_flutter")\n'
+          'bazel_dep(name = "ai_rules_dart", version = "1.1.0", repo_name = "rules_dart")\n'
+          'bazel_dep(name = "gazelle", version = "0.54.0")\n'
+          '\n'
+          'flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")\n'
+          'flutter.toolchain(flutter_version = "3.47.9")\n'
+          'flutter.pub(\n'
+          '    name = "deps",\n'
+          "    doc = '''say 'hi ) bye' # x\n"
+          "''',\n"
+          '    lock = "//:pubspec.lock",\n'
+          ')\n'
+          'use_repo(flutter, "deps", "flutter_toolchains")\n'
+          'register_toolchains("@flutter_toolchains//:all")\n';
+      final String singleQuotedOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'single_paren')),
+        module: singleQuotedModule,
+      );
+      expect(
+        singleQuotedOut,
+        isNot(contains('Existing file left unchanged: MODULE.bazel')),
+      );
+    },
+  );
+
+  test(
+    'does not run Gazelle when gazelle:dart_flutter_rules is off and prints the enabling snippet',
+    () async {
+      final String module = moduleWithGazelle(
+        'bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String build = buildWithDirectives(
+        const <String>['# gazelle:dart_flutter_rules off'],
+      );
+      createFlutterProject(tempRoot, platforms: const <String>[]);
+      writeFile(tempRoot, 'MODULE.bazel', module);
+      writeFile(tempRoot, 'BUILD.bazel', build);
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}'],
+        out: out,
+        err: err,
+        commandRunner:
+            (
+              String executable,
+              List<String> arguments, {
+              required String workingDirectory,
+            }) {
+              fail(
+                'gazelle must not run while the directive is off: $arguments',
+              );
+            },
+      );
+
+      expect(code, 0, reason: err.toString());
+      expect(err.toString(), isEmpty);
+      expect(out.toString(), isNot(contains('Running: bazel run //:gazelle')));
+      expect(
+        out.toString(),
+        contains('Existing file left unchanged: BUILD.bazel'),
+      );
+      expect(out.toString(), contains('# gazelle:dart_flutter_rules on'));
+      expect(out.toString(), contains('bazel run //:gazelle'));
+      expect(readFile(tempRoot, 'BUILD.bazel'), build);
+    },
+  );
+
+  test(
+    'runs Gazelle when the directive is on and ignores commented-out gazelle rules',
+    () async {
+      final String module = moduleWithGazelle(
+        'bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final String build = buildWithDirectives(
+        const <String>['# gazelle:dart_flutter_rules on'],
+      );
+      final onDir = Directory(p.join(tempRoot.path, 'on'))
+        ..createSync(recursive: true);
+      createFlutterProject(onDir, platforms: const <String>[]);
+      writeFile(onDir, 'MODULE.bazel', module);
+      writeFile(onDir, 'BUILD.bazel', build);
+
+      final invoked = <List<String>>[];
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${onDir.path}'],
+        out: out,
+        err: err,
+        commandRunner:
+            (
+              String executable,
+              List<String> arguments, {
+              required String workingDirectory,
+            }) {
+              invoked.add(<String>[executable, ...arguments]);
+              return Future<CommandResult>.value(
+                const CommandResult(exitCode: 0),
+              );
+            },
+      );
+      expect(code, 0, reason: err.toString());
+      expect(invoked, hasLength(1));
+      expect(invoked.single, equals(<String>['bazel', 'run', '//:gazelle']));
+      expect(out.toString(), contains('Running: bazel run //:gazelle'));
+      expect(readFile(onDir, 'BUILD.bazel'), build);
+
+      final String commentedOut = await dryRunProject(
+        Directory(p.join(tempRoot.path, 'commented_rule')),
+        module: module,
+        build:
+            '# gazelle:dart_flutter_rules on\n'
+            'exports_files(["pubspec.lock"])\n'
+            '\n'
+            '# gazelle(name = "gazelle")\n',
+      );
+      expect(
+        commentedOut,
+        contains('Existing file left unchanged: BUILD.bazel'),
+      );
+      expect(commentedOut, contains('gazelle_binary('));
+    },
+  );
+
+  test(
+    'treats off, false and the last gazelle:dart_flutter_rules directive as disabling Gazelle',
+    () async {
+      final String module = moduleWithGazelle(
+        'bazel_dep(name = "gazelle", version = "0.54.0")',
+      );
+      final disabled = <String, List<String>>{
+        'off': <String>['# gazelle:dart_flutter_rules off'],
+        'upper_off': <String>['# gazelle:dart_flutter_rules OFF'],
+        'false': <String>['# gazelle:dart_flutter_rules false'],
+        'off_then_on_then_off': <String>[
+          '# gazelle:dart_flutter_rules off',
+          '# gazelle:dart_flutter_rules on',
+          '# gazelle:dart_flutter_rules off',
+        ],
+      };
+      for (final MapEntry<String, List<String>> entry in disabled.entries) {
+        final String out = await dryRunProject(
+          Directory(p.join(tempRoot.path, entry.key)),
+          module: module,
+          build: buildWithDirectives(entry.value),
+        );
+        expect(
+          out,
+          isNot(contains('Would run: bazel run //:gazelle')),
+          reason: entry.key,
+        );
+        expect(
+          out,
+          contains('Existing file left unchanged: BUILD.bazel'),
+          reason: entry.key,
+        );
+        expect(
+          out,
+          contains('# gazelle:dart_flutter_rules on'),
+          reason: entry.key,
+        );
+      }
+
+      final enabled = <String, List<String>>{
+        'on': <String>['# gazelle:dart_flutter_rules on'],
+        'off_then_on': <String>[
+          '# gazelle:dart_flutter_rules off',
+          '# gazelle:dart_flutter_rules on',
+        ],
+        'bare': <String>['# gazelle:dart_flutter_rules'],
+      };
+      for (final MapEntry<String, List<String>> entry in enabled.entries) {
+        final String out = await dryRunProject(
+          Directory(p.join(tempRoot.path, entry.key)),
+          module: module,
+          build: buildWithDirectives(entry.value),
+        );
+        expect(
+          out,
+          contains('Would run: bazel run //:gazelle'),
+          reason: entry.key,
+        );
+        expect(
+          out,
+          isNot(contains('Existing file left unchanged: BUILD.bazel')),
+          reason: entry.key,
+        );
+      }
     },
   );
 
