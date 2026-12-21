@@ -11,6 +11,7 @@ rem A manifest line is `<key> <absolute path>`; the path may contain spaces.
 setlocal enableextensions
 set "RUNNER_KEY=@RULES_DART_RUNNER@"
 set "SNAPSHOT_KEY=@RULES_DART_SNAPSHOT@"
+set "VM_OPTIONS_KEY=@RULES_DART_VM_OPTIONS_FILE@"
 set "SELF=%~f0"
 set "SELF_EXE=%~dpn0.exe"
 set "SIBLING=%~dp0.."
@@ -22,9 +23,32 @@ if not defined RUNNER goto :missing
 set "SNAPSHOT="
 call :resolve "%SNAPSHOT_KEY%" SNAPSHOT
 if not defined SNAPSHOT goto :missing
+set "VM_OPTIONS_FILE="
+call :resolve "%VM_OPTIONS_KEY%" VM_OPTIONS_FILE
+if not defined VM_OPTIONS_FILE goto :missing
 
-"%RUNNER%" "%SNAPSHOT%" %*
+set "VM_ARGS="
+for /f "usebackq eol=| delims=" %%A in ("%VM_OPTIONS_FILE%") do call :add_option "%%A"
+if defined RULES_DART_VM_OPTIONS call :add_env_options
+set "RULES_DART_VM_OPTIONS="
+"%RUNNER%" %VM_ARGS% "%SNAPSHOT%" %*
 exit /b %ERRORLEVEL%
+
+:add_option
+set "VM_ARGS=%VM_ARGS% "%~1""
+exit /b 0
+
+:add_env_options
+set "ENV_REST="
+for /f "eol=| tokens=* delims= " %%A in ("%RULES_DART_VM_OPTIONS%") do set "ENV_REST=%%A"
+:add_env_option_loop
+if not defined ENV_REST exit /b 0
+for /f "eol=| tokens=1* delims= " %%A in ("%ENV_REST%") do (
+  call :add_option "%%A"
+  set "ENV_REST=%%B"
+)
+if defined ENV_REST goto :add_env_option_loop
+exit /b 0
 
 :missing
 echo snapshot_launcher: cannot find the runfile in runfiles; looked in: 1>&2

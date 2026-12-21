@@ -15,6 +15,7 @@ import 'kernel_launcher.dart'
         disarmJob,
         exitStatus,
         forwardedSignals,
+        launchVmOptions,
         missingFileMessage,
         stdinIsTerminal;
 import 'windows_job.dart' show WindowsJob, WindowsJobException;
@@ -310,6 +311,29 @@ void main() {
     });
   });
 
+  group('VM options', () {
+    test('config options come first, then RULES_DART_VM_OPTIONS', () {
+      expect(
+        launchVmOptions(
+          {
+            'vm_options': ['--enable-asserts', '--dart-flags=--foo bar'],
+          },
+          {'RULES_DART_VM_OPTIONS': ' --observe=0  --serve-devtools '},
+        ),
+        [
+          '--enable-asserts',
+          '--dart-flags=--foo bar',
+          '--observe=0',
+          '--serve-devtools',
+        ],
+      );
+    });
+
+    test('an old config and no environment variable yield no options', () {
+      expect(launchVmOptions(const {}, const {}), isEmpty);
+    });
+  });
+
   group('kernel_launcher config lookup (Windows path form)', () {
     test('yields .exe-stripped config name', () {
       final List<String> candidates = candidateConfigRlocations(
@@ -485,6 +509,51 @@ void main() {
         expect(result.exitCode, 1);
         expect(result.stderr, contains('could not locate'));
         expect(result.stderr, contains('launcher alone cannot run'));
+      });
+
+      test('config vm_options reach the VM and arguments still pass', () {
+        File('${tmp.path}/program.dart').writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main(List<String> args) {\n'
+          "  if (args.contains('--fail')) assert(false, 'vmopt_boom');\n"
+          "  stdout.writeln(args.join('|'));\n"
+          '}\n',
+        );
+        File('$launcher.kernel_launcher.json').writeAsStringSync(
+          jsonEncode({
+            'dart_exec': Platform.resolvedExecutable,
+            'dill_exec': '${tmp.path}/program.dart',
+            'vm_options': ['--enable-asserts'],
+          }),
+        );
+        final ProcessResult fail = Process.runSync(launcher, ['--fail']);
+        expect(fail.exitCode, isNot(0));
+        expect(fail.stderr, contains('vmopt_boom'));
+        final ProcessResult args = Process.runSync(launcher, ['a', 'b c']);
+        expect(args.exitCode, 0, reason: '${args.stderr}');
+        expect(args.stdout, contains('a|b c'));
+      });
+
+      test('RULES_DART_VM_OPTIONS reaches the VM', () {
+        File('${tmp.path}/program.dart').writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main(List<String> args) {\n'
+          "  if (args.contains('--fail')) assert(false, 'vmopt_boom');\n"
+          '}\n',
+        );
+        File('$launcher.kernel_launcher.json').writeAsStringSync(
+          jsonEncode({
+            'dart_exec': Platform.resolvedExecutable,
+            'dill_exec': '${tmp.path}/program.dart',
+          }),
+        );
+        final ProcessResult result = Process.runSync(
+          launcher,
+          ['--fail'],
+          environment: {'RULES_DART_VM_OPTIONS': '--enable-asserts'},
+        );
+        expect(result.exitCode, isNot(0));
+        expect(result.stderr, contains('vmopt_boom'));
       });
 
       test('a launcher with a closed stdin starts and forwards', () async {

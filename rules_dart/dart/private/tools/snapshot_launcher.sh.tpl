@@ -8,6 +8,7 @@ set -euo pipefail
 
 runner_rlocation='@RULES_DART_RUNNER@'
 snapshot_rlocation='@RULES_DART_SNAPSHOT@'
+vm_options_rlocation='@RULES_DART_VM_OPTIONS_FILE@'
 
 # Resolves a runfiles-relative key. The lookup order matches the Windows
 # template and kernel_launcher.dart: RUNFILES_MANIFEST_FILE, the manifests
@@ -45,4 +46,16 @@ resolve_runfile() {
 
 runner="$(resolve_runfile "$runner_rlocation")"
 snapshot="$(resolve_runfile "$snapshot_rlocation")"
-exec "$runner" "$snapshot" "$@"
+vm_options_file="$(resolve_runfile "$vm_options_rlocation")"
+vm_options=()
+while IFS= read -r option || [[ -n "$option" ]]; do
+  if [[ -n "$option" ]]; then
+    vm_options+=("$option")
+  fi
+done < "$vm_options_file"
+if [[ -n "${RULES_DART_VM_OPTIONS:-}" ]]; then
+  read -r -a env_options <<< "$RULES_DART_VM_OPTIONS"
+  vm_options+=(${env_options[@]+"${env_options[@]}"})
+fi
+unset RULES_DART_VM_OPTIONS
+exec "$runner" ${vm_options[@]+"${vm_options[@]}"} "$snapshot" "$@"

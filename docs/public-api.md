@@ -65,6 +65,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `split_debug_info` (attribute)
     - `srcs` (attribute)
     - `use_compile_wrapper` (attribute)
+    - `vm_options` (attribute)
 - `dart_binary_bundle` (rule)
   - `binary` (attribute)
   - `include_data` (attribute)
@@ -492,6 +493,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:utils.bzl` (file)
 - `@rules_dart//dart:extra_dart_defines` (dart_defines_flag)
 - `@rules_dart//dart:refused_dart_libraries` (refused_dart_libraries_flag)
+- `@rules_dart//dart:vm_options` (repeatable_string_flag)
 - `@rules_dart//dart:closed_outlines` (bool_flag) **experimental**
 - `@rules_dart//dart:test_runner_snapshot` (bool_flag)
 - `@rules_dart//dart:jit_snapshot_fallback` (bool_flag)

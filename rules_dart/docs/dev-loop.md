@@ -50,6 +50,70 @@ the `dart/dev.bazelrc` work (DEV-06); use it next to this setting.
   small program and about 1 s for a 2,000-library one to every run (measured
   below).
 
+## Debug a Dart program
+
+A `dart_binary` run on the Dart VM (`compile_mode = "kernel"` with
+`launcher = True`, an `auto` binary with the default
+`auto_binary_mode = kernel` outside `-c opt`, or
+`compile_mode = "jit-snapshot"`) takes VM options
+as `dart run` does. Put them in the target's `vm_options` list, on the
+command line with the repeatable `@rules_dart//dart:vm_options` flag, or in
+the run-time `RULES_DART_VM_OPTIONS` environment variable:
+
+```starlark
+dart_binary(
+    name = "server",
+    main = "bin/server.dart",
+    compile_mode = "kernel",
+    launcher = True,
+    vm_options = ["--enable-asserts"],
+)
+```
+
+```shell
+bazel run //:server --@rules_dart//dart:vm_options=--observe -- --port 8080
+bazel run //:server --@rules_dart//dart:vm_options=--enable-vm-service=0 -- --port 8080
+RULES_DART_VM_OPTIONS="--enable-asserts --observe=8080" bazel run //:server -- --port 8080
+```
+
+The options go before the `.dill` or snapshot: the target's `vm_options`
+first, then each flag occurrence, then `RULES_DART_VM_OPTIONS` split on
+spaces (`scope = "target"` keeps the flag out of build tools in the exec
+configuration). Changing the target's `vm_options` or a flag occurrence
+rewrites only the launcher's data file, not the compile. A single
+`vm_options` entry or flag occurrence stays one argument even when it
+contains spaces; the environment variable is space-separated.
+
+With `--observe` the VM prints its service address:
+
+```text
+The Dart VM service is listening on http://127.0.0.1:xxxxx/xxxxxxxxxxxx=/
+```
+
+Connect DevTools to that address from another shell:
+
+```shell
+bazel run @rules_dart//dart -- devtools
+```
+
+Add `--pause-isolates-on-start` with `--enable-vm-service=0` to have the VM
+wait for the debugger before `main` runs.
+
+`compile_mode = "exe"` and `"aot-snapshot"` have no VM service, so a service
+option (`--observe`, `--enable-vm-service`, `--serve-devtools` or
+`--pause-isolates-*`) fails analysis with `compile_mode "exe" has no VM
+service; use -c dbg or compile_mode = "kernel"` (and the matching
+`"aot-snapshot"` wording). `compile_mode = "exe"` takes no `vm_options` at
+all, so a non-service option there also fails analysis. Use a kernel or
+`jit-snapshot` binary to debug; with the default `auto_binary_mode = kernel`,
+`-c dbg` also makes an `auto` binary resolve to the kernel instead of the
+`exe` that `-c opt` produces. `-c dbg` turns asserts on for compiled `exe` and
+`aot-snapshot` builds; a kernel binary decides asserts at run time, so add
+`--enable-asserts` to `vm_options` (or the flag or `RULES_DART_VM_OPTIONS`).
+A `jit-snapshot` binary's assert mode is fixed at build time, so
+`--enable-asserts` at launch cannot change it. A compiled `exe` already reads
+`DART_VM_OPTIONS` itself; `RULES_DART_VM_OPTIONS` is for the rules' launchers.
+
 ## Migrating to the kernel default
 
 The `auto_binary_mode` setting now defaults to `kernel`. Only a binary that

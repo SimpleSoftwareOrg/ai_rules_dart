@@ -13,12 +13,16 @@ load(
     "EXTRA_DART_DEFINES_ATTR",
     "LINK_MODULES_SETTING",
     "REFUSED_DART_LIBRARIES_ATTR",
+    "VM_OPTIONS_ATTR",
     "auto_binary_setting_for_mode",
     "binary_compile_mode",
     "exec_tool_reset",
     "executable_defines_settings",
+    "merged_vm_options",
     "resolve_compile_mode",
     "resolve_link_modules",
+    "vm_option_requests_service",
+    "vm_options_reset",
 )
 load(
     "//dart/private:common.bzl",
@@ -305,6 +309,11 @@ def _binary_snapshot_outputs(ctx, result):
       The providers for a snapshot-mode `dart_binary`.
     """
     runner, extra_runner_files = snapshot_runner_files(result)
+    vm_options_file = ctx.actions.declare_file(ctx.label.name + ".vm_options")
+    ctx.actions.write(
+        output = vm_options_file,
+        content = "".join([option + "\n" for option in result.vm_options]),
+    )
     launcher = ctx.actions.declare_file(
         ctx.label.name + (".bat" if result.is_windows else ".sh"),
     )
@@ -315,6 +324,7 @@ def _binary_snapshot_outputs(ctx, result):
         substitutions = {
             "@RULES_DART_RUNNER@": runfiles_path(runner, ctx.workspace_name),
             "@RULES_DART_SNAPSHOT@": runfiles_path(result.output, ctx.workspace_name),
+            "@RULES_DART_VM_OPTIONS_FILE@": runfiles_path(vm_options_file, ctx.workspace_name),
         },
         is_executable = True,
     )
@@ -325,7 +335,7 @@ def _binary_snapshot_outputs(ctx, result):
     # sibling Windows loader DLLs).
     sdk_runtime_files = [result.dart_sdk_info.runtime_files] if result.compile_mode == "jit-snapshot" else []
     runfiles = ctx.runfiles(
-        files = ctx.files.data + result.code_asset_libs + [result.output, runner] + extra_runner_files,
+        files = ctx.files.data + result.code_asset_libs + [result.output, runner, vm_options_file] + extra_runner_files,
         transitive_files = depset(
             transitive = [
                 collect_transitive_resources(ctx.attr.deps),
@@ -378,6 +388,7 @@ def _binary_launcher_outputs(ctx, result):
             "dill": runfiles_path(result.output, ctx.workspace_name),
             "dart_exec": result.dart_sdk_info.dart.path,
             "dill_exec": result.output.path,
+            "vm_options": result.vm_options,
         }),
     )
     runfiles = ctx.runfiles(
@@ -391,7 +402,7 @@ def _binary_launcher_outputs(ctx, result):
         ),
     ).merge_all(
         [dep[DefaultInfo].default_runfiles for dep in ctx.attr.data] +
-        [ctx.attr._kernel_launcher[DefaultInfo].default_runfiles],
+        [ctx.attr._kernel_launcher[0][DefaultInfo].default_runfiles],
     )
     return [
         DefaultInfo(
@@ -473,6 +484,16 @@ def _dart_binary_impl(ctx):
     # Determine output filename (Windows gets the `.exe` extension — see
     # `binary_output_basename`).
     compile_mode = binary_compile_mode(ctx)
+    vm_options = merged_vm_options(ctx)
+    if compile_mode in ("exe", "aot-snapshot"):
+        for option in vm_options:
+            if vm_option_requests_service(option):
+                fail('compile_mode "%s" has no VM service; use -c dbg or compile_mode = "kernel"' % compile_mode)
+    if compile_mode == "exe" and vm_options:
+        fail(
+            'compile_mode "exe" takes no `vm_options`; use compile_mode = "kernel" ' +
+            'with launcher = True or compile_mode = "jit-snapshot", or -c dbg for assertions',
+        )
     is_windows = ctx.target_platform_has_constraint(
         ctx.attr._os_windows[platform_common.ConstraintValueInfo],
     )
@@ -506,6 +527,7 @@ def _dart_binary_impl(ctx):
         output = output,
         compile_mode = compile_mode,
         dart_sdk_info = dart_sdk_info,
+        vm_options = vm_options,
         code_asset_libs = compiled.code_asset_libs,
         linked = compiled.linked,
         recorded_uses_info = optional_outputs.recorded_uses_info,
@@ -574,7 +596,7 @@ _binary_defines_transition = transition(
 
 # The attributes `dart_binary` shares with the other executable rules, merged into one dict.
 _SHARED_BINARY_ATTRS = dict(
-    DART_ABI_CONSTRAINT_ATTRS | NATIVE_ASSETS_CONSUMER_ATTRS,
+    DART_ABI_CONSTRAINT_ATTRS | NATIVE_ASSETS_CONSUMER_ATTRS | VM_OPTIONS_ATTR,
     **dict(
         COMPILE_WRAPPER_ATTRS,
         **dict(
@@ -646,6 +668,25 @@ The `dart compile` mode. Determines the output format:
         default = "exe",
         values = ["exe", "aot-snapshot", "kernel", "jit-snapshot", "auto"],
     ),
+    "vm_options": attr.string_list(
+        doc = """\
+VM options passed before the kernel or snapshot when the binary is run, as \
+`dart run` takes them (for example `--enable-asserts`, `--observe`, \
+`--enable-vm-service=0`, `--serve-devtools` or `--pause-isolates-on-start`). \
+The kernel launcher and the snapshot launchers pass them before the `.dill` or \
+snapshot, and they live in the launcher's data rather than the compile, so \
+changing one does not recompile the program. Each entry stays one argument, \
+spaces included.
+
+Options from the repeatable `--@rules_dart//dart:vm_options` flag follow this \
+list, and the space-separated `RULES_DART_VM_OPTIONS` environment variable adds \
+more at run time. A `jit-snapshot` binary's assert mode is fixed at build time, \
+so `--enable-asserts` at launch cannot change it. `compile_mode = "exe"` takes \
+no `vm_options` (a service option fails with the no-VM-service message); \
+`"aot-snapshot"` has no VM service, so a service option there fails analysis. \
+A compiled `exe` reads `DART_VM_OPTIONS` itself; the rules' launchers read \
+`RULES_DART_VM_OPTIONS`.""",
+    ),
     "dart_compile_flags": attr.string_list(
         doc = """\
 Extra compiler flags, appended after the compilation-mode defaults so they can override them (e.g., `--extra-gen-snapshot-options=--optimization_level=3`).
@@ -683,7 +724,7 @@ rules that run it on their own VM.""",
     "_kernel_launcher": attr.label(
         default = _kernel_launcher_for_mode,
         executable = True,
-        cfg = "target",
+        cfg = vm_options_reset,
         doc = "The native launcher binary symlinked as `DefaultInfo.executable` when `compile_mode = \"kernel\"` and `launcher = True`.",
     ),
     "snapshot_launcher": attr.bool(

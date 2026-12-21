@@ -1,0 +1,275 @@
+load("//dart:defs.bzl", "dart_binary", "dart_test")
+load(
+    "//dart/tests:vm_options_test.bzl",
+    "kernel_vm_options_wiring_test",
+    "launcher_bundle",
+    "snapshot_vm_options_wiring_test",
+    "vm_options_aot_refusal_test",
+    "vm_options_auto_opt_refusal_test",
+    "vm_options_exe_refusal_test",
+    "vm_options_test_suite",
+    "with_vm_options_flag",
+)
+
+exports_files(["main.dart"])
+
+# Analysis: the options reach the launcher's data file, not the compile.
+dart_binary(
+    name = "kernel_options_fixture",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "main.dart",
+    tags = ["manual"],
+    vm_options = [
+        "--enable-asserts",
+        "--observe=8080",
+        "--dart-flags=--foo bar",
+    ],
+)
+
+kernel_vm_options_wiring_test(
+    name = "kernel_vm_options_wiring_test",
+    size = "small",
+    expected_options = [
+        "--enable-asserts",
+        "--observe=8080",
+        "--dart-flags=--foo bar",
+    ],
+    target_under_test = ":kernel_options_fixture",
+)
+
+dart_binary(
+    name = "jit_options_fixture",
+    compile_mode = "jit-snapshot",
+    main = "main.dart",
+    tags = ["manual"],
+    vm_options = [
+        "--enable-asserts",
+        "--dart-flags=--foo bar",
+    ],
+)
+
+snapshot_vm_options_wiring_test(
+    name = "jit_vm_options_wiring_test",
+    size = "small",
+    expected_options = [
+        "--enable-asserts",
+        "--dart-flags=--foo bar",
+    ],
+    target_under_test = ":jit_options_fixture",
+)
+
+dart_binary(
+    name = "aot_options_fixture",
+    compile_mode = "aot-snapshot",
+    main = "main.dart",
+    tags = ["manual"],
+    vm_options = ["--enable-asserts"],
+)
+
+snapshot_vm_options_wiring_test(
+    name = "aot_vm_options_wiring_test",
+    size = "small",
+    expected_options = ["--enable-asserts"],
+    target_under_test = ":aot_options_fixture",
+)
+
+# Analysis: `exe` and `aot-snapshot` refuse VM service options.
+dart_binary(
+    name = "exe_observe_fixture",
+    compile_mode = "exe",
+    main = "main.dart",
+    tags = ["manual"],
+    vm_options = ["--observe"],
+)
+
+vm_options_exe_refusal_test(
+    name = "exe_vm_service_refusal_test",
+    size = "small",
+    target_under_test = ":exe_observe_fixture",
+)
+
+dart_binary(
+    name = "exe_asserts_fixture",
+    compile_mode = "exe",
+    main = "main.dart",
+    tags = ["manual"],
+    vm_options = ["--enable-asserts"],
+)
+
+vm_options_exe_refusal_test(
+    name = "exe_vm_options_refusal_test",
+    size = "small",
+    expected_message = (
+        'compile_mode "exe" takes no `vm_options`; use compile_mode = "kernel" ' +
+        'with launcher = True or compile_mode = "jit-snapshot", or -c dbg for assertions'
+    ),
+    target_under_test = ":exe_asserts_fixture",
+)
+
+dart_binary(
+    name = "aot_pause_fixture",
+    compile_mode = "aot-snapshot",
+    main = "main.dart",
+    tags = ["manual"],
+    vm_options = [
+        "--enable-asserts",
+        "--pause-isolates-on-start",
+    ],
+)
+
+vm_options_aot_refusal_test(
+    name = "aot_vm_service_refusal_test",
+    size = "small",
+    target_under_test = ":aot_pause_fixture",
+)
+
+dart_binary(
+    name = "auto_observe_fixture",
+    compile_mode = "auto",
+    main = "main.dart",
+    tags = ["manual"],
+    vm_options = ["--enable-vm-service=0"],
+)
+
+vm_options_auto_opt_refusal_test(
+    name = "auto_exe_vm_service_refusal_test",
+    size = "small",
+    target_under_test = ":auto_observe_fixture",
+)
+
+# Runtime: VM options follow the attribute, the flag and RULES_DART_VM_OPTIONS;
+# kernel asserts follow them too, and arguments after the launcher still reach
+# the program.
+dart_binary(
+    name = "kernel_no_asserts_bin",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "main.dart",
+)
+
+dart_binary(
+    name = "kernel_asserts_bin",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "main.dart",
+    vm_options = ["--enable-asserts"],
+)
+
+# Prints the VM service address and pauses before main, so the test can connect
+# to it with package:vm_service and then stop the process.
+dart_binary(
+    name = "kernel_observe_bin",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "main.dart",
+    vm_options = [
+        "--enable-vm-service=0",
+        "--pause-isolates-on-start",
+    ],
+)
+
+dart_binary(
+    name = "kernel_flag_source_bin",
+    compile_mode = "kernel",
+    launcher = True,
+    main = "main.dart",
+    tags = ["manual"],
+)
+
+with_vm_options_flag(
+    name = "kernel_flag_bin",
+    target = ":kernel_flag_source_bin",
+    vm_options = ["--enable-asserts"],
+)
+
+dart_binary(
+    name = "jit_no_asserts_bin",
+    compile_mode = "jit-snapshot",
+    main = "main.dart",
+)
+
+dart_binary(
+    name = "jit_asserts_bin",
+    compile_mode = "jit-snapshot",
+    main = "main.dart",
+    vm_options = ["--enable-asserts"],
+)
+
+dart_binary(
+    name = "jit_flag_source_bin",
+    compile_mode = "jit-snapshot",
+    main = "main.dart",
+    tags = ["manual"],
+)
+
+with_vm_options_flag(
+    name = "jit_flag_bin",
+    target = ":jit_flag_source_bin",
+    vm_options = ["--enable-asserts"],
+)
+
+launcher_bundle(
+    name = "kernel_no_asserts_run",
+    target = ":kernel_no_asserts_bin",
+)
+
+launcher_bundle(
+    name = "kernel_asserts_run",
+    target = ":kernel_asserts_bin",
+)
+
+launcher_bundle(
+    name = "kernel_flag_run",
+    target = ":kernel_flag_bin",
+)
+
+launcher_bundle(
+    name = "kernel_observe_run",
+    target = ":kernel_observe_bin",
+)
+
+launcher_bundle(
+    name = "jit_no_asserts_run",
+    target = ":jit_no_asserts_bin",
+)
+
+launcher_bundle(
+    name = "jit_asserts_run",
+    target = ":jit_asserts_bin",
+)
+
+launcher_bundle(
+    name = "jit_flag_run",
+    target = ":jit_flag_bin",
+)
+
+dart_test(
+    name = "vm_options_run_test",
+    size = "small",
+    args = [
+        "$(rlocationpath :kernel_no_asserts_run)",
+        "$(rlocationpath :kernel_asserts_run)",
+        "$(rlocationpath :kernel_flag_run)",
+        "$(rlocationpath :kernel_observe_run)",
+        "$(rlocationpath :jit_no_asserts_run)",
+        "$(rlocationpath :jit_asserts_run)",
+        "$(rlocationpath :jit_flag_run)",
+    ],
+    data = [
+        ":jit_asserts_run",
+        ":jit_flag_run",
+        ":jit_no_asserts_run",
+        ":kernel_asserts_run",
+        ":kernel_flag_run",
+        ":kernel_no_asserts_run",
+        ":kernel_observe_run",
+    ],
+    main = "vm_options_run_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:vm_service",
+    ],
+)
+
+vm_options_test_suite(name = "vm_options_test")

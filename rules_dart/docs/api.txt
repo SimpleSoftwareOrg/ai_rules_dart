@@ -132,6 +132,7 @@
 @rules_dart//dart:defs.bzl dart_binary kwarg split_debug_info BOOLEAN default=False
 @rules_dart//dart:defs.bzl dart_binary kwarg srcs LABEL_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_binary kwarg use_compile_wrapper BOOLEAN default=True
+@rules_dart//dart:defs.bzl dart_binary kwarg vm_options STRING_LIST default=(none)
 @rules_dart//dart:defs.bzl dart_binary param **kwargs
 @rules_dart//dart:defs.bzl dart_binary param name mandatory
 @rules_dart//dart:defs.bzl dart_binary_bundle attr binary LABEL mandatory
@@ -521,6 +522,7 @@
 @rules_dart//dart:utils.bzl dart_test_runner_binary attr split_debug_info BOOLEAN default=False
 @rules_dart//dart:utils.bzl dart_test_runner_binary attr srcs LABEL_LIST default=[]
 @rules_dart//dart:utils.bzl dart_test_runner_binary attr use_compile_wrapper BOOLEAN default=True
+@rules_dart//dart:utils.bzl dart_test_runner_binary attr vm_options STRING_LIST default=[]
 @rules_dart//dart:utils.bzl dart_test_runner_binary rule
 @rules_dart//dart:utils.bzl dart_test_runner_main rule
 @rules_dart//dart:utils.bzl dart_test_runner_snapshot attr runner LABEL mandatory
@@ -786,6 +788,7 @@ flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
 flag @rules_dart//dart:test_module_aspect bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
+flag @rules_dart//dart:vm_options repeatable_string_flag default=[]
 
 # Output groups (by hand): output_group <rule or macro> <group>
 output_group dart_analyze dart_analyze

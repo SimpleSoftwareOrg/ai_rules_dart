@@ -90,6 +90,64 @@ def merge_dart_defines(ctx):
     validate_dart_defines(ctx.attr.defines, "the `defines` attribute of %s" % ctx.label)
     return list(ctx.attr.defines) + ctx.attr._extra_dart_defines[BuildSettingInfo].value
 
+def vm_option_requests_service(option):
+    """Whether a VM option asks the VM to open a service or debugger endpoint.
+
+    Args:
+      option: A VM option string, such as `--observe=8080`.
+
+    Returns:
+      True for `--observe`, `--enable-vm-service`, `--serve-devtools` and
+      `--pause-isolates-*`; False otherwise.
+    """
+    normalized = option.replace("=", " ").replace("\t", " ")
+    parts = [part for part in normalized.split(" ") if part]
+    if not parts:
+        return False
+    name = parts[0]
+    if len(parts) > 1 and parts[1].lower() == "false":
+        return False
+    if name in ("--observe", "--enable-vm-service", "--serve-devtools"):
+        return True
+    return name.startswith("--pause-isolates-")
+
+VM_OPTIONS_SETTING = str(Label("//dart:vm_options"))
+
+VM_OPTIONS_ATTR = {
+    "_vm_options": attr.label(
+        doc = "The //dart:vm_options build setting, appended after the target's own `vm_options`.",
+        default = Label("//dart:vm_options"),
+    ),
+}
+
+def _vm_options_reset_impl(_settings, _attr):
+    return {VM_OPTIONS_SETTING: []}
+
+# The incoming transition of a binary's internal launcher tool: the launcher
+# runs in the target configuration with the target's platform, but it is a
+# build tool, not the program whose run options the //dart:vm_options flag sets.
+vm_options_reset = transition(
+    implementation = _vm_options_reset_impl,
+    inputs = [],
+    outputs = [VM_OPTIONS_SETTING],
+)
+
+def merged_vm_options(ctx):
+    """Merges a target's `vm_options` attribute with the `//dart:vm_options` flag.
+
+    Args:
+      ctx: Rule context carrying `vm_options` and `_vm_options`.
+
+    Returns:
+      The merged list of VM options, the flag's values after the attribute's.
+    """
+    options = list(ctx.attr.vm_options) + list(ctx.attr._vm_options[BuildSettingInfo].value)
+    for option in options:
+        if "\n" in option or "\r" in option:
+            fail(("VM option %r in %s cannot contain a newline.") %
+                 (option, ctx.label))
+    return options
+
 def _is_refusable_library(entry):
     """Whether `entry` is `dart:<name>` with `<name>` made of `[a-z_]+`."""
     if not entry.startswith("dart:"):
