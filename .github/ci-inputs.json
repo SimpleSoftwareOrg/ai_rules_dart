@@ -9,6 +9,7 @@
     ["rules_flutter/docs/troubleshooting.md", "flutter:core"],
     ["rules_flutter/docs/ide.md", "flutter:core"],
     ["rules_flutter/docs/release-pipelines.md", "flutter:core"],
+    ["rules_flutter/docs/desktop-packaging.md", "flutter:core"],
     ["rules_flutter/docs/crash-symbols.md", "flutter:core"],
     ["rules_flutter/ai-docs/**.md", "text"],
     ["rules_flutter/ai-docs/performance/**", "flutter:core"],

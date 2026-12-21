@@ -64,7 +64,7 @@ Paths are relative to the package containing the `flutter_desktop_export` target
 
 ### Packaging recipes after export
 
-All recipes below read directly from the exported `build/` tree. The packager commands themselves were **not run** in this documentation page (see `#545` and `#546` for detailed Windows and Linux packaging guides).
+All recipes in this section read directly from the exported `build/` tree. The Linux `.deb` recipe below packages the Bazel `flutter_linux_app` target directly and is built and tested in `e2e/linux_example`; the other packager commands here were **not run** on this page (see `#545` and `#546` for detailed Windows and Linux packaging guides).
 
 #### Windows: MSIX (`package:msix`) — not run on Windows
 
@@ -235,95 +235,98 @@ Two paths exist for building an `.msix` package (**both unrun on Windows — pen
 
 ## Linux
 
-> **Validation status.** The glibc/GTK baseline below was measured directly via `readelf -V` on `e2e/linux_example`'s `-c opt` bundle (`Flutter 3.47.9`, `llvm` `0.8.19`), and `dpkg-deb 1.23.7` / `xvfb-run` are present on the Linux test host. End-to-end `.deb` packaging, Debian container install + `Xvfb` launch, `desktop-file-validate`, and live `pkg_rpm` / `AppImage` / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`rpmbuild`, `desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)).
+> **Validation status.** The `.deb` recipe below is built by `//:app_deb` and parsed by `//:verify_linux_deb_test` in `e2e/linux_example` with `rules_pkg` 1.4.0 (the test reads the `ar`/tar archives in Dart, without host `ar` or `dpkg-deb`). Installing that `.deb` in a Debian container and starting the app under `Xvfb`, `desktop-file-validate`, and live `pkg_rpm` / AppImage / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`rpmbuild`, `desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)).
 
 ### Tool ownership
 
-- **`.deb`, `.rpm`, and `.tar`**: Owned by [`rules_pkg`](https://registry.bazel.build/modules/rules_pkg) (`pkg_files`, `pkg_tar`, `pkg_mklink`, `pkg_deb`, `pkg_rpm`). Add `bazel_dep(name = "rules_pkg", version = "1.2.0")` to your root `MODULE.bazel` (`rules_flutter` does not pull `rules_pkg` in for you).
-- **`AppImage`**: Owned by [`rules_appimage`](https://registry.bazel.build/modules/rules_appimage) or a pinned `appimagetool`.
+- **`.deb`, `.rpm`, and `.tar`**: Owned by [`rules_pkg`](https://registry.bazel.build/modules/rules_pkg) (`pkg_files`, `pkg_tar`, `pkg_mklink`, `pkg_deb`, `pkg_rpm`). Add `bazel_dep(name = "rules_pkg", version = "1.4.0")` to your root `MODULE.bazel` (`rules_flutter` does not pull `rules_pkg` in for you).
+- **`AppImage`**: Owned by [`rules_appimage`](https://registry.bazel.build/modules/rules_appimage) (or a pinned `appimagetool` in a `genrule` when it cannot pack the bundle).
 - **`snap` and `Flatpak`**: Owned by Canonical's `snapcraft` (`snapcraft.yaml`) and `flatpak-builder` manifests.
 
 ### Minimum glibc and GTK versions
 
-- **Pinned GTK3 sysroot**: `flutter_linux_app` compiles C++ runner and plugin code against Chromium's pinned **Debian 11 (Bullseye)** GTK3 headers and libraries (`flutter/private/flutter_linux_sysroot_repo.bzl`; your C++ toolchain owns libc/libm), and optional built-in libraries come from pinned Bullseye `.deb` packages (`libsecret-1-0` `0.20.4-2`, `libayatana-appindicator3-1` `0.5.5-2+deb11u2` in `flutter/private/flutter_linux_deb_repo.bzl`).
-- **Measured ELF `GLIBC_*` floor**: Inspecting `e2e/linux_example`'s `-c opt` bundle (`Flutter 3.47.9`, `llvm` `0.8.19` with glibc `2.28` headers) with `readelf -V` shows:
-  - `libflutter_linux_gtk.so` requires at most **`GLIBC_2.18`** and **`libgtk-3.so.0`** (GTK 3).
-  - The compiled `app` runner executable requires at most **`GLIBC_2.16`**. (If you build with your host system C++ toolchain instead of a pinned `llvm` toolchain, the runner binary inherits your host toolchain's `--sysroot` glibc symbol floor.)
+- **Pinned GTK3 sysroot**: `flutter_linux_app` compiles C++ runner and plugin code against Chromium's pinned **Debian 11 (Bullseye)** GTK3 headers and libraries (`flutter/private/flutter_linux_sysroot_repo.bzl`; checksums in `flutter/private/versions.bzl` under `LINUX_SYSROOT_CHECKSUMS`; your C++ toolchain owns libc/libm), and optional built-in libraries come from pinned Bullseye `.deb` packages (`libsecret-1-0` `0.20.4-2`, `libayatana-appindicator3-1` `0.5.5-2+deb11u2` in `flutter/private/flutter_linux_deb_repo.bzl`).
+- **Oldest runtime baseline: glibc 2.31 and GTK 3.24.** The pinned sysroot's package metadata inside the extracted Debian 11 (Bullseye) sysroot reports `debian/libc6/DEBIAN/control` `libc6` `2.31-13+deb11u5` and `debian/libgtk-3-0/DEBIAN/control` `libgtk-3-0` `3.24.24-4+deb11u4` (downloaded by `flutter/private/flutter_linux_sysroot_repo.bzl`, checksummed in `flutter/private/versions.bzl`). Target Debian 11 (Bullseye) or newer with GTK 3.24 or newer. The binaries' measured ELF symbol floors are lower (`readelf -V` on `e2e/linux_example`'s `-c opt` bundle: `libflutter_linux_gtk.so` requires at most `GLIBC_2.18`, the runner `GLIBC_2.16`; building the runner with the host C++ toolchain instead of pinned `llvm` inherits the host `--sysroot` glibc floor).
 - **Plugin runtime `Depends:`**: Built-in `pkg-config` system libraries are linked dynamically and not copied into `lib/`. Include runtime packages matching every plugin your app reaches (`libgtk-3-0`, `libglib2.0-0`, plus `libsecret-1-0` for `flutter_secure_storage_linux` per [`#486`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/486), `libpulse0`, `libepoxy0`, `libayatana-appindicator3-1` — see [Linux plugins and pkg-config libraries](../README.md#linux-plugins-and-pkg-config-libraries)).
 
 ### Executable bit warning (`pkg_files` mode `0644`)
 
 > **Warning: `pkg_files` sets file mode `0644` by default.**
 >
-> Passing `flutter_linux_app` output directly into `pkg_files(...)` without `attributes = pkg_attributes(mode = "0755")` strips executable permissions from `my_app_linux`, so users see `Permission denied` when starting the installed app. Always set `attributes = pkg_attributes(mode = "0755")` (or preserve executable bits on the runner and shared libraries) in `pkg_files`.
+> Passing `flutter_linux_app` output directly into `pkg_files(...)` without `attributes = pkg_attributes(mode = "0755")` strips executable permissions from the runner binary, so users see `Permission denied` when starting the installed app. Always set `attributes = pkg_attributes(mode = "0755")` in `pkg_files` (or preserve executable bits on the runner and shared libraries before packaging); `pkg_tar`'s `preserve_mode` does not override the mode `pkg_files` sets on a bundle directory.
 
 ### Full `.deb` recipe (`rules_pkg`)
 
 Add `rules_pkg` in `MODULE.bazel`:
 
+<!-- file: snippets/desktop-packaging/rules_pkg_module.bzl -->
 ```starlark
-# MODULE.bazel
-bazel_dep(name = "rules_pkg", version = "1.2.0")
+"""Declares the rules_pkg module dependency used by the `.deb` packaging recipe."""
+
+bazel_dep(name = "rules_pkg", version = "1.4.0")
 ```
 
-Create a desktop entry file whose filename matches your `gtk_app_id` (required for Wayland / desktop taskbar matching and deep links):
+Create a desktop entry file whose filename matches your `gtk_app_id` (required for Wayland / desktop taskbar matching and deep links; `e2e/linux_example` uses `com.example.linuxexample`):
 
+<!-- file: snippets/desktop-packaging/com.example.linuxexample.desktop -->
 ```ini
-# packaging/com.example.myapp.desktop
 [Desktop Entry]
-Name=My App
+Name=Linux Example
 Comment=Flutter desktop application
-Exec=/usr/bin/my-app %u
-Icon=com.example.myapp
+Exec=/usr/bin/linux-example %u
+Icon=com.example.linuxexample
 Terminal=false
 Type=Application
 Categories=Utility;
-StartupWMClass=com.example.myapp
-MimeType=x-scheme-handler/myapp;
+StartupWMClass=com.example.linuxexample
+MimeType=x-scheme-handler/linuxexample;
 ```
 
-Assemble the `.tar` data archive and `.deb` package in `BUILD.bazel` (**unrun against a Debian container + `Xvfb` / `desktop-file-validate` on this host — pending CI verification**):
+Load the `rules_pkg` rules in `BUILD.bazel`:
 
+<!-- file: snippets/desktop-packaging/linux_deb_loads.bzl -->
 ```starlark
-# BUILD.bazel
-load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
-load("@rules_pkg//pkg:deb.bzl", "pkg_deb")
-load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "pkg_mklink", "strip_prefix")
-load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+"""Loads the rules_pkg rules used by the `.deb` packaging recipe."""
 
-flutter_linux_app(
-    name = "my_app_linux",
-    application = ":my_app",
-    gtk_app_id = "com.example.myapp",
-)
+load("@rules_pkg//pkg:deb.bzl", "pkg_deb")  # @unused
+load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "pkg_mklink", "strip_prefix")  # @unused
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")  # @unused
+```
 
+Assemble the `.tar` data archive and `.deb` package. The target block below is the exact recipe in `e2e/linux_example/BUILD.bazel` (replace `linux-example`, `app`, and `com.example.linuxexample` with your app's names and id; `strip_prefix.from_pkg("app/app")` matches the `<target>/<app_name>` bundle directory):
+
+<!-- file: snippets/desktop-packaging/linux_deb.BUILD.bazel -->
+```starlark
 pkg_files(
     name = "app_bundle_files",
-    srcs = [":my_app_linux"],
-    # Required: pkg_files defaults to 0644, which makes the runner unexecutable.
+    srcs = [":app"],
     attributes = pkg_attributes(mode = "0755"),
-    prefix = "/opt/my_app",
-    strip_prefix = strip_prefix.from_pkg("my_app_linux/my_app_linux"),
+    prefix = "/opt/linux-example",
+    strip_prefix = strip_prefix.from_pkg("app/app"),
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 pkg_mklink(
     name = "app_bin_symlink",
-    link_name = "/usr/bin/my-app",
-    target = "/opt/my_app/my_app_linux",
+    link_name = "/usr/bin/linux-example",
+    target = "/opt/linux-example/app",
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 pkg_files(
     name = "desktop_entry",
-    srcs = ["packaging/com.example.myapp.desktop"],
+    srcs = ["packaging/com.example.linuxexample.desktop"],
     attributes = pkg_attributes(mode = "0644"),
     prefix = "/usr/share/applications",
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 pkg_files(
     name = "hicolor_icon_256",
-    srcs = ["packaging/icons/256x256/com.example.myapp.png"],
+    srcs = ["packaging/icons/256x256/com.example.linuxexample.png"],
     attributes = pkg_attributes(mode = "0644"),
     prefix = "/usr/share/icons/hicolor/256x256/apps",
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 pkg_tar(
@@ -335,6 +338,7 @@ pkg_tar(
         ":hicolor_icon_256",
     ],
     extension = "tar.gz",
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 pkg_deb(
@@ -344,13 +348,12 @@ pkg_deb(
     depends = [
         "libgtk-3-0",
         "libglib2.0-0",
-        # Add plugin runtime packages such as:
-        # "libsecret-1-0",
     ],
-    description = "My Flutter Linux application",
+    description = "Linux Example Flutter application",
     homepage = "https://example.com",
     maintainer = "Release Team <release@example.com>",
-    package = "my-app",
+    package = "linux-example",
+    target_compatible_with = ["@platforms//os:linux"],
     version = "1.0.0",
 )
 ```
@@ -359,8 +362,8 @@ Build and inspect the generated `.deb` with `dpkg-deb -c` (and validate desktop 
 
 ```sh
 bazel build -c opt //:app_deb
-dpkg-deb -c bazel-bin/app_deb.deb
-desktop-file-validate packaging/com.example.myapp.desktop
+dpkg-deb -c bazel-bin/linux-example_1.0.0_amd64.deb
+desktop-file-validate packaging/com.example.linuxexample.desktop
 ```
 
 ### RPM (`pkg_rpm`)
@@ -395,12 +398,12 @@ pkg_rpm(
 
 ### AppImage (`rules_appimage` or `appimagetool`)
 
-`flutter_linux_app` supports `bazel run` (launcher script added in [`#542`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/542)) and produces a bundle directory `bazel-bin/<pkg>/my_app_linux/my_app_linux/`. **Untested — `appimagetool` / `rules_appimage` has not yet been executed against `flutter_linux_app` on this host**:
+`flutter_linux_app` supports `bazel run` (launcher script added in [`#542`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/542)) and produces a bundle directory `bazel-bin/<pkg>/my_app_linux/my_app_linux/`. **Untested — neither `rules_appimage` nor `appimagetool` has yet been executed against `flutter_linux_app` on this host**; whichever recipe packs the bundle is the one to keep:
 
 - Option A (**`rules_appimage`**): [`rules_appimage`](https://registry.bazel.build/modules/rules_appimage) wraps an executable target with its runfiles (`binary = ":my_app_linux"`):
 
   ```starlark
-  # MODULE.bazel: bazel_dep(name = "rules_appimage", version = "...")
+  # MODULE.bazel: bazel_dep(name = "rules_appimage", version = "<pinned version>")
   load("@rules_appimage//appimage:appimage.bzl", "appimage")
 
   appimage(
@@ -409,11 +412,11 @@ pkg_rpm(
   )
   ```
 
-- Option B (**`appimagetool` over staged `AppDir`**): If you need custom `.desktop` / `AppRun` / icon layout inside the AppImage root (or if the `bazel run` launcher wrapper needs adjusting for standalone `AppDir` distribution), stage `bazel-bin/<pkg>/my_app_linux/my_app_linux/` alongside `AppRun`, `com.example.myapp.desktop`, and `com.example.myapp.png` into an `AppDir/`, then run `appimagetool AppDir/ MyApp-x86_64.AppImage`.
+- Option B (**pinned `appimagetool` over a staged `AppDir`**): If `rules_appimage` does not pack the bundle directory, pin an `appimagetool` release (version and SHA-256) in a repository rule / `http_file` and call it from a `genrule` over an `AppDir/` staged from the bundle (`bazel run -c opt //:export_linux` writes the writable copy to `build/linux/<cpu>/<mode>/bundle/`). The `AppDir/` needs `AppRun`, the `.desktop` file, and the icon beside the bundle files, then run `appimagetool AppDir/ MyApp-x86_64.AppImage`.
 
 ### Snap (`snapcraft.yaml`)
 
-Build with `bazel build -c opt //:my_app_linux` and feed the bundle directory to Snapcraft's `dump` plugin (or run `flutter_desktop_export` above to copy a writable bundle to `build/linux/<cpu>/<mode>/bundle/` — **unrun; `snapcraft` is not installed on this host**):
+Run `bazel run -c opt //:export_linux` (above) and point Snapcraft's `dump` plugin at the exported bundle directory (`build/linux/x64/release/bundle` on x64/release — **unrun; `snapcraft` is not installed on this host**):
 
 ```yaml
 # snap/snapcraft.yaml
@@ -435,12 +438,12 @@ apps:
 parts:
   my-app:
     plugin: dump
-    source: bazel-bin/my_app_linux/my_app_linux
+    source: build/linux/x64/release/bundle
 ```
 
 ### Flatpak manifest
 
-Copy the built bundle (`bazel build -c opt //:my_app_linux`), `.desktop` file (rewriting `Exec=` from `/usr/bin/my-app` to `my_app_linux` for the Flatpak sandbox), and icon using `flatpak-builder`'s `simple` buildsystem on `org.gnome.Platform` (which supplies GTK 3 / `libgtk-3.so.0`; `org.freedesktop.Platform` does not) (**unrun; `flatpak-builder` is not installed on this host**):
+Run `bazel run -c opt //:export_linux` (above), then copy the exported bundle (`build/linux/x64/release/bundle`), the `.desktop` file (rewriting `Exec=` from `/usr/bin/my-app` to `my_app_linux` for the Flatpak sandbox), and the icon using `flatpak-builder`'s `simple` buildsystem on `org.gnome.Platform` (which supplies GTK 3 / `libgtk-3.so.0`; `org.freedesktop.Platform` does not) (**unrun; `flatpak-builder` is not installed on this host**):
 
 ```yaml
 # com.example.myapp.yml
@@ -467,7 +470,7 @@ modules:
       - install -Dm644 com.example.myapp.png /app/share/icons/hicolor/256x256/apps/com.example.myapp.png
     sources:
       - type: dir
-        path: bazel-bin/my_app_linux/my_app_linux
+        path: build/linux/x64/release/bundle
         dest: my_app_linux
       - type: file
         path: packaging/com.example.myapp.desktop
