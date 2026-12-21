@@ -171,6 +171,7 @@ Next commands:
   bazel run //:android_pin
   bazel run //:gazelle
   bazel build //:init_e2e_android
+  bazel build //:init_e2e_android_release
   bazel build //:init_e2e_linux
   bazel build //:init_e2e_web
   bazel test //...
@@ -197,6 +198,7 @@ Next commands:
       'bazel run //:android_pin',
       'bazel run //:gazelle',
       'bazel build //:init_e2e_android',
+      'bazel build //:init_e2e_android_release',
       'bazel build //:init_e2e_linux',
       'bazel build //:init_e2e_web',
       'bazel test //...',
@@ -224,13 +226,14 @@ Next commands:
       plan.builds.map((InitCommand c) => c.raw).toList(),
       <String>[
         'bazel build //:init_e2e_android',
+        'bazel build //:init_e2e_android_release',
         'bazel build //:init_e2e_linux',
         'bazel build //:init_e2e_web',
       ],
     );
     expect(missingInitBuildPlatforms(plan.builds), isEmpty);
     expect(
-      missingInitBuildPlatforms(plan.builds.sublist(0, 2)),
+      missingInitBuildPlatforms(plan.builds.sublist(0, 3)),
       <String>['web'],
     );
   });
