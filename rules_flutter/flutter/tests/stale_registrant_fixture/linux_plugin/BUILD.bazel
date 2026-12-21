@@ -1,0 +1,17 @@
+load("//flutter:defs.bzl", "flutter_plugin")
+
+package(default_visibility = ["//flutter/tests/stale_registrant_fixture:__pkg__"])
+
+flutter_plugin(
+    name = "linux_plugin",
+    package_name = "stale_linux_plugin",
+    srcs = ["lib/linux_plugin.dart"],
+    platforms = ["linux"],
+    plugin_class = "StaleLinuxPlugin",
+    tags = ["manual"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

@@ -1,0 +1,40 @@
+load("//flutter:defs.bzl", "flutter_application")
+load("//flutter:linux.bzl", "flutter_linux_app")
+load(":stale_registrant_test.bzl", "stale_registrant_test_suite")
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "stale_registrant_test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
+flutter_application(
+    name = "app",
+    package_name = "stale_registrant_fixture",
+    main = "lib/main.dart",
+    tags = ["manual"],
+    deps = [
+        "//flutter/tests/stale_registrant_fixture/linux_plugin",
+    ],
+)
+
+flutter_linux_app(
+    name = "linux_app",
+    application = ":app",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+flutter_linux_app(
+    name = "linux_app_committed",
+    application = ":app",
+    generated_registrant = False,
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+stale_registrant_test_suite(name = "stale_registrant_test")

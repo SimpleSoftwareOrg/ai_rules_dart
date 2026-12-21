@@ -1,7 +1,16 @@
 load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
+load("@rules_flutter//flutter:windows.bzl", "flutter_windows_plugin_library")
 
-# A native Windows plugin, metadata only: the registrant check reads its
-# `plugin_class`, and the stale registrant never calls it, so nothing links it.
+# A native Windows plugin whose registration function does nothing: enough for
+# an up-to-date registrant to link.
+flutter_windows_plugin_library(
+    name = "native_greeter_windows",
+    srcs = ["windows/native_greeter_plugin.cpp"],
+    hdrs = ["windows/include/native_greeter/native_greeter_plugin_c_api.h"],
+    includes = ["windows/include"],
+    tags = ["manual"],
+)
+
 flutter_plugin(
     name = "native_greeter",
     package_name = "native_greeter",
@@ -9,4 +18,5 @@ flutter_plugin(
     plugin_class = "NativeGreeterPluginCApi",
     tags = ["manual"],
     visibility = ["//stale_registrant:__pkg__"],
+    windows_libs = [":native_greeter_windows"],
 )
