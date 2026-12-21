@@ -1,0 +1,20 @@
+name: binary_mismatch
+description: "An app whose plugin's own Package.swift declares a binary target the model gives a wrong checksum."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+  mismatch_plugin:
+    path: mismatch_plugin
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

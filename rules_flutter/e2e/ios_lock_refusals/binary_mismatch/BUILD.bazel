@@ -1,0 +1,13 @@
+exports_files([
+    "pubspec.lock",
+    "swiftpm_model.json",
+])
+
+# The plugin's iOS library reaches its own SwiftPM binary target, whose fetched file does not have
+# the model's checksum. Built only by name (e2e.yaml): the fetch failure belongs to this build, not
+# to `bazel build //...`.
+alias(
+    name = "uses_binary",
+    actual = "@binary_mismatch__mismatch_plugin//:mismatch_plugin_apple_ios",
+    tags = ["manual"],
+)

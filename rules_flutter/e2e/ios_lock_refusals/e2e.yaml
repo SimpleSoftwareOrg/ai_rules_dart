@@ -5,7 +5,10 @@ schema: mivr-e2e-spec/1
 # Mac runs the refusals "on a Mac" (the same builds with no `--config`) and the builds "for the
 # simulator". Both run the tests and the wildcard build. The commands from "Flutter 3.50.1" on are the
 # same on that line, with the locks `flutter pub get` of 3.50.1 wrote (`<package>/line_3_50/pubspec.lock`);
-# the first of them, which both hosts run, switches the line.
+# the first of them, which both hosts run, switches the line. The last command builds a target of
+# `binary_mismatch`, a plugin whose own `Package.swift` declares a binary target whose model checksum
+# does not match the checked-in zip; fetching it on Linux fails, naming the plugin, and needs no Apple
+# toolchain.
 commands:
   - name: the apps without plugins analyse with a macOS execution platform
     os: [linux]
@@ -146,3 +149,23 @@ commands:
   - name: Flutter 3.50.1, the apps without plugins build for the simulator
     os: [macos]
     run: bazel build -c dbg --ios_multi_cpus=sim_arm64 //macos_refused:app //fetch_refused:app //app:my_objc_ios_app
+  # A plugin's own `Package.swift` declares a binary target whose model checksum does not match the
+  # checked-in zip. The staged model and manifest name the zip by a `file://` URL; fetching it fails
+  # with the plugin's name, target, URL and checksum; fetching needs no installed Xcode and no action runs.
+  - name: a SwiftPM plugin binary target with a wrong checksum fails the fetch, naming the plugin
+    os: [linux]
+    replace_in_files:
+      - path: binary_mismatch/swiftpm_model.json
+        from: file://SWIFTPM_BINARY_FIXTURE
+        to: file://${WORKSPACE}/binary_mismatch/fixture
+      - path: binary_mismatch/mismatch_plugin/ios/mismatch_plugin/Package.swift
+        from: file://SWIFTPM_BINARY_FIXTURE
+        to: file://${WORKSPACE}/binary_mismatch/fixture
+    run: bazel build --nobuild --config=linux_analysis -c dbg //binary_mismatch:uses_binary
+    expect:
+      non_zero: true
+      output_contains:
+        - 'SwiftPM plugin "mismatch_plugin": binary target "BadBinary" could not be fetched from file://'
+        - 'binary_mismatch/fixture/bad_binary.zip with the manifest checksum 0000000000000000000000000000000000000000000000000000000000000000: no URL answered, or the file at that URL does not have the manifest checksum. If the checksum is wrong, run `bazel run //:swiftpm_pin` to read it again from the package''s Package.swift.'
+      output_regex:
+        - 'SwiftPM plugin "mismatch_plugin": binary target "BadBinary" could not be fetched from file://[^\s]+/binary_mismatch/fixture/bad_binary\.zip with the manifest checksum 0{64}: no URL answered, or the file at that URL does not have the manifest checksum\. If the checksum is wrong, run `bazel run //:swiftpm_pin` to read it again from the package''s Package\.swift\.'

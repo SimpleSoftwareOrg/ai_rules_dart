@@ -1,0 +1,38 @@
+{
+  "inputs": {
+    "Package.resolved": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "host_inputs": {
+      "env": [],
+      "files": {}
+    },
+    "manifests": {}
+  },
+  "overlap_unchecked": [],
+  "packages": {},
+  "plugins": {
+    "mismatch_plugin": {
+      "own": {
+        "binary_targets": {
+          "BadBinary": {
+            "checksum": "0000000000000000000000000000000000000000000000000000000000000000",
+            "url": "file://SWIFTPM_BINARY_FIXTURE/bad_binary.zip"
+          }
+        },
+        "name": "mismatch_plugin",
+        "products": {},
+        "targets": {},
+        "traits": []
+      },
+      "products": []
+    }
+  },
+  "roots": {
+    "flutter_pub:mismatch_plugin": "ios/mismatch_plugin"
+  },
+  "schema": 2,
+  "sdk_aliases": {},
+  "toolchain": {
+    "manifest_choice": {},
+    "swift": "6.4.2"
+  }
+}

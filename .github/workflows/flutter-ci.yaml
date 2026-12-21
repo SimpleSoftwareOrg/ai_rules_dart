@@ -1095,6 +1095,7 @@ jobs:
           "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
           "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
+          "--command=a SwiftPM plugin binary target with a wrong checksum fails the fetch, naming the plugin"
       - name: Run e2e/build_runner
         timeout-minutes: 27
         if: matrix.leg == 'refusals'
