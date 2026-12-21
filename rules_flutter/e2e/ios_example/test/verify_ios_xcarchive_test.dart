@@ -108,9 +108,16 @@ void main() {
     ok: appPlistFile.existsSync(),
     found: appPlistFile.path,
   );
+  String? appExecutableName;
   if (appPlistFile.existsSync()) {
     final appPlist = _readPlist(appPlistFile);
+    final executable = appPlist['CFBundleExecutable'];
     report
+      ..check(
+        '.app Info.plist CFBundleExecutable is a non-empty string',
+        ok: executable is String && executable.isNotEmpty,
+        found: '$executable',
+      )
       ..check(
         '.app Info.plist CFBundleIdentifier matches',
         ok: appPlist['CFBundleIdentifier'] == _expectedBundleId,
@@ -126,6 +133,9 @@ void main() {
         ok: appPlist['CFBundleVersion'] == _expectedBuildVersion,
         found: '${appPlist['CFBundleVersion']}',
       );
+    if (executable is String && executable.isNotEmpty) {
+      appExecutableName = executable;
+    }
   }
 
   final appFrameworkBin = File(
@@ -156,12 +166,14 @@ void main() {
     found: dsymsDir.path,
   );
   if (dsymsDir.existsSync()) {
-    final exeName = appBasename.substring(
-      0,
-      appBasename.length - '.app'.length,
-    );
+    // rules_apple names the runner dSYM and its DWARF binary from the
+    // linked bundle/executable (CFBundleExecutable), not from the archived
+    // .app directory that xcarchive names from Info.plist's CFBundleName.
+    final runnerName =
+        appExecutableName ??
+        appBasename.substring(0, appBasename.length - '.app'.length);
     for (final entry in <String>[
-      '$appBasename.dSYM/Contents/Resources/DWARF/$exeName',
+      '$runnerName.app.dSYM/Contents/Resources/DWARF/$runnerName',
       'App.framework.dSYM/Contents/Resources/DWARF/App',
       'Flutter.framework.dSYM/Contents/Resources/DWARF/Flutter',
       'DsymProbePlugin.framework.dSYM/Contents/Resources/DWARF/DsymProbePlugin',

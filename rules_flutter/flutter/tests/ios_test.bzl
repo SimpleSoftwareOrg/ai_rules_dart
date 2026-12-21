@@ -1655,6 +1655,12 @@ def _framework_dsym_on_test_impl(ctx):
         dsym_inputs = dsym[0].inputs.to_list()
         dsym_out = dsym[0].outputs.to_list()[0]
         asserts.true(env, retag_out in dsym_inputs, "dsymutil must read unstripped retagged binary")
+        asserts.equals(
+            env,
+            "App",
+            retag_out.basename,
+            "dsymutil names the dSYM DWARF binary after its input; the retag output must remain named App (got %s)" % retag_out.path,
+        )
         asserts.true(
             env,
             any([f.basename.endswith(".o") for f in dsym_inputs]),
@@ -1668,7 +1674,7 @@ def _framework_dsym_on_test_impl(ctx):
             asserts.true(env, retag_out in strip_inputs, "post-strip must read the unstripped binary")
             asserts.true(env, "--strip-symbols" in strip[0].argv, "post-strip must pass --strip-symbols")
             asserts.equals(env, "App", strip_out.basename, "shipped App binary must be produced by strip pass")
-            asserts.true(env, retag_out.basename != "App", "unstripped intermediate must not overwrite App")
+            asserts.true(env, retag_out.path != strip_out.path, "unstripped intermediate must not overwrite the shipped App binary")
 
     asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[OutputGroupInfo].dsyms.to_list()])
     asserts.equals(env, ["App.framework.dSYM"], [f.basename for f in tut[AppleFrameworkImportInfo].dsym_imports.to_list()])
