@@ -168,6 +168,7 @@ WORKFLOWS = {
             "e2e/run_home": "e2e-linux-integration",
             "e2e/smoke": "e2e-linux-small",
             "e2e/swiftpm_model_reader": "e2e-linux-small",
+            "e2e/test_libs": "e2e-linux-app",
             "e2e/version_all": "e2e-linux-small",
             "e2e/windows_example": "e2e-windows",
         },

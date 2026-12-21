@@ -231,6 +231,7 @@ cd e2e/windows_example && bazel test //...  # Windows-only (target_compatible_wi
 | custom_release | An app with an image and a font built and tested on Flutter 3.47.5 with Dart 3.13.4, which no table lists, from its root module and tools pin alone; without a pin the asset bundle and the kernel modules fail naming `tools_pin`; a local SDK's repositories refuse a pin for a listed release or another Dart |
 | hello_world | Kernel, AOT, application, and per-platform bundle builds; flutter_test |
 | codegen | Per-file and aggregate custom generators (`dart_binary` + `run_binary`), generated code in dependency packages, hot-reload-with-codegen |
+| [test_libs](testing-your-app.md) | Popular Flutter test packages: bundled-font and leak-tracking `flutter_test_config.dart`, alchemist golden compare/update, mocktail, text contrast guideline, and a headless-Chrome web widget test |
 | build_runner | `dart_build_runner` over Flutter packages (go_router_builder) with a `sky_engine` SDK summary, one of them with a type from a package only its dependency depends on; each generated file diffed against stock `build_runner` output |
 | ffi_example | Both FFI mechanisms — Native Assets (`add_plugin`, `@Native` asset-id bind) and `native_deps` (`mul_plugin`, conventional-path open) — bundle structure on macOS/Linux plus manual runtime proof on iOS simulator and macOS |
 | ffi_plugin_example | FFI plugin build + macOS/Linux bundle structure with `libmultiply.dylib`/`.so` |
@@ -620,7 +621,7 @@ These are not Bazel tests — they're standalone Dart scripts for manual investi
 | Toolchain / SDK | smoke, hello_world, custom_release |
 | The dev loop (`tools/flutter_dev`, `flutter/dev_files.bzl`, `flutter/debug_agent`) | `bazel test //tools/flutter_dev/...` **and** `agent_e2e` on Android and Linux — see § 2 |
 | New or changed analysis coverage (a target's `srcs` glob or `main`, a new `manual` tag, a new `analysis_options.yaml`) | Root `//...` **and** the probe — see § 1 |
-| Golden comparator (`flutter/private/goldens/`, `flutter_test.bzl` bootstrap) | Root `//...` + codegen `//...` **and** the manual regeneration round trip below |
+| Golden comparator (`flutter/private/goldens/`, `flutter_test.bzl` bootstrap), alchemist goldens | Root `//...` + codegen `//...` + test_libs (`e2e/test_libs`) **and** the manual regeneration round trip below |
 | Everything | All sections above |
 
 ### Dual-hub package skew (manual)
