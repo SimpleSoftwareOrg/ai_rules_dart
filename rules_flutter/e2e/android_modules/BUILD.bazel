@@ -1,6 +1,7 @@
 load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app", "flutter_android_bundle_test", "flutter_android_sign_test")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_debug_key", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 flutter_application(
     name = "counter",
@@ -165,4 +166,14 @@ flutter_android_bundle_test(
 flutter_android_sign_test(
     name = "app_release_sign_test",
     app = "app_release",
+)
+
+# The Android signing steps of docs/release-pipelines.md (a throwaway key, base64, the
+# ANDROID_KEYSTORE_* / ANDROID_KEY_* variables, `bazel run //:app_release_bundle_sign`), run by
+# e2e.yaml as `bazel run //:sign_release_bundle`. A target, not `bash sign_release_bundle.sh`,
+# because the e2e runner stages this directory alone and starts only bazel.
+sh_binary(
+    name = "sign_release_bundle",
+    srcs = ["sign_release_bundle.sh"],
+    tags = ["manual"],
 )

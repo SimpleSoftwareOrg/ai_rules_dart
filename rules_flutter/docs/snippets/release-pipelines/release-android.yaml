@@ -1,4 +1,4 @@
-# .github/workflows/release-android.yaml — status: not tested
+# .github/workflows/release-android.yaml — build/sign steps tested in e2e/android_modules; Play upload and attestation not tested
 name: Android release
 on:
   workflow_dispatch:
