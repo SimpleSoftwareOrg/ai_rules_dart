@@ -22,7 +22,7 @@ aspect runs (ADR 0009), or a rewritten file still fails the check.
 - Only the target's own files that Bazel records as `is_source` are written
   back.
 - `dart_format` is the `bazel run` counterpart of the format check. The build
-  stages, with the aspect's own staging code (`stage_config_project`), exactly
+  stages, with `stage_dart_project`, exactly
   what the check stages around the sources; the runner copies that and each
   file named on the command line into a scratch project, formats there, and
   writes back the files that changed.

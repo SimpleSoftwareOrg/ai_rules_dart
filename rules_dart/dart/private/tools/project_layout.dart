@@ -474,7 +474,7 @@ String layoutPubspecStub(
   return '${lines.join('\n')}\n';
 }
 
-/// `_wrapper_options` of `analyze_targets.bzl`.
+/// `_wrapper_options` of `dart_format.bzl`.
 String _wrapperOptions(List<String> excluded) {
   final lines = ['# rules_dart: staged project root'];
   if (excluded.isNotEmpty) {

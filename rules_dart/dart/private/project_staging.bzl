@@ -6,36 +6,36 @@ project directory, so both resolve packages by walking up from their input to a
 declared artifacts — no `mktemp`, no shell — as sibling outputs:
 
     <name>.proj/.dart_tool/package_config.json   (declared file)
-    <name>.proj/src/...                          (tree artifact; workspace-relative paths)
+    <name>.proj/src/...                          (tree artifact, or per-file symlinks)
     <name>.proj/src/<lib_root>/pubspec.yaml      (stub, one per main-repo package)
     <name>.proj/ext/<pkg>                        (symlink to the sibling tree; `link_ext_under_proj` only)
-    <name>.extpkgs/<pkg>/...                     (external packages, copy mode only)
+    <name>.extpkgs/<pkg>/...                     (external packages: a tree or per-file links)
 
 Main-repo sources (hand-written and generated) merge into one `src` tree at
 their workspace-relative paths, so every main-repo package's `lib_root` is a
 real directory under `src/`.
 
-External (pub) packages are laid out one of two ways, chosen by
-`stage_dart_project`'s `copy_external`. Package resolution follows rootUris
-outside the project dir in both.
+External (pub) packages sit under the sibling `<name>.extpkgs/<pkg>` tree,
+referenced from the config by a `../../` rootUri — or `../ext/<pkg>` when
+`link_ext_under_proj` is set. `stage_dart_project`'s `copy_external` chooses
+whether that tree is copied or linked:
 
 - Copy (`copy_external = True`, the default). Each external package gets its
-  own tree artifact, `<name>.extpkgs/<pkg>`, referenced from the config by a
-  `../../` rootUri. External (pub) packages cannot share the `src` tree:
-  the copy maps external files repo-relative, so two pub spokes
-  would collide at `lib/...`. `dart_format` copies. It reads its staged project
-  from runfiles, where external repositories do not sit at the path a relative
-  rootUri into `external/` would name, so the staged config must carry the
-  files itself.
-- Direct (`copy_external = False`). A pub package already sits in one real
-  directory, its spoke repository at `external/<repo>[/<sub>]`. The config's
-  rootUri is the relative path from `<name>.proj/.dart_tool` to that directory,
-  and the package's files are declared as inputs of the consuming action
-  instead of being copied. Nothing is copied per analyzed target: a test that
-  depends on `package:test` would otherwise copy about 50 pub packages for each
-  of its analysis, fix and compile actions. `dart_web_application` uses this
-  mode. A package whose files do not all sit in one directory is copied even
-  so; see `external_package_placement`.
+  own tree artifact, `<name>.extpkgs/<pkg>`, copying its files. External (pub)
+  packages cannot share the `src` tree: the copy maps external files
+  repo-relative, so two pub spokes would collide at `lib/...`. `dart_format`
+  copies. It reads its staged project from runfiles, where external
+  repositories do not sit at the path a relative rootUri into `external/`
+  would name, so the staged config must carry the files itself.
+- Linked (`copy_external = False`). Each external package's files are staged
+  as one symlink per file under `<name>.extpkgs/<pkg>`, at their
+  workspace-relative paths, and the config names that same tree; nothing is
+  copied. A package that has a directory input is copied as a tree artifact
+  instead, since a directory cannot be staged file by file. Main-repo sources
+  are likewise linked per file unless a directory input requires a copied tree.
+  `dart_web_application` uses this mode. Nothing is copied per analyzed target:
+  a test that depends on `package:test` would otherwise copy about 50 pub
+  packages for each of its analysis, fix and compile actions.
 
 The `dart_analyze` aspect does not stage here: it describes the same tree in a
 manifest and its runners lay it out at execution (`project_layout.bzl`), so
@@ -58,7 +58,6 @@ on Dart 3.12.2), so options still come from the nearest `analysis_options.yaml`
 above each file, never from a pubspec's position.
 """
 
-load("//dart/private:common.bzl", "package_exec_root", "relative_path")
 load("//dart/private:source_set.bzl", "assemble_source_dir", "package_for_index", "package_index")
 
 visibility(["//dart/..."])
@@ -97,22 +96,16 @@ def staged_package_config_content(
         packages,
         ext_staged,
         proj_name,
-        ext_roots = {},
-        config_dir = "",
-        main_roots = {},
         ext_under_proj = False):
     """Builds package_config.json content for the staged-project layout.
 
     The config lives at `<proj_name>.proj/.dart_tool/package_config.json`:
-    main-repo packages resolve to `../src[/<lib_root>]`, unless named in
-    `main_roots`, where they resolve to the relative path from the config's
-    directory to their exec-root directory. An external package named in
-    `ext_roots` resolves to the relative path from the config's directory to its
-    exec-root directory. Every other external package resolves to its copied
-    tree, `../../<proj_name>.extpkgs/<mangled>[/<sub>]` — or, when
-    `ext_under_proj` is True, to the symlink `stage_dart_project` plants for
-    it inside the project, `../ext/<mangled>[/<sub>]`, so every rootUri stays
-    under `<proj_name>.proj/` (see `link_ext_under_proj`).
+    main-repo packages resolve to `../src[/<lib_root>]`. Every external package
+    with files in the project resolves to its tree,
+    `../../<proj_name>.extpkgs/<mangled>[/<sub>]` — or, when `ext_under_proj` is
+    True, to the symlink `stage_dart_project` plants for it inside the project,
+    `../ext/<mangled>[/<sub>]`, so every rootUri stays under
+    `<proj_name>.proj/` (see `link_ext_under_proj`).
 
     Args:
       packages: List of DartPackageInfo providers.
@@ -121,14 +114,6 @@ def staged_package_config_content(
         point at).
       proj_name: The staging name prefix (the rule's label name). Names the
         copied trees.
-      ext_roots: Dict of package_name -> exec-root-relative directory, for the
-        external packages referenced in place (see
-        `external_package_placement`). Empty when every package is copied.
-      config_dir: The exec-root-relative directory the config is written into;
-        the referenced rootUris are relative to it.
-      main_roots: Dict of package_name -> exec-root-relative directory, for the
-        main-repo dependency packages referenced in place (see
-        `main_package_placement`).
       ext_under_proj: When True, external package rootUris name the
         `<proj_name>.proj/ext/` symlinks instead of the sibling trees.
 
@@ -140,23 +125,18 @@ def staged_package_config_content(
         if pkg.lib_root.startswith("../"):
             if pkg.package_name not in ext_staged:
                 continue
-            if pkg.package_name in ext_roots:
-                root_uri = relative_path(config_dir, ext_roots[pkg.package_name])
+            if ext_under_proj:
+                root_uri = "../ext/{}".format(
+                    mangle_package_dir(pkg.package_name),
+                )
             else:
-                if ext_under_proj:
-                    root_uri = "../ext/{}".format(
-                        mangle_package_dir(pkg.package_name),
-                    )
-                else:
-                    root_uri = "../../{}.extpkgs/{}".format(
-                        proj_name,
-                        mangle_package_dir(pkg.package_name),
-                    )
-                sub = _external_sub_path(pkg.lib_root)
-                if sub:
-                    root_uri += "/" + sub
-        elif pkg.package_name in main_roots:
-            root_uri = relative_path(config_dir, main_roots[pkg.package_name])
+                root_uri = "../../{}.extpkgs/{}".format(
+                    proj_name,
+                    mangle_package_dir(pkg.package_name),
+                )
+            sub = _external_sub_path(pkg.lib_root)
+            if sub:
+                root_uri += "/" + sub
         elif pkg.lib_root:
             root_uri = "../src/" + pkg.lib_root
         else:
@@ -272,9 +252,6 @@ def _owning_package_root(short_path, sorted_roots):
             return root
     return None
 
-def _is_external_pkg(pkg):
-    return pkg.lib_root.startswith("../") or getattr(pkg, "workspace_root", "") != ""
-
 def _is_external_file(f):
     if f.short_path.startswith("../"):
         return True
@@ -283,182 +260,8 @@ def _is_external_file(f):
         return True
     return False
 
-def _main_own_short_paths(own):
-    """Returns the short paths of the target's own files, from a list or dict collection."""
-    if type(own) == "dict":
-        return [
-            v.short_path if hasattr(v, "short_path") else k
-            for k, v in own.items()
-        ]
-    return [
-        f.short_path if hasattr(f, "short_path") else f
-        for f in own
-    ]
-
-def _main_pkgs_by_root(packages):
-    """Groups named main-repo packages by lib_root."""
-    pkgs_by_root = {}
-    for pkg in packages:
-        if _is_external_pkg(pkg) or not pkg.package_name:
-            continue
-        pkgs_by_root.setdefault(pkg.lib_root, []).append(pkg)
-    return pkgs_by_root
-
-def _main_own_roots(own_short_paths, sorted_roots):
-    """Returns the set of lib_roots containing an `own` file (plus the root package)."""
-
-    # Any package that contains an `own` file (plus the root package `""`) must stay
-    # staged under `src/` so `own` files and same-package `lib/` files share a single
-    # `rootUri` in `package_config.json` and relative `../` imports within the package work.
-    own_roots = {"": True}
-    for sp in own_short_paths:
-        owner_root = _owning_package_root(sp, sorted_roots)
-        if owner_root != None:
-            own_roots[owner_root] = True
-    return own_roots
-
-def _main_split_files(main_files, options_paths, sorted_roots, own_roots, by_root):
-    """Splits main files into always-staged files, filing the rest by owning root. Returns always_src."""
-    always_src = []
-    for f in main_files:
-        if f.short_path in options_paths:
-            always_src.append(f)
-            continue
-        owner_root = _owning_package_root(f.short_path, sorted_roots)
-        if owner_root == None or owner_root in own_roots:
-            always_src.append(f)
-        else:
-            by_root[owner_root].append(f)
-    return always_src
-
-def _main_exec_dirs(pfiles, root):
-    """Returns the set of exec-root directories holding `pfiles` under `root`."""
-    dirs = {}
-    for f in pfiles:
-        d = package_exec_root(f, root)
-        if d != None:
-            dirs[d] = True
-        else:
-            dirs[""] = True
-            dirs["__unmatched__"] = True
-    return dirs
-
-def _main_place_roots(pkgs_by_root, own_roots, by_root):
-    """Assigns in-place roots to single-directory packages. Returns (main_roots, in_place_files, extra_src)."""
-    main_roots = {}
-    in_place_files = []
-    extra_src = []
-    for root, root_pkgs in pkgs_by_root.items():
-        if root in own_roots:
-            continue
-        pfiles = by_root[root]
-        if not pfiles:
-            continue
-        dirs = _main_exec_dirs(pfiles, root)
-        if len(dirs) == 1:
-            single_dir = dirs.keys()[0]
-            for pkg in root_pkgs:
-                main_roots[pkg.package_name] = single_dir
-            in_place_files.extend(pfiles)
-        else:
-            extra_src.extend(pfiles)
-    return main_roots, in_place_files, extra_src
-
-def main_package_placement(packages, all_srcs, own = None, options_files = None):
-    """Decides per main-repo package whether to reference it in place or stage under `src/`.
-
-    Args:
-      packages: List of `DartPackageInfo` providers.
-      all_srcs: List of `File` objects.
-      own: Optional collection (list of `File`s or dict `{short_path: File}`) of
-        the target's own sources. When `None`, all main-repo files are staged
-        under `src/`.
-      options_files: Optional list of `File` objects (e.g. `analysis_options.yaml`)
-        that must always be staged under `src/` so upward walks find them.
-
-    Returns:
-      struct(
-        main_roots: dict of package_name -> exec-root-relative directory for
-          main-repo packages referenced in place,
-        src_files: list of main-repo `File`s to stage under `src/`,
-        in_place_files: list of main-repo `File`s referenced in place,
-      )
-    """
-    main_files = [
-        f
-        for f in all_srcs
-        if not _is_external_file(f)
-    ]
-    if own == None:
-        return struct(
-            main_roots = {},
-            src_files = main_files,
-            in_place_files = [],
-        )
-
-    own_short_paths = _main_own_short_paths(own)
-
-    options_paths = {f.short_path: True for f in (options_files or [])}
-    pkgs_by_root = _main_pkgs_by_root(packages)
-
-    # Sort lib_roots longest-first so nested packages match their deepest owning package.
-    sorted_roots = sorted(pkgs_by_root.keys(), key = lambda r: len(r), reverse = True)
-
-    own_roots = _main_own_roots(own_short_paths, sorted_roots)
-
-    by_root = {r: [] for r in pkgs_by_root.keys()}
-    always_src = _main_split_files(main_files, options_paths, sorted_roots, own_roots, by_root)
-
-    main_roots, in_place_files, extra_src = _main_place_roots(pkgs_by_root, own_roots, by_root)
-
-    return struct(
-        main_roots = main_roots,
-        src_files = always_src + extra_src,
-        in_place_files = in_place_files,
-    )
-
-def external_package_placement(ext_pkgs, ext_files_by_pkg):
-    """Decides, for each external package, whether it is referenced in place or copied.
-
-    A package is referenced in place when every one of its files sits under
-    one exec-root directory, so its rootUri can name that directory and no
-    file is copied.
-
-    It is copied when its files sit under two or more directories. That
-    happens to a `dart_library` from another Bazel module that mixes
-    hand-written sources (`external/<repo>/lib/...`) with generated
-    outputs (`bazel-out/<cfg>/bin/external/<repo>/lib/...`): no single
-    directory holds the whole package, so no single rootUri can name it.
-    Copying merges the two, as copy mode always does. Every file is checked,
-    not only the first, because one file alone would reference such a package
-    at whichever directory it happened to sit in.
-
-    Args:
-      ext_pkgs: List of the external DartPackageInfo providers.
-      ext_files_by_pkg: Dict of package_name -> list of that package's Files
-        (`short_path` and `path`), for the packages that have any.
-
-    Returns:
-      struct(
-        roots: dict of package_name -> exec-root-relative directory, for the
-          packages referenced in place,
-        copied: list of package_names to copy, in `ext_files_by_pkg` order,
-      )
-    """
-    by_name = {p.package_name: p for p in ext_pkgs}
-    roots = {}
-    copied = []
-    for pkg_name, files in ext_files_by_pkg.items():
-        lib_root = by_name[pkg_name].lib_root
-        dirs = {package_exec_root(f, lib_root): True for f in files}
-        if len(dirs) == 1:
-            roots[pkg_name] = dirs.keys()[0]
-        else:
-            copied.append(pkg_name)
-    return struct(roots = roots, copied = copied)
-
 def _stage_collect_external(packages, all_srcs):
-    """Groups external files by owning package. Returns (ext_pkgs, ext_files_by_pkg)."""
+    """Groups external files by owning package. Returns ext_files_by_pkg."""
     ext_pkgs = [p for p in packages if p.lib_root.startswith("../")]
     ext_files_by_pkg = {}
     ext_index = package_index(ext_pkgs)
@@ -469,7 +272,7 @@ def _stage_collect_external(packages, all_srcs):
             owner = package_for_index(f.short_path, ext_index)
             if owner != None:
                 ext_files_by_pkg.setdefault(owner, []).append(f)
-    return ext_pkgs, ext_files_by_pkg
+    return ext_files_by_pkg
 
 def _stage_active_stubs(packages, src_files):
     """Returns (active_stubs, stub_paths) for main-repo packages staged under `src/`."""
@@ -563,15 +366,6 @@ def _stage_src_copy(ctx, name, packages, src_files, active_stubs, sdk_version, c
         inputs.append(src_manifest)
     return src_tree, inputs
 
-def _stage_name_unstaged_external(ext_pkgs, ext_staged, copy_external):
-    """Names unstaged external packages so the config still references them."""
-    if copy_external:
-        fail("all_packages_named needs copy_external = False: a copied package has its own tree (got copy_external = %s)" % copy_external)
-    for pkg in ext_pkgs:
-        if pkg.package_name in ext_staged:
-            continue
-        ext_staged[pkg.package_name] = True
-
 def _stage_external_links(ctx, name, mangled, files, ext_manifest_entries):
     """Stages one external package as per-file symlinks. Returns the new inputs."""
     links = []
@@ -627,8 +421,8 @@ def _stage_write_config(ctx, cfg, out):
 
     Args:
       ctx: The rule context.
-      cfg: `struct(name, packages, ext_staged, config_dir, main_roots,
-        link_ext_under_proj)` built once by `stage_dart_project`.
+      cfg: `struct(name, packages, ext_staged, link_ext_under_proj)` built once
+        by `stage_dart_project`.
       out: `struct(package_config, inputs)`; the config file and the input
         list it is appended to.
     """
@@ -638,9 +432,6 @@ def _stage_write_config(ctx, cfg, out):
             cfg.packages,
             cfg.ext_staged,
             cfg.name,
-            ext_roots = {},
-            config_dir = cfg.config_dir,
-            main_roots = cfg.main_roots,
             ext_under_proj = cfg.link_ext_under_proj,
         ),
     )
@@ -662,7 +453,6 @@ def stage_dart_project(
         all_srcs,
         staging = None,
         copy_external = True,
-        all_packages_named = False,
         link_ext_under_proj = False):
     """Stages packages and sources into a hermetic Dart project layout.
 
@@ -681,19 +471,14 @@ def stage_dart_project(
         states no `language_version` (empty for the old default). None for all
         three defaults.
       copy_external: True copies each external package into its own
-        `<name>.extpkgs/<pkg>` tree. False points the config at each external
-        package's real directory in the exec root and declares its files as
-        `inputs`, copying nothing, except a package whose files span more than
-        one directory (see `external_package_placement`), which is copied as
-        in True. Use False wherever the staged project is read from the exec
-        root by an action, and True where it is read from runfiles (see the
-        module docstring).
-      all_packages_named: True names every external package in the
-        `package_config.json`, not only those with files staged. A package
-        with none is referenced at its exec-root directory, which holds no
-        files the project reads; the analyzer resolves its libraries from
-        summaries instead. Default False: the config names only what is
-        staged, as before.
+        `<name>.extpkgs/<pkg>` tree. False stages each external package's
+        files as one symlink per file under `<name>.extpkgs/<pkg>`, copying
+        nothing, except a package that has a directory input, which is copied
+        as a tree as in True. The config names the `<name>.extpkgs/<pkg>` tree
+        either way (through `<name>.proj/ext/<pkg>` with
+        `link_ext_under_proj`). Use False wherever the staged project is read
+        from the exec root by an action, and True where it is read from
+        runfiles (see the module docstring).
       link_ext_under_proj: When True, plant a symlink
         `<name>.proj/ext/<mangled>` for each staged external package,
         pointing at its sibling `<name>.extpkgs/<mangled>` tree, and name
@@ -713,22 +498,20 @@ def stage_dart_project(
         src_files: list of main-repo Files staged under `src/`,
         stub_paths: list of `src/...` stub `pubspec.yaml` paths written,
         inputs: list of Files to add to the consuming action's inputs: the
-          staged links/trees, the config, and the files of the packages
-          referenced in place (which the config names directly).
+          staged links/trees, the config, and the extra project files.
       )
     """
     extra_proj_files = staging.extra_proj_files if staging else {}
     name = (staging.name if staging else None) or ctx.label.name
     sdk_version = staging.sdk_version if staging else ""
 
-    ext_pkgs, ext_files_by_pkg = _stage_collect_external(packages, all_srcs)
+    ext_files_by_pkg = _stage_collect_external(packages, all_srcs)
 
     src_files = [
         f
         for f in all_srcs
         if not _is_external_file(f)
     ]
-    main_roots = {}
 
     package_config = ctx.actions.declare_file(name + ".proj/.dart_tool/package_config.json")
     config_dir = package_config.dirname
@@ -744,9 +527,6 @@ def stage_dart_project(
         src_tree, inputs = _stage_src_copy(ctx, name, packages, src_files, active_stubs, sdk_version, copy_external)
 
     ext_staged = {pkg_name: True for pkg_name in ext_files_by_pkg}
-
-    if all_packages_named:
-        _stage_name_unstaged_external(ext_pkgs, ext_staged, copy_external)
 
     ext_manifest_entries, ext_inputs = _stage_external(ctx, name, ext_files_by_pkg, copy_external, link_ext_under_proj)
     inputs.extend(ext_inputs)
@@ -765,8 +545,6 @@ def stage_dart_project(
             name = name,
             packages = packages,
             ext_staged = ext_staged,
-            config_dir = config_dir,
-            main_roots = main_roots,
             link_ext_under_proj = link_ext_under_proj,
         ),
         struct(
