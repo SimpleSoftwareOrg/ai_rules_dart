@@ -291,7 +291,7 @@ ios_device_opt_bundle(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
-# Release device app built with `--apple_generate_dsym` and an unsigned
+# Release device app built with `--apple_generate_dsym` and a synthetic
 # placeholder profile so macOS CI verifies dSYMs for Runner, App.framework,
 # Flutter.framework, and an embedded dynamic framework (`dwarfdump --uuid`
 # parity + `atos` Dart symbolication) without requiring a signing identity.
@@ -329,10 +329,13 @@ ios_framework(
     deps = [":dsym_probe_objc"],
 )
 
-write_file(
+# A synthetic CMS-signed placeholder profile: rules_apple extracts
+# entitlements and profile metadata from the provisioning_profile of every
+# device app that sets one, so the archived app ad-hoc signs without a real
+# Apple profile.
+filegroup(
     name = "dsym_placeholder_profile",
-    out = "dsym_placeholder.mobileprovision",
-    content = [],
+    srcs = ["ios/DsymProbe/dsym_placeholder.mobileprovision"],
     tags = ["manual"],
 )
 
@@ -354,17 +357,17 @@ ios_device_opt_dsym_bundle(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
-# Release device `.xcarchive` built with `--apple_generate_dsym` and
-# `disable_legacy_signing` so macOS CI checks `Products/Applications/*.app`,
-# `dSYMs/`, and `Info.plist` version metadata without an Apple Distribution
-# certificate or real provisioning profile.
+# Release device `.xcarchive` built with `--apple_generate_dsym` and ad-hoc
+# signing (`-` through the `signing_certificate_name` transition in
+# `ios_device_opt_xcarchive_bundle`) so macOS CI checks
+# `Products/Applications/*.app`, `dSYMs/`, and `Info.plist` version metadata
+# without an Apple Distribution certificate or real provisioning profile.
 flutter_ios_app(
     name = "app_release_archive_app",
     additional_deps = [":dsym_probe_framework"],
     application = ":app_flutter_release_plain",
     bundle_id = "com.rulesflutter.ios.example.archive",
     entitlements = False,
-    features = ["disable_legacy_signing"],
     minimum_os_version = IOS_MINIMUM_OS_VERSION,
     provisioning_profile = ":dsym_placeholder_profile",
 )

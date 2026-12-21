@@ -65,4 +65,6 @@ extend-exclude = [
   # Generated Android Maven lock files must stay byte-for-byte as written by pin.
   "**/rules_android_maven_install.json",
   "**/android_ide_common_30_1_3_install.json",
+  # A CMS envelope holding base64 and DER, not prose.
+  "**/*.mobileprovision",
 ]
