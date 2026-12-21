@@ -2,7 +2,7 @@
 
 End-to-end delivery from `bazel build` and Bazel signing targets to Google Play, TestFlight, Firebase App Distribution, GitHub Actions (with SLSA build provenance attestations), Codemagic, and Bitrise.
 
-> **Validation status.** The Bazel targets, output paths, and `ANDROID_KEYSTORE_*` variables below match `flutter/private/android_model/tools/Sign.java`, `docs/android-model.md`, and `docs/ios-release.md` (`SignCheck.java` tests `ANDROID_KEYSTORE_*` locally, and `e2e/ios_example` builds an ad-hoc `.xcarchive` on macOS CI). **No live Google Play, TestFlight, Firebase App Distribution, Codemagic, Bitrise, or `actions/attest-build-provenance` run has been executed against real store accounts from this repository**, so every CI workflow, fastlane lane, and upload command below is explicitly marked **"not tested"** (`Part of #562`). Upstream tracking issues: [`#551`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/551) (`dist` target collecting release outputs into one directory) and [`#560`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/560) (headless macOS CI keychain signing).
+> **Validation status.** The Bazel targets, output paths, and `ANDROID_KEYSTORE_*` variables below match `flutter/private/android_model/tools/Sign.java`, `docs/android-model.md`, and `docs/ios-release.md` (`SignCheck.java` tests `ANDROID_KEYSTORE_*` locally, `e2e/android_modules` runs the Android build, base64 keystore decode, and signing steps in CI in `E2E Linux Android (gradle models 5)`, and `e2e/ios_example` builds an ad-hoc `.xcarchive` on macOS CI). **No live Google Play, TestFlight, Firebase App Distribution, Codemagic, Bitrise, or `actions/attest-build-provenance` run has been executed against real store accounts from this repository**, so every live upload, store, and attestation step below is explicitly marked **"not tested"** (`Part of #562`). Upstream tracking issues: [`#551`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/551) (`dist` target collecting release outputs into one directory) and [`#560`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/560) (headless macOS CI keychain signing).
 
 ## Tool to Bazel target and file table
 
@@ -19,7 +19,7 @@ Once [`#551`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/551) lan
 
 ## Android to Google Play (GitHub Actions + fastlane `supply`)
 
-_Status: **not tested** against Google Play (signing logic verified locally in `SignCheck.java`)._
+_Status: build, base64 keystore decode, and signing steps **tested** in CI (`E2E Linux Android (gradle models 5)`, `e2e/android_modules`; `SignCheck.java` also checks signing locally); **not tested** against Google Play (the fastlane `supply` upload)._
 
 Never store keystores or passwords in `BUILD.bazel`, `MODULE.bazel`, or `.bazelrc`. In CI:
 
@@ -120,13 +120,13 @@ gh attestation verify build/app/outputs/bundle/release/app-release.aab --owner <
 
 ### GitHub Actions (complete Android release workflow)
 
-_Status: **not tested** (pinned `bazel-contrib/setup-bazel` SHA matches `.github/workflows/flutter-ci.yaml`; upload and attestation steps are **not tested**)._
+_Status: build, base64 keystore decode, and `bazel run //:app_release_bundle_sign` steps **tested** in CI (`E2E Linux Android (gradle models 5)`, `e2e/android_modules`); the Play upload and attestation steps are **not tested** (pinned `bazel-contrib/setup-bazel` SHA matches `.github/workflows/flutter-ci.yaml`)._
 
 Keep `permissions:` minimal—grant `id-token: write` and `attestations: write` only to the release/attestation job—and delete decoded keystores in `if: always()`:
 
 <!-- file: snippets/release-pipelines/release-android.yaml -->
 ```yaml
-# .github/workflows/release-android.yaml — status: not tested
+# .github/workflows/release-android.yaml — build/sign steps tested in e2e/android_modules; Play upload and attestation not tested
 name: Android release
 on:
   workflow_dispatch:

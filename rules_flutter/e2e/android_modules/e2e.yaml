@@ -16,3 +16,12 @@ commands:
         to: 'version_name = "2.4.0",'
     run: bazel test -c dbg //:app_test --test_output=errors
     min_tests_executed: 1
+  - name: the Android release signing steps sign the bundle with a throwaway key
+    # The release-pipelines GitHub Actions snippet is Linux; base64 decodes with GNU base64.
+    os: [linux]
+    run: bazel run //:sign_release_bundle
+    expect:
+      output_contains:
+        - 'certificate SHA-256:'
+        - 'versionCode: 68'
+        - 'OK: Android release bundle signed with the throwaway test key'
