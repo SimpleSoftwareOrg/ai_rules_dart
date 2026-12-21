@@ -193,7 +193,8 @@ fi
 #    fake package, floor_pr_test.sh's fake output, the manual perf harness under rules_flutter/ai-docs, and
 #    gradle_plugins_doc_test.sh and android_pin_workflow_doc_test.sh, pre-commit hooks that compare
 #    docs/android-model.md with the pin's list of Gradle plugins and the e2e example workflow (the
-#    pre-commit job runs on every change, whatever the scope), and the doc_check API-reference tools
+#    pre-commit job runs on every change, whatever the scope), android_pin_workflow_test.py, which
+#    checks that example workflow statically and runs the doc comparison, and the doc_check API-reference tools
 #    (`rules_dart/tool/doc_check`, `rules_flutter/tools/doc_check`), which render and diff the non-inert
 #    `docs/api/*.md` pages. Also the scripts that name
 #    docs/upgrading.md, inert for both modules themselves: the upgrade-entry check, its test, and the release notes.
@@ -260,7 +261,7 @@ $(git -C "$r" ls-files '*.bzl' ':!:rules_dart/third_party' ':!:rules_flutter/flu
   # A GitHub blob URL ending in `.md` is skipped by the literal `.md` pattern; `names.paths` below still checks
   # whether the linked repository path is inert.
   hits="$hits
-$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:.github/ci_select*.py' ':!:.github/ci_gate*.py' ':!:.github/old_links_test.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null | grep -vE "https://github\.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/[^[:space:]'\"\`]+\.md['\"\`]" || true; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
+$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:.github/ci_select*.py' ':!:.github/ci_gate*.py' ':!:.github/old_links_test.py' ':!:.github/android_pin_workflow_test.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null | grep -vE "https://github\.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/[^[:space:]'\"\`]+\.md['\"\`]" || true; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
   # a glob in the BUILD file of a directory that holds an inert path, or contains one
   git -C "$r" ls-files | grep -v '^\.github/ci_scope_fixtures/' | while IFS= read -r f; do
     case "$f" in *.md | */ai-docs/* | */docs/*.md | rules_dart/tools/closed_outlines_survey.sh) ;; *) continue ;; esac
