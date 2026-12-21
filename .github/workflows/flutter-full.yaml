@@ -3205,6 +3205,12 @@ jobs:
             echo "AGENT_E2E=$PWD/bazel-bin/tools/flutter_dev/agent_e2e"
           } >> "$GITHUB_ENV"
           bazel shutdown
+      # Issue #499: in about half the runs the emulator's adb link drops within seconds of the app's
+      # first start (device adbd `connection terminated: write failed`, host adb server
+      # `connection terminated: read failed`); the app keeps running and the driver fails with a
+      # protocol/connection error. It does not reproduce without the stock driver tool. Retry up to
+      # 3 attempts ONLY when the adb server log gained a `connection terminated` line during the
+      # driver; every other failure stays red.
       - name: Boot emulator-5554 and run hot-reload driver
         run: |
           set -euo pipefail
@@ -3264,75 +3270,137 @@ jobs:
           export ANDROID_AVD_HOME="$avd_home"
           adb="$ANDROID_HOME/platform-tools/adb"
           emu="$ANDROID_HOME/emulator/emulator"
-          emu_log="$RUNNER_TEMP/emulator.log"
           "$adb" start-server
-          "$emu" -avd test -no-window -no-audio -no-boot-anim -cores 2 \
-            -no-snapshot -no-snapshot-save -no-snapshot-load -wipe-data \
-            -gpu swiftshader_indirect -accel on -ports 5554,5555 -no-metrics \
-            >"$emu_log" 2>&1 &
-          emu_pid=$!
-          cleanup() {
-            rc=$?
-            if [ "$rc" -ne 0 ]; then
-              echo "=== adb version ==="
-              "$adb" version || true
-              echo "=== adb processes ==="
-              pgrep -a adb || true
-              echo "=== adb server log (last 120 lines) ==="
-              adb_log="${TMPDIR:-/tmp}/adb.$(id -u).log"
-              if [ -f "$adb_log" ]; then
-                tail -n 120 "$adb_log" || true
-              else
-                echo "no adb server log at $adb_log"
-              fi
-              echo "=== adb forward --list ==="
-              "$adb" -s emulator-5554 forward --list || true
-              echo "=== pidof dev.rdf.counter ==="
-              "$adb" -s emulator-5554 shell pidof dev.rdf.counter || true
-              echo "=== logcat (filtered, last 300 lines) ==="
-              "$adb" -s emulator-5554 logcat -d -v threadtime | grep -E 'dev\.rdf\.counter|flutter|AndroidRuntime|DEBUG|libc|F/|Fatal signal|tombstone|ActivityManager.*(died|crash|ANR)' | tail -n 300 || true
-              echo "=== logcat (unfiltered, last 80 lines) ==="
-              "$adb" -s emulator-5554 logcat -d -v threadtime | tail -n 80 || true
+          adb_log="${TMPDIR:-/tmp}/adb.$(id -u).log"
+          emu_pid=""
+          emu_log=""
+          attempt_num=0
+          diagnostics_done=0
+          attempt_dropped=no
+          drop_count() {
+            local n=0
+            if [ -f "$adb_log" ]; then
+              n=$(grep -c 'connection terminated' "$adb_log") || n=0
             fi
-            "$adb" -s emulator-5554 emu kill >/dev/null 2>&1 || true
-            kill "$emu_pid" >/dev/null 2>&1 || true
-            wait "$emu_pid" 2>/dev/null || true
-            if [ "$rc" -ne 0 ]; then
-              echo "=== emulator log tail ==="
-              tail -n 60 "$emu_log" || true
-              echo "=== adb devices ==="
-              "$adb" devices || true
+            printf '%s\n' "$n"
+          }
+          stop_emulator() {
+            if [ -n "$emu_pid" ]; then
+              "$adb" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+              kill "$emu_pid" >/dev/null 2>&1 || true
+              wait "$emu_pid" 2>/dev/null || true
+              emu_pid=""
             fi
           }
+          report_failure() {
+            local n="$1" rc="$2" dropped="$3"
+            diagnostics_done=1
+            echo "=== attempt $n failed (driver exit $rc, adb link dropped: $dropped) ==="
+            echo "=== adb version ==="
+            "$adb" version || true
+            echo "=== adb processes ==="
+            pgrep -a adb || true
+            echo "=== adb server log (last 120 lines) ==="
+            if [ -f "$adb_log" ]; then
+              tail -n 120 "$adb_log" || true
+            else
+              echo "no adb server log at $adb_log"
+            fi
+            echo "=== adb forward --list ==="
+            "$adb" -s emulator-5554 forward --list || true
+            echo "=== pidof dev.rdf.counter ==="
+            "$adb" -s emulator-5554 shell pidof dev.rdf.counter || true
+            echo "=== logcat (filtered, last 300 lines) ==="
+            "$adb" -s emulator-5554 logcat -d -v threadtime | grep -E 'dev\.rdf\.counter|flutter|AndroidRuntime|DEBUG|libc|F/|Fatal signal|tombstone|ActivityManager.*(died|crash|ANR)' | tail -n 300 || true
+            echo "=== logcat (unfiltered, last 80 lines) ==="
+            "$adb" -s emulator-5554 logcat -d -v threadtime | tail -n 80 || true
+            stop_emulator
+            echo "=== emulator log tail ==="
+            tail -n 60 "$emu_log" || true
+            echo "=== adb devices ==="
+            "$adb" devices || true
+          }
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ] && [ "$diagnostics_done" -ne 1 ]; then
+              report_failure "$attempt_num" "$rc" no
+            fi
+            stop_emulator
+          }
           trap cleanup EXIT
-          deadline=$((SECONDS + 300))
-          booted=0
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            if ! kill -0 "$emu_pid" 2>/dev/null; then
-              echo "::error::emulator exited prematurely"
+          attempt() {
+            local n="$1"
+            local booted=0 deadline state done_prop driver_rc drops_before drops_after dropped
+            attempt_num="$n"
+            diagnostics_done=0
+            attempt_dropped=no
+            emu_log="$RUNNER_TEMP/emulator-$n.log"
+            "$emu" -avd test -no-window -no-audio -no-boot-anim -cores 2 \
+              -no-snapshot -no-snapshot-save -no-snapshot-load -wipe-data \
+              -gpu swiftshader_indirect -accel on -ports 5554,5555 -no-metrics \
+              >"$emu_log" 2>&1 &
+            emu_pid=$!
+            deadline=$((SECONDS + 300))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              if ! kill -0 "$emu_pid" 2>/dev/null; then
+                echo "::error::emulator exited prematurely"
+                exit 1
+              fi
+              state="$("$adb" -s emulator-5554 get-state 2>/dev/null || true)"
+              done_prop="$("$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+              if [ "$state" = "device" ] && [ "$done_prop" = "1" ]; then
+                booted=1
+                break
+              fi
+              sleep 3
+            done
+            if [ "$booted" -ne 1 ]; then
+              echo "::error::emulator-5554 did not finish booting within 300s"
               exit 1
             fi
-            state="$("$adb" -s emulator-5554 get-state 2>/dev/null || true)"
-            done_prop="$("$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
-            if [ "$state" = "device" ] && [ "$done_prop" = "1" ]; then
-              booted=1
-              break
+            drops_before=$(drop_count)
+            driver_rc=0
+            "$AGENT_E2E" \
+              --cwd=e2e/stock_dev_loop \
+              --device=emulator-5554 \
+              --target=//:app_x64 \
+              --flutter-dev="$FLUTTER_DEV" \
+              --flutter="$FLUTTER_BIN" \
+              --start-timeout=600 \
+              --rpc-timeout=120 \
+              --screenshot="$RUNNER_TEMP/android-hot-reload.png" || driver_rc=$?
+            if [ "$driver_rc" -eq 0 ]; then
+              stop_emulator
+              if [ "$n" -gt 1 ]; then
+                echo "hot-reload driver passed on attempt $n of 3"
+              fi
+              return 0
             fi
-            sleep 3
+            drops_after=$(drop_count)
+            if [ "$drops_after" -gt "$drops_before" ]; then
+              dropped=yes
+            else
+              dropped=no
+            fi
+            attempt_dropped="$dropped"
+            report_failure "$n" "$driver_rc" "$dropped"
+            return "$driver_rc"
+          }
+          for n in 1 2 3; do
+            rc=0
+            attempt "$n" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt_dropped" != yes ]; then
+              exit "$rc"
+            fi
+            if [ "$n" -eq 3 ]; then
+              echo "::error::the emulator's adb link dropped in all 3 attempts"
+              exit 1
+            fi
+            echo "::warning title=Android emulator adb link dropped::attempt $n: retrying with a fresh emulator (issue #499)"
           done
-          if [ "$booted" -ne 1 ]; then
-            echo "::error::emulator-5554 did not finish booting within 300s"
-            exit 1
-          fi
-          "$AGENT_E2E" \
-            --cwd=e2e/stock_dev_loop \
-            --device=emulator-5554 \
-            --target=//:app_x64 \
-            --flutter-dev="$FLUTTER_DEV" \
-            --flutter="$FLUTTER_BIN" \
-            --start-timeout=600 \
-            --rpc-timeout=120 \
-            --screenshot="$RUNNER_TEMP/android-hot-reload.png"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
