@@ -1,0 +1,52 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+load(":repo_name.bzl", "RULES_DART_REPO")
+
+# Canonical repository name of rules_dart, used when invoking //dart.
+write_file(
+    name = "repo_name",
+    out = "lib/src/repo_name.dart",
+    content = [
+        "//" + "/ Canonical repository name of `rules_dart` from Bazel.",
+        "const String rulesDartRepo = '%s';" % RULES_DART_REPO,
+        "",
+    ],
+)
+
+_SRCS = glob(["lib/**/*.dart"]) + [":repo_name"]
+
+_DEPS = [
+    "@ext_pub_deps//:args",
+    "@ext_pub_deps//:path",
+    "@ext_pub_deps//:yaml",
+]
+
+dart_library(
+    name = "init_lib",
+    package_name = "rules_dart_init",
+    srcs = _SRCS,
+    visibility = ["//visibility:public"],
+    deps = _DEPS,
+)
+
+dart_binary(
+    name = "init_bin",
+    package_name = "rules_dart_init",
+    srcs = _SRCS,
+    compile_mode = "exe",
+    main = "bin/init.dart",
+    visibility = ["//dart:__pkg__"],
+    deps = _DEPS,
+)
+
+dart_test(
+    name = "init_test",
+    size = "small",
+    main = "test/init_test.dart",
+    deps = [
+        ":init_lib",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)

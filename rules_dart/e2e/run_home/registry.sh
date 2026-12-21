@@ -67,6 +67,7 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart:dart|pub token list|caller-home|exit:0|stdout:pub-cache-token.example.com'
   '@rules_dart//dart:dart|--verbose pub token list|caller-home|exit:0|stdout:pub-cache-token.example.com'
   '@rules_dart//dart:ide|--help|caller-home|exit:0'
+  '@rules_dart//dart:init|--help|caller-home|exit:0'
   # --- developer tools: safe arguments that stop before any network ---
   '@rules_dart//dart/private/tools:update_cross_sdk_versions|--versions-bzl=/nonexistent|caller-home|exit:1'
   # --- consumer tools: run with no arguments they print their usage, before any network ---
@@ -89,8 +90,13 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart/private/tools:kernel_link_source||caller-home|nonzero'
   # --- public but not runnable: `bazel run` must refuse each one ---
   '@rules_dart//dart:ide_lib||n/a|refuse'
+  '@rules_dart//dart/private/init:init_lib||n/a|refuse'
   '@rules_dart//dart/internal:ide_path||n/a|refuse'
   '@rules_dart//dart/internal:ide_test||n/a|refuse'
+  '@rules_dart//dart/internal:init_args||n/a|refuse'
+  '@rules_dart//dart/internal:init_path||n/a|refuse'
+  '@rules_dart//dart/internal:init_test||n/a|refuse'
+  '@rules_dart//dart/internal:init_yaml||n/a|refuse'
   '@rules_dart//dart/private:analyzer_sdk_summary_input||n/a|refuse'
   '@rules_dart//dart/web:chrome_headless_shell||n/a|refuse'
   '@rules_dart//dart/guard:directive_guard||n/a|refuse'

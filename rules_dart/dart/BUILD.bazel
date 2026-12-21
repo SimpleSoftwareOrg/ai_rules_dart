@@ -516,6 +516,14 @@ filegroup(
     visibility = ["//docs:__pkg__"],
 )
 
+# Writes missing Bazel files for a plain Dart project:
+#   bazel run @rules_dart//dart:init -- [--dry-run]
+alias(
+    name = "init",
+    actual = "//dart/private/init:init_bin",
+    visibility = ["//visibility:public"],
+)
+
 # Writes IDE `.dart_tool/package_config.json`, `package_graph.json`, and
 # generated `.dart` source links for all Dart packages without building kernels:
 #   bazel run @rules_dart//dart:ide -- [--target=//...]

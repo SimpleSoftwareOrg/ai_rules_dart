@@ -92,6 +92,20 @@ dart_test(name = "greeting_test", main = "test/greeting_test.dart", deps = [":my
 bazel test //...
 ```
 
+## New project
+
+`dart create -t cli`, `-t package` or `-t server-shelf` writes a standard Dart project. After it, run the initializer from the project directory (or pass `--cwd=<path>`):
+
+```sh
+bazel run @rules_dart//dart -- create my_cli
+cd my_cli
+bazel run @rules_dart//dart:init -- --dry-run
+bazel run @rules_dart//dart:init
+bazel test //...
+```
+
+`init` reads `pubspec.yaml` and `pubspec.lock`, writes the missing workspace files (`.bazelversion`, `.bazelrc` with the Dart analysis and format aspect lines, `.gitignore`, `analysis_options.yaml`, `MODULE.bazel` with `pub.from_lock`, and a root `BUILD.bazel` with `gazelle`, `dart_analysis_options`, `dart_analysis_config` and `dart_format`), and prints snippets for existing files without overwriting them. It leaves unrelated files such as a server project's `Dockerfile` alone. Once `MODULE.bazel` already configures `ai_rules_dart`, the Dart toolchain, Gazelle and `pub.from_lock`, it runs `bazel run @rules_dart//dart -- pub get` if the lock is missing and `bazel run //:gazelle` once the root `BUILD.bazel` has its Gazelle target; a second run changes nothing. For a fresh `MODULE.bazel`, add the release's `archive_override` block and run the printed next commands. For Flutter projects use `bazel run @rules_flutter//tools/init` instead.
+
 ## Next step
 
 | Topic                            | Where to go                                                                                                                                                                        |
@@ -109,6 +123,7 @@ bazel test //...
 ## Contents
 
 - [Quick start](#quick-start)
+- [New project](#new-project)
 - [Next step](#next-step)
 - [Coming from `dart` commands](docs/cli-parity.md): stock command mapping, `pub publish`, and notes for coding agents
 - [Troubleshooting](docs/troubleshooting.md)
