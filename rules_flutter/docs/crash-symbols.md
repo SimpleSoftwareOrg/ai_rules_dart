@@ -83,6 +83,7 @@ Until [`#536`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/536) ad
 
 `sentry_dart_plugin` matches debug files by the build/debug ID embedded inside each symbol file or `.dSYM` rather than by path, and reads `SENTRY_AUTH_TOKEN` from the environment. Run `scripts/upload_sentry_symbols.sh` as a **post-build CI or shell script** (not as a `bazel run` target, because nested `bazel` calls deadlock on the Bazel server lock). Because `//:app_release_symbols` aggregates transition outputs under `bazel-out/<cfg>-ST-<hash>/bin/...` rather than top-level `bazel-bin/`, resolve the emitted file paths with `bazel cquery -c opt --output=files //:app_release_symbols` and stage them into a temporary directory outside the build (**not yet executed against a live or mock Sentry endpoint in this repository**):
 
+<!-- file: snippets/crash-symbols/upload_sentry_symbols.sh -->
 ```sh
 #!/usr/bin/env bash
 # scripts/upload_sentry_symbols.sh — post-build CI/shell script (not a `bazel run` target)

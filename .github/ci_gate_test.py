@@ -289,6 +289,8 @@ def planted_problems():
         ("rules_flutter/docs/ide.md", [], ["unit-tests"]),
         ("rules_flutter/docs/release-pipelines.md", [], ["unit-tests"]),
         ("rules_flutter/docs/snippets/release-pipelines/attest.sh", [], ["unit-tests"]),
+        ("rules_flutter/docs/crash-symbols.md", [], ["unit-tests"]),
+        ("rules_flutter/docs/snippets/crash-symbols/upload_sentry_symbols.sh", [], ["unit-tests"]),
         ("rules_flutter/docs/api/defs.md", [], ["unit-tests"]),
         ("rules_flutter/docs/api.txt", [], ["unit-tests"]),
     ]

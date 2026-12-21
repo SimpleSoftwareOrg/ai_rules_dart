@@ -538,6 +538,11 @@ filegroup(
     ],
 )
 
+exports_files(
+    ["snippets/crash-symbols/upload_sentry_symbols.sh"],
+    visibility = ["//visibility:public"],
+)
+
 # Checks every fenced snippet in `release-pipelines.md` against its file under
 # `snippets/release-pipelines/`, byte for byte.
 dart_test(
@@ -548,10 +553,33 @@ dart_test(
         ":release_pipelines_snippets",
     ],
     env = {
-        "RELEASE_PIPELINES_DOC_RLOCATION": "$(rlocationpath release-pipelines.md)",
+        "DOC_RLOCATION": "$(rlocationpath release-pipelines.md)",
+        "REQUIRE_FILE_FOR_EVERY_BLOCK": "1",
         "SNIPPET_RLOCATIONS": "$(rlocationpaths :release_pipelines_snippets)",
     },
-    main = "release_pipelines_doc_test.dart",
+    main = "doc_snippets_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
+# Checks the file-backed Sentry script in `crash-symbols.md` against its file
+# under `snippets/crash-symbols/`, byte for byte; the other fenced blocks stay
+# inline. The e2e/android_example workspace keeps its copy equal to this file.
+dart_test(
+    name = "crash_symbols_doc_test",
+    size = "small",
+    data = [
+        "crash-symbols.md",
+        ":snippets/crash-symbols/upload_sentry_symbols.sh",
+    ],
+    env = {
+        "DOC_RLOCATION": "$(rlocationpath crash-symbols.md)",
+        "REQUIRE_FILE_FOR_EVERY_BLOCK": "0",
+        "SNIPPET_RLOCATIONS": "$(rlocationpaths :snippets/crash-symbols/upload_sentry_symbols.sh)",
+    },
+    main = "doc_snippets_test.dart",
     deps = [
         "@rules_dart//dart/runfiles",
         "@tool_deps//:test",

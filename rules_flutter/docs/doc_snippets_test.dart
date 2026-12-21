@@ -1,5 +1,10 @@
-/// Verifies that every fenced snippet in `release-pipelines.md` equals the file
-/// named on the line above it under `snippets/release-pipelines/`.
+/// Verifies that the file-backed fenced snippets in a documentation page equal
+/// the files named on the line above each fence.
+///
+/// The page and its snippet files are given by runfile environment variables.
+/// `REQUIRE_FILE_FOR_EVERY_BLOCK=1` makes every fenced block file-backed; when
+/// it is unset or `0`, only blocks with a `<!-- file: ... -->` marker are
+/// checked and the other fenced blocks stay inline.
 library;
 
 import 'dart:convert';
@@ -13,20 +18,32 @@ final RegExp _markerPattern = RegExp(r'^<!-- file: (\S+) -->$');
 String _requireEnv(String key) {
   final String? value = Platform.environment[key];
   if (value == null || value.isEmpty) {
-    fail('$key must be set by //docs:release_pipelines_doc_test');
+    fail('$key must be set by the doc snippet test target');
   }
   return value;
+}
+
+String _repoRelative(String rlocation) {
+  final int slash = rlocation.indexOf('/');
+  if (slash < 0 || slash + 1 >= rlocation.length) {
+    fail('unexpected rlocationpath format: $rlocation');
+  }
+  return rlocation.substring(slash + 1);
+}
+
+String _displayDocPath(String docRlocation) {
+  final String repoRelative = _repoRelative(docRlocation);
+  if (!repoRelative.startsWith('docs/')) {
+    fail('doc runfile is not under docs/: $repoRelative');
+  }
+  return 'rules_flutter/$repoRelative';
 }
 
 Map<String, List<int>> _loadSnippetFiles(Runfiles runfiles, String rlocations) {
   final files = <String, List<int>>{};
   for (final String rloc in rlocations.split(RegExp(r'\s+'))) {
     if (rloc.isEmpty) continue;
-    final int slash = rloc.indexOf('/');
-    if (slash < 0 || slash + 1 >= rloc.length) {
-      fail('unexpected rlocationpath format: $rloc');
-    }
-    final String repoRelative = rloc.substring(slash + 1);
+    final String repoRelative = _repoRelative(rloc);
     if (!repoRelative.startsWith('docs/')) {
       fail('snippet runfile is not under docs/: $repoRelative');
     }
@@ -45,7 +62,11 @@ class _Block {
   final List<int> bytes;
 }
 
-List<_Block> _parseBlocks(String markdown) {
+List<_Block> _parseBlocks(
+  String markdown, {
+  required bool requireFileForEveryBlock,
+  required String docPath,
+}) {
   final List<String> lines = markdown.split('\n');
   final blocks = <_Block>[];
   final seen = <String>{};
@@ -53,13 +74,16 @@ List<_Block> _parseBlocks(String markdown) {
   while (index < lines.length) {
     final String line = lines[index];
     if (line.startsWith('```')) {
-      fail(
-        'FAIL: the fenced block at line ${index + 1} of '
-        'rules_flutter/docs/release-pipelines.md has no line above it naming '
-        'its file.\n'
-        'Fix: add `<!-- file: snippets/release-pipelines/<name> -->` '
-        'immediately above the fence and copy that file into the block.',
-      );
+      if (requireFileForEveryBlock) {
+        fail(
+          'FAIL: the fenced block at line ${index + 1} of $docPath has no line '
+          'above it naming its file.\n'
+          'Fix: add `<!-- file: snippets/<dir>/<name> -->` immediately above '
+          'the fence and copy that file into the block.',
+        );
+      }
+      index++;
+      continue;
     }
     final RegExpMatch? marker = _markerPattern.firstMatch(line);
     if (marker == null) {
@@ -69,8 +93,8 @@ List<_Block> _parseBlocks(String markdown) {
     final String path = marker.group(1)!;
     if (!seen.add(path)) {
       fail(
-        'FAIL: rules_flutter/docs/release-pipelines.md names snippet file '
-        '`$path` more than once (line ${index + 1}).\n'
+        'FAIL: $docPath names snippet file `$path` more than once '
+        '(line ${index + 1}).\n'
         'Fix: keep one fenced block per snippet file.',
       );
     }
@@ -78,8 +102,7 @@ List<_Block> _parseBlocks(String markdown) {
     if (fenceIndex >= lines.length || !lines[fenceIndex].startsWith('```')) {
       fail(
         'FAIL: the snippet marker for `$path` at line ${index + 1} of '
-        'rules_flutter/docs/release-pipelines.md is not immediately followed '
-        'by a fenced code block.\n'
+        '$docPath is not immediately followed by a fenced code block.\n'
         'Fix: put the ` ``` ` fence on the next line after the marker.',
       );
     }
@@ -90,8 +113,7 @@ List<_Block> _parseBlocks(String markdown) {
     }
     if (closingIndex >= lines.length) {
       fail(
-        'FAIL: the fenced block for `$path` in '
-        'rules_flutter/docs/release-pipelines.md is not closed.\n'
+        'FAIL: the fenced block for `$path` in $docPath is not closed.\n'
         'Fix: add the closing ` ``` ` fence after the file contents.',
       );
     }
@@ -111,38 +133,41 @@ bool _sameBytes(List<int> left, List<int> right) {
 }
 
 void main() {
+  final String docRlocation = _requireEnv('DOC_RLOCATION');
+  final String docPath = _displayDocPath(docRlocation);
   final runfiles = Runfiles.create();
-  final String doc = File(
-    runfiles.rlocation(_requireEnv('RELEASE_PIPELINES_DOC_RLOCATION')),
-  ).readAsStringSync();
+  final String doc = File(runfiles.rlocation(docRlocation)).readAsStringSync();
   final Map<String, List<int>> snippetFiles = _loadSnippetFiles(
     runfiles,
     _requireEnv('SNIPPET_RLOCATIONS'),
   );
-  final List<_Block> blocks = _parseBlocks(doc);
+  final requireFileForEveryBlock =
+      _requireEnv('REQUIRE_FILE_FOR_EVERY_BLOCK') == '1';
+  final List<_Block> blocks = _parseBlocks(
+    doc,
+    requireFileForEveryBlock: requireFileForEveryBlock,
+    docPath: docPath,
+  );
 
-  test('every fenced snippet equals its file in snippets/release-pipelines', () {
+  test('every file-backed fenced snippet in $docPath equals its file', () {
     final seen = <String>{};
     for (final block in blocks) {
       seen.add(block.path);
       final List<int>? fileBytes = snippetFiles[block.path];
       if (fileBytes == null) {
         fail(
-          'FAIL: the fenced block for `${block.path}` in '
-          'rules_flutter/docs/release-pipelines.md names a file that was not '
-          'provided as a runfile.\n'
-          'Fix: declare rules_flutter/docs/${block.path} in '
-          '//docs:release_pipelines_snippets.',
+          'FAIL: the fenced block for `${block.path}` in $docPath names a file '
+          'that was not provided as a runfile.\n'
+          'Fix: declare rules_flutter/docs/${block.path} in the snippet '
+          'filegroup that $docPath uses.',
         );
       }
       if (!_sameBytes(block.bytes, fileBytes)) {
         fail(
-          'FAIL: the fenced block for `${block.path}` in '
-          'rules_flutter/docs/release-pipelines.md differs from '
+          'FAIL: the fenced block for `${block.path}` in $docPath differs from '
           'rules_flutter/docs/${block.path}.\n'
           'Fix: copy rules_flutter/docs/${block.path} byte for byte into that '
-          'fenced block in rules_flutter/docs/release-pipelines.md (the block '
-          'ends with a single newline).',
+          'fenced block in $docPath (the block ends with a single newline).',
         );
       }
     }
@@ -150,7 +175,7 @@ void main() {
       if (!seen.contains(path)) {
         fail(
           'FAIL: snippet file rules_flutter/docs/$path has no fenced block in '
-          'rules_flutter/docs/release-pipelines.md.\n'
+          '$docPath.\n'
           'Fix: add `<!-- file: $path -->` immediately above a fenced block '
           'that contains the file byte for byte.',
         );
