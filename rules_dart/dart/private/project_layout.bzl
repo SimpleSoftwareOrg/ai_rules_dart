@@ -146,7 +146,7 @@ def _governing_options_entries(config, own, format_options):
 def project_layout(ctx, config, packages, files, own, name, sdk_version, all_packages_named, format_options = False, relative_gen = True):
     """Writes the manifest of a project holding the governing options files `config` lists.
 
-    The counterpart of `stage_config_project(..., copy_external = False)`:
+    The counterpart of `stage_dart_project(..., copy_external = False)`:
     the same tree, laid out by the runner at execution.
 
     Args:

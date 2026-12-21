@@ -31,12 +31,11 @@ above the target (sibling relative includes are not staged); the one way to
 share a yaml that governs no directory, or sits in a sibling package, is a
 `package:` include of a package in the options target's `deps`.
 The formatter finds its `formatter:` section by the same walk, so both checks
-read one file's options from the same place, and
-`dart_format` stages the same options the same way (`stage_config_project`) for
-`bazel run`, so a run cannot format to settings the check does not apply. The
-one difference is layout: the check names pub packages where they sit in the
-exec root, while `dart_format` copies them, because its project is read from
-runfiles.
+read one file's options from the same place, and `dart_format` stages the same
+options with `stage_dart_project` for `bazel run`, so a run cannot format to
+settings the check does not apply. The one difference is layout: the check's
+runner links its staged files under the project tree at execution, while
+`dart_format` copies them, because its project is read from runfiles.
 
 Options may be paired with a baseline: a JSON object of workspace-relative
 file paths, each mapping a diagnostic code to a non-negative ceiling. Each
@@ -85,7 +84,6 @@ load(
     "closure_summary_outputs",
     "slice_target_baseline",
     "validate_config_baseline",
-    _stage_config_project = "stage_config_project",
 )
 load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 load("//dart/private:closure_facts.bzl", "facts_of", "lib_roots_of", "owner_fields", "owner_index", "root_key", "roots_containing")
@@ -666,11 +664,9 @@ def _format_language_versions(info, own_paths):
     ]
     return _closure_version_groups(roots, own_paths)
 
-# The formatter's version table lives in `dart/private/format_mode.bzl` and the
-# project staging in `dart/private/analyze_targets.bzl`; both are re-exported
-# here for callers that load them from the aspect.
+# The formatter's version table lives in `dart/private/format_mode.bzl` and is
+# re-exported here for callers that load it from the aspect.
 resolve_format_mode = _resolve_format_mode
-stage_config_project = _stage_config_project
 
 def _format(ctx, name, layout, own_paths, language_version):
     """Declares the `dart format` check; returns the stamp it writes on success.
