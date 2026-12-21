@@ -63,7 +63,7 @@ load(
     "pubspec_name_refusal",
     "pubspec_version_refusal",
 )
-load("//flutter/private:flutter_pub_package_helpers.bzl", "spoke_data_patterns")
+load("//flutter/private:flutter_pub_package_helpers.bzl", "format_spoke_data_attr", "spoke_data_patterns")
 load("//flutter/private:flutter_pub_path.bzl", "foreign_lock_path_error", "is_absolute_lock_path", "is_relative_path_dependency", "workspace_relative_lock_path")
 load("//flutter/private:flutter_pub_semver.bzl", "parse_pub_version")
 load("//flutter/private:flutter_pubspec.bzl", "parse_flutter_plugin_block")
@@ -1305,9 +1305,28 @@ def _data_patterns_follow_the_roots_test_impl(ctx):
         spoke_data_patterns(struct(dirs = ["a/b", "fonts"], files = ["x.png"], whole = False)),
     )
     asserts.equals(env, ["**"], spoke_data_patterns(struct(dirs = [], files = [], whole = True)))
+    asserts.equals(
+        env,
+        ["*/window.png", "LICENSE*", "NOTICES", "lib/shaders/**", "packages/example/shaders/**", "pubspec.yaml", "window.png"],
+        spoke_data_patterns(struct(dirs = ["lib/shaders", "packages/example/shaders"], files = ["window.png"], whole = False)),
+    )
     return unittest.end(env)
 
 data_patterns_follow_the_roots_test = unittest.make(_data_patterns_follow_the_roots_test_impl)
+
+def _data_attr_keeps_named_lib_test_impl(ctx):
+    """A spoke listing a `lib/` root keeps it in `data`, excluding only Dart sources."""
+    env = unittest.begin(ctx)
+    with_lib = format_spoke_data_attr(["lib/shaders/**", "packages/example/shaders/**", "pubspec.yaml"])
+    asserts.true(env, '"lib/shaders/**",' in with_lib, with_lib)
+    asserts.true(env, '"lib/**/*.dart",' in with_lib, with_lib)
+    asserts.false(env, '        "lib/**",\n' in with_lib, with_lib)
+    without_lib = format_spoke_data_attr(["assets/**", "pubspec.yaml"])
+    asserts.true(env, '        "lib/**",\n' in without_lib, without_lib)
+    asserts.false(env, '"lib/**/*.dart",' in without_lib, without_lib)
+    return unittest.end(env)
+
+data_attr_keeps_named_lib_test = unittest.make(_data_attr_keeps_named_lib_test_impl)
 
 def _skipped_dirs_test_impl(ctx):
     """Build output, tool state, the example app, and dot-dirs never link."""
@@ -1464,6 +1483,7 @@ def path_package_test_suite(name):
         outside_workspace_is_refused_test,
         overlapping_entries_link_once_test,
         data_patterns_follow_the_roots_test,
+        data_attr_keeps_named_lib_test,
         padded_identity_links_test,
         path_spoke_platform_dirs_test,
         plugin_platform_dir_is_mirrored_not_symlinked_test,

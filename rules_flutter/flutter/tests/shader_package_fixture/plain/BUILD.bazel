@@ -1,0 +1,21 @@
+load("//flutter:defs.bzl", "flutter_test")
+
+package(default_visibility = ["//flutter/tests:__subpackages__"])
+
+# A target whose package has no pubspec.yaml: its synthesized project pubspec
+# must still list the packages of its deps, so the tool reads their pubspecs.
+flutter_test(
+    name = "shader_test",
+    package_name = "shader_plain_app",
+    main = "lib/main.dart",
+    tags = ["manual"],
+    deps = [
+        "//flutter/tests/flutter_test_analyze_fixture/fake_test_api",
+        "//flutter/tests/shader_package_fixture/package:shader_package",
+    ],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)

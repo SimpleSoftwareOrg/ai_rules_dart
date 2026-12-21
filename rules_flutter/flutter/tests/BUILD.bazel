@@ -139,6 +139,7 @@ load(":scc_module_test.bzl", "scc_module_test_suite")
 load(":sdk_defines_test.bzl", "sdk_defines_test_suite")
 load(":sdk_lines_test.bzl", "sdk_lines_test_suite")
 load(":sdk_source_and_ios_engine_repos_test.bzl", "sdk_source_and_ios_engine_repos_test_suite")
+load(":shader_package_test.bzl", "shader_package_test_suite")
 load(":starlark_literal_test.bzl", "starlark_literal_test_suite")
 load(":stock_dev_files_test.bzl", "stock_dev_files_test_suite")
 load(":swiftpm_local_defines_test.bzl", "swiftpm_local_defines_test_suite")
@@ -367,6 +368,8 @@ flutter_prebuilt_test_suite(name = "flutter_prebuilt_test")
 test_assets_flag_test_suite(name = "test_assets_flag_test")
 
 test_assets_sharing_test_suite(name = "test_assets_sharing_test")
+
+shader_package_test_suite(name = "shader_package_test")
 
 flutter_pub_apple_test_suite(name = "flutter_pub_apple_test")
 
@@ -860,6 +863,9 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/scc_module_fixture/b:BUILD.bazel",
     "//flutter/tests/sdk_kernel_binary:BUILD.bazel",
     "//flutter/tests/sdk_kernel_binary:sdk_kernel_binary_test.bzl",
+    "//flutter/tests/shader_package_fixture/app:BUILD.bazel",
+    "//flutter/tests/shader_package_fixture/package:BUILD.bazel",
+    "//flutter/tests/shader_package_fixture/plain:BUILD.bazel",
     "//flutter/tests/swiftpm_resources_fixture:BUILD.bazel",
     "//flutter/tests/test_assets_sharing_fixture:BUILD.bazel",
     "//flutter/tests/test_assets_sharing_fixture:macro.bzl",

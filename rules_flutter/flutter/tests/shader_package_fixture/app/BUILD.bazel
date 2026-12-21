@@ -1,0 +1,28 @@
+load("//flutter:defs.bzl", "flutter_application", "flutter_test")
+
+package(default_visibility = ["//flutter/tests:__subpackages__"])
+
+_PACKAGE = "//flutter/tests/shader_package_fixture/package:shader_package"
+
+flutter_application(
+    name = "shader_app",
+    main = "lib/main.dart",
+    tags = ["manual"],
+    deps = [_PACKAGE],
+)
+
+flutter_test(
+    name = "shader_test",
+    package_name = "shader_app",
+    main = "test/widget_test.dart",
+    tags = ["manual"],
+    deps = [
+        _PACKAGE,
+        "//flutter/tests/flutter_test_analyze_fixture/fake_test_api",
+    ],
+)
+
+exports_files(
+    ["pubspec.yaml"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)

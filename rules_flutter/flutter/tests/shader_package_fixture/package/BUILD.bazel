@@ -1,0 +1,21 @@
+load("//flutter:defs.bzl", "flutter_library")
+
+package(default_visibility = ["//flutter/tests:__subpackages__"])
+
+# A local pub package fixture declaring a shader the way a published package
+# does: the pubspec names `packages/<name>/...`, which resolves to the file
+# under `lib/`. Its `resources` match what a generated spoke emits, so its
+# shader reaches the bundle action.
+flutter_library(
+    name = "shader_package",
+    package_name = "shader_package",
+    srcs = ["lib/shader_package.dart"],
+    data = ["pubspec.yaml"],
+    resources = ["lib/shaders/glow.frag"],
+    tags = ["manual"],
+)
+
+exports_files(
+    ["pubspec.yaml"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)
