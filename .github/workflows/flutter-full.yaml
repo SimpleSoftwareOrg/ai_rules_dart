@@ -3029,6 +3029,9 @@ jobs:
       - name: Run hot-reload driver on Linux desktop (3.47.9 default & 3.50.3 newest)
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
+          # The driver edits app_en.arb; without an English locale (LANG=C.UTF-8)
+          # GLib picks the first supported locale, de, so the app shows German text.
+          LANGUAGE: en_US
         run: |
           set -euo pipefail
           lines=(
@@ -3069,6 +3072,9 @@ jobs:
       - name: Red case — verify driver fails when hot reload is broken on purpose
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
+          # The driver edits app_en.arb; without an English locale (LANG=C.UTF-8)
+          # GLib picks the first supported locale, de, so the app shows German text.
+          LANGUAGE: en_US
         run: |
           set -euo pipefail
           red_ws="$RUNNER_TEMP/red_stock_dev_loop"
