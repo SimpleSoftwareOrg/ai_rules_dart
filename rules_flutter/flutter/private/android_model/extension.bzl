@@ -574,10 +574,12 @@ def _android_model_impl(mctx):
     artifacts = {}
 
     # The pin writes an address inside the workspace that pinned as `ws:<path>`; the workspace that
-    # builds is the root module's.
-    workspace_root = str(mctx.path(Label("@@//:MODULE.bazel")).dirname)
+    # builds is the root module's. A module with no pin tag needs no root path.
+    workspace_root = None
     for mod in mctx.modules:
         for pin in mod.tags.pin:
+            if workspace_root == None:
+                workspace_root = str(mctx.path(Label("@@//:MODULE.bazel")).dirname)
             path = mctx.path(pin.model)
             mctx.watch(path)
             text = mctx.read(path) if path.exists else ""

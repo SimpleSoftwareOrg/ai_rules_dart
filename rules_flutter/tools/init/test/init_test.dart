@@ -196,13 +196,86 @@ void main() {
       expect(readFile(tempRoot, 'analysis_options.yaml'), initialAnalysis);
       expect(
         out.toString(),
-        contains('Existing file left unchanged: analysis_options.yaml'),
+        contains(
+          'Existing file left unchanged: analysis_options.yaml '
+          '(Exclude Bazel output symlinks from the Dart analyzer under '
+          '`analyzer: exclude:`.)',
+        ),
       );
-      expect(out.toString(), contains('bazel-*/**'));
+      expect(
+        out.toString(),
+        contains(
+          'Add to analysis_options.yaml:\n'
+          '---\n'
+          'analyzer:\n'
+          '  exclude:\n'
+          '    - "bazel-*/**"\n'
+          '---',
+        ),
+      );
       expect(out.toString(), contains('Next commands:'));
       expect(out.toString(), contains('bazel test //...'));
     },
   );
+
+  test('prints analysis_options snippets that fit existing sections', () async {
+    createFlutterProject(
+      tempRoot,
+      platforms: const <String>[],
+      existingAnalysisOptions:
+          'include: package:flutter_lints/flutter.yaml\n\n'
+          'analyzer:\n'
+          '  exclude:\n'
+          '    - build/**\n',
+    );
+    final String withExclude = await dryRun(tempRoot);
+    expect(
+      withExclude,
+      contains(
+        'Existing file left unchanged: analysis_options.yaml '
+        '(Add `bazel-*/**` under the existing `analyzer: exclude:` list to '
+        'exclude Bazel output symlinks.)',
+      ),
+    );
+    expect(
+      withExclude,
+      contains(
+        'Add to analysis_options.yaml:\n'
+        '---\n'
+        '    - "bazel-*/**"\n'
+        '---',
+      ),
+    );
+
+    createFlutterProject(
+      tempRoot,
+      platforms: const <String>[],
+      existingAnalysisOptions:
+          'include: package:flutter_lints/flutter.yaml\n\n'
+          'analyzer:\n'
+          '  language:\n'
+          '    strict-casts: true\n',
+    );
+    final String withoutExclude = await dryRun(tempRoot);
+    expect(
+      withoutExclude,
+      contains(
+        'Existing file left unchanged: analysis_options.yaml '
+        '(Add an `exclude:` list under the existing `analyzer:` section to '
+        'exclude Bazel output symlinks.)',
+      ),
+    );
+    expect(
+      withoutExclude,
+      contains(
+        'Add to analysis_options.yaml:\n'
+        '---\n'
+        '  exclude:\n'
+        '    - "bazel-*/**"\n'
+        '---',
+      ),
+    );
+  });
 
   test(
     'keeps existing MODULE.bazel byte-for-byte identical and prints additions',
