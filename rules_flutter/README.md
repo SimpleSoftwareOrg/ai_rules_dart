@@ -86,6 +86,30 @@ flutter_test(name = "widget_test", package_name = "my_app", main = "test/widget_
 bazel test //...
 ```
 
+## New project
+
+Create a project with `flutter create` (app, package, plugin or FFI plugin), then run the initializer from the project directory (or pass `--cwd=<path>`):
+
+```sh
+bazel run @rules_flutter//flutter:flutter -- create my_app
+cd my_app
+bazel run @rules_flutter//tools/init -- --dry-run
+bazel run @rules_flutter//tools/init
+bazel test //...
+```
+
+`init` finds the project kind from `pubspec.yaml`:
+
+| Project kind | What `init` writes |
+|---|---|
+| App | The platform app targets and pins for detected platforms. |
+| Package (no `lib/main.dart`) | A `flutter_library` and a `flutter_test` target for each `test/**/*_test.dart`. |
+| Plugin | A `flutter_plugin` with its native library targets and a `flutter_test` target for each test file. The example app is ignored in `.bazelignore` until [#1501](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1501). |
+| FFI plugin | A `flutter_plugin` with a `TODO` naming its `src/` folder for the native library, and a `flutter_test` target for each test file. The example app is ignored in `.bazelignore` until [#1501](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1501). |
+| Module (add-to-app) | Nothing: refused with links to [Add-to-app iOS xcframeworks](docs/ios-add-to-app.md) and the [Android AAR section](#android-library-aar-for-a-native-host-app). |
+
+`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...` when the project has tests, otherwise `bazel build //...`. For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
+
 ## Next step
 
 | Topic | Where to go |
@@ -116,6 +140,7 @@ If `flutter build` works for you, here is what Bazel adds:
 ## Contents
 
 - [Quick start](#quick-start)
+- [New project](#new-project)
 - [Next step](#next-step)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Getting started](#getting-started)

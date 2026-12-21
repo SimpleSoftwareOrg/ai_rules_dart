@@ -64,6 +64,17 @@ dart_test(
 )
 
 dart_test(
+    name = "kinds_test",
+    size = "small",
+    main = "test/kinds_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:path",
+        "@tool_deps//:test",
+    ],
+)
+
+dart_test(
     name = "e2e_test",
     size = "small",
     main = "test/e2e_test.dart",

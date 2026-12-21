@@ -4,8 +4,11 @@ library;
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:rules_flutter_init/src/init_support.dart' as shared;
 import 'package:rules_flutter_init/src/platforms.dart';
-import 'package:yaml/yaml.dart';
+
+export 'package:rules_flutter_init/src/init_support.dart'
+    show FlutterPluginInfo, InitProjectException, PubspecInfo;
 
 /// Platform folder names scanned in a Flutter project.
 const List<String> knownPlatforms = <String>[
@@ -24,13 +27,22 @@ const Map<String, String> platformUseRepos = <String, String>{
   'web': 'flutter_web_sdk',
 };
 
-/// Error raised when a project cannot be initialized (for example `WORKSPACE`-only).
-class InitProjectException implements Exception {
-  /// Creates an [InitProjectException].
-  const InitProjectException(this.message);
+/// The kind of Flutter project discovered from its pubspec and layout.
+enum FlutterProjectKind {
+  /// A Flutter application with `lib/main.dart`.
+  app,
 
-  /// Actionable diagnostic message.
-  final String message;
+  /// A Flutter package without `lib/main.dart`.
+  package,
+
+  /// A Flutter plugin declared by `flutter: plugin:`.
+  plugin,
+
+  /// An FFI plugin declared with `ffiPlugin: true`.
+  ffiPlugin,
+
+  /// An add-to-app Flutter module declared by `flutter: module:`.
+  module,
 }
 
 /// Discovered layout of the Flutter project and its enclosing Bazel workspace.
@@ -58,6 +70,10 @@ class ProjectLayout {
     required this.analysisOptionsContent,
     required this.rootBuildContent,
     required this.projectBuildContent,
+    this.bazelIgnoreContent,
+    this.pubspec = shared.PubspecInfo.empty,
+    this.kind = FlutterProjectKind.app,
+    this.exampleLayout,
   });
 
   /// Canonical path of the Flutter project directory containing `pubspec.yaml`.
@@ -114,6 +130,9 @@ class ProjectLayout {
   /// Contents of `workspaceRoot/.gitignore`, or `null` if absent.
   final String? gitignoreContent;
 
+  /// Contents of `workspaceRoot/.bazelignore`, or `null` if absent.
+  final String? bazelIgnoreContent;
+
   /// Contents of `projectDir/analysis_options.yaml`, or `null` if absent.
   final String? analysisOptionsContent;
 
@@ -123,6 +142,15 @@ class ProjectLayout {
   /// Contents of `projectDir/BUILD.bazel` (or `BUILD`), or `null` if absent.
   /// Equal to [rootBuildContent] when [packagePrefix] is empty.
   final String? projectBuildContent;
+
+  /// Parsed pubspec metadata.
+  final shared.PubspecInfo pubspec;
+
+  /// Detected Flutter project kind.
+  final FlutterProjectKind kind;
+
+  /// Layout of `example/` for a plugin project, when present.
+  final ProjectLayout? exampleLayout;
 
   /// Whether the project is in a subfolder inside an enclosing Bazel workspace.
   bool get isSubfolder => packagePrefix.isNotEmpty;
@@ -141,28 +169,29 @@ class ProjectLayout {
   }
 }
 
-/// Inspects [cwd] and any enclosing Bazel workspace, throwing [InitProjectException]
-/// if `pubspec.yaml` is missing or if a legacy `WORKSPACE`-only repository is found.
-ProjectLayout inspectProject(String cwd, {List<String>? selectedPlatforms}) {
+/// Inspects [cwd] and any enclosing Bazel workspace, throwing
+/// `InitProjectException` if `pubspec.yaml` is missing or if a legacy
+/// `WORKSPACE`-only repository is found.
+ProjectLayout inspectProject(
+  String cwd, {
+  List<String>? selectedPlatforms,
+  String? workspaceRootOverride,
+}) {
   final String projectDir = p.canonicalize(cwd);
   final pubspecFile = File(p.join(projectDir, 'pubspec.yaml'));
   if (!pubspecFile.existsSync()) {
-    throw InitProjectException(
+    throw shared.InitProjectException(
       'No pubspec.yaml found in $projectDir. '
       'Run `bazel run @rules_flutter//tools/init` inside a Flutter project directory.',
     );
   }
 
-  final _ParsedPubspec pubspec = _parsePubspec(
-    pubspecFile.readAsStringSync(),
-    pubspecFile.path,
-  );
+  final shared.PubspecInfo pubspec = shared.parsePubspecFile(pubspecFile.path);
 
-  final String workspaceRoot = _findWorkspaceRoot(projectDir);
-  final String rel = p.posix.normalize(
-    p.posix.joinAll(p.split(p.relative(projectDir, from: workspaceRoot))),
-  );
-  final packagePrefix = rel == '.' ? '' : rel;
+  final String workspaceRoot =
+      workspaceRootOverride ?? shared.findWorkspaceRoot(projectDir);
+  final String rel = shared.workspaceDisplayPath(projectDir, workspaceRoot);
+  final packagePrefix = rel;
 
   final List<String> discoveredPlatforms = _discoverPlatforms(
     projectDir,
@@ -190,12 +219,25 @@ ProjectLayout inspectProject(String cwd, {List<String>? selectedPlatforms}) {
             if (!discoveredPlatforms.contains(requested)) requested,
         ];
 
-  final String? rootBuild = _readBuildFile(workspaceRoot);
+  final String? rootBuild = shared.readBuildFile(workspaceRoot);
   final String? projectBuild = packagePrefix.isEmpty
       ? rootBuild
-      : _readBuildFile(projectDir);
+      : shared.readBuildFile(projectDir);
 
-  return ProjectLayout(
+  final String? metadataType = shared.readFlutterMetadataProjectType(
+    p.join(projectDir, '.metadata'),
+  );
+  final FlutterProjectKind kind = _detectKind(
+    pubspec,
+    metadataType: metadataType,
+    projectDir: projectDir,
+  );
+
+  final String? analysisOptions = shared.readIfExists(
+    p.join(projectDir, 'analysis_options.yaml'),
+  );
+
+  final base = ProjectLayout(
     projectDir: projectDir,
     workspaceRoot: workspaceRoot,
     packagePrefix: packagePrefix,
@@ -212,115 +254,83 @@ ProjectLayout inspectProject(String cwd, {List<String>? selectedPlatforms}) {
     localPlatforms: activeLocal,
     missingRequestedPlatforms: missingRequested,
     platformConfigs: inspectPlatforms(projectDir, activeLocal),
-    moduleBazelContent: _readIfExists(p.join(workspaceRoot, 'MODULE.bazel')),
-    bazelVersionContent: _readIfExists(p.join(workspaceRoot, '.bazelversion')),
-    bazelRcContent: _readIfExists(p.join(workspaceRoot, '.bazelrc')),
-    gitignoreContent: _readIfExists(p.join(workspaceRoot, '.gitignore')),
-    analysisOptionsContent: _readIfExists(
-      p.join(projectDir, 'analysis_options.yaml'),
+    moduleBazelContent: shared.readIfExists(
+      p.join(workspaceRoot, 'MODULE.bazel'),
     ),
+    bazelVersionContent: shared.readIfExists(
+      p.join(workspaceRoot, '.bazelversion'),
+    ),
+    bazelRcContent: shared.readIfExists(p.join(workspaceRoot, '.bazelrc')),
+    gitignoreContent: shared.readIfExists(p.join(workspaceRoot, '.gitignore')),
+    bazelIgnoreContent: shared.readIfExists(
+      p.join(workspaceRoot, '.bazelignore'),
+    ),
+    analysisOptionsContent: analysisOptions,
     rootBuildContent: rootBuild,
     projectBuildContent: projectBuild,
+    pubspec: pubspec,
+    kind: kind,
   );
-}
 
-class _ParsedPubspec {
-  const _ParsedPubspec({
-    required this.name,
-    required this.workspaceMembers,
-    required this.hasFlutterDependency,
-    required this.hasFlutterLints,
-  });
-
-  final String name;
-  final List<String> workspaceMembers;
-  final bool hasFlutterDependency;
-  final bool hasFlutterLints;
-}
-
-_ParsedPubspec _parsePubspec(String content, String path) {
-  final Object? doc;
-  try {
-    doc = loadYaml(content);
-  } on YamlException catch (e) {
-    throw InitProjectException('Failed to parse $path: ${e.message}');
-  }
-  if (doc is! YamlMap) {
-    throw InitProjectException('Expected a YAML mapping in $path.');
-  }
-
-  final Object? rawName = doc['name'];
-  if (rawName is! String || rawName.trim().isEmpty) {
-    throw InitProjectException('Missing `name:` in $path.');
-  }
-
-  final workspaceMembers = <String>[];
-  final Object? rawWorkspace = doc['workspace'];
-  if (rawWorkspace is YamlList) {
-    for (final Object? entry in rawWorkspace) {
-      if (entry is String && entry.trim().isNotEmpty) {
-        workspaceMembers.add(entry.trim());
-      }
-    }
-  }
-
-  final bool hasFlutter =
-      _hasSdkFlutter(doc['dependencies']) ||
-      _hasSdkFlutter(doc['dev_dependencies']);
-
-  final Object? devDeps = doc['dev_dependencies'];
-  final bool hasLints =
-      devDeps is YamlMap && devDeps.containsKey('flutter_lints');
-
-  return _ParsedPubspec(
-    name: rawName.trim(),
-    workspaceMembers: workspaceMembers,
-    hasFlutterDependency: hasFlutter,
-    hasFlutterLints: hasLints,
-  );
-}
-
-bool _hasSdkFlutter(Object? deps) {
-  if (deps is! YamlMap) return false;
-  final Object? flutter = deps['flutter'];
-  return flutter is YamlMap && flutter['sdk'] == 'flutter';
-}
-
-String _findWorkspaceRoot(String projectDir) {
-  var dir = Directory(projectDir);
-  while (true) {
-    final bool hasModule = File(p.join(dir.path, 'MODULE.bazel')).existsSync();
-    if (hasModule) {
-      return dir.path;
-    }
-
-    final String? legacyWorkspace = _legacyWorkspaceFile(dir.path);
-    if (legacyWorkspace != null) {
-      throw InitProjectException(
-        'Refusing to initialize a legacy WORKSPACE-only repository '
-        '($legacyWorkspace found without MODULE.bazel). '
-        'rules_flutter requires Bzlmod (MODULE.bazel). Migrate the workspace '
-        'to MODULE.bazel or remove the empty WORKSPACE file first.',
+  if (kind == FlutterProjectKind.plugin ||
+      kind == FlutterProjectKind.ffiPlugin) {
+    final String exampleDir = p.join(projectDir, 'example');
+    if (File(p.join(exampleDir, 'pubspec.yaml')).existsSync()) {
+      return ProjectLayout(
+        projectDir: base.projectDir,
+        workspaceRoot: base.workspaceRoot,
+        packagePrefix: base.packagePrefix,
+        packageName: base.packageName,
+        isPubWorkspaceRoot: base.isPubWorkspaceRoot,
+        workspaceMembers: base.workspaceMembers,
+        hasFlutterDependency: base.hasFlutterDependency,
+        hasFlutterLints: base.hasFlutterLints,
+        hasPubspecLock: base.hasPubspecLock,
+        hasPluginsDependencies: base.hasPluginsDependencies,
+        platforms: base.platforms,
+        localPlatforms: base.localPlatforms,
+        missingRequestedPlatforms: base.missingRequestedPlatforms,
+        platformConfigs: base.platformConfigs,
+        moduleBazelContent: base.moduleBazelContent,
+        bazelVersionContent: base.bazelVersionContent,
+        bazelRcContent: base.bazelRcContent,
+        gitignoreContent: base.gitignoreContent,
+        bazelIgnoreContent: base.bazelIgnoreContent,
+        analysisOptionsContent: base.analysisOptionsContent,
+        rootBuildContent: base.rootBuildContent,
+        projectBuildContent: base.projectBuildContent,
+        pubspec: base.pubspec,
+        kind: base.kind,
+        exampleLayout: inspectProject(
+          exampleDir,
+          selectedPlatforms: selectedPlatforms,
+          workspaceRootOverride: workspaceRoot,
+        ),
       );
     }
-
-    final Directory parent = dir.parent;
-    if (parent.path == dir.path) {
-      break;
-    }
-    dir = parent;
   }
-  return projectDir;
+
+  return base;
 }
 
-String? _legacyWorkspaceFile(String dirPath) {
-  for (final name in const <String>['WORKSPACE.bazel', 'WORKSPACE']) {
-    final candidate = File(p.join(dirPath, name));
-    if (candidate.existsSync()) {
-      return candidate.path;
-    }
+FlutterProjectKind _detectKind(
+  shared.PubspecInfo pubspec, {
+  required String? metadataType,
+  required String projectDir,
+}) {
+  if (pubspec.isFlutterModule || metadataType == 'module') {
+    return FlutterProjectKind.module;
   }
-  return null;
+  final shared.FlutterPluginInfo plugin = pubspec.flutterPlugin;
+  if (plugin.present) {
+    return plugin.hasFfiPlugin
+        ? FlutterProjectKind.ffiPlugin
+        : FlutterProjectKind.plugin;
+  }
+  if (!File(p.join(projectDir, 'lib', 'main.dart')).existsSync()) {
+    return FlutterProjectKind.package;
+  }
+  return FlutterProjectKind.app;
 }
 
 List<String> _discoverPlatforms(
@@ -351,14 +361,4 @@ List<String> _discoverPlatforms(
     }
   }
   return found.toList()..sort();
-}
-
-String? _readIfExists(String path) {
-  final file = File(path);
-  return file.existsSync() ? file.readAsStringSync() : null;
-}
-
-String? _readBuildFile(String dirPath) {
-  return _readIfExists(p.join(dirPath, 'BUILD.bazel')) ??
-      _readIfExists(p.join(dirPath, 'BUILD'));
 }

@@ -141,6 +141,7 @@ class InitE2eOptions {
     required this.projectName,
     required this.matrix,
     required this.help,
+    this.template = 'app',
   });
 
   /// Flutter release line to prove.
@@ -169,6 +170,69 @@ class InitE2eOptions {
 
   /// Whether help was requested.
   final bool help;
+
+  /// Flutter project template passed to `flutter create -t`.
+  final String template;
+}
+
+/// Flutter project templates accepted by `--template`.
+const List<String> initE2eTemplates = <String>[
+  'app',
+  'package',
+  'plugin',
+  'plugin_ffi',
+];
+
+/// Platform folders passed to `flutter create --platforms` for [template].
+///
+/// Returns `null` when `flutter create` must not receive `--platforms`.
+List<String>? flutterCreatePlatforms(String template) {
+  switch (template) {
+    case 'app':
+      return <String>['android', 'web', 'linux'];
+    case 'plugin':
+    case 'plugin_ffi':
+      return <String>['android', 'linux'];
+    case 'package':
+      return null;
+    default:
+      throw ArgumentError.value(template, 'template');
+  }
+}
+
+/// Builds the `flutter create` arguments for a project of [template].
+List<String> buildFlutterCreateArgs({
+  required String template,
+  required String org,
+  required String projectName,
+  required String projectDir,
+}) {
+  final List<String>? platforms = flutterCreatePlatforms(template);
+  return <String>[
+    'create',
+    '-t',
+    template,
+    if (platforms != null) '--platforms=${platforms.join(',')}',
+    '--org',
+    org,
+    '--project-name',
+    projectName,
+    projectDir,
+  ];
+}
+
+/// Build platforms required in `init` output for [template].
+List<String> initBuildPlatformsForTemplate(String template) {
+  switch (template) {
+    case 'app':
+      return <String>['android', 'linux', 'web'];
+    case 'package':
+    case 'plugin':
+    case 'plugin_ffi':
+      return <String>[];
+    default:
+      throw ArgumentError.value(template, 'template');
+  }
 }
 
 /// Error raised by an end-to-end `init` run.
@@ -486,6 +550,25 @@ InitRunPlan planInitRun(InitOutput initOutput) {
   );
 }
 
+/// Returns fallback Bazel check arguments when [plan] printed no tests and no
+/// wildcard build command.
+///
+/// A project without test files prints `bazel build //...` as its check; when
+/// that command is already in [InitRunPlan.builds] it runs with the other
+/// printed builds, so this returns `null` instead of running a duplicate.
+List<String>? initFallbackCheckArgs(InitRunPlan plan) {
+  if (plan.tests.isNotEmpty) return null;
+  for (final InitCommand command in plan.builds) {
+    if (!command.isBazelBuild) continue;
+    if (command.tokens.any(
+      (String token) => token == '//...' || token.endsWith('/...'),
+    )) {
+      return null;
+    }
+  }
+  return const <String>['build', '//...'];
+}
+
 /// Applies `init`'s printed additions to the project in [projectDir].
 ///
 /// Only `MODULE.bazel` is appended to; suggestions for every other existing
@@ -518,14 +601,20 @@ void applyInitAdditions({
 }
 
 /// Returns the platforms whose `init`-written build target is missing from
-/// [builds] (`android`, `linux`, `web`).
-List<String> missingInitBuildPlatforms(List<InitCommand> builds) {
+/// [builds] for [template].
+///
+/// An app requires `android`, `linux`, and `web`; packages, plugins, and FFI
+/// plugins require none.
+List<String> missingInitBuildPlatforms(
+  List<InitCommand> builds, {
+  String template = 'app',
+}) {
   final targets = <String>[
     for (final InitCommand command in builds)
       ...command.tokens.where((String t) => t.startsWith('//')),
   ];
   return <String>[
-    for (final String platform in const <String>['android', 'linux', 'web'])
+    for (final String platform in initBuildPlatformsForTemplate(template))
       if (!targets.any((String t) => t.endsWith('_$platform'))) platform,
   ];
 }
@@ -671,6 +760,13 @@ ArgParser _buildParser() {
       defaultsTo: 'init_e2e',
       help: 'Project name passed to `flutter create --project-name`.',
     )
+    ..addOption(
+      'template',
+      valueHelp: 'app|package|plugin|plugin_ffi',
+      defaultsTo: 'app',
+      allowed: initE2eTemplates,
+      help: 'Project template passed to `flutter create -t`.',
+    )
     ..addFlag(
       'matrix',
       negatable: false,
@@ -740,6 +836,7 @@ InitE2eOptions parseInitE2eOptions(
     projectName: results['project-name'] as String,
     matrix: results['matrix'] as bool,
     help: results['help'] as bool,
+    template: results['template'] as String,
   );
 }
 
@@ -1151,13 +1248,12 @@ Future<int> runInitE2e(
         'run',
         '@rules_flutter//flutter:flutter',
         '--',
-        'create',
-        '--platforms=android,web,linux',
-        '--org',
-        options.org,
-        '--project-name',
-        options.projectName,
-        projectDir,
+        ...buildFlutterCreateArgs(
+          template: options.template,
+          org: options.org,
+          projectName: options.projectName,
+          projectDir: projectDir,
+        ),
       ],
       workingDirectory: bootstrapDir,
       outputBase: bootstrapOutputBase,
@@ -1212,7 +1308,10 @@ Future<int> runInitE2e(
       out: stdoutSink,
     );
     final InitRunPlan plan = planInitRun(initOutput);
-    final List<String> missing = missingInitBuildPlatforms(plan.builds);
+    final List<String> missing = missingInitBuildPlatforms(
+      plan.builds,
+      template: options.template,
+    );
     if (missing.isNotEmpty) {
       throw InitE2eException(
         'init printed no build target for: ${missing.join(', ')}',
@@ -1235,28 +1334,7 @@ Future<int> runInitE2e(
         );
       }
     }
-    if (plan.tests.isEmpty) {
-      stdoutSink.writeln('+ bazel test //...');
-      final (int, String) result = await _runBazelCapturing(
-        options,
-        <String>['test', '//...'],
-        workingDirectory: projectDir,
-        outputBase: projectOutputBase,
-        environment: sdkEnv,
-        repoEnvFlags: repoEnvFlags,
-        stdoutSink: stdoutSink,
-        stderrSink: stderrSink,
-      );
-      final int code = result.$1;
-      if (code != 0) {
-        _printFailedTestLogs(
-          projectDir: projectDir,
-          commandOutput: result.$2,
-          out: stderrSink,
-        );
-        throw InitE2eException('bazel test //... failed (exit $code)');
-      }
-    } else {
+    if (plan.tests.isNotEmpty) {
       for (final InitCommand command in plan.tests) {
         stdoutSink.writeln('+ ${command.raw}');
         final (int, String) result = await _runBazelCapturing(
@@ -1279,6 +1357,26 @@ Future<int> runInitE2e(
           throw InitE2eException(
             'printed test `${command.raw}` failed (exit $code)',
           );
+        }
+      }
+    } else {
+      final List<String>? fallback = initFallbackCheckArgs(plan);
+      if (fallback != null) {
+        final raw = 'bazel ${fallback.join(' ')}';
+        stdoutSink.writeln('+ $raw');
+        final (int, String) result = await _runBazelCapturing(
+          options,
+          fallback,
+          workingDirectory: projectDir,
+          outputBase: projectOutputBase,
+          environment: sdkEnv,
+          repoEnvFlags: repoEnvFlags,
+          stdoutSink: stdoutSink,
+          stderrSink: stderrSink,
+        );
+        final int code = result.$1;
+        if (code != 0) {
+          throw InitE2eException('$raw failed (exit $code)');
         }
       }
     }

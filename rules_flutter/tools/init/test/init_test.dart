@@ -38,6 +38,7 @@ void main() {
     bool withLints = true,
     List<String> platforms = const <String>['android', 'ios'],
     String? existingAnalysisOptions,
+    bool withTests = true,
   }) {
     final devDeps = withLints
         ? 'dev_dependencies:\n  flutter_test:\n    sdk: flutter\n  flutter_lints: ^5.0.0\n'
@@ -58,7 +59,9 @@ void main() {
       writeFile(dir, 'pubspec.lock', '# generated lock\npackages: {}\n');
     }
     writeFile(dir, 'lib/main.dart', 'void main() {}\n');
-    writeFile(dir, 'test/widget_test.dart', 'void main() {}\n');
+    if (withTests) {
+      writeFile(dir, 'test/widget_test.dart', 'void main() {}\n');
+    }
     for (final platform in platforms) {
       Directory(p.join(dir.path, platform)).createSync(recursive: true);
     }
@@ -185,6 +188,10 @@ void main() {
         contains('startup --windows_enable_symlinks'),
       );
       expect(readFile(tempRoot, '.gitignore'), '/bazel-*\n');
+      expect(
+        File(p.join(tempRoot.path, '.bazelignore')).existsSync(),
+        isFalse,
+      );
 
       final String buildBazel = readFile(tempRoot, 'BUILD.bazel');
       expect(buildBazel, contains('# gazelle:dart_flutter_rules on'));
@@ -217,6 +224,82 @@ void main() {
       expect(out.toString(), contains('bazel test //...'));
     },
   );
+
+  test('prints bazel build //... when the app has no test files', () async {
+    createFlutterProject(tempRoot, withTests: false);
+
+    final dryOut = StringBuffer();
+    final dryErr = StringBuffer();
+    final int dryCode = await runInit(
+      <String>['--cwd=${tempRoot.path}', '--dry-run'],
+      out: dryOut,
+      err: dryErr,
+    );
+    expect(dryCode, 0, reason: dryErr.toString());
+    expect(dryOut.toString(), contains('bazel build //...'));
+    expect(dryOut.toString(), isNot(contains('bazel test //...')));
+
+    final out = StringBuffer();
+    final err = StringBuffer();
+    final int code = await runInit(
+      <String>['--cwd=${tempRoot.path}'],
+      out: out,
+      err: err,
+    );
+    expect(code, 0, reason: err.toString());
+    expect(err.toString(), isEmpty);
+    expect(out.toString(), contains('bazel build //...'));
+    expect(out.toString(), isNot(contains('bazel test //...')));
+  });
+
+  test('subfolder init changes nothing on a second run', () async {
+    final appDir = Directory(p.join(tempRoot.path, 'app'))..createSync();
+    createFlutterProject(
+      appDir,
+      platforms: const <String>['linux'],
+      existingAnalysisOptions:
+          'include: package:flutter_lints/flutter.yaml\n'
+          '\n'
+          'analyzer:\n'
+          '  exclude:\n'
+          '    - "bazel-*/**"\n',
+    );
+    writeFile(
+      tempRoot,
+      'MODULE.bazel',
+      'module(name = "workspace_root")\n'
+          'bazel_dep(name = "ai_rules_flutter", version = "0.51.0", repo_name = "rules_flutter")\n'
+          'bazel_dep(name = "ai_rules_dart", version = "1.3.1", repo_name = "rules_dart")\n'
+          'bazel_dep(name = "gazelle", version = "0.54.0")\n'
+          'flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")\n'
+          'flutter.toolchain(flutter_version = "3.47.9")\n'
+          'flutter.pub(name = "deps", lock = "//app:pubspec.lock")\n'
+          'use_repo(flutter, "deps", "flutter_toolchains")\n'
+          'register_toolchains("@flutter_toolchains//:all")\n',
+    );
+
+    final out1 = StringBuffer();
+    final err1 = StringBuffer();
+    final int code1 = await runInit(
+      <String>['--cwd=${appDir.path}', '--no-gazelle'],
+      out: out1,
+      err: err1,
+    );
+    expect(code1, 0, reason: err1.toString());
+    final String beforeBuild = readFile(appDir, 'BUILD.bazel');
+    expect(beforeBuild, contains('flutter_linux_app('));
+
+    final out2 = StringBuffer();
+    final int code2 = await runInit(
+      <String>['--cwd=${appDir.path}', '--no-gazelle'],
+      out: out2,
+      err: StringBuffer(),
+    );
+    expect(code2, 0);
+    expect(out2.toString(), contains('Everything is already initialized.'));
+    expect(out2.toString(), isNot(contains('Existing file left unchanged')));
+    expect(readFile(appDir, 'BUILD.bazel'), beforeBuild);
+  });
 
   test('prints analysis_options snippets that fit existing sections', () async {
     createFlutterProject(
