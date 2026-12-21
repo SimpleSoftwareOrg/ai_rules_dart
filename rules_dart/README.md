@@ -256,7 +256,9 @@ in `resources`, which is the analyzer-visible half of the package.
 ### Tests
 
 A `dart_test` whose `deps` include `package:test` runs under `package:test`'s
-own runner, built from that same package, so Bazel's test features work:
+own runner, built from that same package, so Bazel's test features work. See
+[Testing](docs/testing.md) for the option mapping, coverage, `dart_test.yaml`
+keys and test files.
 
 - `bazel test --test_filter=<regex>` runs the cases whose names match.
 - `shard_count` splits a file's cases across shards.
@@ -319,8 +321,10 @@ restated:
   a symbolic macro, Bazel refuses the `glob`.
 - **`dart_test.yaml`.** The project's `dart_test.yaml` is in the test's
   `data`, and `package:test` reads it from the directory the test runs in, as
-  under `dart test`: its tags, `skip`, `test_on` and presets apply. Its
-  timeouts do not: Bazel's `size`/`timeout` is the limit.
+  under `dart test`: its tags, `skip` and `test_on` apply, and a preset only
+  when the file selects it with `add_presets`. Nothing selects a preset from
+  the command line yet ([`#734`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/734)).
+  Its timeouts do not: Bazel's `size`/`timeout` is the limit.
 
 Tests are declared in the project's own package, the BUILD file beside its
 `pubspec.yaml`: a test in a BUILD file below it, such as `test/BUILD.bazel`,

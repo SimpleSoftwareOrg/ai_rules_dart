@@ -42,6 +42,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 DOCUMENTED_FILES = (
     "README.md",
     "rules_dart/README.md",
+    "rules_dart/docs/testing.md",
     "rules_flutter/README.md",
     "rules_flutter/docs/migrating.md",
     "rules_flutter/docs/side-by-side.md",
