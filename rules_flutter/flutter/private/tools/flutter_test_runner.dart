@@ -44,6 +44,7 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 
 import 'bazel_test_protocol.dart';
+import 'dart_test_yaml.dart';
 import 'flutter_test_coverage.dart' as coverage;
 import 'run_home.dart' as run_home;
 import 'test_support.dart';
@@ -158,6 +159,73 @@ int _newRandomSeed() => Random.secure().nextInt(1 << 32);
 String seedAnnouncement(int seed) =>
     'flutter_test: running cases in randomized order; reproduce with '
     '$_seedFlag=$seed';
+
+/// Tracks the attempts of one case whose metadata declares [retry] retries.
+///
+/// `package:test_api` repeats a failed case itself when the runner sends
+/// `noRetry: false`; each attempt starts with a `running` state-change and its
+/// errors arrive before the next one. The last attempt is the result, while
+/// every attempt's printed output stays in the case's output buffer.
+class RetryAttempts {
+  RetryAttempts({
+    required this.reportName,
+    required this.retry,
+    required this.log,
+  });
+
+  /// The case's full report name.
+  final String reportName;
+
+  /// How many retries the case's metadata allows.
+  final int retry;
+
+  /// Receives each attempt log line.
+  final void Function(String line) log;
+
+  int _attempts = 0;
+  TestFailureSummary? _failure;
+
+  /// Attempts started so far.
+  // ignore: unreachable_from_main — read by the runner unit tests.
+  int get attempts => _attempts;
+
+  /// The failure of the current (last started) attempt, or null.
+  TestFailureSummary? get failure => _failure;
+
+  /// Records a failure event for the current attempt, keeping the first of
+  /// that attempt.
+  void noteFailure(TestFailureSummary summary) => _failure ??= summary;
+
+  /// Handles one `state-change` event from the test channel.
+  void onStateChange(String status, String result) {
+    if (status != 'running') return;
+    _attempts++;
+    if (_attempts == 1) return;
+    _failure = null;
+    log('flutter_test: $reportName: attempt $_attempts of ${retry + 1}');
+  }
+}
+
+/// The `initial` message the runner sends on channel 0.
+Map<String, Object?> buildInitialMessage({
+  required String testPath,
+  required Map<String, Object?> metadata,
+  required Map<String, Object?> platform,
+  required bool noRetry,
+}) => {
+  'type': 'initial',
+  'metadata': metadata,
+  'platform': platform,
+  'platformVariables': const <String>[],
+  'collectTraces': true,
+  'noRetry': noRetry,
+  'allowDuplicateTestNames': true,
+  'foldTraceExcept': const <String>[],
+  'foldTraceOnly': const <String>[],
+  'path': testPath,
+  'asciiGlyphs': !stdout.supportsAnsiEscapes,
+  'ignoreTimeouts': false,
+};
 
 /// Returns [group] with the entries of every group, nested ones included,
 /// put in an order derived from [seed].
@@ -304,6 +372,17 @@ void main(List<String> args) async {
   final String? shardStatus = Platform.environment['TEST_SHARD_STATUS_FILE'];
   if (shardStatus != null) File(shardStatus).writeAsStringSync('');
 
+  final DartTestYaml? dartTestYaml;
+  try {
+    dartTestYaml = readDartTestYaml(Platform.environment, r.rlocation);
+  } on FormatException catch (e) {
+    stderr.writeln('flutter_test runner: ${e.message}');
+    exit(64);
+  }
+  if (dartTestYaml != null) {
+    dartTestYaml.warnings.forEach(stdout.writeln);
+  }
+
   exitCode = await _runOnce(
     FlutterTestRun(
       tester: files.tester,
@@ -327,6 +406,7 @@ void main(List<String> args) async {
       libraryTags: libraryTags,
       xmlOutput: Platform.environment['XML_OUTPUT_FILE'],
       impeller: Platform.environment['FLUTTER_TEST_IMPELLER'] == '1',
+      dartTestYaml: dartTestYaml,
     ),
   );
 }
@@ -451,6 +531,7 @@ class FlutterTestRun {
     this.coverageUriMap,
     this.coverageManifest,
     this.resolveCoverageSource,
+    this.dartTestYaml,
   });
 
   /// `flutter_tester` binary this run executes.
@@ -524,6 +605,9 @@ class FlutterTestRun {
 
   /// Whether to run with the Impeller backend.
   final bool impeller;
+
+  /// The project's `dart_test.yaml` settings, or null without one.
+  final DartTestYaml? dartTestYaml;
 }
 
 /// Whether [path] names something on disk, as a file or a directory.
@@ -826,7 +910,23 @@ class _Harness {
     _watchSocketClose(suiteReady);
 
     // Send the initial suite handshake.
-    _send(0, _initialMessage(run.testPath, run.libraryTags));
+    final Map<String, Object?> suiteMetadata = defaultSuiteMetadata(
+      suiteTimeout(Platform.environment['TEST_TIMEOUT']),
+      run.libraryTags,
+    );
+    final DartTestYaml? dartTestYaml = run.dartTestYaml;
+    final Map<String, Object?> effectiveMetadata =
+        dartTestYaml != null && dartTestYaml.mode == DartTestYamlMode.apply
+        ? applyDartTestYaml(suiteMetadata, dartTestYaml)
+        : suiteMetadata;
+    _send(
+      0,
+      _initialMessage(
+        run.testPath,
+        effectiveMetadata,
+        noRetry: run.updateGoldens,
+      ),
+    );
 
     // Bounded inside Bazel's own budget, like each test below, so a suite that
     // never finishes loading is reported here rather than killed silently.
@@ -834,6 +934,20 @@ class _Harness {
       testCeiling(Platform.environment['TEST_TIMEOUT']),
       onTimeout: () => null,
     );
+
+    if (root != null && dartTestYaml != null) {
+      if (dartTestYaml.mode == DartTestYamlMode.report) {
+        dartTestYamlReportLines(
+          dartTestYaml,
+          root,
+        ).forEach(stdout.writeln);
+      } else if (dartTestYaml.mode == DartTestYamlMode.apply) {
+        dartTestYamlSkippedLines(
+          dartTestYaml,
+          root,
+        ).forEach(stdout.writeln);
+      }
+    }
 
     final results = _Results();
     await _driveSelectedTests(root, run.selection, run.seed, results);
@@ -1289,13 +1403,19 @@ class _Harness {
       return;
     }
 
-    TestFailureSummary? failure;
-    void noteFailure(TestFailureSummary summary) => failure ??= summary;
+    final int retry =
+        ((test['metadata'] as Map?)?['retry'] as num?)?.toInt() ?? 0;
+    final attempts = RetryAttempts(
+      reportName: reportName,
+      retry: retry,
+      log: stdout.writeln,
+    );
     final RunningTest tracked = trackTestRun(
       channel: _allocChannel(),
       pending: _pendingTests,
       inbound: _inbound,
-      noteFailure: noteFailure,
+      noteFailure: attempts.noteFailure,
+      onStateChange: attempts.onStateChange,
     );
 
     // Send "run" to the test channel. testChannelId is bootstrap's outputId
@@ -1318,8 +1438,8 @@ class _Harness {
     _pendingTests.remove(tracked.inputId);
     _inbound.remove(tracked.inputId);
 
-    failure = resolveTestFailure(
-      failure: failure,
+    final TestFailureSummary? failure = resolveTestFailure(
+      failure: attempts.failure,
       socketClosed: _socketClosed,
       disconnectMessage:
           'flutter_tester disconnected mid-test (or test timed out)',
@@ -1375,24 +1495,14 @@ class _Harness {
 
   Map<String, dynamic> _initialMessage(
     String testPath,
-    Set<String> libraryTags,
-  ) => {
-    'type': 'initial',
-    'metadata': defaultSuiteMetadata(
-      suiteTimeout(Platform.environment['TEST_TIMEOUT']),
-      libraryTags,
-    ),
-    'platform': _suitePlatform(),
-    'platformVariables': const <String>[],
-    'collectTraces': true,
-    'noRetry': true,
-    'allowDuplicateTestNames': true,
-    'foldTraceExcept': const <String>[],
-    'foldTraceOnly': const <String>[],
-    'path': testPath,
-    'asciiGlyphs': !stdout.supportsAnsiEscapes,
-    'ignoreTimeouts': false,
-  };
+    Map<String, Object?> metadata, {
+    required bool noRetry,
+  }) => buildInitialMessage(
+    testPath: testPath,
+    metadata: metadata,
+    platform: _suitePlatform(),
+    noRetry: noRetry,
+  );
 
   /// Built-in `Runtime.vm` and `Compiler.kernel` serialize as plain identifiers.
   static Map<String, Object?> _suitePlatform() => {

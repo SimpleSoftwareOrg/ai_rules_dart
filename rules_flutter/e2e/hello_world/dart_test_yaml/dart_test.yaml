@@ -1,0 +1,9 @@
+# Read by the `flutter_test` macro from this package's directory (there is no
+# `pubspec.yaml` here, as in the other test packages of this workspace).
+# `:dart_test_yaml_report_test` reports what these settings would change and
+# `:dart_test_yaml_apply_test` applies them. `platforms` is not supported by
+# `flutter_test`, so each run warns once and ignores it.
+platforms: [vm]
+tags:
+  slow:
+    skip: "slow in e2e"

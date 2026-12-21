@@ -1,0 +1,39 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_test")
+
+# The two targets below run one suite under this package's `dart_test.yaml`:
+# the default `dart_test_yaml = "report"` leaves the run unchanged and reports
+# what the file would change, and `"apply"` uses it. Nothing in this BUILD
+# file names `dart_test.yaml`: the macro finds it beside the test, as it does
+# in a package without a `pubspec.yaml`.
+
+_HOST_COMPATIBLE = select({
+    "@platforms//os:linux": [],
+    "@platforms//os:macos": [],
+    "@platforms//os:windows": [],
+    "//conditions:default": ["@platforms//:incompatible"],
+})
+
+flutter_test(
+    name = "dart_test_yaml_report_test",
+    package_name = "dart_test_yaml",
+    size = "medium",
+    main = "test/dart_test_yaml_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "dart_test_yaml_apply_test",
+    package_name = "dart_test_yaml",
+    size = "medium",
+    dart_test_yaml = "apply",
+    main = "test/dart_test_yaml_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)

@@ -270,6 +270,8 @@ _RESERVED_TEST_ENV_KEYS = [
     "FLUTTER_TEST_LIBRARY_TAGS",
     "FLUTTER_TEST_BASE_DILL",
     "FLUTTER_TEST_SNAPSHOT",
+    "FLUTTER_TEST_DART_TEST_YAML",
+    "FLUTTER_TEST_DART_TEST_YAML_MODE",
 ]
 
 def _declare_test_executable(ctx):
@@ -295,7 +297,9 @@ def make_test_artifacts(
         coverage_roots = None,
         coverage_map = None,
         coverage_generated = None,
-        snapshot_dir = None):
+        snapshot_dir = None,
+        dart_test_yaml = None,
+        dart_test_yaml_mode = None):
     """The files one `flutter_tester` run executes.
 
     Args:
@@ -314,11 +318,15 @@ def make_test_artifacts(
             exec paths to instrument under `bazel coverage`, or None.
         snapshot_dir: Optional core framework snapshot directory File
             (`FLUTTER_TEST_SNAPSHOT`), or None.
+        dart_test_yaml: Optional JSON File the project's `dart_test.yaml`
+            converted to (`FLUTTER_TEST_DART_TEST_YAML`), or None.
+        dart_test_yaml_mode: `"report"` or `"apply"`, how the runner uses
+            `dart_test_yaml`.
 
     Returns:
         A struct with `dill`, `base_dill`, `snapshot_dir`, `assets_dir`,
-        `library_tags`, `coverage_roots`, `coverage_map` and
-        `coverage_generated`.
+        `library_tags`, `coverage_roots`, `coverage_map`,
+        `coverage_generated`, `dart_test_yaml` and `dart_test_yaml_mode`.
     """
     return struct(
         dill = dill,
@@ -329,6 +337,8 @@ def make_test_artifacts(
         coverage_roots = coverage_roots,
         coverage_map = coverage_map,
         coverage_generated = coverage_generated,
+        dart_test_yaml = dart_test_yaml,
+        dart_test_yaml_mode = dart_test_yaml_mode,
     )
 
 def make_test_selection(
@@ -419,6 +429,9 @@ def _base_runner_env(ctx, flutter_sdk_info, artifacts, selection):
         env["RULES_DART_COVERAGE_MAP"] = runfiles_path(artifacts.coverage_map, workspace_name)
     if getattr(artifacts, "coverage_generated", None) != None:
         env["RULES_DART_COVERAGE_GENERATED"] = runfiles_path(artifacts.coverage_generated, workspace_name)
+    if getattr(artifacts, "dart_test_yaml", None) != None:
+        env["FLUTTER_TEST_DART_TEST_YAML"] = runfiles_path(artifacts.dart_test_yaml, workspace_name)
+        env["FLUTTER_TEST_DART_TEST_YAML_MODE"] = artifacts.dart_test_yaml_mode or "report"
     return env
 
 def _merge_user_env(ctx, env, user_env):
@@ -521,6 +534,8 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         runtime_files.append(artifacts.coverage_map)
     if getattr(artifacts, "coverage_generated", None) != None:
         runtime_files.append(artifacts.coverage_generated)
+    if getattr(artifacts, "dart_test_yaml", None) != None:
+        runtime_files.append(artifacts.dart_test_yaml)
     if artifacts.base_dill != None:
         runtime_files.append(artifacts.base_dill)
     if getattr(artifacts, "snapshot_dir", None) != None:

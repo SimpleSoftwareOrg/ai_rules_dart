@@ -1,6 +1,14 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("//dart:defs.bzl", "dart_binary")
 
+# The pinned `yaml2json` binary for build actions in other modules, resolved
+# through rules_dart's own repository mapping of `@dart_yaml2json`.
+filegroup(
+    name = "yaml2json_bin",
+    srcs = ["@dart_yaml2json//:bin"],
+    visibility = ["//visibility:public"],
+)
+
 bzl_library(
     name = "build_content",
     srcs = ["build_content.bzl"],

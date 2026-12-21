@@ -2370,6 +2370,24 @@ Bazel's test protocol applies, as it does to `dart_test`:
 - **`shard_count`.** Splits the suite's tests into contiguous shares, one per shard.
 - **Tags.** `include_tags` runs only tests matching every one of these `package:test` tag selectors (library, group or test level), as `flutter test --tags` intersects them; each entry is a boolean selector (`a && b`, `a || b`, `!a`, parentheses), and several entries — or comma-separated values in one entry — all have to match. `exclude_tags` skips tests matching any of them, as `flutter test --exclude-tags` unions them, and wins over `include_tags`. An attribute selection that matches no test fails the target, so a misspelled tag is a failure rather than an empty pass; a `--test_env=FLUTTER_TEST_TAGS=...` (or `FLUTTER_TEST_EXCLUDE_TAGS`) selection that matches nothing still passes with a note. A `--test_env=...` value at run time overrides the attribute. A `@Tags` on the test entrypoint itself is extracted at build time and always honoured, reaching every test through the suite's root group; a `@Tags` on a file the entrypoint imports stays invisible, as under `flutter test`.
 - **Results.** Each case is reported in the `test.xml` Bazel collects, so CI shows cases rather than one pass or fail per target.
+- **`retry:`.** A case declared with `retry: 2` runs up to three times when it fails; the log shows `attempt 2 of 3` for each retry, the last attempt's result is reported once in `test.xml`, and output from failed attempts stays in the log. With `--update-goldens` a case runs once only.
+- **`dart_test.yaml`.** `dart_test_yaml` is `"report"` (default) or `"apply"`. The file is read from the directory of the test's `pubspec` when that is in the test's Bazel package (the package directory without one). `"report"` leaves results unchanged and prints the tests its `skip` and `retry` would change, naming the attribute. `"apply"` uses these keys, at the top level and below `tags:<name>`:
+
+  - `skip`: `true` or the reason string to skip matching tests; `"apply"` prints each test the skip left out, with the reason.
+  - `timeout`: `2x` multiplies the case's time limit; a duration (`30s`, `1m 30s`) or `none` replaces it. Bazel's timeout for the target remains the upper limit.
+  - `retry`: a non-negative integer number of retries for failed matching tests.
+  - `add_tags`: a list of tag names added to matching tests or to the suite.
+
+  All other keys (`include`, `platforms`, `concurrency`, `reporter`, `test_on`, ...) print one warning per run and have no effect. A boolean selector used as a `tags:` key (such as `"chrome || slow"`) prints a warning and is ignored for now.
+
+  ```starlark
+  flutter_test(
+      name = "home_test",
+      main = "test/home_test.dart",
+      dart_test_yaml = "apply",
+      deps = ["@deps//:flutter_test"],
+  )
+  ```
 
 #### Files a test reads
 
