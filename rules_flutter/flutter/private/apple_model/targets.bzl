@@ -39,8 +39,14 @@ def _bundle_id(name):
 def _basename(path, suffix = ""):
     return path.rstrip("/").rsplit("/", 1)[-1].removesuffix(suffix)
 
-def _resources(name, pod, root):
+def _resources(name, pod, root, extra_tags = []):
     """Resource targets of a pod: its bundles (a privacy manifest is a file inside one) and loose files.
+
+    Args:
+        name: The pod target's name in the model.
+        pod: The pod's entry of the model.
+        root: Directory of the pod's files, relative to the package.
+        extra_tags: Extra tags added to every resource target.
 
     Returns:
         Labels for the library's `data`.
@@ -51,7 +57,7 @@ def _resources(name, pod, root):
         nested = []
         for path in [f for f in info["files"] if f.endswith(".bundle/")]:
             target = "%s.bundle.%s.%s" % (name, bundle, _basename(path))
-            apple_bundle_import(name = target, bundle_imports = _files(root, [path]))
+            apple_bundle_import(name = target, bundle_imports = _files(root, [path]), tags = extra_tags)
             nested.append(":" + target)
         apple_resource_bundle(
             name = "%s.bundle.%s" % (name, bundle),
@@ -59,25 +65,33 @@ def _resources(name, pod, root):
             bundle_name = bundle,
             infoplists = ["gen/%s.%s-Info.plist" % (name, bundle)],
             resources = _files(root, [f for f in info["files"] if not f.endswith(".bundle/")]) + nested,
+            tags = extra_tags,
         )
         resources.append(":%s.bundle.%s" % (name, bundle))
     loose = [r for r in pod["resources"] if not r.endswith(".bundle/")]
     if loose:
-        apple_resource_group(name = name + ".resources", resources = _files(root, loose))
+        apple_resource_group(name = name + ".resources", resources = _files(root, loose), tags = extra_tags)
         resources.append(":" + name + ".resources")
     for path in [r for r in pod["resources"] if r.endswith(".bundle/")]:
         target = "%s.import.%s" % (name, _basename(path))
-        apple_bundle_import(name = target, bundle_imports = _files(root, [path]))
+        apple_bundle_import(name = target, bundle_imports = _files(root, [path]), tags = extra_tags)
         resources.append(":" + target)
     return resources
 
-def _vendored(name, pod, root, cannot):
+def _vendored(name, pod, root, cannot, extra_tags = []):
     """Imports of a pod's binary frameworks and libraries, by the linkage CocoaPods read from them.
 
     rules_apple's imports hand an Objective-C dependent a framework's headers and its search path,
     and the module map only to Swift. Without the file among its inputs `@import GoogleMaps;` finds
     no module, so the module maps travel as headers of `<pod>.modules`, a library that is no module
     itself.
+
+    Args:
+        name: The pod target's name in the model.
+        pod: The pod's entry of the model.
+        root: Directory of the pod's files, relative to the package.
+        cannot: List collecting refusal reasons for unsupported vendored binaries.
+        extra_tags: Extra tags added to every vendored target.
 
     Returns:
         Labels for the library's `deps`.
@@ -91,21 +105,21 @@ def _vendored(name, pod, root, cannot):
         if len(linkages) != 1:
             cannot.append("its %s has static and dynamic slices" % _basename(xc["path"]))
         rule = apple_dynamic_xcframework_import if "dynamic" in linkages else apple_static_xcframework_import
-        rule(name = target, xcframework_imports = _files(root, [xc["path"] + "/"]))
+        rule(name = target, xcframework_imports = _files(root, [xc["path"] + "/"]), tags = extra_tags)
         deps.append(":" + target)
         module_maps.extend(native.glob([root + "/" + xc["path"] + "/*/*.framework/Modules/*.modulemap"], allow_empty = True))
     for kind, rule in (("static_frameworks", apple_static_framework_import), ("dynamic_frameworks", apple_dynamic_framework_import)):
         for path in vendored[kind]:
             target = "%s.framework.%s" % (name, _basename(path, ".framework"))
-            rule(name = target, framework_imports = _files(root, [path + "/"]))
+            rule(name = target, framework_imports = _files(root, [path + "/"]), tags = extra_tags)
             deps.append(":" + target)
             module_maps.extend(native.glob([root + "/" + path + "/Modules/*.modulemap"], allow_empty = True))
     if module_maps:
-        swift_interop_hint(name = name + ".modules.hint", suppressed = True)
-        objc_library(name = name + ".modules", hdrs = module_maps, aspect_hints = [":" + name + ".modules.hint"])
+        swift_interop_hint(name = name + ".modules.hint", suppressed = True, tags = extra_tags)
+        objc_library(name = name + ".modules", hdrs = module_maps, aspect_hints = [":" + name + ".modules.hint"], tags = extra_tags)
         deps.append(":" + name + ".modules")
     if vendored["static_libraries"]:
-        objc_import(name = name + ".archives", archives = [root + "/" + a for a in vendored["static_libraries"]])
+        objc_import(name = name + ".archives", archives = [root + "/" + a for a in vendored["static_libraries"]], tags = extra_tags)
         deps.append(":" + name + ".archives")
     if vendored["dynamic_libraries"]:
         cannot.append("it ships dynamic libraries (vendored_libraries): " + ", ".join(vendored["dynamic_libraries"]))
@@ -166,7 +180,7 @@ def fetched_store(name, pod, model):
         cannot = [],
     )
 
-def pod_library(name, pod, model, store, visibility = None):
+def pod_library(name, pod, model, store, visibility = None, tags = []):
     """Declares the targets of one pod.
 
     Args:
@@ -181,7 +195,9 @@ def pod_library(name, pod, model, store, visibility = None):
             `pod_flags`), `words` (turns the C-family words into the attribute's) and `cannot` (what
             the store itself refuses).
         visibility: Of the pod's library and framework; None for the package's default.
+        tags: Extra tags for every target the macro declares; the tests pass `manual`.
     """
+    extra_tags = list(tags)
     own = model["deps"][name]
     root = own["root"]
     here = store.here
@@ -201,12 +217,12 @@ def pod_library(name, pod, model, store, visibility = None):
     differs = list(flags.differs)
     cannot.extend(pod_refusals(pod))
 
-    resources = _resources(name, pod, root)
+    resources = _resources(name, pod, root, extra_tags)
     deps = [model["deps"][d]["label"] for d in pod["dependencies"]]
     if model["engine"] in pod["dependencies"]:
         # The engine's module map, which its import does not hand to Objective-C (see hub.bzl).
         deps.append(model["deps"][model["engine"]]["label"] + ".modules")
-    deps.extend(_vendored(name, pod, root, cannot))
+    deps.extend(_vendored(name, pod, root, cannot, extra_tags))
 
     # CocoaPods' prefix header (it imports UIKit for Objective-C) goes in front of every C-family file.
     clang_copts = list(flags.clang)
@@ -237,7 +253,7 @@ def pod_library(name, pod, model, store, visibility = None):
             tags = ["manual"],
         )
         resources = resources + [":" + name + ".unsupported"]
-    tags = ["rdf-unsupported=" + c for c in cannot] + ["rdf-differs=" + d for d in differs]
+    lib_tags = ["rdf-unsupported=" + c for c in cannot] + ["rdf-differs=" + d for d in differs] + extra_tags
 
     # The Pods project's definitions of the configuration (POD_CONFIGURATION_DEBUG=1), for the C
     # family and for Swift's view of C.
@@ -280,7 +296,7 @@ def pod_library(name, pod, model, store, visibility = None):
             data = resources,
             deps = deps,
             features = swift_features + ["-layering_check"],
-            tags = tags,
+            tags = lib_tags,
             **link
         )
     elif swift_srcs:
@@ -297,10 +313,10 @@ def pod_library(name, pod, model, store, visibility = None):
             data = resources,
             deps = deps,
             features = swift_features,
-            tags = tags,
+            tags = lib_tags,
         )
     else:
-        swift_interop_hint(name = name + ".hint", module_name = module, module_map = module_map)
+        swift_interop_hint(name = name + ".hint", module_name = module, module_map = module_map, tags = extra_tags)
         objc_library(
             name = name,
             visibility = visibility,
@@ -323,7 +339,7 @@ def pod_library(name, pod, model, store, visibility = None):
             data = resources,
             deps = deps,
             features = ["-layering_check"],
-            tags = tags,
+            tags = lib_tags,
             **link
         )
 
