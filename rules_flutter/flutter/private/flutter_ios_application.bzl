@@ -468,7 +468,11 @@ def _flutter_ios_framework_impl(ctx):
         if ctx.fragments.cpp.apple_generate_dsym and not allow_app_non_macho:
             dsym_inputs = [app_info.aot_object] if app_info.aot_object else []
             if app_info.aot_strip:
-                unstripped_binary = ctx.actions.declare_file("%s/%s.App.unstripped" % (ctx.label.name, ctx.label.name))
+                # dsymutil names the DWARF binary inside the .dSYM after the
+                # input binary's basename, so keep the unstripped copy named
+                # `App` (in its own directory) for the bundle to carry
+                # `App.framework.dSYM/Contents/Resources/DWARF/App`.
+                unstripped_binary = ctx.actions.declare_file("%s/App.unstripped/App" % ctx.label.name)
                 _patch_ios_app_binary(
                     ctx,
                     app_info.aot_output,
