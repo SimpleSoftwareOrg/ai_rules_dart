@@ -1,0 +1,7 @@
+name: shader_package
+version: 0.1.0
+environment:
+  sdk: ^3.13.0
+flutter:
+  shaders:
+    - packages/shader_package/shaders/glow.frag

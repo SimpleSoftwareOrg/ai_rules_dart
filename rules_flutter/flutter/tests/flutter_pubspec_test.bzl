@@ -326,6 +326,31 @@ def _whole_package_roots_test_impl(ctx):
     asserts.equals(env, whole, _roots({"shaders": ["ripple.frag"]}))
     return unittest.end(env)
 
+def _own_package_prefix_roots_test_impl(ctx):
+    """`packages/<own name>/...` names the package's own file under `lib/` too."""
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        struct(dirs = ["lib/shaders", "packages/example/shaders"], files = [], whole = False),
+        _roots({"shaders": ["packages/example/shaders/ink_sparkle.frag"]}),
+    )
+    asserts.equals(
+        env,
+        struct(dirs = ["lib/shaders", "packages/example/shaders"], files = [], whole = False),
+        pubspec_file_roots({
+            "name": "example",
+            "flutter": {"shaders": ["packages/example/shaders/ink_sparkle.frag"]},
+        }),
+    )
+
+    # Another package's prefix is not this package's `lib/`.
+    asserts.equals(
+        env,
+        struct(dirs = ["packages/other/shaders"], files = [], whole = False),
+        _roots({"shaders": ["packages/other/shaders/ink_sparkle.frag"]}),
+    )
+    return unittest.end(env)
+
 def _malformed_section_names_nothing_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -359,6 +384,7 @@ _t6_test = unittest.make(_font_and_dir_roots_test_impl)
 _t7_test = unittest.make(_nested_and_top_level_roots_test_impl)
 _t8_test = unittest.make(_whole_package_roots_test_impl)
 _t9_test = unittest.make(_malformed_section_names_nothing_test_impl)
+_t21_test = unittest.make(_own_package_prefix_roots_test_impl)
 _t12_test = unittest.make(_parse_flutter_block_test_impl)
 _t18_test = unittest.make(_non_mapping_plugin_test_impl)
 _t19_test = unittest.make(_unknown_platform_dropped_test_impl)
@@ -378,6 +404,7 @@ def flutter_pubspec_test_suite(name):
         _t8_test,
         _t9_test,
         _t12_test,
+        _t21_test,
         _t18_test,
         _t19_test,
         _t20_test,

@@ -69,7 +69,20 @@ def format_spoke_data_attr(patterns):
         The attribute's BUILD lines.
     """
     lines = ["        " + starlark_string_literal(p) + "," for p in patterns]
-    exclude = ["        " + starlark_string_literal(p) + "," for p in _SPOKE_DATA_EXCLUDE]
+
+    # `lib/` is the spoke's `srcs` and `resources`, but a package that names
+    # a file under its own `lib/` through `packages/<name>/...` (a shader
+    # declared that way) lists that directory explicitly; keep it in `data`
+    # too, since a target without `resources` would otherwise miss it.
+    names_lib = any([p.startswith("lib/") for p in patterns])
+    excluded = [
+        p
+        for p in _SPOKE_DATA_EXCLUDE
+        if not (names_lib and p == "lib/**")
+    ]
+    if names_lib:
+        excluded.append("lib/**/*.dart")
+    exclude = ["        " + starlark_string_literal(p) + "," for p in excluded]
     return "    data = glob(\n        [\n{}\n        ],\n        allow_empty = True,\n        exclude = [\n{}\n        ],\n    ),\n".format("\n".join(lines), "\n".join(exclude))
 
 def parse_pubspec_identity(pubspec):

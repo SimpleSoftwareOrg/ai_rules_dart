@@ -356,11 +356,32 @@ def _bundle_infos(ctx):
     return infos
 
 def _bundle_pubspec(ctx, package_name):
-    """The pubspec, and the directory it is the project of."""
+    """The pubspec, and the directory it is the project of.
+
+    Without a pubspec, the synthesized project lists every package of the
+    target's dependencies (and `pub_packages`) in `dependencies`, as a real
+    pubspec the target depends on would: the Flutter tool walks the project's
+    dependency graph to find each package's declared assets, fonts and
+    shaders, so a pubspec-less test or app would otherwise bundle none of
+    them.
+    """
     if ctx.file.pubspec:
         return ctx.file.pubspec
     pubspec = ctx.actions.declare_file(ctx.label.name + "_bundle/pubspec.yaml")
-    ctx.actions.write(pubspec, "name: %s\n" % package_name)
+
+    packages = {}
+    for info in _bundle_infos(ctx):
+        # lint-allow: depset-flatten a bundle is a leaf target: one pass over its packages to name them in the synthesized pubspec
+        records = info.transitive_packages.to_list()
+        for record in records:
+            if record.package_name and record.package_name != package_name and record.package_name != "sky_engine":
+                packages[record.package_name] = True
+    lines = ["name: %s\n" % package_name]
+    if packages:
+        lines.append("dependencies:\n")
+        for name in sorted(packages):
+            lines.append("  %s: any\n" % name)
+    ctx.actions.write(pubspec, "".join(lines))
     return pubspec
 
 def _sanitized(name):

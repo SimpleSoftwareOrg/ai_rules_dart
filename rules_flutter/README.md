@@ -2464,7 +2464,7 @@ In a project's own package (the directory of `pubspec.yaml`), `flutter_test` tar
 
 Set `test_assets` on a `flutter_test` to point at a `flutter_test_assets` target explicitly, or `test_assets = False` to opt out and keep the test's own per-test bundle (for closure-scoped `NOTICES`, say). Tests with differing `pubspec_srcs`, `asset_transformers`, `build_name`, `build_number`, or code assets (`native_assets`) also keep their own per-test bundle.
 
-For tests with no `pubspec` at all, every such test writes the same debug `flutter_assets/` tree (the compiled framework shaders, empty manifests, and a `NOTICES` that differs only by the licensed packages in its closure). `flutter_test_assets` bundles that tree once, from its own `deps` and `pub_packages`, and the label flag `//flutter:test_assets` hands it to those tests:
+For tests with no `pubspec` at all, each writes a debug `flutter_assets/` tree from a synthesized pubspec whose `dependencies:` lists the packages of its `deps` and `pub_packages`: the compiled framework shaders, the assets, fonts and shaders those packages declare, and a `NOTICES` that differs by the licensed packages in its closure. `flutter_test_assets` bundles that tree once, from its own `deps` and `pub_packages`, and the label flag `//flutter:test_assets` hands it to those tests:
 
 ```
 flutter_test_assets(name = "test_assets", deps = ["@deps//:flutter"])

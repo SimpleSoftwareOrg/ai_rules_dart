@@ -167,6 +167,45 @@ def _may_climb(segment):
 def _plain(segment):
     return segment not in ("", ".") and not _may_climb(segment) and not [c for c in ("?", "#", ":") if c in segment]
 
+def _own_lib_path(path, package_name):
+    """The file `path` names under this package's `lib/`, or `""`.
+
+    Flutter reads an entry spelled `packages/<name>/<rest>` from the package
+    root when that file exists, and otherwise from `lib/<rest>` of package
+    `<name>` (the package config's `packageUriRoot`), as for package assets.
+    A package's own pubspec commonly declares its shader that way, naming a
+    file under its own `lib/`.
+
+    Args:
+        path: The path as written in the pubspec.
+        package_name: The pubspec's `name:`.
+
+    Returns:
+        `lib/<rest>` when `path` names this package's own file, else `""`.
+    """
+    prefix = "packages/" + package_name + "/"
+    if package_name and path.startswith(prefix):
+        return "lib/" + path[len(prefix):]
+    return ""
+
+def _add_file_roots(path, is_shader, dirs, files):
+    """Adds `path`'s file roots to `dirs`/`files`, or returns True for the whole package."""
+    parts = path.split("/")
+    if [p for p in parts if _may_climb(p)]:
+        return True
+    prefix = []
+    for part in parts[:-1]:
+        if not _plain(part):
+            break
+        prefix.append(part)
+    if prefix:
+        dirs["/".join(prefix)] = True
+    elif len(parts) == 1 and _plain(parts[0]) and not is_shader:
+        files[parts[0]] = True
+    else:
+        return True
+    return False
+
 def pubspec_file_roots(pubspec):
     """Where the files a pubspec's `flutter:` section names live, as plain names.
 
@@ -174,7 +213,9 @@ def pubspec_file_roots(pubspec):
     that is not a plain name, and a top-level file gives its own name: the
     Flutter tool finds the file, its resolution variants (`2.0x/...`), a
     directory's files and a shader's includes under them, and reads them as
-    a URI, which this does not. A path that may climb out of its leading
+    a URI, which this does not. A path spelled `packages/<own name>/<rest>`
+    names the package's own file under `lib/<rest>` as well as the literal
+    path, so both are listed. A path that may climb out of its leading
     directories once read as a URI (a `..`, an escape or a backslash in it),
     one whose first segment is not plain (`./`), and a shader at the
     package root, whose includes are the root's files, give the whole
@@ -188,19 +229,14 @@ def pubspec_file_roots(pubspec):
         names, and whether the whole package is needed.
     """
     dirs, files = {}, {}
+    name = pubspec.get("name", "")
+    package_name = name if type(name) == "string" else ""
     for path, is_shader in _named_paths(parse_flutter_block(pubspec)):
-        parts = path.split("/")
-        if [p for p in parts if _may_climb(p)]:
-            return struct(dirs = [], files = [], whole = True)
-        prefix = []
-        for part in parts[:-1]:
-            if not _plain(part):
-                break
-            prefix.append(part)
-        if prefix:
-            dirs["/".join(prefix)] = True
-        elif len(parts) == 1 and _plain(parts[0]) and not is_shader:
-            files[parts[0]] = True
-        else:
-            return struct(dirs = [], files = [], whole = True)
+        paths = [path]
+        own = _own_lib_path(path, package_name)
+        if own:
+            paths.append(own)
+        for candidate in paths:
+            if _add_file_roots(candidate, is_shader, dirs, files):
+                return struct(dirs = [], files = [], whole = True)
     return struct(dirs = sorted(dirs.keys()), files = sorted(files.keys()), whole = False)
