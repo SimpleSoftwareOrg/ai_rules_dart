@@ -29,6 +29,7 @@ Never store keystores or passwords in `BUILD.bazel`, `MODULE.bazel`, or `.bazelr
 4. Always delete `$RUNNER_TEMP/upload.jks` (`if: always()`).
 5. Upload with fastlane `upload_to_play_store` (`supply`).
 
+<!-- file: snippets/release-pipelines/android.Fastfile -->
 ```ruby
 # android/fastlane/Fastfile — status: not tested
 platform :android do
@@ -50,6 +51,7 @@ _Status: **not tested** against Apple Developer / TestFlight (ad-hoc `.xcarchive
 
 Bazel builds and signs the `.ipa` directly (`flutter_ios_app` + `rules_apple`), so fastlane `gym` / `build_app` is **not** used. See [Releasing an iOS app to TestFlight and the App Store](ios-release.md) (and [`#560`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/560) for headless CI keychain setup):
 
+<!-- file: snippets/release-pipelines/ios.Fastfile -->
 ```ruby
 # ios/fastlane/Fastfile — status: not tested
 platform :ios do
@@ -88,6 +90,7 @@ _Status: **not tested** against Firebase App Distribution._
 
 Pass the signed `.apk`, `.aab`, or ad-hoc/development `.ipa` and release token (`FIREBASE_TOKEN` or `GOOGLE_APPLICATION_CREDENTIALS`) via CI environment variables:
 
+<!-- file: snippets/release-pipelines/firebase-app-distribution.sh -->
 ```sh
 # Status: not tested
 firebase appdistribution:distribute build/app/outputs/flutter-apk/app-release.apk \
@@ -105,6 +108,7 @@ _Status: **not tested** in CI._
 
 Generate a SLSA build provenance attestation **after** signing the final `.aab` or `.ipa` using `actions/attest-build-provenance`, and verify downloaded release artifacts with `gh attestation verify`:
 
+<!-- file: snippets/release-pipelines/attest.sh -->
 ```sh
 # Status: not tested
 gh attestation verify build/app/outputs/bundle/release/app-release.aab --owner <github-org-or-user>
@@ -120,6 +124,7 @@ _Status: **not tested** (pinned `bazel-contrib/setup-bazel` SHA matches `.github
 
 Keep `permissions:` minimal—grant `id-token: write` and `attestations: write` only to the release/attestation job—and delete decoded keystores in `if: always()`:
 
+<!-- file: snippets/release-pipelines/release-android.yaml -->
 ```yaml
 # .github/workflows/release-android.yaml — status: not tested
 name: Android release

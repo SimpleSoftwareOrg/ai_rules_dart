@@ -1,0 +1,70 @@
+# .github/workflows/release-android.yaml — status: not tested
+name: Android release
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release-android:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          bazelisk-cache: true
+          repository-cache: true
+          disk-cache: true
+
+      - name: Build mapping and unsigned release AAB
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          bazel build --@rules_flutter//flutter:build_number="$BUILD_NUMBER" \
+            //:app_release_mapping //:app_release_bundle
+
+      - name: Sign release AAB outside Bazel
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/upload.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          ANDROID_KEYSTORE_FILE="$KEYSTORE_PATH" \
+            bazel run --@rules_flutter//flutter:build_number="$BUILD_NUMBER" \
+              //:app_release_bundle_sign
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"
+
+      - name: Attest signed AAB provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: build/app/outputs/bundle/release/app-release.aab
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: |
+            build/app/outputs/bundle/release/app-release.aab
+            bazel-bin/app_release_r8/mapping.txt
+
+      - name: Upload to Google Play internal track
+        env:
+          GOOGLE_PLAY_JSON_KEY_PATH: ${{ runner.temp }}/play-key.json
+          PLAY_KEY_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$PLAY_KEY_JSON" > "$GOOGLE_PLAY_JSON_KEY_PATH"
+          trap 'rm -f "$GOOGLE_PLAY_JSON_KEY_PATH"' EXIT
+          cd android && bundle exec fastlane deploy_internal
