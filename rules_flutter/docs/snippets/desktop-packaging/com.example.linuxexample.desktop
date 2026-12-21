@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Linux Example
+Comment=Flutter desktop application
+Exec=/usr/bin/linux-example %u
+Icon=com.example.linuxexample
+Terminal=false
+Type=Application
+Categories=Utility;
+StartupWMClass=com.example.linuxexample
+MimeType=x-scheme-handler/linuxexample;

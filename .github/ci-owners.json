@@ -11,6 +11,7 @@
     ["rules_flutter/docs/troubleshooting.md", "flutter/docs"],
     ["rules_flutter/docs/ide.md", "flutter/docs"],
     ["rules_flutter/docs/release-pipelines.md", "flutter/docs"],
+    ["rules_flutter/docs/desktop-packaging.md", "flutter/docs"],
     ["rules_flutter/docs/crash-symbols.md", "flutter/docs"],
     ["rules_flutter/docs/snippets/**", "flutter/docs"],
     ["rules_dart/dart/defs.bzl", "dart/facade"],

@@ -112,7 +112,7 @@ inert_dart() {
 # rules_flutter/README.md: //docs:readme_providers_test reads its provider tables.
 inert_flutter() {
   case "$1" in
-    rules_flutter/README.md | rules_flutter/docs/api/*.md | rules_flutter/docs/crash-symbols.md | rules_flutter/docs/ide.md | rules_flutter/docs/macos-notarization.md | rules_flutter/docs/release-pipelines.md | rules_flutter/docs/troubleshooting.md) return 1 ;;
+    rules_flutter/README.md | rules_flutter/docs/api/*.md | rules_flutter/docs/crash-symbols.md | rules_flutter/docs/ide.md | rules_flutter/docs/macos-notarization.md | rules_flutter/docs/release-pipelines.md | rules_flutter/docs/desktop-packaging.md | rules_flutter/docs/troubleshooting.md) return 1 ;;
     *.md | rules_dart/LICENSE | rules_flutter/LICENSE | rules_dart/cliff.toml | rules_flutter/cliff.toml) return 0 ;;
     .github/release.json) return 0 ;;
     rules_dart/docs/* | rules_dart/ai-docs/*) return 0 ;;
@@ -150,10 +150,11 @@ inert_flutter_others() {
     rules_flutter/flutter/private/swiftpm_model/* | rules_flutter/tests/swiftpm_*/*) return 0 ;;
     rules_flutter/docs/swiftpm-model-data/*) return 0 ;;
     # Read only by //docs:readme_providers_test, //docs:api_docs_test, //docs:troubleshooting_test,
-    # //docs:ide_doc_test, //docs:release_pipelines_doc_test and //docs:crash_symbols_doc_test,
+    # //docs:ide_doc_test, //docs:release_pipelines_doc_test, //docs:crash_symbols_doc_test and
+    # //docs:desktop_packaging_doc_test,
     # which the unit-test leg runs.
     # rules_flutter/docs/macos-notarization.md is linked in a help URL by macos_notarize.dart and its unit test.
-    rules_flutter/README.md | rules_flutter/docs/api/*.md | rules_flutter/docs/crash-symbols.md | rules_flutter/docs/ide.md | rules_flutter/docs/macos-notarization.md | rules_flutter/docs/release-pipelines.md | rules_flutter/docs/troubleshooting.md | rules_flutter/docs/snippets/*) return 0 ;;
+    rules_flutter/README.md | rules_flutter/docs/api/*.md | rules_flutter/docs/crash-symbols.md | rules_flutter/docs/ide.md | rules_flutter/docs/macos-notarization.md | rules_flutter/docs/release-pipelines.md | rules_flutter/docs/desktop-packaging.md | rules_flutter/docs/troubleshooting.md | rules_flutter/docs/snippets/*) return 0 ;;
   esac
   return 1
 }

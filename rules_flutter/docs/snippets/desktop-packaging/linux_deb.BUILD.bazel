@@ -1,0 +1,59 @@
+pkg_files(
+    name = "app_bundle_files",
+    srcs = [":app"],
+    attributes = pkg_attributes(mode = "0755"),
+    prefix = "/opt/linux-example",
+    strip_prefix = strip_prefix.from_pkg("app/app"),
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+pkg_mklink(
+    name = "app_bin_symlink",
+    link_name = "/usr/bin/linux-example",
+    target = "/opt/linux-example/app",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+pkg_files(
+    name = "desktop_entry",
+    srcs = ["packaging/com.example.linuxexample.desktop"],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = "/usr/share/applications",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+pkg_files(
+    name = "hicolor_icon_256",
+    srcs = ["packaging/icons/256x256/com.example.linuxexample.png"],
+    attributes = pkg_attributes(mode = "0644"),
+    prefix = "/usr/share/icons/hicolor/256x256/apps",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+pkg_tar(
+    name = "app_tar",
+    srcs = [
+        ":app_bin_symlink",
+        ":app_bundle_files",
+        ":desktop_entry",
+        ":hicolor_icon_256",
+    ],
+    extension = "tar.gz",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
+pkg_deb(
+    name = "app_deb",
+    architecture = "amd64",
+    data = ":app_tar",
+    depends = [
+        "libgtk-3-0",
+        "libglib2.0-0",
+    ],
+    description = "Linux Example Flutter application",
+    homepage = "https://example.com",
+    maintainer = "Release Team <release@example.com>",
+    package = "linux-example",
+    target_compatible_with = ["@platforms//os:linux"],
+    version = "1.0.0",
+)

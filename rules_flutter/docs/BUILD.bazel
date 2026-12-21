@@ -585,3 +585,35 @@ dart_test(
         "@tool_deps//:test",
     ],
 )
+
+filegroup(
+    name = "desktop_packaging_snippets",
+    srcs = [
+        "snippets/desktop-packaging/com.example.linuxexample.desktop",
+        "snippets/desktop-packaging/linux_deb.BUILD.bazel",
+        "snippets/desktop-packaging/linux_deb_loads.bzl",
+        "snippets/desktop-packaging/rules_pkg_module.bzl",
+    ],
+)
+
+# Checks the tested `.deb` recipe snippets in `desktop-packaging.md` against
+# their files under `snippets/desktop-packaging/`, byte for byte; the other
+# fenced blocks stay inline.
+dart_test(
+    name = "desktop_packaging_doc_test",
+    size = "small",
+    data = [
+        "desktop-packaging.md",
+        ":desktop_packaging_snippets",
+    ],
+    env = {
+        "DOC_RLOCATION": "$(rlocationpath desktop-packaging.md)",
+        "REQUIRE_FILE_FOR_EVERY_BLOCK": "0",
+        "SNIPPET_RLOCATIONS": "$(rlocationpaths :desktop_packaging_snippets)",
+    },
+    main = "doc_snippets_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
