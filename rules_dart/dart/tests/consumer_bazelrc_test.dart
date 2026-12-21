@@ -81,12 +81,13 @@ void main(List<String> args) {
     );
   });
 
-  test('consumer.bazelrc frees server memory, sets no heap cap or GC', () {
+  test('consumer.bazelrc frees server memory, sets no -Xmx heap cap or GC', () {
     final List<String> lines = presets['consumer.bazelrc']!;
     expect(
       lines.where((String l) => l.startsWith('startup ')),
       unorderedEquals([
         'startup --host_jvm_args=-XX:G1PeriodicGCInterval=15000',
+        'startup --host_jvm_args=-XX:MaxRAMPercentage=75',
         'startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000',
       ]),
       reason: 'the heap free-ratio pair is in consumer_low_ram.bazelrc only',
