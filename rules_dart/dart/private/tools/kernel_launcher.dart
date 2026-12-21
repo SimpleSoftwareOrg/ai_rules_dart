@@ -43,6 +43,7 @@ Future<void> main(List<String> args) async {
   final Map<String, dynamic> config = _readConfig(runfiles);
   final String dart = _resolvePath(config, 'dart', 'dart_exec', runfiles);
   final String dill = _resolvePath(config, 'dill', 'dill_exec', runfiles);
+  final List<String> vmOptions = launchVmOptions(config, env);
   for (final (String what, String path) in [
     ('Dart VM', dart),
     ('kernel', dill),
@@ -91,7 +92,7 @@ Future<void> main(List<String> args) async {
   final WindowsJob? job = Platform.isWindows ? adoptJob() : null;
   final Process vm = await Process.start(
     scratch == null ? dart : File(dart).absolute.path,
-    [scratch == null ? dill : File(dill).absolute.path, ...args],
+    [...vmOptions, scratch == null ? dill : File(dill).absolute.path, ...args],
     workingDirectory: scratch?.path,
     environment: childEnv.isEmpty ? null : childEnv,
     includeParentEnvironment: false,
@@ -114,6 +115,29 @@ Future<void> main(List<String> args) async {
 }
 
 void _stderrLine(String line) => stderr.writeln('kernel_launcher: $line');
+
+/// The VM options a run starts with: the launcher config's `vm_options`
+/// (the target's attribute, then the build flag), then the space-separated
+/// `RULES_DART_VM_OPTIONS` environment variable.
+List<String> launchVmOptions(
+  Map<String, dynamic> config,
+  Map<String, String> env,
+) {
+  final options = <String>[];
+  final Object? configured = config['vm_options'];
+  if (configured is List) {
+    for (final Object? option in configured) {
+      if (option is String && option.isNotEmpty) options.add(option);
+    }
+  }
+  final String? fromEnv = env['RULES_DART_VM_OPTIONS'];
+  if (fromEnv != null) {
+    for (final String option in fromEnv.split(RegExp(r'\s+'))) {
+      if (option.isNotEmpty) options.add(option);
+    }
+  }
+  return options;
+}
 
 /// Puts the launcher in a kill-on-close job; a failure is reported, not hidden:
 /// the program still runs, but ending the launcher may leave the VM behind.

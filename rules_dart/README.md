@@ -119,6 +119,7 @@ bazel test //...
   - [Rules](#rules)
   - [Tests](#tests)
   - [Running snapshots and split debug info](#running-snapshots-and-split-debug-info)
+  - [Debugging a Dart program](#debugging-a-dart-program)
   - [Using pub.dev packages](#using-pubdev-packages)
   - [BUILD file generation with Gazelle](#build-file-generation-with-gazelle)
   - [Code generation](#code-generation)
@@ -498,6 +499,39 @@ bazel build //app:app --output_groups=debug_info
 `split_debug_info` is off by default and then produces no extra file. Setting
 it on `kernel` or `jit-snapshot` fails analysis naming `compile_mode`, because
 those modes do not produce a separate DWARF container.
+
+### Debugging a Dart program
+
+A kernel (`compile_mode = "kernel"` with `launcher = True`, or `auto` with the
+default `auto_binary_mode = kernel` outside `-c opt`) and a `jit-snapshot`
+binary run on the Dart VM, so VM options such as `--observe`
+reach the program whether they are set on the target or passed at run time:
+
+```starlark
+dart_binary(
+    name = "server",
+    main = "bin/server.dart",
+    compile_mode = "kernel",
+    launcher = True,
+    vm_options = ["--enable-asserts"],
+)
+```
+
+```shell
+bazel run //:server --@rules_dart//dart:vm_options=--observe -- --port 8080
+bazel run @rules_dart//dart -- devtools
+```
+
+`vm_options` entries come first, then repeatable
+`--@rules_dart//dart:vm_options` occurrences, then the space-separated
+`RULES_DART_VM_OPTIONS` environment variable; all are placed before the
+`.dill` or snapshot. Changing one updates only the launcher data, not the
+compile. An `exe` takes no `vm_options` (setting one fails analysis), and an
+`exe` or `aot-snapshot` has no VM service and refuses service options at
+analysis; a compiled `exe` reads `DART_VM_OPTIONS` itself. A
+`jit-snapshot` binary's assert mode is fixed at build time, so `--enable-asserts`
+at launch cannot change it. See [Debug a Dart program](docs/dev-loop.md#debug-a-dart-program)
+for attaching DevTools and enabling asserts.
 
 ### Using pub.dev packages
 
