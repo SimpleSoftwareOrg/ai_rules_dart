@@ -24,6 +24,24 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# The rest of the pinned headless Chrome repository behind the public
+# `@rules_dart//dart/web:chrome_headless_shell` alias, for rules_flutter's
+# `flutter_chrome_headless_shell` alias repository. Manual so wildcard builds
+# do not fetch the browser.
+filegroup(
+    name = "chrome_headless_shell_all_files",
+    srcs = ["@dart_chrome_headless_shell//:all_files"],
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "chrome_headless_shell_fonts_conf",
+    srcs = ["@dart_chrome_headless_shell//:fonts/fonts.conf"],
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
 bzl_library(
     name = "import_check",
     srcs = ["import_check.bzl"],

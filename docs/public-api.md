@@ -550,6 +550,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart/pub/plan:test/plan_test.dart` (file)
 - `@rules_dart//dart/pub/plan:defs` (bzl_library)
 - `@rules_dart//dart/runfiles:runfiles` (dart_library)
+- `@rules_dart//dart/web:chrome_headless_shell` (alias)
 - `@rules_dart//gazelle/dart:dart` (go_library)
 
 ### Build features

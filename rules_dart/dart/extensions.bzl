@@ -12,6 +12,7 @@ names (the latest version will be picked for each name) and can register them as
 effectively overriding the default named toolchain due to toolchain resolution precedence.
 """
 
+load("//dart/private:chrome_headless_shell_repo.bzl", "chrome_headless_shell_repo")
 load("//dart/private:module_compiler_repo.bzl", "module_compiler_repositories")
 load("//dart/private:prebuilt_tools.bzl", "prebuilt_pub_scanner", "prebuilt_tools_repo", "prebuilt_tools_repositories", "prebuilt_tools_table")
 load("//dart/private:toolchain_selection.bzl", "select_toolchain_version", "toolchain_name_override_error")
@@ -110,6 +111,11 @@ def _toolchain_extension(module_ctx):
     # built from, behind the `dart_module_compiler` hub. A closure is fetched
     # only when a toolchain of its version is used.
     module_compiler_repositories()
+
+    # The pinned `chrome-headless-shell` for web tests (see
+    # `//dart/private:chrome_headless_shell_repo.bzl`). It is lazy: fetched
+    # only when a target uses it.
+    chrome_headless_shell_repo(name = "dart_chrome_headless_shell")
 
     # The pinned `yaml2json` the pub rules read pubspec files with (see
     # `//dart/pub/private:yaml2json.bzl`); it resolves through this module's own
