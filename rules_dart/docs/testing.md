@@ -1,0 +1,252 @@
+# Testing with `dart_test`
+
+| `dart test`                                      | Bazel                                                                                                                                           |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name <regex>`                                 | `--test_filter=<regex>`                                                                                                                         |
+| `--tags <selector>`, `--exclude-tags <selector>` | `include_tags`, `exclude_tags` attributes (and keys in `dart_test.yaml`); each entry is a complete selector                                     |
+| `--total-shards <n>`                             | `shard_count = <n>` on the `dart_test`                                                                                                          |
+| `--concurrency <n>`                              | `--local_test_jobs=<n>` limits how many test targets run at once; a `dart_test` is one suite, so it has no per-target concurrency option        |
+| `--test-randomize-ordering-seed=1`               | `--test_arg=--test-randomize-ordering-seed=1`, or `=random`; `args` on the target works too                                                     |
+| `--reporter=<name>`                              | `--test_output=all` or `--test_output=streamed`; the runner always passes `--reporter=expanded`                                                 |
+| `--file-reporter=<name>:<file>`                  | `test.xml` in `bazel-testlogs/<package>/<target>/test.xml`                                                                                      |
+| `retry: <n>` on a case                           | works; for a whole target use `--flaky_test_attempts=<n>` (`flaky = True` gets 3 attempts at the default)                                       |
+| `--timeout <duration>`                           | `size` or `timeout` on the target; a `timeout:` on a case still applies                                                                         |
+| `--coverage-path <file>`                         | `bazel coverage --combined_report=lcov ...`, which writes `bazel-out/_coverage/_coverage_report.dat`                                            |
+| `--pause-after-load`                             | not yet (see also: [#587](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/587))                                                       |
+| `-P`, `--preset`                                 | not yet (see also: [#734](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/734)); a preset the file selects with `add_presets` applies |
+| `-p chrome`                                      | not yet (see also: [#592](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/592))                                                       |
+
+The filter, sharding, tag selectors and per-case report need `package:test` as a
+direct entry in `deps` (for example `@pub_deps//:test`). The runner comes from
+that target. A test whose `main` does not use `package:test` runs directly, and
+fails if given `--test_filter`, `shard_count`, `include_tags` or `exclude_tags`.
+
+`--test_arg` values other than the ordering seed reach the test's `main` when it
+takes a `List<String>`. The seed goes to `package:test` instead, and a plain
+`main` ignores it.
+
+The runner prints the seed it shuffled with:
+
+```text
+Shuffling test order with --test-randomize-ordering-seed=12345
+```
+
+Pass that number back to repeat the order. A seed in a target's `args` is
+overridden by `--test_arg`.
+
+## `dart_test.yaml`
+
+The project's `dart_test.yaml` is read from the directory the test runs in, as
+under `dart test`. The `dart_test` macro puts the project's file in `data`.
+A per-user `~/.dart_test.yaml` is ignored: the runner points
+`DART_TEST_CONFIG` at a file that does not exist.
+
+| Key                                                        | Outcome   | Notes                                                                                                                                        |
+| ---------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout`                                                  | no effect | The runner passes `--timeout=<TEST_TIMEOUT>s`; use Bazel `size`/`timeout`. A `timeout:` on a test case still applies.                        |
+| `suite_load_timeout`                                       | applies   | Bounds loading the suite; Bazel's timeout still ends the test.                                                                               |
+| `ignore-timeouts`                                          | no effect | Bazel's timeout still ends the test.                                                                                                         |
+| `verbose_trace`, `chain_stack_traces`, `fold_stack_frames` | applies   | Stack trace output.                                                                                                                          |
+| `js_trace`, `custom_html_template_path`                    | no effect | Browser tests only.                                                                                                                          |
+| `skip`                                                     | applies   | Skips tests; `run_skipped` overrides.                                                                                                        |
+| `retry`                                                    | applies   | Retries a failing case in `package:test`.                                                                                                    |
+| `test_on`                                                  | applies   | Platform selector; only the VM runs.                                                                                                         |
+| `allow_test_randomization`, `allow_duplicate_test_names`   | applies   | Passed to `package:test`.                                                                                                                    |
+| `include`                                                  | applies   | The included file must be in `data`, or the test fails.                                                                                      |
+| `paths`, `filename`                                        | no effect | The runner is given the test file path; it does not discover tests.                                                                          |
+| `names`, `plain_names`                                     | applies   | Filter case names; every pattern must match.                                                                                                 |
+| `include_tags`, `exclude_tags`                             | applies   | Combine with the target's `include_tags` and `exclude_tags`.                                                                                 |
+| `platforms`                                                | error     | Only `vm` is built; another platform fails to load its suite.                                                                                |
+| `compilers`                                                | error     | Leave unset (the default is `kernel`); another compiler fails with the precompiled suite.                                                    |
+| `concurrency`                                              | no effect | One target is one suite; use `--local_test_jobs` across targets.                                                                             |
+| `pause_after_load`                                         | error     | Waits for a debugger; not supported yet ([#587](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/587)).                             |
+| `run_skipped`                                              | applies   | Runs skipped tests.                                                                                                                          |
+| `reporter`                                                 | no effect | The runner passes `--reporter=expanded`; use `--test_output`.                                                                                |
+| `file_reporters`                                           | applies   | Writes relative to the test's working directory; Bazel does not collect the file. A `json` entry is overridden by the runner's own report.   |
+| `tags`                                                     | applies   | Tag declarations and per-tag settings; a per-tag `timeout` is overridden by Bazel.                                                           |
+| `add_tags`                                                 | applies   | Adds tags to matching tests.                                                                                                                 |
+| `on_os`                                                    | applies   | Applied on the matching host OS.                                                                                                             |
+| `on_platform`                                              | applies   | Applied when the selector matches `vm`.                                                                                                      |
+| `override_platforms`                                       | error     | The VM platform cannot be customized; other platforms never run.                                                                             |
+| `define_platforms`                                         | error     | Defining a platform does nothing; selecting one other than `vm` fails.                                                                       |
+| `presets`                                                  | no effect | Defines presets only. Nothing selects one from the command line yet ([#734](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/734)). |
+| `add_presets`                                              | applies   | Selects presets from the file; an unknown name fails the run.                                                                                |
+
+A malformed file, an unknown value type, a missing `include` file or an unknown
+preset name fails the test before it runs.
+
+## Coverage
+
+```sh
+bazel coverage --combined_report=lcov --instrumentation_filter='^//app[/:]' //app/...
+genhtml bazel-out/_coverage/_coverage_report.dat -o coverage_html
+```
+
+`genhtml` comes from the `lcov` package. The combined LCOV report has line
+(`DA`), function (`FN`, `FNDA`) and branch (`BRDA`) records. `SF:` is
+workspace-relative for source files, `bazel-out/<cfg>/bin/...` for generated
+files, and `external/...` for external repositories.
+
+`--instrumentation_filter` is a regex over target labels. It selects the
+targets whose Dart sources are measured and which generated files count.
+
+`// coverage:ignore-line`, `// coverage:ignore-start` /
+`// coverage:ignore-end` and `// coverage:ignore-file` are honored by default.
+An unbalanced ignore directive fails the report, as does a collection that
+reports none of the files it was asked to measure.
+
+A generated `.dart` file gets into the report when it is in `srcs` (or `main`)
+of a `dart_library`, `dart_source_set` or `dart_test` that the filter selects.
+The `dart_test` writes the selected generated files' exec paths, one per line,
+to `<name>.coverage_generated`; the runner adds them to the coverage manifest,
+since Bazel's manifest lists only source files. The
+`SF:` record is its exec path (`bazel-out/<cfg>/bin/...`), not the generator's
+input path. `// coverage:ignore-file` leaves it out.
+
+Bazel writes the combined report after every test finishes. A test in the same
+invocation cannot read it.
+
+## Tests that fail only sometimes
+
+```sh
+bazel test //app:test --runs_per_test=50 --nocache_test_results
+bazel test //app/... --test_filter='connects' --nocache_test_results
+bazel test //app:test --test_arg=--test-randomize-ordering-seed=1 --nocache_test_results
+bazel test //app:test --test_arg=--test-randomize-ordering-seed=random --nocache_test_results
+bazel test //app:test --flaky_test_attempts=5 --nocache_test_results
+```
+
+- `--runs_per_test=50` runs each matched target 50 times. Without
+  `--runs_per_test_detects_flakes`, any failed run fails the command. With it,
+  Bazel reports a mixed result as `FLAKY` and still exits 0, so CI reads the
+  test status to fail on it.
+- `--test_filter=<regex>` runs only the cases whose names match. A target with
+  no matching case passes. Quote a filter containing shell characters.
+- `--test_arg=--test-randomize-ordering-seed=<n>` repeats one order.
+  `=random` prints the chosen seed in `test.log`.
+- `--flaky_test_attempts=5` runs a failed target up to 5 attempts; an integer
+  applies to every target, while the default allows one attempt for a regular
+  target and three for one with `flaky = True`. Bazel retries the whole target,
+  not only the failed case. A per-case `retry:` retries only that case.
+- `--nocache_test_results` forces the tests to run when Bazel has a result for
+  the same command.
+
+## Files and the test's environment
+
+```starlark
+dart_test(
+    name = "fixture_test",
+    size = "small",
+    main = "test/fixture_test.dart",
+    data = ["testdata/config.json"],
+    env = {"CONFIG": "$(rlocationpath testdata/config.json)"},
+    deps = ["@pub_deps//:test"],
+)
+```
+
+- **`data`** adds files to runfiles. In a project package the macro already
+  adds every non-Dart file under `test/` (not hidden, not `failures/`, not in a
+  directory with its own `BUILD.bazel`) to `data`, and stages `pubspec.yaml`
+  and `dart_test.yaml` in runfiles. List files outside `test/` yourself.
+- **Working directory.** A test in a project package runs in the package's
+  directory in its runfiles, so `File('test/fixtures/x.json')` and
+  `File('pubspec.yaml')` resolve as under `dart test`. A test outside a project
+  runs in the runfiles root of the main repository. `Runfiles.rlocation()` or
+  `$(rlocationpath ...)` reaches every file in runfiles.
+- **`env`** sets environment variables for the test. Values expand location
+  functions such as `$(rlocationpath ...)` for labels in `data`. A key starting
+  with `RULES_DART_` fails analysis. `env_inherit` lists variables to pass
+  through from the environment `bazel test` runs in.
+- **`defines`** are compile-time `-D` declarations for `String.fromEnvironment`.
+  They are resolved by the build-time compile; they are not runtime environment
+  variables.
+- **`TEST_TMPDIR`** is a writable directory Bazel makes for each test run. Write
+  temporary files there, not in the working directory or runfiles, and read it
+  with `Platform.environment['TEST_TMPDIR']`.
+
+## Packages and benchmarks
+
+Pure-Dart packages need no setup beyond the lock and `deps`. Examples are
+`mocktail`, `checks` and `fake_async`. Add them in `pubspec.yaml`:
+
+```sh
+bazel run @rules_dart//dart -- pub add dev:mocktail dev:checks dev:fake_async
+```
+
+Then list the hub target in each target that imports the package:
+
+```starlark
+dart_test(
+    name = "service_test",
+    size = "small",
+    main = "test/service_test.dart",
+    deps = [
+        ":service",
+        "@pub_deps//:mocktail",
+        "@pub_deps//:test",
+    ],
+)
+```
+
+`mockito` generates its mock classes. Add `mockito` and `build_runner` as dev
+dependencies, annotate the test, and declare a `dart_build_runner` for the
+generated file:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_build_runner", "dart_test")
+
+OUTS = ["test/service_test.mocks.dart"]
+
+dart_build_runner(
+    name = "gen",
+    outs = OUTS,
+    runner = "@pub_deps//build_runner",
+    deps = [
+        "@pub_deps//:mockito",
+        "@pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "service_test",
+    size = "small",
+    srcs = [":test/service_test.mocks.dart"],
+    main = "test/service_test.dart",
+    deps = [
+        ":service",
+        "@pub_deps//:mockito",
+        "@pub_deps//:test",
+    ],
+)
+```
+
+See [build_runner.md](build_runner.md) for `checked_in` and the other builder
+attributes.
+
+A benchmark is a `dart_binary`, not a `dart_test`: a test runs on the
+non-product VM with asserts enabled. Run the binary in an optimized build:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_binary")
+
+dart_binary(
+    name = "bench",
+    main = "bench/bench.dart",
+    deps = [":lib"],
+)
+```
+
+```sh
+bazel run -c opt //:bench
+```
+
+## VM options
+
+Do not set `DART_VM_OPTIONS` for `bazel test` or `bazel run`. A `dart_test`
+fails when it is set: the precompiled test launcher reads it at startup and
+stops with `Setting VM flags failed: Unrecognized flags: ...`. A compiled `exe`
+binary and the `kernel` launcher read it the same way.
+
+There is no VM-option attribute on `dart_test` today. `--test_arg` reaches the
+test's `main` (apart from the ordering seed), and `defines` are compile-time.
+On `dart_binary`, `dart_compile_flags` are compiler flags, not VM flags.
