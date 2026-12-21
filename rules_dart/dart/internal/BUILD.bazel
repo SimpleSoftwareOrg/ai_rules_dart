@@ -10,8 +10,9 @@ bzl_library(
     ],
 )
 
-# Shared pub packages for rules_flutter targets linking //dart:ide_lib so
-# downstream binaries and tests use one pinned hub version.
+# Shared pub packages for rules_flutter targets linking //dart:ide_lib or
+# //dart/private/init:init_lib so downstream binaries and tests use one pinned
+# hub version instead of a second pub hub in the same package closure.
 alias(
     name = "ide_path",
     actual = "@ext_pub_deps//:path",
@@ -21,6 +22,30 @@ alias(
 alias(
     name = "ide_test",
     actual = "@ext_pub_deps//:test",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "init_args",
+    actual = "@ext_pub_deps//:args",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "init_path",
+    actual = "@ext_pub_deps//:path",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "init_test",
+    actual = "@ext_pub_deps//:test",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "init_yaml",
+    actual = "@ext_pub_deps//:yaml",
     visibility = ["//visibility:public"],
 )
 

@@ -525,6 +525,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:kernel_link` (alias)
 - `@rules_dart//dart:analysis_config` (label_flag)
 - `@rules_dart//dart:analyze` (bzl_library)
+- `@rules_dart//dart:init` (alias)
 - `@rules_dart//dart:ide` (alias)
 - `@rules_dart//dart:ide_lib` (alias)
 - `@rules_dart//dart:ide_bzl` (bzl_library)
