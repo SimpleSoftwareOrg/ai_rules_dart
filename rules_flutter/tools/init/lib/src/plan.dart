@@ -345,20 +345,32 @@ void _planAnalysisOptions(
   }
 
   final _AnalysisExcludeStatus status = _checkAnalysisExclude(existing);
-  if (!status.hasBazelExclude) {
-    final snippet = status.hasAnalyzerExcludeSection
-        ? '    - "bazel-*/**"'
-        : status.hasAnalyzerSection
-        ? '  exclude:\n    - "bazel-*/**"'
-        : 'analyzer:\n  exclude:\n    - "bazel-*/**"';
-    additions.add(
-      ExistingFileAddition(
-        displayPath: displayPath,
-        reason: 'Exclude Bazel output symlinks from the Dart analyzer.',
-        snippet: snippet,
-      ),
-    );
+  if (status.hasBazelExclude) return;
+  final String snippet;
+  final String reason;
+  if (status.hasAnalyzerExcludeSection) {
+    snippet = '    - "bazel-*/**"';
+    reason =
+        'Add `bazel-*/**` under the existing `analyzer: exclude:` list to '
+        'exclude Bazel output symlinks.';
+  } else if (status.hasAnalyzerSection) {
+    snippet = '  exclude:\n    - "bazel-*/**"';
+    reason =
+        'Add an `exclude:` list under the existing `analyzer:` section to '
+        'exclude Bazel output symlinks.';
+  } else {
+    snippet = 'analyzer:\n  exclude:\n    - "bazel-*/**"';
+    reason =
+        'Exclude Bazel output symlinks from the Dart analyzer under '
+        '`analyzer: exclude:`.';
   }
+  additions.add(
+    ExistingFileAddition(
+      displayPath: displayPath,
+      reason: reason,
+      snippet: snippet,
+    ),
+  );
 }
 
 class _AnalysisExcludeStatus {
@@ -374,31 +386,20 @@ class _AnalysisExcludeStatus {
 }
 
 _AnalysisExcludeStatus _checkAnalysisExclude(String content) {
+  const none = _AnalysisExcludeStatus(
+    hasAnalyzerSection: false,
+    hasAnalyzerExcludeSection: false,
+    hasBazelExclude: false,
+  );
   final Object? doc;
   try {
     doc = loadYaml(content);
   } on YamlException {
-    return const _AnalysisExcludeStatus(
-      hasAnalyzerSection: false,
-      hasAnalyzerExcludeSection: false,
-      hasBazelExclude: false,
-    );
+    return none;
   }
-  if (doc is! YamlMap) {
-    return const _AnalysisExcludeStatus(
-      hasAnalyzerSection: false,
-      hasAnalyzerExcludeSection: false,
-      hasBazelExclude: false,
-    );
-  }
+  if (doc is! YamlMap) return none;
   final Object? analyzer = doc['analyzer'];
-  if (analyzer is! YamlMap) {
-    return const _AnalysisExcludeStatus(
-      hasAnalyzerSection: false,
-      hasAnalyzerExcludeSection: false,
-      hasBazelExclude: false,
-    );
-  }
+  if (analyzer is! YamlMap) return none;
   final Object? exclude = analyzer['exclude'];
   if (exclude is! YamlList) {
     return const _AnalysisExcludeStatus(

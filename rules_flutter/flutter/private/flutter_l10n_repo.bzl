@@ -361,6 +361,8 @@ def _check_dart_projects(module_ctx, found, tags):
     Its `dart_test` comes from rules_dart, whose macros read only
     `@dart_projects`. `@dart_projects` is read only when such a project exists.
     """
+    if not found:
+        return
     root = module_ctx.path(Label("@@//:MODULE.bazel")).dirname
     dirs = list(found)
     tests = [root.get_child(p + "/test" if p else "test") for p in dirs]

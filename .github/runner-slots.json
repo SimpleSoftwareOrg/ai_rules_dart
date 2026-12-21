@@ -104,6 +104,9 @@
       "example (dart_server)": {"minutes": 3.0, "job": "examples", "value": ""}
     },
     "flutter-ci.yaml": {
+      "E2E init (3.44)": {"minutes": 10.0, "only": "main", "job": "e2e-init", "value": "3.44"},
+      "E2E init (3.47)": {"minutes": 10.0, "only": "main", "job": "e2e-init", "value": "3.47"},
+      "E2E init (3.50)": {"minutes": 10.0, "only": "main", "job": "e2e-init", "value": "3.50"},
       "Unit tests (part 1)": {"minutes": 4.5, "only": "main", "job": "unit-tests", "value": "1"},
       "Unit tests (part 2)": {"minutes": 5.2, "only": "main", "job": "unit-tests", "value": "2"},
       "Flake sweep (root unit tests, part 1)": {"minutes": 5.6, "only": "push", "job": "flake-sweep", "value": "1"},

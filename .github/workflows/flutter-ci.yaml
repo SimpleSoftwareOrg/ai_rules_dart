@@ -47,6 +47,9 @@
 #     plugins), build_runner
 #   e2e-linux-examples:  linux_example, cross_compile_example, pub_scc
 #     (2-cycle Android APK + 3-cycle Dart test), in two legs
+#   e2e-init:            fresh `flutter create` project per listed Flutter line:
+#     init, its printed next steps, tests, debug APK, web and Linux bundles,
+#     and a second init that changes no file
 #   e2e-linux-integration: integration_web, integration_linux,
 #     federated_plugins, min_versions (Dart app, kernel and dart_test targets
 #     plus the Android leg against every declared dependency floor; the Apple
@@ -1584,6 +1587,78 @@ jobs:
       - name: Report cache sizes
         if: always()
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
+  # A fresh `flutter create --platforms=android,web,linux` app outside the
+  # checkout, one runner per listed Flutter line (the line keys of
+  # rules_flutter/flutter/private/sdk_lines.bzl; init_e2e resolves each line's
+  # release from FLUTTER_VERSIONS in flutter/private/versions.bzl). It writes
+  # the release notes' MODULE.bazel block with local_path_override blocks onto
+  # the checkout, runs init, applies its printed MODULE.bazel additions and
+  # next steps, runs the tests and builds the targets init wrote, then commits
+  # the project and proves a second init leaves `git status --porcelain` empty.
+  e2e-init:
+    needs: changes
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-init')
+    defaults:
+      run:
+        working-directory: rules_flutter
+    name: E2E init (${{ matrix.leg }})
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['e2e-init'][format('{0}', matrix.leg)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ["3.44", "3.47", "3.50"]
+    env:
+      DISK_CACHE_DIR: ~/.cache/bazel-disk
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: start
+      - name: Enable Linux sandbox user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Point Bazel at the disk cache
+        run: |
+          dir="${{ env.DISK_CACHE_DIR }}"
+          case "$dir" in "~"*) dir="$HOME${dir#\~}";; esac
+          mkdir -p "$dir"
+          printf '\n%s\n' "build --disk_cache=$dir" >> ~/.bazelrc
+      - name: Wait for the Android packages
+        uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: wait
+      - name: Point repository rules at the Android SDK and NDK
+        run: |
+          test -n "$ANDROID_HOME" || { echo "::error::ANDROID_HOME is not set"; exit 1; }
+          ndk="$ANDROID_HOME/ndk/28.2.13676358"
+          test -d "$ndk" || { echo "::error::no NDK at $ndk"; exit 1; }
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          {
+            echo "build --repo_env=ANDROID_HOME=$ANDROID_HOME"
+            echo "build --repo_env=ANDROID_NDK_HOME=$ndk"
+          } >> ~/.bazelrc
+      - name: Run init on a fresh flutter create project
+        if: ${{ !cancelled() && startsWith(matrix.leg, '3.') }}
+        run: >-
+          .github/scripts/e2e_with_fetch_retry.sh
+          bazel run //tools/init:init_e2e --
+          --line=${{ matrix.leg }}
+          --out="$RUNNER_TEMP/init-e2e-${{ matrix.leg }}"
+          --rules-flutter="$GITHUB_WORKSPACE/rules_flutter"
+          --rules-dart="$GITHUB_WORKSPACE/rules_dart"
+      - name: Report cache sizes
+        if: always()
+        run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
   # Which of this pull request's changed files can affect this workflow's jobs.
   # `flutter`: a pull request whose every changed file is inert for rules_flutter
   # (.github/ci_scope.sh flutter: rules_dart's docs, e2e, dev and release/perf
@@ -2403,7 +2478,7 @@ jobs:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
-    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-windows, quick, snippet-tests, examples]
+    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-init, e2e-windows, quick, snippet-tests, examples]
     if: always()
     permissions:
       # The proofs of the jobs left out: earlier runs and their jobs.

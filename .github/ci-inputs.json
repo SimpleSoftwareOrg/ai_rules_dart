@@ -191,6 +191,9 @@
       "example (dart_server)": {"job": "examples", "reads": ["examples:dart"]}
     },
     "flutter-ci.yaml": {
+      "E2E init (3.44)": {"job": "e2e-init", "only": "main", "reads": ["dart:gazelle", "flutter:apple", "flutter:tests", "flutter:tools"]},
+      "E2E init (3.47)": {"job": "e2e-init", "only": "main", "reads": ["dart:gazelle", "flutter:apple", "flutter:tests", "flutter:tools"]},
+      "E2E init (3.50)": {"job": "e2e-init", "only": "main", "reads": ["dart:gazelle", "flutter:apple", "flutter:tests", "flutter:tools"]},
       "Unit tests (part 1)": {"job": "unit-tests", "only": "main", "reads": ["flutter:apple", "flutter:e2e/digest_mismatch", "flutter:e2e/integration_ios", "flutter:e2e/min_versions", "flutter:e2e/pub_flutter_shape_red", "flutter:tests", "flutter:tools"]},
       "Unit tests (part 2)": {"job": "unit-tests", "only": "main", "reads": ["flutter:apple", "flutter:tests", "flutter:tools"]},
       "Flake sweep (root unit tests, part 1)": {"job": "flake-sweep", "only": "push", "reads": ["flutter:apple", "flutter:tests", "flutter:tools"]},

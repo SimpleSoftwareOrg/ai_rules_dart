@@ -40,6 +40,16 @@ dart_binary(
     deps = _DEPS,
 )
 
+dart_binary(
+    name = "init_e2e",
+    package_name = "rules_flutter_init",
+    srcs = _SRCS,
+    compile_mode = "exe",
+    main = "bin/init_e2e.dart",
+    visibility = ["//visibility:public"],
+    deps = _DEPS,
+)
+
 dart_test(
     name = "init_test",
     size = "small",
@@ -50,5 +60,16 @@ dart_test(
         "@tool_deps//:path",
         "@tool_deps//:test",
         "@tool_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "e2e_test",
+    size = "small",
+    main = "test/e2e_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:path",
+        "@tool_deps//:test",
     ],
 )
