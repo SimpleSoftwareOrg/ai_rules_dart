@@ -454,8 +454,9 @@ compiles with Kotlin 2.3/2.4 and fits `kotlinx-serialization-core` 1.7.x and new
 compiler plugin). In release builds, R8 reads the keep rules bundled in `kotlinx-serialization-core`
 (`META-INF/com.android.tools/r8/`) and AGP's default `Parcelable.CREATOR` rule. `rules_android` and
 `rules_jvm_external` are not used, and `rules_flutter` does not depend on them. The persistent `AndroidTool`
-worker JVM runs with `-XX:+UseG1GC -Xmx1536m` by default; pass `--jvmopt=-Xmx...` if a large R8 build needs a
-higher heap ceiling.
+worker JVM runs with `-XX:+UseG1GC -XX:MaxRAMPercentage=75 -XX:G1PeriodicGCInterval=15000` by default: it
+has no fixed heap cap, grows to three quarters of host memory, and its periodic G1 collections return unused
+heap to the OS while idle. Pass `--jvmopt=-Xmx...` to cap it at a fixed size.
 
 The pin belongs to one Flutter version: the Java embedding and `libflutter.so` are Maven artifacts of
 that version's engine. A build whose Flutter SDK has another engine fails and says to pin again.

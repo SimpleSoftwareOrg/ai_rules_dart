@@ -59,10 +59,10 @@ load(
 
 _TOOL_SOURCES = ["Aar.java", "AndroidTool.java", "Apk.java", "AppVersion.java", "Bundle.java", "BundleDeflate.java", "Cmake.java", "Crashlytics.java", "Dexing.java", "GradleAar.java", "HostPaths.java", "Install.java", "NativeApi.java", "NoCompress.java", "PackagingPatterns.java", "PageSize.java", "PinCheck.java", "Release.java", "ReleaseInstall.java", "Resources.java", "Sign.java", "ToolArgs.java", "WorkerLoop.java", "ZipArchive.java"]
 
-# Bounds the persistent `AndroidTool` worker JVM heap to 1.5 GB with G1GC so
-# unused heap returns to the host OS; consumers needing a larger R8 heap can
-# pass `--jvmopt=-Xmx...` (which Bazel's Java launcher appends after `jvm_flags`).
-ANDROID_TOOL_JVM_FLAGS = ["-Xshare:auto", "-XX:+UseG1GC", "-Xmx1536m", "-Xss4m"]
+# The persistent `AndroidTool` worker JVM uses G1GC with no fixed heap cap: it may
+# grow to 75% of host memory, and `G1PeriodicGCInterval` returns unused heap to
+# the OS. `--jvmopt=-Xmx...` still caps it (embedded before `jvm_flags`, but `-Xmx` wins).
+ANDROID_TOOL_JVM_FLAGS = ["-Xshare:auto", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=75", "-XX:G1PeriodicGCInterval=15000", "-Xss4m"]
 
 # ABIs the Dart side can build native code for (the AOT library of a profile or release build, FFI
 # libraries, code assets).
