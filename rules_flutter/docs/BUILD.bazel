@@ -526,3 +526,34 @@ dart_test(
         "@rules_dart//dart/runfiles",
     ],
 )
+
+filegroup(
+    name = "release_pipelines_snippets",
+    srcs = [
+        "snippets/release-pipelines/android.Fastfile",
+        "snippets/release-pipelines/attest.sh",
+        "snippets/release-pipelines/firebase-app-distribution.sh",
+        "snippets/release-pipelines/ios.Fastfile",
+        "snippets/release-pipelines/release-android.yaml",
+    ],
+)
+
+# Checks every fenced snippet in `release-pipelines.md` against its file under
+# `snippets/release-pipelines/`, byte for byte.
+dart_test(
+    name = "release_pipelines_doc_test",
+    size = "small",
+    data = [
+        "release-pipelines.md",
+        ":release_pipelines_snippets",
+    ],
+    env = {
+        "RELEASE_PIPELINES_DOC_RLOCATION": "$(rlocationpath release-pipelines.md)",
+        "SNIPPET_RLOCATIONS": "$(rlocationpaths :release_pipelines_snippets)",
+    },
+    main = "release_pipelines_doc_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
