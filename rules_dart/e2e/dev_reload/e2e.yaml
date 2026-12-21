@@ -1,0 +1,12 @@
+schema: mivr-e2e-spec/1
+# Drives the dev tool through hot reload (`r`), a failed build that keeps the
+# old program serving, a repaired reload, restart (`R`), and quit (`q`).
+# Linux only: the checker starts the dev tool and talks to its child server
+# over loopback.
+commands:
+  - name: check
+    os: [linux]
+    run: bazel run //:check
+    expect:
+      output_contains:
+        - "dev_reload: all 6 steps passed"
