@@ -34,6 +34,13 @@ def _no_own_vm_modules_impl(ctx):
 
 _LIBRARY_VM_MODULES = str(Label("//dart:library_vm_modules"))
 
+# Windows `jit-snapshot` binaries stay on the source path, so they link
+# no modules.
+_NOT_WINDOWS = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
 _no_own_vm_modules_test = analysistest.make(
     _no_own_vm_modules_impl,
     config_settings = {_LIBRARY_VM_MODULES: False},
@@ -158,6 +165,13 @@ def library_vm_modules_test_suite(name):
         deps = [":" + name + "_lib"],
         tags = ["manual"],
     )
+    dart_binary(
+        name = name + "_jit",
+        main = "bin/refused_main.dart",
+        compile_mode = "jit-snapshot",
+        deps = [":" + name + "_lib"],
+        tags = ["manual"],
+    )
     _module_probe(
         name = name + "_lib_probe",
         deps = [":" + name + "_lib"],
@@ -205,6 +219,12 @@ def library_vm_modules_test_suite(name):
         target_under_test = ":" + name + "_bin",
     )
     _executable_links_without_lib_modules_test(
+        name = name + "_opt_out_jit",
+        size = "small",
+        target_compatible_with = _NOT_WINDOWS,
+        target_under_test = ":" + name + "_jit",
+    )
+    _executable_links_without_lib_modules_test(
         name = name + "_opt_out_test",
         size = "small",
         target_under_test = ":" + name + "_dart_test",
@@ -215,6 +235,7 @@ def library_vm_modules_test_suite(name):
             ":" + name + "_default_on",
             ":" + name + "_opt_out_lib",
             ":" + name + "_opt_out_bin",
+            ":" + name + "_opt_out_jit",
             ":" + name + "_opt_out_test",
             ":" + name + "_opt_out_aspect_module",
             ":" + name + "_opt_out_consumers",

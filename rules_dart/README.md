@@ -421,26 +421,33 @@ the default is a breaking change for an `auto` binary: see
 [the dev loop](docs/dev-loop.md#migrating-to-the-kernel-default). The resolved mode names the output
 (`app.dill` or `app`), `DartCompileInfo.compile_mode`, and which refusals apply.
 
-`exe` and `aot-snapshot` binaries link per-library kernel modules by default
-(`link_modules = True`; `link_modules = False` on a target, or
-`build --@rules_dart//dart:link_modules=false` in `.bazelrc` for all of them,
-compiles from sources as before). Modules compile against the JIT platform,
-and at SDK 3.13.5 a module compile has no AOT target. Probed at that SDK, only
-`dart.library.mirrors` differs (true on the JIT VM, false in AOT); `io`, `html`,
-`js_interop`, `ffi`, `isolate`, `developer` and the other `dart.library.*` keys
-agree, and `dart.vm.product` differs only for a module compiled with it false,
-which only `dart_test` does. An `exe` or `aot-snapshot` target takes the linked
-per-library kernel path (modules, one link, then the whole-program steps over
-the linked kernel with no `.dart` source as an input), so a body edit
-recompiles one module (14.5 s to 7.5 s on a 2,000-library closure). It
-applies to a target whose closure compiles as modules, with `dart.vm.product`
-true and not the `dbg` compilation mode; any other target takes the source path. A linking target also runs one validation action over every `.dart`
-file of its dependency closure, other repositories' packages included. The build
-fails with one `<path>:<line>: <what>` line per `import` or `export` of
-`dart:mirrors`, per `dart.library.mirrors` key of an `if (...)` configuration and
-per `bool.fromEnvironment` call naming it; comments are skipped and a name built
-at run time is out of reach. Set `link_modules = False` on the target to compile
-such a closure from sources. Revisit at the next SDK pin.
+`exe`, `aot-snapshot` and `jit-snapshot` binaries link per-library kernel
+modules by default (`link_modules = True`; `link_modules = False` on a target,
+or `build --@rules_dart//dart:link_modules=false` in `.bazelrc` for all of
+them, compiles from sources as before). Modules compile against the JIT
+platform, and at SDK 3.13.5 a module compile has no AOT target. Probed at that
+SDK, only `dart.library.mirrors` differs (true on the JIT VM, false in AOT);
+`io`, `html`, `js_interop`, `ffi`, `isolate`, `developer` and the other
+`dart.library.*` keys agree, and `dart.vm.product` differs only for a module
+compiled with it false, which `dart_test` and linking `jit-snapshot` binaries
+use. An `exe` or `aot-snapshot` target takes the linked per-library kernel
+path (modules, one link, then the whole-program steps over the linked kernel
+with no `.dart` source as an input), so a body edit recompiles one module
+(14.5 s to 7.5 s on a 2,000-library closure). It applies to a target whose
+closure compiles as modules, with `dart.vm.product` true and not the `dbg`
+compilation mode; any other target takes the source path. A `jit-snapshot`
+target also links its modules (compiled with `dart.vm.product` false) and
+trains the snapshot directly on the linked kernel, staying on sources on
+Windows, in `dbg`, or with `dart_compile_flags` or `code_assets`. A linking
+`exe` or `aot-snapshot` target also runs one validation action over every
+`.dart` file of its dependency closure, other repositories' packages included.
+The build fails with one `<path>:<line>: <what>` line per `import` or `export`
+of `dart:mirrors`, per `dart.library.mirrors` key of an `if (...)`
+configuration and per `bool.fromEnvironment` call naming it; comments are
+skipped and a name built at run time is out of reach. Set `link_modules = False`
+on the target to compile such a closure from sources. `jit-snapshot` runs on
+the JIT VM, so its modules match the source path and it runs no validation.
+Revisit at the next SDK pin.
 
 A `dart_test` or kernel-mode `dart_binary` embeds its closure's native code
 assets in its entry module, as `gen_kernel --native-assets` does in a whole
@@ -451,7 +458,7 @@ closure and its entry compile with them, followed by the
 build, naming the target and the flag. Executables with equal `defines` share every
 module; another set compiles the closure's modules once more. A `dart_binary`
 carries its `defines` this way only when it can link modules (`kernel`, or
-`link_modules`, on by default).
+`link_modules` for `exe`, `aot-snapshot` and `jit-snapshot`, on by default).
 
 In Flutter-only workspaces whose apps compile with Flutter's own module
 compiler and never consume `dart_library`'s eager VM modules (`bazel build

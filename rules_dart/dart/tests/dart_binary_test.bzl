@@ -721,6 +721,7 @@ def dart_binary_test_suite(name):
     dart_binary(
         name = "jit_snapshot_source_fixture",
         compile_mode = "jit-snapshot",
+        link_modules = False,
         main = "//dart/private/tools:noop.dart",
         use_compile_wrapper = False,
         tags = ["manual"],

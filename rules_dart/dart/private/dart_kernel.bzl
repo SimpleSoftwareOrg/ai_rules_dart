@@ -4,10 +4,12 @@ Whole-program compilation puts every package in an executable's closure into tha
 executable's own kernel. With 30 tests, `package:test` is compiled 30 times, and a
 one-line edit in a leaf library recompiles every test that reaches it.
 
-Every `dart_test` and `dart_binary(compile_mode = "kernel")` (including
-`package:test`'s `test_runner`) compiles this way, splitting the work along
-`dart_library` boundaries; only a `dart_binary` with `modular_kernel = False`
-(the rule set's own tools) compiles from sources. Each library
+Every `dart_test`, `dart_binary(compile_mode = "kernel")` and linked
+`dart_binary` in `exe`, `aot-snapshot` or `jit-snapshot` mode compiles this way,
+splitting the work along `dart_library` boundaries; a binary compiles from
+sources when `link_modules = False` or it is otherwise ineligible, and
+`modular_kernel = False` compiles a `kernel` binary from sources (the rule set's
+own tools). Each library
 compiles its own sources into a module: a `.kmod` directory of one kernel per
 component of its sources (without the source text), a `.koutline` directory
 holding the module's outline, which is what a dependant compiles against, and an
@@ -120,15 +122,15 @@ EXEC_TOOLS_TOOLCHAIN = Label("//dart:exec_tools_toolchain_type")
 DartKernelInfo = _DartKernelInfo
 
 def _kernel_link_for_mode(compile_mode, modular_kernel):
-    if compile_mode in ("kernel", "exe", "aot-snapshot", "auto") and modular_kernel:
+    if compile_mode in ("kernel", "exe", "aot-snapshot", "jit-snapshot", "auto") and modular_kernel:
         return Label("@rules_dart_tools//:kernel_link")
     return None
 
 # The link tool. `dart_library` takes these (its module), `dart_test` takes
 # `MODULAR_KERNEL_ATTRS`, and `dart_binary` takes `BINARY_MODULAR_KERNEL_ATTRS`
 # (which resolves the link tool only for the modes that link modules, `kernel`,
-# `exe` and `aot-snapshot`, and only when `modular_kernel` is on: the tools set
-# it to `False`, so none depends on itself).
+# `exe`, `aot-snapshot` and `jit-snapshot`, and only when `modular_kernel` is
+# on: the tools set it to `False`, so none depends on itself).
 #
 # The module compiler is not an attribute: it is built per SDK and comes with the
 # exec tools toolchain (`DartSdkInfo.module_compiler`).
@@ -146,10 +148,10 @@ MODULAR_KERNEL_ATTRS = dict(KERNEL_MODULE_ATTRS)
 BINARY_MODULAR_KERNEL_ATTRS = {
     "modular_kernel": attr.bool(
         default = True,
-        doc = "Internal. Whether `compile_mode = \"kernel\"` compiles as kernel modules linked into one kernel (`exe` and `aot-snapshot` compile from sources unless `link_modules = True` opts them in, see `compile_mode`). `True` by default; a shape the modules cannot take then fails the build, naming the reason. `False` compiles the whole program from sources with `gen_kernel`: only the rule set's own tools do, because the link tool cannot link itself.",
+        doc = "Internal. Whether `compile_mode = \"kernel\"` compiles as kernel modules linked into one kernel (`exe`, `aot-snapshot` and `jit-snapshot` compile from sources unless `link_modules = True` opts them in, see `compile_mode`). `True` by default; a shape the modules cannot take then fails the build, naming the reason. `False` compiles the whole program from sources with `gen_kernel`: only the rule set's own tools do, because the link tool cannot link itself.",
     ),
     "_kernel_link": attr.label(
-        doc = "The tool that links an executable's kernel from the kernels its entry reaches, when `compile_mode` is `kernel`, `exe` or `aot-snapshot`.",
+        doc = "The tool that links an executable's kernel from the kernels its entry reaches, when `compile_mode` is `kernel`, `exe`, `aot-snapshot` or `jit-snapshot`.",
         default = _kernel_link_for_mode,
         executable = True,
         cfg = "exec",
@@ -1691,10 +1693,11 @@ def modular_executable_tools(
         The built-in rules pass none: their `deps` edge sets
         `executable_defines_transition`, and they hand their `defines` to
         `modular_executable_kernel` instead. A custom rule does the same.
-      aot_link: Whether this is an `exe` or `aot-snapshot` binary that opted
-        into linking its modules (`link_modules`). That is a release path: a
-        shape it cannot link (code assets, `dart_compile_flags`, any reason
-        above) takes the program's sources instead, and this returns None.
+      aot_link: Whether this is an `exe`, `aot-snapshot` or `jit-snapshot`
+        binary that opted into linking its modules (`link_modules`). That is a
+        release path: a shape it cannot link (code assets, `dart_compile_flags`,
+        any reason above) takes the program's sources instead, and this returns
+        None.
 
     Returns:
       The struct from `find_kernel_module_tools`, or None. Its `entry_point`
@@ -2447,7 +2450,7 @@ def _dart_kernel_module_aspect_impl(target, ctx):
         ctx.attr._auto_binary_mode[BuildSettingInfo].value,
         ctx.var["COMPILATION_MODE"],
     )
-    linked = mode == "kernel" or (resolve_link_modules(ctx.attr.link_modules, ctx.attr._link_modules_setting[BuildSettingInfo].value) and mode in ("exe", "aot-snapshot"))
+    linked = mode == "kernel" or (resolve_link_modules(ctx.attr.link_modules, ctx.attr._link_modules_setting[BuildSettingInfo].value) and mode in ("exe", "aot-snapshot", "jit-snapshot"))
     if DartInfo not in target or not linked or not ctx.attr.modular_kernel:
         return [no_kernel_module()]
     library = getattr(ctx.rule.attr, "library", None)
@@ -2476,7 +2479,7 @@ dart_kernel_module_aspect = aspect(
             default = True,
         ),
         "_link_modules_setting": attr.label(
-            doc = "The `//dart:link_modules` setting: false turns off the linked path of every `exe` and `aot-snapshot` binary.",
+            doc = "The `//dart:link_modules` setting: false turns off the linked path of every `exe`, `aot-snapshot` and `jit-snapshot` binary.",
             default = Label("//dart:link_modules"),
             providers = [BuildSettingInfo],
         ),

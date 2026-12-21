@@ -137,6 +137,16 @@ dart_binary(
     name = "app_source_jit",
     package_name = "app_source_jit",
     compile_mode = "jit-snapshot",
+    link_modules = False,
+    main = "bin/app.dart",
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/user"],
+)
+
+dart_binary(
+    name = "app_linked_jit",
+    package_name = "app_linked_jit",
+    compile_mode = "jit-snapshot",
     main = "bin/app.dart",
     tags = ["manual"],
     deps = ["//dart/tests/layering_check_fixture/user"],
@@ -203,6 +213,30 @@ layering_binary_test(
     expect_module_checks = 3,
     expect_stamps = 1,
     target_under_test = ":app_linked_auto",
+)
+
+layering_binary_test(
+    name = "app_linked_jit_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_linked = 1,
+    expect_module_checks = 3,
+    expect_stamps = 1,
+    # Windows `jit-snapshot` binaries stay on the source path.
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    target_under_test = ":app_linked_jit",
+)
+
+layering_binary_dbg_test(
+    name = "app_linked_jit_dbg_test",
+    size = "small",
+    expect_import_stamps = 4,
+    expect_linked = 0,
+    expect_stamps = 4,
+    target_under_test = ":app_linked_jit",
 )
 
 layering_binary_test(
