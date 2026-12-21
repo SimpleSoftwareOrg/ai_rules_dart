@@ -89,7 +89,7 @@ host are skipped):
 cd rules_flutter
 bazel run //tools/real_apps -- wonderous --commit=$(git rev-parse HEAD)     # archives made at a commit
 bazel run //tools/real_apps -- devtools --archives=<dir>                    # the files release_prep.sh wrote
-bazel run //tools/real_apps -- wonderous --release=rules_dart-v0.45.1,rules_flutter-v0.51.0
+bazel run //tools/real_apps -- wonderous --release=rules_dart-v1.3.1,rules_flutter-v1.3.0
 ```
 
 The tool fetches the commit with git into an empty directory (`--work`, else under `$RUNNER_TEMP` or `$TMPDIR`),

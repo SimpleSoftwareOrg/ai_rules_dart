@@ -125,6 +125,24 @@ if [ "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -n 1)" = "$curr
   exit 0
 fi
 
+# The sha256 SRI integrity of the released rules_dart archive, from the digest GitHub records for
+# the release asset. The README quick-start archive_override names it beside the floor version.
+release_integrity() {
+  local tag="rules_dart-v$version" archive="rules_dart-v$version.tar.gz" digest hex b64
+  digest="$(gh api "repos/$REPO/releases/tags/$tag" \
+    --jq "[.assets[]? | select(.name == \"$archive\") | .digest][0] // empty")" ||
+    die "cannot read the release $tag from the GitHub API for the integrity of $archive"
+  if [[ ! "$digest" =~ ^sha256:([0-9a-fA-F]{64})$ ]]; then
+    die "the release $tag records no sha256 digest for $archive (got '${digest:-nothing}'); cannot rewrite the README archive_override integrity"
+  fi
+  hex="${BASH_REMATCH[1]}"
+  hex="$(tr 'A-F' 'a-f' <<<"$hex")"
+  b64="$(printf '%s' "$hex" | xxd -r -p | base64 | tr -d '\n')" ||
+    die "cannot convert the $tag digest to the README archive_override integrity"
+  [ -n "$b64" ] || die "the $tag digest for $archive is empty"
+  printf 'sha256-%s\n' "$b64"
+}
+
 # Every pull request there ever was of the branch, one object a line. The API lists none of a fork's
 # here unless the fork is in the same organization.
 pulls_of_branch() {
@@ -136,7 +154,7 @@ pull="$(jq -cn --arg base "$baseref" 'first(inputs | select(.state == "open" and
 
 verify_floor() { # verify_floor <base> <head>: whether that change is exactly the floor change
   local out
-  if out="$(floor_tool floor verify --base="$1" --head="$2" "$version" --root="$repo" 2>&1)"; then
+  if out="$(floor_tool floor verify --base="$1" --head="$2" "$version" --integrity="$integrity" --root="$repo" 2>&1)"; then
     return 0
   fi
   echo "$out" >&2
@@ -234,6 +252,7 @@ merge_pull() {
 
 if [ -n "$pull" ]; then
   if [ "$merge" = true ]; then
+    integrity="$(release_integrity)" || exit 1
     merge_pull
   else
     note "the floor pull request for $version is already open ($(jq -r .url <<<"$pull")): nothing to do"
@@ -241,6 +260,7 @@ if [ -n "$pull" ]; then
   exit 0
 fi
 
+integrity="$(release_integrity)" || exit 1
 reused=false
 heads="$(git -C "$repo" ls-remote origin "refs/heads/$branch")" || die "git ls-remote origin $branch failed"
 if grep -Eq "[[:space:]]refs/heads/${branch//./[.]}\$" <<<"$heads"; then # ls-remote also lists x/refs/heads/$branch
@@ -253,7 +273,7 @@ if grep -Eq "[[:space:]]refs/heads/${branch//./[.]}\$" <<<"$heads"; then # ls-re
   note "branch $branch exists without an open pull request: checking it ($head)"
 else
   git -C "$repo" checkout -q -b "$branch"
-  floor_tool floor set "$version" --root="$repo" || die "floor set $version failed"
+  floor_tool floor set "$version" --integrity="$integrity" --root="$repo" || die "floor set $version failed"
   git -C "$repo" add -A rules_flutter
   git -C "$repo" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
     commit -q -m "$message"

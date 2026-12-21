@@ -219,6 +219,40 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         errors2 = self._with_temp_repo({"rules_flutter/README.md": unrecognized})
         self.assertTrue(any("must append to MODULE.bazel" in e for e in errors2), errors2)
 
+    def test_archive_override_versions_match_bazel_dep(self) -> None:
+        matching = (
+            "<!-- block: mod -->\n```starlark\n"
+            'bazel_dep(name = "ai_rules_dart", version = "1.2.3", repo_name = "rules_dart")\n'
+            'archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.2.3", '
+            'integrity = "sha256-x", '
+            'urls = ["https://example/rules_dart-v1.2.3/rules_dart-v1.2.3.tar.gz"])\n'
+            "```\n"
+        )
+        blocks, errors = sc.extract_blocks(matching, "doc.md")
+        self.assertEqual([], errors)
+        self.assertEqual([], sc._validate_doc_blocks("doc.md", blocks, sc.ROOT))
+
+        mismatching = (
+            "<!-- block: mod-bad -->\n```starlark\n"
+            'bazel_dep(name = "ai_rules_dart", version = "1.2.3", repo_name = "rules_dart")\n'
+            'archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.2.4", '
+            'integrity = "sha256-x", '
+            'urls = ["https://example/rules_dart-v1.2.3/rules_dart-v1.2.5.tar.gz"])\n'
+            "```\n"
+        )
+        blocks, errors = sc.extract_blocks(mismatching, "doc.md")
+        self.assertEqual([], errors)
+        mismatch_errors = sc._validate_doc_blocks("doc.md", blocks, sc.ROOT)
+        self.assertEqual(2, len(mismatch_errors), mismatch_errors)
+        self.assertTrue(
+            any("doc.md" in e and "mod-bad" in e and "1.2.3" in e and "1.2.4" in e for e in mismatch_errors),
+            mismatch_errors,
+        )
+        self.assertTrue(
+            any("doc.md" in e and "mod-bad" in e and "1.2.3" in e and "1.2.5" in e for e in mismatch_errors),
+            mismatch_errors,
+        )
+
     def test_local_checkout_rewrite_uses_posix_paths(self) -> None:
         mod = 'bazel_dep(name = "ai_rules_flutter", version = "<version>")\narchive_override(module_name = "ai_rules_flutter", urls = ["https://x"])\n'
         out = sc._rewrite_for_local_checkout(mod, sc.ROOT, "rules_flutter/docs/migrating.md")
@@ -226,6 +260,16 @@ class SnippetExtractorAndCheckerTest(unittest.TestCase):
         self.assertIn('/rules_flutter"', out)
         self.assertIn('/rules_dart"', out)
         self.assertNotIn("\\", out)
+
+    def test_local_checkout_rewrite_replaces_the_dart_version_placeholder(self) -> None:
+        mod = (
+            'bazel_dep(name = "ai_rules_flutter", version = "<version>")\\n'
+            'bazel_dep(name = "ai_rules_dart", version = "<dart-version>")\\n'
+        )
+        out = sc._rewrite_for_local_checkout(mod, sc.ROOT, "rules_flutter/docs/migrating.md")
+        self.assertNotIn("<version>", out)
+        self.assertNotIn("<dart-version>", out)
+        self.assertEqual(2, out.count('version = "0.0.0"'))
 
     def test_yaml_and_bazelrc_and_dart_and_gitignore_failures(self) -> None:
         mig = (sc.ROOT / "rules_flutter/docs/migrating.md").read_text(encoding="utf-8")

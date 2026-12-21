@@ -40,8 +40,11 @@ Commands (each takes --module=rules_dart|rules_flutter)
   floor check            Fail, listing the places, when the floor of
                          rules_flutter on ai_rules_dart differs between
                          MODULE.bazel files, tables, docs and README.
-  floor set X.Y.Z        Write that floor at all of them.
-  floor verify --base=REF --head=REF X.Y.Z
+  floor set X.Y.Z [--integrity=sha256-...]
+                         Write that floor at all of them, including the
+                         README archive_override URL, strip_prefix and
+                         integrity of the ai_rules_dart release.
+  floor verify --base=REF --head=REF [--integrity=sha256-...] X.Y.Z
                          Exit 0 and print `floor-only X.Y.Z` only when the
                          change from REF to REF is exactly what `floor set
                          X.Y.Z` writes on REF's tree: the same files, the
@@ -127,7 +130,10 @@ Future<void> _floor(
   Map<String, String> options,
 ) async {
   if (rest.length == 1 && rest.first == 'check') {
-    final List<String> problems = checkFloor(root);
+    final List<String> problems = checkFloor(
+      root,
+      integrity: options['integrity'],
+    );
     if (problems.isEmpty) {
       stdout.writeln(declaredFloor(root));
       return;
@@ -135,12 +141,17 @@ Future<void> _floor(
     problems.forEach(stderr.writeln);
     stderr.writeln(
       'release: ${problems.length} place(s) disagree; '
-      '`bazel run //release:release -- floor set X.Y.Z` writes one floor',
+      '`bazel run //release:release -- floor set X.Y.Z --integrity=sha256-...` '
+      'writes one floor',
     );
     exit(1);
   }
   if (rest.length == 2 && rest.first == 'set') {
-    final List<String> changed = setFloor(root, rest.last);
+    final List<String> changed = setFloor(
+      root,
+      rest.last,
+      integrity: options['integrity'],
+    );
     stdout.writeln('floor ${rest.last}: changed ${changed.length} file(s)');
     changed.forEach((f) => stdout.writeln('  $f'));
     return;
@@ -157,6 +168,7 @@ Future<void> _floor(
       base: base,
       head: head,
       version: rest.last,
+      integrity: options['integrity'],
     );
     if (problems.isEmpty) {
       stdout.writeln('floor-only ${rest.last}');
@@ -169,8 +181,8 @@ Future<void> _floor(
     exit(1);
   }
   stderr.write(
-    'usage: floor check | floor set X.Y.Z | '
-    'floor verify --base=REF --head=REF X.Y.Z\n',
+    'usage: floor check | floor set X.Y.Z [--integrity=sha256-...] | '
+    'floor verify --base=REF --head=REF [--integrity=sha256-...] X.Y.Z\n',
   );
   exit(2);
 }

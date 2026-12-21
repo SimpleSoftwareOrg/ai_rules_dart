@@ -71,6 +71,150 @@ final _moduleDep = RegExp(
 );
 
 const _ownModule = 'rules_flutter/MODULE.bazel';
+const _readmePath = 'rules_flutter/README.md';
+
+final _dartOverride = RegExp(
+  r'archive_override\(\s*module_name\s*=\s*"ai_rules_dart"[^)]*\)',
+  dotAll: true,
+);
+
+String? _callArg(String call, String name) {
+  final RegExpMatch? m = RegExp('\\b$name\\s*=\\s*"([^"]*)"').firstMatch(call);
+  return m?[1];
+}
+
+List<String> _callUrls(String call) {
+  final RegExpMatch? m = RegExp(
+    r'\burls\s*=\s*\[([^\]]*)\]',
+    dotAll: true,
+  ).firstMatch(call);
+  if (m == null) {
+    final String? single = _callArg(call, 'url');
+    return single == null ? const [] : [single];
+  }
+  return RegExp(r'"([^"]*)"')
+      .allMatches(m[1]!)
+      .map((Match x) => x[1]!)
+      .toList();
+}
+
+String _normalizeIntegrity(String? integrity, String version) {
+  final String value = integrity?.trim() ?? '';
+  if (value.isEmpty) {
+    throw StateError(
+      '$_readmePath: the archive_override for ai_rules_dart needs the '
+      'release integrity to set version $version (pass --integrity=sha256-...)',
+    );
+  }
+  final String sri = value.startsWith('sha256-') ? value : 'sha256-$value';
+  if (!RegExp(r'^sha256-[A-Za-z0-9+/=]+$').hasMatch(sri)) {
+    throw StateError(
+      '$_readmePath: the integrity for ai_rules_dart version $version is not '
+      'a sha256 SRI value: "$value"',
+    );
+  }
+  return sri;
+}
+
+String _rewriteDartOverride(String text, String version, String? integrity) {
+  final List<RegExpMatch> matches = _dartOverride.allMatches(text).toList();
+  if (matches.isEmpty) return text;
+  final String sri = _normalizeIntegrity(integrity, version);
+  var out = text;
+  for (final RegExpMatch m in matches.reversed) {
+    var call = m[0]!;
+    final RegExp strip = RegExp(r'(strip_prefix\s*=\s*")[^"]*(")');
+    if (!strip.hasMatch(call)) {
+      throw StateError(
+        '$_readmePath: the archive_override for ai_rules_dart has no '
+        'strip_prefix',
+      );
+    }
+    call = call.replaceFirstMapped(
+      strip,
+      (Match x) => '${x[1]}rules_dart-$version${x[2]}',
+    );
+    final RegExp integ = RegExp(r'(integrity\s*=\s*")[^"]*(")');
+    if (!integ.hasMatch(call)) {
+      throw StateError(
+        '$_readmePath: the archive_override for ai_rules_dart has no '
+        'integrity',
+      );
+    }
+    call = call.replaceFirstMapped(integ, (Match x) => '${x[1]}$sri${x[2]}');
+    final RegExp urlsAttr = RegExp(
+      r'(urls\s*=\s*\[)([^\]]*)(\])',
+      dotAll: true,
+    );
+    if (!urlsAttr.hasMatch(call)) {
+      throw StateError(
+        '$_readmePath: the archive_override for ai_rules_dart has no urls',
+      );
+    }
+    call = call.replaceFirstMapped(urlsAttr, (Match x) {
+      final String inner = x[2]!.replaceAllMapped(
+        RegExp(r'(rules_dart-v)([^/"]*?)(?=/|\.tar\.gz|")'),
+        (Match u) => '${u[1]}$version',
+      );
+      return '${x[1]}$inner${x[3]}';
+    });
+    out = out.replaceRange(m.start, m.end, call);
+  }
+  return out;
+}
+
+List<String> _checkDartOverride(
+  String path,
+  String text,
+  String floor, {
+  String? integrity,
+}) {
+  final List<String> problems = [];
+  final Iterable<RegExpMatch> matches = _dartOverride.allMatches(text);
+  if (matches.isEmpty) {
+    return ['$path: the README archive_override for ai_rules_dart is gone'];
+  }
+  for (final RegExpMatch m in matches) {
+    final String call = m[0]!;
+    final String? strip = _callArg(call, 'strip_prefix');
+    if (strip != 'rules_dart-$floor') {
+      problems.add(
+        '$path: the README archive_override for ai_rules_dart says '
+        'strip_prefix "$strip", not "rules_dart-$floor"',
+      );
+    }
+    final List<String> urls = _callUrls(call);
+    if (urls.isEmpty) {
+      problems.add(
+        '$path: the README archive_override for ai_rules_dart has no urls '
+        'for rules_dart-v$floor',
+      );
+    }
+    for (final String url in urls) {
+      if (!url.endsWith('rules_dart-v$floor/rules_dart-v$floor.tar.gz')) {
+        problems.add(
+          '$path: the README archive_override for ai_rules_dart has url '
+          '"$url", not rules_dart-v$floor',
+        );
+      }
+    }
+    final String? got = _callArg(call, 'integrity');
+    if (got == null) {
+      problems.add(
+        '$path: the README archive_override for ai_rules_dart has no integrity',
+      );
+    } else if (integrity != null) {
+      final String sri = _normalizeIntegrity(integrity, floor);
+      if (got != sri) {
+        problems.add(
+          '$path: the README archive_override for ai_rules_dart says '
+          'integrity "$got", not "$sri"',
+        );
+      }
+    }
+  }
+  return problems;
+}
 
 /// The module files under `rules_flutter/` (from [root]) that depend on
 /// `ai_rules_dart`, as paths from [root] with `/`; the module's own is first.
@@ -121,7 +265,7 @@ String declaredFloor(String root) {
 }
 
 /// Every place that disagrees with [declaredFloor] or has lost its text.
-List<String> checkFloor(String root) {
+List<String> checkFloor(String root, {String? integrity}) {
   final String floor = declaredFloor(root);
   final problems = <String>[];
   void check(String path, RegExp pattern, String what) {
@@ -145,14 +289,40 @@ List<String> checkFloor(String root) {
   for (final path in moduleFileSites(root)) {
     check(path, _moduleDep, 'bazel_dep on ai_rules_dart');
   }
+  final File readme = File(p.join(root, _readmePath));
+  if (readme.existsSync()) {
+    problems.addAll(
+      _checkDartOverride(
+        _readmePath,
+        readme.readAsStringSync(),
+        floor,
+        integrity: integrity,
+      ),
+    );
+  }
   return problems;
 }
 
 /// Writes [version] (`0.29.0`, no `v`) at every site. Returns the files it
 /// changed, from [root].
-List<String> setFloor(String root, String version) {
+///
+/// [integrity] is the release archive's sha256 SRI value, needed to rewrite
+/// the `archive_override` for `ai_rules_dart` in the README quick start.
+List<String> setFloor(String root, String version, {String? integrity}) {
   if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
     throw FormatException('Floor must look like 1.2.3, got "$version"');
+  }
+  final File readmeFile = File(p.join(root, _readmePath));
+  final String readmeBefore = readmeFile.existsSync()
+      ? readmeFile.readAsStringSync()
+      : '';
+  if (readmeBefore.isNotEmpty) {
+    if (!_dartOverride.hasMatch(readmeBefore)) {
+      throw StateError(
+        '$_readmePath: the archive_override for ai_rules_dart is gone',
+      );
+    }
+    _normalizeIntegrity(integrity, version);
   }
   final changed = <String>[];
   void rewrite(String path, RegExp pattern, String what) {
@@ -187,6 +357,18 @@ List<String> setFloor(String root, String version) {
   }
   for (final path in moduleFileSites(root)) {
     rewrite(path, _moduleDep, 'bazel_dep on ai_rules_dart');
+  }
+  if (readmeBefore.isNotEmpty) {
+    final String readmeAfter = readmeFile.readAsStringSync();
+    final String updated = _rewriteDartOverride(
+      readmeAfter,
+      version,
+      integrity,
+    );
+    if (updated != readmeAfter) {
+      readmeFile.writeAsStringSync(updated);
+      if (!changed.contains(_readmePath)) changed.add(_readmePath);
+    }
   }
   return changed;
 }
@@ -249,6 +431,7 @@ Future<List<String>> verifyFloorDiff(
   required String base,
   required String head,
   required String version,
+  String? integrity,
 }) async {
   if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
     throw FormatException('Floor must look like 1.2.3, got "$version"');
@@ -303,8 +486,12 @@ Future<List<String>> verifyFloorDiff(
     if (!_newer(version, was)) {
       problems.add('the floor $version is not newer than the base floor $was');
     }
-    final Set<String> expected = setFloor(tree, version).toSet();
-    problems.addAll(checkFloor(tree));
+    final Set<String> expected = setFloor(
+      tree,
+      version,
+      integrity: integrity,
+    ).toSet();
+    problems.addAll(checkFloor(tree, integrity: integrity));
     for (final String path in touched.difference(expected)) {
       problems.add(
         '$path: changed, but `floor set $version` does not write it',

@@ -27,14 +27,14 @@ If you already have a Flutter project, paste the release notes' `MODULE.bazel` b
 <!-- block: start-module -->
 ```starlark
 # MODULE.bazel
-bazel_dep(name = "ai_rules_flutter", version = "0.51.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_flutter", version = "1.3.0", repo_name = "rules_flutter")
 bazel_dep(name = "ai_rules_dart", version = "1.3.1", repo_name = "rules_dart")
-archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-0.51.0",
-    integrity = "sha256-CM4gorTx7dYHx0g04kfFA7Sn+6mGyto9hD1EmgJo8Xk=",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v0.51.0/rules_flutter-v0.51.0.tar.gz"])
-archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-0.45.1",
-    integrity = "sha256-mklt3aW9FhVt3Phz+ZS+9JLw8k8mAFqmC+v2Dfn6Qoo=",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.45.1/rules_dart-v0.45.1.tar.gz"])
+archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-1.3.0",
+    integrity = "sha256-Kpz05aZR+EY26oAX3zIcU53inGPwcPlivq8tk+WyoqQ=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.3.0/rules_flutter-v1.3.0.tar.gz"])
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.3.1",
+    integrity = "sha256-wWF5ixg2dn8nLoCgDdy782EdDxl0J2gkpyXxSj67BKQ=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.3.1/rules_dart-v1.3.1.tar.gz"])
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.9")
 use_repo(flutter, "flutter_toolchains")

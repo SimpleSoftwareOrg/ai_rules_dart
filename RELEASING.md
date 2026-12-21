@@ -334,8 +334,8 @@ marked "person"; the steps and the results go into the release's issue (#757 for
    the automatic releases off, `gh variable set AUTO_RELEASE_ENABLED --body false`.
 2. **Make both archives** from that commit, as in "Rehearse" below, with tags `rules_dart-v1.0.0` and
    `rules_flutter-v1.0.0` that exist only in a scratch clone and are never pushed. In the clone, the floor of
-   `rules_flutter` on `ai_rules_dart` is first raised to 1.0.0 (`floor set 1.0.0`, as step 7 below). Write down the
-   commit and the SHA-256 of both archives.
+   `rules_flutter` on `ai_rules_dart` is first raised to 1.0.0 (`floor set 1.0.0 --integrity=...`, as step 7
+   below). Write down the commit and the SHA-256 of both archives.
 3. **Real apps.** Run the real-app gate (`real-apps.yaml`) on the commit, which makes its archives with `--commit`, for
    Wonderous, Zulip and DevTools, with no known failure in their `real_apps/<app>/app.yaml` but those of the limits
    the release accepts (below). On iOS these apps use mixed mode (`swiftpm_model` + `apple_model.pin` for Wonderous)
@@ -604,16 +604,19 @@ must then hold `<tag>/<file>`.
    - Retry or preview: Actions > "Dart Floor PR" > Run workflow on `main` with the version (`dry_run` verifies and
      pushes nothing). Only while `RELEASES_ENABLED` is `true`.
 
-   **By hand (the fallback).** On `main`, in `rules_dart/tools`: `bazel run //release:release -- floor set 0.29.0`. It
-   writes the version in `rules_flutter/MODULE.bazel` (`bazel_dep` on `ai_rules_dart`), the floor table
-   (`flutter/tests/dependency_floors.json`), `docs/dependencies.md`, `docs/ARCHITECTURE.md`, the README and every
-   e2e workspace that names a floor; `bazel run //release:release -- floor check` fails, listing the places, when they
-   differ. Inside the repository the number is inert (`local_path_override`), and a rehearsal showed the lockfiles
-   identical before and after (`bazel run //refresh_locks -- --check rules_flutter` confirms). Commit it as
+   **By hand (the fallback).** On `main`, in `rules_dart/tools`: `bazel run //release:release -- floor set 0.29.0
+   --integrity=sha256-...`, with the SRI integrity of the release archive `rules_dart-v0.29.0.tar.gz` (the base64 of
+   the sha256 digest GitHub records for that asset, as `floor_pr.sh`'s `release_integrity` writes it). It writes the
+   version in `rules_flutter/MODULE.bazel` (`bazel_dep` on `ai_rules_dart`), the floor table
+   (`flutter/tests/dependency_floors.json`), `docs/dependencies.md`, `docs/ARCHITECTURE.md`, the README (including the
+   `ai_rules_dart` `archive_override`'s URL, `strip_prefix` and `integrity`) and every e2e workspace that names a
+   floor; `bazel run //release:release -- floor check` fails, listing the places, when they differ. Inside the
+   repository the number is inert (`local_path_override`), and a rehearsal showed the lockfiles identical before and
+   after (`bazel run //refresh_locks -- --check rules_flutter` confirms). Commit it as
    `chore(flutter): require ai_rules_dart 0.29.0` with the trailer `Changelog: Requires `ai_rules_dart` 0.29.0 or
-   newer`, check it with `floor verify --base=origin/main --head=HEAD 0.29.0`, and get `Flutter CI` green on the
-   branch (`gh workflow run flutter-ci.yaml --ref <branch>`). After the merge, `Flutter CI` and `Flutter Full` run on the
-   merge commit `S` of the next tag.
+   newer`, check it with `floor verify --base=origin/main --head=HEAD --integrity=sha256-... 0.29.0`, and get
+   `Flutter CI` green on the branch (`gh workflow run flutter-ci.yaml --ref <branch>`). After the merge,
+   `Flutter CI` and `Flutter Full` run on the merge commit `S` of the next tag.
 
 ## Release `rules_flutter`
 

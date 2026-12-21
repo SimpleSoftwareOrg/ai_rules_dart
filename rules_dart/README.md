@@ -29,8 +29,8 @@ Bazel rules (`ai_rules_dart`, `@rules_dart`) for Dart libraries, binaries, tests
 
 ```starlark
 # MODULE.bazel
-bazel_dep(name = "ai_rules_dart", version = "0.45.1", repo_name = "rules_dart")
-archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-0.45.1", integrity = "sha256-mklt3aW9FhVt3Phz+ZS+9JLw8k8mAFqmC+v2Dfn6Qoo=", urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.45.1/rules_dart-v0.45.1.tar.gz"])
+bazel_dep(name = "ai_rules_dart", version = "1.3.1", repo_name = "rules_dart")
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.3.1", integrity = "sha256-wWF5ixg2dn8nLoCgDdy782EdDxl0J2gkpyXxSj67BKQ=", urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.3.1/rules_dart-v1.3.1.tar.gz"])
 dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")
 dart.toolchain(dart_version = "3.14.2")
 use_repo(dart, "dart_toolchains")
