@@ -3,6 +3,16 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 9
+  - name: fix one code
+    run: bazel run //dirty:fix --@rules_dart//dart:fix_codes=annotate_overrides -- --dry-run
+    expect:
+      exit_code: 0
+      stdout_contains:
+        - "--- a/dirty/lib/model.dart"
+        - "+  @override"
+        - "fix_applier: 1 file would be written, 0 dropped (dry run, nothing modified)"
+      output_not_contains:
+        - "+    final label = modelLabel();"
   - name: fix
     run: bazel run //dirty:fix
     expect:

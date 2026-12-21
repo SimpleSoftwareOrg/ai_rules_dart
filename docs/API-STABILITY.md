@@ -142,7 +142,7 @@ Classification of the `rules_dart` analysis, formatting, and lint surface (#1151
 |---|---|---|
 | Rules (`@rules_dart//dart:defs.bzl`) | `dart_analysis_options` (`src`, `deps`), `dart_analysis_config` (`options`, `baseline`, `ignore_plugins`, `fatal_plugins`, `fatal_infos`, `fatal_warnings`), `dart_analysis_test` (`targets`), `dart_fix` (`target`), `dart_format` | stable |
 | Aspect (`@rules_dart//dart:analyze.bzl`) | `dart_analyze` | stable |
-| Config flag (`@rules_dart//dart:BUILD.bazel`) | `@rules_dart//dart:analysis_config` | stable |
+| Config flags (`@rules_dart//dart:BUILD.bazel`) | `@rules_dart//dart:analysis_config`, `@rules_dart//dart:fix_codes` | stable |
 | Provider (`@rules_dart//dart:providers.bzl`) | `DartAnalysisOptionsInfo` (`file`, `packages`, `transitive_srcs`, `transitive_resources`) | stable |
 | Output groups | `dart_analyze`, `dart_format` (visited targets); `dart_fix_manifest`, `dart_fix_fixes` (`dart_fix` targets only) | stable |
 | Tags | `no-dart-analyze`, `no-dart-format` | stable |
