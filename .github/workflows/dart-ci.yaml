@@ -211,6 +211,8 @@ jobs:
   # `expected-failure` covers it.
   # e2e/pub_workspace runs in `test` (Linux shard 5); its spec's
   # expected-failure command runs only under the e2e runner, not in that job.
+  # e2e/dev_reload is Linux-only and runs in `test` (Linux shard 10) through
+  # the e2e runner; its spec drives `@rules_dart//dart:dev` over loopback.
   # e2e/pub_scanner_intruder is green but needs its scanner built explicitly,
   # so it runs in a step there too.
   # e2e/pub_fetch_powershell runs in the shard-3-only steps below;
@@ -422,6 +424,7 @@ jobs:
               e2e/build_hooks
               e2e/kernel_dep_shape
               e2e/closed_outlines
+              e2e/dev_reload
           # The other parts of the root workspace.
           - os: ubuntu-latest
             shard: 11
@@ -1639,6 +1642,7 @@ jobs:
             folders: |
               e2e/closed_outlines
               e2e/kernel_dep_shape
+              e2e/dev_reload
           - shard: 3
             xeon: true
             cpu: 4

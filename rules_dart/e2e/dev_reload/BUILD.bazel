@@ -1,0 +1,14 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary")
+
+# A kernel-mode `auto` binary the dev loop reloads, and the checker that drives
+# `@rules_dart//dart:dev` through reload, failed build, fix, restart and quit.
+dart_binary(
+    name = "server",
+    compile_mode = "auto",
+    main = "server.dart",
+)
+
+dart_binary(
+    name = "check",
+    main = "check.dart",
+)

@@ -68,6 +68,7 @@ RUN_HOME_ENTRIES=(
   '@rules_dart//dart:dart|--verbose pub token list|caller-home|exit:0|stdout:pub-cache-token.example.com'
   '@rules_dart//dart:ide|--help|caller-home|exit:0'
   '@rules_dart//dart:init|--help|caller-home|exit:0'
+  '@rules_dart//dart:dev|--help|caller-home|exit:0'
   # --- developer tools: safe arguments that stop before any network ---
   '@rules_dart//dart/private/tools:update_cross_sdk_versions|--versions-bzl=/nonexistent|caller-home|exit:1'
   # --- consumer tools: run with no arguments they print their usage, before any network ---

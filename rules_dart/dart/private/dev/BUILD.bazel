@@ -1,0 +1,54 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+load(":repo_name.bzl", "RULES_DART_REPO")
+
+write_file(
+    name = "repo_name",
+    out = "lib/src/repo_name.dart",
+    content = [
+        "/// Canonical Bazel repository name for this module.",
+        "const String rulesDartRepo = '%s';" % RULES_DART_REPO,
+        "",
+    ],
+    visibility = ["//visibility:private"],
+)
+
+_LIB_SRCS = [
+    "lib/dev.dart",
+    "lib/src/bazel.dart",
+    "lib/src/build_events.dart",
+    "lib/src/keys.dart",
+    "lib/src/options.dart",
+    "lib/src/reload.dart",
+    "lib/src/session.dart",
+    "lib/src/source_watch.dart",
+    "lib/src/target.dart",
+    "lib/src/vm_service.dart",
+]
+
+dart_library(
+    name = "dev_lib",
+    package_name = "rules_dart_dev",
+    srcs = _LIB_SRCS,
+    visibility = ["//dart:__subpackages__"],
+)
+
+dart_binary(
+    name = "dev",
+    package_name = "rules_dart_dev",
+    srcs = _LIB_SRCS + [":repo_name"],
+    code_assets_from_deps = False,
+    compile_mode = "exe",
+    main = "bin/dev.dart",
+    visibility = ["//dart:__pkg__"],
+)
+
+dart_test(
+    name = "dev_test",
+    size = "small",
+    main = "test/dev_test.dart",
+    deps = [
+        ":dev_lib",
+        "@ext_pub_deps//:test",
+    ],
+)

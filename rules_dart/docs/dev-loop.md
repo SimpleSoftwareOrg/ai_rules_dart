@@ -114,6 +114,48 @@ A `jit-snapshot` binary's assert mode is fixed at build time, so
 `--enable-asserts` at launch cannot change it. A compiled `exe` already reads
 `DART_VM_OPTIONS` itself; `RULES_DART_VM_OPTIONS` is for the rules' launchers.
 
+## Hot reload for servers
+
+`bazel run @rules_dart//dart:dev` builds a kernel `dart_binary`, starts the
+launcher with a VM service port, and loads the new kernel into the running
+process when you press `r` or, with `--watch`, when a Dart source file changes:
+
+```shell
+bazel run @rules_dart//dart:dev -- run --bazel-target=//server:app [--watch] [-- args]
+```
+
+The target must resolve to kernel mode: `compile_mode = "auto"` (which
+resolves to the kernel by default in `fastbuild` and `dbg`) or
+`compile_mode = "kernel"` with `launcher = True`. The tool forces kernel mode
+for an `auto` target even under `-c opt` or `auto_binary_mode = exe`; a target
+with `compile_mode = "exe"` fixed fails with a message naming that setting.
+`aot-snapshot` and `jit-snapshot` build no reloadable kernel and fail the same
+way.
+
+The tool prints the VM service address when the program starts, and prints the
+DevTools URL when the VM reports one. Keys in the terminal:
+
+- `r` rebuilds and calls `reloadSources` with the new `.dill` as `rootLibUri`.
+- `R` rebuilds, stops the program, and starts it again.
+- `q` stops the program and quits, leaving no child running.
+
+A build error is printed and the old program keeps serving. When the VM
+refuses a reload, the tool prints why, stops the program, and starts it again.
+On a restart the old process is stopped and awaited before the new one starts,
+so its listening port is free again. `--watch` reacts only to `.dart` files
+outside `.git`, `.dart_tool` and `bazel-*` directories.
+
+Limits:
+
+- Code in `main` does not run again after a reload, and the old program's
+  global and object state stays as it was. Use `R` for a clean start.
+- When the program has several isolate groups, the tool calls `reloadSources`
+  for each group; if any group rejects the reload, the whole process restarts.
+- The tool is for `dart_binary` programs. Flutter apps use `rules_flutter`'s
+  `flutter_dev`.
+- The target's own `vm_options` and `RULES_DART_VM_OPTIONS` still apply; the
+  tool appends `--enable-vm-service=0` to the launcher's VM options.
+
 ## Migrating to the kernel default
 
 The `auto_binary_mode` setting now defaults to `kernel`. Only a binary that

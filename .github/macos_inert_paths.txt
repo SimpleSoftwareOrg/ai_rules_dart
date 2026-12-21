@@ -142,6 +142,7 @@ inert dart rules_dart/e2e/codegen/*
 inert dart rules_dart/e2e/coverage/*
 inert dart rules_dart/e2e/dart_test/*
 inert dart rules_dart/e2e/dart_test_pkg/*
+inert dart rules_dart/e2e/dev_reload/*
 inert dart rules_dart/e2e/digest_mismatch/*
 inert dart rules_dart/e2e/fix/*
 inert dart rules_dart/e2e/guard_reuse/*

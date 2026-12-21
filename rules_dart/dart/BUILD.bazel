@@ -534,6 +534,14 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+# Hot reloads a kernel `dart_binary` on `r`, `R` or `--watch`:
+#   bazel run @rules_dart//dart:dev -- run --bazel-target=//server:app
+alias(
+    name = "dev",
+    actual = "//dart/private/dev:dev",
+    visibility = ["//visibility:public"],
+)
+
 alias(
     name = "ide_lib",
     actual = "//dart/private/ide:ide_lib",

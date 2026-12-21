@@ -557,7 +557,10 @@ compile. An `exe` takes no `vm_options` (setting one fails analysis), and an
 analysis; a compiled `exe` reads `DART_VM_OPTIONS` itself. A
 `jit-snapshot` binary's assert mode is fixed at build time, so `--enable-asserts`
 at launch cannot change it. See [Debug a Dart program](docs/dev-loop.md#debug-a-dart-program)
-for attaching DevTools and enabling asserts.
+for attaching DevTools and enabling asserts. For a server or command-line
+program, `bazel run @rules_dart//dart:dev -- run --bazel-target=//:server`
+rebuilds and hot reloads on `r` (or on source changes with `--watch`); see
+[Hot reload for servers](docs/dev-loop.md#hot-reload-for-servers).
 
 ### Using pub.dev packages
 
