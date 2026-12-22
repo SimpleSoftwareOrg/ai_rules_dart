@@ -21,11 +21,11 @@ known_failures:
     output_contains: ["Running the build hook of sodium failed", "./configure failed with exit code"]
     issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
   - command: ios simulator app with its notification extension, checked
-    output_contains: "Running the build hook of sodium failed"
+    output_contains: ["Running the build hook of sodium failed", "./configure failed with exit code"]
     issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
   # Build hooks run for an iOS device too now, and sodium's stops in the same ./configure.
   - command: unsigned ios release app with its notification extension, checked
-    output_contains: "Running the build hook of sodium failed"
+    output_contains: ["Running the build hook of sodium failed", "./configure failed with exit code"]
     issue: https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/667
 # After the build the gate starts the app and takes a picture of its first screen (RELEASING.md,
 # "Release candidate", step 4): the release APK in the pinned Android emulator, and the debug build
