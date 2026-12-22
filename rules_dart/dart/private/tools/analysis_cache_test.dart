@@ -1849,6 +1849,145 @@ void main() {
       await diskByteCache.disk!.flush();
     });
   });
+
+  group('requestSalt', () {
+    String referenceInputDigest(
+      String path,
+      Map<String, Uint8List> inputDigests,
+    ) {
+      final String norm = p.normalize(p.absolute(path));
+      final Uint8List? given = inputDigests[norm];
+      if (given != null && given.isNotEmpty) return 'bazel:${_testHex(given)}';
+      final file = File(norm);
+      if (!file.existsSync()) return 'missing';
+      return 'sha256:${sha256.convert(file.readAsBytesSync())}';
+    }
+
+    String referenceSaltPath(String rawPath) {
+      final String norm = p.normalize(p.absolute(rawPath));
+      final List<String> parts = p.split(norm);
+      for (int i = parts.length - 1; i >= 0; i--) {
+        if (parts[i] == 'bazel-workers' &&
+            i + 2 < parts.length &&
+            parts[i + 1].startsWith('worker-')) {
+          return p.posix.joinAll(parts.sublist(i + 2));
+        }
+        if (parts[i] == 'execroot' && i + 1 < parts.length) {
+          return p.posix.joinAll(parts.sublist(i + 1));
+        }
+      }
+      return norm;
+    }
+
+    String referenceSalt({
+      required String sdkPath,
+      required String sdkSummaryPath,
+      required List<String> summaryPaths,
+      required String packageConfigPath,
+      required Map<String, Uint8List> inputDigests,
+      bool summaryDigests = true,
+    }) {
+      final summaries = <({String key, String abs})>[
+        for (final String raw in summaryPaths)
+          (key: referenceSaltPath(raw), abs: p.normalize(p.absolute(raw))),
+      ]..sort((a, b) => a.key.compareTo(b.key));
+      final lines = <String>[
+        'rules_dart-analysis-cache-3',
+        'sdk\t${referenceSaltPath(sdkPath)}',
+        'sdk-summary\t${referenceInputDigest(sdkSummaryPath, inputDigests)}',
+        for (final s in summaries)
+          if (summaryDigests)
+            'summary\t${s.key}\t${referenceInputDigest(s.abs, inputDigests)}'
+          else
+            'summary\t${s.key}',
+      ];
+      final config = File(packageConfigPath);
+      lines.add(
+        'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
+      );
+      return sha256.convert(utf8.encode(lines.join('\n'))).toString();
+    }
+
+    test('matches from-scratch salt across request sequences', () {
+      final packageConfig = File(p.join(tmp.path, 'salt_seq_pkg_config.json'))
+        ..writeAsStringSync('{"configVersion":2,"packages":[]}');
+      final String sdkPath = p.join(tmp.path, 'dart-sdk');
+      final String sdkSummaryPath = p.join(tmp.path, 'sdk.sum');
+      final String a = p.join(tmp.path, 'bazel-out', 'a.sum');
+      final String b = p.join(tmp.path, 'bazel-out', 'b.sum');
+      final String c = p.join(tmp.path, 'bazel-out', 'c.sum');
+      final String d = p.join(tmp.path, 'bazel-out', 'd.sum');
+      final String e = p.join(tmp.path, 'bazel-out', 'e.sum');
+      final dFile = File(d);
+      dFile.parent.createSync(recursive: true);
+      dFile.writeAsStringSync('d summary');
+      final String keyA = p.normalize(p.absolute(a));
+      final String keyB = p.normalize(p.absolute(b));
+      final String keyC = p.normalize(p.absolute(c));
+      final String keyD = p.normalize(p.absolute(d));
+      final String keySdk = p.normalize(p.absolute(sdkSummaryPath));
+      final baseDigests = <String, Uint8List>{
+        keySdk: Uint8List.fromList([1, 2]),
+        keyA: Uint8List.fromList([3, 4]),
+        keyB: Uint8List.fromList([5, 6]),
+        keyC: Uint8List.fromList([7, 8]),
+      };
+      final changedBDigests = <String, Uint8List>{
+        ...baseDigests,
+        keyB: Uint8List.fromList([9, 9]),
+      };
+      final addedDigests = <String, Uint8List>{
+        ...changedBDigests,
+        keyD: Uint8List.fromList([10, 11]),
+      };
+      final requests =
+          <
+            ({
+              List<String> paths,
+              Map<String, Uint8List> digests,
+              bool summaryDigests,
+            })
+          >[
+            (paths: [a, b, c], digests: baseDigests, summaryDigests: true),
+            (paths: [a, b, c], digests: baseDigests, summaryDigests: true),
+            (paths: [c, a, b], digests: baseDigests, summaryDigests: true),
+            (paths: [c, a, b], digests: changedBDigests, summaryDigests: true),
+            (paths: [c, a], digests: changedBDigests, summaryDigests: true),
+            (paths: [a, c, d], digests: addedDigests, summaryDigests: true),
+            (paths: [a, c, d], digests: addedDigests, summaryDigests: false),
+            (paths: [a, c, d], digests: changedBDigests, summaryDigests: true),
+            (paths: [a, c, e], digests: changedBDigests, summaryDigests: true),
+            (paths: [a, c, e], digests: changedBDigests, summaryDigests: true),
+          ];
+      for (final request in requests) {
+        final String actual = requestSalt(
+          sdkPath: sdkPath,
+          sdkSummaryPath: sdkSummaryPath,
+          summaryPaths: request.paths,
+          packageConfigPath: packageConfig.path,
+          inputDigests: request.digests,
+          summaryDigests: request.summaryDigests,
+        );
+        final String expected = referenceSalt(
+          sdkPath: sdkPath,
+          sdkSummaryPath: sdkSummaryPath,
+          summaryPaths: request.paths,
+          packageConfigPath: packageConfig.path,
+          inputDigests: request.digests,
+          summaryDigests: request.summaryDigests,
+        );
+        expect(actual, expected);
+      }
+    });
+  });
+}
+
+String _testHex(Uint8List bytes) {
+  final buffer = StringBuffer();
+  for (final b in bytes) {
+    buffer.write(b.toRadixString(16).padLeft(2, '0'));
+  }
+  return buffer.toString();
 }
 
 /// On Linux, returns open `/proc/self/fd` targets under [baseDir] ending with `.lock`.

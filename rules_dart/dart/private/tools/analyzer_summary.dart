@@ -81,7 +81,7 @@ import 'package:analyzer/src/summary2/linked_element_factory.dart'
 // ignore: implementation_imports
 import 'package:analyzer/src/summary2/package_bundle_format.dart'
     show PackageBundleReader;
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart' show Version;
 
@@ -1374,18 +1374,67 @@ Future<int> _summarizeFromSession(
     for (final String f in args.all('dep-from')) _absNorm(f),
   };
   if (!sources.every(digests.containsKey)) return null;
-  final List<String> others = [
-    for (final MapEntry<String, Uint8List> e in digests.entries)
-      if (!sources.contains(e.key)) '${e.key}\t${_hexBytes(e.value)}',
-  ]..sort();
-  final key = sha256
-      .convert(
-        utf8.encode(
-          [Directory.current.path, ...rawArgs, '', ...others].join('\u0000'),
-        ),
-      )
-      .toString();
+  final String key = summaryIdentityKey(
+    cwd: Directory.current.path,
+    rawArgs: rawArgs,
+    digests: digests,
+    sources: sources,
+  );
   return (key: key, sources: sources);
+}
+
+/// The key of a summarize request's identity apart from the text of its
+/// sources: [cwd], [rawArgs] and the digest of every input in [digests] that
+/// is not in [sources].
+String summaryIdentityKey({
+  required String cwd,
+  required List<String> rawArgs,
+  required Map<String, Uint8List> digests,
+  required Set<String> sources,
+}) {
+  final List<String> others = [
+    for (final String path in digests.keys)
+      if (!sources.contains(path)) path,
+  ]..sort();
+  final digestSink = _IdentityDigest();
+  final ByteConversionSink sink = sha256.startChunkedConversion(digestSink);
+  final zero = Uint8List(1);
+  sink.add(utf8.encode(cwd));
+  for (final arg in rawArgs) {
+    sink
+      ..add(zero)
+      ..add(utf8.encode(arg));
+  }
+  sink.add(zero);
+  for (final path in others) {
+    final Uint8List digest = digests[path]!;
+    _IdentityLine? line = _identityLines[path];
+    if (line == null || !_sameDigest(line.digest, digest)) {
+      if (_identityLines.length > _maxIdentityLines) _identityLines.clear();
+      line = _identityLines[path] = (
+        digest: Uint8List.fromList(digest),
+        bytes: utf8.encode('$path\t${_hexBytes(digest)}'),
+      );
+    }
+    sink
+      ..add(zero)
+      ..add(line.bytes);
+  }
+  sink.close();
+  return digestSink.value.toString();
+}
+
+typedef _IdentityLine = ({Uint8List digest, Uint8List bytes});
+
+final Map<String, _IdentityLine> _identityLines = {};
+const int _maxIdentityLines = 200000;
+
+final class _IdentityDigest implements Sink<Digest> {
+  late Digest value;
+  @override
+  void add(Digest data) => value = data;
+  @override
+  void close() {}
 }
 
 String _hexBytes(Uint8List bytes) {
