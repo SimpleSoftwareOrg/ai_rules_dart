@@ -889,6 +889,93 @@ int f(int n) {
     );
 
     test(
+      'ignores libraries prefix filter when uriMap is set for package, org-dartlang-app, and file URIs',
+      () async {
+        const uriMap = {
+          'package:app/a.dart': 'app/lib/a.dart',
+          'package:app/other.dart': 'app/lib/other.dart',
+          'org-dartlang-app:///app/test/a_test.dart': 'app/test/a_test.dart',
+        };
+        const manifest = {'app/lib/a.dart', 'app/lib/manifest_only.dart'};
+        vm.handlers['getSourceReport'] = emptyReport;
+
+        for (final uri in [
+          'package:app/a.dart',
+          'org-dartlang-app:///app/lib/a.dart',
+          'file:///sandbox/execroot/_main/app/lib/a.dart',
+          'org-dartlang-app:///app/lib/manifest_only.dart',
+          'file:///sandbox/execroot/_main/app/lib/manifest_only.dart',
+        ]) {
+          vm.handlers['getIsolate'] = () => {
+            'result': {
+              'id': 'iso-1',
+              'libraries': [
+                {'type': '@Library', 'id': 'l-0', 'uri': 'dart:core'},
+                {'type': '@Library', 'id': 'l-1', 'uri': uri},
+              ],
+            },
+          };
+
+          final coverage.CoverageResult result = await coverage
+              .collectCoverageResult(
+                vm.httpUri,
+                const ['package:wrong/'],
+                uriMap: uriMap,
+                manifest: manifest,
+              );
+
+          expect(result.hadRecords, isFalse, reason: uri);
+          expect(result.hadMatchingLibrary, isTrue, reason: uri);
+          expect(result.lcov, isEmpty, reason: uri);
+        }
+      },
+    );
+
+    test(
+      'keeps test file and files outside manifest false under org-dartlang-app and file URIs',
+      () async {
+        const uriMap = {
+          'package:app/a.dart': 'app/lib/a.dart',
+          'package:app/other.dart': 'app/lib/other.dart',
+          'org-dartlang-app:///app/test/a_test.dart': 'app/test/a_test.dart',
+        };
+        const manifest = {'app/lib/a.dart'};
+        vm.handlers['getSourceReport'] = emptyReport;
+
+        for (final uri in [
+          'org-dartlang-app:///app/test/a_test.dart',
+          'file:///sandbox/execroot/_main/app/test/a_test.dart',
+          'org-dartlang-app:///app/lib/other.dart',
+          'file:///sandbox/execroot/_main/app/lib/other.dart',
+          'org-dartlang-app:///app/lib/unmapped.dart',
+          'file:///sandbox/execroot/_main/app/lib/unmapped.dart',
+        ]) {
+          vm.handlers['getIsolate'] = () => {
+            'result': {
+              'id': 'iso-1',
+              'libraries': [
+                {'type': '@Library', 'id': 'l-0', 'uri': 'dart:core'},
+                {'type': '@Library', 'id': 'l-1', 'uri': uri},
+              ],
+            },
+          };
+
+          final coverage.CoverageResult result = await coverage
+              .collectCoverageResult(
+                vm.httpUri,
+                const ['package:app/'],
+                uriMap: uriMap,
+                manifest: manifest,
+              );
+
+          expect(result.hadRecords, isFalse, reason: uri);
+          expect(result.hadMatchingLibrary, isFalse, reason: uri);
+          expect(result.lcov, isEmpty, reason: uri);
+        }
+      },
+    );
+
+    test(
       'returns hadMatchingLibrary true when a later isolate loads a matching library',
       () async {
         vm.handlers['getVM'] = () => {
@@ -998,6 +1085,46 @@ int f(int n) {
         );
       },
     );
+  });
+
+  group('emptyCoverageNotice', () {
+    test('reports one line when no loaded library is in scope', () {
+      final String? line = runner.emptyCoverageNotice((
+        lcov: '',
+        hadRecords: false,
+        hadMatchingLibrary: false,
+      ));
+      expect(line, runner.emptyCoverageScopeMessage);
+      expect(line, isNot(contains('\n')));
+      expect(line, startsWith('flutter_test: '));
+    });
+
+    test('prints nothing for records, all-ignored, or error cases', () {
+      expect(
+        runner.emptyCoverageNotice((
+          lcov: 'SF:app/lib/a.dart\nDA:1,1\nLF:1\nLH:1\nend_of_record',
+          hadRecords: true,
+          hadMatchingLibrary: true,
+        )),
+        isNull,
+      );
+      expect(
+        runner.emptyCoverageNotice((
+          lcov: '',
+          hadRecords: true,
+          hadMatchingLibrary: true,
+        )),
+        isNull,
+      );
+      expect(
+        runner.emptyCoverageNotice((
+          lcov: '',
+          hadRecords: false,
+          hadMatchingLibrary: true,
+        )),
+        isNull,
+      );
+    });
   });
 
   group('CoverageConnection', () {

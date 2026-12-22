@@ -373,16 +373,47 @@ Future<bool> _hasLoadedMatchingLibrary(
   return false;
 }
 
+/// Decides whether loaded library [uri] is in coverage scope.
+///
+/// With [paths] (a `uriMap`), ignores [libraries] and checks the map and
+/// [manifest], including `org-dartlang-app:` and `file:` forms of mapped or
+/// manifest paths. Without [paths], keeps the [libraries] prefix filter.
 bool _matchesCoverageTarget(
   String uri,
   List<String> libraries, {
   required ExecPaths? paths,
   required Set<String>? manifest,
 }) {
-  if (libraries.isNotEmpty && !libraries.any(uri.startsWith)) {
+  if (paths == null) {
+    if (libraries.isNotEmpty && !libraries.any(uri.startsWith)) {
+      return false;
+    }
+    return _isCollectibleUri(uri, paths: null, manifest: manifest);
+  }
+  if (_isCollectibleUri(uri, paths: paths, manifest: manifest)) return true;
+  final Uri? parsed = Uri.tryParse(uri);
+  if (parsed == null ||
+      (parsed.scheme != 'org-dartlang-app' && parsed.scheme != 'file')) {
     return false;
   }
-  return _isCollectibleUri(uri, paths: paths, manifest: manifest);
+  if (paths.resolve(uri) != null) return false;
+  final List<String> segments = parsed.pathSegments;
+  if (segments.isEmpty) return false;
+  if (parsed.scheme == 'org-dartlang-app') {
+    final String? appResolved = paths.resolve(
+      Uri(scheme: 'file', host: '', pathSegments: segments).toString(),
+    );
+    if (appResolved != null) {
+      return manifest == null || manifest.contains(appResolved);
+    }
+  }
+  if (manifest == null) return false;
+  final filePath = '/${segments.join('/')}';
+  return manifest.any(
+    (String entry) =>
+        entry.isNotEmpty &&
+        (filePath == '/$entry' || filePath.endsWith('/$entry')),
+  );
 }
 
 bool _isCollectibleUri(
