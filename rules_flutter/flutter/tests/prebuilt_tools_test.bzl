@@ -20,8 +20,9 @@ Pins that:
   `flutter_prebuilt_test` (`flutter_test_runner`), `-c opt` release
   compilation (`kernel_filter`), web compilation (`web_guard`), and
   `dart_defines` (`defines_files`) analyze and build cleanly;
-- the literal `analyzer_summary` ABI in `prebuilt_tools.bzl` equals
-  rules_dart's `PREBUILT_TOOL_ABI` entry.
+- the literal `analyzer_summary` and module compiler ABIs in
+  `prebuilt_tools.bzl` equal rules_dart's `PREBUILT_TOOL_ABI` entry and
+  `MODULE_COMPILER_ABI`.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")

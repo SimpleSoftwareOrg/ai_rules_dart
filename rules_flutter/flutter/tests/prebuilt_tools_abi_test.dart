@@ -1,4 +1,4 @@
-/// Checks that rules_flutter's literal prebuilt tool ABI matches rules_dart's.
+/// Checks that rules_flutter's literal prebuilt tool ABIs match rules_dart's.
 library;
 
 import 'dart:io';
@@ -15,6 +15,14 @@ final RegExp _analyzerSummaryEntry = RegExp(
 );
 final RegExp _flutterLiteralAbi = RegExp(
   r'''entry\[["']abi["']\]\s*=\s*(\d+)''',
+);
+
+final RegExp _moduleCompilerAbi = RegExp(
+  r'^MODULE_COMPILER_ABI\s*=\s*(\d+)',
+  multiLine: true,
+);
+final RegExp _flutterLiteralModuleCompilerAbi = RegExp(
+  r'''["']module_compiler_abi["']\s*:\s*(\d+)''',
 );
 
 int _analyzerSummaryAbi(String source) {
@@ -65,5 +73,25 @@ void main() {
           'rules_flutter prebuilt tool ABI $literals must equal rules_dart '
           'PREBUILT_TOOL_ABI["analyzer_summary"] == $expected',
     );
+  });
+
+  test('rules_flutter module compiler ABI literal equals rules_dart', () {
+    final List<RegExpMatch> expected = _moduleCompilerAbi
+        .allMatches(
+          File(
+            '$dartRoot/dart/private/prebuilt_tools.bzl',
+          ).readAsStringSync(),
+        )
+        .toList();
+    expect(expected, hasLength(1), reason: 'expected one MODULE_COMPILER_ABI');
+    final List<RegExpMatch> literals = _flutterLiteralModuleCompilerAbi
+        .allMatches(
+          File(
+            '$flutterRoot/flutter/private/prebuilt_tools.bzl',
+          ).readAsStringSync(),
+        )
+        .toList();
+    expect(literals, hasLength(1), reason: 'expected one module_compiler_abi');
+    expect(literals.single.group(1), expected.single.group(1));
   });
 }
