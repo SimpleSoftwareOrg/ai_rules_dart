@@ -122,8 +122,7 @@ def _quiet_vm(ctx, tool_files, runtime_files, dartvm):
     Args:
       ctx: The `dart_toolchain` rule context.
       tool_files: Depset of every file in the SDK.
-      runtime_files: The toolchain's runtime subset, which holds `dartvm` and
-        the kernel service that run the tool from source.
+      runtime_files: The toolchain's runtime subset, with `dartvm` added.
       dartvm: The SDK's `dartvm` File, or None.
 
     Returns:
@@ -184,7 +183,13 @@ def _quiet_vm(ctx, tool_files, runtime_files, dartvm):
         args.add("copy")
         args.add(dartvm)
         args.add(dart)
-        inputs = depset(direct = [ctx.file._quiet_vm_tool], transitive = [runtime_files])
+
+        # The tool runs from source, which the kernel service compiles; a
+        # toolchain's `runtime_files` need not hold it.
+        direct = [ctx.file._quiet_vm_tool]
+        if beside[kernel_service] != None:
+            direct.append(beside[kernel_service])
+        inputs = depset(direct = direct, transitive = [runtime_files])
 
     ctx.actions.run(
         executable = dartvm,

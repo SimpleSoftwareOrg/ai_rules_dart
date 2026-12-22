@@ -400,6 +400,25 @@ def _sdk_toolchain_macro_dict_cross_test_impl(ctx):
     asserts.equals(env, None, sdk_info.quiet_vm, "an SDK without dartvm has no quiet VM")
     return analysistest.end(env)
 
+def _sdk_toolchain_narrow_runtime_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    sdk_info = target[platform_common.ToolchainInfo].dart_sdk_info
+    kernel_service = "kernel-service.dart.snapshot"
+    asserts.false(
+        env,
+        kernel_service in _basenames(sdk_info.runtime_files),
+        "the fixture's runtime_files must lack the kernel service",
+    )
+    quiet_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartQuietVm"]
+    asserts.equals(env, 1, len(quiet_actions), "expected one quiet VM copy action")
+    if quiet_actions:
+        inputs = _basenames(quiet_actions[0].inputs)
+        for name in ["dartvm", kernel_service]:
+            asserts.true(env, name in inputs, "expected %s among the inputs, got %s" % (name, inputs))
+    return analysistest.end(env)
+
+sdk_toolchain_narrow_runtime_test = analysistest.make(_sdk_toolchain_narrow_runtime_test_impl)
 sdk_toolchain_macro_native_test = analysistest.make(_sdk_toolchain_macro_native_test_impl)
 sdk_toolchain_macro_cross_test = analysistest.make(_sdk_toolchain_macro_cross_test_impl)
 sdk_toolchain_macro_alias_test = analysistest.make(_sdk_toolchain_macro_alias_test_impl)
