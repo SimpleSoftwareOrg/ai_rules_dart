@@ -176,6 +176,30 @@ dart_test(
     deps = ["@ext_pub_deps//:test"],
 )
 
+# Canonical key and pack file for a module compiled in advance.
+dart_test(
+    name = "module_prebuilt_test",
+    size = "small",
+    srcs = [
+        "lib/worker_protocol.dart",
+        "module_env.dart",
+        "module_prebuilt.dart",
+    ],
+    args = [
+        "$(rlocationpath testdata/module_prebuilt_request.bin.gz)",
+        "$(rlocationpath testdata/module_prebuilt_request.txt)",
+    ],
+    data = [
+        "testdata/module_prebuilt_request.bin.gz",
+        "testdata/module_prebuilt_request.txt",
+    ],
+    main = "module_prebuilt_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)
+
 # The cache of kept modules: least recently used out first, within a budget.
 dart_test(
     name = "module_lru_test",
