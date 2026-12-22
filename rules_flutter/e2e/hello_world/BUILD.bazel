@@ -31,6 +31,7 @@ load(":custom_test_kernel.bzl", "custom_test_kernel")
 load(":dev_files_test.bzl", "dev_files_test")
 load(":mixed_identity.bzl", "mixed_closed_outlines_identity_test")
 load(":outputs_test.bzl", "app_internals_test", "app_outputs_test")
+load(":setup_all.bzl", "flutter_test_launch")
 
 exports_files(["pubspec.lock"])
 
@@ -1449,4 +1450,57 @@ bundle_info_e2e_test(
     has_executable_path = True,
     target = ":hello_world_macos_bundle_info",
     target_compatible_with = ["@platforms//os:macos"],
+)
+
+# What runs after a failed `setUpAll` and `tearDownAll`: as under `flutter test`.
+# The two fixtures fail on purpose, so only the test that reads their verdicts
+# runs them.
+[
+    flutter_test(
+        name = "setup_all_%s_fixture" % name,
+        package_name = "hello_world",
+        main = "setup_all/%s_test.dart" % name,
+        tags = ["manual"],
+        target_compatible_with = _HOST_COMPATIBLE,
+        deps = [
+            "@deps//:flutter",
+            "@deps//:flutter_test",
+        ],
+    )
+    for name in [
+        "fixtures",
+        "top",
+    ]
+]
+
+[
+    flutter_test_launch(
+        name = "setup_all_%s_launch" % name,
+        testonly = True,
+        target_compatible_with = _HOST_COMPATIBLE,
+        test = ":setup_all_%s_fixture" % name,
+    )
+    for name in [
+        "fixtures",
+        "top",
+    ]
+]
+
+dart_test(
+    name = "setup_all_test",
+    size = "medium",
+    data = [
+        ":setup_all_fixtures_launch",
+        ":setup_all_top_launch",
+    ],
+    env = {
+        "FIXTURES": "$(rlocationpath :setup_all_fixtures_launch)",
+        "TOP": "$(rlocationpath :setup_all_top_launch)",
+    },
+    main = "test/setup_all_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
 )

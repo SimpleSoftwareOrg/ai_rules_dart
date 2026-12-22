@@ -1162,17 +1162,21 @@ class _IntegrationHarness {
     _Results results,
     Duration ceiling,
   ) async {
+    // As `package:test`: after a failed `setUpAll` the group's tests and groups
+    // do not run, its `tearDownAll` still does.
     final setUpAll = group['setUpAll'] as Map?;
-    if (setUpAll != null) {
-      await _runTest(
-        setUpAll.cast<String, dynamic>(),
-        results,
-        ceiling,
-        fixture: true,
-      );
-    }
+    final bool ready =
+        setUpAll == null ||
+        await _runTest(
+          setUpAll.cast<String, dynamic>(),
+          results,
+          ceiling,
+          fixture: true,
+        );
 
-    final List<dynamic> entries = group['entries'] as List? ?? const [];
+    final List<dynamic> entries = ready
+        ? group['entries'] as List? ?? const []
+        : const [];
     for (final entry in entries) {
       final Map<String, dynamic> m = (entry as Map).cast<String, dynamic>();
       if (m['type'] == 'group') {
@@ -1193,7 +1197,8 @@ class _IntegrationHarness {
     }
   }
 
-  Future<void> _runTest(
+  /// Returns false when it failed with the target still there.
+  Future<bool> _runTest(
     Map<String, dynamic> test,
     _Results results,
     Duration ceiling, {
@@ -1211,7 +1216,7 @@ class _IntegrationHarness {
           '${_launcher.platformName} target disconnected before this test ran',
       results: results,
     )) {
-      return;
+      return true;
     }
 
     TestFailureSummary? failure;
@@ -1257,6 +1262,7 @@ class _IntegrationHarness {
         tracked.output.toString(),
       );
     }
+    return failure == null || _socketClosed;
   }
 
   /// Waits out one test's [ceiling], killing the target when a wedged test
