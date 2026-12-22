@@ -15,6 +15,11 @@ CHROME_HEADLESS_SHELL_ALIASES = {
     "fonts/fonts.conf": str(Label("@rules_dart//dart/internal:chrome_headless_shell_fonts_conf")),
 }
 
+# Labels of the earlier repository that 2.0 removes. All name `all_files`.
+CHROME_HEADLESS_SHELL_DEPRECATED = ["browser_files", "runtime_libs"]
+
+_DEPRECATION = "Deprecated. Use `@flutter_chrome_headless_shell//:all_files`; this label goes away in 2.0."
+
 def chrome_headless_shell_alias_repo_impl(repository_ctx):
     """Generates the aliases.
 
@@ -24,14 +29,19 @@ def chrome_headless_shell_alias_repo_impl(repository_ctx):
     Returns:
       Reproducible repository metadata.
     """
+    aliases = [(name, actual, "") for name, actual in CHROME_HEADLESS_SHELL_ALIASES.items()]
+    aliases += [
+        (name, CHROME_HEADLESS_SHELL_ALIASES["all_files"], "\n    deprecation = %r," % _DEPRECATION)
+        for name in CHROME_HEADLESS_SHELL_DEPRECATED
+    ]
     repository_ctx.file("BUILD.bazel", "".join([
         '''alias(
     name = %r,
-    actual = %r,
+    actual = %r,%s
     visibility = ["//visibility:public"],
 )
-''' % (name, actual)
-        for name, actual in CHROME_HEADLESS_SHELL_ALIASES.items()
+''' % entry
+        for entry in aliases
     ]))
     return repository_ctx.repo_metadata(reproducible = True)
 

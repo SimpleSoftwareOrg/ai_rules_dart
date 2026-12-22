@@ -20,6 +20,7 @@ load(
 load(
     "//flutter/private:chrome_headless_shell_repo.bzl",
     "CHROME_HEADLESS_SHELL_ALIASES",
+    "CHROME_HEADLESS_SHELL_DEPRECATED",
     "chrome_headless_shell_alias_repo_impl",
 )
 load("//flutter/private:flutter_integration_test.bzl", "WEB_TEST_COMPATIBLE", "flutter_integration_test_with_projects")
@@ -72,7 +73,11 @@ def _chrome_headless_shell_alias_repo_test_impl(ctx):
         "fonts/fonts.conf": "//dart/internal:chrome_headless_shell_fonts_conf",
     }.items():
         asserts.equals(env, str(Label("@rules_dart" + label)), CHROME_HEADLESS_SHELL_ALIASES[name])
-        asserts.true(env, "name = %r,\n    actual = %r," % (name, CHROME_HEADLESS_SHELL_ALIASES[name]) in build, build)
+        asserts.true(env, "name = %r,\n    actual = %r,\n    visibility" % (name, CHROME_HEADLESS_SHELL_ALIASES[name]) in build, build)
+    asserts.equals(env, ["browser_files", "runtime_libs"], CHROME_HEADLESS_SHELL_DEPRECATED)
+    for name in CHROME_HEADLESS_SHELL_DEPRECATED:
+        expected = "name = %r,\n    actual = %r,\n    deprecation = \"Deprecated. Use `@flutter_chrome_headless_shell//:all_files`" % (name, CHROME_HEADLESS_SHELL_ALIASES["all_files"])
+        asserts.true(env, expected in build, build)
     return unittest.end(env)
 
 def _web_browser_from_rules_dart_test_impl(ctx):
@@ -812,6 +817,17 @@ def flutter_integration_test_test_suite(name):
         srcs = [":_it_alpha_test_src"],
         deps = deps,
         target_compatible_with = _LINUX_ONLY,
+        tags = ["manual"],
+    )
+
+    # `None` is no constraint of the caller's.
+    flutter_integration_test(
+        name = "_it_web_none_compatible",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        srcs = [":_it_alpha_test_src"],
+        deps = deps,
+        target_compatible_with = None,
         tags = ["manual"],
     )
     declared = str(native.existing_rule("_it_web_user_compatible")["target_compatible_with"])

@@ -443,7 +443,7 @@ def flutter_integration_test_with_projects(
         )
     else:
         # No pinned headless Chrome elsewhere, so a wildcard build skips the test.
-        kwargs["target_compatible_with"] = kwargs.get("target_compatible_with", []) + WEB_TEST_COMPATIBLE
+        kwargs["target_compatible_with"] = (kwargs.get("target_compatible_with") or []) + WEB_TEST_COMPATIBLE
         web_integration_test_rule(
             name = name,
             package_name = resolved_package_name,
