@@ -187,6 +187,10 @@ def flutter_tools_archive_repo_impl(rctx):
         "",
         module_compiler_rule,
         "alias(name = \"assets_tool\", actual = %r, visibility = [\"//visibility:public\"])" % (":" + manifest["assets_tool"]),
+        # `package:flutter` compiled in advance; an archive without one gives an empty group.
+        "filegroup(name = \"module_pack\", srcs = %r, visibility = [\"//visibility:public\"])" % (
+            [manifest["module_pack"]] if "module_pack" in manifest else []
+        ),
     ]
     modes = dict(FLUTTER_PREBUILT_TOOLS)
     modes.update({name: "aot-snapshot" for name in DART_SNAPSHOT_TOOLS})

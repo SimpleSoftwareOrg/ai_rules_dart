@@ -1,5 +1,6 @@
 """This module implements the Flutter SDK toolchain rule."""
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load(
     "//flutter:providers.bzl",
     "FlutterSdkInfo",
@@ -106,6 +107,9 @@ def _flutter_toolchain_impl(ctx):
         flutter_sdk_info = flutter_sdk_info,
         dart_module_compiler_closure_file = getattr(dart_tc, "module_compiler_closure_file", True) if dart_tc else True,
         dart_module_compiler_closure_defines = getattr(dart_tc, "module_compiler_closure_defines", False) if dart_tc else False,
+        dart_module_compiler_prebuilt = getattr(dart_tc, "module_compiler_prebuilt", False) if dart_tc else False,
+        module_pack = (ctx.files._module_pack or ctx.files.module_pack or [None])[0],
+        module_pack_output = ctx.attr._module_pack_output[BuildSettingInfo].value,
         template_variables = template_variables,
         default = default,
         _is_builtin_default = is_builtin_default,
@@ -152,6 +156,18 @@ flutter_toolchain = rule(
         "dart_toolchain": attr.label(
             doc = "The `dart_toolchain` of the Flutter-bundled Dart SDK (`declare_dart_sdk_toolchains` declares it beside this toolchain). Its module compiler, built from that Dart SDK's own tag, compiles Flutter's kernel modules whichever Dart SDK the build resolves for its other tools.",
             providers = [platform_common.ToolchainInfo],
+        ),
+        "module_pack": attr.label(
+            doc = "The release's pack of `package:flutter` compiled in advance, set by the generated repositories.",
+            allow_files = True,
+        ),
+        "_module_pack": attr.label(
+            default = Label("//flutter/private:module_pack"),
+            allow_files = True,
+        ),
+        "_module_pack_output": attr.label(
+            default = Label("//flutter/private:module_pack_output"),
+            providers = [BuildSettingInfo],
         ),
         "assets_tool": attr.label(
             doc = "The asset tool of this release (a `flutter_assets_tool` target), built in the exec configuration. Without it no asset bundle can be built.",

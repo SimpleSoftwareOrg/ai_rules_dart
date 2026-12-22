@@ -726,6 +726,15 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     if closure_file != None:
         direct_inputs.append(closure_file)
 
+    # The module compiler takes the module from the pack when the pack has this very request, else compiles.
+    prebuilt_pack = getattr(module, "prebuilt_pack", None)
+    if prebuilt_pack != None:
+        args.add("--prebuilt-module", prebuilt_pack)
+        direct_inputs.append(prebuilt_pack)
+    pack_output = getattr(module, "pack_output", None)
+    if pack_output != None:
+        args.add("--pack-output", pack_output)
+
     mnemonic = kernel_mnemonic(module.sources)
     ctx.actions.run(
         # The module compiler of the Dart SDK inside Flutter, run by that SDK's `dartaotruntime`.
@@ -742,7 +751,8 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         ),
         tools = [tools.dartaotruntime, tools.module_compiler],
         outputs = [module.output, excluded] + config_outputs + _optional_kernel_outputs(module, unused_inputs_list) +
-                  ([env_record] if env_record != None else []) + ([fixup.marker] if fixup != None else []),
+                  ([env_record] if env_record != None else []) + ([fixup.marker] if fixup != None else []) +
+                  ([pack_output] if pack_output != None else []),
         unused_inputs_list = unused_inputs_list,
         mnemonic = mnemonic,
         progress_message = "Compiling Dart kernel module %s" % module.output.short_path,
@@ -1044,6 +1054,31 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         target_label = target_label,
     )
 
+def module_pack_use(package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
+    """Whether a module compile takes a pack of prebuilt modules, or writes one.
+
+    A pack holds `package:flutter` without widget creation tracking, as a lock of an external repository gives
+    it. The module compiler finds no match without a worker, or for an application's module, which records
+    its environment.
+
+    Args:
+        package_name: The module's `package:` name.
+        workspace_name: The repository of the module's target, empty for the main one.
+        tracked: Whether the module tracks widget creation.
+        record_env: Whether the compile records its environment.
+        worker: Whether the compile may run in a persistent worker.
+        tools: The kernel tools struct.
+        pack: The pack File, or None.
+        pack_output: Whether `//flutter/private:module_pack_output` is set.
+
+    Returns:
+        struct(pack, write): the pack to name (File or None), and whether to write one.
+    """
+    eligible = (package_name == "flutter" and bool(workspace_name) and not tracked and not record_env and
+                worker and getattr(tools, "prebuilt_module", False))
+    write = eligible and pack_output
+    return struct(pack = pack if eligible and not write else None, write = write)
+
 def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     """Compile the target's own sources into the debug `.flutter.kmod` directory.
 
@@ -1075,10 +1110,23 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     # An application's module records what it reads of the environment: each flavour copies it, or compiles it again.
     env_record = ctx.actions.declare_file(stem + ".env", sibling = kmod) if spec.record_env else None
     unused = ctx.actions.declare_file(kmod.basename + ".unused_inputs", sibling = kmod) if spec.record_env else None
+    toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
+    pack_use = module_pack_use(
+        spec.package_name,
+        ctx.label.workspace_name,
+        bool(spec.frontend_flags),
+        spec.record_env,
+        not _is_manual(ctx),
+        tools,
+        getattr(toolchain, "module_pack", None),
+        getattr(toolchain, "module_pack_output", False),
+    )
     excluded = flutter_kernel_module_action(
         ctx = ctx,
         tools = tools,
         module = struct(
+            prebuilt_pack = pack_use.pack,
+            pack_output = ctx.actions.declare_file(stem + ".module_pack", sibling = kmod) if pack_use.write else None,
             sources = spec.sources,
             packages = spec.records,
             dep_kmods = spec.dep_outline_closure,

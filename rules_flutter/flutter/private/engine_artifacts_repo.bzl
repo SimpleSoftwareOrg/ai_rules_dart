@@ -700,6 +700,7 @@ def _write_engine_artifacts_build(
         prebuilt_tools = repr("@" + prebuilt_repo if prebuilt_repo else None),
         assets_tool_macho = repr(os_name == "macos"),
         prebuilt_assets_tool = repr("@%s//:assets_tool" % prebuilt_repo if prebuilt_repo else None),
+        module_pack_attr = '    module_pack = "@%s//:module_pack",\n' % prebuilt_repo if prebuilt_repo else "",
         const_finder_attr = '    const_finder = ":%s",\n' % CONST_FINDER_FILE if const_finder else "",
         module_compiler_sources_attr = _module_compiler_sources_attr(repository_ctx),
         prebuilt_snapshot_tools_attr = _prebuilt_snapshot_tools_attr(repository_ctx, prebuilt_repo),
@@ -865,7 +866,7 @@ flutter_toolchain(
     dartaotruntime = "dart-sdk/bin/{dartaotruntime_bin}",
     dart_toolchain = ":dart_toolchain",
     assets_tool = ":assets_tool",
-{engine_library_attr}
+{module_pack_attr}{engine_library_attr}
     engine_revision = "{engine_revision}",
     flutter_tester = "host-tools/flutter_tester{exe_suffix}",
     font_subset = ":font-subset-tools/font-subset{exe_suffix}",

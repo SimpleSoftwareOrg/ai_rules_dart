@@ -255,6 +255,8 @@ def _is_same_sdk_and_find_tools_test_impl(ctx):
     asserts.equals(env, rules_dart_bin, selected.dart)
     asserts.equals(env, rules_dart_vm, selected.dartvm)
     asserts.equals(env, "3.13.5", selected.version)
+    asserts.false(env, selected.prebuilt_module, "no pack flags for a module compiler that is not known to take them")
+    asserts.true(env, find_flutter_kernel_module_tools(flutter_info, mismatched_exec_tools, prebuilt_module = True).prebuilt_module)
 
     # If the Flutter toolchain has no module compiler, returns None rather than silently using mismatched tools.
     incomplete_flutter_info = FlutterSdkInfo(

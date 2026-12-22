@@ -20,7 +20,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "BIG_MODULE_MIN_SOURCES", "KEEP_MODULE_MIN_SOURCES")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME")
-load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "direct_dep_root_files", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "publish_outline")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "direct_dep_root_files", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "module_pack_use", "publish_outline")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -149,6 +149,8 @@ def _compile(added, runs, **kw):
         closure_excluded = kwargs["closure_excluded"],
         library_digests = kwargs["library_digests"],
         dep_library_digests = kwargs["dep_library_digests"],
+        prebuilt_pack = kwargs.get("prebuilt_pack"),
+        pack_output = kwargs.get("pack_output"),
     )
     options = struct(
         defines = [],
@@ -1145,6 +1147,74 @@ _closure_file_wiring_test = unittest.make(_closure_file_wiring_test_impl)
 _closure_root_args_test = unittest.make(_closure_root_args_test_impl)
 _closure_root_facade_anchors_test = unittest.make(_closure_root_facade_anchors_test_impl)
 
+def _module_pack_use_test_impl(ctx):
+    """Which module compiles name a pack of prebuilt modules, and which write one."""
+    env = unittest.begin(ctx)
+    pack = _fake_file("external/tools/files/flutter.pack")
+    takes_pack = struct(prebuilt_module = True)
+    case = dict(
+        package_name = "flutter",
+        workspace_name = "deps__flutter",
+        tracked = False,
+        record_env = False,
+        worker = True,
+        tools = takes_pack,
+        pack = pack,
+        pack_output = False,
+    )
+    asserts.equals(env, struct(pack = pack, write = False), module_pack_use(**case))
+    asserts.equals(env, struct(pack = None, write = True), module_pack_use(**(case | {"pack_output": True})))
+    asserts.equals(env, struct(pack = None, write = True), module_pack_use(**(case | {"pack_output": True, "pack": None})))
+    asserts.equals(env, struct(pack = None, write = False), module_pack_use(**(case | {"pack": None})))
+    for change in [
+        {"package_name": "flutter_test"},
+        {"package_name": ""},
+        {"workspace_name": ""},
+        {"tracked": True},
+        {"record_env": True},
+        {"worker": False},
+        {"tools": struct(prebuilt_module = False)},
+        {"tools": struct()},
+    ]:
+        for pack_output in [False, True]:
+            asserts.equals(
+                env,
+                struct(pack = None, write = False),
+                module_pack_use(**(case | change | {"pack_output": pack_output})),
+                "%s, pack_output = %s" % (change, pack_output),
+            )
+    return unittest.end(env)
+
+_module_pack_use_test = unittest.make(_module_pack_use_test_impl)
+
+def _module_pack_action_test_impl(ctx):
+    """A pack adds one argument and one input, a pack to write one argument and one output; without either the action is as before."""
+    env = unittest.begin(ctx)
+    pack = _fake_file("external/tools/files/flutter.pack")
+    output = _fake_file("bazel-out/bin/fake/flutter.flutter.module_pack")
+    added = {}
+    runs = {}
+    for case, kw in [("plain", {}), ("takes", {"prebuilt_pack": pack}), ("writes", {"pack_output": output})]:
+        case_added = []
+        case_runs = []
+        _compile(case_added, case_runs, unused_inputs = True, **kw)
+        added[case] = [str(a) for a in case_added]
+        runs[case] = case_runs[0]
+    inputs = {case: [str(f) for f in run["inputs"].to_list()] for case, run in runs.items()}
+
+    asserts.false(env, any(["--prebuilt-module" in a or "--pack-output" in a for a in added["plain"]]))
+    for case, flag, file in [("takes", "--prebuilt-module", pack), ("writes", "--pack-output", output)]:
+        new = str((flag, file))
+        asserts.equals(env, [new], [a for a in added[case] if a == new], "%s names %s once" % (case, flag))
+        asserts.equals(env, added["plain"], [a for a in added[case] if a != new], "%s: the other arguments are unchanged" % case)
+    asserts.equals(env, sorted(inputs["plain"] + [str(pack)]), sorted(inputs["takes"]))
+    asserts.equals(env, inputs["plain"], inputs["writes"])
+    asserts.equals(env, runs["plain"]["outputs"], runs["takes"]["outputs"])
+    asserts.equals(env, runs["plain"]["outputs"] + [output], runs["writes"]["outputs"])
+    return unittest.end(env)
+
+_module_pack_action_test = unittest.make(_module_pack_action_test_impl)
+
 def unused_inputs_test_suite(name):
     """Defines tests for the kernel `unused_inputs_list` wiring.
 
@@ -1167,6 +1237,8 @@ def unused_inputs_test_suite(name):
         _closure_file_wiring_test,
         _closure_root_args_test,
         _closure_root_facade_anchors_test,
+        _module_pack_use_test,
+        _module_pack_action_test,
     )
     _entry_unused_inputs_test(
         name = name + "_entry",
