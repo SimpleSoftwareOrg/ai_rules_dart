@@ -97,12 +97,6 @@ def _test_runner(ctx, packages, dart_sdk_info):
     return runner
 
 def _dart_web_test_impl(ctx):
-    if ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo]):
-        fail((
-            "%s: `dart_web_test` runs tests in the pinned chrome-headless-shell, " +
-            "which has no Windows build; supported hosts are Linux x86_64 and " +
-            "macOS arm64/x86_64."
-        ) % ctx.label)
     toolchain = ctx.toolchains["//dart:toolchain_type"]
     dart_sdk_info = toolchain.dart_sdk_info
     workspace_name = ctx.workspace_name

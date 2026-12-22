@@ -96,7 +96,7 @@ dart.toolchain(dart_version = "3.14.4")
 
 # Besides the scanner, the pinned `yaml2json` the pub rules read pubspec files with
 # (`dart_yaml2json`), the pinned `chrome-headless-shell` for web tests
-# (`dart_chrome_headless_shell`, fetched only when a target uses it), the hub
+# (`dart_chrome_headless_shell_*`, fetched only when a target uses it), the hub
 # naming each pinned SDK version's module compiler
 # sources (`dart_module_compiler`, which `//dart:toolchain.bzl` resolves
 # through this module's own mapping) and the toolchains, the host SDK
@@ -110,7 +110,9 @@ dart.toolchain(dart_version = "3.14.4")
 # with it every one of these repositories — exists in every build.
 use_repo(
     dart,
-    "dart_chrome_headless_shell",
+    "dart_chrome_headless_shell_linux64",
+    "dart_chrome_headless_shell_mac_arm64",
+    "dart_chrome_headless_shell_mac_x64",
     "dart_linux-arm64",
     "dart_linux-x64",
     "dart_macos-arm64",

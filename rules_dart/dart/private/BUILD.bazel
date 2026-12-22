@@ -575,6 +575,43 @@ bzl_library(
     ],
 )
 
+# Target platforms with a pinned headless Chrome, and the constraint no platform
+# has that makes browser targets incompatible elsewhere.
+config_setting(
+    name = "chrome_headless_shell_linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    visibility = ["//dart:__subpackages__"],
+)
+
+config_setting(
+    name = "chrome_headless_shell_macos_arm64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+    visibility = ["//dart:__subpackages__"],
+)
+
+config_setting(
+    name = "chrome_headless_shell_macos_x86_64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+    visibility = ["//dart:__subpackages__"],
+)
+
+constraint_setting(name = "chrome_headless_shell_platform")
+
+constraint_value(
+    name = "chrome_headless_shell_requires_linux_x86_64_or_macos",
+    constraint_setting = ":chrome_headless_shell_platform",
+    visibility = ["//visibility:public"],
+)
+
 bzl_library(
     name = "chrome_headless_shell_repo",
     srcs = ["chrome_headless_shell_repo.bzl"],

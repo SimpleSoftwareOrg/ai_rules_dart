@@ -2,6 +2,7 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
 load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_source_set", "dart_test")
 load("//dart:toolchain.bzl", "dart_toolchain")
+load("//dart/private:chrome_headless_shell_repo.bzl", "CHROME_HEADLESS_SHELL_COMPATIBLE")
 load("//dart/pub/tests:language_version_test.bzl", "language_version_test_suite")
 load("//dart/pub/tests:link_hook_test.bzl", "link_hook_test_suite")
 load("//dart/pub/tests:pin_checks_test.bzl", "pin_checks_test_suite")
@@ -356,44 +357,14 @@ build_test(
     targets = [":provider_shape_probe_target"],
 )
 
-# The public alias resolves to the browser from the lazy
-# `@dart_chrome_headless_shell` repository on the hosts Chrome for Testing
-# pins; elsewhere it is skipped and the repository rule fails on use.
-config_setting(
-    name = "chrome_headless_shell_linux_x64",
-    constraint_values = [
-        "@platforms//os:linux",
-        "@platforms//cpu:x86_64",
-    ],
-)
-
-config_setting(
-    name = "chrome_headless_shell_macos_arm64",
-    constraint_values = [
-        "@platforms//os:macos",
-        "@platforms//cpu:aarch64",
-    ],
-)
-
-config_setting(
-    name = "chrome_headless_shell_macos_x64",
-    constraint_values = [
-        "@platforms//os:macos",
-        "@platforms//cpu:x86_64",
-    ],
-)
-
+# The public alias resolves to the browser of the target platform; elsewhere it
+# is skipped.
 build_test(
     name = "chrome_headless_shell_alias_test",
     size = "small",
     # Manual like the alias, so wildcard builds and tests do not fetch the browser.
     tags = ["manual"],
-    target_compatible_with = select({
-        ":chrome_headless_shell_linux_x64": [],
-        ":chrome_headless_shell_macos_arm64": [],
-        ":chrome_headless_shell_macos_x64": [],
-        "//conditions:default": ["@platforms//:incompatible"],
-    }),
+    target_compatible_with = CHROME_HEADLESS_SHELL_COMPATIBLE,
     targets = ["//dart/web:chrome_headless_shell"],
 )
 

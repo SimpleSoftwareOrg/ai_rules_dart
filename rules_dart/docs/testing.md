@@ -56,6 +56,11 @@ dart_web_test(
 )
 ```
 
+- The browser is pinned for Linux `x86_64` and macOS target platforms, so a
+  client of any OS can run the tests on Linux executors. For another target
+  platform `bazel test //...` skips the test without downloading a browser, and
+  naming it fails on the constraint
+  `chrome_headless_shell_requires_linux_x86_64_or_macos`.
 - `deps` must list `package:test` directly (for example `@pub_deps//:test`),
   as for `dart_test`. `dart_web_test` requires `package:test` 1.34.0 or newer;
   older versions fail analysis with the resolved version and `1.34.0` in the
