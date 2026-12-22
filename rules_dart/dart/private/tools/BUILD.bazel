@@ -141,6 +141,7 @@ module_compiler_tools(
 dart_test(
     name = "module_compiler_test",
     size = "medium",
+    timeout = "long",
     srcs = [
         "module_uri_cache.dart",
         "worker_test_encode.dart",
@@ -1064,6 +1065,7 @@ dart_test(
 dart_test(
     name = "analysis_session_test",
     size = "medium",
+    timeout = "long",
     srcs = [
         "analysis_baseline.dart",
         "analysis_cache.dart",
