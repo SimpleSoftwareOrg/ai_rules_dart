@@ -175,6 +175,8 @@ def unit_problems():
         ("push-only job in gate", DART, manifest, {**owners, "gate": {**owners["gate"], DART: ["job-a", "push-only"]}}),
         ("kept job in gate", DART, manifest, {**owners, "gate": {**owners["gate"], DART: ["job-a", "kept-job"]}}),
         ("starts job not in gate", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: ["job-c"]}}}),
+        ("windows job in gate", DART, manifest, {**owners, "windows": {DART: [["m/**", "job-a"]]}}),
+        ("windows unknown job", DART, manifest, {**owners, "windows": {DART: [["m/**", "ghost"]]}}),
         ("starts unknown job", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: ["ghost"]}}}),
         ("starts invalid string", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: "all"}}}),
         ("starts null value", DART, manifest, {**owners, "starts": {**owners["starts"], "dart/special": {DART: None}}}),
@@ -410,10 +412,57 @@ def planted_problems():
                     f"planted: {path} ({wf}): expected both snippet-tests and examples, got full={got.full}, runs={got.runs}"
                 )
 
+    problems += windows_problems(manifest, owners)
+
     # An unclaimed file in .github/ has area `ci` -> FULL.
     for wf in g.FILES:
         expect_full(".github/gate_planted.sh", [".github/gate_planted.sh"], wf, "its area ci means every job")
 
+    return problems
+
+
+def windows_problems(manifest, owners):
+    """The Windows parts of the merge queue (`windows` in ci-owners.json): the pull requests whose faults reached main."""
+    problems = []
+    jobs = {job for _, job in owners["windows"][DART]}
+    parts = {
+        name: own["job"] for name, own in manifest["parts"][DART].items() if own["job"] in jobs
+    }
+    if len(parts) > 4:
+        problems.append(f"windows: a merge group could start {len(parts)} added Windows parts, the limit is 4")
+
+    def shards(paths):
+        got = g.compute_plan(DART, paths, manifest, owners)
+        if got.full:
+            return f"FULL ({got.full[0]})"
+        return sorted(int(name.rsplit(" ", 1)[1].rstrip(")")) for name, job in parts.items() if job in got.runs)
+
+    tools = "rules_dart/dart/private/tools/"
+    # The changed files of the pull requests, less those that start nothing on Windows (tests of the rules, docs).
+    pr1504 = ["rules_dart/dart/private/dart_binary.bzl", "rules_dart/dart/private/dart_test.bzl", "rules_dart/dart/toolchain.bzl",
+              "rules_dart/dart/tests/vm_options_fixture/vm_options_run_test.dart", "rules_dart/docs/api.txt"]
+    pr1504 += [tools + name for name in ("BUILD.bazel", "kernel_launcher.dart", "quiet_vm.dart", "snapshot_launcher.bat.tpl",
+                                          "snapshot_launcher.sh.tpl", "test_runner.dart", "vm_options.dart")]
+    pr1514 = [tools + name for name in ("analysis_baseline.dart", "analysis_cache.dart", "analysis_cache_test.dart")]
+    pr1524 = [tools + name for name in ("test_runner.dart", "test_runner_fixture.dart", "test_runner_test.dart")]
+    pr1524 += ["rules_dart/docs/testing.md", "rules_dart/e2e/dart_test_pkg/BUILD.bazel", "rules_dart/e2e/dart_test_pkg/e2e.yaml",
+               "rules_dart/e2e/dart_test_pkg/test/exit_test.dart"]
+    cases = [
+        # (name, files, the shards that failed on main, every added shard that starts)
+        ("#1504", pr1504, [15, 21], [15, 21, 26]),
+        ("#1514", pr1514, [23], [23]),
+        ("#1524", pr1524, [26], [26]),
+        ("a .bat template", [tools + "snapshot_launcher.bat.tpl"], [], [15, 21, 26]),
+        ("an SDK file", ["rules_dart/dart/private/sdk_repository.bzl"], [], [15, 21]),
+        ("docs", ["rules_dart/docs/testing.md"], [], []),
+        ("a library rule", ["rules_dart/dart/private/dart_library.bzl"], [], []),
+        ("a test of the rules", ["rules_dart/dart/tests/kernel_test.bzl"], [], []),
+        ("an e2e workspace", ["rules_dart/e2e/hello_world/BUILD.bazel"], [], []),
+    ]
+    for name, paths, failed, want in cases:
+        got = shards(paths)
+        if got != want or not set(failed) <= set(want):
+            problems.append(f"windows: {name}: expected shards {want} (failed on main: {failed}), got {got}")
     return problems
 
 

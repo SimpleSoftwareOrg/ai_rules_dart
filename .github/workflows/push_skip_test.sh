@@ -540,7 +540,8 @@ for wf in dart-ci.yaml flutter-ci.yaml; do
 done
 # The main-only jobs: a pull request never runs them, a push runs them on the `main_only` output. Dropping either part of
 # the `if` fails here.
-for spec in dart-ci.yaml:test-windows-main dart-ci.yaml:e2e-floor flutter-ci.yaml:e2e-windows; do
+for spec in dart-ci.yaml:test-windows-main dart-ci.yaml:test-windows-launch dart-ci.yaml:test-windows-cache \
+  dart-ci.yaml:test-windows-runner dart-ci.yaml:e2e-floor flutter-ci.yaml:e2e-windows; do
   wf="${spec%%:*}" job="${spec#*:}"
   cond="$(awk -v j="  $job:" '$0 == j { on = 1; next } /^  [A-Za-z0-9_-]+:$/ { on = 0 } on && /^    if:/ { print; exit }' "$here/$wf")"
   case "$cond" in
