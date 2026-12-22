@@ -44,6 +44,7 @@ import 'analyzer_summary.dart'
         resolveProjectSource,
         runCachedRequest,
         runSingleRequest,
+        summaryIdentityKey,
         timingSubject;
 import 'analyzer_summary_lints.dart' show registerAllLintRules;
 import 'analyzer_summary_test_support.dart'
@@ -1147,6 +1148,141 @@ int checkLoud() => loudValue();
   _defineProjectLintTests(() => tempDir);
   _defineSummaryPackageConfigTests(() => tempDir);
   _defineSymlinkCacheTests(() => tempDir);
+  _defineSummaryIdentityTests();
+}
+
+void _defineSummaryIdentityTests() {
+  String hex(Uint8List bytes) {
+    final buffer = StringBuffer();
+    for (final b in bytes) {
+      buffer.write(b.toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
+  }
+
+  String referenceKey({
+    required String cwd,
+    required List<String> rawArgs,
+    required Map<String, Uint8List> digests,
+    required Set<String> sources,
+  }) {
+    final others = <String>[
+      for (final MapEntry<String, Uint8List> e in digests.entries)
+        if (!sources.contains(e.key)) '${e.key}\t${hex(e.value)}',
+    ]..sort();
+    return sha256
+        .convert(utf8.encode([cwd, ...rawArgs, '', ...others].join('\u0000')))
+        .toString();
+  }
+
+  Map<String, Uint8List> reversed(Map<String, Uint8List> digests) =>
+      Map.fromEntries(digests.entries.toList().reversed);
+
+  group('summaryIdentityKey', () {
+    test('matches from-scratch identity across request sequences', () {
+      const cwd = '/work/project';
+      const source = '/work/project/lib/a.dart';
+      const a = '/work/project/bazel-out/a.sum';
+      const b = '/work/project/bazel-out/b.sum';
+      const c = '/work/project/bazel-out/c.sum';
+      const d = '/work/project/bazel-out/d.sum';
+      final digests = <String, Uint8List>{
+        source: Uint8List.fromList([1]),
+        a: Uint8List.fromList([2, 3]),
+        b: Uint8List.fromList([4, 5]),
+        c: Uint8List.fromList([6, 7]),
+      };
+      final changedB = <String, Uint8List>{
+        ...digests,
+        b: Uint8List.fromList([9, 9]),
+      };
+      final addedD = <String, Uint8List>{
+        ...changedB,
+        d: Uint8List.fromList([10, 11]),
+      };
+      final removedA = <String, Uint8List>{
+        for (final MapEntry<String, Uint8List> e in addedD.entries)
+          if (e.key != a) e.key: e.value,
+      };
+      final args = [
+        'summarize',
+        '--summary',
+        a,
+        '--summary',
+        b,
+        '--summary',
+        c,
+      ];
+      final requests =
+          <
+            ({
+              List<String> rawArgs,
+              Map<String, Uint8List> digests,
+              Set<String> sources,
+            })
+          >[
+            (rawArgs: args, digests: digests, sources: {source}),
+            (rawArgs: args, digests: digests, sources: {source}),
+            (
+              rawArgs: [
+                'summarize',
+                '--summary',
+                c,
+                '--summary',
+                b,
+                '--summary',
+                a,
+              ],
+              digests: reversed(digests),
+              sources: {source},
+            ),
+            (rawArgs: args, digests: changedB, sources: {source}),
+            (
+              rawArgs: [...args, '--summary', d],
+              digests: addedD,
+              sources: {source},
+            ),
+            (
+              rawArgs: [
+                'summarize',
+                '--summary',
+                b,
+                '--summary',
+                c,
+                '--summary',
+                d,
+              ],
+              digests: removedA,
+              sources: {source},
+            ),
+            (
+              rawArgs: ['summarize', '--summary', b, '--summary', d],
+              digests: removedA,
+              sources: {source, c},
+            ),
+            (
+              rawArgs: const [],
+              digests: reversed(addedD),
+              sources: {source, b},
+            ),
+          ];
+      for (final request in requests) {
+        final String actual = summaryIdentityKey(
+          cwd: cwd,
+          rawArgs: request.rawArgs,
+          digests: request.digests,
+          sources: request.sources,
+        );
+        final String expected = referenceKey(
+          cwd: cwd,
+          rawArgs: request.rawArgs,
+          digests: request.digests,
+          sources: request.sources,
+        );
+        expect(actual, expected);
+      }
+    });
+  });
 }
 
 void _defineSymlinkCacheTests(Directory Function() currentTemp) {

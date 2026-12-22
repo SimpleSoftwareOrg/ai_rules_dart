@@ -47,7 +47,7 @@ import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:path/path.dart' as p;
 
 /// The default budget of the store, per worker process.
@@ -1512,25 +1512,134 @@ String requestSalt({
   p.Context? pathContext,
 }) {
   final p.Context path = pathContext ?? p.context;
-  final summaries = <({String key, String abs})>[
-    for (final String raw in summaryPaths)
-      (key: _saltPath(raw, path), abs: path.normalize(path.absolute(raw))),
-  ]..sort((a, b) => a.key.compareTo(b.key));
-  final lines = <String>[
-    _saltFormat,
-    'sdk\t${_saltPath(sdkPath, path)}',
-    'sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}',
-    for (final s in summaries)
-      if (summaryDigests)
-        'summary\t${s.key}\t${inputDigest(s.abs, inputDigests)}'
-      else
-        'summary\t${s.key}',
-  ];
+  final contextKey = '${path.style.name}\u0000${path.current}';
+  final Map<String, _SummaryLine> known = _summaryLines[contextKey] ??=
+      <String, _SummaryLine>{};
+  if (known.length > _maxSummaryLines) known.clear();
+  final lines = <({String key, Uint8List bytes})>[];
+  for (final raw in summaryPaths) {
+    _SummaryLine? line = known[raw];
+    if (line != null) {
+      final Uint8List? given = inputDigests[line.digestKey];
+      if (given == null || given.isEmpty) {
+        lines.add((
+          key: line.key,
+          bytes: _summaryLineBytes(
+            line.key,
+            line.abs,
+            inputDigests,
+            summaryDigests,
+          ),
+        ));
+        continue;
+      }
+      if (!_sameBytes(given, line.digest)) {
+        line = _SummaryLine(
+          key: line.key,
+          abs: line.abs,
+          digestKey: line.digestKey,
+          digest: given,
+        );
+        if (known.length > _maxSummaryLines) known.clear();
+        known[raw] = line;
+      }
+    } else {
+      final String key = _saltPath(raw, path);
+      final String abs = path.normalize(path.absolute(raw));
+      final String digestKey = p.normalize(p.absolute(abs));
+      final Uint8List? given = inputDigests[digestKey];
+      if (given == null || given.isEmpty) {
+        lines.add((
+          key: key,
+          bytes: _summaryLineBytes(key, abs, inputDigests, summaryDigests),
+        ));
+        continue;
+      }
+      line = _SummaryLine(
+        key: key,
+        abs: abs,
+        digestKey: digestKey,
+        digest: given,
+      );
+      if (known.length > _maxSummaryLines) known.clear();
+      known[raw] = line;
+    }
+    lines.add((
+      key: line.key,
+      bytes: summaryDigests ? line.withDigest : line.withoutDigest,
+    ));
+  }
+  lines.sort((a, b) => a.key.compareTo(b.key));
+  final out = _DigestSink();
+  final ByteConversionSink sink = sha256.startChunkedConversion(out);
+  void add(String line, {bool first = false}) {
+    if (!first) sink.add(_newline);
+    sink.add(utf8.encode(line));
+  }
+
+  add(_saltFormat, first: true);
+  add('sdk\t${_saltPath(sdkPath, path)}');
+  add('sdk-summary\t${inputDigest(sdkSummaryPath, inputDigests)}');
+  for (final line in lines) {
+    sink
+      ..add(_newline)
+      ..add(line.bytes);
+  }
   final config = File(packageConfigPath);
-  lines.add(
+  add(
     'packages\t${config.existsSync() ? sha256.convert(config.readAsBytesSync()) : 'missing'}',
   );
-  return sha256.convert(utf8.encode(lines.join('\n'))).toString();
+  sink.close();
+  return out.value.toString();
+}
+
+Uint8List _summaryLineBytes(
+  String key,
+  String abs,
+  Map<String, Uint8List> inputDigests,
+  bool summaryDigests,
+) => utf8.encode(
+  summaryDigests
+      ? 'summary\t$key\t${inputDigest(abs, inputDigests)}'
+      : 'summary\t$key',
+);
+
+final Map<String, Map<String, _SummaryLine>> _summaryLines = {};
+const int _maxSummaryLines = 200000;
+final Uint8List _newline = Uint8List.fromList([10]);
+
+final class _SummaryLine {
+  _SummaryLine({
+    required this.key,
+    required this.abs,
+    required this.digestKey,
+    required Uint8List digest,
+  }) : digest = Uint8List.fromList(digest);
+
+  final String key;
+  final String abs;
+  final String digestKey;
+  final Uint8List digest;
+  Uint8List? _withDigest;
+  late final Uint8List withoutDigest = utf8.encode('summary\t$key');
+  Uint8List get withDigest =>
+      _withDigest ??= utf8.encode('summary\t$key\tbazel:${_hex(digest)}');
+}
+
+bool _sameBytes(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+final class _DigestSink implements Sink<Digest> {
+  late Digest value;
+  @override
+  void add(Digest data) => value = data;
+  @override
+  void close() {}
 }
 
 /// The key of a summary request's unused-inputs list: its salt, the API
