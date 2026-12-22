@@ -1026,9 +1026,9 @@ int _finishSuiteRun({
     if (failed != null) {
       stderr.writeln(overruledExitMessage(testPath, failed));
       exitCode = 1;
-    } else if (!selecting && !_reportsATest(lines)) {
-      // What `package:test` itself ends such a run with. A filter or a shard
-      // may leave a suite nothing to run.
+    } else if (code == 0 && !_reportsATest(lines)) {
+      // `package:test` ends every run without a test with 79, also when a
+      // filter or a shard left nothing to run: a 0 is not its own.
       stderr.writeln(
         'dart_test: $testPath ran no test, although the process ended as if '
         'it had passed.',
