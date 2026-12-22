@@ -337,7 +337,7 @@ Future<void> _shape() async {
         ? File(_args['budget']!).readAsStringSync()
         : shapeBudget,
   );
-  final Map<String, int> counts = countByMnemonic(await _aquery(_app));
+  final Map<String, int> counts = countShapeActions(await _aquery(_app));
   for (final MapEntry<String, int> e
       in counts.entries.toList()..sort((a, b) => a.key.compareTo(b.key))) {
     stdout.writeln('${e.key} ${e.value}');

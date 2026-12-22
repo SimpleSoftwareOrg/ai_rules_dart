@@ -95,6 +95,14 @@ List<String> checkPackageChange(
   return problems;
 }
 
+/// Whether [label] belongs to a `rules_dart` SDK or toolchain repository, or to
+/// a Flutter-bundled `dart_toolchain` target (`declare_dart_sdk_toolchains`).
+bool isDartToolchainLabel(String label) => _dartToolchainLabel.hasMatch(label);
+
+final RegExp _dartToolchainLabel = RegExp(
+  r'^@@(?:ai_rules_dart\+\+dart\+[^/]+//|ai_rules_flutter\+\+flutter\+flutter_(?:darwin|linux|windows)-(?:arm64|x64)//:dart_toolchain(?:_cross_[a-z0-9_-]+)?$)',
+);
+
 /// The count of actions per mnemonic, from the actions of one configuration.
 Map<String, int> countByMnemonic(Iterable<Action> actions) {
   final counts = <String, int>{};
@@ -103,6 +111,10 @@ Map<String, int> countByMnemonic(Iterable<Action> actions) {
   }
   return counts;
 }
+
+/// The count of non-toolchain actions per mnemonic for `actions_check shape`.
+Map<String, int> countShapeActions(Iterable<Action> actions) =>
+    countByMnemonic(actions.where((a) => !isDartToolchainLabel(a.label)));
 
 /// `Mnemonic count` lines; `#` starts a comment.
 Map<String, int> parseBudget(String text) {
