@@ -23,6 +23,14 @@ def _hosted(version, sha):
         "version": version,
     }
 
+def _git(url, ref, path = "."):
+    return {
+        "dependency": "direct main",
+        "description": {"path": path, "resolved-ref": ref, "url": url},
+        "source": "git",
+        "version": "1.0.0",
+    }
+
 # As `dart pub get` writes them (the reader turns every scalar into a string).
 def _path(path, relative = "True"):
     return {"dependency": "direct overridden", "description": {"path": path, "relative": relative}, "source": "path", "version": "1.4.0"}
@@ -57,13 +65,17 @@ def _override_by_path_test_impl(ctx):
     env = unittest.begin(ctx)
     resolution = resolve_pub_packages([], [_tag({
         "crypto": _hosted("3.0.7", "1" * 64),
+        "git_pkg": _git("https://example.com/git_pkg.git", "a" * 40),
         "typed_data": _path("forks/typed_data"),
         "flutter": _SDK,
     })])
     asserts.equals(env, None, resolution.error)
     asserts.equals(env, ["crypto"], sorted(resolution.resolved.keys()), "only the hosted entry is fetched")
-    specs = pub_repo_specs(resolution, [_plans(["crypto"], {"crypto": ["typed_data", "flutter"]})], {})
-    asserts.equals(env, ["dart_pub__crypto", "pub_deps"], sorted(specs.keys()), "no repository for the path or the sdk package")
+    asserts.equals(env, ["git_pkg"], sorted(resolution.resolved_git.keys()), "the git entry is fetched")
+    specs = pub_repo_specs(resolution, [_plans(["crypto", "git_pkg"], {"crypto": ["typed_data", "flutter"]})], {})
+    asserts.equals(env, ["dart_pub__crypto", "dart_pub__git_pkg", "pub_deps"], sorted(specs.keys()), "no repository for the path or the sdk package")
+    asserts.equals(env, "pub_lock_package", specs["dart_pub__crypto"].rule, "hosted uses pub_lock_package")
+    asserts.equals(env, "pub_lock_git_package", specs["dart_pub__git_pkg"].rule, "git uses pub_lock_git_package")
     asserts.equals(
         env,
         ["@@//app/forks/typed_data:typed_data"],
@@ -71,7 +83,7 @@ def _override_by_path_test_impl(ctx):
         "the hosted package depends on the module's own target for the fork; the SDK edge is dropped",
     )
     hub = specs["pub_deps"].attrs
-    asserts.equals(env, ["crypto", "flutter", "typed_data"], hub["packages"])
+    asserts.equals(env, ["crypto", "flutter", "git_pkg", "typed_data"], hub["packages"])
     asserts.equals(env, {"typed_data": "@@//app/forks/typed_data:typed_data"}, hub["local_targets"])
     asserts.equals(env, ["flutter"], hub["unavailable"].keys())
     asserts.true(env, "flutter.pub" in hub["unavailable"]["flutter"], hub["unavailable"]["flutter"])

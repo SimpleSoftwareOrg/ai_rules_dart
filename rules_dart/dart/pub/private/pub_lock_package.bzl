@@ -218,6 +218,7 @@ def _pub_lock_write_build(ctx, rule_name):
             version = ctx.attr.version,
         ),
         env_keys = True,
+        library_digests = False,
     )
 
     ctx.file("BUILD.bazel", build_content)

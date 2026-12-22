@@ -586,6 +586,9 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs):
 # The Bazel feature that turns strict layering off.
 LAYERING_FEATURE = "dart_layering_check"
 
+# The Bazel feature that turns per-library digest files off for a module.
+LIBRARY_DIGESTS_FEATURE = "rules_dart_library_digests"
+
 def _direct_record_sources(deps):
     """Splits direct dependencies into owned record lists and facade transitive depsets."""
     direct = []
