@@ -4,7 +4,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//dart:defs.bzl", "dart_binary")
 load("//dart:providers.bzl", "DartCompileInfo", "DartTestRunnerSnapshotInfo")
-load("//dart/private:dart_binary.bzl", "binary_output_basename", "is_tool_bin_path", "snapshot_runner_files")
+load("//dart/private:dart_binary.bzl", "binary_output_basename", "is_tool_bin_path", "snapshot_launcher_substitutions", "snapshot_runner_files")
 load("//dart/private:dart_compile.bzl", "compile_quiet_flags", "get_compilation_mode_flags")
 load("//dart/private:dart_test.bzl", "dart_test_kernel")
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_snapshot")
@@ -56,6 +56,13 @@ def _exe_bare_off_windows_test_impl(ctx):
     # Off Windows, a native executable has no extension.
     env = unittest.begin(ctx)
     asserts.equals(env, "app", binary_output_basename("app", "exe", False))
+    return unittest.end(env)
+
+def _snapshot_launcher_line_ends_test_impl(ctx):
+    env = unittest.begin(ctx)
+    values = {"@KEY@": "value"}
+    asserts.equals(env, {"@KEY@": "value", "\n": "\r\n"}, snapshot_launcher_substitutions(values, True))
+    asserts.equals(env, values, snapshot_launcher_substitutions(values, False))
     return unittest.end(env)
 
 def _snapshot_modes_fixed_extensions_test_impl(ctx):
@@ -176,6 +183,27 @@ def _snapshot_launcher_binary_test_impl(ctx):
         "the snapshot output group exposes the raw snapshot",
     )
     asserts.equals(env, ctx.attr.expected_mode, target[DartCompileInfo].compile_mode)
+    launchers = [
+        a
+        for a in analysistest.target_actions(env)
+        if default_exe in a.outputs.to_list()
+    ]
+    asserts.equals(env, 1, len(launchers), "expected one launcher action")
+    asserts.equals(
+        env,
+        "\r\n" if default_exe.basename.endswith(".bat") else None,
+        launchers[0].substitutions.get("\n"),
+        "the .bat launcher has CRLF line ends, the .sh launcher LF",
+    )
+    if ctx.attr.expected_mode == "jit-snapshot":
+        substitutions = launchers[0].substitutions
+        asserts.true(
+            env,
+            substitutions["@RULES_DART_RUNNER@"].endswith(".quiet_vm"),
+            "the launcher looks up the quiet VM's directory, the only key of it in a runfiles manifest, got %s" % substitutions["@RULES_DART_RUNNER@"],
+        )
+        asserts.equals(env, "/bin/dartvm", substitutions["@RULES_DART_RUNNER_IN_DIR@"].removesuffix(".exe"))
+        asserts.equals(env, "/bin/dart", substitutions["@RULES_DART_CLI_IN_DIR@"].removesuffix(".exe"))
     return analysistest.end(env)
 
 _snapshot_launcher_binary_test = analysistest.make(
@@ -346,6 +374,7 @@ _test_runner_snapshot_training_flags_test = analysistest.make(_test_runner_snaps
 
 _exe_windows_test = unittest.make(_exe_gets_dot_exe_on_windows_test_impl)
 _exe_other_test = unittest.make(_exe_bare_off_windows_test_impl)
+_snapshot_launcher_line_ends_test = unittest.make(_snapshot_launcher_line_ends_test_impl)
 _snapshot_test = unittest.make(_snapshot_modes_fixed_extensions_test_impl)
 _quiet_test = unittest.make(_aot_modes_compile_quietly_test_impl)
 _exec_bin_path_test = unittest.make(_exec_bin_path_test_impl)
@@ -591,6 +620,7 @@ def dart_binary_test_suite(name):
     """
     _auto_mode_tests()
     _exe_windows_test(name = "dart_binary_exe_windows_test", size = "small")
+    _snapshot_launcher_line_ends_test(name = "dart_binary_snapshot_launcher_line_ends_test", size = "small")
     _exe_other_test(name = "dart_binary_exe_other_test", size = "small")
     _snapshot_test(name = "dart_binary_snapshot_test", size = "small")
     _quiet_test(name = "dart_binary_quiet_test", size = "small")
@@ -829,6 +859,7 @@ def dart_binary_test_suite(name):
             ":dart_binary_auto_kernel_opt_test",
             ":dart_binary_auto_kernel_refusal_test",
             ":dart_binary_exe_windows_test",
+            ":dart_binary_snapshot_launcher_line_ends_test",
             ":dart_binary_exe_other_test",
             ":dart_binary_snapshot_test",
             ":dart_binary_quiet_test",

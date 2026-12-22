@@ -294,6 +294,22 @@ def snapshot_runner_files(result):
     extra_files = [f for f in dlls if f.dirname == runner.dirname]
     return runner, extra_files
 
+def snapshot_launcher_substitutions(values, is_windows):
+    """Returns the template substitutions of a snapshot launcher.
+
+    The templates have LF line ends. In a batch file with LF line ends cmd.exe
+    misses `call` and `goto` labels, depending on their byte offsets, so the
+    `.bat` launcher gets CRLF.
+
+    Args:
+      values: dict of the placeholders' values, none with a line end.
+      is_windows: Whether the launcher is the `.bat`.
+
+    Returns:
+      The `substitutions` for `ctx.actions.expand_template`.
+    """
+    return values | {"\n": "\r\n"} if is_windows else values
+
 def _binary_snapshot_outputs(ctx, result):
     """The launcher-executable providers for `aot-snapshot` and `jit-snapshot`.
 
@@ -320,18 +336,22 @@ def _binary_snapshot_outputs(ctx, result):
         ctx.label.name + (".bat" if result.is_windows else ".sh"),
     )
     template = ctx.file._snapshot_launcher_bat if result.is_windows else ctx.file._snapshot_launcher_sh
-    runner_file = quiet_vm.dart if quiet_vm != None else runner
     runner_files = quiet_vm.files if quiet_vm != None else [runner]
+
+    # The runfiles manifest names the quiet VM's directory and none of the files in it.
+    quiet_vm_dir = quiet_vm.files[0].short_path if quiet_vm != None else ""
+    substitutions = snapshot_launcher_substitutions({
+        "@RULES_DART_RUNNER@": runfiles_path(runner_files[0], ctx.workspace_name),
+        "@RULES_DART_RUNNER_IN_DIR@": quiet_vm.dart.short_path.removeprefix(quiet_vm_dir) if quiet_vm != None else "",
+        "@RULES_DART_CLI_IN_DIR@": quiet_vm.cli.short_path.removeprefix(quiet_vm_dir) if quiet_vm != None else "",
+        "@RULES_DART_SNAPSHOT@": runfiles_path(result.output, ctx.workspace_name),
+        "@RULES_DART_VM_OPTIONS_FILE@": runfiles_path(vm_options_file, ctx.workspace_name),
+        "@RULES_DART_LEGACY_SERVICE@": "1" if quiet_vm != None and quiet_vm.legacy_service else "",
+    }, result.is_windows)
     ctx.actions.expand_template(
         template = template,
         output = launcher,
-        substitutions = {
-            "@RULES_DART_RUNNER@": runfiles_path(runner_file, ctx.workspace_name),
-            "@RULES_DART_SNAPSHOT@": runfiles_path(result.output, ctx.workspace_name),
-            "@RULES_DART_VM_OPTIONS_FILE@": runfiles_path(vm_options_file, ctx.workspace_name),
-            "@RULES_DART_CLI@": runfiles_path(quiet_vm.cli, ctx.workspace_name) if quiet_vm != None else "",
-            "@RULES_DART_LEGACY_SERVICE@": "1" if quiet_vm != None and quiet_vm.legacy_service else "",
-        },
+        substitutions = substitutions,
         is_executable = True,
     )
 
