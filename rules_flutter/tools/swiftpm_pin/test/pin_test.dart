@@ -119,7 +119,10 @@ void main() {
   );
 
   test('packages are evaluated in parallel', () async {
-    expect((await f.run(['--jobs', '4'])).code, 0);
+    expect(
+      (await f.run(['--jobs', '4'], env: {'STUB_MEET': 'package'})).code,
+      0,
+    );
     final List<String> par = [
       for (final String l in File('${f.log}.par').readAsLinesSync())
         if (l.contains('/checkouts/')) l.split(' ').first,
@@ -367,7 +370,8 @@ void main() {
 
   test('plugin manifests are evaluated in parallel', () async {
     final Map<String, String> env = f.environment()
-      ..['STUB_DATA'] = _addOtherPlugin(f);
+      ..['STUB_DATA'] = _addOtherPlugin(f)
+      ..['STUB_MEET'] = 'plugin';
     final err = StringBuffer();
     expect(await runWith(f, env, StringBuffer(), err), 0, reason: '$err');
     final List<String> par = [
