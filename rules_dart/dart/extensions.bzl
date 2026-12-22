@@ -12,7 +12,7 @@ names (the latest version will be picked for each name) and can register them as
 effectively overriding the default named toolchain due to toolchain resolution precedence.
 """
 
-load("//dart/private:chrome_headless_shell_repo.bzl", "chrome_headless_shell_repo")
+load("//dart/private:chrome_headless_shell_repo.bzl", "CHROME_HEADLESS_SHELL_REPOS", "chrome_headless_shell_repo")
 load("//dart/private:module_compiler_repo.bzl", "module_compiler_repositories")
 load("//dart/private:prebuilt_tools.bzl", "prebuilt_pub_scanner", "prebuilt_tools_repo", "prebuilt_tools_repositories", "prebuilt_tools_table")
 load("//dart/private:toolchain_selection.bzl", "select_toolchain_version", "toolchain_name_override_error")
@@ -113,9 +113,10 @@ def _toolchain_extension(module_ctx):
     module_compiler_repositories()
 
     # The pinned `chrome-headless-shell` for web tests (see
-    # `//dart/private:chrome_headless_shell_repo.bzl`). It is lazy: fetched
-    # only when a target uses it.
-    chrome_headless_shell_repo(name = "dart_chrome_headless_shell")
+    # `//dart/private:chrome_headless_shell_repo.bzl`). One repository per
+    # platform, each fetched only when a target for its platform uses it.
+    for platform, repo in CHROME_HEADLESS_SHELL_REPOS.items():
+        chrome_headless_shell_repo(name = repo, platform = platform)
 
     # The pinned `yaml2json` the pub rules read pubspec files with (see
     # `//dart/pub/private:yaml2json.bzl`); it resolves through this module's own

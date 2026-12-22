@@ -1,13 +1,12 @@
 """Repository rule for the hermetic Chrome for Testing headless shell and its runtime libraries.
 
-Downloads the pinned `chrome-headless-shell` build of Chrome for Testing for
-the host: `mac-arm64` or `mac-x64` on macOS, `linux64` on Linux x86_64. On
-Linux it also fetches the transitive closure of Debian 12 (bookworm) amd64
+Downloads the pinned `chrome-headless-shell` build of Chrome for Testing of one
+platform, `linux64`, `mac-arm64` or `mac-x64`, one repository each; the public
+labels `select` the repository of the target platform, so a client of any OS
+can build for Linux executors. For `linux64` it also fetches the transitive closure of Debian 12 (bookworm) amd64
 runtime shared libraries beyond glibc (`libc.so.6`, `libdl.so.2`, `libm.so.6`,
 `libpthread.so.0`) and the C++ runtime (`libgcc_s.so.1`, `libstdc++.so.6`);
-the macOS build needs nothing beyond the system's frameworks. A host without a
-pinned build (such as Linux arm64 or Windows) fails when the repository is
-fetched, naming the host and the supported hosts.
+the macOS build needs nothing beyond the system's frameworks.
 
 Note that Chromium's `debian_bullseye_amd64-sysroot` cannot be used at runtime:
 its `.so` files are link-only stubs whose relocation sections are zeroed out,
@@ -22,6 +21,50 @@ load(":download.bzl", "pinned_download_and_extract")
 visibility(["//dart/..."])
 
 CHROME_HEADLESS_SHELL_VERSION = "155.0.8059.84"
+
+# Chrome for Testing platform to the repository holding its build.
+CHROME_HEADLESS_SHELL_REPOS = {
+    "linux64": "dart_chrome_headless_shell_linux64",
+    "mac-arm64": "dart_chrome_headless_shell_mac_arm64",
+    "mac-x64": "dart_chrome_headless_shell_mac_x64",
+}
+
+# Target platform, as a `config_setting` of `//dart/private`, to the Chrome for
+# Testing platform that runs there.
+_PLATFORM_SETTINGS = {
+    Label("//dart/private:chrome_headless_shell_linux_x86_64"): "linux64",
+    Label("//dart/private:chrome_headless_shell_macos_arm64"): "mac-arm64",
+    Label("//dart/private:chrome_headless_shell_macos_x86_64"): "mac-x64",
+}
+
+_SUPPORTED = "linux x86_64, macos arm64 and macos x86_64"
+
+# `target_compatible_with` of what needs the browser: elsewhere a constraint no
+# platform has, whose name Bazel prints for a target asked for by name.
+CHROME_HEADLESS_SHELL_COMPATIBLE = select({
+    setting: []
+    for setting in _PLATFORM_SETTINGS
+} | {
+    "//conditions:default": [Label("//dart/private:chrome_headless_shell_requires_linux_x86_64_or_macos")],
+})
+
+def chrome_headless_shell_select(pattern, as_list = False):
+    """A `select` on the target platform over the per-platform repositories.
+
+    Args:
+        pattern: The value of a platform, with `%s` for its repository name.
+        as_list: Whether the value is a one-element list, as `srcs` takes it.
+
+    Returns:
+        The `select`; on any other platform it fails, naming the supported ones.
+    """
+    return select(
+        {
+            setting: [pattern % CHROME_HEADLESS_SHELL_REPOS[platform]] if as_list else pattern % CHROME_HEADLESS_SHELL_REPOS[platform]
+            for setting, platform in _PLATFORM_SETTINGS.items()
+        },
+        no_match_error = "chrome-headless-shell is pinned only for the target platforms " + _SUPPORTED + ".",
+    )
 
 CHROME_HEADLESS_SHELL_SHA256 = "a5d71b91aa996fef00517cd212b2dfb816b43055edefbe727e6fd562d4ae1f9c"
 
@@ -88,48 +131,6 @@ CHROME_RUNTIME_DEB_PACKAGES = (
     ("libzstd1", "pool/main/libz/libzstd/libzstd1_1.5.4+dfsg2-5_amd64.deb", "6315b5ac38b724a710fb96bf1042019398cb656718b1522279a5185ed39318fa"),
     ("zlib1g", "pool/main/z/zlib/zlib1g_1.2.13.dfsg-1_amd64.deb", "d7dd1d1411fedf27f5e27650a6eff20ef294077b568f4c8c5e51466dc7c08ce4"),
 )
-
-def chrome_headless_shell_host_error(os_name, os_arch):
-    """Returns why no headless shell is pinned for a host, or `None` when one is.
-
-    Args:
-        os_name: The host OS name, as `repository_ctx.os.name` gives it.
-        os_arch: The host CPU, as `repository_ctx.os.arch` gives it.
-
-    Returns:
-        `None` for a supported host, or a message naming the host and the
-        supported hosts.
-    """
-    name = os_name.lower()
-    arch = os_arch.lower()
-    if name.startswith("mac") or name.startswith("darwin"):
-        if arch in ("aarch64", "arm64", "x86_64", "amd64"):
-            return None
-    elif name.startswith("linux") and arch in ("x86_64", "amd64"):
-        return None
-    return (
-        "chrome-headless-shell has no pinned build for host %s/%s; " % (os_name, os_arch) +
-        "supported hosts are linux/x86_64 (linux64), macos/arm64 (mac-arm64) and macos/x86_64 (mac-x64)."
-    )
-
-def chrome_headless_shell_platform(os_name, os_arch):
-    """Returns the Chrome for Testing platform whose headless shell runs on a host.
-
-    Args:
-        os_name: The host OS name, as `repository_ctx.os.name` gives it.
-        os_arch: The host CPU, as `repository_ctx.os.arch` gives it.
-
-    Returns:
-        `"mac-arm64"` or `"mac-x64"` on macOS, `"linux64"` on Linux x86_64.
-    """
-    err = chrome_headless_shell_host_error(os_name, os_arch)
-    if err != None:
-        fail(err)
-    name = os_name.lower()
-    arch = os_arch.lower()
-    if name.startswith("mac") or name.startswith("darwin"):
-        return "mac-arm64" if arch in ("aarch64", "arm64") else "mac-x64"
-    return "linux64"
 
 def chrome_headless_shell_url(version, platform = "linux64"):
     """Returns the Chrome for Testing download URL of chrome-headless-shell for a platform.
@@ -242,7 +243,7 @@ filegroup(
 """
 
 def _chrome_headless_shell_repo_impl(repository_ctx):
-    platform = chrome_headless_shell_platform(repository_ctx.os.name, repository_ctx.os.arch)
+    platform = repository_ctx.attr.platform
     spec = validate_chrome_headless_shell_downloads(
         version = repository_ctx.attr.version,
         sha256 = repository_ctx.attr.sha256s.get(platform, ""),
@@ -277,15 +278,20 @@ def _chrome_headless_shell_repo_impl(repository_ctx):
 
 chrome_headless_shell_repo = repository_rule(
     _chrome_headless_shell_repo_impl,
-    doc = "Downloads Chrome for Testing chrome-headless-shell for the host (linux64, mac-arm64, mac-x64) and, on Linux, its pinned Debian runtime shared libraries.",
+    doc = "Downloads Chrome for Testing chrome-headless-shell of one platform and, for linux64, its pinned Debian runtime shared libraries.",
     attrs = {
+        "platform": attr.string(
+            mandatory = True,
+            values = sorted(CHROME_HEADLESS_SHELL_REPOS.keys()),
+            doc = "The Chrome for Testing platform to download.",
+        ),
         "version": attr.string(
             default = CHROME_HEADLESS_SHELL_VERSION,
             doc = "Chrome for Testing version (e.g. '155.0.8059.84').",
         ),
         "sha256s": attr.string_dict(
             default = CHROME_HEADLESS_SHELL_SHA256S,
-            doc = "Expected SHA-256 checksum of chrome-headless-shell-<platform>.zip, by Chrome for Testing platform. Required for the host's platform: a missing value fails the fetch.",
+            doc = "Expected SHA-256 checksum of chrome-headless-shell-<platform>.zip, by Chrome for Testing platform. Required for `platform`: a missing value fails the fetch.",
         ),
     },
 )

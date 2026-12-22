@@ -1,18 +1,11 @@
-# Chrome for Testing publishes no Windows build of chrome-headless-shell;
-# skipping the alias on Windows keeps the repository from being fetched there.
-config_setting(
-    name = "is_windows",
-    constraint_values = ["@platforms//os:windows"],
-)
+load("//dart/private:chrome_headless_shell_repo.bzl", "CHROME_HEADLESS_SHELL_COMPATIBLE", "chrome_headless_shell_select")
 
-# Internal to rules_flutter. No promise; may change in any release.
+# Internal to rules_flutter. No promise; may change in any release. The browser
+# of the target platform; skipped where Chrome for Testing has no build.
 alias(
     name = "chrome_headless_shell",
-    actual = "@dart_chrome_headless_shell//:chrome_headless_shell",
+    actual = chrome_headless_shell_select("@%s//:chrome_headless_shell"),
     tags = ["manual"],
-    target_compatible_with = select({
-        ":is_windows": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+    target_compatible_with = CHROME_HEADLESS_SHELL_COMPATIBLE,
     visibility = ["//visibility:public"],
 )
