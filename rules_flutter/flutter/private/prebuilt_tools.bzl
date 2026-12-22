@@ -31,7 +31,7 @@ pinned.
 load("@rules_dart//dart:providers.bzl", "DartCompileInfo")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:prebuilt_tools.bzl", "PREBUILT_TOOLS", "SNAPSHOT_TOOLS", "prebuilt_tools_table")
+load("@rules_dart//dart/internal:prebuilt_tools.bzl", "MODULE_COMPILER_ABI", "PREBUILT_TOOLS", "PREBUILT_TOOL_ABI", "SNAPSHOT_TOOLS", "prebuilt_tools_table")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:toolchains_repo.bzl", "HOST_PLATFORMS")
 
@@ -97,7 +97,7 @@ def _flutter_prebuilt_tool_set_impl(ctx):
         "dart_version": info.dart_sdk_version,
         "assets_tool": _stage(ctx, tool.snapshot, outputs),
         "module_compiler": _stage(ctx, info.dart_module_compiler, outputs),
-        "module_compiler_abi": 3,
+        "module_compiler_abi": MODULE_COMPILER_ABI,
         "tools": {},
     }
     for target in ctx.attr.tools:
@@ -110,8 +110,8 @@ def _flutter_prebuilt_tool_set_impl(ctx):
             "sdk_version": compiled.sdk_version,
             "file": _stage(ctx, target[DefaultInfo].files_to_run.executable, outputs),
         }
-        if name == "analyzer_summary":
-            entry["abi"] = 3
+        if name in PREBUILT_TOOL_ABI:
+            entry["abi"] = PREBUILT_TOOL_ABI[name]
         manifest["tools"][name] = entry
     for name, target in ctx.attr.dart_tools.items():
         compiled = target[DartCompileInfo]
@@ -124,8 +124,8 @@ def _flutter_prebuilt_tool_set_impl(ctx):
             "sdk_version": compiled.sdk_version,
             "file": _stage(ctx, target[DefaultInfo].files_to_run.executable, outputs),
         }
-        if name == "analyzer_summary":
-            entry["abi"] = 3
+        if name in PREBUILT_TOOL_ABI:
+            entry["abi"] = PREBUILT_TOOL_ABI[name]
         manifest["tools"][name] = entry
     missing = [n for n in FLUTTER_PREBUILT_TOOLS.keys() + DART_SNAPSHOT_TOOLS if n not in manifest["tools"]]
     if missing:

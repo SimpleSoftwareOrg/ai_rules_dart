@@ -20,15 +20,17 @@ Pins that:
   `flutter_prebuilt_test` (`flutter_test_runner`), `-c opt` release
   compilation (`kernel_filter`), web compilation (`web_guard`), and
   `dart_defines` (`defines_files`) analyze and build cleanly;
-- the literal `analyzer_summary` and module compiler ABIs in
-  `prebuilt_tools.bzl` equal rules_dart's `PREBUILT_TOOL_ABI` entry and
+- `prebuilt_set`'s `tools.json` gives each tool of rules_dart's
+  `PREBUILT_TOOL_ABI` that ABI, and `module_compiler_abi` is rules_dart's
   `MODULE_COMPILER_ABI`.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@rules_dart//dart:defs.bzl", "dart_test")
+
+# buildifier: disable=bzl-visibility
+load("@rules_dart//dart/internal:prebuilt_tools.bzl", "MODULE_COMPILER_ABI", "PREBUILT_TOOL_ABI")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_prebuilt_test", "flutter_test")
 load("//flutter:web.bzl", "flutter_web_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
@@ -309,6 +311,13 @@ def _prebuilt_set_outputs_test_impl(ctx):
         asserts.true(env, name in basenames, "prebuilt_set lacks %s, got %s" % (name, basenames))
     for name in DART_SNAPSHOT_TOOLS:
         asserts.true(env, (name + ".aot") in basenames, "prebuilt_set lacks %s.aot, got %s" % (name, basenames))
+    writes = [a for a in analysistest.target_actions(env) if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename == "tools.json"]
+    asserts.equals(env, 1, len(writes), "expected one tools.json write")
+    if writes:
+        manifest = json.decode(writes[0].content)
+        asserts.equals(env, MODULE_COMPILER_ABI, manifest["module_compiler_abi"])
+        tools = manifest["tools"]
+        asserts.equals(env, PREBUILT_TOOL_ABI, {name: tool["abi"] for name, tool in tools.items() if "abi" in tool})
     return analysistest.end(env)
 
 _prebuilt_set_outputs_test = analysistest.make(_prebuilt_set_outputs_test_impl)
@@ -398,26 +407,6 @@ def prebuilt_tools_test_suite(name):
         _archive_repo_manifest_test,
         _hub_repo_fallback_and_select_test,
         _module_extension_wiring_test,
-    )
-
-    dart_test(
-        name = name + "_abi",
-        size = "small",
-        data = [
-            "//flutter:providers.bzl",
-            "//flutter/private:prebuilt_tools",
-            "@rules_dart//dart/private:prebuilt_tools",
-            "@rules_dart//dart/pub:defs.bzl",
-        ],
-        env = {
-            "DART_ANCHOR": "$(rlocationpath @rules_dart//dart/pub:defs.bzl)",
-            "FLUTTER_ANCHOR": "$(rlocationpath //flutter:providers.bzl)",
-        },
-        main = "prebuilt_tools_abi_test.dart",
-        deps = [
-            "@rules_dart//dart/runfiles",
-            "@tool_deps//:test",
-        ],
     )
 
     _prebuilt_set_outputs_test(
@@ -536,7 +525,6 @@ def prebuilt_tools_test_suite(name):
         name = name,
         tests = [
             ":" + name + "_unit",
-            ":" + name + "_abi",
             ":" + name + "_prebuilt_set_outputs",
             ":" + name + "_hub_targets_build",
             ":" + name + "_flutter_test_tools",
