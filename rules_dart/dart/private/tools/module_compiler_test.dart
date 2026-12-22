@@ -17,7 +17,6 @@ import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'lib/worker_protocol.dart' show sha256Of;
-import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
 import 'worker_test_encode.dart';
 
@@ -6277,65 +6276,6 @@ class A {
       );
       expect(gone.exitCode, 1);
       expect(gone.output, contains('cannot take the module from the pack'));
-    });
-
-    test('--verify-prebuilt compares a hit with a compile', () async {
-      await fill();
-      final List<String> verify = [...look(), '--verify-prebuilt'];
-      await looks(verify, hit: true);
-      expect(
-        Directory('${_ws.path}/${bin('k8-fastbuild')}/pk.kmod.prebuilt')
-            .existsSync(),
-        isFalse,
-      );
-      // A pack with the right key and other bytes.
-      final Uint8List pack = _read('pk.pack');
-      final int size = ByteData.sublistView(pack).getUint32(8);
-      final index = jsonDecode(utf8.decode(pack.sublist(44, 44 + size))) as Map;
-      final key = (index['entries'] as Map).keys.single as String;
-      writePrebuiltPack('${_ws.path}/pk.pack', {
-        key: {
-          for (final MapEntry(key: name, :value) in outputs('pk').entries)
-            'bin/pk.$name': name == 'excluded'
-                ? utf8.encode('other')
-                : Uint8List.fromList(value),
-        },
-      });
-      final ({int exitCode, String output}) result = await send(worker, verify);
-      expect(result.exitCode, 1);
-      expect(
-        result.output,
-        allOf(contains('--verify-prebuilt'), contains('pk.excluded')),
-      );
-    });
-
-    test('--verify-prebuilt fails when there is nothing to compare', () async {
-      await fill();
-      Future<void> fails(List<String> request, String why) async {
-        final ({int exitCode, String output}) result = await send(
-          worker,
-          request,
-        );
-        expect(result.exitCode, 1, reason: result.output);
-        expect(result.output, contains(why));
-      }
-
-      final List<String> verify = [...look(), '--verify-prebuilt'];
-      await fails([
-        ...verify,
-        '--embed-sources',
-      ], 'nothing to compare: unknown');
-      await fails([
-        ...args('pk', deps: ['dep']),
-        '--verify-prebuilt',
-      ], 'no --prebuilt-module');
-      _edit('pk/lib/b.dart', 'A().run(x)', 'A().run(x) + 7');
-      await fails(verify, 'nothing to compare: the pack gave no module');
-      _edit('pk/lib/b.dart', 'A().run(x) + 7', 'A().run(x)');
-      final Uint8List bytes = _read('pk.pack');
-      bytes[bytes.length - 1] ^= 1;
-      File('${_ws.path}/pk.pack').writeAsBytesSync(bytes);
-      await fails(verify, 'pack of prebuilt modules is damaged');
     });
 
     test('fills no pack from a file that changed since its digest', () async {

@@ -17,10 +17,9 @@ import 'module_env.dart' show longPath;
 /// and the pack among the inputs.
 const String prebuiltPackFlag = '--prebuilt-module';
 
-/// The options that fill a pack and that check one. The key leaves them out,
+/// The option that fills a pack. The key leaves it out, as it does the pack,
 /// so the request that fills a pack has the key of the one that looks in it.
 const String packOutputFlag = '--pack-output';
-const String verifyPrebuiltFlag = '--verify-prebuilt';
 
 /// A request that has a key.
 ///
@@ -83,7 +82,6 @@ const _options = <String, _Value?>{
   '--unused-inputs-list': _Value.written,
   prebuiltPackFlag: _Value.source,
   packOutputFlag: _Value.text,
-  verifyPrebuiltFlag: null,
 };
 
 const _repeated = {
@@ -94,11 +92,7 @@ const _repeated = {
   '--own-source-file',
 };
 
-const Set<String> _ofThePack = {
-  prebuiltPackFlag,
-  packOutputFlag,
-  verifyPrebuiltFlag,
-};
+const Set<String> _ofThePack = {prebuiltPackFlag, packOutputFlag};
 
 final _plainText = RegExp(r'^[ -~]+$');
 final _sha256Text = RegExp(r'^[0-9a-f]{64}$');
