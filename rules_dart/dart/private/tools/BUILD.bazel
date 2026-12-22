@@ -189,7 +189,8 @@ dart_binary(
         "module_prebuilt.dart",
     ],
     main = "module_pack_merge.dart",
-    visibility = ["//visibility:public"],
+    # Only a release runs it, from the command line.
+    visibility = ["//visibility:private"],
 )
 
 dart_test(
