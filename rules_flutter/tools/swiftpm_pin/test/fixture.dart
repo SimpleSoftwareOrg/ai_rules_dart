@@ -57,7 +57,23 @@ case "$sub" in
   dump-package|describe)
     name=$(basename "$dir" | tr 'A-Z' 'a-z')
     if [ "$sub" = "dump-package" ]; then
-      echo "start $dir" >> "$STUB_LOG.par"; sleep 0.4; echo "end $dir" >> "$STUB_LOG.par"
+      echo "start $dir" >> "$STUB_LOG.par"
+      # STUB_MEET=package or =plugin: an evaluation of that kind ends only once a second one has
+      # started. One that stays alone gives up after 10 s, so work done one after the other still ends.
+      kind=plugin
+      case "$dir" in */checkouts/*) kind=package ;; esac
+      if [ "$kind" = "$STUB_MEET" ]; then
+        for _ in $(seq 200); do
+          if [ "$kind" = package ]; then
+            started=$(grep '^start ' "$STUB_LOG.par" | grep -c '/checkouts/')
+          else
+            started=$(grep '^start ' "$STUB_LOG.par" | grep -vc '/checkouts/')
+          fi
+          [ "$started" -ge 2 ] && break
+          sleep 0.05
+        done
+      fi
+      echo "end $dir" >> "$STUB_LOG.par"
       file="$name.dump.json"
     else
       file="$name.describe.json"
