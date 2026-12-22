@@ -12,7 +12,7 @@
 /// `FlutterApplePlistValues` (1 action, #476) renders declared `Info.plist` variables before `FlutterPlistMerge`.
 /// `FileWrite` 69 -> 81 (#1339): each module compile writes its closure (`<module>.closure`) to a file.
 /// `DartQuietVm` 2 (#829): each configuration of the Dart toolchain declares one, as `DartPatchSnapshot`; the app
-/// builds neither.
+/// builds neither. `ExecutableSymlink` 2 (#1534): the `dart` link beside each quiet VM, not built either.
 library;
 
 /// `Mnemonic count` lines.
@@ -31,6 +31,7 @@ DartKernel 26
 DartKernelLink 1
 DartPatchSnapshot 2
 DartQuietVm 2
+ExecutableSymlink 2
 FileWrite 81
 FlutterAppVersion 1
 FlutterAppleBundleVersion 1
