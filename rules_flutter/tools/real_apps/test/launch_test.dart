@@ -741,6 +741,51 @@ launch:
     );
   });
 
+  group('startSimulatorApp', () {
+    Future<({int pid, String? note})> start(
+      List<String?> answers, {
+      int? running,
+      bool ran = false,
+    }) => startSimulatorApp(
+      'a.b',
+      launch: () async => answers.removeAt(0),
+      pid: () async => running,
+      ran: () => ran,
+    );
+
+    test('an answer in time is one start, without a note', () async {
+      expect(await start(['a.b: 12\n']), (pid: 12, note: null));
+    });
+
+    test('a start that did not answer is tried again and noted', () async {
+      final ({int pid, String? note}) app = await start([null, 'a.b: 13\n']);
+      expect(app.pid, 13);
+      expect(app.note, contains('started on a second try'));
+    });
+
+    test('an app that runs is not started again', () async {
+      final ({int pid, String? note}) app = await start([null], running: 7);
+      expect(app.pid, 7);
+      expect(app.note, contains('but the app runs'));
+    });
+
+    test('an app that ran and ended stays a failure', () async {
+      final answers = <String?>[null, 'a.b: 13\n'];
+      await expectLater(
+        start(answers, ran: true),
+        throwsA(isA<RealAppException>()),
+      );
+      expect(answers, hasLength(1));
+    });
+
+    test('no answer twice fails', () async {
+      await expectLater(
+        start([null, null]),
+        throwsA(isA<RealAppException>()),
+      );
+    });
+  });
+
   group('pickSimulator', () {
     Map<String, Object?> runtime(
       String id,
@@ -878,6 +923,8 @@ class _FakeDevice implements LaunchDevice {
   Future<void> install(String built) async {}
   @override
   Future<int> start(String id) async => pids.first;
+  @override
+  String? startNote;
   @override
   Future<int?> pid(String id) async =>
       _pid < pids.length ? pids[_pid++] : pidsThen;

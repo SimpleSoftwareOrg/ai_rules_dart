@@ -138,6 +138,10 @@ launch:
   app's Dart runs in the JIT VM, not as the AOT code of a release build, and the app is not signed. Nothing here runs a
   release build's AOT snapshot or a signed app on iOS; that needs a device (#430).
 
+On a hosted Mac `simctl launch` once did not answer within 60 seconds. When that happens, an app that runs is watched
+as started, and one that does not is started a second time; the report says so. An app that had already run (its Dart VM
+service showed) and ended is not started again.
+
 The first screen counts only when all of these hold at once, checked every 3 seconds for at most 150 seconds:
 
 - **The same process runs.** A new process (a crash and a restart) fails the launch.
