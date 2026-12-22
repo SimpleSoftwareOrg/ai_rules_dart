@@ -16,6 +16,7 @@ import 'test_runner.dart'
         directVmCommand,
         groupExitMessage,
         junitXml,
+        overruledExitMessage,
         parseLauncherArgs,
         precompiledWithPackageConfig,
         reportedFailures,
@@ -478,11 +479,24 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(suite.report, isNot(contains('errors="0"')));
   });
 
+  // The process may end before the isolate has set its exit code to 0. The
+  // launcher prints nothing then, so its message has a test of its own.
   test('a failed case fails the run whatever exit code is left', () async {
     final _SuiteRun suite = await runSuite(['suite', '--fail-then-zero']);
     expect(suite.run.exitCode, 1, reason: suite.run.stdout);
-    expect(suite.run.stderr, contains('  fails and leaves an isolate behind'));
     expect(suite.report, contains('failures="1"'));
+  });
+
+  test('the message of an overruled exit code names the failed cases', () {
+    expect(
+      overruledExitMessage('dart_test: a_test.dart', ['one', 'two']),
+      allOf(
+        startsWith(
+          "dart_test: a_test.dart failed: package:test's report records a failure, ",
+        ),
+        endsWith('\n  one\n  two'),
+      ),
+    );
   });
 
   test('a skipped case still passes', () async {
