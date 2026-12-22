@@ -73,6 +73,10 @@ load(
     "required_flutter_kernel_tools",
 )
 load(
+    "//flutter/private:flutter_pub_package_helpers.bzl",
+    "LIBRARY_DIGESTS_FEATURE",
+)
+load(
     "//flutter/private:flutter_test_common.bzl",
     "flutter_test_bootstrap_action",
 )
@@ -1061,7 +1065,9 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     kmod = ctx.actions.declare_directory(stem + ".kmod")
     koutline, koutline_raw = _declare_outline(ctx, stem, ctx.label)
     digest_srcs = [s.file for s in spec.sources]
-    library_digests = declare_library_digests(ctx, stem, koutline, digest_srcs)
+
+    # Locked pub and SDK packages disable LIBRARY_DIGESTS_FEATURE so they skip them.
+    library_digests = declare_library_digests(ctx, stem, koutline, digest_srcs) if LIBRARY_DIGESTS_FEATURE not in ctx.disabled_features else None
     env = module_dart_env(ctx)
     extra_defines = [_REGISTRANT_DEFINE] if spec.package_name == "flutter" else []
     sdk_defines = sdk_dart_defines(flutter_sdk_info)

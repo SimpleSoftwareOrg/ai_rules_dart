@@ -270,6 +270,29 @@ def _flavour_fixup_outline_copy_impl(ctx):
     return analysistest.end(env)
 
 _flavour_fixup_outline_copy_test = analysistest.make(_flavour_fixup_outline_copy_impl, config_settings = _DBG)
+
+def _flavour_fixup_no_digests_impl(ctx):
+    """Per-flavour fix-up analyses when a dependency disables `_rules_dart_library_digests`."""
+    env = analysistest.begin(ctx)
+    fixups = _fixups(env)
+    no_digest_fixups = [a for a in fixups if any(["/no_digests.app_debug.flutter.kmod" in f.short_path for f in a.outputs.to_list()])]
+    dep_fixups = [a for a in fixups if any(["/no_digests_dep.app_debug.flutter.kmod" in f.short_path for f in a.outputs.to_list()])]
+    asserts.equals(env, 1, len(no_digest_fixups), "expected fix-up action for no_digests")
+    asserts.equals(env, 1, len(dep_fixups), "expected fix-up action for no_digests_dep")
+    if no_digest_fixups:
+        action = no_digest_fixups[0]
+        asserts.false(env, any([".klib" in f.path for f in action.outputs.to_list()]), "no .klib output on digest-less fix-up")
+        asserts.false(env, "--output-library-digests" in action.argv, "no --output-library-digests on digest-less fix-up")
+        at = action.argv.index("--fixup-of")
+        asserts.equals(env, "", action.argv[at + 6], "empty shared digests dir in --fixup-of")
+    if dep_fixups:
+        action = dep_fixups[0]
+        asserts.true(env, "--output-library-digests" in action.argv, "dependant fix-up keeps its digests")
+        asserts.false(env, "--input-library-digests" in action.argv, "no --input-library-digests for digest-less dep")
+        asserts.false(env, "--fixup-dep-digests" in action.argv, "no --fixup-dep-digests for digest-less dep")
+    return analysistest.end(env)
+
+_flavour_fixup_no_digests_test = analysistest.make(_flavour_fixup_no_digests_impl, config_settings = _DBG)
 _unshared_env_test = analysistest.make(
     _modular_env_impl,
     attrs = {"expected": attr.string_list(), "fixups": attr.bool(default = False), "embed_sources": attr.bool(default = True)},
@@ -993,4 +1016,13 @@ def debug_modular_app_test_suite(name):
         target_under_test = ":_modular_app_flavor_with_external",
     )
     tests.append(name + "_flavour_fixup_outline_copy")
+    flutter_application(
+        name = "_modular_app_flavor_no_digests",
+        **(_APP | {"deps": _DEPS + ["//flutter/tests/unused_inputs_fixture/no_digests_dep"], "flavor": "prod"})
+    )
+    _flavour_fixup_no_digests_test(
+        name = name + "_flavour_fixup_no_digests",
+        target_under_test = ":_modular_app_flavor_no_digests",
+    )
+    tests.append(name + "_flavour_fixup_no_digests")
     native.test_suite(name = name, tests = tests)

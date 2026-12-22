@@ -450,7 +450,7 @@ def _emit_scc_member_builds(ctx, member_names, parsed):
         apple_aliases.extend(_emit_single_member_build(ctx, name, p, plugin_block))
     return apple_aliases
 
-def _emit_scc_root_build(ctx, member_names, apple_aliases):
+def _emit_scc_root_build(ctx, member_names, apple_aliases, library_digests = False):
     """Writes the root `BUILD.bazel` file for the merged SCC spoke repository.
 
     Its dependencies are the extension's: every member's planned dependency
@@ -471,6 +471,7 @@ def _emit_scc_root_build(ctx, member_names, apple_aliases):
         dep_labels = sorted(outside_list),
         apple_aliases = sorted(apple_aliases),
         env_keys = True,
+        library_digests = library_digests,
     ))
 
 def _flutter_pub_scc_package_impl(ctx):
@@ -480,8 +481,9 @@ def _flutter_pub_scc_package_impl(ctx):
     parsed, _ = _parse_and_verify_scc_members(ctx, members, pubspecs)
     member_names = sorted(parsed.keys())
     apple_aliases = _emit_scc_member_builds(ctx, member_names, parsed)
-    _emit_scc_root_build(ctx, member_names, apple_aliases)
-    return ctx.repo_metadata(reproducible = not any([m.get("source", "hosted") == "path" for m in members]))
+    has_path = any([m.get("source", "hosted") == "path" for m in members])
+    _emit_scc_root_build(ctx, member_names, apple_aliases, library_digests = has_path)
+    return ctx.repo_metadata(reproducible = not has_path)
 
 flutter_pub_scc_package_impl = _flutter_pub_scc_package_impl
 

@@ -21,13 +21,14 @@ load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_ver
 load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
 load("//flutter/private:artifact_urls.bzl", "flutter_source_tarball_url", "require_sha256", "source_strip_prefix")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
+load("//flutter/private:flutter_pub_package_helpers.bzl", "NO_LIBRARY_DIGESTS_PACKAGE")
 load("//flutter/private:flutter_sky_engine_repo.bzl", "list_local_files")
 load("//flutter/private:local_sdk.bzl", "link_local_dir", "link_local_file", "resolve_local_sdk_root")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 
 visibility(["//flutter/..."])
 
-def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_keys = False):
+def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_keys = False, library_digests = True):
     """Generate BUILD content for a Flutter SDK spoke.
 
     The "flutter" package uses flutter_library (not dart_library) so that
@@ -60,6 +61,9 @@ def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_k
         hub_name: The hub whose `packages.bzl` filters the dependencies.
         env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
             `env_keys = ENV_KEYS` to the generated library target.
+        library_digests: When False, emit
+            `package(features = ["-_rules_dart_library_digests"])` so the
+            package declares no per-library digest files.
 
     Returns:
         BUILD.bazel content as a string.
@@ -72,12 +76,13 @@ def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_k
         hub_load = 'load("@{hub}//:packages.bzl", "hub_deps")\n'.format(hub = hub_name)
     env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
     env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
+    package_block = "" if library_digests else NO_LIBRARY_DIGESTS_PACKAGE
 
     if name == "flutter":
         return hub_load + env_keys_load + """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
 
-flutter_library(
+{package_block}flutter_library(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"]),
     resources = glob(
@@ -91,6 +96,7 @@ flutter_library(
 {env_keys}    visibility = ["//visibility:public"],
 )
 """.format(
+            package_block = package_block,
             name = name,
             deps = deps_block,
             language_version = language_version,
@@ -100,7 +106,7 @@ flutter_library(
     return hub_load + env_keys_load + """\
 load("@rules_dart//dart:defs.bzl", "dart_library")
 
-dart_library(
+{package_block}dart_library(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"]),
     resources = glob(
@@ -114,6 +120,7 @@ dart_library(
 {env_keys}    visibility = ["//visibility:public"],
 )
 """.format(
+        package_block = package_block,
         name = name,
         deps = deps_block,
         language_version = language_version,
@@ -237,6 +244,7 @@ def _flutter_sdk_package_impl(repository_ctx):
         language_version = language_version,
         hub_name = repository_ctx.attr.hub_name,
         env_keys = True,
+        library_digests = False,
     ))
 
     return download_mode_metadata(repository_ctx)

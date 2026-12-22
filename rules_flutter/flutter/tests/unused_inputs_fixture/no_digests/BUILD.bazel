@@ -1,0 +1,15 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+package(features = ["-_rules_dart_library_digests"])
+
+dart_library(
+    name = "no_digests",
+    package_name = "unused_no_digests",
+    srcs = ["lib/a.dart"],
+    visibility = ["//flutter/tests:__subpackages__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

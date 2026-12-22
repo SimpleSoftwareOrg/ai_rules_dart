@@ -502,6 +502,66 @@ _library_digests_test = analysistest.make(
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 
+def _no_library_digests_test_impl(ctx):
+    """A module with `_rules_dart_library_digests` disabled emits no digests."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, target[FlutterKernelModuleInfo].kernel_info.library_digests, "feature off passes library_digests = None")
+    compiles = [
+        a
+        for a in target[_ActionsInfo].actions
+        if a.mnemonic == "DartKernel" and [f for f in a.outputs.to_list() if f.basename == "no_digests.flutter.kmod"]
+    ]
+    asserts.equals(env, 1, len(compiles), "the aspect compiles one module of :no_digests")
+    if compiles:
+        action = compiles[0]
+        outputs = [f.short_path for f in action.outputs.to_list()]
+        asserts.false(env, any([".klib/" in p or p.endswith(".klib") for p in outputs]), "no .klib outputs when feature is disabled: %s" % outputs)
+        argv = _request_argv(target[_ActionsInfo].actions, action)
+        asserts.false(env, "--output-library-digests" in argv, "no --output-library-digests when feature is disabled")
+        asserts.false(env, "--name-shards" in argv, "no --name-shards when feature is disabled")
+        asserts.false(env, "--library-digest" in argv, "no --library-digest when feature is disabled")
+    return analysistest.end(env)
+
+_no_library_digests_test = analysistest.make(
+    _no_library_digests_test_impl,
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
+def _no_library_digests_dependant_test_impl(ctx):
+    """A dependant of a digest-less module keeps its own digests and reads the dep's whole outline."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.true(env, target[FlutterKernelModuleInfo].kernel_info.library_digests != None, "dependant keeps its own library digests")
+    compiles = [
+        a
+        for a in target[_ActionsInfo].actions
+        if a.mnemonic == "DartKernel" and [f for f in a.outputs.to_list() if f.basename == "no_digests_dep.flutter.kmod"]
+    ]
+    asserts.equals(env, 1, len(compiles), "the aspect compiles one module of :no_digests_dep")
+    if compiles:
+        action = compiles[0]
+        argv = _request_argv(target[_ActionsInfo].actions, action)
+        outputs = [f.short_path for f in action.outputs.to_list()]
+        asserts.true(env, any(["no_digests_dep.flutter.klib/" in p for p in outputs]), "dependant writes its own library digests: %s" % outputs)
+        asserts.true(env, "--output-library-digests" in argv, "dependant writes its own library digests")
+        asserts.false(env, "--input-library-digests" in argv, "no --input-library-digests for a dependency without digests")
+        inputs = [f.short_path for f in action.inputs.to_list()]
+        asserts.false(env, any(["no_digests.flutter.klib" in p for p in inputs]), "no digest inputs for dep without digests: %s" % inputs)
+        asserts.true(
+            env,
+            any(["no_digests.flutter.koutline" in p for p in inputs]),
+            "dependant still reads dep outline: %s" % inputs,
+        )
+    return analysistest.end(env)
+
+_no_library_digests_dependant_test = analysistest.make(
+    _no_library_digests_dependant_test_impl,
+    config_settings = _DBG,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
 def _closed_outlines_test_impl(ctx):
     """With `--@rules_dart//dart:closed_outlines` a module writes its closure and names its direct dependencies' outlines."""
     env = analysistest.begin(ctx)
@@ -1115,6 +1175,14 @@ def unused_inputs_test_suite(name):
     _library_digests_test(
         name = name + "_library_digests",
         target_under_test = "//flutter/tests/unused_inputs_fixture/a",
+    )
+    _no_library_digests_test(
+        name = name + "_no_library_digests",
+        target_under_test = "//flutter/tests/unused_inputs_fixture/no_digests",
+    )
+    _no_library_digests_dependant_test(
+        name = name + "_no_library_digests_dependant",
+        target_under_test = "//flutter/tests/unused_inputs_fixture/no_digests_dep",
     )
     _closed_outlines_test(
         name = name + "_closed_outlines",

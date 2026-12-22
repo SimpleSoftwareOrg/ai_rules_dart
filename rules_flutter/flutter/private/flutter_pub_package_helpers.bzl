@@ -15,6 +15,12 @@ load("//flutter/private:starlark_literal.bzl", "starlark_string_literal")
 
 visibility(["//flutter/..."])
 
+# Must match `LIBRARY_DIGESTS_FEATURE` in @rules_dart//dart/private:kernel_library_state.bzl;
+# spelled here so released rules_flutter runs with rules_dart 1.4.1 and pub
+# repository rules do not load analysis-time `.bzl` files.
+LIBRARY_DIGESTS_FEATURE = "_rules_dart_library_digests"
+NO_LIBRARY_DIGESTS_PACKAGE = 'package(features = ["-%s"])\n\n' % LIBRARY_DIGESTS_FEATURE
+
 # The package's own files an app's asset bundle reads, besides what its
 # pubspec names and `lib/` (the spoke's `srcs` and `resources`, which an
 # app's `packages/<name>/...` entry reaches through the package config): the
