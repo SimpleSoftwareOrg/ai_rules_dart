@@ -8,6 +8,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
 - `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
+- `dart_test_group`: Experimental. Runs several `dart_test` files in one `package:test` process.
 - `dart_web_test`: Runs a `package:test` suite in headless Chrome (dart2js).
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
@@ -38,6 +39,7 @@ load("//dart/private:dart_link_hook.bzl", _dart_link_hook = "dart_link_hook")
 load("//dart/private:dart_package_member.bzl", _dart_package_member = "dart_package_member")
 load("//dart/private:dart_package_metadata.bzl", _dart_package_metadata = "dart_package_metadata")
 load("//dart/private:dart_test.bzl", _dart_test = "dart_test", _dart_test_from_pubspec = "from_pubspec_dart_test")
+load("//dart/private:dart_test_group.bzl", _dart_group_test = "dart_group_test")
 load("//dart/private:dart_web_application.bzl", _dart_js_binary = "dart_js_binary", _dart_wasm_binary = "dart_wasm_binary")
 load("//dart/private:dart_web_test.bzl", _dart_web_test = "dart_web_test")
 load("//dart/private:project_defaults.bzl", "project_identity", "project_language_version", "project_of", "project_test_dir", "project_test_files")
@@ -107,6 +109,30 @@ def dart_test(name, **kwargs):
         _dart_test(name = name, **kwargs)
     else:
         _dart_test_from_pubspec(name = name, **kwargs)
+
+def dart_test_group(name, concurrency = 4, tags = [], **kwargs):
+    """Experimental. Runs the files of several `dart_test` targets in one `package:test` process.
+
+    For full runs of many small files: what a test process costs to start is
+    paid once, not once per file. Each file keeps its own isolate, annotations
+    and results. The group compiles nothing and reuses the members' kernels.
+    A file that calls `exit()` or changes `Directory.current` affects the
+    others. An edit of one file reruns every file of the group, so keep the
+    separate targets for editing: the members stay targets of their own.
+
+    Args:
+      name: The target's name.
+      concurrency: Experimental. How many files run at a time. Over 1, the
+        target gets a `cpu:<concurrency>` tag, so Bazel reserves as many CPUs.
+      tags: The target's tags.
+      **kwargs: `tests`, the `dart_test` targets, and the common test
+        attributes (`size`, `timeout`, `shard_count`, `flaky`).
+    """
+    if type(concurrency) == "select":
+        fail("dart_test_group %s: `concurrency` takes a number, not `select()`: the `cpu:` tag is written from it" % name)
+    if concurrency > 1 and not [tag for tag in tags if tag.startswith("cpu:")]:
+        tags = tags + ["cpu:%d" % concurrency]
+    _dart_group_test(name = name, concurrency = concurrency, tags = tags, **kwargs)
 
 dart_package_member = _dart_package_member
 dart_package_metadata = _dart_package_metadata

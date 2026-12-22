@@ -12,6 +12,7 @@ _DOC_EXTRACTS = [
     ":dart_library_rule.doc_extract",
     ":dart_providers.doc_extract",
     ":dart_repositories.doc_extract",
+    ":dart_test_group_rule.doc_extract",
     ":dart_test_rule.doc_extract",
     ":dart_toolchain.doc_extract",
     ":dart_utils.doc_extract",
@@ -76,6 +77,13 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
+    name = "dart_test_group_rule.doc_extract",
+    src = "//dart/private:dart_test_group.bzl",
+    symbol_names = ["dart_group_test"],
+    deps = ["//dart/private:dart_test_group"],
+)
+
+starlark_doc_extract(
     name = "dart_extensions.doc_extract",
     src = "//dart:extensions.bzl",
     deps = ["//dart:extensions"],
@@ -130,8 +138,8 @@ _DECLARED_EXTRACTS = [
 ]
 
 _ = (
-    None if len(_DECLARED_EXTRACTS) == 15 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
-        "expected 15 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
+    None if len(_DECLARED_EXTRACTS) == 16 and sorted(_DECLARED_EXTRACTS) == sorted(_DOC_EXTRACTS) else fail(
+        "expected 16 starlark_doc_extract targets matching _DOC_EXTRACTS, found {}".format(
             len(_DECLARED_EXTRACTS),
         ),
     )

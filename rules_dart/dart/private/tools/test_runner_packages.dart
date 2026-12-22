@@ -174,14 +174,16 @@ String runtimePackageConfig({
   required String? manifest,
   required String? workspace,
   List<String>? manifestLines,
+  List<String>? rootsKeys,
 }) {
+  // A group names one list per member; a single test names its own.
   final String? key = env['RULES_DART_PACKAGE_ROOTS'];
-  if (key == null || key.isEmpty || workspace == null) {
-    return packageConfigJson(const {});
-  }
-  final List<PackageRoot> roots = parsePackageRoots(
-    File(runfiles.rlocation(key)).readAsLinesSync(),
-  );
+  final List<String> keys =
+      rootsKeys ?? [if (key != null && key.isNotEmpty) key];
+  if (keys.isEmpty || workspace == null) return packageConfigJson(const {});
+  final List<PackageRoot> roots = parsePackageRoots([
+    for (final k in keys) ...File(runfiles.rlocation(k)).readAsLinesSync(),
+  ]);
   final String? tree = env['RUNFILES_DIR'];
   return packageConfigJson(
     stagedLibDirs(

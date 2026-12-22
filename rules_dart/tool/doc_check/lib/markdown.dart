@@ -83,6 +83,12 @@ const Map<String, List<ForwardedRuleSpec>> defaultDartForwardedRules = {
       symbolName: 'dart_test',
     ),
   ],
+  '//dart:defs.bzl#dart_test_group': [
+    ForwardedRuleSpec(
+      fileLabel: '//dart/private:dart_test_group.bzl',
+      symbolName: 'dart_group_test',
+    ),
+  ],
   '//dart:repositories.bzl#dart_register_toolchains': [
     ForwardedRuleSpec(
       fileLabel: '//dart:repositories.bzl',
