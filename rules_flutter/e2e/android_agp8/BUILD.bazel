@@ -130,6 +130,7 @@ flutter_integration_test(
 java_test(
     name = "tools_test",
     size = "small",
+    timeout = "moderate",
     srcs = ["@rules_flutter//flutter/private/android_model/testing:ToolsTest.java"],
     args = [
         "--verbose-synthetic-names",

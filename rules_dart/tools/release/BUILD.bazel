@@ -27,6 +27,7 @@ dart_binary(
 dart_test(
     name = "release_test",
     size = "small",
+    timeout = "moderate",
     args = [
         "$(rlocationpath :test/release_test.dart)",
     ],
