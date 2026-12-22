@@ -353,11 +353,9 @@ void main(List<String> args) {
       final _Request looks = recorded.copy()
         ..arguments.addAll([prebuiltPackFlag, 'flutter.pack'])
         ..inputs['flutter.pack'] = _digest('a pack');
-      final _Request verifies = looks.copy()..arguments.add(verifyPrebuiltFlag);
       expect(fills.key, base, reason: fills.reason);
       expect(looks.key, base, reason: looks.reason);
-      expect(verifies.key, base, reason: verifies.reason);
-      for (final twice in [fills, verifies]) {
+      for (final twice in [fills, looks]) {
         twice.arguments.add(twice.arguments[twice.arguments.length - 1]);
         expect(twice.key, isNull);
       }

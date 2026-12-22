@@ -241,8 +241,6 @@ class Request {
           prebuiltPack = value(++i);
         case packOutputFlag:
           packOutput = value(++i);
-        case verifyPrebuiltFlag:
-          verifyPrebuilt = true;
         case '--check-env-keys':
           checkEnvKeys = true;
         case '--env-key':
@@ -528,11 +526,9 @@ class Request {
   String? unusedInputs;
 
   /// A pack to take the module from (`--prebuilt-module`) or to write it to
-  /// (`--pack-output`), and whether to compile on a hit too and compare
-  /// (`--verify-prebuilt`). See `module_prebuilt.dart`.
+  /// (`--pack-output`). See `module_prebuilt.dart`.
   String? prebuiltPack;
   String? packOutput;
-  bool verifyPrebuilt = false;
 
   /// The directory the module writes its library digests under
   /// (`--output-library-digests`): one file per key of
@@ -1143,19 +1139,12 @@ class Compiler {
       // The key is made of the arguments as they came.
       PrebuiltRequest? prebuilt;
       final bool fills = rawArgs.contains(packOutputFlag);
-      final bool verifies = rawArgs.contains(verifyPrebuiltFlag);
-      if (fills || verifies || rawArgs.contains(prebuiltPackFlag)) {
+      if (fills || rawArgs.contains(prebuiltPackFlag)) {
         var whyNot = '';
         prebuilt = _prebuiltRequest(rawArgs, digests, (why) => whyNot = why);
         if (prebuilt == null) {
           if (fills) {
             log.writeln('$_tool: no pack: $whyNot');
-            return 1;
-          }
-          if (verifies) {
-            log.writeln(
-              '$_tool: --verify-prebuilt: nothing to compare: $whyNot',
-            );
             return 1;
           }
           _timing
@@ -1307,17 +1296,11 @@ class Compiler {
     );
   }
 
-  /// Writes the outputs the pack of [request] has below [into], and returns
-  /// whether it has them. A damaged pack has none, and [log] says so.
-  bool _extract(
-    Request request,
-    PrebuiltRequest prebuilt,
-    String into,
-    StringBuffer log,
-  ) {
+  /// Writes the outputs the pack of [request] has, and returns whether it has
+  /// them. A damaged pack has none, and [log] says so.
+  bool _extract(Request request, PrebuiltRequest prebuilt, StringBuffer log) {
     try {
-      return PrebuiltPack.open(request.prebuiltPack!)
-          .extract(prebuilt, into: into);
+      return PrebuiltPack.open(request.prebuiltPack!).extract(prebuilt);
     } on FormatException catch (e) {
       log.writeln(
         '$_tool: the pack of prebuilt modules is damaged: ${e.message}',
@@ -1416,31 +1399,6 @@ class Compiler {
     return 0;
   }
 
-  /// Compares the compiled outputs with those of the pack, below [scratch]:
-  /// null when they are the same (`--verify-prebuilt`).
-  String? _verifyPrebuilt(PrebuiltRequest prebuilt, String scratch) {
-    final differ = <String>[];
-    for (final String output in prebuilt.outputs) {
-      final String path = '${prebuilt.root}/$output';
-      final Map<String, Uint8List> packed = _filesBelow('$scratch/$path');
-      final Map<String, Uint8List> built = _filesBelow(path);
-      for (final String name in {
-        ...packed.keys,
-        ...built.keys,
-      }.toList()..sort()) {
-        if (!_sameObjects(packed[name], built[name])) {
-          differ.add(name.isEmpty ? path : '$path/$name');
-        }
-      }
-    }
-    if (differ.isEmpty) {
-      Directory(scratch).deleteSync(recursive: true);
-      return null;
-    }
-    return '$_tool: --verify-prebuilt: the pack (kept in $scratch) differs '
-        'from the compile:\n  ${differ.join('\n  ')}';
-  }
-
   /// One compile of [request], its diagnostics and the front end's prints in
   /// [log].
   ///
@@ -1454,36 +1412,19 @@ class Compiler {
     StringBuffer log, {
     PrebuiltRequest? prebuilt,
   }) async {
-    String? packed;
-    if (request.verifyPrebuilt && request.prebuiltPack == null) {
-      log.writeln('$_tool: --verify-prebuilt: no $prebuiltPackFlag');
-      return 1;
-    }
     if (prebuilt != null) {
       if (request.packOutput != null) {
         return _fillPack(request, prebuilt, digests, log);
       }
-      final String into = request.verifyPrebuilt
-          ? '${request.output}.prebuilt'
-          : '.';
       final bool hit;
       try {
-        hit = _extract(request, prebuilt, into, log);
+        hit = _extract(request, prebuilt, log);
       } on Exception catch (e) {
         log.writeln('$_tool: cannot take the module from the pack: $e');
         return 1;
       }
       _timing?.fact('prebuilt', hit ? 'hit' : 'miss');
-      if (request.verifyPrebuilt) {
-        if (!hit) {
-          log.writeln(
-            '$_tool: --verify-prebuilt: nothing to compare: the pack gave no '
-            'module for this request',
-          );
-          return 1;
-        }
-        packed = into;
-      } else if (hit) {
+      if (hit) {
         // The outputs are not those of a kept module's last compile.
         if (_modules.keys.contains(request.output)) {
           _dropModule(request.output!, 'prebuilt: it came from a pack since');
@@ -1536,13 +1477,6 @@ class Compiler {
     }
     if (code == 0 && verifyDepEdit && _seedReport != null) {
       final String? difference = await _verifySeeded(request, digests);
-      if (difference != null) {
-        log.writeln(difference);
-        return 1;
-      }
-    }
-    if (code == 0 && packed != null) {
-      final String? difference = _verifyPrebuilt(prebuilt!, packed);
       if (difference != null) {
         log.writeln(difference);
         return 1;
