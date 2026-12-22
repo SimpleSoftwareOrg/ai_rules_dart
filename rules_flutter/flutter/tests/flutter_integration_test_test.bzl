@@ -1,6 +1,7 @@
-"""Unit tests for `flutter_integration_test`, `chrome_headless_shell_repo`, `linux_headless_runtime_repo`, and `android_headless_runtime_repo`."""
+"""Unit tests for `flutter_integration_test`, `chrome_headless_shell_alias_repo`, `linux_headless_runtime_repo`, and `android_headless_runtime_repo`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "flutter_integration_test")
 load(
@@ -18,15 +19,11 @@ load(
 )
 load(
     "//flutter/private:chrome_headless_shell_repo.bzl",
-    "CHROME_HEADLESS_SHELL_SHA256",
-    "CHROME_HEADLESS_SHELL_SHA256S",
-    "CHROME_HEADLESS_SHELL_VERSION",
-    "CHROME_RUNTIME_DEB_PACKAGES",
-    "chrome_headless_shell_platform",
-    "chrome_headless_shell_url",
-    "validate_chrome_headless_shell_downloads",
+    "CHROME_HEADLESS_SHELL_ALIASES",
+    "CHROME_HEADLESS_SHELL_DEPRECATED",
+    "chrome_headless_shell_alias_repo_impl",
 )
-load("//flutter/private:flutter_integration_test.bzl", "flutter_integration_test_with_projects")
+load("//flutter/private:flutter_integration_test.bzl", "WEB_TEST_COMPATIBLE", "flutter_integration_test_with_projects")
 load(
     "//flutter/private:flutter_integration_test_android.bzl",
     "ANDROID_TEST_EXECUTION_REQUIREMENTS",
@@ -59,42 +56,63 @@ _DBG = {
     str(Label("//flutter:profile")): False,
 }
 
-def _chrome_headless_shell_pins_test_impl(ctx):
+def _chrome_headless_shell_alias_repo_test_impl(ctx):
+    """`@flutter_chrome_headless_shell` holds only aliases of rules_dart's browser."""
     env = unittest.begin(ctx)
-    asserts.equals(env, "155.0.8059.84", CHROME_HEADLESS_SHELL_VERSION)
+    files = {}
+    metadata = chrome_headless_shell_alias_repo_impl(struct(
+        file = lambda path, content: files.update({path: content}),
+        repo_metadata = lambda reproducible: struct(reproducible = reproducible),
+    ))
+    asserts.true(env, metadata.reproducible)
+    build = files["BUILD.bazel"]
+    for name, label in {
+        "all_files": "//dart/internal:chrome_headless_shell_all_files",
+        "browser/chrome-headless-shell": "//dart/web:chrome_headless_shell",
+        "chrome_headless_shell": "//dart/web:chrome_headless_shell",
+        "fonts/fonts.conf": "//dart/internal:chrome_headless_shell_fonts_conf",
+    }.items():
+        asserts.equals(env, str(Label("@rules_dart" + label)), CHROME_HEADLESS_SHELL_ALIASES[name])
+        asserts.true(env, "name = %r,\n    actual = %r,\n    visibility" % (name, CHROME_HEADLESS_SHELL_ALIASES[name]) in build, build)
+    asserts.equals(env, ["browser_files", "runtime_libs"], CHROME_HEADLESS_SHELL_DEPRECATED)
+    for name in CHROME_HEADLESS_SHELL_DEPRECATED:
+        expected = "name = %r,\n    actual = %r,\n    deprecation = \"Deprecated. Use `@flutter_chrome_headless_shell//:all_files`" % (name, CHROME_HEADLESS_SHELL_ALIASES["all_files"])
+        asserts.true(env, expected in build, build)
+    return unittest.end(env)
+
+def _web_browser_from_rules_dart_test_impl(ctx):
+    """A web integration test runs the browser of rules_dart's repository."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    repos = {
+        f.basename: f.owner.repo_name
+        for f in target[DefaultInfo].default_runfiles.files.to_list()
+        if f.basename in ("chrome-headless-shell", "fonts.conf")
+    }
+    asserts.equals(env, ["chrome-headless-shell", "fonts.conf"], sorted(repos.keys()))
+    for repo in repos.values():
+        asserts.true(env, "+dart_chrome_headless_shell_" in repo, repo)
+    return analysistest.end(env)
+
+_ProbedConstraintsInfo = provider(
+    doc = "The constraints a `target_compatible_with` select resolved to.",
+    fields = ["constraints"],
+)
+
+_web_test_compatible_probe = rule(
+    implementation = lambda ctx: [_ProbedConstraintsInfo(constraints = ctx.attr.constraints)],
+    attrs = {"constraints": attr.label_list()},
+)
+
+def _web_test_compatible_test_impl(ctx):
+    """`WEB_TEST_COMPATIBLE` adds its unsatisfiable constraint exactly on hosts without a pinned browser."""
+    env = analysistest.begin(ctx)
     asserts.equals(
         env,
-        "a5d71b91aa996fef00517cd212b2dfb816b43055edefbe727e6fd562d4ae1f9c",
-        CHROME_HEADLESS_SHELL_SHA256,
+        ctx.attr.expected,
+        [c.label.name for c in analysistest.target_under_test(env)[_ProbedConstraintsInfo].constraints],
     )
-    asserts.true(env, CHROME_HEADLESS_SHELL_VERSION in chrome_headless_shell_url(CHROME_HEADLESS_SHELL_VERSION))
-    asserts.true(env, len(CHROME_RUNTIME_DEB_PACKAGES) >= 40)
-    validated = validate_chrome_headless_shell_downloads(
-        CHROME_HEADLESS_SHELL_VERSION,
-        CHROME_HEADLESS_SHELL_SHA256,
-    )
-    asserts.equals(env, CHROME_HEADLESS_SHELL_SHA256, validated.browser_sha256)
-    asserts.equals(env, len(CHROME_RUNTIME_DEB_PACKAGES), len(validated.runtime_debs))
-    for entry in validated.runtime_debs:
-        asserts.equals(env, 64, len(entry.sha256))
-    asserts.equals(env, "chrome-headless-shell-linux64", validated.strip_prefix)
-
-    # A Mac host fetches the Mac build: a Linux binary does not run there.
-    asserts.equals(env, "mac-arm64", chrome_headless_shell_platform("mac os x", "aarch64"))
-    asserts.equals(env, "mac-x64", chrome_headless_shell_platform("mac os x", "x86_64"))
-    asserts.equals(env, "linux64", chrome_headless_shell_platform("linux", "amd64"))
-    asserts.equals(env, CHROME_HEADLESS_SHELL_SHA256, CHROME_HEADLESS_SHELL_SHA256S["linux64"])
-    for platform in ("mac-arm64", "mac-x64"):
-        mac = validate_chrome_headless_shell_downloads(
-            CHROME_HEADLESS_SHELL_VERSION,
-            CHROME_HEADLESS_SHELL_SHA256S[platform],
-            platform = platform,
-        )
-        asserts.true(env, mac.browser_url.endswith("/%s/chrome-headless-shell-%s.zip" % (platform, platform)))
-        asserts.equals(env, "chrome-headless-shell-" + platform, mac.strip_prefix)
-        asserts.equals(env, 64, len(mac.browser_sha256))
-        asserts.equals(env, [], mac.runtime_debs)
-    return unittest.end(env)
+    return analysistest.end(env)
 
 def _linux_headless_runtime_pins_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -389,7 +407,7 @@ def _missing_main_fails_test_impl(ctx):
     asserts.expect_failure(env, "specify `main`")
     return analysistest.end(env)
 
-_t0_test = unittest.make(_chrome_headless_shell_pins_test_impl)
+_t0_test = unittest.make(_chrome_headless_shell_alias_repo_test_impl)
 _t1_test = unittest.make(_bootstrap_with_integration_test_pkg_test_impl)
 _t2_test = unittest.make(_bootstrap_without_integration_test_pkg_test_impl)
 _t3_test = unittest.make(_linux_headless_runtime_pins_test_impl)
@@ -433,6 +451,42 @@ _android_internal_manual_tag_test = analysistest.make(
     config_settings = _DBG,
 )
 missing_main_fails_test = _missing_main_fails_test
+_web_browser_from_rules_dart_test = analysistest.make(
+    _web_browser_from_rules_dart_test_impl,
+    config_settings = _DBG,
+)
+_web_compatible_linux_arm64_test = analysistest.make(
+    _web_test_compatible_test_impl,
+    attrs = {"expected": attr.string_list()},
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_arm64"))},
+)
+_web_compatible_linux_x64_test = analysistest.make(
+    _web_test_compatible_test_impl,
+    attrs = {"expected": attr.string_list()},
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64"))},
+)
+_web_compatible_macos_arm64_test = analysistest.make(
+    _web_test_compatible_test_impl,
+    attrs = {"expected": attr.string_list()},
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64"))},
+)
+_web_compatible_macos_x64_test = analysistest.make(
+    _web_test_compatible_test_impl,
+    attrs = {"expected": attr.string_list()},
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:macos_x64"))},
+)
+_web_compatible_windows_x64_test = analysistest.make(
+    _web_test_compatible_test_impl,
+    attrs = {"expected": attr.string_list()},
+    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64"))},
+)
+_WEB_TEST_PLATFORMS = {
+    "linux_arm64": (_web_compatible_linux_arm64_test, False),
+    "linux_x64": (_web_compatible_linux_x64_test, True),
+    "macos_arm64": (_web_compatible_macos_arm64_test, True),
+    "macos_x64": (_web_compatible_macos_x64_test, True),
+    "windows_x64": (_web_compatible_windows_x64_test, False),
+}
 
 def _assert_l10n_bootstrap_excludes_generated(env):
     subs = _template_substitutions(env)
@@ -709,6 +763,10 @@ def flutter_integration_test_test_suite(name):
         name = name + "_web_explicit_main",
         target_under_test = ":_it_web_explicit_main",
     )
+    _web_browser_from_rules_dart_test(
+        name = name + "_web_browser_from_rules_dart",
+        target_under_test = ":_it_web_explicit_main",
+    )
     _web_it_no_module_aspect_test(
         name = name + "_web_no_module_aspect",
         target_under_test = ":_it_web_explicit_main",
@@ -725,6 +783,57 @@ def flutter_integration_test_test_suite(name):
         name = name + "_web_no_test_candidates_fails",
         target_under_test = ":_it_web_no_test_candidates",
     )
+
+    # Each name of `@flutter_chrome_headless_shell` resolves where a browser is pinned.
+    build_test(
+        name = name + "_browser_aliases",
+        size = "small",
+        target_compatible_with = WEB_TEST_COMPATIBLE,
+        targets = [
+            "@flutter_chrome_headless_shell//:" + target
+            for target in CHROME_HEADLESS_SHELL_ALIASES
+        ],
+    )
+
+    # The skip on other hosts. A skipped target takes its analysis test with
+    # it, so the constraints are read from a probe, and the macro's use of them
+    # from the declared attribute.
+    _web_test_compatible_probe(
+        name = "_it_web_compatible_probe",
+        constraints = WEB_TEST_COMPATIBLE,
+        tags = ["manual"],
+    )
+    for platform, (compatible_test, pinned) in _WEB_TEST_PLATFORMS.items():
+        compatible_test(
+            name = name + "_web_compatible_" + platform,
+            size = "small",
+            target_under_test = ":_it_web_compatible_probe",
+            expected = [] if pinned else ["web_integration_test_requires_linux_x86_64_or_macos"],
+        )
+    flutter_integration_test(
+        name = "_it_web_user_compatible",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        srcs = [":_it_alpha_test_src"],
+        deps = deps,
+        target_compatible_with = _LINUX_ONLY,
+        tags = ["manual"],
+    )
+
+    # `None` is no constraint of the caller's.
+    flutter_integration_test(
+        name = "_it_web_none_compatible",
+        package_name = "it_multi_fixture",
+        platform = "web",
+        srcs = [":_it_alpha_test_src"],
+        deps = deps,
+        target_compatible_with = None,
+        tags = ["manual"],
+    )
+    declared = str(native.existing_rule("_it_web_user_compatible")["target_compatible_with"])
+    for constraint in ("@platforms//os:linux", "web_integration_test_requires_linux_x86_64_or_macos"):
+        if constraint not in declared:
+            fail("web flutter_integration_test lacks %s in target_compatible_with: %s" % (constraint, declared))
 
     small_unittest_suite(
         name + "_unit",
@@ -753,6 +862,12 @@ def flutter_integration_test_test_suite(name):
             ":" + name + "_android_internal_manual_tag",
             ":" + name + "_web_explicit_main",
             ":" + name + "_web_no_module_aspect",
+            ":" + name + "_web_browser_from_rules_dart",
+            ":" + name + "_browser_aliases",
+        ] + [
+            ":" + name + "_web_compatible_" + platform
+            for platform in _WEB_TEST_PLATFORMS
+        ] + [
             ":" + name + "_web_single_candidate",
             ":" + name + "_web_empty_srcs_fails",
             ":" + name + "_web_no_test_candidates_fails",
