@@ -24,11 +24,12 @@ const String _obfuscatedIpaName = 'app_release_obfuscated_dsym_device_app.ipa';
 
 void main() {
   final srcDir = Platform.environment['TEST_SRCDIR'];
-  final workspace = Platform.environment['TEST_WORKSPACE'];
-  if (srcDir == null || workspace == null) {
-    abort('FAIL: missing TEST_SRCDIR or TEST_WORKSPACE env vars');
+  if (srcDir == null) {
+    abort('FAIL: missing TEST_SRCDIR env var');
   }
-  final files = allFiles(Directory('$srcDir/$workspace'));
+  // Every repository's runfiles, not only this workspace's: Flutter's dSYM is
+  // the engine's own, which stays in the engine repository.
+  final files = allFiles(Directory(srcDir));
   final ipa = takeSingle(
     files,
     (f) => f.path.endsWith('/$_ipaName'),
@@ -224,7 +225,10 @@ void _checkAtosSymbolicatesDart(BundleReport report, File appDsym) {
     } else if (line.contains('DW_AT_low_pc')) {
       final m = RegExp('0x[0-9a-fA-F]+').firstMatch(line);
       if (m != null) lowPc = m.group(0);
-    } else if (line.contains('DW_AT_name')) {
+    } else if (line.contains('DW_AT_name') ||
+        line.contains('DW_AT_abstract_origin')) {
+      // gen_snapshot names a function once, in a DIE without an address; the
+      // DIE with its address points back at that one.
       final m = RegExp('"([^"]+)"').firstMatch(line);
       if (m != null) dieName = m.group(1);
     }
