@@ -1146,7 +1146,7 @@ TEST_SNAPSHOT_FILES = {
     ),
 }
 
-def flutter_test_snapshot_command(flag_form):
+def flutter_test_snapshot_command(flag_form, kind = "core"):
     """POSIX shell script for `FlutterTestSnapshot`, parametrized by SDK line `test_snapshot_flag_form`.
 
     Arguments passed to the shell (`$1..$4`): `gen_snapshot`, `platform_dill`,
@@ -1167,17 +1167,27 @@ def flutter_test_snapshot_command(flag_form):
     test's `flutter_tester` at about 290 MB instead of about 140 MB (#1356).
     No tool Flutter ships can compile only the code tests use: an app-jit
     snapshot without `--compile_all` held the core snapshot again plus 40 KB
-    of code, so this action writes the core snapshot alone, at about 190 MB
+    of code, so by default this action writes the core snapshot alone, at about 190 MB
     peak in 0.3 s and 72 MB on disk (#1358).
+
+    `kind = "compiled"` (`//flutter:test_snapshot_kind`) is the opt-in that
+    pays that cost: after the core run, a second `gen_snapshot` run loads the
+    core snapshot and writes an app-jit snapshot with `--compile_all` into the
+    two isolate files, for both flag forms. About 950 MB peak and 9 s.
 
     Args:
       flag_form: Snapshot CLI flag style (`"two_files"` or `"four_files"`).
+      kind: `"core"` or `"compiled"`.
 
     Returns:
       The POSIX shell command string for `ctx.actions.run_shell`.
     """
     if flag_form not in TEST_SNAPSHOT_FILES:
         fail("flutter_test_snapshot_command: unknown test_snapshot_flag_form %r" % flag_form)
+    if kind == "compiled":
+        return _compiled_test_snapshot_command(flag_form)
+    if kind != "core":
+        fail("flutter_test_snapshot_command: unknown kind %r" % kind)
     if flag_form == "four_files":
         outputs = (
             '--vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
@@ -1200,6 +1210,54 @@ def flutter_test_snapshot_command(flag_form):
         'rm -rf "$work"',
     ])
 
+def _compiled_test_snapshot_command(flag_form):
+    """The `compiled` script of `flutter_test_snapshot_command`: a core run, then an app-jit run on top of it."""
+    if flag_form == "four_files":
+        # 3.44: the core run's isolate snapshot only feeds the second run, which writes the runner's isolate files.
+        core_data = '"$work/core_isolate_data.bin"'
+        core_instructions = '"$work/core_isolate_instructions.bin"'
+        core_outputs = (
+            '--vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
+            '--vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            "--isolate_snapshot_data=" + core_data + " " +
+            "--isolate_snapshot_instructions=" + core_instructions
+        )
+        jit_outputs = (
+            '--isolate_snapshot_data="$out/isolate_snapshot_data.bin" ' +
+            '--isolate_snapshot_instructions="$out/isolate_snapshot_instructions.bin"'
+        )
+    else:
+        core_data = '"$out/vm_snapshot_data.bin"'
+        core_instructions = '"$out/vm_snapshot_instructions.bin"'
+        core_outputs = "--snapshot_data=" + core_data + " --snapshot_text=" + core_instructions
+        jit_outputs = (
+            '--snapshot_data="$out/isolate_snapshot_data.bin" ' +
+            '--snapshot_text="$out/isolate_snapshot_instructions.bin"'
+        )
+    return "\n".join([
+        "set -eu",
+        'out="$4"',
+        'work="$out/_work"',
+        'mkdir -p "$work"',
+        'cat "$2" "$3" > "$work/all.dill"',
+        '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' + core_outputs + ' "$work/all.dill"',
+        '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all ' +
+        '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" ' +
+        '--load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+        "--load_isolate_snapshot_data=" + core_data + " " +
+        "--load_isolate_snapshot_instructions=" + core_instructions + " " +
+        jit_outputs + ' "$work/all.dill"',
+        'rm -rf "$work"',
+    ])
+
+def _compiled_snapshot_resources(_os, _inputs_size):
+    """What the `--compile_all` run takes: one CPU, and its measured peak of 909 MB rounded up."""
+    return {"cpu": 1, "memory": 950}
+
+def _snapshot_kind(ctx):
+    flag = getattr(ctx.attr, "_test_snapshot_kind", None)
+    return flag[BuildSettingInfo].value if flag != None else "core"
+
 def _snapshot_enabled(ctx):
     flag = getattr(ctx.attr, "_test_snapshot", None)
     if flag == None or not flag[BuildSettingInfo].value:
@@ -1210,7 +1268,7 @@ def _snapshot_enabled(ctx):
     return True
 
 def _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill):
-    """Compile the core snapshot directory of `platform_strong.dill` + `base_dill` for `flutter_test`."""
+    """Compile the snapshot directory of `platform_strong.dill` + `base_dill` for `flutter_test`."""
     host_gen_snapshot = getattr(flutter_sdk_info, "host_gen_snapshot", None)
     if base_dill == None or host_gen_snapshot == None or flutter_sdk_info.platform_kernel_dill == None:
         return None
@@ -1218,11 +1276,12 @@ def _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill):
         return None
     flag_form = getattr(getattr(flutter_sdk_info, "line", None), "test_snapshot_flag_form", "two_files")
     snapshot_dir = ctx.actions.declare_directory(target_name + ".flutter_base_snapshot")
+    kind = _snapshot_kind(ctx)
     ctx.actions.run_shell(
         inputs = [flutter_sdk_info.platform_kernel_dill, base_dill],
         tools = [host_gen_snapshot],
         outputs = [snapshot_dir],
-        command = flutter_test_snapshot_command(flag_form),
+        command = flutter_test_snapshot_command(flag_form, kind),
         arguments = [
             host_gen_snapshot.path,
             flutter_sdk_info.platform_kernel_dill.path,
@@ -1231,6 +1290,7 @@ def _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill):
         ],
         mnemonic = "FlutterTestSnapshot",
         progress_message = "Snapshotting Flutter test base %s" % snapshot_dir.short_path,
+        resource_set = _compiled_snapshot_resources if kind == "compiled" else None,
         toolchain = "@rules_flutter//flutter:toolchain_type",
     )
     return snapshot_dir
@@ -1535,6 +1595,11 @@ def _module_aspect(extra_attrs):
             "_test_snapshot": attr.label(
                 doc = "The //flutter:test_snapshot build setting, controlling flutter_test framework snapshot generation.",
                 default = Label("//flutter:test_snapshot"),
+                providers = [BuildSettingInfo],
+            ),
+            "_test_snapshot_kind": attr.label(
+                doc = "The //flutter:test_snapshot_kind build setting: what the flutter_test framework snapshot holds.",
+                default = Label("//flutter:test_snapshot_kind"),
                 providers = [BuildSettingInfo],
             ),
             "_windows_constraint": attr.label(
