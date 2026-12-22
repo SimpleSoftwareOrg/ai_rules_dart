@@ -1104,6 +1104,97 @@ void main() {
       }
     });
 
+    test('a failed or skipped setUpAll leaves its group unrun', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'integration_set_up_all_',
+      );
+      final xmlFile = File('${tmpDir.path}/test.xml');
+      Map<String, Object?> node(String name, int channel) => {
+        'type': 'test',
+        'name': name,
+        'channel': channel,
+      };
+      final ran = <int>[];
+      WebSocket? clientWs;
+      try {
+        final launcher = _FakePlatformLauncher(
+          onStart: (binding) async {
+            clientWs = await WebSocket.connect(binding.url);
+            clientWs!.listen((raw) {
+              final list = json.decode(raw as String) as List<Object?>;
+              final Map<String, Object?> payload =
+                  (list[1]! as Map<Object?, Object?>).cast<String, Object?>();
+              void send(int id, Map<String, Object?> message) =>
+                  clientWs!.add(json.encode(<Object?>[id, message]));
+              if (payload['type'] == 'initial') {
+                send(0, {
+                  'type': 'success',
+                  'root': {
+                    'type': 'group',
+                    'entries': [
+                      {
+                        'type': 'group',
+                        'setUpAll': node('failing (setUpAll)', 2),
+                        'entries': [node('failing one', 4)],
+                        'tearDownAll': node('failing (tearDownAll)', 6),
+                      },
+                      {
+                        'type': 'group',
+                        'metadata': {'skip': true},
+                        'setUpAll': node('skipped (setUpAll)', 8),
+                        'entries': [
+                          {
+                            ...node('skipped one', 10),
+                            'metadata': {'skip': true},
+                          },
+                        ],
+                        'tearDownAll': node('skipped (tearDownAll)', 12),
+                      },
+                    ],
+                  },
+                });
+              } else if (payload['command'] == 'run') {
+                ran.add((list[0]! as num).toInt() - 1);
+                final int reply = (payload['channel']! as num).toInt() + 1;
+                if (ran.length == 1) {
+                  send(reply, {
+                    'type': 'error',
+                    'error': {'message': 'broke'},
+                  });
+                }
+                send(reply, {'type': 'complete'});
+              }
+            });
+            return await Process.start(
+              Platform.resolvedExecutable,
+              const <String>['--version'],
+            );
+          },
+        );
+
+        final int code = await runner.runIntegrationSuite(
+          runner.IntegrationSuiteRun(
+            launcher: launcher,
+            testPath: 'set_up_all_test',
+            selection: TestSelection.fromEnvironment(const <String, String>{}),
+            xmlOutput: xmlFile.path,
+            bazelTestTimeout: '60',
+          ),
+        );
+
+        expect(code, isNot(0));
+        // The failed setUpAll and its group's tearDownAll.
+        expect(ran, const [2, 6]);
+        final String xml = xmlFile.readAsStringSync();
+        expect(xml, contains('failures="1"'));
+        expect(xml, contains('skipped="1"'));
+        expect(xml, contains('name="skipped one"'));
+      } finally {
+        await clientWs?.close();
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
     Map<String, Object?> node(String name, int channel) => {
       'type': 'test',
       'name': name,

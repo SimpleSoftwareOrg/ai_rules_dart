@@ -1517,8 +1517,11 @@ class _Harness {
 
   Future<void> _runGroup(Map<String, dynamic> group, _Results results) async {
     // As `package:test`: after a failed `setUpAll` the group's tests and groups
-    // do not run, its `tearDownAll` still does.
-    final setUpAll = group['setUpAll'] as Map?;
+    // do not run, its `tearDownAll` still does. A skipped group runs neither.
+    final skipped = (group['metadata'] as Map?)?['skip'] == true;
+    final Map<dynamic, dynamic>? setUpAll = skipped
+        ? null
+        : group['setUpAll'] as Map?;
     final bool ready =
         setUpAll == null ||
         await _runTest(
@@ -1539,7 +1542,9 @@ class _Harness {
       }
     }
 
-    final tearDownAll = group['tearDownAll'] as Map?;
+    final Map<dynamic, dynamic>? tearDownAll = skipped
+        ? null
+        : group['tearDownAll'] as Map?;
     if (tearDownAll != null) {
       await _runTest(
         tearDownAll.cast<String, dynamic>(),

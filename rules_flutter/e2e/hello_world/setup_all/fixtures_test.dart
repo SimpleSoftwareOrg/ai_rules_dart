@@ -32,5 +32,14 @@ void main() {
     });
     test('beside', () => print('ran: beside'));
   });
+  group('skipped', () {
+    setUpAll(() => throw StateError('setUpAll of a skipped group'));
+    tearDownAll(() => print('ran: skipped tearDownAll'));
+    test('one', () => print('ran: skipped one'));
+    group('inner', () {
+      setUpAll(() => print('ran: skipped inner setUpAll'));
+      test('two', () => print('ran: skipped two'));
+    });
+  }, skip: 'not now');
   test('last', () => print('ran: last'));
 }

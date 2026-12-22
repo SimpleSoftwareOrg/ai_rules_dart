@@ -71,8 +71,12 @@ void main() {
       'failing tearDownAll (tearDownAll)': true,
       'outer failing inner (setUpAll)': true,
       'outer beside': false,
+      'skipped one': false,
+      'skipped inner two': false,
       'last': false,
     });
+    expect(run.log, contains('SKIP  skipped one (not now)'));
+    expect(run.log, contains('SKIP  skipped inner two (not now)'));
   });
 
   test('a failed setUpAll at the top of the file runs no test', () async {
