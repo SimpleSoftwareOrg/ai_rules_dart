@@ -210,6 +210,7 @@ def _write_scc_build_files(ctx, parsed_members, repo_name):
         dep_labels = dep_labels,
         repo_name = repo_name,
         env_keys = True,
+        library_digests = False,
     ))
 
 def _pub_lock_scc_package_impl(ctx):

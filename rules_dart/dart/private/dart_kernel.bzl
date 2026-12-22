@@ -81,6 +81,7 @@ load(
     "DartKernelCycleInfo",
     "DartTestModuleInfo",
     "LAYERING_FEATURE",
+    "LIBRARY_DIGESTS_FEATURE",
     "add_package_records",
     "direct_package_records",
     "direct_packages",
@@ -2288,7 +2289,9 @@ def library_kernel_info(ctx, library, compile, options):
     # Only the rule's own module, which writes an unused-inputs list, writes
     # and reads library digests: the aspect's fallback compile is registered
     # by several evaluations, which must declare the same outputs.
-    library_digests = declare_library_digests(ctx, name, koutline, library.own_srcs) if options.unused_inputs else None
+    # Locked pub packages disable LIBRARY_DIGESTS_FEATURE so they skip them.
+    write_digests = options.unused_inputs and LIBRARY_DIGESTS_FEATURE not in ctx.disabled_features
+    library_digests = declare_library_digests(ctx, name, koutline, library.own_srcs) if write_digests else None
     check_imports = LAYERING_FEATURE not in ctx.disabled_features and not ctx.label.workspace_name
 
     # With strict layering on, a main-repo module without dependency sources to

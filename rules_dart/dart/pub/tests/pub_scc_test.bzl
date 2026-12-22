@@ -381,6 +381,24 @@ def _merged_content_test_impl(ctx):
     deps_at = content.find("deps = [")
     meta_at = content.find('"@dart_pub__meta//:meta"')
     asserts.true(env, deps_at != -1 and deps_at < meta_at)
+    asserts.false(env, "_rules_dart_library_digests" in content)
+    return unittest.end(env)
+
+def _merged_no_library_digests_test_impl(ctx):
+    env = unittest.begin(ctx)
+    content = make_scc_merged_build_content(
+        members = ["dio", "dio_web_adapter"],
+        dep_labels = ["@dart_pub__meta//:meta"],
+        repo_name = "dart_pub__scc__dio__dio_web_adapter",
+        env_keys = True,
+        library_digests = False,
+    )
+    expected = 'package(features = ["-_rules_dart_library_digests"])'
+    pkg_at = content.find(expected)
+    load_at = content.rfind("load(")
+    lib_at = content.find("dart_library(")
+    asserts.true(env, pkg_at != -1, content)
+    asserts.true(env, load_at < pkg_at and pkg_at < lib_at, content)
     return unittest.end(env)
 
 def _merged_test_member_content_test_impl(ctx):
@@ -745,6 +763,7 @@ _t26_test = unittest.make(_git_shadows_hosted_isolated_test_impl)
 _t27_test = unittest.make(_tricky_names_cycle_test_impl)
 _t28_test = unittest.make(_self_contained_package_test_impl)
 _t29_test = unittest.make(_diamond_no_cycle_test_impl)
+_t30_test = unittest.make(_merged_no_library_digests_test_impl)
 
 def pub_scc_test_suite(name):
     small_unittest_suite(
@@ -779,4 +798,5 @@ def pub_scc_test_suite(name):
         _t27_test,
         _t28_test,
         _t29_test,
+        _t30_test,
     )
