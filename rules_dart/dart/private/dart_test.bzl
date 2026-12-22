@@ -88,12 +88,19 @@ def _dart_test_impl(ctx):
     dill = kernel.dill
 
     # Thin launcher: run the self-contained dill with asserts enabled. The dill
-    # carries all sources/imports, so runfiles need only the VM and (for code
-    # assets) the `.so` libraries.
+    # carries all sources/imports, so runfiles need only the quiet VM and its
+    # symlink targets and (for code assets) the `.so` libraries. The quiet VM
+    # leaves out the experimental service snapshot, so a service request needs
+    # the legacy-service flags.
+    quiet_vm = getattr(dart_sdk_info, "quiet_vm", None)
     env = {
-        "RULES_DART_DART": runfiles_path(dart_sdk_info.dart, workspace_name),
+        "RULES_DART_DART": runfiles_path(quiet_vm.dart if quiet_vm != None else dart_sdk_info.dart, workspace_name),
         "RULES_DART_DILL": runfiles_path(dill, workspace_name),
     }
+    if quiet_vm != None:
+        env["RULES_DART_DART_CLI"] = runfiles_path(quiet_vm.cli, workspace_name)
+    if quiet_vm != None and quiet_vm.legacy_service:
+        env["RULES_DART_LEGACY_VM_SERVICE"] = "1"
 
     # The launcher turns this list into the package config the test runs with.
     package_roots = write_package_roots(ctx, executable_package_set(own))
@@ -151,14 +158,15 @@ def _dart_test_impl(ctx):
     # that walks a dependency's package root (`pubspec.yaml`, `LICENSE`) has
     # no other way to see them once the dill is all that runs.
     #
-    # The test runs its kernel with the launcher and the VM, so it takes only
-    # `runtime_files`. A test that runs SDK commands itself (`dart format`,
-    # `dart compile`) declares `@rules_dart//dart` in `data`, which brings the
-    # whole SDK.
+    # The test runs its kernel with the launcher and the quiet VM, so it takes
+    # only `runtime_files` (the symlink targets) and the quiet VM's outputs. A
+    # test that runs SDK commands itself (`dart format`, `dart compile`)
+    # declares `@rules_dart//dart` in `data`, which brings the whole SDK.
+    quiet_vm_files = quiet_vm.files if quiet_vm != None else []
     runfiles = ctx.runfiles(
         files = (
             [dill, generated_list, package_roots] + coverage_files + kernel.runtime_libs +
-            runner_files + ctx.files.data + ctx.files.pubspec
+            runner_files + ctx.files.data + ctx.files.pubspec + quiet_vm_files
         ),
         transitive_files = depset(
             transitive = [

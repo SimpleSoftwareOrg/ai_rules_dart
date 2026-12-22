@@ -397,6 +397,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `module_compiler` (field)
   - `patched_gen_kernel` (field)
   - `prebuilt_tools` (field)
+  - `quiet_vm` (field)
   - `runtime_files` (field)
   - `sdk_root` (field)
   - `target_arch` (field)

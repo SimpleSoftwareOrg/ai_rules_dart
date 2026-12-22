@@ -310,6 +310,7 @@ def _binary_snapshot_outputs(ctx, result):
       The providers for a snapshot-mode `dart_binary`.
     """
     runner, extra_runner_files = snapshot_runner_files(result)
+    quiet_vm = getattr(result.dart_sdk_info, "quiet_vm", None) if result.compile_mode == "jit-snapshot" else None
     vm_options_file = ctx.actions.declare_file(ctx.label.name + ".vm_options")
     ctx.actions.write(
         output = vm_options_file,
@@ -319,24 +320,27 @@ def _binary_snapshot_outputs(ctx, result):
         ctx.label.name + (".bat" if result.is_windows else ".sh"),
     )
     template = ctx.file._snapshot_launcher_bat if result.is_windows else ctx.file._snapshot_launcher_sh
+    runner_file = quiet_vm.dart if quiet_vm != None else runner
+    runner_files = quiet_vm.files if quiet_vm != None else [runner]
     ctx.actions.expand_template(
         template = template,
         output = launcher,
         substitutions = {
-            "@RULES_DART_RUNNER@": runfiles_path(runner, ctx.workspace_name),
+            "@RULES_DART_RUNNER@": runfiles_path(runner_file, ctx.workspace_name),
             "@RULES_DART_SNAPSHOT@": runfiles_path(result.output, ctx.workspace_name),
             "@RULES_DART_VM_OPTIONS_FILE@": runfiles_path(vm_options_file, ctx.workspace_name),
+            "@RULES_DART_CLI@": runfiles_path(quiet_vm.cli, ctx.workspace_name) if quiet_vm != None else "",
+            "@RULES_DART_LEGACY_SERVICE@": "1" if quiet_vm != None and quiet_vm.legacy_service else "",
         },
         is_executable = True,
     )
 
-    # `jit-snapshot` runs under `dart` and needs `runtime_files` (`dartvm`,
-    # `kernel-service.dart.snapshot`, `vm_platform*.dill`); `aot-snapshot`
-    # runs directly under `dartaotruntime`, which only needs `runner` (plus any
-    # sibling Windows loader DLLs).
+    # `jit-snapshot` runs under the quiet VM and needs `runtime_files` (the
+    # symlink targets); `aot-snapshot` runs directly under `dartaotruntime`,
+    # which only needs `runner` (plus any sibling Windows loader DLLs).
     sdk_runtime_files = [result.dart_sdk_info.runtime_files] if result.compile_mode == "jit-snapshot" else []
     runfiles = ctx.runfiles(
-        files = ctx.files.data + result.code_asset_libs + [result.output, runner, vm_options_file] + extra_runner_files,
+        files = ctx.files.data + result.code_asset_libs + [result.output, vm_options_file] + runner_files + extra_runner_files,
         transitive_files = depset(
             transitive = [
                 collect_transitive_resources(ctx.attr.deps),
@@ -379,21 +383,28 @@ def _binary_launcher_outputs(ctx, result):
         target_file = ctx.executable._kernel_launcher,
         is_executable = True,
     )
+    quiet_vm = getattr(result.dart_sdk_info, "quiet_vm", None)
     config_file = ctx.actions.declare_file(
         ctx.label.name + ".kernel_launcher.json",
     )
+    config = {
+        "dart": runfiles_path(quiet_vm.dart if quiet_vm != None else result.dart_sdk_info.dart, ctx.workspace_name),
+        "dill": runfiles_path(result.output, ctx.workspace_name),
+        "dart_exec": quiet_vm.dart.path if quiet_vm != None else result.dart_sdk_info.dart.path,
+        "dill_exec": result.output.path,
+        "vm_options": result.vm_options,
+        "legacy_vm_service": quiet_vm.legacy_service if quiet_vm != None else False,
+    }
+    if quiet_vm != None:
+        config["dart_cli"] = runfiles_path(quiet_vm.cli, ctx.workspace_name)
+        config["dart_cli_exec"] = quiet_vm.cli.path
     ctx.actions.write(
         output = config_file,
-        content = json.encode({
-            "dart": runfiles_path(result.dart_sdk_info.dart, ctx.workspace_name),
-            "dill": runfiles_path(result.output, ctx.workspace_name),
-            "dart_exec": result.dart_sdk_info.dart.path,
-            "dill_exec": result.output.path,
-            "vm_options": result.vm_options,
-        }),
+        content = json.encode(config),
     )
+    launcher_sdk_files = quiet_vm.files if quiet_vm != None else [result.dart_sdk_info.dart]
     runfiles = ctx.runfiles(
-        files = ctx.files.data + result.code_asset_libs + [result.output, config_file, result.dart_sdk_info.dart],
+        files = ctx.files.data + result.code_asset_libs + [result.output, config_file] + launcher_sdk_files,
         transitive_files = depset(
             transitive = [
                 collect_transitive_resources(ctx.attr.deps),

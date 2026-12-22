@@ -14,7 +14,7 @@
 
 | Provider                  | Level        | Purpose                                                                                                                                                  |
 | ------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DartSdkInfo`             | Toolchain    | SDK binaries (`dart`, `dartaotruntime`), SDK root, version, tool_files, compile_files, runtime_files, analyze_files, cross targets                       |
+| `DartSdkInfo`             | Toolchain    | SDK binaries (`dart`, `dartaotruntime`), SDK root, version, tool_files, compile_files, runtime_files, analyze_files, quiet_vm, cross targets             |
 | `DartInfo`                | Library      | Package name, lib_root, transitive_srcs, transitive_resources, package_files, transitive_package_files, transitive_packages, transitive_code_asset_files |
 | `DartPackageInfo`         | Metadata     | One package's name, lib_root, version, language version, native assets (build hook output, code assets), link hook, hook error (in DartInfo depsets)     |
 | `DartPackageMetadataInfo` | Declaration  | The name and language version a `dart_package_metadata` states, read back through an attribute by every rule building that package                       |

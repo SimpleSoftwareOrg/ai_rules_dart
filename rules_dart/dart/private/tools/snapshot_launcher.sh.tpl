@@ -9,6 +9,8 @@ set -euo pipefail
 runner_rlocation='@RULES_DART_RUNNER@'
 snapshot_rlocation='@RULES_DART_SNAPSHOT@'
 vm_options_rlocation='@RULES_DART_VM_OPTIONS_FILE@'
+cli_rlocation='@RULES_DART_CLI@'
+legacy_service='@RULES_DART_LEGACY_SERVICE@'
 
 # Resolves a runfiles-relative key. The lookup order matches the Windows
 # template and kernel_launcher.dart: RUNFILES_MANIFEST_FILE, the manifests
@@ -44,18 +46,60 @@ resolve_runfile() {
   return 1
 }
 
+# Whether a VM option asks the VM to open a service or debugger endpoint.
+option_requests_service() {
+  local option="${1//$'\t'/ }"
+  option="${option//=/ }"
+  local name value
+  read -r name value _ <<< "$option" || return 1
+  [[ -n "$name" ]] || return 1
+  case "$value" in
+    [fF][aA][lL][sS][eE]) return 1 ;;
+  esac
+  case "$name" in
+    --observe|--enable-vm-service|--serve-devtools|--pause-isolates-*) return 0 ;;
+  esac
+  return 1
+}
+
 runner="$(resolve_runfile "$runner_rlocation")"
 snapshot="$(resolve_runfile "$snapshot_rlocation")"
 vm_options_file="$(resolve_runfile "$vm_options_rlocation")"
+resolved_flags=()
+if [[ -n "$cli_rlocation" ]]; then
+  cli="$(resolve_runfile "$cli_rlocation")"
+  resolved_flags=("--resolved_executable_name=$cli" "--executable_name=$cli")
+fi
 vm_options=()
+service_requested=0
 while IFS= read -r option || [[ -n "$option" ]]; do
   if [[ -n "$option" ]]; then
     vm_options+=("$option")
+    if [[ -n "$legacy_service" ]] && option_requests_service "$option"; then
+      service_requested=1
+    fi
   fi
 done < "$vm_options_file"
 if [[ -n "${RULES_DART_VM_OPTIONS:-}" ]]; then
   read -r -a env_options <<< "$RULES_DART_VM_OPTIONS"
-  vm_options+=(${env_options[@]+"${env_options[@]}"})
+  for option in ${env_options[@]+"${env_options[@]}"}; do
+    vm_options+=("$option")
+    if [[ -n "$legacy_service" ]] && option_requests_service "$option"; then
+      service_requested=1
+    fi
+  done
+fi
+if [[ -n "$legacy_service" && -n "${DART_VM_OPTIONS:-}" ]]; then
+  read -r -a dart_options <<< "$DART_VM_OPTIONS"
+  for option in ${dart_options[@]+"${dart_options[@]}"}; do
+    if option_requests_service "$option"; then
+      service_requested=1
+    fi
+  done
 fi
 unset RULES_DART_VM_OPTIONS
-exec "$runner" ${vm_options[@]+"${vm_options[@]}"} "$snapshot" "$@"
+legacy_flags=()
+if [[ "$service_requested" == 1 ]]; then
+  legacy_flags=(--disable-experimental-vm-service --no-dds)
+fi
+exec "$runner" ${resolved_flags[@]+"${resolved_flags[@]}"} ${legacy_flags[@]+"${legacy_flags[@]}"} ${vm_options[@]+"${vm_options[@]}"} "$snapshot" "$@"

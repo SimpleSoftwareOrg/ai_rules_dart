@@ -58,6 +58,8 @@ Future<void> main(List<String> args) async {
       }
     case ['vm-flags-probe']:
       stdout.writeln('vm-flags:${jsonEncode(Platform.executableArguments)}');
+    case ['resolved-executable-probe']:
+      stdout.writeln('resolved:${Platform.resolvedExecutable}');
     case ['args-probe', ...final rest]:
       for (final arg in rest) {
         stdout.writeln('arg:$arg');
@@ -71,7 +73,8 @@ Future<void> main(List<String> args) async {
     default:
       stderr.writeln(
         'usage: stream | leak <release> | linger <release> | read-cwd <path> '
-        '| env-probe | vm-flags-probe | args-probe <arg>... | isolate-run '
+        '| env-probe | vm-flags-probe | resolved-executable-probe '
+        '| args-probe <arg>... | isolate-run '
         '| suite <arg>...',
       );
       exit(2);

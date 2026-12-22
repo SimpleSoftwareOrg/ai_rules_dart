@@ -9,5 +9,6 @@ void main(List<String> args) {
     assert(false, 'vm_options_assert_fired');
   }
   stdout.writeln('vm_options=${jsonEncode(Platform.executableArguments)}');
+  stdout.writeln('resolved_executable=${Platform.resolvedExecutable}');
   stdout.writeln('args=${args.map((arg) => '[$arg]').join(',')}');
 }

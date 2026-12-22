@@ -1,3 +1,5 @@
+// @dart=3.11
+
 /// VM options and debug-service messages shared by the `dart_binary` launcher
 /// and `dart_test`'s runner.
 library;
@@ -47,11 +49,62 @@ List<String> launchVmOptions(
       if (option is String && option.isNotEmpty) options.add(option);
     }
   }
-  final String? fromEnv = env['RULES_DART_VM_OPTIONS'];
-  if (fromEnv != null) {
-    for (final String option in fromEnv.split(RegExp(r'\s+'))) {
-      if (option.isNotEmpty) options.add(option);
-    }
-  }
+  options.addAll(splitVmOptions(env['RULES_DART_VM_OPTIONS']));
   return options;
+}
+
+/// Whether [option] asks the VM to open a service or debugger endpoint.
+bool vmOptionRequestsService(String option) {
+  final String normalized = option.replaceAll('=', ' ').replaceAll('\t', ' ');
+  final List<String> parts = normalized
+      .split(' ')
+      .where((part) => part.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return false;
+  final String name = parts[0];
+  if (parts.length > 1 && parts[1].toLowerCase() == 'false') return false;
+  if (name == '--observe' ||
+      name == '--enable-vm-service' ||
+      name == '--serve-devtools') {
+    return true;
+  }
+  return name.startsWith('--pause-isolates-');
+}
+
+/// Splits a space-separated VM options environment variable into options.
+List<String> splitVmOptions(String? value) {
+  if (value == null) return const <String>[];
+  return <String>[
+    for (final option in value.split(RegExp(r'\s+')))
+      if (option.isNotEmpty) option,
+  ];
+}
+
+/// The VM flags a quiet JIT VM needs when any of [options] asks for a service.
+///
+/// The quiet VM has no `dart_runtime_service_vm.dart.snapshot` (the new VM
+/// service isolate) or `dds_aot.dart.snapshot`, and the legacy service serves
+/// the same protocol without either.
+List<String> legacyVmServiceFlags({
+  required bool needed,
+  required Iterable<String> options,
+}) {
+  if (!needed || !options.any(vmOptionRequestsService)) {
+    return const <String>[];
+  }
+  return const <String>['--disable-experimental-vm-service', '--no-dds'];
+}
+
+/// The VM flags that make the VM report [dartCli] as the executable that
+/// started it (`Platform.resolvedExecutable` and `Platform.executable`).
+///
+/// A `dart` CLI launcher starts its VM with these; a launcher that starts the
+/// quiet VM directly must pass them too, so a program that runs
+/// `Platform.resolvedExecutable <command>` reaches the CLI.
+List<String> resolvedExecutableFlags(String? dartCli) {
+  if (dartCli == null || dartCli.isEmpty) return const <String>[];
+  return <String>[
+    '--resolved_executable_name=$dartCli',
+    '--executable_name=$dartCli',
+  ];
 }

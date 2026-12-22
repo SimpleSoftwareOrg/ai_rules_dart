@@ -124,6 +124,31 @@ def _kernel_launcher_binary_test_impl(ctx):
         target[RunEnvironmentInfo].environment.get("RULES_DART_KERNEL_CONFIG", "").endswith("/%s.kernel_launcher.json" % target.label.name),
         "RunEnvironmentInfo sets RULES_DART_KERNEL_CONFIG",
     )
+    config_writes = [
+        a
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "FileWrite" and any([f.basename.endswith(".kernel_launcher.json") for f in a.outputs.to_list()])
+    ]
+    asserts.equals(env, 1, len(config_writes), "expected one kernel launcher config write")
+    if config_writes:
+        config = json.decode(config_writes[0].content)
+        for key in ("dart", "dart_exec"):
+            asserts.true(
+                env,
+                ".quiet_vm/bin/dartvm" in config[key],
+                "the kernel launcher's %s must name the quiet VM, got %s" % (key, config[key]),
+            )
+        for key in ("dart_cli", "dart_cli_exec"):
+            asserts.true(
+                env,
+                ".quiet_vm/bin/dart" in config[key],
+                "the kernel launcher's %s must name the quiet dart CLI, got %s" % (key, config[key]),
+            )
+        asserts.true(
+            env,
+            config["legacy_vm_service"],
+            "a quiet VM with the service snapshot must request the legacy service flags",
+        )
     return analysistest.end(env)
 
 _kernel_launcher_binary_test = analysistest.make(_kernel_launcher_binary_test_impl)
@@ -177,6 +202,33 @@ def _snapshot_runfiles_test_impl(ctx):
             unwanted in names,
             "unexpected JIT runtime file %s in default_runfiles: %s" % (unwanted, sorted(names)),
         )
+    if ctx.attr.expected_quiet_vm:
+        runfiles = target[DefaultInfo].default_runfiles.files.to_list()
+        quiet = [f for f in runfiles if f.is_directory and f.short_path.endswith(".quiet_vm")]
+        asserts.equals(
+            env,
+            1,
+            len(quiet),
+            "expected the quiet VM directory in default_runfiles, got %s" % sorted([f.short_path for f in runfiles]),
+        )
+        if RunEnvironmentInfo in target and "RULES_DART_DART" in target[RunEnvironmentInfo].environment:
+            environment = target[RunEnvironmentInfo].environment
+            asserts.true(
+                env,
+                ".quiet_vm/bin/dartvm" in environment["RULES_DART_DART"],
+                "RULES_DART_DART must name the quiet VM, got %s" % environment["RULES_DART_DART"],
+            )
+            asserts.true(
+                env,
+                ".quiet_vm/bin/dart" in environment.get("RULES_DART_DART_CLI", ""),
+                "RULES_DART_DART_CLI must name the quiet dart CLI, got %s" % environment.get("RULES_DART_DART_CLI", ""),
+            )
+            asserts.equals(
+                env,
+                "1",
+                environment.get("RULES_DART_LEGACY_VM_SERVICE", ""),
+                "the quiet VM must pass the legacy service flag to the test launcher",
+            )
     return analysistest.end(env)
 
 _snapshot_runfiles_test = analysistest.make(
@@ -184,6 +236,7 @@ _snapshot_runfiles_test = analysistest.make(
     attrs = {
         "expected_present": attr.string_list(mandatory = True),
         "expected_absent": attr.string_list(mandatory = True),
+        "expected_quiet_vm": attr.bool(default = False),
     },
 )
 
@@ -675,10 +728,7 @@ def dart_binary_test_suite(name):
     _snapshot_runfiles_test(
         name = "dart_binary_jit_runfiles_test",
         size = "small",
-        expected_absent = [
-            "dartdevc.dart.snapshot",
-            "dartdevc_aot.dart.snapshot",
-        ],
+        expected_absent = [],
         expected_present = [
             "dart",
             "kernel-service.dart.snapshot",
@@ -687,20 +737,19 @@ def dart_binary_test_suite(name):
             "snapshot_runfiles_data.txt",
             "strict.yaml",
         ],
+        expected_quiet_vm = True,
         target_under_test = ":jit_runfiles_fixture",
     )
     _snapshot_runfiles_test(
         name = "dart_test_runfiles_test",
         size = "small",
-        expected_absent = [
-            "dartdevc.dart.snapshot",
-            "dartdevc_aot.dart.snapshot",
-        ],
+        expected_absent = [],
         expected_present = [
             "dart",
             "kernel-service.dart.snapshot",
             "vm_platform_strong.dill",
         ],
+        expected_quiet_vm = True,
         target_under_test = "//dart/tests/legacy_mixin_fixture:legacy_mixin_test",
     )
     _split_debug_info_test(

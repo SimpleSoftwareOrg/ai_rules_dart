@@ -254,6 +254,7 @@ sdk_toolchain_unsupported_cross_target_test = analysistest.make(
 )
 
 _EXPECTED_TOOL_FILES = [
+    "allowed_experiments.json",
     "analysis_server.dart.snapshot",
     "core.dart",
     "dart",
@@ -271,6 +272,7 @@ _EXPECTED_TOOL_FILES = [
 ]
 
 _EXPECTED_COMPILE_FILES = [
+    "allowed_experiments.json",
     "dart",
     "dartdev.dart.snapshot",
     "dartdev_aot.dart.snapshot",
@@ -283,6 +285,7 @@ _EXPECTED_COMPILE_FILES = [
 ]
 
 _EXPECTED_RUNTIME_FILES = [
+    "allowed_experiments.json",
     "dart",
     "dartdev.dart.snapshot",
     "dartdev_aot.dart.snapshot",
@@ -294,6 +297,7 @@ _EXPECTED_RUNTIME_FILES = [
 ]
 
 _EXPECTED_ANALYZE_FILES = [
+    "allowed_experiments.json",
     "analysis_server.dart.snapshot",
     "core.dart",
     "dart",
@@ -317,6 +321,40 @@ def _assert_sdk_subsets(env, sdk_info):
     asserts.equals(env, _EXPECTED_COMPILE_FILES, _basenames(sdk_info.compile_files))
     asserts.equals(env, _EXPECTED_RUNTIME_FILES, _basenames(sdk_info.runtime_files))
     asserts.equals(env, _EXPECTED_ANALYZE_FILES, _basenames(sdk_info.analyze_files))
+    quiet_vm = sdk_info.quiet_vm
+    asserts.true(env, quiet_vm != None, "the SDK's dartvm gets a quiet VM")
+    asserts.true(
+        env,
+        quiet_vm.dart.short_path.endswith(".quiet_vm/bin/dartvm"),
+        "unexpected quiet VM path: %s" % quiet_vm.dart.short_path,
+    )
+    asserts.true(
+        env,
+        quiet_vm.cli.short_path.endswith(".quiet_vm/bin/dart"),
+        "unexpected quiet VM CLI path: %s" % quiet_vm.cli.short_path,
+    )
+    asserts.equals(
+        env,
+        1,
+        len(quiet_vm.files),
+        "the quiet VM is one tree artifact directory",
+    )
+    if quiet_vm.files:
+        asserts.true(
+            env,
+            quiet_vm.files[0].is_directory,
+            "the quiet VM output is a directory tree artifact",
+        )
+        asserts.true(
+            env,
+            quiet_vm.files[0].short_path.endswith(".quiet_vm"),
+            "unexpected quiet VM directory: %s" % quiet_vm.files[0].short_path,
+        )
+    asserts.false(
+        env,
+        quiet_vm.legacy_service,
+        "SDKs without the experimental service snapshot need no legacy flags",
+    )
 
 def _sdk_toolchain_macro_native_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -327,6 +365,16 @@ def _sdk_toolchain_macro_native_test_impl(ctx):
     asserts.equals(env, "", sdk_info.target_arch)
     asserts.equals(env, None, sdk_info.cross_gen_snapshot)
     asserts.equals(env, None, sdk_info.cross_dartaotruntime)
+    actions = analysistest.target_actions(env)
+    quiet_actions = [a for a in actions if a.mnemonic == "DartQuietVm"]
+    asserts.equals(env, 1, len(quiet_actions), "expected one quiet VM copy action")
+    if quiet_actions:
+        asserts.equals(
+            env,
+            [f.short_path for f in sdk_info.quiet_vm.files],
+            [f.short_path for f in quiet_actions[0].outputs.to_list()],
+            "the quiet VM action writes the quiet VM directory tree artifact",
+        )
     return analysistest.end(env)
 
 def _sdk_toolchain_macro_cross_test_impl(ctx):
@@ -352,6 +400,7 @@ def _sdk_toolchain_macro_dict_cross_test_impl(ctx):
     asserts.equals(env, "riscv64", sdk_info.target_arch)
     asserts.equals(env, ["dart", "extra.txt", "version"], _basenames(sdk_info.tool_files))
     asserts.equals(env, ["dart", "version"], _basenames(sdk_info.compile_files))
+    asserts.equals(env, None, sdk_info.quiet_vm, "an SDK without dartvm has no quiet VM")
     return analysistest.end(env)
 
 sdk_toolchain_macro_native_test = analysistest.make(_sdk_toolchain_macro_native_test_impl)

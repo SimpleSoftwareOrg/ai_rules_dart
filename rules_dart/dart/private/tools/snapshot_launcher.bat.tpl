@@ -12,6 +12,8 @@ setlocal enableextensions
 set "RUNNER_KEY=@RULES_DART_RUNNER@"
 set "SNAPSHOT_KEY=@RULES_DART_SNAPSHOT@"
 set "VM_OPTIONS_KEY=@RULES_DART_VM_OPTIONS_FILE@"
+set "CLI_KEY=@RULES_DART_CLI@"
+set "LEGACY_SERVICE=@RULES_DART_LEGACY_SERVICE@"
 set "SELF=%~f0"
 set "SELF_EXE=%~dpn0.exe"
 set "SIBLING=%~dp0.."
@@ -26,16 +28,60 @@ if not defined SNAPSHOT goto :missing
 set "VM_OPTIONS_FILE="
 call :resolve "%VM_OPTIONS_KEY%" VM_OPTIONS_FILE
 if not defined VM_OPTIONS_FILE goto :missing
+set "CLI="
+if not defined CLI_KEY goto :cli_resolved
+call :resolve "%CLI_KEY%" CLI
+if not defined CLI goto :missing
+:cli_resolved
+set "RESOLVED_FLAGS="
+if defined CLI set RESOLVED_FLAGS="--resolved_executable_name=%CLI%" "--executable_name=%CLI%"
 
+set "SERVICE_REQUESTED="
+set "OPTION_SERVICE="
 set "VM_ARGS="
 for /f "usebackq eol=| delims=" %%A in ("%VM_OPTIONS_FILE%") do call :add_option "%%A"
 if defined RULES_DART_VM_OPTIONS call :add_env_options
 set "RULES_DART_VM_OPTIONS="
-"%RUNNER%" %VM_ARGS% "%SNAPSHOT%" %*
+if defined DART_VM_OPTIONS call :scan_dart_options
+set "LEGACY_FLAGS="
+if defined SERVICE_REQUESTED set "LEGACY_FLAGS=--disable-experimental-vm-service --no-dds"
+"%RUNNER%" %RESOLVED_FLAGS% %LEGACY_FLAGS% %VM_ARGS% "%SNAPSHOT%" %*
 exit /b %ERRORLEVEL%
 
 :add_option
 set "VM_ARGS=%VM_ARGS% "%~1""
+call :check_service "%~1"
+exit /b 0
+
+:check_service
+if not defined LEGACY_SERVICE exit /b 0
+set "OPTION_SERVICE="
+set "OPTION_ARG=%~1"
+set "OPTION_ARG=%OPTION_ARG:= %"
+set "OPTION_ARG=%OPTION_ARG:	= %"
+for /f "tokens=1,2" %%A in ("%OPTION_ARG%") do call :check_option_token "%%A" "%%B"
+if defined OPTION_SERVICE set "SERVICE_REQUESTED=1"
+exit /b 0
+
+:check_option_token
+set "OPTION_NAME=%~1"
+if /i "%~2"=="false" exit /b 0
+if /i "%OPTION_NAME%"=="--observe" set "OPTION_SERVICE=1"
+if /i "%OPTION_NAME%"=="--enable-vm-service" set "OPTION_SERVICE=1"
+if /i "%OPTION_NAME%"=="--serve-devtools" set "OPTION_SERVICE=1"
+set "PAUSE_REST=%OPTION_NAME:--pause-isolates-=%"
+if not "%PAUSE_REST%"=="%OPTION_NAME%" set "OPTION_SERVICE=1"
+exit /b 0
+
+:scan_dart_options
+set "SCAN_REST=%DART_VM_OPTIONS%"
+:scan_dart_option_loop
+if not defined SCAN_REST exit /b 0
+for /f "eol=| tokens=1* delims= " %%A in ("%SCAN_REST%") do (
+  call :check_service "%%A"
+  set "SCAN_REST=%%B"
+)
+if defined SCAN_REST goto :scan_dart_option_loop
 exit /b 0
 
 :add_env_options
