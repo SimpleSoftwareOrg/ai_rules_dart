@@ -19,12 +19,15 @@ Pins that:
 - `flutter_test` (`flutter_test_runner`, `extract_library_tags`),
   `flutter_prebuilt_test` (`flutter_test_runner`), `-c opt` release
   compilation (`kernel_filter`), web compilation (`web_guard`), and
-  `dart_defines` (`defines_files`) analyze and build cleanly.
+  `dart_defines` (`defines_files`) analyze and build cleanly;
+- the literal `analyzer_summary` ABI in `prebuilt_tools.bzl` equals
+  rules_dart's `PREBUILT_TOOL_ABI` entry.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_dart//dart:defs.bzl", "dart_test")
 load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_prebuilt_test", "flutter_test")
 load("//flutter:web.bzl", "flutter_web_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
@@ -396,6 +399,26 @@ def prebuilt_tools_test_suite(name):
         _module_extension_wiring_test,
     )
 
+    dart_test(
+        name = name + "_abi",
+        size = "small",
+        data = [
+            "//flutter:providers.bzl",
+            "//flutter/private:prebuilt_tools",
+            "@rules_dart//dart/private:prebuilt_tools",
+            "@rules_dart//dart/pub:defs.bzl",
+        ],
+        env = {
+            "DART_ANCHOR": "$(rlocationpath @rules_dart//dart/pub:defs.bzl)",
+            "FLUTTER_ANCHOR": "$(rlocationpath //flutter:providers.bzl)",
+        },
+        main = "prebuilt_tools_abi_test.dart",
+        deps = [
+            "@rules_dart//dart/runfiles",
+            "@tool_deps//:test",
+        ],
+    )
+
     _prebuilt_set_outputs_test(
         name = name + "_prebuilt_set_outputs",
         target_under_test = "//flutter/private/tools:prebuilt_set",
@@ -512,6 +535,7 @@ def prebuilt_tools_test_suite(name):
         name = name,
         tests = [
             ":" + name + "_unit",
+            ":" + name + "_abi",
             ":" + name + "_prebuilt_set_outputs",
             ":" + name + "_hub_targets_build",
             ":" + name + "_flutter_test_tools",
