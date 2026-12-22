@@ -673,7 +673,13 @@ String junitXml(List<TestCaseResult> cases, {required String suiteName}) {
   return out.toString();
 }
 
-String _text(String s) =>
-    s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+/// What XML 1.0 has no way to write, not even as a character reference.
+final _notXml = RegExp('[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]');
+
+String _text(String s) => s
+    .replaceAll(_notXml, '\uFFFD')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 
 String _attr(String s) => _text(s).replaceAll('"', '&quot;');

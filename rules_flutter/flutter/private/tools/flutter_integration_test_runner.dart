@@ -870,6 +870,12 @@ class _IntegrationHarness {
 
   final Map<int, void Function(Object?)> _inbound = {};
   final Map<int, Completer<void>> _pendingTests = {};
+
+  /// Of the file that is running: each file of the suite ends by itself.
+  LateErrors _lateErrors = LateErrors();
+
+  /// The names of the file groups of a suite with several files.
+  Set<String> _files = const {};
   int _nextId = 1;
 
   ({int outputId, int inputId}) _allocChannel() {
@@ -999,6 +1005,7 @@ class _IntegrationHarness {
   /// finishes registering tests (or surfaces a load failure).
   static void _onSuiteChannel(
     Object? data,
+    String testPath,
     _Results results,
     Completer<Map<String, dynamic>?> suiteReady,
   ) {
@@ -1014,8 +1021,16 @@ class _IntegrationHarness {
       case 'error':
         final Map<String, dynamic> err = (msg['error'] as Map)
             .cast<String, dynamic>();
-        results.recordError(
-          'uncaught error — ${err['message']}\n${err['stackChain']}',
+        // An error of no test fails the target, whenever it arrives.
+        results.recordFailure(
+          testPath,
+          TestFailureSummary(
+            message: 'uncaught error — ${err['message']}',
+            type: err['type'] as String? ?? 'TestFailure',
+            stackChain: err['stackChain'] as String? ?? '',
+          ),
+          Duration.zero,
+          '',
         );
         if (!suiteReady.isCompleted) suiteReady.complete(null);
       case 'uncaughtError':
@@ -1053,6 +1068,7 @@ class _IntegrationHarness {
     _Results results,
     Duration ceiling,
   ) async {
+    _files = groupTags.keys.toSet();
     final Map<String, dynamic> taggedRoot = applyGroupTags(root, groupTags);
     final Map<String, dynamic>? selected = selectSuiteTests(
       selection: selection,
@@ -1098,7 +1114,12 @@ class _IntegrationHarness {
     final results = _Results();
     final suiteReady = Completer<Map<String, dynamic>?>();
 
-    _inbound[0] = (data) => _onSuiteChannel(data, results, suiteReady);
+    _inbound[0] = (data) => _onSuiteChannel(
+      data,
+      testPath,
+      results,
+      suiteReady,
+    );
     _watchTargetSocket(suiteReady);
 
     _send(0, _initialMessage(testPath, bazelTestTimeout, libraryTags));
@@ -1118,15 +1139,22 @@ class _IntegrationHarness {
       }
     }
 
-    if (xmlOutput != null) {
-      await File(xmlOutput)
-          .writeAsString(junitXml(results.cases, suiteName: testPath));
-    }
+    // Written before the shutdown, which may hang or be killed.
+    final String report = junitXml(results.cases, suiteName: testPath);
+    if (xmlOutput != null) await File(xmlOutput).writeAsString(report);
 
     await _shutdownTarget();
+    _lateErrors.endOfFile();
 
     stdout.writeln(results.summary());
-    return results.hasFailure ? 1 : 0;
+    // The verdict and the last report are read in one step, so they agree: an
+    // error can still arrive during the shutdown, or during the write.
+    final bool failed = results.hasFailure;
+    final String last = junitXml(results.cases, suiteName: testPath);
+    if (xmlOutput != null && last != report) {
+      await File(xmlOutput).writeAsString(last);
+    }
+    return failed ? 1 : 0;
   }
 
   Future<_DialBack> _awaitDialBack() async {
@@ -1162,17 +1190,24 @@ class _IntegrationHarness {
     _Results results,
     Duration ceiling,
   ) async {
-    final setUpAll = group['setUpAll'] as Map?;
-    if (setUpAll != null) {
-      await _runTest(
-        setUpAll.cast<String, dynamic>(),
-        results,
-        ceiling,
-        fixture: true,
-      );
-    }
+    // As `package:test`: after a failed `setUpAll` the group's tests and groups
+    // do not run, its `tearDownAll` still does. A skipped group runs neither.
+    final skipped = (group['metadata'] as Map?)?['skip'] == true;
+    final Map<dynamic, dynamic>? setUpAll = skipped
+        ? null
+        : group['setUpAll'] as Map?;
+    final bool ready =
+        setUpAll == null ||
+        await _runTest(
+          setUpAll.cast<String, dynamic>(),
+          results,
+          ceiling,
+          fixture: true,
+        );
 
-    final List<dynamic> entries = group['entries'] as List? ?? const [];
+    final List<dynamic> entries = ready
+        ? group['entries'] as List? ?? const []
+        : const [];
     for (final entry in entries) {
       final Map<String, dynamic> m = (entry as Map).cast<String, dynamic>();
       if (m['type'] == 'group') {
@@ -1182,7 +1217,9 @@ class _IntegrationHarness {
       }
     }
 
-    final tearDownAll = group['tearDownAll'] as Map?;
+    final Map<dynamic, dynamic>? tearDownAll = skipped
+        ? null
+        : group['tearDownAll'] as Map?;
     if (tearDownAll != null) {
       await _runTest(
         tearDownAll.cast<String, dynamic>(),
@@ -1191,9 +1228,14 @@ class _IntegrationHarness {
         fixture: true,
       );
     }
+    if (_files.contains(group['name'])) {
+      _lateErrors.endOfFile();
+      _lateErrors = LateErrors();
+    }
   }
 
-  Future<void> _runTest(
+  /// Returns false when it failed with the target still there.
+  Future<bool> _runTest(
     Map<String, dynamic> test,
     _Results results,
     Duration ceiling, {
@@ -1211,16 +1253,28 @@ class _IntegrationHarness {
           '${_launcher.platformName} target disconnected before this test ran',
       results: results,
     )) {
-      return;
+      return true;
     }
 
     TestFailureSummary? failure;
-    void noteFailure(TestFailureSummary summary) => failure ??= summary;
+    var completed = false;
+    Object? filed;
+    final LateErrors late = _lateErrors;
+    void noteFailure(TestFailureSummary summary) => completed
+        ? late.hold(
+            '$reportName: $summary',
+            () => filed = fileLateError(results, reportName, filed, summary),
+          )
+        : failure ??= summary;
     final RunningTest tracked = trackTestRun(
       channel: _allocChannel(),
       pending: _pendingTests,
       inbound: _inbound,
       noteFailure: noteFailure,
+      onComplete: () {
+        completed = true;
+        _lateErrors.entryCompleted();
+      },
     );
 
     _send(testChannelId + 1, {'command': 'run', 'channel': tracked.outputId});
@@ -1231,8 +1285,8 @@ class _IntegrationHarness {
       reportName: reportName,
       noteFailure: noteFailure,
     );
+    // The inbound handler stays: an error can still arrive for this test.
     _pendingTests.remove(tracked.inputId);
-    _inbound.remove(tracked.inputId);
 
     failure = resolveTestFailure(
       failure: failure,
@@ -1257,6 +1311,8 @@ class _IntegrationHarness {
         tracked.output.toString(),
       );
     }
+    if (failure != null || !fixture) filed = results.lastCase;
+    return failure == null || _socketClosed;
   }
 
   /// Waits out one test's [ceiling], killing the target when a wedged test
@@ -1442,6 +1498,18 @@ class _Results implements TestResultSink {
   bool _emptySelection = false;
 
   final List<TestCaseResult> cases = [];
+
+  @override
+  Object? get lastCase => cases.isEmpty ? null : cases.last;
+
+  @override
+  ({Duration elapsed, String output})? takePassed(Object? filed) {
+    if (filed is! TestCaseResult) return (elapsed: Duration.zero, output: '');
+    if (filed.failureType != null) return null;
+    cases.remove(filed);
+    passed--;
+    return (elapsed: filed.elapsed, output: filed.output);
+  }
 
   void markEmptySelection() {
     _emptySelection = true;

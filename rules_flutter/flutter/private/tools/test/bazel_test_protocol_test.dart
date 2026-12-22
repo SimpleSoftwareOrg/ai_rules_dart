@@ -557,6 +557,25 @@ void main() {
       expect(xml, contains('<system-out>printed\n</system-out>'));
       expect(xml, contains('<skipped/>'));
     });
+
+    test('replaces what XML cannot hold, such as colour codes', () {
+      final String coloured = junitXml([
+        TestCaseResult.failed(
+          'nul\x00',
+          Duration.zero,
+          '\x1B[31mred\x1B[0m\t\r\n',
+          failureType: 'StateError',
+          message: 'bad\x07',
+          detail: 'bad\uFFFF',
+        ),
+      ], suiteName: 'test/foo_test.dart');
+      expect(coloured, contains('name="nul\uFFFD"'));
+      expect(
+        coloured,
+        contains('<error message="bad\uFFFD">bad\uFFFD</error>'),
+      );
+      expect(coloured, contains('\uFFFD[31mred\uFFFD[0m\t\r\n'));
+    });
   });
 
   group('testerWorkingDirectory', () {

@@ -43,6 +43,26 @@ class _FakePlatformLauncher implements runner.PlatformLauncher {
   }
 }
 
+/// A target that exits when the fake says so.
+class _HeldProcess implements Process {
+  _HeldProcess(this.exitCode);
+
+  @override
+  final Future<int> exitCode;
+
+  @override
+  Stream<List<int>> get stdout => const Stream.empty();
+
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   group('buildChromeArguments & buildChromeEnvironment', () {
     test('includes sandbox-safe flags and clears PATH so no host browser can run', () {
@@ -953,6 +973,421 @@ void main() {
         ]);
       },
     );
+
+    test('an error after a test completed fails that test', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'integration_late_',
+      );
+      final xmlFile = File('${tmpDir.path}/test.xml');
+      WebSocket? clientWs;
+      try {
+        final replies = <int>[];
+        final launcher = _FakePlatformLauncher(
+          onStart: (binding) async {
+            clientWs = await WebSocket.connect(binding.url);
+            clientWs!.listen((raw) {
+              final list = json.decode(raw as String) as List<Object?>;
+              final Map<String, Object?> payload =
+                  (list[1]! as Map<Object?, Object?>).cast<String, Object?>();
+              void send(int id, Map<String, Object?> message) =>
+                  clientWs!.add(json.encode(<Object?>[id, message]));
+              if (payload['type'] == 'initial') {
+                send(0, {
+                  'type': 'success',
+                  'root': {
+                    'type': 'group',
+                    'entries': [
+                      {'type': 'test', 'name': 'arms', 'channel': 2},
+                      {'type': 'test', 'name': 'waits', 'channel': 4},
+                    ],
+                  },
+                });
+              } else if (payload['command'] == 'run') {
+                replies.add((payload['channel']! as num).toInt() + 1);
+                if (replies.length == 2) {
+                  send(replies.first, {
+                    'type': 'error',
+                    'error': {'message': 'late'},
+                  });
+                }
+                send(replies.last, {'type': 'complete'});
+              }
+            });
+            return await Process.start(
+              Platform.resolvedExecutable,
+              const <String>['--version'],
+            );
+          },
+        );
+
+        final int code = await runner.runIntegrationSuite(
+          runner.IntegrationSuiteRun(
+            launcher: launcher,
+            testPath: 'late_test',
+            selection: TestSelection.fromEnvironment(const <String, String>{}),
+            xmlOutput: xmlFile.path,
+            bazelTestTimeout: '60',
+          ),
+        );
+
+        expect(code, isNot(0));
+        final String xml = xmlFile.readAsStringSync();
+        expect(xml, contains('failures="1"'));
+        expect(xml, matches(RegExp(r'name="arms"[^/]*?>\s*<failure')));
+      } finally {
+        await clientWs?.close();
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('an error after the last test completed leaves the verdict', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'integration_late_',
+      );
+      final xmlFile = File('${tmpDir.path}/test.xml');
+      WebSocket? clientWs;
+      try {
+        final replies = <int>[];
+        final launcher = _FakePlatformLauncher(
+          onStart: (binding) async {
+            clientWs = await WebSocket.connect(binding.url);
+            clientWs!.listen((raw) {
+              final list = json.decode(raw as String) as List<Object?>;
+              final Map<String, Object?> payload =
+                  (list[1]! as Map<Object?, Object?>).cast<String, Object?>();
+              void send(int id, Map<String, Object?> message) =>
+                  clientWs!.add(json.encode(<Object?>[id, message]));
+              if (payload['type'] == 'initial') {
+                send(0, {
+                  'type': 'success',
+                  'root': {
+                    'type': 'group',
+                    'entries': [
+                      {'type': 'test', 'name': 'arms', 'channel': 2},
+                      {'type': 'test', 'name': 'waits', 'channel': 4},
+                    ],
+                  },
+                });
+              } else if (payload['command'] == 'run') {
+                replies.add((payload['channel']! as num).toInt() + 1);
+                send(replies.last, {'type': 'complete'});
+                if (replies.length == 2) {
+                  send(replies.first, {
+                    'type': 'error',
+                    'error': {'message': 'late'},
+                  });
+                }
+              }
+            });
+            return await Process.start(
+              Platform.resolvedExecutable,
+              const <String>['--version'],
+            );
+          },
+        );
+
+        final int code = await runner.runIntegrationSuite(
+          runner.IntegrationSuiteRun(
+            launcher: launcher,
+            testPath: 'late_test',
+            selection: TestSelection.fromEnvironment(const <String, String>{}),
+            xmlOutput: xmlFile.path,
+            bazelTestTimeout: '60',
+          ),
+        );
+
+        expect(code, 0);
+        expect(xmlFile.readAsStringSync(), contains('failures="0"'));
+      } finally {
+        await clientWs?.close();
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('a failed or skipped setUpAll leaves its group unrun', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'integration_set_up_all_',
+      );
+      final xmlFile = File('${tmpDir.path}/test.xml');
+      Map<String, Object?> node(String name, int channel) => {
+        'type': 'test',
+        'name': name,
+        'channel': channel,
+      };
+      final ran = <int>[];
+      WebSocket? clientWs;
+      try {
+        final launcher = _FakePlatformLauncher(
+          onStart: (binding) async {
+            clientWs = await WebSocket.connect(binding.url);
+            clientWs!.listen((raw) {
+              final list = json.decode(raw as String) as List<Object?>;
+              final Map<String, Object?> payload =
+                  (list[1]! as Map<Object?, Object?>).cast<String, Object?>();
+              void send(int id, Map<String, Object?> message) =>
+                  clientWs!.add(json.encode(<Object?>[id, message]));
+              if (payload['type'] == 'initial') {
+                send(0, {
+                  'type': 'success',
+                  'root': {
+                    'type': 'group',
+                    'entries': [
+                      {
+                        'type': 'group',
+                        'setUpAll': node('failing (setUpAll)', 2),
+                        'entries': [node('failing one', 4)],
+                        'tearDownAll': node('failing (tearDownAll)', 6),
+                      },
+                      {
+                        'type': 'group',
+                        'metadata': {'skip': true},
+                        'setUpAll': node('skipped (setUpAll)', 8),
+                        'entries': [
+                          {
+                            ...node('skipped one', 10),
+                            'metadata': {'skip': true},
+                          },
+                        ],
+                        'tearDownAll': node('skipped (tearDownAll)', 12),
+                      },
+                    ],
+                  },
+                });
+              } else if (payload['command'] == 'run') {
+                ran.add((list[0]! as num).toInt() - 1);
+                final int reply = (payload['channel']! as num).toInt() + 1;
+                if (ran.length == 1) {
+                  send(reply, {
+                    'type': 'error',
+                    'error': {'message': 'broke'},
+                  });
+                }
+                send(reply, {'type': 'complete'});
+              }
+            });
+            return await Process.start(
+              Platform.resolvedExecutable,
+              const <String>['--version'],
+            );
+          },
+        );
+
+        final int code = await runner.runIntegrationSuite(
+          runner.IntegrationSuiteRun(
+            launcher: launcher,
+            testPath: 'set_up_all_test',
+            selection: TestSelection.fromEnvironment(const <String, String>{}),
+            xmlOutput: xmlFile.path,
+            bazelTestTimeout: '60',
+          ),
+        );
+
+        expect(code, isNot(0));
+        // The failed setUpAll and its group's tearDownAll.
+        expect(ran, const [2, 6]);
+        final String xml = xmlFile.readAsStringSync();
+        expect(xml, contains('failures="1"'));
+        expect(xml, contains('skipped="1"'));
+        expect(xml, contains('name="skipped one"'));
+      } finally {
+        await clientWs?.close();
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    Map<String, Object?> node(String name, int channel) => {
+      'type': 'test',
+      'name': name,
+      'channel': channel,
+    };
+
+    /// Runs [root] against a harness that completes every entry. [onRun] sees
+    /// the number of the run and the reply channels so far, before the
+    /// completion, [afterRun] after it.
+    Future<({int code, String xml})> runFake(
+      Map<String, Object?> root, {
+      void Function(
+        int run,
+        List<int> replies,
+        void Function(int id, String message) error,
+      )?
+      onRun,
+      void Function(
+        int run,
+        List<int> replies,
+        void Function(int id, String message) error,
+      )?
+      afterRun,
+      Map<String, Set<String>> groupTags = const {},
+    }) async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'integration_fake_',
+      );
+      final xmlFile = File('${tmpDir.path}/test.xml');
+      final replies = <int>[];
+      WebSocket? clientWs;
+      try {
+        final launcher = _FakePlatformLauncher(
+          onStart: (binding) async {
+            clientWs = await WebSocket.connect(binding.url);
+            clientWs!.listen((raw) {
+              final list = json.decode(raw as String) as List<Object?>;
+              final Map<String, Object?> payload =
+                  (list[1]! as Map<Object?, Object?>).cast<String, Object?>();
+              void send(int id, Map<String, Object?> message) =>
+                  clientWs!.add(json.encode(<Object?>[id, message]));
+              void error(int id, String message) => send(id, {
+                'type': 'error',
+                'error': {'message': message},
+              });
+              if (payload['type'] == 'initial') {
+                send(0, {'type': 'success', 'root': root});
+              } else if (payload['command'] == 'run') {
+                replies.add((payload['channel']! as num).toInt() + 1);
+                onRun?.call(replies.length, replies, error);
+                send(replies.last, {'type': 'complete'});
+                afterRun?.call(replies.length, replies, error);
+              }
+            });
+            return await Process.start(
+              Platform.resolvedExecutable,
+              const <String>['--version'],
+            );
+          },
+        );
+        final int code = await runner.runIntegrationSuite(
+          runner.IntegrationSuiteRun(
+            launcher: launcher,
+            testPath: 'fake_test',
+            selection: TestSelection.fromEnvironment(const <String, String>{}),
+            groupTags: groupTags,
+            xmlOutput: xmlFile.path,
+            bazelTestTimeout: '60',
+          ),
+        );
+        return (code: code, xml: xmlFile.readAsStringSync());
+      } finally {
+        await clientWs?.close();
+        tmpDir.deleteSync(recursive: true);
+      }
+    }
+
+    test('a late error fails its own test, not one of the same name', () async {
+      final ({int code, String xml}) result = await runFake(
+        {
+          'type': 'group',
+          'entries': [node('same', 2), node('same', 4), node('waits', 6)],
+        },
+        onRun: (run, replies, error) {
+          if (run != 3) return;
+          error(replies.first, 'late');
+          error(replies.first, 'already completed');
+        },
+      );
+      expect(result.code, isNot(0));
+      expect(result.xml, contains('tests="3"'));
+      expect(result.xml, contains('failures="1"'));
+    });
+
+    test('an error after its file ended leaves the verdict', () async {
+      final ({int code, String xml}) result = await runFake(
+        {
+          'type': 'group',
+          'entries': [
+            {
+              'type': 'group',
+              'name': 'a.dart',
+              'entries': [node('a', 2)],
+            },
+            {
+              'type': 'group',
+              'name': 'b.dart',
+              'entries': [node('b', 4), node('b last', 6)],
+            },
+          ],
+        },
+        groupTags: const {'a.dart': {}, 'b.dart': {}},
+        // One right after the last completion of a.dart, one while b.dart runs.
+        afterRun: (run, replies, error) {
+          if (run == 1) error(replies.first, 'at the end');
+        },
+        onRun: (run, replies, error) {
+          if (run == 2) error(replies.first, 'during b');
+        },
+      );
+      expect(result.code, 0);
+      expect(result.xml, contains('failures="0"'));
+    });
+
+    test('an error of no test fails the target after the last test', () async {
+      final ({int code, String xml}) result = await runFake(
+        {
+          'type': 'group',
+          'entries': [node('only', 2)],
+        },
+        afterRun: (run, replies, error) => error(0, 'outside'),
+      );
+      expect(result.code, isNot(0));
+      expect(result.xml, contains('failures="1"'));
+    });
+
+    test('an error during the shutdown is in the report too', () async {
+      final Directory tmpDir = Directory.systemTemp.createTempSync(
+        'integration_shutdown_',
+      );
+      final xmlFile = File('${tmpDir.path}/test.xml');
+      final exited = Completer<int>();
+      final http = HttpClient();
+      WebSocket? clientWs;
+      try {
+        final launcher = _FakePlatformLauncher(
+          onStart: (binding) async {
+            clientWs = await WebSocket.connect(binding.url);
+            clientWs!.listen((raw) async {
+              final list = json.decode(raw as String) as List<Object?>;
+              final Map<String, Object?> payload =
+                  (list[1]! as Map<Object?, Object?>).cast<String, Object?>();
+              void send(int id, Map<String, Object?> message) =>
+                  clientWs!.add(json.encode(<Object?>[id, message]));
+              if (payload['type'] == 'initial') {
+                send(0, {
+                  'type': 'success',
+                  'root': {'type': 'group', 'entries': <Object?>[]},
+                });
+              } else if (payload['type'] == 'close') {
+                // Sent after the first report. The target exits once the
+                // harness has answered a request made after the error.
+                send(0, {
+                  'type': 'error',
+                  'error': {'message': 'late'},
+                });
+                final HttpClientRequest request = await http.getUrl(
+                  Uri.parse(binding.url).replace(scheme: 'http', path: '/'),
+                );
+                await (await request.close()).drain<void>();
+                exited.complete(0);
+              }
+            });
+            return _HeldProcess(exited.future);
+          },
+        );
+        final int code = await runner.runIntegrationSuite(
+          runner.IntegrationSuiteRun(
+            launcher: launcher,
+            testPath: 'shutdown_test',
+            selection: TestSelection.fromEnvironment(const <String, String>{}),
+            xmlOutput: xmlFile.path,
+            bazelTestTimeout: '60',
+          ),
+        );
+        expect(code, isNot(0));
+        expect(xmlFile.readAsStringSync(), contains('failures="1"'));
+      } finally {
+        http.close(force: true);
+        await clientWs?.close();
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
 
     test(
       'readGroupTags and applyGroupTags scope @Tags to each file group',

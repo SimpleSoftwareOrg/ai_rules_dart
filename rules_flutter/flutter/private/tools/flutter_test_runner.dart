@@ -849,6 +849,7 @@ class _Harness {
   /// outstanding test so we can't hang waiting on a `complete` event that
   /// will never arrive.
   final Map<int, Completer<void>> _pendingTests = {};
+  final LateErrors _lateErrors = LateErrors();
 
   /// MultiChannel-compatible counter for our locally-allocated channels.
   /// `package:stream_channel`'s MultiChannel allocates outputId = nextId,
@@ -999,7 +1000,14 @@ class _Harness {
     // events. We resolve `suiteReady` once the bootstrap finishes registering
     // tests (or surfaces a load failure).
     final suiteReady = Completer<Map<String, dynamic>?>();
-    _inbound[0] = (data) => _onDefaultChannel(data, suiteReady);
+    final results = _Results();
+    _inbound[0] = (data) => _onDefaultChannel(
+      data,
+      run.testPath,
+      results,
+      _lateErrors,
+      suiteReady,
+    );
 
     _watchSocketClose(suiteReady);
 
@@ -1048,7 +1056,6 @@ class _Harness {
       }
     }
 
-    final results = _Results();
     await _driveSelectedTests(root, run.selection, run.seed, results);
     await _writeXmlReport(run.xmlOutput, results, run.testPath);
 
@@ -1079,6 +1086,7 @@ class _Harness {
     // we'd block on the tester-exit timeout for every test run.
     _send(0, {'type': 'close'});
     final _Shutdown shutdown = await _shutdownTester();
+    _lateErrors.endOfFile();
 
     stdout.writeln(results.summary());
 
@@ -1277,6 +1285,9 @@ class _Harness {
   /// registering tests (or surfaces a load failure).
   static void _onDefaultChannel(
     Object? data,
+    String testPath,
+    _Results results,
+    LateErrors lateErrors,
     Completer<Map<String, dynamic>?> suiteReady,
   ) {
     final Map<String, dynamic> msg = (data as Map).cast<String, dynamic>();
@@ -1291,10 +1302,25 @@ class _Harness {
       case 'error':
         final Map<String, dynamic> err = (msg['error'] as Map)
             .cast<String, dynamic>();
-        stderr.writeln(
-          'flutter_test: top-level error — ${err['message']}\n'
-          '${err['stackChain']}',
-        );
+        // An error of no test fails the file.
+        void count() {
+          results.recordFailure(
+            testPath,
+            TestFailureSummary(
+              message: 'top-level error — ${err['message']}',
+              type: err['type'] as String? ?? 'TestFailure',
+              stackChain: err['stackChain'] as String? ?? '',
+            ),
+            Duration.zero,
+            '',
+          );
+        }
+
+        if (suiteReady.isCompleted) {
+          lateErrors.hold('$testPath: ${err['message']}', count);
+        } else {
+          count();
+        }
         if (!suiteReady.isCompleted) suiteReady.complete(null);
       case 'print':
         stdout.writeln(msg['line']);
@@ -1490,12 +1516,23 @@ class _Harness {
   }
 
   Future<void> _runGroup(Map<String, dynamic> group, _Results results) async {
-    final setUpAll = group['setUpAll'] as Map?;
-    if (setUpAll != null) {
-      await _runTest(setUpAll.cast<String, dynamic>(), results, fixture: true);
-    }
+    // As `package:test`: after a failed `setUpAll` the group's tests and groups
+    // do not run, its `tearDownAll` still does. A skipped group runs neither.
+    final skipped = (group['metadata'] as Map?)?['skip'] == true;
+    final Map<dynamic, dynamic>? setUpAll = skipped
+        ? null
+        : group['setUpAll'] as Map?;
+    final bool ready =
+        setUpAll == null ||
+        await _runTest(
+          setUpAll.cast<String, dynamic>(),
+          results,
+          fixture: true,
+        );
 
-    final List<dynamic> entries = group['entries'] as List? ?? const [];
+    final List<dynamic> entries = ready
+        ? group['entries'] as List? ?? const []
+        : const [];
     for (final entry in entries) {
       final Map<String, dynamic> m = (entry as Map).cast<String, dynamic>();
       if (m['type'] == 'group') {
@@ -1505,7 +1542,9 @@ class _Harness {
       }
     }
 
-    final tearDownAll = group['tearDownAll'] as Map?;
+    final Map<dynamic, dynamic>? tearDownAll = skipped
+        ? null
+        : group['tearDownAll'] as Map?;
     if (tearDownAll != null) {
       await _runTest(
         tearDownAll.cast<String, dynamic>(),
@@ -1520,7 +1559,10 @@ class _Harness {
   ///
   /// `test['name']` is already the full name, enclosing groups included —
   /// `package:test` names a test that way when it is declared.
-  Future<void> _runTest(
+  ///
+  /// Returns false when it failed with `flutter_tester` still there: what
+  /// follows a lost tester is filed as not run, whatever failed before.
+  Future<bool> _runTest(
     Map<String, dynamic> test,
     _Results results, {
     bool fixture = false,
@@ -1536,7 +1578,7 @@ class _Harness {
       disconnectMessage: 'flutter_tester disconnected before this test ran',
       results: results,
     )) {
-      return;
+      return true;
     }
 
     final int retry =
@@ -1546,11 +1588,22 @@ class _Harness {
       retry: retry,
       log: stdout.writeln,
     );
+    var completed = false;
+    Object? filed;
     final RunningTest tracked = trackTestRun(
       channel: _allocChannel(),
       pending: _pendingTests,
       inbound: _inbound,
-      noteFailure: attempts.noteFailure,
+      noteFailure: (error) => completed
+          ? _lateErrors.hold(
+              '$reportName: $error',
+              () => filed = fileLateError(results, reportName, filed, error),
+            )
+          : attempts.noteFailure(error),
+      onComplete: () {
+        completed = true;
+        _lateErrors.entryCompleted();
+      },
       onStateChange: attempts.onStateChange,
     );
 
@@ -1578,8 +1631,8 @@ class _Harness {
         reportName: reportName,
       );
     }
+    // The inbound handler stays: an error can still arrive for this test.
     _pendingTests.remove(tracked.inputId);
-    _inbound.remove(tracked.inputId);
 
     final TestFailureSummary? failure = resolveTestFailure(
       failure: attempts.failure,
@@ -1597,6 +1650,8 @@ class _Harness {
       output: tracked.output.toString(),
       fixture: fixture,
     );
+    if (failure != null || !fixture) filed = results.lastCase;
+    return failure == null || _socketClosed;
   }
 
   /// Waits out one test's ceiling, killing the tester when a wedged test
@@ -1718,6 +1773,18 @@ class _Results implements TestResultSink {
 
   /// Every case in the order it ran, for the JUnit report.
   final List<TestCaseResult> cases = [];
+
+  @override
+  Object? get lastCase => cases.isEmpty ? null : cases.last;
+
+  @override
+  ({Duration elapsed, String output})? takePassed(Object? filed) {
+    if (filed is! TestCaseResult) return (elapsed: Duration.zero, output: '');
+    if (filed.failureType != null) return null;
+    cases.remove(filed);
+    passed--;
+    return (elapsed: filed.elapsed, output: filed.output);
+  }
 
   void markEmptySelection() {
     _emptySelection = true;
