@@ -164,6 +164,12 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `package_name` (attribute)
     - `pubspec` (attribute)
     - `srcs` (attribute)
+- `dart_test_group` (macro or function) **experimental**
+  - `name` (parameter)
+  - `concurrency` (parameter) **experimental**
+  - `tags` (parameter)
+  - `**kwargs`: the other attributes of rule `dart_group_test`
+    - `tests` (attribute) **experimental**
 - `dart_wasm_binary` (rule)
   - `dart_compile_flags` (attribute)
   - `defines` (attribute)

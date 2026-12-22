@@ -212,6 +212,89 @@ set `exitCode` to 0 after the run, where `dart test` passes. The target goes by
 is missing, and, without `--test_filter` and `shard_count`, when it shows no
 test (exit code 79, as `package:test`'s own).
 
+## Many files in one process (`dart_test_group`, experimental)
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_test", "dart_test_group")
+
+[dart_test(
+    name = name,
+    size = "small",
+    main = "test/%s.dart" % name,
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+) for name in ["a_test", "b_test"]]
+
+dart_test_group(
+    name = "all_tests",
+    size = "medium",
+    tests = [":a_test", ":b_test"],
+)
+```
+
+A group runs its members' files in one `package:test` process, as `dart test`
+does. It compiles nothing: it uses the kernels of the members. What one test
+process costs to start is paid once.
+
+Measured on a hosted Linux runner with 4 CPUs, small test files and
+`concurrency = 4`, the whole command:
+
+| what runs                              | files | separate targets | group                             |
+| -------------------------------------- | ----- | ---------------- | --------------------------------- |
+| every test again, everything built     | 10    | 0.95 s           | 0.65 s                            |
+| every test again, everything built     | 50    | 4.14 s           | 2.13 s                            |
+| first build and test                   | 50    |                  | 11 to 12 % faster                 |
+| CI with a disk cache, one library edit | 50    |                  | 17 to 19 % slower (+1.2 to 2.2 s) |
+| one test file edited                   | 5     | 0.40 s           | 0.55 s                            |
+| one test file edited                   | 20    | 0.45 s           | 1.14 s                            |
+| one test file edited                   | 50    | 0.38 s           | 2.14 s                            |
+| one test file edited, 200 ms per file  | 20    | 0.61 s           | 2.09 s                            |
+
+**Use it** for many small files that have to run anyway, such as CI without
+cached test results. Peak memory of the tests falls too: 194 to 149 MB with 50
+files.
+
+**It is slower in CI with a disk cache.** One edited file reruns the whole
+group, so members the edit does not reach are no cache hits any more.
+
+**Do not use it** for the loop of editing and testing, for the same reason.
+Files that run long themselves gain little: 8 % with 10 files of 1 s each.
+
+- The files share a process. A file that calls `exit()` fails the whole group.
+  `Directory.current` set by one file is seen by the others, and they share one
+  `TEST_TMPDIR`, at every `concurrency`: create files under a directory of the
+  test's own.
+- A file that reports no test fails the group, which names its target: no
+  `test()` declared before `main` returned, `@TestOn` for another platform, or
+  every test excluded by tags. Alone, each such target fails too. With
+  `--test_filter` a file may have nothing to run: it passes when the runner
+  loaded it and found no case, as the target does on its own.
+- `concurrency` (default 4) is how many files run at a time. The target
+  reserves as many CPUs.
+- `--test_filter`, the ordering seed and `test.xml` (one `testsuite` per file)
+  work as for one test. Set `size`, `timeout`, `flaky` and execution tags on the
+  group: the members' do not apply to it. A file that hangs while it loads is
+  not named when the time runs out; the members' own targets show which one.
+- A group takes no `shard_count`, as every shard would load all the files; make
+  several groups instead. With `--test_sharding_strategy=forced=N` it fails.
+- Keep tests with `target_compatible_with` out of a group. One member that does
+  not fit the platform makes Bazel skip the whole group, and `bazel test` of
+  `//...` still passes, whatever the other members would report.
+- Members share the runner, the `pubspec` directory, `include_tags`,
+  `exclude_tags`, `env` and `env_inherit`. A member with `args` or native code
+  assets is refused, and so are members that differ in having a `dart_test.yaml`
+  in `data`, or in which package a package name stands for.
+- The `data` of all members is staged together: a file that reads what only
+  another member declares passes in the group and fails on its own. Keep running
+  the members' own targets somewhere, such as a nightly job.
+- `--debug` and coverage stay with the separate targets: `bazel run` the file's
+  own target. A group writes no coverage.
+
+`//...` matches the group and its members, so it runs every file twice. Tag
+either `manual`. With the group `manual` and named by CI, `bazel test //...` on
+your machine runs the separate targets. With the members `manual`, as above,
+`bazel coverage //...` skips them.
+
 ## Tests that fail only sometimes
 
 ```sh

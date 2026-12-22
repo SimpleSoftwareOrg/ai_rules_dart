@@ -1,0 +1,10 @@
+load("//dart:defs.bzl", "dart_library")
+
+# One of two libraries that are both the package `shared`, for `//dart/tests:dart_test_group_test`.
+dart_library(
+    name = "shared",
+    package_name = "shared",
+    srcs = ["lib/shared.dart"],
+    language_version = "3.11",
+    visibility = ["//dart/tests:__pkg__"],
+)

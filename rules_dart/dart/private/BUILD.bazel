@@ -84,6 +84,7 @@ exports_files(
         "dart_kernel.bzl",
         "dart_library.bzl",
         "dart_test.bzl",
+        "dart_test_group.bzl",
         "toolchain_selection.bzl",
     ],
     visibility = ["//docs:__pkg__"],
@@ -504,6 +505,17 @@ bzl_library(
     name = "test_runner_info",
     srcs = ["test_runner_info.bzl"],
     visibility = ["//visibility:public"],
+)
+
+bzl_library(
+    name = "dart_test_group",
+    srcs = ["dart_test_group.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":common",
+        ":dart_test",
+        ":test_runner_info",
+    ],
 )
 
 bzl_library(

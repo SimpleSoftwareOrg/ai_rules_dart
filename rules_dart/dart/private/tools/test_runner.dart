@@ -8,6 +8,7 @@ import 'package:runfiles/runfiles.dart';
 import 'private_home.dart';
 import 'test_runner_coverage.dart';
 import 'test_runner_coverage_vm.dart';
+import 'test_runner_group.dart';
 import 'test_runner_packages.dart';
 import 'test_runner_workspace.dart' as staging;
 import 'vm_options.dart';
@@ -70,6 +71,10 @@ import 'vm_options.dart';
 /// process that holds those streams open.
 Future<void> main(List<String> args) async {
   final Map<String, String> env = Platform.environment;
+  final String? suites = env['RULES_DART_TEST_SUITES'];
+  if (suites != null && suites.isNotEmpty) {
+    exit(await _runGroup(args, suites));
+  }
   final String? platform = env['RULES_DART_TEST_PLATFORM'];
   final bool browser = platform != null && platform.isNotEmpty;
   final String? dartKey = env['RULES_DART_DART'];
@@ -493,9 +498,7 @@ Future<int> _runUnderRunner({
   )) {
     return 1;
   }
-  final Directory tmp = Directory(
-    env['TEST_TMPDIR'] ?? Directory.systemTemp.path,
-  ).absolute.createTempSync('dart_test.');
+  final Directory tmp = _createScratch(env);
   final String precompiled;
   final File? combined;
   if (browser) {
@@ -518,10 +521,8 @@ Future<int> _runUnderRunner({
     precompiled = pre.precompiled;
     combined = pre.combined;
   }
-  final String project = env['RULES_DART_TEST_PROJECT_DIR'] ?? '';
   final bool inPlace = _stageSuiteWorkspace(
-    testSource: source.testSource,
-    testPath: project.isEmpty ? source.testPath : '$project/${source.testPath}',
+    sources: [(testSource: source.testSource, testPath: source.testPath)],
     manifest: workspace.manifest,
     manifestLines: workspace.manifestLines,
     workspace: workspace.workspace,
@@ -536,20 +537,12 @@ Future<int> _runUnderRunner({
     'no_global_config/DartTest.yaml',
   );
   String? packageConfig;
-  final Map<String, String> childEnv = {
-    ...withoutRulesDartControls(env),
-    ..._childRunfilesEnv(env, workspace.manifest),
-    // The test's `main` gets the launcher's arguments less the seed and
-    // `--debug`, which went to the runner above.
-    'RULES_DART_TEST_ARGS': jsonEncode(args),
-    // The runner reads a per-user config (`~/.dart_test.yaml`, or
-    // `%LOCALAPPDATA%\DartTest.yaml`) unless this names one. A path that
-    // does not exist means none: a developer's own settings must not change
-    // what a test does under Bazel, and Bazel's Windows test environment has
-    // no LOCALAPPDATA for the runner to read at all. Browser tests write a
-    // config there with the pinned Chrome's `--no-sandbox` setting.
-    'DART_TEST_CONFIG': configPath,
-  };
+  final Map<String, String> childEnv = _runnerEnv(
+    env,
+    manifest: workspace.manifest,
+    args: args,
+    configPath: configPath,
+  );
   if (browser) {
     final r = Runfiles.create();
     final String? chromeKey = env['RULES_DART_CHROME'];
@@ -621,6 +614,160 @@ Future<int> _runUnderRunner({
     env: env,
   );
   return session == null ? code : await session.finish(code);
+}
+
+/// A new directory for one run's scratch files, below `TEST_TMPDIR` where
+/// Bazel sets it.
+Directory _createScratch(Map<String, String> env) =>
+    Directory(env['TEST_TMPDIR'] ?? Directory.systemTemp.path).absolute
+        .createTempSync('dart_test.');
+
+/// The environment the runner, and so each suite, gets.
+Map<String, String> _runnerEnv(
+  Map<String, String> env, {
+  required String? manifest,
+  required List<String> args,
+  required String configPath,
+}) => {
+  ...withoutRulesDartControls(env),
+  ..._childRunfilesEnv(env, manifest),
+  // The test's `main` gets the launcher's arguments less the seed and
+  // `--debug`, which went to the runner.
+  'RULES_DART_TEST_ARGS': jsonEncode(args),
+  // The runner reads a per-user config (`~/.dart_test.yaml`, or
+  // `%LOCALAPPDATA%\DartTest.yaml`) unless this names one. A path that
+  // does not exist means none: a developer's own settings must not change
+  // what a test does under Bazel, and Bazel's Windows test environment has
+  // no LOCALAPPDATA for the runner to read at all. Browser tests write a
+  // config there with the pinned Chrome's `--no-sandbox` setting.
+  'DART_TEST_CONFIG': configPath,
+};
+
+/// Runs the files of a `dart_test_group`, listed in the runfile [specKey], in
+/// one `package:test` process.
+///
+/// Each file's kernel is the one its own `dart_test` runs: they are joined with
+/// their base kernels into one `--precompiled` directory, and the runner takes
+/// all the files at once. The VM gets `--packages`: without it a second suite
+/// waits for ever on a package config lookup that failed in the first one's
+/// error zone.
+Future<int> _runGroup(List<String> args, String specKey) async {
+  final Map<String, String> env = Platform.environment;
+  final r = Runfiles.create();
+  String located(String key) => File(r.rlocation(key)).absolute.path;
+  final GroupSpec spec = parseGroupSpec(
+    File(located(specKey)).readAsStringSync(),
+  );
+  final String labels = spec.suites.map((s) => s.label).join(', ');
+  if (args.contains('--debug')) {
+    stderr.writeln(
+      "dart_test_group: --debug debugs one file; run that file's own target: "
+      '$labels',
+    );
+    return 64;
+  }
+  if ((env['COVERAGE_OUTPUT_FILE'] ?? '').isNotEmpty) {
+    stderr.writeln(
+      'dart_test_group: a group writes no coverage; these targets do: $labels',
+    );
+  }
+  if ((int.tryParse(env['TEST_TOTAL_SHARDS'] ?? '') ?? 1) > 1) {
+    stderr.writeln(
+      'dart_test_group: a group does not run in shards, as every shard would '
+      'load all the files; leave --test_sharding_strategy=forced off for it.',
+    );
+    return 64;
+  }
+  final LauncherArgs launcherArgs = parseLauncherArgs(args, workspaceDir: null);
+
+  final String? manifest = _findManifestFile(env);
+  final List<String>? manifestLines = manifest == null
+      ? null
+      : File(manifest).readAsLinesSync();
+  final String? workspace = _workspaceName(env, spec.suites.first.dill);
+  final Directory tmp = _createScratch(env);
+  final String precompiled = staging.joinPaths(tmp.path, 'precompiled');
+  final kernels = <File>[];
+  for (final GroupSuite suite in spec.suites) {
+    final kernel = File(
+      staging.joinPaths(precompiled, '${suite.path}.vm_test.vm.app.dill'),
+    );
+    concatenateFiles(kernel, [
+      File(located(suite.dill)),
+      if (suite.baseDill.isNotEmpty) File(located(suite.baseDill)),
+    ]);
+    kernels.add(kernel);
+  }
+  final packageConfig = File(
+    staging.joinPaths(precompiled, '.dart_tool/package_config.json'),
+  );
+  writePackageConfig(
+    packageConfig,
+    runtimePackageConfig(
+      env: {...env, ..._childRunfilesEnv(env, manifest)},
+      runfiles: r,
+      manifest: manifest,
+      manifestLines: manifestLines,
+      workspace: workspace,
+      rootsKeys: [for (final s in spec.suites) s.packageRoots],
+    ),
+  );
+  final bool inPlace = _stageSuiteWorkspace(
+    sources: [
+      for (final GroupSuite suite in spec.suites)
+        (testSource: located(suite.main), testPath: suite.path),
+    ],
+    manifest: manifest,
+    manifestLines: manifestLines,
+    workspace: workspace,
+    tmp: tmp,
+  );
+  final String report = staging.joinPaths(tmp.path, 'results.json');
+  final RandomAccessFile written = (File(report)..createSync()).openSync();
+  final String? dartCliKey = env['RULES_DART_DART_CLI'];
+  final String? dartSdkCliKey = env['RULES_DART_DART_SDK_CLI'];
+  final List<String> paths = [for (final s in spec.suites) s.path];
+  final List<String> command = suiteVmCommand(
+    dart: located(env['RULES_DART_DART']!),
+    runner: located(env['RULES_DART_TEST_RUNNER']!),
+    precompiled: precompiled,
+    testPath: paths.first,
+    morePaths: paths.sublist(1),
+    concurrency: spec.concurrency,
+    report: report,
+    env: env,
+    seed: launcherArgs.seed,
+    coverageFlags: vmFlagsFor(null, env),
+    packageConfig: packageConfig.path,
+    dartCli: dartCliKey == null || dartCliKey.isEmpty
+        ? null
+        : located(dartCliKey),
+    dartSdkCli: dartSdkCliKey == null || dartSdkCliKey.isEmpty
+        ? null
+        : located(dartSdkCliKey),
+  );
+  final Process vm = await Process.start(
+    command.first,
+    command.sublist(1),
+    workingDirectory: _runDirectory(inPlace ? null : tmp.path, env),
+    environment: _runnerEnv(
+      env,
+      manifest: manifest,
+      args: launcherArgs.rest,
+      configPath: staging.joinPaths(tmp.path, 'no_global_config/DartTest.yaml'),
+    ),
+    includeParentEnvironment: false,
+    mode: ProcessStartMode.inheritStdio,
+  );
+  final int code = await vm.exitCode;
+  kernels.forEach(deleteScratchQuietly);
+  return _finishSuiteRun(
+    code: code,
+    report: _readAndClose(written),
+    testPath: paths.first,
+    group: {for (final suite in spec.suites) suite.path: suite.label},
+    env: env,
+  );
 }
 
 /// The directory the VM runs in: [base] (the workspace's runfiles, `null` for
@@ -790,22 +937,36 @@ void _copyFileInto(File source, RandomAccessFile target, Uint8List buffer) {
   return pre;
 }
 
-/// Lays out the workspace's runfiles in [tmp] unless they are usable in place.
+/// Lays out the workspace's runfiles in [tmp] unless every test source in
+/// [sources] is usable in place. A `testPath` is relative to the test's project
+/// directory, where it has one.
 ///
-/// Returns whether the suite runs in place.
+/// Returns whether the suites run in place.
 bool _stageSuiteWorkspace({
-  required String testSource,
-  required String testPath,
+  required List<({String testSource, String testPath})> sources,
   required String? manifest,
   required List<String>? manifestLines,
   required String? workspace,
   required Directory tmp,
 }) {
-  final bool inPlace = staging.workspaceInPlace(
-    testPath: testPath,
-    manifest: manifest,
-    manifestLines: manifestLines,
-    workspace: workspace,
+  final String project =
+      Platform.environment['RULES_DART_TEST_PROJECT_DIR'] ?? '';
+  final List<({String testSource, String testPath})> staged = [
+    for (final source in sources)
+      (
+        testSource: source.testSource,
+        testPath: project.isEmpty
+            ? source.testPath
+            : '$project/${source.testPath}',
+      ),
+  ];
+  final bool inPlace = staged.every(
+    (source) => staging.workspaceInPlace(
+      testPath: source.testPath,
+      manifest: manifest,
+      manifestLines: manifestLines,
+      workspace: workspace,
+    ),
   );
   if (!inPlace) {
     // The workspace's runfiles are laid out in the scratch directory, so `data`
@@ -820,9 +981,11 @@ bool _stageSuiteWorkspace({
         into: tmp.path,
       );
     }
-    final inScratch = File(staging.joinPaths(tmp.path, testPath));
-    if (!inScratch.existsSync()) {
-      File(testSource).copySync(inScratch.path);
+    for (final source in staged) {
+      final inScratch = File(staging.joinPaths(tmp.path, source.testPath));
+      if (!inScratch.existsSync()) {
+        File(source.testSource).copySync(inScratch.path);
+      }
     }
   }
   return inPlace;
@@ -904,6 +1067,8 @@ List<String> suiteCommand({
   required String? seed,
   bool debug = false,
   String? platform,
+  List<String> morePaths = const [],
+  int? concurrency,
 }) {
   final String? filter = env['TESTBRIDGE_TEST_ONLY'];
   final String? totalShards = env['TEST_TOTAL_SHARDS'];
@@ -948,7 +1113,9 @@ List<String> suiteCommand({
     // The runner prints the seed it shuffled with, a concrete one for
     // `random` too, straight into the test log.
     if (seed != null) '$_seedFlag$seed',
+    if (concurrency != null) '--concurrency=$concurrency',
     testPath,
+    ...morePaths,
   ];
 }
 
@@ -967,6 +1134,8 @@ List<String> suiteVmCommand({
   String? packageConfig,
   String? dartCli,
   String? dartSdkCli,
+  List<String> morePaths = const [],
+  int? concurrency,
 }) => [
   dart,
   ...resolvedExecutableFlags(dartCli, sdkCli: dartSdkCli),
@@ -982,6 +1151,8 @@ List<String> suiteVmCommand({
     seed: seed,
     debug: debug,
     platform: platform,
+    morePaths: morePaths,
+    concurrency: concurrency,
   ),
 ];
 
@@ -1011,6 +1182,7 @@ int _finishSuiteRun({
   required List<int> report,
   required String testPath,
   required Map<String, String> env,
+  Map<String, String>? group,
 }) {
   // A filter that selects nothing here, or a shard that drew no cases, is not
   // a failure: `bazel test //... --test_filter=x` has to pass every target the
@@ -1028,31 +1200,83 @@ int _finishSuiteRun({
   );
   final List<UnfinishedTest>? unfinished = unfinishedTests(lines);
   if (unfinished != null) {
-    stderr.writeln(prematureExitMessage(testPath, unfinished));
     if (exitCode == 0) exitCode = 1;
-    lines = withEarlyExitErrors(lines, unfinished, testPath: testPath);
-  } else if (exitCode == 0) {
+    if (group == null) {
+      stderr.writeln(prematureExitMessage(testPath, unfinished));
+      lines = withEarlyExitErrors(lines, unfinished, testPath: testPath);
+    } else {
+      final List<String> paths = [...group.keys];
+      final List<String> missing = filesWithoutResult(
+        _reportEvents(lines),
+        paths,
+      );
+      final labels = <String>[for (final path in missing) group[path]!];
+      stderr.writeln(groupExitMessage(labels, unfinished));
+      lines = withEarlyExitGroupErrors(lines, unfinished, missing, paths);
+    }
+  } else {
     // The exit code is the whole process's: any isolate left over can
     // overwrite the runner's, or end the process with its own.
-    final List<String>? failed = reportedFailures(lines);
-    if (failed != null) {
-      stderr.writeln(overruledExitMessage(testPath, failed));
-      exitCode = 1;
-    } else if (code == 0 && !_reportsATest(lines)) {
-      // `package:test` ends every run without a test with 79, also when a
-      // filter or a shard left nothing to run: a 0 is not its own.
-      stderr.writeln(
-        'dart_test: $testPath ran no test, although the process ended as if '
-        'it had passed.',
-      );
-      exitCode = _noTestsRan;
-      lines = _withSuiteError(lines, testPath, 'no test ran');
+    if (exitCode == 0) {
+      final List<String>? failed = reportedFailures(lines);
+      if (failed != null) {
+        final subject = group == null
+            ? 'dart_test: $testPath'
+            : 'dart_test_group: the group';
+        stderr.writeln(overruledExitMessage(subject, failed));
+        exitCode = 1;
+      } else if (code == 0 && !_reportsATest(lines)) {
+        // `package:test` ends every run without a test with 79, also when a
+        // filter or a shard left nothing to run: a 0 is not its own. A group's
+        // files are named below.
+        exitCode = _noTestsRan;
+        final subject = group == null
+            ? 'dart_test: $testPath'
+            : 'dart_test_group: the group';
+        stderr.writeln(
+          '$subject ran no test, although the process ended as if it had '
+          'passed.',
+        );
+        if (group == null) {
+          lines = _withSuiteError(lines, testPath, 'no test ran');
+        } else if (selecting) {
+          // Otherwise every member is named below.
+          lines = [
+            ...lines,
+            ..._missingFileEvents(
+              lines,
+              [group.keys.first],
+              const [],
+              'no test ran',
+            ),
+          ];
+        }
+      }
+    }
+    // A member alone ends with 79 when it reports no test; with others that
+    // do, only the report tells.
+    if (group != null) {
+      final List<String> silent = filesWithoutTest(_reportEvents(lines), [
+        ...group.keys,
+      ], selecting: selecting);
+      if (silent.isNotEmpty) {
+        stderr.writeln(
+          silentMembersMessage([for (final f in silent) group[f]!]),
+        );
+        if (exitCode == 0) exitCode = 1;
+        lines = [
+          ...lines,
+          ..._missingFileEvents(lines, silent, const [], 'reported no test'),
+        ];
+      }
     }
   }
 
   final String? xmlOutput = env['XML_OUTPUT_FILE'];
   if (xmlOutput != null) {
-    File(xmlOutput).writeAsStringSync(junitXml(lines, suiteName: testPath));
+    File(xmlOutput).writeAsStringSync(
+      junitXml(lines, suiteName: group == null ? testPath : null),
+    );
   }
   return exitCode;
 }
@@ -1131,11 +1355,11 @@ List<String>? reportedFailures(List<String> report) {
   return [for (final id in failed) names[id] ?? 'test $id'];
 }
 
-/// What the launcher prints when the report of [testPath] shows a failure and
+/// What the launcher prints when the report of [subject] shows a failure and
 /// the exit code a pass.
-String overruledExitMessage(String testPath, List<String> failed) {
+String overruledExitMessage(String subject, List<String> failed) {
   final what =
-      "dart_test: $testPath failed: package:test's report records a failure, "
+      "$subject failed: package:test's report records a failure, "
       'but the process ended as if it had passed. Something set `exitCode` or '
       'called `exit` after the runner, such as an isolate left over.';
   return [what, for (final name in failed) '  $name'].join('\n');
@@ -1158,6 +1382,10 @@ String prematureExitMessage(String testPath, List<UnfinishedTest> unfinished) {
   ].join('\n');
 }
 
+bool _hasFailedCase(List<String> report) => _reportEvents(
+  report,
+).any((event) => event['type'] == 'testDone' && event['result'] != 'success');
+
 /// [report], which ended early, with an error for each test of [unfinished].
 ///
 /// An `exit()` can also take the report's last events with it. Where none is
@@ -1169,10 +1397,9 @@ List<String> withEarlyExitErrors(
   required String testPath,
 }) {
   if (unfinished.isNotEmpty) return [...report, ..._errorEvents(unfinished)];
-  final bool failed = _reportEvents(
-    report,
-  ).any((event) => event['type'] == 'testDone' && event['result'] != 'success');
-  return failed ? report : _withSuiteError(report, testPath, _exitedError);
+  return _hasFailedCase(report)
+      ? report
+      : _withSuiteError(report, testPath, _exitedError);
 }
 
 /// Whether [report] has a test that `package:test` shows: not one it hides, as
@@ -1204,6 +1431,108 @@ List<String> _withSuiteError(
     }),
     ..._errorEvents([(id: id, name: testPath, time: 0)], error),
   ];
+}
+
+/// What the launcher prints for a group's members [labels] that ran nothing.
+String silentMembersMessage(List<String> labels) {
+  const what =
+      'dart_test_group: these members reported no test, which each fails on its '
+      'own (no `test()` declared before `main` returned, `@TestOn` for another '
+      'platform, every test excluded by tags, or the run stopped before it got '
+      'to them):';
+  return [what, for (final label in labels) '  $label'].join('\n');
+}
+
+/// What the launcher prints for a group's run that ended early: the members
+/// [missing] have no complete result.
+String groupExitMessage(List<String> missing, List<UnfinishedTest> unfinished) {
+  const what =
+      'dart_test_group: the group did not run to the end: the test process '
+      'exited before package:test finished, as a call to exit() in any of the '
+      'files makes it do.';
+  return [
+    what,
+    if (missing.isEmpty)
+      'Every member had reported its tests.'
+    else ...[
+      'No complete result for:',
+      for (final label in missing) '  $label',
+    ],
+    if (unfinished.isNotEmpty) ...[
+      'Running when it ended:',
+      for (final t in unfinished) '  ${t.name}',
+    ],
+  ].join('\n');
+}
+
+/// [report] of a group that ended early, with an error for each test of
+/// [unfinished] and for each file of [missing]. Where neither names anything
+/// and no case failed, the error goes to the first of [files].
+List<String> withEarlyExitGroupErrors(
+  List<String> report,
+  List<UnfinishedTest> unfinished,
+  List<String> missing,
+  List<String> files,
+) {
+  final bool nothingShown =
+      unfinished.isEmpty && missing.isEmpty && !_hasFailedCase(report);
+  return [
+    ...report,
+    ..._errorEvents(unfinished),
+    ..._missingFileEvents(
+      report,
+      nothingShown ? [files.first] : missing,
+      unfinished,
+    ),
+  ];
+}
+
+/// Report events that record as an error each file of [missing] that none of
+/// [unfinished] already marks, so that the XML lists every file without a
+/// complete result.
+List<String> _missingFileEvents(
+  List<String> report,
+  List<String> missing,
+  List<UnfinishedTest> unfinished, [
+  String error = _exitedError,
+]) {
+  final suiteIds = <String, int>{};
+  final suiteOf = <int, int>{};
+  var lastSuite = -1;
+  var lastTest = 0;
+  for (final Map<String, dynamic> event in _reportEvents(report)) {
+    if (event['type'] == 'suite') {
+      final suite = event['suite'] as Map<String, dynamic>;
+      final id = suite['id'] as int;
+      suiteIds['${suite['path']}'.replaceAll(r'\', '/')] = id;
+      lastSuite = math.max(lastSuite, id);
+    } else if (event['type'] == 'testStart') {
+      final test = event['test'] as Map<String, dynamic>;
+      suiteOf[test['id'] as int] = test['suiteID'] as int;
+      lastTest = math.max(lastTest, test['id'] as int);
+    }
+  }
+  final Set<int?> marked = {for (final t in unfinished) suiteOf[t.id]};
+  final events = <String>[];
+  for (final file in missing) {
+    final int suite = suiteIds[file] ?? ++lastSuite;
+    if (marked.contains(suite)) continue;
+    final int test = ++lastTest;
+    events.addAll([
+      if (!suiteIds.containsKey(file))
+        jsonEncode({
+          'type': 'suite',
+          'suite': {'id': suite, 'path': file},
+        }),
+      jsonEncode({
+        'type': 'testStart',
+        'test': {'id': test, 'name': file, 'suiteID': suite},
+        'time': 0,
+      }),
+      ..._errorEvents([(id: test, name: file, time: 0)], error),
+    ]);
+  }
+  return events;
 }
 
 const _exitedError = 'did not finish: the test process exited';
@@ -1310,18 +1639,27 @@ void materializeWorkspace({
 /// Converts `package:test`'s JSON reporter output into JUnit XML, one
 /// `testcase` per test the runner did not hide (it hides its own "loading"
 /// pseudo-tests unless they fail).
-String junitXml(List<String> lines, {required String suiteName}) {
+///
+/// With a [suiteName] every case is in the one `testsuite` of that name.
+/// Without one, the report's own suites are used: one `testsuite` per file.
+String junitXml(List<String> lines, {required String? suiteName}) {
   final names = <int, String>{};
   final starts = <int, int>{};
+  final paths = <int, String>{};
+  final suiteOf = <int, int>{};
   final cases = <_Case>[];
   final byId = <int, _Case>{};
   for (final Map<String, dynamic> event in _reportEvents(lines)) {
     switch (event['type']) {
+      case 'suite':
+        final suite = event['suite'] as Map<String, dynamic>;
+        paths[suite['id'] as int] = '${suite['path']}'.replaceAll(r'\', '/');
       case 'testStart':
         final test = event['test'] as Map<String, dynamic>;
         final id = test['id'] as int;
         names[id] = test['name'] as String;
         starts[id] = event['time'] as int;
+        if (test['suiteID'] case final int suite) suiteOf[id] = suite;
       case 'error':
         final id = event['testID'] as int;
         final _Case c = byId[id] ??= _Case(id);
@@ -1348,6 +1686,35 @@ String junitXml(List<String> lines, {required String suiteName}) {
     for (final c in cases)
       if (!c.hidden || c.result != 'success') c,
   ];
+  final out = StringBuffer()
+    ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+    ..writeln('<testsuites>');
+  if (suiteName != null) {
+    _writeTestSuiteElement(out, shown, names: names, suiteName: suiteName);
+  } else {
+    for (final int suite in paths.keys.toList()..sort()) {
+      _writeTestSuiteElement(
+        out,
+        [
+          for (final c in shown)
+            if (suiteOf[c.id] == suite) c,
+        ],
+        names: names,
+        suiteName: paths[suite]!,
+      );
+    }
+  }
+  out.writeln('</testsuites>');
+  return out.toString();
+}
+
+/// One `<testsuite>` element holding the [shown] cases.
+void _writeTestSuiteElement(
+  StringBuffer out,
+  List<_Case> shown, {
+  required Map<int, String> names,
+  required String suiteName,
+}) {
   String seconds(int ms) => (ms / 1000).toStringAsFixed(3);
   final int failures = shown.where((c) => c.result == 'failure').length;
   final int errors = shown.where((c) => c.result == 'error').length;
@@ -1356,14 +1723,11 @@ String junitXml(List<String> lines, {required String suiteName}) {
       .length;
   final int total = shown.fold<int>(0, (sum, c) => sum + c.millis);
 
-  final out = StringBuffer()
-    ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
-    ..writeln('<testsuites>')
-    ..writeln(
-      '  <testsuite name="${_attr(suiteName)}" tests="${shown.length}" '
-      'failures="$failures" errors="$errors" skipped="$skipped" '
-      'time="${seconds(total)}">',
-    );
+  out.writeln(
+    '  <testsuite name="${_attr(suiteName)}" tests="${shown.length}" '
+    'failures="$failures" errors="$errors" skipped="$skipped" '
+    'time="${seconds(total)}">',
+  );
   for (final c in shown) {
     _writeTestCaseElement(
       out,
@@ -1373,10 +1737,7 @@ String junitXml(List<String> lines, {required String suiteName}) {
       seconds: seconds,
     );
   }
-  out
-    ..writeln('  </testsuite>')
-    ..writeln('</testsuites>');
-  return out.toString();
+  out.writeln('  </testsuite>');
 }
 
 /// One `<testcase>` element for a shown case: open tag, skipped/failure

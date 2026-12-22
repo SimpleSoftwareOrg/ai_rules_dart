@@ -113,6 +113,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`dart_repositories`](repositories.md#dart_repositories) | repository rule | `@rules_dart//dart:repositories.bzl` | Fetch the Dart SDK for a given version and platform |
 | [`dart_source_set`](defs.md#dart_source_set) | rule | `@rules_dart//dart:defs.bzl` | Assembles Dart sources (hand-written + generated) into one tree-artifact directory. |
 | [`dart_test`](defs.md#dart_test) | macro | `@rules_dart//dart:defs.bzl` | The `dart_test` rule, run as `dart test` runs it by default. |
+| [`dart_test_group`](defs.md#dart_test_group) | macro (experimental) | `@rules_dart//dart:defs.bzl` | Runs the files of several `dart_test` targets in one `package:test` process. |
 | [`dart_test_kernel`](utils.md#dart_test_kernel) | rule | `@rules_dart//dart:utils.bzl` | Compiles a test to the kernel that `dart_test` runs under the `package:test` runner, without a runner of its own. |
 | [`dart_test_package`](utils.md#dart_test_package) | rule | `@rules_dart//dart:utils.bzl` | `package:test` as a dependency, carrying the runner built from it. |
 | [`dart_test_runner_binary`](utils.md#dart_test_runner_binary) | executable rule | `@rules_dart//dart:utils.bzl` | A `package:test` runner: `dart_binary` (same attributes) that links the modules `dart_test` links. |
