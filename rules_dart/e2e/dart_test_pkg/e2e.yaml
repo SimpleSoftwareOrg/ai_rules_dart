@@ -10,3 +10,10 @@ commands:
       output_contains:
         - "source lib/sib/common.dart is listed by two libraries, @@//:sib_a and @@//:sib_b"
         - "one source belongs to one target"
+  - name: a test that calls exit is not a pass
+    run: bazel test --test_output=errors //:exit_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "test/exit_test.dart did not run to the end"
+        - "calls exit(0)"

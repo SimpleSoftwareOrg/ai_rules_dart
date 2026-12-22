@@ -33,7 +33,8 @@ import 'vm_options.dart';
 /// `--name`, sharding becomes `--total-shards`/`--shard-index`, the runner's
 /// JSON report becomes the JUnit XML Bazel reads, and `package:test`'s own
 /// 30-second default per case is replaced by Bazel's `TEST_TIMEOUT`, so that
-/// Bazel's `size`/`timeout` is the limit. Any other test runs directly, and
+/// Bazel's `size`/`timeout` is the limit. A report that ends before the run
+/// does (a test called `exit()`) fails the target. Any other test runs directly, and
 /// refuses a filter or sharding it cannot honour rather than quietly running
 /// everything.
 ///
@@ -991,21 +992,108 @@ int _finishSuiteRun({
   // filter does not touch.
   final bool selecting =
       env['TESTBRIDGE_TEST_ONLY'] != null || env['TEST_TOTAL_SHARDS'] != null;
-  if (code == _noTestsRan && selecting) {
-    code = 0;
+  var exitCode = code == _noTestsRan && selecting ? 0 : code;
+
+  // A runner that writes no report is not `package:test`'s, and only its exit
+  // code can be judged.
+  final reportFile = File(report);
+  if (!reportFile.existsSync()) return exitCode;
+  // A process that ended inside a character leaves half of it in the file.
+  List<String> lines = const LineSplitter().convert(
+    utf8.decode(reportFile.readAsBytesSync(), allowMalformed: true),
+  );
+  final List<UnfinishedTest>? unfinished = unfinishedTests(lines);
+  if (unfinished != null) {
+    stderr.writeln(prematureExitMessage(testPath, unfinished));
+    if (exitCode == 0) exitCode = 1;
+    lines = [...lines, ..._errorEvents(unfinished)];
   }
 
   final String? xmlOutput = env['XML_OUTPUT_FILE'];
   if (xmlOutput != null) {
-    final reportFile = File(report);
-    if (reportFile.existsSync()) {
-      File(xmlOutput).writeAsStringSync(
-        junitXml(reportFile.readAsLinesSync(), suiteName: testPath),
-      );
+    File(xmlOutput).writeAsStringSync(junitXml(lines, suiteName: testPath));
+  }
+  return exitCode;
+}
+
+/// A test the report says started and does not say finished.
+typedef UnfinishedTest = ({int id, String name, int time});
+
+/// The events of `package:test`'s JSON report, skipping lines that are not one.
+Iterable<Map<String, dynamic>> _reportEvents(List<String> lines) sync* {
+  for (final line in lines) {
+    if (line.trim().isEmpty) continue;
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (decoded is Map<String, dynamic>) yield decoded;
+  }
+}
+
+/// The tests still running where the report ends, or null when the report has
+/// the `done` event with which `package:test` ends every run.
+///
+/// A test that calls `exit()` ends the runner's process without it, with
+/// whatever exit code the test chose, 0 included.
+List<UnfinishedTest>? unfinishedTests(List<String> report) {
+  final running = <int, UnfinishedTest>{};
+  for (final Map<String, dynamic> event in _reportEvents(report)) {
+    switch (event['type']) {
+      case 'testStart':
+        final test = event['test'] as Map<String, dynamic>;
+        final id = test['id'] as int;
+        running[id] = (
+          id: id,
+          name: test['name'] as String,
+          time: event['time'] as int,
+        );
+      case 'testDone':
+        running.remove(event['testID']);
+      case 'done':
+        return null;
     }
   }
-  return code;
+  return running.values.toList();
 }
+
+/// What the launcher prints for a run of [testPath] that ended early.
+String prematureExitMessage(String testPath, List<UnfinishedTest> unfinished) {
+  final what =
+      'dart_test: $testPath did not run to the end: the test process exited '
+      'before package:test finished, as a call to exit() makes it do.';
+  return [
+    what,
+    if (unfinished.isEmpty)
+      'The tests not listed above have no result.'
+    else ...[
+      'No result for:',
+      for (final t in unfinished) '  ${t.name}',
+      'nor for any test that had not started.',
+    ],
+  ].join('\n');
+}
+
+/// Report events that record each of [unfinished] as an error, so that the XML
+/// does not list a failed target with only passing cases.
+List<String> _errorEvents(List<UnfinishedTest> unfinished) => [
+  for (final t in unfinished) ...[
+    jsonEncode({
+      'type': 'error',
+      'testID': t.id,
+      'error': 'did not finish: the test process exited',
+      'stackTrace': '',
+    }),
+    jsonEncode({
+      'type': 'testDone',
+      'testID': t.id,
+      'result': 'error',
+      'time': t.time,
+    }),
+  ],
+];
 
 String? _findManifestFile(Map<String, String> env) {
   final String? fromEnv = env['RUNFILES_MANIFEST_FILE'];
@@ -1092,16 +1180,7 @@ String junitXml(List<String> lines, {required String suiteName}) {
   final starts = <int, int>{};
   final cases = <_Case>[];
   final byId = <int, _Case>{};
-  for (final line in lines) {
-    if (line.trim().isEmpty) continue;
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(line);
-    } on FormatException {
-      continue;
-    }
-    if (decoded is! Map<String, dynamic>) continue;
-    final Map<String, dynamic> event = decoded;
+  for (final Map<String, dynamic> event in _reportEvents(lines)) {
     switch (event['type']) {
       case 'testStart':
         final test = event['test'] as Map<String, dynamic>;

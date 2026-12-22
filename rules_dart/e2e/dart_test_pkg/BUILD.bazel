@@ -133,6 +133,16 @@ dart_test(
     ],
 )
 
+# Fails on purpose: a test that calls `exit()` ends the run early. `//...` skips
+# it (`manual`); the spec builds it and asserts the failure.
+dart_test(
+    name = "exit_test",
+    size = "small",
+    main = "test/exit_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
 dart_test(
     name = "tags_exclude_test",
     size = "small",
