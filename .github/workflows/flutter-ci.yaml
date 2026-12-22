@@ -2073,6 +2073,21 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //... --keep_going --test_output=errors
+      # The .bat of `@rules_flutter//dart` finds the SDK by the runfiles manifest alone (the default on Windows)
+      # and in a runfiles tree, and returns the exit code of the program (#1518).
+      - name: bazel run @rules_flutter//dart (e2e/windows_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: |
+          for tree in --noenable_runfiles --enable_runfiles; do
+            run=(../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b run "$tree" @rules_flutter//dart --)
+            "${run[@]}" --version
+            rc=0
+            "${run[@]}" analyze no_such_directory || rc=$?
+            [ "$rc" = 64 ] || { echo "::error::analyze of a missing directory exits $rc with $tree, not 64"; exit 1; }
+          done
       - name: bazel test //:windows_bundle_build_test (e2e/plugin_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/plugin_example

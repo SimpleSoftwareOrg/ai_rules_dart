@@ -25,9 +25,15 @@ source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \
 _BAT_TEMPLATE_RUN = """\
 @echo off
 setlocal
-set RUNFILES_DIR=%~dp0%~n0.exe.runfiles
-if not exist "%RUNFILES_DIR%" set RUNFILES_DIR=%~dp0%~n0.runfiles
-set DART=%RUNFILES_DIR%\\{dart}
+set "SELF=%~f0"
+set "DART="
+set "LOOKED="
+call :from_manifest "{dart}" "%RUNFILES_MANIFEST_FILE%"
+call :from_manifest "{dart}" "%SELF%.runfiles_manifest"
+call :from_manifest "{dart}" "%SELF%.runfiles\\MANIFEST"
+call :from_dir "{dart}" "%RUNFILES_DIR%"
+call :from_dir "{dart}" "%SELF%.runfiles"
+if not defined DART goto :missing
 if defined BUILD_WORKING_DIRECTORY cd /d "%BUILD_WORKING_DIRECTORY%"
 :: Caller-home policy (RT37-flutter:02). Mirrors runHomePolicy in
 :: flutter/private/tools/run_home.dart and run_home_exec in
@@ -44,12 +50,10 @@ if defined BUILD_WORKING_DIRECTORY cd /d "%BUILD_WORKING_DIRECTORY%"
 :: leading --suppress-analytics on command form passes through unchanged.
 call :run_home_classify %*
 if "%RUN_HOME_PRIVATE%"=="1" goto :run_home_private
-if "%RUN_HOME_SUPPRESS%"=="1" (
-  "%DART%" {suppress} %*
-) else (
-  "%DART%" %*
-)
-goto :run_home_done
+set "RUN_HOME_FLAG="
+if "%RUN_HOME_SUPPRESS%"=="1" set "RUN_HOME_FLAG={suppress}"
+"%DART%" %RUN_HOME_FLAG% %*
+exit /b %ERRORLEVEL%
 :run_home_private
 set "RUN_HOME_TMP=%TEMP%\\run-home-%RANDOM%-%RANDOM%"
 mkdir "%RUN_HOME_TMP%" >nul 2>&1
@@ -68,13 +72,31 @@ set "XDG_DATA_HOME=%RUN_HOME_TMP%"
 set "RUN_HOME_RC=%ERRORLEVEL%"
 rmdir /s /q "%RUN_HOME_TMP%"
 exit /b %RUN_HOME_RC%
+:missing
+echo flutter_sdk_binary: cannot find {dart} in runfiles; looked in: 1>&2
+echo   %LOOKED% 1>&2
+exit /b 1
 """
 
-# The classification half of the Windows launcher. It is a second string
-# literal so neither half is an over-long literal; :run_home_done is the jump
-# target of the dispatch above, and both halves are concatenated before
-# `.format`.
-_BAT_TEMPLATE_CLASSIFY = """\
+# The subroutines of the Windows launcher. They are a second string literal so
+# neither half is an over-long literal; both halves are concatenated before
+# `.format`. The runfiles lookup follows rules_dart's snapshot_launcher.bat.tpl.
+_BAT_TEMPLATE_SUBROUTINES = """\
+:from_manifest
+if defined DART exit /b 0
+if "%~2"=="" exit /b 0
+set "MANIFEST=%~2"
+set "MANIFEST=%MANIFEST:/=\\%"
+set "LOOKED=%LOOKED% [manifest %MANIFEST%]"
+if not exist "%MANIFEST%" exit /b 0
+for /f "usebackq tokens=1,* delims= " %%A in (`findstr /b /c:"%~1 " "%MANIFEST%"`) do if /i "%%A"=="%~1" set "DART=%%B"
+exit /b 0
+:from_dir
+if defined DART exit /b 0
+if "%~2"=="" exit /b 0
+set "LOOKED=%LOOKED% [dir %~2]"
+if exist "%~2\\%~1" for %%F in ("%~2\\%~1") do set "DART=%%~fF"
+exit /b 0
 :run_home_classify
 set "RUN_HOME_PRIVATE=0"
 set "RUN_HOME_SUPPRESS=0"
@@ -110,10 +132,9 @@ goto :eof
 :run_home_file
 set "RUN_HOME_PRIVATE=1"
 goto :eof
-:run_home_done
 """
 
-_BAT_TEMPLATE = _BAT_TEMPLATE_RUN + _BAT_TEMPLATE_CLASSIFY
+_BAT_TEMPLATE = _BAT_TEMPLATE_RUN + _BAT_TEMPLATE_SUBROUTINES
 
 def _runfiles_path(f, workspace_name):
     """Convert a File to its path in the runfiles tree."""
@@ -139,7 +160,7 @@ def _flutter_sdk_binary_impl(ctx):
         ctx.actions.write(
             output = script,
             content = _BAT_TEMPLATE.format(
-                dart = dart_path.replace("/", "\\"),
+                dart = dart_path,
                 suppress = RUN_HOME_SUPPRESS_ANALYTICS,
             ).replace("\n", "\r\n"),
             is_executable = True,
