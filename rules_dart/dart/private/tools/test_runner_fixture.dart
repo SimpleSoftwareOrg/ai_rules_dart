@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -28,7 +29,13 @@ import 'package:test/test.dart';
 ///   order the driver reads from the launcher's JUnit report, and one that
 ///   writes `suite-args:<json>` of the arguments it was given to stdout and
 ///   fails if a `--test-randomize-ordering-seed=...` option is among them.
-///   `--exit=<code>` adds a case that calls `exit` and one after it.
+///   `--exit=<code>` adds a case that calls `exit` and one after it. `--empty`
+///   declares no case at all. `--skipped` adds a skipped case, `--flaky` one
+///   that passes on its retry, and `--fail-then-zero` one that fails and leaves
+///   an isolate behind that keeps setting the process's `exitCode` to 0.
+///   `--zero` leaves that isolate behind before any case is declared, and
+///   `--terminate` then sends the process SIGTERM, so that the cases come too
+///   late. `--wipe-tmp` empties `TEST_TMPDIR` before the first case.
 Future<void> main(List<String> args) async {
   switch (args) {
     case ['stream']:
@@ -70,6 +77,13 @@ Future<void> main(List<String> args) async {
       final int value = await Isolate.run(() => _isolatedValue(21));
       stdout.writeln('isolated:$value');
     case ['suite', ...]:
+      if (args.contains('--zero')) {
+        await Isolate.spawn(_keepExitCodeZero, null);
+      }
+      if (args.contains('--terminate')) {
+        Process.killPid(pid);
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
       _declareSuite(args);
     default:
       stderr.writeln(
@@ -85,6 +99,25 @@ Future<void> main(List<String> args) async {
 /// Exercised inside `Isolate.run` so coverage tests verify child-isolate hits.
 int _isolatedValue(int x) => x * 2;
 
+/// Deletes everything in `TEST_TMPDIR`, as a test that cleans up after itself
+/// may: the launcher's own files are there too.
+void _emptyTestTmpdir() {
+  final tmp = Directory(Platform.environment['TEST_TMPDIR']!);
+  for (final FileSystemEntity entry in tmp.listSync()) {
+    try {
+      entry.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows keeps the files that are open.
+    }
+  }
+}
+
+/// Overwrites the process's `exitCode`, which every isolate shares, for as
+/// long as the process lives, so also after the runner's own verdict.
+void _keepExitCodeZero(Object? _) {
+  Timer.periodic(const Duration(microseconds: 100), (_) => exitCode = 0);
+}
+
 /// How many ordering cases `suite` declares: enough that a shuffled order is
 /// all but never the declared one by chance.
 const _suiteCases = 8;
@@ -98,6 +131,21 @@ bool _isSeedOption(String arg) =>
 
 /// Declares the `suite` mode's cases (see [main]).
 void _declareSuite(List<String> args) {
+  if (args.contains('--empty')) return;
+  if (args.contains('--wipe-tmp')) setUpAll(_emptyTestTmpdir);
+  if (args.contains('--skipped')) {
+    test('is skipped', () => fail('ran'), skip: true);
+  }
+  if (args.contains('--flaky')) {
+    var attempts = 0;
+    test('passes on its retry', () => expect(++attempts, 2), retry: 1);
+  }
+  if (args.contains('--fail-then-zero')) {
+    test('fails and leaves an isolate behind', () async {
+      await Isolate.spawn(_keepExitCodeZero, null);
+      fail('expected');
+    });
+  }
   final seen = <int>{};
   for (var i = 0; i < _suiteCases; i++) {
     test('case $i', () {

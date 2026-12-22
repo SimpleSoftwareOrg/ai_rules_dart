@@ -522,7 +522,8 @@ dart_binary(
 
 dart_test(
     name = "test_runner_test",
-    size = "small",
+    # About 40 s on a hosted runner: too close to the 60 s of `small`.
+    size = "medium",
     srcs = [
         "private_home.dart",
         "test_runner.dart",

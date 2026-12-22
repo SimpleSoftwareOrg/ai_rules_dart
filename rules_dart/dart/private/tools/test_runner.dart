@@ -528,6 +528,9 @@ Future<int> _runUnderRunner({
     tmp: tmp,
   );
   final String report = staging.joinPaths(tmp.path, 'results.json');
+  // Opened before the run: a test that empties `TEST_TMPDIR` removes the name,
+  // not what this handle reads. The runner writes over the same file.
+  final RandomAccessFile written = (File(report)..createSync()).openSync();
   final String configPath = staging.joinPaths(
     tmp.path,
     'no_global_config/DartTest.yaml',
@@ -613,7 +616,7 @@ Future<int> _runUnderRunner({
   // never hidden by the "no test ran" tolerance.
   final int code = _finishSuiteRun(
     code: suiteCode,
-    report: report,
+    report: _readAndClose(written),
     testPath: source.testPath,
     env: env,
   );
@@ -993,10 +996,19 @@ Future<int> _waitForSuite(Process vm, {required File? combined}) async {
   }
 }
 
+/// What is in [file] now, closing it.
+List<int> _readAndClose(RandomAccessFile file) {
+  try {
+    return file.readSync(file.lengthSync());
+  } finally {
+    file.closeSync();
+  }
+}
+
 /// Maps the suite's exit code onto Bazel's and writes the JUnit report.
 int _finishSuiteRun({
   required int code,
-  required String report,
+  required List<int> report,
   required String testPath,
   required Map<String, String> env,
 }) {
@@ -1007,19 +1019,35 @@ int _finishSuiteRun({
       env['TESTBRIDGE_TEST_ONLY'] != null || env['TEST_TOTAL_SHARDS'] != null;
   var exitCode = code == _noTestsRan && selecting ? 0 : code;
 
-  // A runner that writes no report is not `package:test`'s, and only its exit
-  // code can be judged.
-  final reportFile = File(report);
-  if (!reportFile.existsSync()) return exitCode;
+  // `package:test` writes its report from the start. A run that left none
+  // failed already, or ended as if it had passed without having run as one.
+  if (report.isEmpty && exitCode != 0) return exitCode;
   // A process that ended inside a character leaves half of it in the file.
   List<String> lines = const LineSplitter().convert(
-    utf8.decode(reportFile.readAsBytesSync(), allowMalformed: true),
+    utf8.decode(report, allowMalformed: true),
   );
   final List<UnfinishedTest>? unfinished = unfinishedTests(lines);
   if (unfinished != null) {
     stderr.writeln(prematureExitMessage(testPath, unfinished));
     if (exitCode == 0) exitCode = 1;
     lines = withEarlyExitErrors(lines, unfinished, testPath: testPath);
+  } else if (exitCode == 0) {
+    // The exit code is the whole process's: any isolate left over can
+    // overwrite the runner's, or end the process with its own.
+    final List<String>? failed = reportedFailures(lines);
+    if (failed != null) {
+      stderr.writeln(overruledExitMessage(testPath, failed));
+      exitCode = 1;
+    } else if (code == 0 && !_reportsATest(lines)) {
+      // `package:test` ends every run without a test with 79, also when a
+      // filter or a shard left nothing to run: a 0 is not its own.
+      stderr.writeln(
+        'dart_test: $testPath ran no test, although the process ended as if '
+        'it had passed.',
+      );
+      exitCode = _noTestsRan;
+      lines = _withSuiteError(lines, testPath, 'no test ran');
+    }
   }
 
   final String? xmlOutput = env['XML_OUTPUT_FILE'];
@@ -1072,6 +1100,47 @@ List<UnfinishedTest>? unfinishedTests(List<String> report) {
   return running.values.toList();
 }
 
+/// The tests a finished report records as not passed, or null when it records a
+/// passing run.
+///
+/// A retried test has one `testDone`, with the result of its last attempt. An
+/// error after a test's `testDone` is a failure after it had completed, which
+/// only the `done` event's `success` sums up.
+List<String>? reportedFailures(List<String> report) {
+  final names = <int, String>{};
+  final done = <int>{};
+  final failed = <int>{};
+  var success = true;
+  for (final Map<String, dynamic> event in _reportEvents(report)) {
+    switch (event['type']) {
+      case 'testStart':
+        final test = event['test'] as Map<String, dynamic>;
+        names[test['id'] as int] = test['name'] as String;
+      case 'testDone':
+        final id = event['testID'] as int;
+        done.add(id);
+        if (event['result'] != 'success') failed.add(id);
+      case 'error' when done.contains(event['testID']):
+        failed.add(event['testID'] as int);
+      case 'done':
+        // Null where the run was cut short, by a signal for one.
+        success = event['success'] == true;
+    }
+  }
+  if (success && failed.isEmpty) return null;
+  return [for (final id in failed) names[id] ?? 'test $id'];
+}
+
+/// What the launcher prints when the report of [testPath] shows a failure and
+/// the exit code a pass.
+String overruledExitMessage(String testPath, List<String> failed) {
+  final what =
+      "dart_test: $testPath failed: package:test's report records a failure, "
+      'but the process ended as if it had passed. Something set `exitCode` or '
+      'called `exit` after the runner, such as an isolate left over.';
+  return [what, for (final name in failed) '  $name'].join('\n');
+}
+
 /// What the launcher prints for a run of [testPath] that ended early.
 String prematureExitMessage(String testPath, List<UnfinishedTest> unfinished) {
   final what =
@@ -1100,14 +1169,29 @@ List<String> withEarlyExitErrors(
   required String testPath,
 }) {
   if (unfinished.isNotEmpty) return [...report, ..._errorEvents(unfinished)];
+  final bool failed = _reportEvents(
+    report,
+  ).any((event) => event['type'] == 'testDone' && event['result'] != 'success');
+  return failed ? report : _withSuiteError(report, testPath, _exitedError);
+}
+
+/// Whether [report] has a test that `package:test` shows: not one it hides, as
+/// it does loading a suite.
+bool _reportsATest(List<String> report) =>
+    _reportEvents(report)
+        .any((event) => event['type'] == 'testDone' && event['hidden'] != true);
+
+/// [report] with an [error] under the name of the suite [testPath].
+List<String> _withSuiteError(
+  List<String> report,
+  String testPath,
+  String error,
+) {
   var lastId = 0;
   for (final Map<String, dynamic> event in _reportEvents(report)) {
-    switch (event['type']) {
-      case 'testStart':
-        final test = event['test'] as Map<String, dynamic>;
-        lastId = math.max(lastId, test['id'] as int);
-      case 'testDone' when event['result'] != 'success':
-        return report;
+    if (event['type'] == 'testStart') {
+      final test = event['test'] as Map<String, dynamic>;
+      lastId = math.max(lastId, test['id'] as int);
     }
   }
   final int id = lastId + 1;
@@ -1118,18 +1202,23 @@ List<String> withEarlyExitErrors(
       'test': {'id': id, 'name': testPath},
       'time': 0,
     }),
-    ..._errorEvents([(id: id, name: testPath, time: 0)]),
+    ..._errorEvents([(id: id, name: testPath, time: 0)], error),
   ];
 }
 
+const _exitedError = 'did not finish: the test process exited';
+
 /// Report events that record each of [unfinished] as an error, so that the XML
 /// does not list a failed target with only passing cases.
-List<String> _errorEvents(List<UnfinishedTest> unfinished) => [
+List<String> _errorEvents(
+  List<UnfinishedTest> unfinished, [
+  String error = _exitedError,
+]) => [
   for (final t in unfinished) ...[
     jsonEncode({
       'type': 'error',
       'testID': t.id,
-      'error': 'did not finish: the test process exited',
+      'error': error,
       'stackTrace': '',
     }),
     jsonEncode({
@@ -1235,9 +1324,10 @@ String junitXml(List<String> lines, {required String suiteName}) {
         starts[id] = event['time'] as int;
       case 'error':
         final id = event['testID'] as int;
-        (byId[id] ??= _Case(
-          id,
-        )).errors.add('${event['error']}\n${event['stackTrace']}');
+        final _Case c = byId[id] ??= _Case(id);
+        c.errors.add('${event['error']}\n${event['stackTrace']}');
+        // After its `testDone`: the case failed after it had completed.
+        if (c.done && c.result == 'success') c.result = 'error';
       case 'print':
         final id = event['testID'] as int;
         (byId[id] ??= _Case(id)).output.writeln(event['message']);
@@ -1245,6 +1335,7 @@ String junitXml(List<String> lines, {required String suiteName}) {
         final id = event['testID'] as int;
         final _Case c = byId[id] ??= _Case(id);
         c
+          ..done = true
           ..hidden = event['hidden'] as bool? ?? false
           ..skipped = event['skipped'] as bool? ?? false
           ..result = event['result'] as String? ?? 'success'
@@ -1260,7 +1351,9 @@ String junitXml(List<String> lines, {required String suiteName}) {
   String seconds(int ms) => (ms / 1000).toStringAsFixed(3);
   final int failures = shown.where((c) => c.result == 'failure').length;
   final int errors = shown.where((c) => c.result == 'error').length;
-  final int skipped = shown.where((c) => c.skipped).length;
+  final int skipped = shown
+      .where((c) => c.skipped && c.result == 'success')
+      .length;
   final int total = shown.fold<int>(0, (sum, c) => sum + c.millis);
 
   final out = StringBuffer()
@@ -1299,7 +1392,7 @@ void _writeTestCaseElement(
     '    <testcase name="${_attr(names[c.id] ?? 'test ${c.id}')}" '
     'classname="${_attr(suiteName)}" time="${seconds(c.millis)}">',
   );
-  if (c.skipped) {
+  if (c.skipped && c.result == 'success') {
     out.write('<skipped/>');
   } else if (c.result != 'success') {
     final tag = c.result == 'failure' ? 'failure' : 'error';
@@ -1321,13 +1414,20 @@ class _Case {
   final int id;
   final List<String> errors = [];
   final StringBuffer output = StringBuffer();
+  bool done = false;
   bool hidden = false;
   bool skipped = false;
   String result = 'success';
   int millis = 0;
 }
 
-String _text(String s) =>
-    s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+/// What XML 1.0 has no way to write, not even as a character reference.
+final _notXml = RegExp('[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]');
+
+String _text(String s) => s
+    .replaceAll(_notXml, '\uFFFD')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 
 String _attr(String s) => _text(s).replaceAll('"', '&quot;');
