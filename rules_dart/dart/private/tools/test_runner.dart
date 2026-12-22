@@ -518,6 +518,9 @@ Future<int> _runUnderRunner({
     tmp: tmp,
   );
   final String report = staging.joinPaths(tmp.path, 'results.json');
+  // Opened before the run: a test that empties `TEST_TMPDIR` removes the name,
+  // not what this handle reads. The runner writes over the same file.
+  final RandomAccessFile written = (File(report)..createSync()).openSync();
   final String configPath = staging.joinPaths(
     tmp.path,
     'no_global_config/DartTest.yaml',
@@ -602,7 +605,7 @@ Future<int> _runUnderRunner({
   // never hidden by the "no test ran" tolerance.
   final int code = _finishSuiteRun(
     code: suiteCode,
-    report: report,
+    report: _readAndClose(written),
     testPath: source.testPath,
     env: env,
   );
@@ -981,10 +984,19 @@ Future<int> _waitForSuite(Process vm, {required File? combined}) async {
   }
 }
 
+/// What is in [file] now, closing it.
+List<int> _readAndClose(RandomAccessFile file) {
+  try {
+    return file.readSync(file.lengthSync());
+  } finally {
+    file.closeSync();
+  }
+}
+
 /// Maps the suite's exit code onto Bazel's and writes the JUnit report.
 int _finishSuiteRun({
   required int code,
-  required String report,
+  required List<int> report,
   required String testPath,
   required Map<String, String> env,
 }) {
@@ -995,13 +1007,12 @@ int _finishSuiteRun({
       env['TESTBRIDGE_TEST_ONLY'] != null || env['TEST_TOTAL_SHARDS'] != null;
   var exitCode = code == _noTestsRan && selecting ? 0 : code;
 
-  // A runner that writes no report is not `package:test`'s, and only its exit
-  // code can be judged.
-  final reportFile = File(report);
-  if (!reportFile.existsSync()) return exitCode;
+  // `package:test` writes its report from the start. A run that left none
+  // failed already, or ended as if it had passed without having run as one.
+  if (report.isEmpty && exitCode != 0) return exitCode;
   // A process that ended inside a character leaves half of it in the file.
   List<String> lines = const LineSplitter().convert(
-    utf8.decode(reportFile.readAsBytesSync(), allowMalformed: true),
+    utf8.decode(report, allowMalformed: true),
   );
   final List<UnfinishedTest>? unfinished = unfinishedTests(lines);
   if (unfinished != null) {
@@ -1015,6 +1026,15 @@ int _finishSuiteRun({
     if (failed != null) {
       stderr.writeln(overruledExitMessage(testPath, failed));
       exitCode = 1;
+    } else if (!selecting && !_reportsATest(lines)) {
+      // What `package:test` itself ends such a run with. A filter or a shard
+      // may leave a suite nothing to run.
+      stderr.writeln(
+        'dart_test: $testPath ran no test, although the process ended as if '
+        'it had passed.',
+      );
+      exitCode = _noTestsRan;
+      lines = _withSuiteError(lines, testPath, 'no test ran');
     }
   }
 
@@ -1091,7 +1111,8 @@ List<String>? reportedFailures(List<String> report) {
       case 'error' when done.contains(event['testID']):
         failed.add(event['testID'] as int);
       case 'done':
-        success = event['success'] != false;
+        // Null where the run was cut short, by a signal for one.
+        success = event['success'] == true;
     }
   }
   if (success && failed.isEmpty) return null;
@@ -1136,14 +1157,29 @@ List<String> withEarlyExitErrors(
   required String testPath,
 }) {
   if (unfinished.isNotEmpty) return [...report, ..._errorEvents(unfinished)];
+  final bool failed = _reportEvents(
+    report,
+  ).any((event) => event['type'] == 'testDone' && event['result'] != 'success');
+  return failed ? report : _withSuiteError(report, testPath, _exitedError);
+}
+
+/// Whether [report] has a test that `package:test` shows: not one it hides, as
+/// it does loading a suite.
+bool _reportsATest(List<String> report) =>
+    _reportEvents(report)
+        .any((event) => event['type'] == 'testDone' && event['hidden'] != true);
+
+/// [report] with an [error] under the name of the suite [testPath].
+List<String> _withSuiteError(
+  List<String> report,
+  String testPath,
+  String error,
+) {
   var lastId = 0;
   for (final Map<String, dynamic> event in _reportEvents(report)) {
-    switch (event['type']) {
-      case 'testStart':
-        final test = event['test'] as Map<String, dynamic>;
-        lastId = math.max(lastId, test['id'] as int);
-      case 'testDone' when event['result'] != 'success':
-        return report;
+    if (event['type'] == 'testStart') {
+      final test = event['test'] as Map<String, dynamic>;
+      lastId = math.max(lastId, test['id'] as int);
     }
   }
   final int id = lastId + 1;
@@ -1154,18 +1190,23 @@ List<String> withEarlyExitErrors(
       'test': {'id': id, 'name': testPath},
       'time': 0,
     }),
-    ..._errorEvents([(id: id, name: testPath, time: 0)]),
+    ..._errorEvents([(id: id, name: testPath, time: 0)], error),
   ];
 }
 
+const _exitedError = 'did not finish: the test process exited';
+
 /// Report events that record each of [unfinished] as an error, so that the XML
 /// does not list a failed target with only passing cases.
-List<String> _errorEvents(List<UnfinishedTest> unfinished) => [
+List<String> _errorEvents(
+  List<UnfinishedTest> unfinished, [
+  String error = _exitedError,
+]) => [
   for (final t in unfinished) ...[
     jsonEncode({
       'type': 'error',
       'testID': t.id,
-      'error': 'did not finish: the test process exited',
+      'error': error,
       'stackTrace': '',
     }),
     jsonEncode({
@@ -1298,7 +1339,9 @@ String junitXml(List<String> lines, {required String suiteName}) {
   String seconds(int ms) => (ms / 1000).toStringAsFixed(3);
   final int failures = shown.where((c) => c.result == 'failure').length;
   final int errors = shown.where((c) => c.result == 'error').length;
-  final int skipped = shown.where((c) => c.skipped).length;
+  final int skipped = shown
+      .where((c) => c.skipped && c.result == 'success')
+      .length;
   final int total = shown.fold<int>(0, (sum, c) => sum + c.millis);
 
   final out = StringBuffer()
@@ -1337,7 +1380,7 @@ void _writeTestCaseElement(
     '    <testcase name="${_attr(names[c.id] ?? 'test ${c.id}')}" '
     'classname="${_attr(suiteName)}" time="${seconds(c.millis)}">',
   );
-  if (c.skipped) {
+  if (c.skipped && c.result == 'success') {
     out.write('<skipped/>');
   } else if (c.result != 'success') {
     final tag = c.result == 'failure' ? 'failure' : 'error';
