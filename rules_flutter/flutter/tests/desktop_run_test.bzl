@@ -83,7 +83,7 @@ _launcher_provider_test = analysistest.make(
     },
 )
 
-def _sdk_launcher_line_ends_test_impl(ctx):
+def _sdk_launcher_test_impl(ctx):
     env = analysistest.begin(ctx)
     executable = analysistest.target_under_test(env)[DefaultInfo].files_to_run.executable
     asserts.equals(env, "dart.bat", executable.basename)
@@ -94,10 +94,19 @@ def _sdk_launcher_line_ends_test_impl(ctx):
     ]
     asserts.equals(env, 1, len(contents), "expected one launcher action")
     asserts.equals(env, contents[0].count("\n"), contents[0].count("\r\n"), "every line of the .bat ends with CRLF")
+    for want in [
+        '"%RUNFILES_MANIFEST_FILE%"',
+        '"%SELF%.runfiles_manifest"',
+        '"%SELF%.runfiles\\MANIFEST"',
+        '"%SELF%.runfiles"',
+        "goto :missing",
+        "exit /b %ERRORLEVEL%",
+    ]:
+        asserts.true(env, want in contents[0], "the .bat lacks: " + want)
     return analysistest.end(env)
 
-_sdk_launcher_line_ends_test = analysistest.make(
-    _sdk_launcher_line_ends_test_impl,
+_sdk_launcher_test = analysistest.make(
+    _sdk_launcher_test_impl,
     config_settings = {
         "//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64")),
     },
@@ -138,12 +147,12 @@ def desktop_run_test_suite(name):
         _define_case(test_name, target_os, exec_is_windows, app_name)
         test_names.append(":" + test_name)
 
-    _sdk_launcher_line_ends_test(
-        name = name + "_sdk_launcher_line_ends",
+    _sdk_launcher_test(
+        name = name + "_sdk_launcher",
         size = "small",
         target_under_test = "//dart",
     )
-    test_names.append(":" + name + "_sdk_launcher_line_ends")
+    test_names.append(":" + name + "_sdk_launcher")
 
     native.test_suite(
         name = name,
