@@ -2590,6 +2590,8 @@ build --@rules_flutter//flutter:test_snapshot_kind=compiled
 
 The default is `core`: the framework loaded, not compiled. `compiled` adds a second `gen_snapshot` run (`app-jit --compile_all`) on Linux and macOS, so widget and golden tests no longer JIT-compile the framework, and each running `flutter_tester` holds more memory. Set it on a `build` line: `test` inherits it, so `build` and `test` share one analysis.
 
+Tested with Flutter 3.47.9 (Linux and macOS) and 3.44.8 (Linux), not with 3.50. On Linux, `--debug` breakpoints in the test file and in framework files hit, and `bazel coverage` with branch coverage writes the same LCOV as with `core`.
+
 Measured on a GitHub-hosted Linux runner (4 CPUs, 16 GB, Flutter 3.47.9) with small test files, one test at a time unless it says otherwise:
 
 | | `core` | `compiled` |
