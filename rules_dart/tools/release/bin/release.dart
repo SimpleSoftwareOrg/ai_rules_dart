@@ -37,6 +37,9 @@ Commands (each takes --module=rules_dart|rules_flutter)
                          when REV is already tagged.
   base --tag=TAG --published=FILE
                          Print the git ref the release notes of TAG start at.
+  notes --file=FILE      Print the release notes git-cliff wrote into FILE,
+                         with no floor line for rules_dart and only the newest
+                         one for rules_flutter.
   floor check            Fail, listing the places, when the floor of
                          rules_flutter on ai_rules_dart differs between
                          MODULE.bazel files, tables, docs, README and the
@@ -341,6 +344,13 @@ Future<void> _moduleCommand(
         exit(2);
       }
       stdout.writeln(notesBase(module, _published(options), before: target));
+    case 'notes':
+      final String? file = options['file'];
+      if (file == null) {
+        stderr.writeln('release: notes needs --file=FILE');
+        exit(2);
+      }
+      stdout.write(tidyNotes(module, File(file).readAsStringSync()));
     case 'next':
       await _next(root, module, tags, options);
     default:
@@ -384,7 +394,10 @@ Future<void> _next(
     to,
     module.name,
   );
-  final Version? next = nextVersion(latestVersion(module, tags), commits);
+  final Version? next = nextVersion(
+    latestVersion(module, tags),
+    moduleEntries(module, commits),
+  );
   if (next == null) {
     stderr.writeln(
       'release: no Changelog entry in $since..$to that touches '

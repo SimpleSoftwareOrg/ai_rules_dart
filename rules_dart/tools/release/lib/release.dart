@@ -63,6 +63,86 @@ Version? nextVersion(Version latest, List<Commit> commits) {
   return (major: latest.major, minor: latest.minor, patch: latest.patch + 1);
 }
 
+final _floorEntry = RegExp(
+  r'^Requires `ai_rules_dart` (\d+\.\d+\.\d+) or newer\.?$',
+);
+
+/// The version of the changelog entry of a floor commit (`chore(flutter):
+/// require ai_rules_dart X`), or null for any other entry.
+///
+/// The floor is what rules_flutter asks of rules_dart, so the entry is news
+/// for rules_flutter alone, though the commit also touches rules_dart.
+Version? floorOfEntry(String entry) {
+  final String? version = _floorEntry.firstMatch(entry.trim())?[1];
+  return version == null ? null : parseVersion('v$version');
+}
+
+/// [commits] without the floor entries when [module] is not rules_flutter.
+List<Commit> moduleEntries(ReleaseModule module, List<Commit> commits) {
+  if (module.name == 'rules_flutter') return commits;
+  return [
+    for (final c in commits)
+      (
+        subject: c.subject,
+        entries: [
+          for (final e in c.entries)
+            if (floorOfEntry(e) == null) e,
+        ],
+      ),
+  ];
+}
+
+/// The notes git-cliff wrote for [module], with the floor lines a reader needs:
+/// none for rules_dart, and only the newest floor for rules_flutter. A heading
+/// whose lines are all gone goes with them.
+String tidyNotes(ReleaseModule module, String notes) {
+  Version? floorOf(String line) =>
+      line.startsWith('- ') ? floorOfEntry(line.substring(2)) : null;
+
+  final List<String> lines = notes.split('\n');
+  Version? newest;
+  if (module.name == 'rules_flutter') {
+    for (final line in lines) {
+      final Version? v = floorOf(line);
+      if (v != null && (newest == null || compareVersions(v, newest) > 0)) {
+        newest = v;
+      }
+    }
+  }
+  var kept = false;
+  final out = <String>[];
+  for (final line in lines) {
+    final Version? v = floorOf(line);
+    if (v != null) {
+      if (kept || newest == null || compareVersions(v, newest) != 0) continue;
+      kept = true;
+    }
+    out.add(line);
+  }
+  if (out.length == lines.length) return notes;
+
+  var dropped = false;
+  for (var i = out.length - 1; i >= 0; i--) {
+    if (!out[i].startsWith('### ')) continue;
+    var next = i + 1;
+    while (next < out.length && out[next].isEmpty) {
+      next++;
+    }
+    if (next < out.length && out[next].startsWith('- ')) continue;
+    out.removeRange(i, next);
+    dropped = true;
+  }
+  if (dropped && !out.any((l) => l.startsWith('### '))) {
+    final int title = out.indexWhere((l) => l.startsWith('## '));
+    var next = title + 1;
+    while (next < out.length && out[next].isEmpty) {
+      next++;
+    }
+    out.replaceRange(title + 1, next, ['', 'No user-facing changes.', '', '']);
+  }
+  return out.join('\n');
+}
+
 /// Where release notes start: the git ref of the newest published release of
 /// [module], older than [before] when that is given.
 ///

@@ -346,4 +346,6 @@ printf 'Upgrading from an older release: the steps, and what to change after eac
 # git-cliff comes from rules_multitool in the tools/ module of rules_dart; the
 # work directory is the repository, the configuration the module's own.
 (cd "$TOOLS" && bazel run "${quiet[@]}" @multitool//tools/git-cliff -- \
-  --workdir "$ROOT" --config "$ROOT/$MODULE/cliff.toml" --strip header --tag "$TAG" "${BASE_COMMIT}..${COMMIT}")
+  --workdir "$ROOT" --config "$ROOT/$MODULE/cliff.toml" --strip header --tag "$TAG" "${BASE_COMMIT}..${COMMIT}") >"$TMP/notes.md"
+# The floor lines are for rules_flutter alone, and only the newest of them.
+(cd "$TOOLS" && bazel run "${quiet[@]}" //release:release -- notes --module="$MODULE" --file="$TMP/notes.md")

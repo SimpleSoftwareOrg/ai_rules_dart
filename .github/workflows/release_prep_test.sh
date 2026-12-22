@@ -68,6 +68,14 @@ case "$cmd" in
         echo "$PWD" >"$dir/tool.dir"
         echo "$*" >>"$dir/tool.calls"
         case " $* " in
+          *" notes "*)
+            for a in "$@"; do
+              case "$a" in --file=*) cat "${a#--file=}" ;; esac
+            done
+            exit 0
+            ;;
+        esac
+        case " $* " in
           *" tools table "*)
             # The table of the prebuilt tools, and the line for the notes.
             for a in "$@"; do
