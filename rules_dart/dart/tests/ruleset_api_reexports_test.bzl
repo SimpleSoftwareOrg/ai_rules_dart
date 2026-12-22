@@ -72,6 +72,7 @@ load(
     _int_all_snapshot_tools = "ALL_SNAPSHOT_TOOLS",
     _int_optional_snapshot_tools = "OPTIONAL_SNAPSHOT_TOOLS",
     _int_prebuilt_dart_tool = "prebuilt_dart_tool",
+    _int_prebuilt_tool_abi = "PREBUILT_TOOL_ABI",
     _int_snapshot_tools = "SNAPSHOT_TOOLS",
 )
 load(
@@ -104,6 +105,10 @@ load(
     _priv_forward_origins = "forward_origins",
     _priv_write_coverage_map = "write_coverage_map",
     _priv_write_generated_list = "write_generated_list",
+)
+load(
+    "//dart/private:prebuilt_tools.bzl",
+    _priv_prebuilt_tool_abi = "PREBUILT_TOOL_ABI",
 )
 load("//dart/pub:defs.bzl", "parse_semver", "pub_lock_test", "pub_package", "semver_gt")
 load(
@@ -246,6 +251,7 @@ def _dart_shims_test_impl(ctx):
     asserts.equals(env, _int_library_import_check, _shim_library_import_check)
     asserts.equals(env, _int_all_snapshot_tools, _shim_all_snapshot_tools)
     asserts.equals(env, _int_optional_snapshot_tools, _shim_optional_snapshot_tools)
+    asserts.equals(env, _int_prebuilt_tool_abi, _priv_prebuilt_tool_abi)
     asserts.equals(env, _int_snapshot_tools, _shim_snapshot_tools)
     asserts.equals(env, _int_prebuilt_dart_tool, _shim_prebuilt_dart_tool)
     asserts.equals(env, _int_add_project_files, _shim_add_project_files)
