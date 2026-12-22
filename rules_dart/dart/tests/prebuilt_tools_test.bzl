@@ -218,6 +218,7 @@ def _toolchain_closure_file_false_test_impl(env, target):
     env.expect.that_bool(tc.module_compiler_closure_file).equals(False)
     env.expect.that_bool(tc.module_compiler_closure_relative).equals(False)
     env.expect.that_bool(tc.module_compiler_closure_defines).equals(False)
+    env.expect.that_bool(tc.module_compiler_prebuilt).equals(False)
 
 def _toolchain_closure_file_true_test_impl(env, target):
     """Checks a `module_compiler` with ABI == 1 enables `--closure-file`, and disables relative paths and closure defines."""
@@ -225,6 +226,7 @@ def _toolchain_closure_file_true_test_impl(env, target):
     env.expect.that_bool(tc.module_compiler_closure_file).equals(True)
     env.expect.that_bool(tc.module_compiler_closure_relative).equals(False)
     env.expect.that_bool(tc.module_compiler_closure_defines).equals(False)
+    env.expect.that_bool(tc.module_compiler_prebuilt).equals(False)
 
 def _toolchain_closure_relative_true_test_impl(env, target):
     """Checks a `module_compiler` with ABI == 2 enables relative closure paths (`--closure-root`) while keeping defines inline."""
@@ -232,6 +234,7 @@ def _toolchain_closure_relative_true_test_impl(env, target):
     env.expect.that_bool(tc.module_compiler_closure_file).equals(True)
     env.expect.that_bool(tc.module_compiler_closure_relative).equals(True)
     env.expect.that_bool(tc.module_compiler_closure_defines).equals(False)
+    env.expect.that_bool(tc.module_compiler_prebuilt).equals(False)
 
 def _toolchain_closure_defines_true_test_impl(env, target):
     """Checks a `module_compiler` with ABI >= 3 enables `--closure-file`, relative paths, and closure defines."""
@@ -239,6 +242,7 @@ def _toolchain_closure_defines_true_test_impl(env, target):
     env.expect.that_bool(tc.module_compiler_closure_file).equals(True)
     env.expect.that_bool(tc.module_compiler_closure_relative).equals(True)
     env.expect.that_bool(tc.module_compiler_closure_defines).equals(True)
+    env.expect.that_bool(tc.module_compiler_prebuilt).equals(False)
 
 def _closure_file_content(env, target, action):
     """Returns lines of `action`'s `--closure-file` `FileWrite`."""
