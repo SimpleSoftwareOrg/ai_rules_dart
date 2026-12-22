@@ -206,9 +206,11 @@ the cases after it never run. The log names the cases that had started and did
 not finish, as far as the report got: an `exit()` can take the report's last
 lines with it, and then no name is known. `dart test` passes such a run.
 
-A failure in `package:test`'s report also fails the target when the exit code
-says otherwise: the exit code belongs to the whole process, so an isolate a test
-left over can set `exitCode` to 0 after the run, where `dart test` passes.
+The exit code belongs to the whole process, so an isolate a test left over can
+set `exitCode` to 0 after the run, where `dart test` passes. The target goes by
+`package:test`'s report as well: it fails when the report records a failure or
+is missing, and, without `--test_filter` and `shard_count`, when it shows no
+test (exit code 79, as `package:test`'s own).
 
 ## Many files in one process (`dart_test_group`, experimental)
 

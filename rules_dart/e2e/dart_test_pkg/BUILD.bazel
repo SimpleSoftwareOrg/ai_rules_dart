@@ -243,3 +243,23 @@ dart_test_group(
         ":leftover_test",
     ],
 )
+
+# Fails on purpose: the run ends early after the report's name is gone.
+dart_test(
+    name = "wipe_exit_test",
+    size = "small",
+    main = "test/wipe_exit_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test_group(
+    name = "group_wipe_test",
+    size = "small",
+    concurrency = 1,
+    tags = ["manual"],
+    tests = [
+        ":example_test",
+        ":wipe_exit_test",
+    ],
+)

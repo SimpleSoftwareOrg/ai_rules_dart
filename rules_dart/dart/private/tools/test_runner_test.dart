@@ -502,6 +502,50 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(suite.run.exitCode, 79, reason: suite.run.stdout);
   });
 
+  /// Runs [launchArgs] with a `TEST_TMPDIR` of its own, which it may empty.
+  Future<_SuiteRun> runSuiteInTmp(List<String> launchArgs) async {
+    final Directory tmp = await Directory.systemTemp.createTemp('wiped_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    return await runSuite(launchArgs, extraEnv: {'TEST_TMPDIR': tmp.path});
+  }
+
+  test('a suite that empties TEST_TMPDIR and passes still passes', () async {
+    final _SuiteRun suite = await runSuiteInTmp(['suite', '--wipe-tmp']);
+    expectPassed(suite);
+    expect(suite.report, contains('failures="0" errors="0"'));
+  });
+
+  test('an exit(0) after TEST_TMPDIR was emptied is not a pass', () async {
+    final _SuiteRun suite = await runSuiteInTmp([
+      'suite',
+      '--wipe-tmp',
+      '--exit=0',
+    ]);
+    expect(suite.run.exitCode, 1, reason: suite.run.stdout);
+    expect(suite.run.stderr, contains('did not run to the end'));
+    expect(suite.report, isNot(contains('errors="0"')));
+  });
+
+  test('no case and exit code 0 is the 79 of package:test', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--empty', '--zero']);
+    expect(suite.run.exitCode, 79, reason: suite.run.stdout);
+    expect(suite.run.stderr, contains('ran no test'));
+    expect(suite.report, contains('errors="1"'));
+  });
+
+  test('a run terminated before its cases is not a pass', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--zero', '--terminate']);
+    expect(suite.run.exitCode, isNot(0), reason: suite.run.stdout);
+  });
+
+  test('a shard without cases passes whatever is left behind', () async {
+    final _SuiteRun suite = await runSuite(
+      ['suite', '--empty', '--zero'],
+      extraEnv: {'TEST_TOTAL_SHARDS': '2', 'TEST_SHARD_INDEX': '1'},
+    );
+    expectPassed(suite);
+  });
+
   test('a suite that calls exit(3) keeps its exit code', () async {
     final _SuiteRun suite = await runSuite(['suite', '--exit=3']);
     expect(suite.run.exitCode, 3, reason: suite.run.stdout);
@@ -626,6 +670,7 @@ void _unfinishedTestsTests() {
       ['a', 'b'],
     );
     expect(reportedFailures([end(success: false)]), isEmpty);
+    expect(reportedFailures(['{"type":"done","success":null}']), isEmpty);
     expect(
       junitXml([
         start(2, 'b'),
@@ -634,6 +679,19 @@ void _unfinishedTestsTests() {
       ], suiteName: 'pkg/a_test.dart'),
       contains('tests="1" failures="0" errors="1"'),
     );
+  });
+
+  test('a skipped case that failed late shows its error', () {
+    const skipped =
+        '{"type":"testDone","testID":1,"result":"success","skipped":true,'
+        '"time":6}';
+    final String xml = junitXml([
+      start(1, 'a'),
+      skipped,
+      error(1),
+    ], suiteName: 'pkg/a_test.dart');
+    expect(xml, contains('errors="1" skipped="0"'));
+    expect(xml, contains('<error message="late">'));
   });
 
   test('characters XML cannot hold are replaced in the report', () {

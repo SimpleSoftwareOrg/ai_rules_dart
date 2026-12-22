@@ -45,3 +45,15 @@ commands:
       non_zero: true
       output_contains:
         - "package:test's report records a failure"
+  - name: emptying TEST_TMPDIR does not hide an early exit
+    run: bazel test --test_output=errors //:wipe_exit_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "test/wipe_exit_test.dart did not run to the end"
+  - name: emptying TEST_TMPDIR does not hide an early exit of a group
+    run: bazel test --test_output=errors //:group_wipe_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "the group did not run to the end"
