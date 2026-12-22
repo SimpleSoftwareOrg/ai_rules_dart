@@ -425,6 +425,12 @@ app (`real-app-gate`).
    commits suggest (`feat` or `!` bumps the minor). Preview the notes:
    `bazel run //changelog:changelog -- --tag rules_dart-v0.29.0`. A commit that touches both modules is in both notes.
 2. **Turn the switch on:** `gh variable set RELEASES_ENABLED --body true`.
+
+   **Compare the speed with the last release** of the module, before step 3: three runs of
+   `gh workflow run perf-pair.yaml --ref main -f base_ref=<last release tag> -f head_ref=<commit to tag>
+   -f flows=dart.body.small.rules,flutter.test1.body.rules,flutter.test1.rerun.rules`. A flow that is red in 2 of the
+   3 stops the release, or the release notes name it as a known issue. `rules_dart` 1.4.0 shipped a slowdown that this
+   comparison finds.
 3. **Tag:** `gh workflow run dart-tag.yaml --ref main -f version=v0.29.0`. Do not push a tag by hand: that skips the
    checks of the tag job (on `main`, newer than the latest, not existing).
 4. **Automatic after the dispatch:** the tag job creates the annotated tag `rules_dart-v0.29.0` on the commit it
