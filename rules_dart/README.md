@@ -291,6 +291,25 @@ not reached only through a helper library: the runner comes with that target.
 A test whose `main` does not use `package:test` runs directly, and fails if
 given a filter, shards or tag selectors, because it has no cases to select.
 
+For code that uses `package:web` or `dart:js_interop`, `dart_web_test`
+compiles the suite with dart2js and runs it in the pinned headless Chrome on
+machines without a browser installed. `deps` must list `package:test` 1.34.0
+or newer directly:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_web_test")
+
+dart_web_test(
+    name = "dom_test",
+    main = "test/dom_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = [":my_pkg", "@pub_deps//:test", "@pub_deps//:web"],
+)
+```
+
+See [Browser tests](docs/testing.md#browser-tests-dart_web_test) for the
+attributes and how Chrome runs.
+
 #### Coverage
 
 `bazel coverage` collects line, function, and branch coverage for `dart_test`
@@ -2006,6 +2025,10 @@ dart_wasm_binary(
 )
 ```
 
+For `package:test` suites using `package:web` or `dart:js_interop`,
+[`dart_web_test`](#tests) compiles with the same action and runs the suite in
+the pinned headless Chrome.
+
 When an application uses `deferred` imports, the compiler emits extra files
 (`<name>.js_<N>.part.js` for JavaScript, `<name>_module<N>.wasm` for WebAssembly)
 whose count is only known at compile time. Both rules expose the full output
@@ -2111,6 +2134,7 @@ The [`e2e/`](e2e/) directory contains focused feature and test workspaces:
 | [`fix`](e2e/fix/)                                     | `dart_fix` write-back, and that generated files are never rewritten                       |
 | [`analyze_composition`](e2e/analyze_composition/)     | A lint ruleset shared from another Bazel module                                           |
 | [`web_app`](e2e/web_app/)                             | JavaScript and WebAssembly compilation with library deps                                  |
+| [`web_test`](e2e/web_test/)                           | `dart_web_test` with `package:web` in headless Chrome, including a failing case           |
 | [`pub_deps`](e2e/pub_deps/)                           | Single pub.dev package via `pub.package()`                                                |
 | [`pub_lock`](e2e/pub_lock/)                           | Multiple packages from `pubspec.lock` via `pub.from_lock()`                               |
 | [`gazelle`](e2e/gazelle/)                             | Automatic BUILD file generation with Gazelle, code generation of a stock package included |

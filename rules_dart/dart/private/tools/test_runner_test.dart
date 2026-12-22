@@ -9,6 +9,9 @@ import 'package:test/test.dart';
 import 'test_runner.dart'
     show
         LauncherArgs,
+        browserTestConfig,
+        browserTestEnvironment,
+        browserTestPlatform,
         concatenateFiles,
         directVmCommand,
         parseLauncherArgs,
@@ -36,6 +39,7 @@ void main(List<String> args) {
   _plainSelectionTests(launcher, args);
   _coverageIsolationTests(launcher, args);
   _tagArgvTests();
+  _browserTestTests();
   _debugTests();
   _packageConfigTests();
   _concurrentPackageConfigTests(launcher, args);
@@ -983,6 +987,97 @@ void _tagArgvTests() {
   group('suiteCommand tag arguments', () {
     _tagSingleWordArgvTests();
     _tagCompoundArgvTests();
+  });
+}
+
+/// Tests for the browser-test runner configuration and command line.
+void _browserTestTests() {
+  group('browser tests', () {
+    test('configures Chrome with --no-sandbox', () {
+      expect(browserTestConfig, '''
+override_platforms:
+  chrome:
+    settings:
+      arguments: --no-sandbox
+''');
+    });
+
+    test(
+      'passes the platform to package:test with the precompiled directory',
+      () {
+        final List<String> command = suiteCommand(
+          runner: 'runner.dill',
+          precompiled: '/tmp/precompiled',
+          testPath: 'test/my_test.dart',
+          report: '/tmp/report.json',
+          env: const {},
+          seed: null,
+          platform: browserTestPlatform,
+        );
+        expect(
+          command,
+          containsAllInOrder([
+            'runner.dill',
+            '-p',
+            'chrome',
+            '--precompiled=/tmp/precompiled',
+          ]),
+        );
+        final List<String> vm = suiteVmCommand(
+          dart: 'dart',
+          runner: 'runner.dill',
+          precompiled: '/tmp/precompiled',
+          testPath: 'test/my_test.dart',
+          report: '/tmp/report.json',
+          env: const {},
+          seed: null,
+          platform: browserTestPlatform,
+          packageConfig: '/tmp/package_config.json',
+        );
+        expect(
+          vm,
+          containsAllInOrder([
+            '--packages=/tmp/package_config.json',
+            '--enable-asserts',
+            'runner.dill',
+            '-p',
+            'chrome',
+            '--precompiled=/tmp/precompiled',
+          ]),
+        );
+      },
+    );
+
+    test('points Chrome at the pinned binary, libraries and profile dir', () {
+      final Map<String, String> env = browserTestEnvironment(
+        chrome: '/runfiles/dart_chrome_headless_shell/browser/chrome-headless-shell',
+        fontconfig: '/runfiles/dart_chrome_headless_shell/fonts/fonts.conf',
+        tmpDir: '/tmp/test-tmp',
+        env: const {'LD_LIBRARY_PATH': '/host/lib'},
+      );
+      expect(
+        env['CHROME_EXECUTABLE'],
+        '/runfiles/dart_chrome_headless_shell/browser/chrome-headless-shell',
+      );
+      expect(env['TMPDIR'], '/tmp/test-tmp');
+      expect(
+        env['FONTCONFIG_FILE'],
+        '/runfiles/dart_chrome_headless_shell/fonts/fonts.conf',
+      );
+      expect(
+        env['FONTCONFIG_PATH'],
+        '/runfiles/dart_chrome_headless_shell/fonts',
+      );
+      if (Platform.isLinux) {
+        expect(
+          env['LD_LIBRARY_PATH'],
+          '/runfiles/dart_chrome_headless_shell/browser:'
+          '/runfiles/dart_chrome_headless_shell/sysroot/usr/lib/x86_64-linux-gnu:'
+          '/runfiles/dart_chrome_headless_shell/sysroot/lib/x86_64-linux-gnu:'
+          '/host/lib',
+        );
+      }
+    });
   });
 }
 

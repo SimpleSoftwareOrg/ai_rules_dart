@@ -8,6 +8,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
 - `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
+- `dart_web_test`: Runs a `package:test` suite in headless Chrome (dart2js).
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
 - `dart_analysis_test`: Runs the `dart_analyze` aspect's checks on named targets `bazel test //...` cannot reach (tagged `manual`, fixtures).
@@ -38,6 +39,7 @@ load("//dart/private:dart_package_member.bzl", _dart_package_member = "dart_pack
 load("//dart/private:dart_package_metadata.bzl", _dart_package_metadata = "dart_package_metadata")
 load("//dart/private:dart_test.bzl", _dart_test = "dart_test", _dart_test_from_pubspec = "from_pubspec_dart_test")
 load("//dart/private:dart_web_application.bzl", _dart_js_binary = "dart_js_binary", _dart_wasm_binary = "dart_wasm_binary")
+load("//dart/private:dart_web_test.bzl", _dart_web_test = "dart_web_test")
 load("//dart/private:project_defaults.bzl", "project_identity", "project_language_version", "project_of", "project_test_dir", "project_test_files")
 load("//dart/private:source_set.bzl", _dart_source_set = "dart_source_set")
 
@@ -117,6 +119,7 @@ dart_fix = _dart_fix
 dart_format = _dart_format
 dart_js_binary = _dart_js_binary
 dart_wasm_binary = _dart_wasm_binary
+dart_web_test = _dart_web_test
 dart_build_runner = _dart_build_runner
 build_runner_sdk_summary = _build_runner_sdk_summary
 dart_code_asset = _dart_code_asset

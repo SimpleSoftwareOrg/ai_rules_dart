@@ -316,6 +316,7 @@ jobs:
             shard: 3
             parallelism: 3
             folders: |
+              e2e/web_test
               e2e/web_app
               e2e/smoke
               e2e/dart_test
@@ -1664,6 +1665,7 @@ jobs:
               e2e/codegen
               e2e/link_hook
               e2e/smoke
+              e2e/web_test
               e2e/web_app
               e2e/pub_lock_git
               e2e/guard_reuse

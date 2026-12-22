@@ -19,7 +19,7 @@ bazel test //... --test_output=errors
 | `--coverage` | `bazel coverage --combined_report=lcov`; line coverage is collected. Function and branch coverage are not yet supported ([#582](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/582)). |
 | `--concurrency` | `--local_test_jobs=N` caps how many test targets run at once. One Bazel test target is one suite, so split tests across targets to run them concurrently; there is no within-suite concurrency flag. |
 | `--start-paused` | Not yet ([#587](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/587)); **not tested**. |
-| `--platform chrome` | `flutter_integration_test(platform = "web")`, which runs an app and its widget test in hermetic headless Chrome. Stock upstream calls `--platform chrome` hidden and deprecated; pure-Dart browser tests are not yet supported ([#592](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/592), **not tested**). |
+| `--platform chrome` | `flutter_integration_test(platform = "web")`, which runs an app and its widget test in hermetic headless Chrome. Stock upstream calls `--platform chrome` hidden and deprecated; pure-Dart `package:test` browser suites use `dart_web_test` from `rules_dart`. |
 
 ## Filtering and tags
 
@@ -303,7 +303,6 @@ flutter widget-preview start
 - Function and branch coverage are not collected yet ([#582](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/582)).
 - `package:test` `retry:` and `dart_test.yaml` are not read by `flutter_test` yet ([#584](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/584)).
 - Native JUnit and XCTest tests have no rule yet ([#580](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/580), [#574](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/574)).
-- Pure-Dart browser tests have no rule yet ([#592](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/592)).
 - `flutter widget-preview` is stock-tool-only and not tested in Bazel.
 
 No package-specific failure in `alchemist`, `mocktail`, or `leak_tracker_flutter_testing` is known in this workspace; if one fails in your app, open an issue and list it here.

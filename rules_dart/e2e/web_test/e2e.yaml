@@ -1,0 +1,17 @@
+schema: mivr-e2e-spec/1
+commands:
+  - name: passing browser test runs in headless Chrome
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:passing_test
+    min_tests_executed: 2
+  - name: failing browser test fails and names the case in test.xml
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:failing_test
+    expect:
+      non_zero: true
+      output_contains:
+        - expects one to equal two
+        - "Expected: <2>"
+        - "Actual: <1>"
+      test_xml_contains:
+        - expects one to equal two

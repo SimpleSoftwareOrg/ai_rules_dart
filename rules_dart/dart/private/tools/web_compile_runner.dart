@@ -43,6 +43,7 @@ int runWebCompileRequest(
   final ({
     List<String> compileArgs,
     String? dart,
+    bool deferredInDefaultOutputs,
     String? outputDir,
     String? project,
   })?
@@ -50,6 +51,7 @@ int runWebCompileRequest(
   if (parsed == null) return 64;
   var (String? dart, String? project) = (parsed.dart, parsed.project);
   final String? outputDir = parsed.outputDir;
+  final bool deferredInDefaultOutputs = parsed.deferredInDefaultOutputs;
   final List<String> compileArgs = parsed.compileArgs;
 
   project ??= _inferProjectFromArgs(compileArgs);
@@ -78,6 +80,20 @@ int runWebCompileRequest(
   );
   if (normOutputDir != null) {
     if (!_prepareOutputDir(normOutputDir, errSink)) return 1;
+    if (outputPath != null) {
+      final Directory parent = File(outputPath).parent;
+      if (!parent.existsSync()) {
+        try {
+          parent.createSync(recursive: true);
+        } on FileSystemException catch (e) {
+          errSink.writeln(
+            'web_compile_runner: cannot create output directory '
+            '${parent.path}: ${e.message}',
+          );
+          return 1;
+        }
+      }
+    }
   } else if (outputPath != null) {
     _deleteOutputs(outputPath);
   }
@@ -96,6 +112,7 @@ int runWebCompileRequest(
     workingDirectory: workingDirectory,
     outputPath: outputPath,
     outputDir: normOutputDir,
+    deferredInDefaultOutputs: deferredInDefaultOutputs,
     outSink: outSink,
     errSink: errSink,
   );
@@ -104,9 +121,16 @@ int runWebCompileRequest(
 /// The runner flags split from the compiler arguments.
 ///
 /// Returns null after reporting a malformed flag.
-({String? dart, String? project, String? outputDir, List<String> compileArgs})?
+({
+  String? dart,
+  bool deferredInDefaultOutputs,
+  String? project,
+  String? outputDir,
+  List<String> compileArgs,
+})?
 _splitWebArgs(List<String> args, {required StringSink errSink}) {
   String? dart;
+  var deferredInDefaultOutputs = false;
   String? project;
   String? outputDir;
   final compileArgs = <String>[];
@@ -123,7 +147,9 @@ _splitWebArgs(List<String> args, {required StringSink errSink}) {
       compileArgs.add(arg);
       continue;
     }
-    if (arg == '--dart') {
+    if (arg == '--deferred-in-default-outputs') {
+      deferredInDefaultOutputs = true;
+    } else if (arg == '--dart') {
       if (i + 1 >= args.length) {
         errSink.writeln('web_compile_runner: --dart requires a value');
         return null;
@@ -154,6 +180,7 @@ _splitWebArgs(List<String> args, {required StringSink errSink}) {
   }
   return (
     dart: dart,
+    deferredInDefaultOutputs: deferredInDefaultOutputs,
     project: project,
     outputDir: outputDir,
     compileArgs: compileArgs,
@@ -299,6 +326,7 @@ int _runCompiler({
   required String? workingDirectory,
   required String? outputPath,
   required String? outputDir,
+  required bool deferredInDefaultOutputs,
   required StringSink outSink,
   required StringSink errSink,
 }) {
@@ -324,7 +352,7 @@ int _runCompiler({
   if (outputDir != null) {
     final int sidecarStatus = _deleteOutputDirSidecars(outputDir, errSink);
     if (sidecarStatus != 0) return sidecarStatus;
-    if (outputPath != null) {
+    if (outputPath != null && !deferredInDefaultOutputs) {
       _warnDeferredOutputs(outputDir, outputPath, errSink);
     }
     return 0;

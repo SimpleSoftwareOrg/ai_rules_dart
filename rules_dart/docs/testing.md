@@ -14,7 +14,7 @@
 | `--coverage-path <file>`                         | `bazel coverage --combined_report=lcov ...`, which writes `bazel-out/_coverage/_coverage_report.dat`                                            |
 | `--pause-after-load`                             | `bazel run //<pkg>:<target> -- --debug` (see [Debugging a test](#debugging-a-test))                                                             |
 | `-P`, `--preset`                                 | not yet (see also: [#734](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/734)); a preset the file selects with `add_presets` applies |
-| `-p chrome`                                      | not yet (see also: [#592](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/592))                                                       |
+| `-p chrome`                                      | `dart_web_test` (see [Browser tests](#browser-tests-dart_web_test))                                                                             |
 
 The filter, sharding, tag selectors and per-case report need `package:test` as a
 direct entry in `deps` (for example `@pub_deps//:test`). The runner comes from
@@ -33,6 +33,50 @@ Shuffling test order with --test-randomize-ordering-seed=12345
 
 Pass that number back to repeat the order. A seed in a target's `args` is
 overridden by `--test_arg`.
+
+## Browser tests (`dart_web_test`)
+
+`dart_web_test` compiles a `package:test` suite with dart2js and runs it in the
+pinned headless Chrome, so code using `package:web` or `dart:js_interop` runs
+without a browser installed on the machine:
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_web_test")
+
+dart_web_test(
+    name = "dom_test",
+    size = "small",
+    main = "test/dom_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = [
+        ":my_pkg",
+        "@pub_deps//:test",
+        "@pub_deps//:web",
+    ],
+)
+```
+
+- `deps` must list `package:test` directly (for example `@pub_deps//:test`),
+  as for `dart_test`. `dart_web_test` requires `package:test` 1.34.0 or newer;
+  older versions fail analysis with the resolved version and `1.34.0` in the
+  message, because before 1.34.0 the browser runner does not follow the
+  symlinks a Bazel runfiles tree is made of.
+- The test source keeps its `@TestOn('browser')` annotation; the runner reads
+  it from the test file at run time, so `pubspec` puts the test in its project
+  directory as for `dart_test`.
+- The runner starts `package:test` with `-p chrome --precompiled=<dir>`,
+  points `CHROME_EXECUTABLE` at the pinned `chrome-headless-shell`, and writes
+  the `override_platforms` setting that passes Chrome `--no-sandbox` into its
+  own `DART_TEST_CONFIG`. The pinned Chrome runtime libraries and font
+  configuration come from runfiles.
+- Each run's browser profile and temporary files live in that test's own
+  directory under `TEST_TMPDIR`, so two tests never share a profile.
+- `defines` are dart2js `-D` compile declarations, as on `dart_test`;
+  `srcs` adds Dart sources compiled with the suite, `env` sets the runner's
+  environment and `data` adds files to its runfiles. Browser code has no
+  `dart:io`, and a test that reads files cannot be compiled for the browser.
+- Filters, shards and tag attributes are not yet available on
+  `dart_web_test` (see [#593](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/593)).
 
 ## `dart_test.yaml`
 

@@ -12,6 +12,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
 - `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
+- `dart_web_test`: Runs a `package:test` suite in headless Chrome (dart2js).
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
 - `dart_analysis_test`: Runs the `dart_analyze` aspect's checks on named targets `bazel test //...` cannot reach (tagged `manual`, fixtures).
@@ -40,6 +41,7 @@ Load this file from your BUILD files to access the following rules:
 - [`dart_package_metadata`](#dart_package_metadata)
 - [`dart_source_set`](#dart_source_set)
 - [`dart_wasm_binary`](#dart_wasm_binary)
+- [`dart_web_test`](#dart_web_test)
 - [`DartCodeAssetInfo`](#dartcodeassetinfo)
 - [`dart_binary`](#dart_binary)
 - [`dart_build_runner`](#dart_build_runner)
@@ -389,6 +391,29 @@ Outputs `<name>.wasm`, the `<name>.mjs` loader that instantiates it, `<name>.sup
 | `package` | `LABEL` | No | `None` | A `dart_package_metadata` declaring this Dart package's `package_name` and `language_version`. Mutually exclusive with the inline `package_name` / `language_version` attributes: set `package` to state those facts once for every rule building this package, or set them inline, but never both. Referencing a target is what lets rules in *different* BUILD files share one declaration, which a macro cannot do. |
 | `package_name` | `STRING` | No | `""` | The Dart package this executable is part of. Optional: set it (or `language_version`, or `package`) only to make this target a member of a package rooted at its Bazel package directory, as a `dart_library` there would be; left unset, the target contributes no package and its entrypoint takes the version of the package whose root contains it. Defaults to the last component of the Bazel package path when only `language_version` is set. Must agree with every package in `deps` that shares its name or root. Set this or `package`, not both. |
 | `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files that are part of this application's package but not reachable via `deps`. |
+
+## `dart_web_test`
+
+*Test rule*
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_web_test")
+```
+
+Compiles a `package:test` suite to JavaScript with dart2js and runs it in the pinned headless Chrome, so tests using `package:web` or `dart:js_interop` run without a browser on the machine. `deps` must include `package:test` 1.34.0 or newer directly. Chrome runs with `--no-sandbox`, its pinned runtime libraries and its own profile directory below `TEST_TMPDIR`.
+
+### Attributes
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `NAME` | Yes | — | A unique name for this target. |
+| `main` | `LABEL` | Yes | — | The Dart test file to run in the browser. Must contain a top-level `main()` function and use `package:test`. |
+| `data` | `LABEL_LIST` | No | `[]` | Additional files added to the test's runfiles. |
+| `defines` | `STRING_LIST` | No | `[]` | Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time dart2js compile, so `String.fromEnvironment` resolves to it. |
+| `deps` | `LABEL_LIST` | No | `[]` | `dart_library` targets this test depends on. Must include `package:test` directly; `package:test` 1.34.0 or newer is required. |
+| `env` | `STRING_DICT` | No | `{}` | Environment variables set when the test runs. Values expand `$(rlocationpath ...)` and the other location functions for labels in `data`. |
+| `pubspec` | `LABEL` | No | `None` | The project's `pubspec.yaml`. The test runs in its directory, as `dart test` runs a test in its package's. Without it the test runs in the runfiles root of the main repository. |
+| `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files that are part of this test's package but not reachable via `deps`. |
 
 ## `DartCodeAssetInfo`
 
