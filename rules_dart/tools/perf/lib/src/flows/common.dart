@@ -162,6 +162,7 @@ final class BazelFlow extends Flow {
   final _edits = Edits();
   Arm? _arm;
   bool _armSwitched = false;
+  List<String> _commandFlags = const [];
   double? _setUpBuildSeconds;
   MemorySummary? _setUpMemory;
   ServerHeap? _setUpHeap;
@@ -205,6 +206,7 @@ final class BazelFlow extends Flow {
     _setUpMemory = null;
     _setUpHeap = null;
     _ws = await workspace(c);
+    _commandFlags = c.commandFlags;
     final b = _bazel = c.bazelIn(_ws, id);
     if (_wantsMemory(c)) _outputBase = await b.outputBase();
     for (final step in setUpSteps) {
@@ -218,7 +220,7 @@ final class BazelFlow extends Flow {
               ..start());
       final Done built;
       try {
-        built = await b.must([...command, ...targets]);
+        built = await b.must([...command, ..._commandFlags, ...targets]);
       } finally {
         _setUpMemory = sampler?.stopSummary();
       }
@@ -233,7 +235,7 @@ final class BazelFlow extends Flow {
         for (final e in edits) {
           _edits.apply(_ws, e, c.fresh());
         }
-        await b.must([...command, ...targets]);
+        await b.must([...command, ..._commandFlags, ...targets]);
       }
     }
   }
@@ -245,7 +247,12 @@ final class BazelFlow extends Flow {
       // A new arm's flags may change the configuration: build once, untimed,
       // so the timed run is an edit in the arm's own warm state.
       _armSwitched = false;
-      await _bazel!.must([...command, ..._armFlags, ...targets]);
+      await _bazel!.must([
+        ...command,
+        ..._commandFlags,
+        ..._armFlags,
+        ...targets,
+      ]);
     }
     if (coldServer) await _bazel!.shutdown();
     for (final e in edits) {
@@ -270,6 +277,7 @@ final class BazelFlow extends Flow {
     try {
       done = await _bazel!.run([
         ...command,
+        ..._commandFlags,
         ..._armFlags,
         if (clean) ...cleanArgs,
         '--execution_log_json_file=$execLog',

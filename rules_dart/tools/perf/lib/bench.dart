@@ -8,6 +8,7 @@
 /// bazel run //perf:bench -- run --flows=dart.body.small.rules --scratch=/tmp/bench
 /// bazel run //perf:bench -- run --flows=all --scratch=... --out=rows.jsonl
 /// bazel run //perf:bench -- check --flows=tag:cheap --baseline=rows.jsonl --scratch=...
+/// bazel run //perf:bench -- pair --base=DIR --head=DIR --flows=flutter.test1. --scratch=...
 /// bazel run //perf:bench -- check --flows=tag:memgate --memory-budgets=perf/data/memgate.budgets.json --scratch=...
 /// bazel run //perf:bench -- budgets --rows=a.jsonl,b.jsonl --out=budgets.json
 /// bazel run //perf:bench -- agree --a=pass1.jsonl --b=pass2.jsonl
@@ -25,10 +26,12 @@ import 'dart:math' as math;
 import 'src/check.dart';
 import 'src/flow.dart';
 import 'src/flows/catalogue.dart';
+import 'src/flows/common.dart';
 import 'src/flows/device.dart';
 import 'src/gate.dart';
 import 'src/generate.dart';
 import 'src/ledger.dart';
+import 'src/pair.dart';
 import 'src/proc.dart';
 import 'src/profile.dart';
 import 'src/stats.dart';
@@ -38,6 +41,7 @@ export 'src/check.dart';
 export 'src/gate.dart';
 export 'src/flow.dart';
 export 'src/ledger.dart';
+export 'src/pair.dart';
 export 'src/stats.dart';
 
 const _usage = '''
@@ -48,6 +52,9 @@ commands:
   run       measure flows and write rows
   check     measure flows (or read --rows) and compare them with baseline rows
             and/or memory budgets (exit 1 on a regression)
+  pair      measure two checkouts in alternating pairs and report which flows
+            the second is slower in (report only: exit 1 only when a flow
+            could not be measured)
   budgets   memory budgets from repeated runs of one commit:
             --rows=FILE[,FILE] --out=FILE [--margin=0.15] [--floor-mb=32]
             [--how=TEXT]; each budgeted figure's reference is its largest
@@ -152,6 +159,12 @@ run and check options:
   --out=FILE             append the rows here
   --ledger=FILE          also append the rows to this ledger, holding
   --ledger-lock=FILE     this lock with flock
+pair options (also --scratch, which must hold no earlier pair, --flows,
+--bazel, --bazelrc-line, --android-bazelrc, --option and --command-limit):
+  --base=DIR, --head=DIR  repository checkouts to compare
+  --pairs=N              pairs per flow, at least 10 (default 10)
+  --report=FILE          write the markdown report here
+  --out=FILE             append the rows here
 check options:
   --baseline=FILE        rows to compare with
   --margin=X             allowed slowdown as a fraction (default 0.25)
@@ -191,6 +204,8 @@ Future<int> bench(List<String> args) async {
         return rows.every((r) => r.status != 'failed') ? 0 : 1;
       case 'check':
         return await _check(opts);
+      case 'pair':
+        return await _pair(opts);
       case 'budgets':
         return _budgets(opts);
       case 'gate':
@@ -318,12 +333,13 @@ Future<String> _sdk(Map<String, String> env) async {
   return 'unknown';
 }
 
-Future<Ctx> _ctx(_Opts o) async {
+Future<Ctx> _ctx(_Opts o, {_Side? side}) async {
   final stockEnv = await _stockEnv(o['stock-env']);
-  final scratch = o.required('scratch');
+  final scratch = side?.scratch ?? o.required('scratch');
   Directory(scratch).createSync(recursive: true);
   final ws = Platform.environment['BUILD_WORKSPACE_DIRECTORY'];
   final repo =
+      side?.repo ??
       o['repo'] ??
       (ws == null ? null : Directory('$ws/../..').resolveSymbolicLinksSync());
   if (repo == null)
@@ -370,8 +386,86 @@ Future<Ctx> _ctx(_Opts o) async {
     commit: commit.ok ? commit.stdout.trim() : null,
     arms: arms,
     reuseScratch: o['reuse-scratch'] != null,
-    profile: o['profile'] != 'off',
+    profile: side == null && o['profile'] != 'off',
+    outputBases: side == null ? null : '${Directory(scratch).absolute.path}/ob',
+    // A disk or remote cache would hand one side the other side's results.
+    commandFlags: side == null
+        ? const []
+        : const ['--disk_cache=', '--remote_cache='],
   );
+}
+
+/// One checkout of a paired comparison and its own scratch directory.
+typedef _Side = ({String repo, String scratch});
+
+Future<int> _pair(_Opts o) async {
+  for (final k in ['arm', 'repo', 'runs', 'passes', 'settle']) {
+    if (o[k] != null) throw UsageError('--$k is not an option of `pair`');
+  }
+  final pairs = int.tryParse(o['pairs'] ?? '$minPairs');
+  if (pairs == null || pairs < minPairs) {
+    throw const UsageError('--pairs must be at least $minPairs');
+  }
+  final scratch = o.required('scratch');
+  final sides = <_Side>[];
+  for (final name in ['base', 'head']) {
+    final repo = Directory(o.required(name)).absolute.path;
+    if (!Directory('$repo/rules_dart').existsSync()) {
+      throw UsageError('--$name=$repo is not a checkout of the repository');
+    }
+    final dir = '$scratch/$name';
+    if (Directory(dir).existsSync()) {
+      throw UsageError('$dir exists: `pair` needs a new --scratch');
+    }
+    sides.add((repo: repo, scratch: dir));
+  }
+  final flows = o.required('flows');
+  // A flow holds state, so each side has its own.
+  final baseFlows = selectFlows(catalogue(), flows);
+  final headFlows = selectFlows(catalogue(), flows);
+  for (final f in baseFlows) {
+    if (f is! BazelFlow) {
+      throw UsageError('`pair` needs Bazel build or test flows, not ${f.id}');
+    }
+  }
+  final base = await _ctx(o, side: sides[0]);
+  final head = await _ctx(o, side: sides[1]);
+  final results = <PairResult>[];
+  try {
+    for (final (i, flow) in baseFlows.indexed) {
+      stdout.writeln('${flow.id}: ${flow.describe(base)}');
+      final result = await measurePair(
+        base: flow,
+        head: headFlows[i],
+        baseCtx: base,
+        headCtx: head,
+        pairs: pairs,
+        say: stdout.writeln,
+      );
+      results.add(result);
+      stdout.writeln(result.line);
+      final out = o['out'];
+      if (out != null) appendRows(out, pairRows(result, flow, base, head));
+      final report = o['report'];
+      if (report != null) {
+        File(report).writeAsStringSync(
+          pairReport(results, base: base.commit, head: head.commit),
+        );
+      }
+    }
+    if (o['report'] == null) {
+      stdout.write(pairReport(results, base: base.commit, head: head.commit));
+    }
+  } finally {
+    for (final c in [base, head]) {
+      for (final ws in c.workspaces) {
+        await runCmd(
+          Cmd([...c.bazelFor(ws), 'shutdown'], cwd: ws, env: c.stockEnv),
+        );
+      }
+    }
+  }
+  return results.every((r) => r.error == null) ? 0 : 1;
 }
 
 /// The variables that sourcing [file] in a shell sets or changes, on top of

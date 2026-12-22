@@ -50,6 +50,7 @@ dart_binary(
         "host",
         "ledger",
         "mobile_flows",
+        "pair",
         "per_source",
         "profile",
         "pub",

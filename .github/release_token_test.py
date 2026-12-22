@@ -625,7 +625,7 @@ class CacheScope(Repository):
                             self.git("checkout", "-q", "--detach", commit, cwd="job")
                             self.assertIs(self.bash(after["run"])[0], want, commit)
         self.assertEqual(found, {"dart-memory-gate.yaml", "dart-perf-61k.yaml", "dart-perf-linux.yaml", "dart-perf-scale-linux.yaml",
-                                 "flutter-perf-linux.yaml", "flutter-perf-macos.yaml"})
+                                 "flutter-perf-linux.yaml", "flutter-perf-macos.yaml", "perf-pair.yaml"})
 
 
 if __name__ == "__main__":

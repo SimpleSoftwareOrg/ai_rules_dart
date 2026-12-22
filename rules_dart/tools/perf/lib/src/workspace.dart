@@ -16,9 +16,12 @@ const _skip = {'.dart_tool', 'build', '.gradle', '.idea', '.kotlin'};
 
 void _copy(Directory src, Directory dst) {
   dst.createSync(recursive: true);
+  // `lib/build` is package source, not build output.
+  final inLib = src.uri.pathSegments.lastWhere((s) => s.isNotEmpty) == 'lib';
   for (final e in src.listSync(followLinks: false)) {
     final name = e.uri.pathSegments.lastWhere((s) => s.isNotEmpty);
-    if (name.startsWith('bazel-') || _skip.contains(name)) continue;
+    if (name.startsWith('bazel-')) continue;
+    if (_skip.contains(name) && !(inLib && name == 'build')) continue;
     final target = '${dst.path}/$name';
     if (e is Directory) {
       _copy(e, Directory(target));
