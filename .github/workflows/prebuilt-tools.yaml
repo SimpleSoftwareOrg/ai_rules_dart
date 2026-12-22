@@ -101,6 +101,19 @@ jobs:
           bazel run //release:release -- tools build --module="$MODULE"
           --platform="$PLATFORM" --out="$RUNNER_TEMP/prebuilt-tools"
           --work="$RUNNER_TEMP/prebuilt-tools-work"
+      # A pack nobody hits is a release that only got bigger: a real
+      # flutter_test of an empty project must take package:flutter from the
+      # archive, with the bytes of a compile. No archive: the builds differed.
+      - name: A consumer takes package:flutter from the archive's pack
+        if: ${{ inputs.module == 'rules_flutter' }}
+        working-directory: rules_dart/tools
+        run: |
+          if [[ ! -f "$RUNNER_TEMP/prebuilt-tools/tools-$PLATFORM.tar.gz" ]]; then
+            echo "no archive to check"; exit 0
+          fi
+          bazel run //release:release -- tools pack-check --module="$MODULE" \
+            --platform="$PLATFORM" --out="$RUNNER_TEMP/prebuilt-tools" \
+            --work="$RUNNER_TEMP/prebuilt-tools-work"
       # The line that says, per platform, what this job made. It runs after a
       # failed build too, and says so.
       - name: Say whether the builds were byte-equal, and the sizes

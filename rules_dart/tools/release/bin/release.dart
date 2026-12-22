@@ -16,6 +16,7 @@ import 'package:release/floor.dart';
 import 'package:release/git.dart';
 import 'package:release/macho.dart';
 import 'package:release/modules.dart';
+import 'package:release/pack.dart';
 import 'package:release/release.dart';
 import 'package:release/tools.dart';
 
@@ -81,6 +82,14 @@ Commands (each takes --module=rules_dart|rules_flutter)
                          When the two builds differ, write only the sidecar,
                          which says what differed: that platform ships no tools.
                          A failed build exits non-zero.
+                         For rules_flutter each build also fills, with the
+                         compiler it just built, one pack of prebuilt modules
+                         per lock in rules_flutter/tools/module_pack, and puts
+                         the merge of them in the archive.
+  tools pack-check --platform=P --out=DIR --work=DIR [--bazel=CMD]
+                         Exit 1 unless a real flutter_test of an empty project
+                         takes package:flutter from the pack of the archive in
+                         DIR, with the bytes of a compile (rules_flutter only).
   tools smoke --platform=P --archive=FILE
                          Run a pub scanner archive (pub_scanner-P.tar.gz, or
                          a release's asset) on this host, which must be P, the
@@ -468,6 +477,24 @@ Future<void> _tools(
   switch (rest.join(' ')) {
     case 'build':
       await _toolsBuild(root, set, options);
+    case 'pack-check':
+      final String platform = _option(options, 'platform');
+      await checkPack(
+        (
+          root: root,
+          work: _option(options, 'work'),
+          n: 1,
+          platform: platform,
+          bazel: options['bazel'] ?? 'bazel',
+          run: _run,
+        ),
+        File(
+          p.join(
+            _option(options, 'out'),
+            '${Sidecar.baseName(platform)}.tar.gz',
+          ),
+        ).readAsBytesSync(),
+      );
     case 'table':
       _toolsTable(set, options);
     case 'smoke':
@@ -484,7 +511,9 @@ Future<void> _tools(
         // Left in the system temp directory.
       }
     default:
-      stderr.write('usage: tools build|table|smoke --module=M ...\n');
+      stderr.write(
+        'usage: tools build|table|smoke|pack-check --module=M ...\n',
+      );
       exit(2);
   }
 }
@@ -586,8 +615,19 @@ Future<void> _toolsBuild(
       stderr.writeln('release: build $n of ${set.target} made no tools.json');
       exit(1);
     }
-    builds.add(set_);
     await _run(bazel, consumerBazelArgs(work.path, n, ['shutdown']), ws.path);
+    builds.add(
+      set.module == 'rules_flutter'
+          ? await addPack((
+              root: root,
+              work: work.path,
+              n: n,
+              platform: platform,
+              bazel: bazel,
+              run: _run,
+            ), set_)
+          : set_,
+    );
   }
   final Object? manifest = jsonDecode(utf8.decode(builds.first['tools.json']!));
   final Object? version = manifest is Map<String, Object?>
@@ -598,6 +638,11 @@ Future<void> _toolsBuild(
     exit(1);
   }
   final List<String> problems = differences(builds[0], builds[1]);
+  // A pack that differs must not end as a release without tools.
+  if (problems.any((l) => l.contains(packFile))) {
+    stderr.writeln('release: ${problems.join('\n')}');
+    exit(1);
+  }
   final String base = Sidecar.baseName(platform);
   String? digest;
   String? scannerDigest;

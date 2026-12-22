@@ -180,6 +180,32 @@ dart_test(
     deps = ["@ext_pub_deps//:test"],
 )
 
+# The packs a release fills, one per lock, as one (`release tools build`).
+dart_binary(
+    name = "module_pack_merge",
+    srcs = [
+        "lib/worker_protocol.dart",
+        "module_env.dart",
+        "module_prebuilt.dart",
+    ],
+    main = "module_pack_merge.dart",
+    # Only a release runs it, from the command line.
+    visibility = ["//visibility:private"],
+)
+
+dart_test(
+    name = "module_pack_merge_test",
+    size = "small",
+    srcs = [
+        "lib/worker_protocol.dart",
+        "module_env.dart",
+        "module_pack_merge.dart",
+        "module_prebuilt.dart",
+    ],
+    main = "module_pack_merge_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
 # Canonical key and pack file for a module compiled in advance.
 dart_test(
     name = "module_prebuilt_test",
