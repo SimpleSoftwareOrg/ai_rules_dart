@@ -6461,12 +6461,15 @@ class A {
         ),
       );
 
-      // The package config is the one file that needs no digest.
+      // The package config is the one file that needs no digest. It is named by
+      // its real path, as the compiler sees it: macOS links the folder for
+      // temporary files.
       test('a file: import of an absolute path of the package config', () {
+        final Uri real = Directory(_ws.resolveSymbolicLinksSync()).uri;
         return refused(
           'names its directory or configuration',
           edit: () =>
-              import('${_ws.uri}${bin('k8-fastbuild')}/pk.package_config.json'),
+              import('$real${bin('k8-fastbuild')}/pk.package_config.json'),
         );
       });
 
