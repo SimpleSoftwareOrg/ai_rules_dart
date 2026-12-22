@@ -1314,7 +1314,7 @@ jobs:
           - leg: gradle models 9
             shard: android-models-4
             folders: e2e/oldest_line
-            commands: list_other test_other linux_app linux_app_from_macos
+            commands: list_other test_other compiled_snapshot linux_app linux_app_from_macos
             timeout: 35
           # Split from legs 1 and 2, which took 13 min each (2026-12-13).
           - leg: gradle models 5
