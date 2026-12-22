@@ -57,3 +57,17 @@ commands:
       non_zero: true
       output_contains:
         - "the group did not run to the end"
+  - name: a filter leaves members of a group nothing to run
+    run: bazel test --test_output=errors --test_filter=addition //:group_test
+  - name: a filter does not excuse a group that ran nothing and ended with 0
+    run: bazel test --test_output=errors --test_filter=addition //:group_zero_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "ran no test"
+  - name: a shard does not excuse a group that ran nothing and ended with 0
+    run: bazel test --test_output=errors //:group_zero_sharded_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "ran no test"

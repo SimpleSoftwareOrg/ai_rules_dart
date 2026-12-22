@@ -93,30 +93,50 @@ List<String> filesWithoutResult(
   ];
 }
 
-/// The files among [files] for which a finished report has no test, those
-/// `package:test` hides (loading, set-up) aside. A skipped test counts.
+/// The files among [files] that a finished report does not account for: no
+/// test of theirs is shown, those `package:test` hides (loading, set-up)
+/// aside. A skipped test counts.
+///
+/// Where a filter or a shard is [selecting] the cases, a file may have none to
+/// run. It is accounted for when the runner got as far as loading it and counted
+/// no test in it.
 List<String> filesWithoutTest(
   Iterable<Map<String, dynamic>> events,
-  List<String> files,
-) {
+  List<String> files, {
+  required bool selecting,
+}) {
   final paths = <int, String>{};
   final suiteOf = <int, int>{};
+  final loaded = <String>{};
+  final declared = <String>{};
   final reported = <String>{};
   for (final event in events) {
     switch (event['type']) {
       case 'suite':
         final suite = event['suite'] as Map<String, dynamic>;
         paths[suite['id'] as int] = '${suite['path']}'.replaceAll(r'\', '/');
+      case 'group':
+        final group = event['group'] as Map<String, dynamic>;
+        final String? path = paths[group['suiteID']];
+        if (path != null &&
+            group['parentID'] == null &&
+            (group['testCount'] as int) > 0) {
+          declared.add(path);
+        }
       case 'testStart':
         final test = event['test'] as Map<String, dynamic>;
         suiteOf[test['id'] as int] = test['suiteID'] as int;
-      case 'testDone' when event['hidden'] != true:
+      case 'testDone':
         final String? path = paths[suiteOf[event['testID']]];
-        if (path != null) reported.add(path);
+        if (path == null) continue;
+        loaded.add(path);
+        if (event['hidden'] != true) reported.add(path);
     }
   }
   return [
     for (final file in files)
-      if (!reported.contains(file)) file,
+      if (!reported.contains(file) &&
+          !(selecting && loaded.contains(file) && !declared.contains(file)))
+        file,
   ];
 }

@@ -52,6 +52,7 @@ def _package_roots(suite):
     """
     packages = suite.packages
     if type(packages) == "depset":
+        # lint-allow: depset-flatten a group's analysis only, which compares its members' package names
         packages = packages.to_list()
     roots = {}
     for package in packages:
@@ -71,7 +72,9 @@ def _has_test_config(suite):
     path = "dart_test.yaml"
     if suite.project_dir:
         path = suite.project_dir + "/" + path
-    return any([f.short_path == path for f in suite.runfiles.files.to_list()])
+    # lint-allow: depset-flatten a group's analysis only, one member's runfiles at a time
+    staged = suite.runfiles.files.to_list()
+    return any([f.short_path == path for f in staged])
 
 def _check_shared_files(ctx, members):
     """Fails where a member would see another's package or test configuration.

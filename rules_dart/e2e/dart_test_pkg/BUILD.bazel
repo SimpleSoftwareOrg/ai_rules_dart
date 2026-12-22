@@ -263,3 +263,39 @@ dart_test_group(
         ":wipe_exit_test",
     ],
 )
+
+# A filter or a shard may leave a member nothing to run; the group passes then.
+dart_test_group(
+    name = "group_selected_test",
+    size = "small",
+    shard_count = 3,
+    tests = [
+        ":example_test",
+        ":split_test",
+    ],
+)
+
+# Fails on purpose, with a filter and a shard too: nothing runs, and the exit
+# code says it passed.
+dart_test(
+    name = "silent_zero_test",
+    size = "small",
+    main = "test/silent_zero_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test_group(
+    name = "group_zero_test",
+    size = "small",
+    tags = ["manual"],
+    tests = [":silent_zero_test"],
+)
+
+dart_test_group(
+    name = "group_zero_sharded_test",
+    size = "small",
+    shard_count = 2,
+    tags = ["manual"],
+    tests = [":silent_zero_test"],
+)

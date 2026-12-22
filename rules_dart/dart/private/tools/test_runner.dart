@@ -1201,25 +1201,40 @@ int _finishSuiteRun({
             : 'dart_test_group: the group';
         stderr.writeln(overruledExitMessage(subject, failed));
         exitCode = 1;
-      } else if (!selecting && !_reportsATest(lines)) {
-        // What `package:test` itself ends such a run with. A filter or a shard
-        // may leave a suite nothing to run. A group's files are named below.
+      } else if (code == 0 && !_reportsATest(lines)) {
+        // `package:test` ends every run without a test with 79, also when a
+        // filter or a shard left nothing to run: a 0 is not its own. A group's
+        // files are named below.
         exitCode = _noTestsRan;
+        final subject = group == null
+            ? 'dart_test: $testPath'
+            : 'dart_test_group: the group';
+        stderr.writeln(
+          '$subject ran no test, although the process ended as if it had '
+          'passed.',
+        );
         if (group == null) {
-          stderr.writeln(
-            'dart_test: $testPath ran no test, although the process ended as '
-            'if it had passed.',
-          );
           lines = _withSuiteError(lines, testPath, 'no test ran');
+        } else if (selecting) {
+          // Otherwise every member is named below.
+          lines = [
+            ...lines,
+            ..._missingFileEvents(
+              lines,
+              [group.keys.first],
+              const [],
+              'no test ran',
+            ),
+          ];
         }
       }
     }
-    // A member alone fails with 79 when it reports no test; with others that
-    // do, only the report tells. A filter or a shard leaves files empty.
-    if (group != null && !selecting) {
+    // A member alone ends with 79 when it reports no test; with others that
+    // do, only the report tells.
+    if (group != null) {
       final List<String> silent = filesWithoutTest(_reportEvents(lines), [
         ...group.keys,
-      ]);
+      ], selecting: selecting);
       if (silent.isNotEmpty) {
         stderr.writeln(
           silentMembersMessage([for (final f in silent) group[f]!]),
@@ -1399,7 +1414,8 @@ String silentMembersMessage(List<String> labels) {
   const what =
       'dart_test_group: these members reported no test, which each fails on its '
       'own (no `test()` declared before `main` returned, `@TestOn` for another '
-      'platform, or every test excluded by tags):';
+      'platform, every test excluded by tags, or the run stopped before it got '
+      'to them):';
   return [what, for (final label in labels) '  $label'].join('\n');
 }
 

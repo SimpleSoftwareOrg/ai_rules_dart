@@ -259,8 +259,8 @@ It also gains nothing for one file, or for a few files that each run long.
 - A file that reports no test fails the group, which names its target: no
   `test()` declared before `main` returned, `@TestOn` for another platform, or
   every test excluded by tags. Alone, each such target fails too. With
-  `--test_filter` or `shard_count` a file may have nothing to run, so this is
-  not checked, and such a file passes, as it does on its own.
+  `--test_filter` or `shard_count` a file may have nothing to run: it passes
+  when the runner loaded it and found no case, as the target does on its own.
 - `concurrency` (default 4) is how many files run at a time. The target
   reserves as many CPUs.
 - `--test_filter`, `shard_count`, the ordering seed and `test.xml` (one

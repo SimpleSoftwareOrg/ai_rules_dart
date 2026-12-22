@@ -2138,12 +2138,45 @@ void _groupTests() {
       filesWithoutTest(
         events.map((line) => jsonDecode(line) as Map<String, dynamic>),
         ['test/a_test.dart', 'test/empty_test.dart', 'test/browser_test.dart'],
+        selecting: false,
       ),
       ['test/empty_test.dart', 'test/browser_test.dart'],
     );
     expect(
       silentMembersMessage(['//:empty_test']),
       endsWith('  //:empty_test'),
+    );
+  });
+
+  test('a filter or a shard excuses only what the runner looked at', () {
+    final List<String> events = report([
+      // Loaded, and nothing in it to run.
+      suite(0, 'test/filtered_test.dart'),
+      start(1, 0, 'loading test/filtered_test.dart'),
+      done(1, hidden: true),
+      group(0, 0),
+      // Loaded with a test to run, which never ran.
+      suite(1, 'test/unrun_test.dart'),
+      start(2, 1, 'loading test/unrun_test.dart'),
+      done(2, hidden: true),
+      group(1, 1),
+      // Still loading when the run ended.
+      suite(2, 'test/loading_test.dart'),
+      start(3, 2, 'loading test/loading_test.dart'),
+    ]);
+    const files = [
+      'test/filtered_test.dart',
+      'test/unrun_test.dart',
+      'test/loading_test.dart',
+      'test/never_reached_test.dart',
+    ];
+    expect(
+      filesWithoutTest(
+        events.map((line) => jsonDecode(line) as Map<String, dynamic>),
+        files,
+        selecting: true,
+      ),
+      files.sublist(1),
     );
   });
 
