@@ -24,11 +24,12 @@ const String _obfuscatedIpaName = 'app_release_obfuscated_dsym_device_app.ipa';
 
 void main() {
   final srcDir = Platform.environment['TEST_SRCDIR'];
-  final workspace = Platform.environment['TEST_WORKSPACE'];
-  if (srcDir == null || workspace == null) {
-    abort('FAIL: missing TEST_SRCDIR or TEST_WORKSPACE env vars');
+  if (srcDir == null) {
+    abort('FAIL: missing TEST_SRCDIR env var');
   }
-  final files = allFiles(Directory('$srcDir/$workspace'));
+  // Every repository's runfiles, not only this workspace's: Flutter's dSYM is
+  // the engine's own, which stays in the engine repository.
+  final files = allFiles(Directory(srcDir));
   final ipa = takeSingle(
     files,
     (f) => f.path.endsWith('/$_ipaName'),
