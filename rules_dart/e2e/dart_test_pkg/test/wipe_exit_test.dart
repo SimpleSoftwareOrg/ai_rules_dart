@@ -7,7 +7,7 @@ import 'package:test/test.dart';
 void main() {
   setUp(() {
     final tmp = Directory(Platform.environment['TEST_TMPDIR']!);
-    for (final FileSystemEntity entry in tmp.listSync()) {
+    for (final entry in tmp.listSync()) {
       try {
         entry.deleteSync(recursive: true);
       } on FileSystemException {
