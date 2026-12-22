@@ -225,7 +225,10 @@ void _checkAtosSymbolicatesDart(BundleReport report, File appDsym) {
     } else if (line.contains('DW_AT_low_pc')) {
       final m = RegExp('0x[0-9a-fA-F]+').firstMatch(line);
       if (m != null) lowPc = m.group(0);
-    } else if (line.contains('DW_AT_name')) {
+    } else if (line.contains('DW_AT_name') ||
+        line.contains('DW_AT_abstract_origin')) {
+      // gen_snapshot names a function once, in a DIE without an address; the
+      // DIE with its address points back at that one.
       final m = RegExp('"([^"]+)"').firstMatch(line);
       if (m != null) dieName = m.group(1);
     }
