@@ -3,6 +3,7 @@
 // it does, and reads from the store what it did not change.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -1980,6 +1981,182 @@ void main() {
       }
     });
   });
+
+  group('AnalyzeShortDir slots', () {
+    test('recreates a slot deleted before its lock is opened', () {
+      final Directory shared = tmp.createTempSync('slot_deleted_before_open');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      String? firstSlot;
+      afterSlotCreateForTesting = (String slot) {
+        if (firstSlot != null) return;
+        firstSlot = slot;
+        Directory(slot).deleteSync(recursive: true);
+      };
+      addTearDown(() => afterSlotCreateForTesting = null);
+      final shortDir = AnalyzeShortDir(
+        tempDir: shared.path,
+        staleAge: Duration.zero,
+      );
+      addTearDown(shortDir.close);
+      final String acquired = shortDir.dir();
+      expect(firstSlot, isNotNull);
+      expect(p.basename(acquired), p.basename(firstSlot!));
+      expect(Directory(acquired).existsSync(), isTrue);
+    });
+
+    test('fails after bounded retries when a slot keeps disappearing', () {
+      final Directory shared = tmp.createTempSync('slot_keeps_disappearing');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      var attempts = 0;
+      afterSlotCreateForTesting = (String slot) {
+        attempts++;
+        Directory(slot).deleteSync(recursive: true);
+      };
+      addTearDown(() => afterSlotCreateForTesting = null);
+      final shortDir = AnalyzeShortDir(
+        tempDir: shared.path,
+        staleAge: Duration.zero,
+      );
+      expect(shortDir.dir, throwsA(isA<PathNotFoundException>()));
+      expect(attempts, greaterThan(1));
+      expect(attempts, lessThanOrEqualTo(10));
+    });
+
+    test('relocks a slot whose lock was replaced after lockSync', () async {
+      if (Platform.isWindows) return;
+      final Directory shared = tmp.createTempSync('slot_replaced_after_lock');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      String? firstSlot;
+      afterSlotLockForTesting = (String slot) {
+        if (firstSlot != null) return;
+        firstSlot = slot;
+        Directory(slot).deleteSync(recursive: true);
+        Directory(slot).createSync(recursive: true);
+        File(p.join(slot, '.lock')).createSync();
+      };
+      addTearDown(() => afterSlotLockForTesting = null);
+      final String holder = _writeLockHolder(tmp);
+      final shortDir = AnalyzeShortDir(
+        tempDir: shared.path,
+        staleAge: Duration.zero,
+      );
+      addTearDown(shortDir.close);
+      final String acquired = shortDir.dir();
+      expect(firstSlot, isNotNull);
+      expect(p.basename(acquired), p.basename(firstSlot!));
+      expect(Directory(acquired).existsSync(), isTrue);
+      expect(await _tryLockInChild(holder, p.join(acquired, '.lock')), isFalse);
+    });
+
+    test('recreates a slot whose marker is deleted after locking', () {
+      final Directory shared = tmp.createTempSync('slot_marker_deleted');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      String? firstSlot;
+      afterSlotLockForTesting = (String slot) {
+        if (firstSlot != null) return;
+        firstSlot = slot;
+        File(p.join(slot, '.guard')).deleteSync();
+      };
+      addTearDown(() => afterSlotLockForTesting = null);
+      final shortDir = AnalyzeShortDir(
+        tempDir: shared.path,
+        staleAge: Duration.zero,
+      );
+      addTearDown(shortDir.close);
+      final String acquired = shortDir.dir();
+      expect(firstSlot, isNotNull);
+      expect(p.basename(acquired), p.basename(firstSlot!));
+      expect(Directory(acquired).existsSync(), isTrue);
+      expect(File(p.join(acquired, '.lock')).existsSync(), isTrue);
+    });
+
+    test('recreates a slot whose marker is deleted after listing it', () {
+      final Directory shared = tmp.createTempSync('slot_marker_listed');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      String? firstSlot;
+      afterSlotListForTesting = (String slot) {
+        if (firstSlot != null) return;
+        firstSlot = slot;
+        File(p.join(slot, '.guard')).deleteSync();
+      };
+      addTearDown(() => afterSlotListForTesting = null);
+      final shortDir = AnalyzeShortDir(
+        tempDir: shared.path,
+        staleAge: Duration.zero,
+      );
+      addTearDown(shortDir.close);
+      final String acquired = shortDir.dir();
+      expect(firstSlot, isNotNull);
+      expect(p.basename(acquired), p.basename(firstSlot!));
+      expect(Directory(acquired).existsSync(), isTrue);
+    });
+
+    test('recreates a slot whose directory is deleted after listing it', () {
+      final Directory shared = tmp.createTempSync('slot_listed_deleted');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      String? firstSlot;
+      afterSlotListForTesting = (String slot) {
+        if (firstSlot != null) return;
+        firstSlot = slot;
+        Directory(slot).deleteSync(recursive: true);
+      };
+      addTearDown(() => afterSlotListForTesting = null);
+      final shortDir = AnalyzeShortDir(
+        tempDir: shared.path,
+        staleAge: Duration.zero,
+      );
+      addTearDown(shortDir.close);
+      final String acquired = shortDir.dir();
+      expect(firstSlot, isNotNull);
+      expect(p.basename(acquired), p.basename(firstSlot!));
+      expect(Directory(acquired).existsSync(), isTrue);
+    });
+
+    test('cleanup skips a slot whose lock is held', () async {
+      final Directory shared = tmp.createTempSync('slot_cleanup_locked');
+      addTearDown(() => shared.deleteSync(recursive: true));
+      final String analyzeRoot = p.join(shared.path, 'rules_dart_analyze');
+      final String lockedSlot = p.join(analyzeRoot, 's.0');
+      Directory(lockedSlot).createSync(recursive: true);
+      final String lockPath = p.join(lockedSlot, '.lock');
+      File(lockPath)
+        ..createSync()
+        ..setLastModifiedSync(
+          DateTime.now().subtract(const Duration(hours: 1)),
+        );
+      final String holder = _writeLockHolder(tmp);
+      final Process proc = await _startLockHolder(holder, lockPath);
+      addTearDown(() => _stopLockHolder(proc));
+      final shortDir = AnalyzeShortDir(
+        tempDir: shared.path,
+        staleAge: Duration.zero,
+      );
+      addTearDown(shortDir.close);
+      final String acquired = shortDir.dir();
+      expect(p.basename(acquired), isNot('s.0'));
+      expect(Directory(lockedSlot).existsSync(), isTrue);
+      expect(await _tryLockInChild(holder, lockPath), isFalse);
+    });
+
+    test(
+      'isolates racing acquisitions and cleanups keep slots intact',
+      () async {
+        final Directory shared = tmp.createTempSync('slot_stress');
+        addTearDown(() => shared.deleteSync(recursive: true));
+        final String rootDir = shared.path;
+        const rounds = 40;
+        final futures = <Future<void>>[];
+        for (final project in ['alpha', 'beta', 'gamma', 'delta']) {
+          final String projectPath = p.join(rootDir, 'project_$project');
+          futures.add(
+            Isolate.run(() => _runSlotStress(rootDir, projectPath, rounds)),
+          );
+        }
+        futures.add(Isolate.run(() => _runShortSlotStress(rootDir, rounds)));
+        await Future.wait(futures).timeout(const Duration(seconds: 30));
+      },
+    );
+  });
 }
 
 String _testHex(Uint8List bytes) {
@@ -2009,4 +2186,116 @@ Set<String> _openLockFds(String baseDir) {
     }
   }
   return found;
+}
+
+Future<void> _runSlotStress(String tempDir, String project, int rounds) async {
+  for (var i = 0; i < rounds; i++) {
+    final sessions = AnalysisSessions(
+      maxFiles: 100,
+      tempDir: tempDir,
+      staleAge: Duration.zero,
+    );
+    final String dir = sessions.projectDir(project);
+    final String slot = p.dirname(dir);
+    if (!Directory(slot).existsSync()) {
+      throw StateError('slot disappeared after acquire: $slot');
+    }
+    Directory(dir).createSync(recursive: true);
+    final marker = File(p.join(dir, 'marker'))..writeAsStringSync('$i');
+    await Future<void>.delayed(Duration.zero);
+    if (!marker.existsSync()) {
+      throw StateError('slot contents deleted while held: $slot');
+    }
+    await sessions.close();
+    if (Directory(slot).existsSync()) {
+      throw StateError('slot left behind after close: $slot');
+    }
+  }
+}
+
+Future<void> _runShortSlotStress(String tempDir, int rounds) async {
+  for (var i = 0; i < rounds; i++) {
+    final shortDir = AnalyzeShortDir(tempDir: tempDir, staleAge: Duration.zero);
+    final String dir = shortDir.dir();
+    if (!Directory(dir).existsSync()) {
+      throw StateError('short slot disappeared after acquire: $dir');
+    }
+    final marker = File(p.join(dir, 'marker'))..writeAsStringSync('$i');
+    await Future<void>.delayed(Duration.zero);
+    if (!marker.existsSync()) {
+      throw StateError('short slot contents deleted while held: $dir');
+    }
+    await shortDir.close();
+    if (Directory(dir).existsSync()) {
+      throw StateError('short slot left behind after close: $dir');
+    }
+  }
+}
+
+String _writeLockHolder(Directory dir) {
+  final script = File(p.join(dir.path, 'lock_holder.dart'));
+  if (script.existsSync()) return script.path;
+  script.writeAsStringSync(
+    "import 'dart:io';\n"
+    'Future<void> main(List<String> args) async {\n'
+    '  final mode = args[0];\n'
+    '  final lock = File(args[1]).openSync(mode: FileMode.append);\n'
+    '  try {\n'
+    '    lock.lockSync(FileLock.exclusive);\n'
+    '  } on FileSystemException {\n'
+    "    if (mode == 'try') exit(2);\n"
+    '    rethrow;\n'
+    '  }\n'
+    "  if (mode == 'try') {\n"
+    '    lock.unlockSync();\n'
+    '    lock.closeSync();\n'
+    '    exit(0);\n'
+    '  }\n'
+    "  stdout.writeln('held');\n"
+    '  await stdout.flush();\n'
+    '  await stdin.drain<void>();\n'
+    '}\n',
+  );
+  return script.path;
+}
+
+Future<bool> _tryLockInChild(String holderScript, String lockPath) async {
+  final file = File(lockPath);
+  if (!file.existsSync()) return true;
+  final ProcessResult res = await Process.run(Platform.resolvedExecutable, [
+    holderScript,
+    'try',
+    lockPath,
+  ]);
+  return res.exitCode == 0;
+}
+
+Future<Process> _startLockHolder(String holderScript, String lockPath) async {
+  final Process proc = await Process.start(Platform.resolvedExecutable, [
+    holderScript,
+    'hold',
+    lockPath,
+  ]);
+  final String line = await proc.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .first
+      .timeout(const Duration(seconds: 60));
+  expect(line, 'held');
+  return proc;
+}
+
+Future<void> _stopLockHolder(Process proc) async {
+  try {
+    await proc.stdin.close();
+  } on IOException {
+    // Already exited: its pipe is gone and so is its lock.
+  }
+  await proc.exitCode.timeout(
+    const Duration(seconds: 60),
+    onTimeout: () {
+      proc.kill();
+      return proc.exitCode;
+    },
+  );
 }

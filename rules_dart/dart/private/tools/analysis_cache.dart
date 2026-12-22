@@ -43,7 +43,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show min;
+import 'dart:isolate';
+import 'dart:math' show Random, min;
 import 'dart:typed_data';
 
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
@@ -932,9 +933,112 @@ typedef _LockedSlot = ({
   String resolvedPath,
 });
 
+/// Called after a slot directory is created and before its `.lock` is opened;
+/// tests remove the directory to exercise losing the race with cleanup.
+void Function(String slotDir)? afterSlotCreateForTesting;
+
+/// Called after a slot's `.lock` is locked and before it is checked; tests
+/// replace the slot or its lock to exercise losing the race with cleanup.
+void Function(String slotDir)? afterSlotLockForTesting;
+
+/// Called after a slot's entries are listed and before its leftover entries are
+/// removed; tests delete the marker or slot to exercise losing that race.
+void Function(String slotDir)? afterSlotListForTesting;
+
+const int _slotAcquireAttempts = 10;
+const Duration _slotGuardStaleAge = Duration(minutes: 1);
+
 final Set<String> _activeSlotDirs = {};
 final RegExp _slotDirPattern = RegExp(r'^(?:[0-9a-f]{16}|s)\.\d+(?:\.\d+)?$');
+final String _slotProcess = '$pid';
+final int _slotSeed = pid ^ identityHashCode(Isolate.current);
+final Random _slotRandom = Random(_slotSeed);
+final String _slotOwner =
+    '$_slotProcess:${_slotRandom.nextInt(1 << 31).toRadixString(16)}';
+int _slotTokens = 0;
 int _slotInstances = 0;
+
+String _newSlotToken(String prefix, int avoidLength) {
+  final int minLength = prefix.length + 8;
+  int length = minLength + _slotRandom.nextInt(64);
+  if (length == avoidLength) length++;
+  return '$prefix${'x' * (length - prefix.length)}';
+}
+
+String? _readSlotToken(String path) {
+  try {
+    return utf8.decode(File(path).readAsBytesSync(), allowMalformed: true);
+  } on FileSystemException {
+    return null;
+  }
+}
+
+String? _readOpenSlotToken(RandomAccessFile file) {
+  try {
+    final int length = min(file.lengthSync(), 4096);
+    if (length == 0) return '';
+    file.setPositionSync(0);
+    return utf8.decode(file.readSync(length), allowMalformed: true);
+  } on FileSystemException {
+    return null;
+  }
+}
+
+bool _isDirectoryNoFollow(String path) {
+  try {
+    return FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.directory;
+  } on FileSystemException {
+    return false;
+  }
+}
+
+bool _isGone(String path) {
+  try {
+    return FileSystemEntity.typeSync(path, followLinks: false) ==
+        FileSystemEntityType.notFound;
+  } on FileSystemException {
+    return false;
+  }
+}
+
+/// Writes a token whose length differs from the lock file's current size
+/// through [lock] and checks the path has that size, so another handle is never
+/// opened and closed while the POSIX process lock is held.
+bool _writeAndCheckLockFile(
+  Directory dir,
+  RandomAccessFile lock,
+  String lockPath,
+  String tokenPrefix,
+) {
+  final FileStat before;
+  try {
+    before = FileStat.statSync(lockPath);
+  } on FileSystemException {
+    return false;
+  }
+  if (before.type != FileSystemEntityType.file) return false;
+  if (!_isDirectoryNoFollow(dir.path)) return false;
+  final String token = _newSlotToken(tokenPrefix, before.size);
+  try {
+    lock
+      ..setPositionSync(0)
+      ..truncateSync(0)
+      ..writeStringSync(token)
+      ..flushSync();
+  } on FileSystemException {
+    return false;
+  }
+  final FileStat after;
+  try {
+    after = FileStat.statSync(lockPath);
+  } on FileSystemException {
+    return false;
+  }
+  return after.type == FileSystemEntityType.file &&
+      after.size == token.length &&
+      _isDirectoryNoFollow(dir.path);
+}
 
 String _analyzeRootDir(String? tempDir) => p.join(
   // Worker state, not action output: no output names this directory,
@@ -944,38 +1048,191 @@ String _analyzeRootDir(String? tempDir) => p.join(
   'rules_dart_analyze',
 );
 
+bool _tryAcquireCleanupSlotGuard(File guard, String token, DateTime now) {
+  try {
+    guard.createSync(exclusive: true);
+  } on PathExistsException {
+    try {
+      final FileStat stat = guard.statSync();
+      if (now.difference(stat.modified) <= _slotGuardStaleAge) return false;
+      _deleteFileBestEffort(guard.path);
+    } on FileSystemException {
+      return false;
+    }
+    try {
+      guard.createSync(exclusive: true);
+    } on FileSystemException {
+      return false;
+    }
+  } on FileSystemException {
+    return false;
+  }
+  try {
+    guard.writeAsStringSync(token, flush: true);
+  } on FileSystemException {
+    _releaseSlotGuard(guard.path, token);
+    return false;
+  }
+  return true;
+}
+
+void _releaseSlotGuard(String path, String token) {
+  if (_readSlotToken(path) != token) return;
+  _deleteFileBestEffort(path);
+}
+
 _LockedSlot _acquireLockedSlot(String rootDir, String prefix, int instance) {
   final String base = p.join(rootDir, prefix);
   for (var slot = 0; ; slot++) {
     // Registries of one process (tests make several) share its locks.
-    final dir = Directory('$base.$slot${instance == 0 ? '' : '.$instance'}')
-      ..createSync(recursive: true);
-    final RandomAccessFile lock = File(p.join(dir.path, '.lock'))
-        .openSync(mode: FileMode.append);
-    try {
-      lock.lockSync();
-    } on FileSystemException {
-      _closeSlotLock(lock, unlock: false);
-      continue;
-    }
-    final String canonicalSlot = _canonicalSlotPath(dir.path);
-    final String resolvedPath;
-    try {
-      for (final FileSystemEntity e in dir.listSync()) {
-        if (p.basename(e.path) != '.lock') e.deleteSync(recursive: true);
+    final dir = Directory('$base.$slot${instance == 0 ? '' : '.$instance'}');
+    Object? lastError;
+    StackTrace? lastStack;
+    var occupied = false;
+    for (var attempt = 0; attempt < _slotAcquireAttempts; attempt++) {
+      try {
+        dir.createSync(recursive: true);
+      } on FileSystemException catch (error, stack) {
+        lastError = error;
+        lastStack = stack;
+        continue;
       }
-      resolvedPath = dir.resolveSymbolicLinksSync();
-    } catch (_) {
-      _closeSlotLock(lock);
-      rethrow;
+      final String guardPath = p.join(dir.path, '.guard');
+      final guardToken = '$_slotOwner:${_slotTokens++}:guard';
+      try {
+        File(guardPath).createSync(exclusive: true);
+      } on PathExistsException {
+        occupied = true;
+        break;
+      } on FileSystemException catch (error, stack) {
+        lastError = error;
+        lastStack = stack;
+        continue;
+      }
+      var guardWritten = false;
+      try {
+        try {
+          File(guardPath).writeAsStringSync(guardToken, flush: true);
+          guardWritten = true;
+        } on FileSystemException catch (error, stack) {
+          lastError = error;
+          lastStack = stack;
+          continue;
+        }
+        afterSlotCreateForTesting?.call(dir.path);
+        final String lockPath = p.join(dir.path, '.lock');
+        final String? held = _readSlotToken(lockPath);
+        if (held != null &&
+            held.startsWith('$_slotProcess:') &&
+            !held.startsWith('$_slotOwner:')) {
+          occupied = true;
+          break;
+        }
+        final RandomAccessFile lock;
+        try {
+          lock = File(lockPath).openSync(mode: FileMode.append);
+        } on FileSystemException catch (error, stack) {
+          lastError = error;
+          lastStack = stack;
+          continue;
+        }
+        try {
+          lock.lockSync();
+        } on FileSystemException {
+          _closeSlotLock(lock, unlock: false);
+          occupied = true;
+          break;
+        }
+        afterSlotLockForTesting?.call(dir.path);
+        if (_readSlotToken(guardPath) != guardToken ||
+            !_writeAndCheckLockFile(
+              dir,
+              lock,
+              lockPath,
+              '$_slotOwner:${_slotTokens++}:',
+            ) ||
+            _readSlotToken(guardPath) != guardToken) {
+          _closeSlotLock(lock);
+          lastError = FileSystemException(
+            'slot lock lost the race with cleanup',
+            lockPath,
+          );
+          lastStack = StackTrace.current;
+          continue;
+        }
+        final String canonicalSlot = _canonicalSlotPath(dir.path);
+        final List<FileSystemEntity> entries;
+        try {
+          entries = dir.listSync();
+        } on FileSystemException catch (error, stack) {
+          _closeSlotLock(lock);
+          lastError = error;
+          lastStack = stack;
+          continue;
+        }
+        afterSlotListForTesting?.call(dir.path);
+        Object? cleanupError;
+        StackTrace? cleanupStack;
+        for (final e in entries) {
+          if (p.basename(e.path) == '.lock' || e.path == guardPath) {
+            continue;
+          }
+          try {
+            e.deleteSync(recursive: true);
+          } on FileSystemException catch (error, stack) {
+            if (_isGone(e.path)) continue;
+            cleanupError = error;
+            cleanupStack = stack;
+            break;
+          }
+        }
+        if (cleanupError != null) {
+          _closeSlotLock(lock);
+          lastError = cleanupError;
+          lastStack = cleanupStack;
+          continue;
+        }
+        final String resolvedPath;
+        try {
+          resolvedPath = dir.resolveSymbolicLinksSync();
+        } on FileSystemException catch (error, stack) {
+          _closeSlotLock(lock);
+          lastError = error;
+          lastStack = stack;
+          continue;
+        }
+        if (_readSlotToken(guardPath) != guardToken ||
+            !_isDirectoryNoFollow(dir.path)) {
+          _closeSlotLock(lock);
+          lastError = FileSystemException(
+            'slot disappeared during acquisition',
+            dir.path,
+          );
+          lastStack = StackTrace.current;
+          continue;
+        }
+        _activeSlotDirs.add(canonicalSlot);
+        return (
+          slotDir: dir,
+          canonicalSlot: canonicalSlot,
+          lock: lock,
+          resolvedPath: resolvedPath,
+        );
+      } finally {
+        if (guardWritten) {
+          _releaseSlotGuard(guardPath, guardToken);
+        } else {
+          final String? currentGuard = _readSlotToken(guardPath);
+          if (currentGuard == null ||
+              currentGuard.isEmpty ||
+              guardToken.startsWith(currentGuard)) {
+            _deleteFileBestEffort(guardPath);
+          }
+        }
+      }
     }
-    _activeSlotDirs.add(canonicalSlot);
-    return (
-      slotDir: dir,
-      canonicalSlot: canonicalSlot,
-      lock: lock,
-      resolvedPath: resolvedPath,
-    );
+    if (occupied) continue;
+    Error.throwWithStackTrace(lastError!, lastStack!);
   }
 }
 
@@ -1013,30 +1270,113 @@ void _cleanStaleSlots(
         current.difference(lockStat.modified) < staleAge) {
       continue;
     }
-    final RandomAccessFile probe;
+    final String? preToken = _readSlotToken(lockFile.path);
+    if (preToken == null || preToken.startsWith('$_slotProcess:')) continue;
+    final guard = File(p.join(entity.path, '.guard'));
+    final guardToken = '$_slotOwner:${_slotTokens++}:cleanup';
+    if (!_tryAcquireCleanupSlotGuard(guard, guardToken, current)) continue;
+    var slotRemoved = false;
     try {
-      probe = lockFile.openSync(mode: FileMode.append);
-    } on FileSystemException {
-      continue;
-    }
-    var locked = false;
-    try {
+      final FileStat currentLockStat;
       try {
-        probe.lockSync();
-        locked = true;
+        currentLockStat = lockFile.statSync();
       } on FileSystemException {
         continue;
       }
-      if (Platform.isWindows) {
-        _closeSlotLock(probe);
-        _deleteSlotDirBestEffort(entity);
-      } else {
-        _deleteSlotDirBestEffort(entity);
+      if (currentLockStat.type != FileSystemEntityType.file) continue;
+      if (staleAge > Duration.zero &&
+          current.difference(currentLockStat.modified) < staleAge) {
+        continue;
+      }
+      final String? token = _readSlotToken(lockFile.path);
+      if (token == null) continue;
+      // Isolates of one process share the process's fcntl locks; their tokens
+      // name the process so cleanup skips a slot another isolate still holds.
+      if (token.startsWith('$_slotProcess:')) continue;
+      final RandomAccessFile probe;
+      try {
+        probe = lockFile.openSync(mode: FileMode.append);
+      } on FileSystemException {
+        continue;
+      }
+      var locked = false;
+      var closed = false;
+      try {
+        try {
+          probe.lockSync();
+          locked = true;
+        } on FileSystemException {
+          continue;
+        }
+        if (Platform.isWindows) {
+          final String? current = _readOpenSlotToken(probe);
+          if (current == null ||
+              current != token ||
+              current.startsWith('$_slotProcess:')) {
+            continue;
+          }
+          if (!_writeAndCheckLockFile(
+            entity,
+            probe,
+            lockFile.path,
+            'cleanup:${_slotTokens++}:',
+          )) {
+            continue;
+          }
+          _closeSlotLock(probe);
+          closed = true;
+          slotRemoved = _deleteSlotDirBestEffort(entity);
+        } else {
+          // Keep this second descriptor open across the delete: closing any
+          // descriptor for the file releases the process's fcntl lock on POSIX.
+          final RandomAccessFile check;
+          try {
+            check = lockFile.openSync();
+          } on FileSystemException {
+            continue;
+          }
+          try {
+            final String? current = _readOpenSlotToken(check);
+            if (current == null ||
+                current != token ||
+                current.startsWith('$_slotProcess:')) {
+              continue;
+            }
+            final String cleanupToken = _newSlotToken(
+              'cleanup:${_slotTokens++}:',
+              current.length,
+            );
+            try {
+              probe
+                ..setPositionSync(0)
+                ..truncateSync(0)
+                ..writeStringSync(cleanupToken)
+                ..flushSync();
+            } on FileSystemException {
+              continue;
+            }
+            final FileStat after;
+            try {
+              after = FileStat.statSync(lockFile.path);
+            } on FileSystemException {
+              continue;
+            }
+            if (_readOpenSlotToken(check) != cleanupToken ||
+                after.type != FileSystemEntityType.file ||
+                after.size != cleanupToken.length ||
+                !_isDirectoryNoFollow(entity.path)) {
+              continue;
+            }
+            slotRemoved = _deleteSlotDirBestEffort(entity);
+          } finally {
+            _closeSlotLock(check, unlock: false);
+          }
+        }
+      } finally {
+        if (!closed) _closeSlotLock(probe, unlock: locked);
       }
     } finally {
-      if (!Platform.isWindows || !locked) {
-        _closeSlotLock(probe, unlock: locked);
-      }
+      if (!slotRemoved) _releaseSlotGuard(guard.path, guardToken);
     }
   }
 }
@@ -1078,11 +1418,26 @@ void _closeSlotLock(RandomAccessFile lock, {bool unlock = true}) {
   }
 }
 
-void _deleteSlotDirBestEffort(Directory dir) {
+bool _deleteSlotDirBestEffort(Directory dir) {
+  for (var attempt = 0; attempt < 20; attempt++) {
+    try {
+      dir.deleteSync(recursive: true);
+      return true;
+    } on FileSystemException {
+      // Already removed with the slot directory or transient file lock
+      // (especially on Windows) or an entry recreated by a concurrent probe.
+      if (_isGone(dir.path)) return true;
+      if (attempt > 0) sleep(const Duration(milliseconds: 1));
+    }
+  }
+  return _isGone(dir.path);
+}
+
+void _deleteFileBestEffort(String path) {
   try {
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    File(path).deleteSync();
   } on FileSystemException {
-    // Transient file lock (especially on Windows); leave for next startup.
+    // Already removed with the slot directory or never created.
   }
 }
 
