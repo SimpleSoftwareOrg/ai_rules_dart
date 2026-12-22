@@ -1,0 +1,516 @@
+// Key and pack file for a module compiled in advance.
+//
+// Nothing in `module_compiler.dart` uses this library yet. A wrong match puts
+// another module in a user's build; a miss only costs the compile. So the key
+// knows one shape of request, the one a hosted package's library module is
+// compiled with, and every other request has no key. One that reads or writes
+// library digests is another shape: a package from a lock has none.
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'lib/worker_protocol.dart' show sha256Of;
+import 'module_env.dart' show longPath;
+
+/// The option that names the pack. The key leaves out the option, its value
+/// and the pack among the inputs.
+const String prebuiltPackFlag = '--prebuilt-module';
+
+/// A request that has a key.
+///
+/// `root` is `bazel-out/<configuration>`. `outputs` are the files and
+/// directories a pack holds for the request, relative to `root`. The compiler
+/// writes two more itself: the package config, before it looks for a module,
+/// and the list of unused inputs. That one names files with their
+/// configuration, and is empty for a module from a pack: every input counted.
+typedef PrebuiltRequest = ({String key, String root, List<String> outputs});
+
+/// What an option's value is, and so what the key asks of it.
+enum _Value {
+  /// Taken as it is.
+  text,
+
+  /// The URI of a source: `package:` only, as another one may depend on the
+  /// working directory.
+  uri,
+
+  /// The working directory, `.`.
+  here,
+
+  /// A file that is an input, outside `bazel-out`.
+  source,
+
+  /// The configuration's `bin` directory.
+  bin,
+
+  /// The closure file: an input whose lines have to fit too.
+  closure,
+
+  /// An output a pack holds, and no input.
+  output,
+
+  /// An output the compiler always writes itself, and no input: a package
+  /// config that is one was not written from the records.
+  written,
+}
+
+/// Every option of the one shape. Each is there once, but for [_repeated] and
+/// the pack.
+const _options = <String, _Value?>{
+  '--target': _Value.text,
+  '--dart-sdk-summary': _Value.source,
+  '--packages-file': _Value.written,
+  '--record': _Value.text,
+  '--multi-root': _Value.here,
+  '--multi-root-scheme': _Value.text,
+  '--check-env-keys': null,
+  '--env-key': _Value.text,
+  '--target-label': _Value.text,
+  '--closure-file': _Value.closure,
+  '--closure-root': _Value.bin,
+  '--source': _Value.uri,
+  '--input-source': _Value.source,
+  '--own-source-file': _Value.source,
+  '--output': _Value.output,
+  '--output-outline': _Value.output,
+  '--excluded-output': _Value.output,
+  '--unused-inputs-list': _Value.written,
+  prebuiltPackFlag: _Value.source,
+};
+
+const _repeated = {
+  '--record',
+  '--env-key',
+  '--source',
+  '--input-source',
+  '--own-source-file',
+};
+
+final _plainText = RegExp(r'^[ -~]+$');
+final _sha256Text = RegExp(r'^[0-9a-f]{64}$');
+
+/// Why a request has no key.
+final class _NoKey implements Exception {
+  _NoKey(this.reason);
+  final String reason;
+}
+
+/// The key of a worker request, or null, with the reason to [whyNot].
+///
+/// The key is the SHA-256 over the digests of the running compiler and
+/// runtime, the worker's [startFlags], every argument in order, and the path
+/// and digest of every input. The configuration of `--output` counts as `CFG`
+/// in the paths of the outputs, the closure file and the modules it names. A
+/// request that names it anywhere else, or another one, has no key.
+///
+/// [arguments] are the request's own, with the `--record`s the compiler takes
+/// out before it reads the rest. [inputs] are the digests as Bazel sends them:
+/// 64 hexadecimal characters each, not 32 bytes. [compilerDigest] and
+/// [runtimeDigest] are bytes, as [sha256Of] gives them. [readLines] returns the
+/// lines of the closure file, or null.
+PrebuiltRequest? prebuiltRequest({
+  required Uint8List compilerDigest,
+  required Uint8List runtimeDigest,
+  required List<String> startFlags,
+  required List<String> arguments,
+  required Map<String, Uint8List> inputs,
+  required List<String>? Function(String path) readLines,
+  void Function(String reason)? whyNot,
+}) {
+  try {
+    final List<String> tools = [_hex(compilerDigest), _hex(runtimeDigest)];
+    return _request(tools, startFlags, _parse(arguments), inputs, readLines);
+  } on _NoKey catch (e) {
+    whyNot?.call(e.reason);
+    return null;
+  }
+}
+
+typedef _Argument = ({String option, String? value});
+
+List<_Argument> _parse(List<String> arguments) {
+  final parsed = <_Argument>[];
+  final Set<String> missing = {..._options.keys}
+    ..removeAll(_repeated)
+    ..addAll(['--record', prebuiltPackFlag]);
+  for (var i = 0; i < arguments.length; i++) {
+    final String option = arguments[i];
+    if (!_options.containsKey(option)) {
+      throw _NoKey('unknown argument: $option');
+    }
+    if (!missing.remove(option) && !_repeated.contains(option)) {
+      throw _NoKey('$option is there twice');
+    }
+    String? value;
+    if (_options[option] != null) {
+      value = ++i < arguments.length ? arguments[i] : '';
+      // An option as a value: the compiler may read it as an option.
+      if (value.isEmpty || value.startsWith('-')) {
+        throw _NoKey('$option has no value');
+      }
+    }
+    parsed.add((option: option, value: value));
+  }
+  missing.remove(prebuiltPackFlag);
+  if (missing.isNotEmpty) throw _NoKey('without ${missing.join(' ')}');
+  return parsed;
+}
+
+PrebuiltRequest _request(
+  List<String> tools,
+  List<String> startFlags,
+  List<_Argument> arguments,
+  Map<String, Uint8List> inputs,
+  List<String>? Function(String path) readLines,
+) {
+  String valueOf(String option) =>
+      arguments.firstWhere((a) => a.option == option).value!;
+
+  final String output = valueOf('--output');
+  final String? root = RegExp('^bazel-out/[^/]+(?=/bin/)').stringMatch(output);
+  // The closure file names a module without the `-ST-` of its configuration.
+  if (root == null || root.contains('-ST-')) {
+    throw _NoKey('the configuration of --output: $output');
+  }
+  final bin = '$root/bin/';
+
+  // Bytes that are not UTF-8 all arrive as one character, so plain text only.
+  String text(String value) =>
+      _plainText.hasMatch(value) && !value.contains('bazel-out')
+      ? value
+      : throw _NoKey('bazel-out or special characters: $value');
+  String path(String value) =>
+      _isPlainPath(value) ? value : throw _NoKey('not a plain path: $value');
+  String inBin(String value) => value.startsWith(bin)
+      ? 'bazel-out/CFG/bin/${text(path(value).substring(bin.length))}'
+      : throw _NoKey('not in $bin: $value');
+
+  // What the compiler reads.
+  final files = <String>{};
+  final outlines = <String>{};
+  String reads(String file) {
+    if (!inputs.containsKey(file)) throw _NoKey('not an input: $file');
+    files.add(file);
+    return file;
+  }
+
+  final String closure = valueOf('--closure-file');
+  final List<String>? lines = readLines(closure)?.map(text).toList();
+  if (lines == null) throw _NoKey('cannot read $closure');
+  for (var i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith('-D') && lines[i].indexOf('=') > 2) continue;
+    final String option = lines[i++];
+    final String value = i < lines.length ? lines[i] : '-';
+    if (option == '--record' && !value.startsWith('-')) continue;
+    if (option != '--input-kmod' || !value.startsWith('=|bin|')) {
+      throw _NoKey('$closure: $option $value');
+    }
+    final outline = '$bin${value.substring('=|bin|'.length)}';
+    reads('$outline/index.json');
+    reads('$outline/outline.dill');
+    outlines.add(outline);
+  }
+
+  String canonical(_Value kind, String value) {
+    switch (kind) {
+      case _Value.text:
+        return text(value);
+      case _Value.uri when value.startsWith('package:'):
+        return text(value);
+      case _Value.here when value == '.':
+        return value;
+      case _Value.source:
+        return text(path(reads(value)));
+      case _Value.bin when '$value/' == bin:
+        return 'bazel-out/CFG/bin';
+      case _Value.closure:
+        return inBin(reads(value));
+      case _Value.output || _Value.written when !inputs.containsKey(value):
+        return inBin(value);
+      case _Value.uri ||
+          _Value.here ||
+          _Value.bin ||
+          _Value.output ||
+          _Value.written:
+        throw _NoKey('not the ${kind.name} it should be: $value');
+    }
+  }
+
+  final counted = <String>[];
+  final outputs = <String>[];
+  String? pack;
+  for (final (:String option, :String? value) in arguments) {
+    if (option == prebuiltPackFlag) {
+      pack = value;
+      continue;
+    }
+    counted.add(option);
+    if (value == null) continue;
+    final _Value kind = _options[option]!;
+    counted.add(canonical(kind, value));
+    if (kind == _Value.output) outputs.add(value.substring(root.length + 1));
+  }
+
+  bool isRead(String file) =>
+      files.contains(file) || outlines.any((d) => _isIn(file, d));
+  if (pack != null && (!inputs.containsKey(pack) || isRead(pack))) {
+    throw _NoKey('the pack is no input or is read as another one: $pack');
+  }
+
+  // Not read, and counted already: the pack, the file Bazel passes the
+  // arguments in, and the tool, whose configuration is not the output's.
+  final params = RegExp('^${RegExp.escape(output)}-[0-9]+[.]params\$');
+  final digests = <String, String>{};
+  inputs.forEach((name, bytes) {
+    final digest = String.fromCharCodes(bytes);
+    if (!isRead(name) &&
+        (name == pack || params.hasMatch(name) || tools.contains(digest))) {
+      return;
+    }
+    digests[name.startsWith(bin) ? inBin(name) : text(name)] = digest;
+  });
+  final List<String> sorted = digests.keys.toList()..sort();
+  final List<String> contents = [
+    ...tools,
+    for (final name in sorted) digests[name]!,
+  ];
+  for (final digest in contents) {
+    if (!_sha256Text.hasMatch(digest)) throw _NoKey('not a SHA-256: $digest');
+  }
+
+  final key = BytesBuilder();
+  for (final List<String> part in [
+    startFlags.map(text).toList(),
+    counted,
+    sorted,
+    contents,
+  ]) {
+    key.add(utf8.encode('${part.length};'));
+    for (final string in part) {
+      key.add(utf8.encode('${string.length}:$string'));
+    }
+  }
+  return (key: _hex(sha256Of(key.takeBytes())), root: root, outputs: outputs);
+}
+
+/// Whether [path] is [directory] or below it.
+bool _isIn(String path, String directory) =>
+    path == directory || path.startsWith('$directory/');
+
+/// Whether [path] is relative, with `/` separators and no `.` or `..`.
+bool _isPlainPath(String path) =>
+    _plainText.hasMatch(path) &&
+    !path.contains(r'\') &&
+    !path.contains(':') &&
+    !path.split('/').any((part) => const {'', '.', '..'}.contains(part));
+
+// A pack: the magic, the length and the SHA-256 of the index, the index, and
+// each different file once. The index is JSON: the size and the SHA-256 of
+// each file, and for each key its output paths with the number of the file.
+final List<int> _magic = ascii.encode('RDMPACK1');
+const _headerLength = 44;
+
+typedef _File = ({int offset, int size, String sha256});
+
+FormatException _fail(String pack, String message) =>
+    FormatException('module_prebuilt: $pack: $message');
+
+/// Fails unless [paths] can be the outputs of [key]: no two may be one file
+/// where the case of a name does not count.
+void _checkEntry(String pack, String key, Iterable<String> paths) {
+  if (!_sha256Text.hasMatch(key)) {
+    throw _fail(pack, 'not a key: $key');
+  }
+  if (paths.isEmpty) throw _fail(pack, 'no outputs for $key');
+  final seen = <String>{};
+  for (final path in paths) {
+    if (!_isPlainPath(path) || !seen.add(path.toLowerCase())) {
+      throw _fail(pack, 'not a path of its own: $path');
+    }
+  }
+}
+
+/// Writes the pack [path]: for each key, the bytes of each file, by its path
+/// relative to the request's `root`. The same [entries] give the same bytes.
+void writePrebuiltPack(
+  String path,
+  Map<String, Map<String, Uint8List>> entries,
+) {
+  final contents = <String, Uint8List>{};
+  final named = <String, Map<String, String>>{};
+  for (final String key in entries.keys.toList()..sort()) {
+    final Map<String, Uint8List> outputs = entries[key]!;
+    _checkEntry(path, key, outputs.keys);
+    final Map<String, String> files = named[key] = <String, String>{};
+    for (final String name in outputs.keys.toList()..sort()) {
+      final String digest = files[name] = _hex(sha256Of(outputs[name]!));
+      contents[digest] = outputs[name]!;
+    }
+  }
+  final List<String> digests = contents.keys.toList()..sort();
+  final Map<String, int> numbers = {
+    for (final (int i, String d) in digests.indexed) d: i,
+  };
+  final List<int> index = utf8.encode(
+    jsonEncode({
+      'files': [
+        for (final d in digests) [contents[d]!.length, d],
+      ],
+      'entries': {
+        for (final MapEntry(:key, :value) in named.entries)
+          key: value.map((name, digest) => MapEntry(name, numbers[digest])),
+      },
+    }),
+  );
+  final bytes = BytesBuilder(copy: false)
+    ..add(_magic)
+    ..add((ByteData(4)..setUint32(0, index.length)).buffer.asUint8List())
+    ..add(sha256Of(Uint8List.fromList(index)))
+    ..add(index);
+  for (final d in digests) {
+    bytes.add(contents[d]!);
+  }
+  File(longPath(path)).writeAsBytesSync(bytes.takeBytes());
+}
+
+/// A pack, of which only the index is read until [extract].
+final class PrebuiltPack {
+  PrebuiltPack._(this._path, this._entries);
+
+  /// Reads the index of the pack [path]. Throws a [FormatException] when the
+  /// file is damaged, cut off or longer than its index says.
+  factory PrebuiltPack.open(String path) {
+    final RandomAccessFile file = File(longPath(path)).openSync();
+    try {
+      final int length = file.lengthSync();
+      final Uint8List header = file.readSync(_headerLength);
+      if (header.length != _headerLength ||
+          !_sameBytes(header.sublist(0, _magic.length), _magic)) {
+        throw _fail(path, 'not a pack of this version');
+      }
+      final int size = ByteData.sublistView(header).getUint32(_magic.length);
+      if (size > length - _headerLength) throw _fail(path, 'cut off');
+      final Uint8List index = file.readSync(size);
+      if (!_sameBytes(sha256Of(index), header.sublist(_magic.length + 4))) {
+        throw _fail(path, 'the index does not match its SHA-256');
+      }
+      final json = jsonDecode(utf8.decode(index)) as Map<String, dynamic>;
+      final files = <_File>[];
+      int offset = _headerLength + size;
+      for (final [int size, String sha256] in json['files'] as List) {
+        files.add((offset: offset, size: size, sha256: sha256));
+        offset += size;
+      }
+      if (offset != length) {
+        throw _fail(path, 'has $length bytes, its index says $offset');
+      }
+      final entries = <String, Map<String, _File>>{};
+      for (final MapEntry(:String key, :value)
+          in (json['entries'] as Map).entries) {
+        final Map<String, int> outputs = (value as Map).cast<String, int>();
+        _checkEntry(path, key, outputs.keys);
+        entries[key] = outputs.map((name, i) => MapEntry(name, files[i]));
+      }
+      return PrebuiltPack._(path, entries);
+    } finally {
+      file.closeSync();
+    }
+  }
+
+  final String _path;
+  final Map<String, Map<String, _File>> _entries;
+
+  /// Writes the outputs of [request], in the directory [into], and returns
+  /// true, or returns false when the pack has none for it.
+  ///
+  /// Every byte is checked before the first file changes: after a
+  /// [FormatException] the outputs are as they were. Otherwise they hold what
+  /// the pack has and nothing older. After any other error the request has to
+  /// fail: the outputs are empty, but for what cannot be removed.
+  bool extract(PrebuiltRequest request, {String into = '.'}) {
+    final Map<String, _File>? entry = _entries[request.key];
+    if (entry == null) return false;
+    for (final String output in request.outputs) {
+      if (!entry.keys.any((name) => _isIn(name, output))) {
+        throw _fail(_path, 'without the output $output');
+      }
+    }
+    final contents = <String, Uint8List>{};
+    final RandomAccessFile file = File(longPath(_path)).openSync();
+    try {
+      for (final MapEntry(key: name, value: at) in entry.entries) {
+        if (!request.outputs.any((output) => _isIn(name, output))) {
+          throw _fail(_path, 'not an output of the request: $name');
+        }
+        file.setPositionSync(at.offset);
+        final Uint8List bytes = contents[name] = file.readSync(at.size);
+        if (_hex(sha256Of(bytes)) != at.sha256) {
+          throw _fail(_path, '$name does not match its SHA-256');
+        }
+      }
+    } finally {
+      file.closeSync();
+    }
+    try {
+      clearPrebuiltOutputs(request, into: into);
+      contents.forEach((name, bytes) {
+        File(longPath('$into/${request.root}/$name'))
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(bytes);
+      });
+    } on Object {
+      try {
+        clearPrebuiltOutputs(request, into: into);
+      } on FileSystemException {
+        // The first error says more.
+      }
+      rethrow;
+    }
+    return true;
+  }
+}
+
+/// Removes what an earlier request left in the outputs of [request]. The
+/// directories themselves stay, as Bazel makes them before the action. A link
+/// is removed, not followed. Throws the first error, after all the rest.
+void clearPrebuiltOutputs(PrebuiltRequest request, {String into = '.'}) {
+  FileSystemException? error;
+  void attempt(void Function() step) {
+    try {
+      step();
+    } on FileSystemException catch (e) {
+      error ??= e;
+    }
+  }
+
+  void remove(FileSystemEntity entity) =>
+      attempt(() => entity.deleteSync(recursive: true));
+
+  for (final String output in request.outputs) {
+    final String path = longPath('$into/${request.root}/$output');
+    final FileSystemEntityType type = FileSystemEntity.typeSync(
+      path,
+      followLinks: false,
+    );
+    if (type == FileSystemEntityType.directory) {
+      attempt(
+        () => Directory(path).listSync(followLinks: false).forEach(remove),
+      );
+    } else if (type != FileSystemEntityType.notFound) {
+      remove(type == FileSystemEntityType.link ? Link(path) : File(path));
+    }
+  }
+  if (error case final FileSystemException first) throw first;
+}
+
+String _hex(List<int> bytes) =>
+    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+bool _sameBytes(List<int> a, List<int> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
