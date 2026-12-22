@@ -1559,6 +1559,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `isolate_snapshot` (attribute)
   - `linux_sysroot` (attribute)
   - `material_icons_font` (attribute)
+  - `module_pack` (attribute)
   - `patched_sdk` (attribute)
   - `platform_kernel_dill` (attribute)
   - `platform_kernel_dill_product` (attribute)

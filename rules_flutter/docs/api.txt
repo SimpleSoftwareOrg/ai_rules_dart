@@ -950,6 +950,7 @@
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr isolate_snapshot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr linux_sysroot LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr material_icons_font LABEL default=None
+@rules_flutter//flutter:toolchain.bzl flutter_toolchain attr module_pack LABEL default=None
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr patched_sdk LABEL mandatory
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr platform_kernel_dill LABEL mandatory
 @rules_flutter//flutter:toolchain.bzl flutter_toolchain attr platform_kernel_dill_product LABEL default=None
