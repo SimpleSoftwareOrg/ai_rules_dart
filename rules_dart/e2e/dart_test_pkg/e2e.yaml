@@ -22,7 +22,7 @@ commands:
       non_zero: true
       output_contains:
         - "the group did not run to the end"
-        - "test/exit_test.dart"
+        - "//:exit_test"
   - name: a member that reports no test fails the group
     run: bazel test --test_output=errors //:group_silent_test
     expect:
@@ -65,9 +65,9 @@ commands:
       non_zero: true
       output_contains:
         - "ran no test"
-  - name: a shard does not excuse a group that ran nothing and ended with 0
-    run: bazel test --test_output=errors //:group_zero_sharded_test
+  - name: a group forced into shards fails
+    run: bazel test --test_output=errors --test_sharding_strategy=forced=2 //:group_test
     expect:
       non_zero: true
       output_contains:
-        - "ran no test"
+        - "a group does not run in shards"

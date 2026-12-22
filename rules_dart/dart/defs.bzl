@@ -110,7 +110,7 @@ def dart_test(name, **kwargs):
     else:
         _dart_test_from_pubspec(name = name, **kwargs)
 
-def dart_test_group(name, concurrency = 4, tags = [], **kwargs):
+def dart_test_group(name, concurrency = 4, tags = None, **kwargs):
     """Experimental. Runs the files of several `dart_test` targets in one `package:test` process.
 
     For full runs of many small files: what a test process costs to start is
@@ -126,10 +126,16 @@ def dart_test_group(name, concurrency = 4, tags = [], **kwargs):
         target gets a `cpu:<concurrency>` tag, so Bazel reserves as many CPUs.
       tags: The target's tags.
       **kwargs: `tests`, the `dart_test` targets, and the common test
-        attributes (`size`, `timeout`, `shard_count`, `flaky`).
+        attributes (`size`, `timeout`, `flaky`). There is no `shard_count`.
     """
     if type(concurrency) == "select":
         fail("dart_test_group %s: `concurrency` takes a number, not `select()`: the `cpu:` tag is written from it" % name)
+    tags = tags or []
+    tests = kwargs.get("tests")
+    for test in tests if type(tests) == "list" else []:
+        member = native.existing_rule(test.removeprefix(":")) if type(test) == "string" else None
+        if member and member.get("target_compatible_with"):
+            fail("dart_test_group %s: %s has `target_compatible_with`, which would skip the whole group; leave it out" % (name, test))
     if concurrency > 1 and not [tag for tag in tags if tag.startswith("cpu:")]:
         tags = tags + ["cpu:%d" % concurrency]
     _dart_group_test(name = name, concurrency = concurrency, tags = tags, **kwargs)

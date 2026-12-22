@@ -131,6 +131,7 @@ def dart_test_group_test_suite(name):
         "args": ([":group_args"], "group_args has `args`"),
         "code_asset": ([":group_code_asset"], "group_code_asset has native code assets"),
         "concurrency": ([":group_b"], "`concurrency` must be at least 1"),
+        "shard_count": ([":group_b"], "a group takes no `shard_count`"),
         "test_config": ([":group_project", ":group_config"], "has a `dart_test.yaml` in `data`"),
         "two_packages": (
             [":group_package_a", ":group_package_b"],
@@ -143,6 +144,7 @@ def dart_test_group_test_suite(name):
             "group_refused_" + case,
             first + tests if tests else [],
             concurrency = 0 if case == "concurrency" else 4,
+            shard_count = 2 if case == "shard_count" else 1,
         )
         _failure_test(
             name = name + "_refuses_" + case,

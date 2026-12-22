@@ -671,6 +671,13 @@ Future<int> _runGroup(List<String> args, String specKey) async {
       'dart_test_group: a group writes no coverage; these targets do: $labels',
     );
   }
+  if ((int.tryParse(env['TEST_TOTAL_SHARDS'] ?? '') ?? 1) > 1) {
+    stderr.writeln(
+      'dart_test_group: a group does not run in shards, as every shard would '
+      'load all the files; leave --test_sharding_strategy=forced off for it.',
+    );
+    return 64;
+  }
   final LauncherArgs launcherArgs = parseLauncherArgs(args, workspaceDir: null);
 
   final String? manifest = _findManifestFile(env);
@@ -1203,7 +1210,8 @@ int _finishSuiteRun({
         _reportEvents(lines),
         paths,
       );
-      stderr.writeln(groupExitMessage(missing, unfinished));
+      final labels = <String>[for (final path in missing) group[path]!];
+      stderr.writeln(groupExitMessage(labels, unfinished));
       lines = withEarlyExitGroupErrors(lines, unfinished, missing, paths);
     }
   } else {
@@ -1435,7 +1443,7 @@ String silentMembersMessage(List<String> labels) {
   return [what, for (final label in labels) '  $label'].join('\n');
 }
 
-/// What the launcher prints for a group's run that ended early: the files of
+/// What the launcher prints for a group's run that ended early: the members
 /// [missing] have no complete result.
 String groupExitMessage(List<String> missing, List<UnfinishedTest> unfinished) {
   const what =
@@ -1445,10 +1453,10 @@ String groupExitMessage(List<String> missing, List<UnfinishedTest> unfinished) {
   return [
     what,
     if (missing.isEmpty)
-      'Every file had reported its tests.'
+      'Every member had reported its tests.'
     else ...[
       'No complete result for:',
-      for (final file in missing) '  $file',
+      for (final label in missing) '  $label',
     ],
     if (unfinished.isNotEmpty) ...[
       'Running when it ended:',

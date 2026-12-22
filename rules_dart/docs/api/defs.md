@@ -635,7 +635,7 @@ Forwards keyword arguments to `dart_test`.
 ```starlark
 load("@rules_dart//dart:defs.bzl", "dart_test_group")
 
-dart_test_group(name, concurrency = 4, tags = [], **kwargs)
+dart_test_group(name, concurrency = 4, tags = None, **kwargs)
 ```
 
 Experimental. Runs the files of several `dart_test` targets in one `package:test` process.
@@ -653,8 +653,8 @@ separate targets for editing: the members stay targets of their own.
 | --- | --- | --- | --- |
 | `name` | Yes | — | The target's name. |
 | `concurrency` | No | `4` | Experimental. How many files run at a time. Over 1, the target gets a `cpu:<concurrency>` tag, so Bazel reserves as many CPUs. |
-| `tags` | No | `[]` | The target's tags. |
-| `**kwargs` | No | — | `tests`, the `dart_test` targets, and the common test attributes (`size`, `timeout`, `shard_count`, `flaky`). |
+| `tags` | No | `None` | The target's tags. |
+| `**kwargs` | No | — | `tests`, the `dart_test` targets, and the common test attributes (`size`, `timeout`, `flaky`). There is no `shard_count`. |
 
 ### Attributes forwarded via `**kwargs`
 

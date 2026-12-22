@@ -97,7 +97,7 @@ List<String> filesWithoutResult(
 /// test of theirs is shown, those `package:test` hides (loading, set-up)
 /// aside. A skipped test counts.
 ///
-/// Where a filter or a shard is [selecting] the cases, a file may have none to
+/// Where a filter is [selecting] the cases, a file may have none to
 /// run. It is accounted for when the runner got as far as loading it and counted
 /// no test in it.
 List<String> filesWithoutTest(

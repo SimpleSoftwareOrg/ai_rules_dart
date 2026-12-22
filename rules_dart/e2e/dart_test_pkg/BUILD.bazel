@@ -182,6 +182,7 @@ dart_test_group(
 dart_test_group(
     name = "group_test",
     size = "small",
+    tags = None,
     tests = _GROUPED,
 )
 
@@ -264,18 +265,7 @@ dart_test_group(
     ],
 )
 
-# A filter or a shard may leave a member nothing to run; the group passes then.
-dart_test_group(
-    name = "group_selected_test",
-    size = "small",
-    shard_count = 3,
-    tests = [
-        ":example_test",
-        ":split_test",
-    ],
-)
-
-# Fails on purpose, with a filter and a shard too: nothing runs, and the exit
+# Fails on purpose, with a filter too: nothing runs, and the exit
 # code says it passed.
 dart_test(
     name = "silent_zero_test",
@@ -288,14 +278,6 @@ dart_test(
 dart_test_group(
     name = "group_zero_test",
     size = "small",
-    tags = ["manual"],
-    tests = [":silent_zero_test"],
-)
-
-dart_test_group(
-    name = "group_zero_sharded_test",
-    size = "small",
-    shard_count = 2,
     tags = ["manual"],
     tests = [":silent_zero_test"],
 )

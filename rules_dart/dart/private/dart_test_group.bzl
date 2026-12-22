@@ -121,6 +121,8 @@ def _check_members(ctx):
         fail("%s: `tests` is empty" % ctx.label)
     if ctx.attr.concurrency < 1:
         fail("%s: `concurrency` must be at least 1, got %d" % (ctx.label, ctx.attr.concurrency))
+    if ctx.attr.shard_count > 1:
+        fail("%s: a group takes no `shard_count`: every shard would load all the files; make several groups instead" % ctx.label)
     missing = [str(t.label) for t in ctx.attr.tests if DartTestSuiteInfo not in t]
     if missing:
         fail(("%s: `tests` takes `dart_test` targets that depend on `package:test`; " +

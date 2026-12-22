@@ -2176,7 +2176,7 @@ void _groupTests() {
     );
   });
 
-  test('a filter or a shard excuses only what the runner looked at', () {
+  test('a filter excuses only what the runner looked at', () {
     final List<String> events = report([
       // Loaded, and nothing in it to run.
       suite(0, 'test/filtered_test.dart'),
@@ -2208,11 +2208,11 @@ void _groupTests() {
     );
   });
 
-  test('a group that ends early names its files', () {
+  test('a group that ends early names its members', () {
     expect(
-      groupExitMessage(['test/b_test.dart'], [(id: 1, name: 'x', time: 0)]),
+      groupExitMessage(['//:b_test'], [(id: 1, name: 'x', time: 0)]),
       contains(
-        'No complete result for:\n  test/b_test.dart\n'
+        'No complete result for:\n  //:b_test\n'
         'Running when it ended:\n  x',
       ),
     );
