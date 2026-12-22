@@ -54,10 +54,13 @@ commit_files() {
 
 dep() { printf 'module(name = "x")\nbazel_dep(name = "ai_rules_dart", version = "%s", repo_name = "rules_dart")' "$1"; }
 floors() { printf '{\\n  "floor": "%s",\\n  "current": "%s",\\n  "resolved": "%s"\\n}' "$1" "$1" "$1"; }
+dart_default() { printf "const String defaultRulesDartVersion = '%s';" "$1"; }
 
 commit_files base \
   "README.md=a" "rules_flutter/MODULE.bazel=$(dep 0.39.0)" "rules_flutter/e2e/hello_world/MODULE.bazel=$(dep 0.39.0)" \
   "rules_flutter/flutter/tests/dependency_floors.json=$(floors 0.39.0)" \
+  "rules_dart/dart/private/init/lib/src/defaults.dart=$(dart_default 0.39.0)" \
+  "rules_flutter/tools/init/lib/src/defaults.dart=$(dart_default 0.39.0)" \
   "rules_flutter/MODULE.bazel.lock={}" "rules_dart/dart/defs.bzl=x" "rules_flutter/flutter/private/android_model/a.bzl=x" \
   "rules_flutter/e2e/android_example/BUILD.bazel=x" "rules_dart/e2e/hello_world/BUILD.bazel=x" \
   "rules_dart/e2e/pub_lock/BUILD.bazel=x" "rules_flutter/docs/a.txt=x" "newdir/file.txt=x"
@@ -127,10 +130,17 @@ done
 # Floor commit shapes.
 commit_files floor \
   "rules_flutter/MODULE.bazel=$(dep 0.40.0)" "rules_flutter/e2e/hello_world/MODULE.bazel=$(dep 0.40.0)" \
-  "rules_flutter/flutter/tests/dependency_floors.json=$(floors 0.40.0)" "README.md=c"
+  "rules_flutter/flutter/tests/dependency_floors.json=$(floors 0.40.0)" "README.md=c" \
+  "rules_dart/dart/private/init/lib/src/defaults.dart=$(dart_default 0.40.0)" \
+  "rules_flutter/tools/init/lib/src/defaults.dart=$(dart_default 0.40.0)"
 floor="$C"
 expect "a floor commit is inert for flutter" 0 "" "$repo" "$floor^" "$floor" --module flutter
 expect "a floor commit is inert for dart" 0 "" "$repo" "$floor^" "$floor" --module dart
+
+commit_files floor_default_extra \
+  "rules_dart/dart/private/init/lib/src/defaults.dart=$(dart_default 0.41.0)\nconst String other = 'x';"
+expect "an initializer default with another line is relevant for dart" 1 "rules_dart/dart/private/init/lib/src/defaults.dart" "$repo" "$C^" "$C" --module dart
+expect "an initializer default with another line is relevant for flutter" 1 "rules_dart/dart/private/init/lib/src/defaults.dart" "$repo" "$C^" "$C" --module flutter
 
 commit_files floor_extra "rules_flutter/MODULE.bazel=$(dep 0.41.0)\nbazel_dep(name = \"foo\", version = \"1\")"
 expect "a MODULE.bazel with another line is relevant for flutter" 1 "rules_flutter/MODULE.bazel" "$repo" "$C^" "$C" --module flutter
@@ -161,7 +171,7 @@ got="$(cd "$repo" && MACOS_INERT_PATHS="$work/badrules.txt" bash "$script" "$bas
 if [ "$rc" -eq 2 ] && grep -q "bad inert line" <<<"$got"; then ok; else bad "a malformed rule exits 2: rc=$rc $got"; fi
 
 # Every rule names a scope and shape the script knows (a typo would otherwise be silent).
-if grep -vE '^(#|$)' "$rules" | awk '$1 == "inert" && ($2 ~ /^(both|dart|flutter)$/) && NF == 3 {next} $1 == "floor" && ($2 ~ /^(both|dart|flutter)$/) && ($4 == "dep" || $4 == "json") && NF == 4 {next} {print; bad = 1} END {exit bad}'; then ok; else bad "macos_inert_paths.txt has a malformed line (above)"; fi
+if grep -vE '^(#|$)' "$rules" | awk '$1 == "inert" && ($2 ~ /^(both|dart|flutter)$/) && NF == 3 {next} $1 == "floor" && ($2 ~ /^(both|dart|flutter)$/) && ($4 == "dep" || $4 == "json" || $4 == "dart") && NF == 4 {next} {print; bad = 1} END {exit bad}'; then ok; else bad "macos_inert_paths.txt has a malformed line (above)"; fi
 
 # Evidence guard: no CI-plumbing name is mentioned by a file a macOS leg runs or reads: the Full workflows, the
 # actions a leg uses, the dedupe step's scripts (macos_skip.sh, full_legs.sh, the classifier) and the shared
@@ -264,7 +274,7 @@ history=(
   "c78532a4 0 1"
   "15e66b9d 0 1"
   "83d54ac7 0 0"
-  "d7c87c9d 0 0"
+  "d7c87c9d 1 0"
   "24f1a101 0 0"
   "c51ddf09 0 0"
   "3d643c1e 1 1"

@@ -27,11 +27,18 @@ dart_binary(
 dart_test(
     name = "release_test",
     size = "small",
+    args = [
+        "$(rlocationpath :test/release_test.dart)",
+    ],
+    data = [
+        "test/release_test.dart",
+    ],
     main = "test/release_test.dart",
     deps = [
         ":release_lib",
         "@pub_deps//:crypto",
         "@pub_deps//:path",
         "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
     ],
 )

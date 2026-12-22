@@ -324,6 +324,7 @@ else
   if [ "$module" = rules_dart ]; then
     floor_tool floor set "$version" --integrity="$integrity" --root="$repo" || die "floor set $version failed"
     git -C "$repo" add -A rules_flutter
+    [ ! -d "$repo/rules_dart" ] || git -C "$repo" add -A rules_dart
     [ ! -d "$repo/examples" ] || git -C "$repo" add -A examples
   else
     floor_tool examples set "$version" --module="$module" --integrity="$integrity" --root="$repo" ||

@@ -1,5 +1,6 @@
 /// The floor `rules_flutter` names on `rules_dart`, in every place it is
-/// written down.
+/// written down, including the version the initializers write into new
+/// projects.
 ///
 /// Inside the repository the number is inert: every build takes `rules_dart/`
 /// through a path override. For a consumer it is the first `rules_dart`
@@ -63,6 +64,16 @@ const floorSites = <FloorSite>[
     r'bazel_dep\(name = "ai_rules_dart", version = "([^"]+)"',
     'README override snippet',
   ),
+  FloorSite(
+    'rules_dart/dart/private/init/lib/src/defaults.dart',
+    r"const String defaultRulesDartVersion = '([^']+)';",
+    'Dart initializer default',
+  ),
+  FloorSite(
+    'rules_flutter/tools/init/lib/src/defaults.dart',
+    r"const String defaultRulesDartVersion = '([^']+)';",
+    'Flutter initializer default',
+  ),
 ];
 
 /// The `bazel_dep` of a module in a module file.
@@ -108,6 +119,16 @@ List<String> _callUrls(String call) {
       .allMatches(m[1]!)
       .map((Match x) => x[1]!)
       .toList();
+}
+
+bool _isTemplateOverride(String call) {
+  bool placeholder(String? value) =>
+      value != null && RegExp(r'<[^>]+>').hasMatch(value);
+  if (placeholder(_callArg(call, 'strip_prefix')) ||
+      placeholder(_callArg(call, 'integrity'))) {
+    return true;
+  }
+  return _callUrls(call).any(placeholder);
 }
 
 String _normalizeIntegrity(
@@ -162,6 +183,7 @@ String _rewriteOverride(
 }) {
   final List<RegExpMatch> matches = _overridePattern(module)
       .allMatches(text)
+      .where((RegExpMatch m) => !_isTemplateOverride(m[0]!))
       .toList();
   if (matches.isEmpty) {
     if (!required) return text;
@@ -217,7 +239,8 @@ List<String> _checkOverride(
 }) {
   final List<String> problems = [];
   final Iterable<RegExpMatch> matches = _overridePattern(module)
-      .allMatches(text);
+      .allMatches(text)
+      .where((RegExpMatch m) => !_isTemplateOverride(m[0]!));
   if (matches.isEmpty) {
     return ['$path: the archive_override for $module is gone'];
   }
@@ -461,8 +484,9 @@ List<String> checkFloor(String root, {String? integrity}) {
   return problems;
 }
 
-/// Writes [version] (`0.29.0`, no `v`) at every site. Returns the files it
-/// changed, from [root].
+/// Writes [version] (`0.29.0`, no `v`) at every site, including the version
+/// constants new Dart and Flutter projects get. Returns the files it changed,
+/// from [root].
 ///
 /// [integrity] is the release archive's sha256 SRI value, needed to rewrite
 /// the `archive_override` for `ai_rules_dart` in the README quick start.
@@ -592,11 +616,12 @@ Future<bool> _hasTree(String root, String spec) async {
 /// else: the problems, empty when it is.
 ///
 /// The check does not read the diff for a shape. It writes the floor on a copy
-/// of `rules_flutter/` as [base] has it, with [setFloor], and demands that
-/// [head] changes exactly the files that wrote (each one an ordinary file
-/// that was modified, not added, deleted, renamed or given another mode) and
-/// that every one of them has the bytes [setFloor] produced. A line that rides
-/// along in one of those files, or one more file, fails it.
+/// of `rules_flutter/`, `rules_dart/` and `examples/` as [base] has them, with
+/// [setFloor], and demands that [head] changes exactly the files that wrote
+/// (each one an ordinary file that was modified, not added, deleted, renamed
+/// or given another mode) and that every one of them has the bytes [setFloor]
+/// produced. A line that rides along in one of those files, or one more file,
+/// fails it.
 Future<List<String>> verifyFloorDiff(
   String root, {
   required String base,
@@ -644,6 +669,11 @@ Future<List<String>> verifyFloorDiff(
       'read-tree',
       '--prefix=rules_flutter/',
       '$base:rules_flutter',
+    ], env);
+    await _run(root, 'git', [
+      'read-tree',
+      '--prefix=rules_dart/',
+      '$base:rules_dart',
     ], env);
     if (await _hasTree(root, '$base:examples')) {
       await _run(root, 'git', [

@@ -11,6 +11,7 @@ import 'package:release/macho.dart';
 import 'package:release/modules.dart';
 import 'package:release/release.dart';
 import 'package:release/tools.dart';
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 const dartSha = 'e7163aab8f9171f54693cd1b99feb7d3cee9602d';
@@ -33,7 +34,7 @@ const releaseJson =
 Commit c(String subject, [List<String> entries = const []]) =>
     (subject: subject, entries: entries);
 
-void main() {
+void main(List<String> args) {
   final Map<String, ReleaseModule> modules = parseModules(releaseJson);
   final ReleaseModule dart = modules['rules_dart']!;
   final ReleaseModule flutter = modules['rules_flutter']!;
@@ -279,6 +280,23 @@ void main() {
         allOf(contains('dependencies.md'), contains('is gone')),
       );
     });
+    test('names a stale initializer default', () {
+      final File defaults = File(
+        p.join(root.path, 'rules_flutter/tools/init/lib/src/defaults.dart'),
+      );
+      defaults.writeAsStringSync(
+        defaults.readAsStringSync().replaceAll('0.28.3', '0.27.0'),
+      );
+      final List<String> problems = checkFloor(root.path);
+      expect(problems, hasLength(1));
+      expect(
+        problems.single,
+        allOf(
+          contains('rules_flutter/tools/init/lib/src/defaults.dart'),
+          contains('0.27.0, not 0.28.3'),
+        ),
+      );
+    });
     test('set writes one version at every place and check then passes', () {
       final List<String> changed = setFloor(
         root.path,
@@ -293,12 +311,23 @@ void main() {
           'rules_flutter/flutter/tests/dependency_floors.json',
           'rules_flutter/docs/dependencies.md',
           'rules_flutter/README.md',
+          'rules_dart/dart/private/init/lib/src/defaults.dart',
+          'rules_flutter/tools/init/lib/src/defaults.dart',
           'examples/dart_server/MODULE.bazel',
           'examples/flutter_app/MODULE.bazel',
         ]),
       );
       expect(declaredFloor(root.path), '0.29.0');
       expect(checkFloor(root.path), isEmpty);
+      for (final String path in const [
+        'rules_dart/dart/private/init/lib/src/defaults.dart',
+        'rules_flutter/tools/init/lib/src/defaults.dart',
+      ]) {
+        expect(
+          File(p.join(root.path, path)).readAsStringSync(),
+          contains("const String defaultRulesDartVersion = '0.29.0';"),
+        );
+      }
       final String table = File(
         p.join(root.path, 'rules_flutter/flutter/tests/dependency_floors.json'),
       ).readAsStringSync();
@@ -418,6 +447,30 @@ void main() {
         allOf(contains('README.md'), contains('0.27.0'), contains('0.28.3')),
       );
     });
+    test('treats a README template archive_override as a template', () {
+      final File readme = File(p.join(root.path, 'rules_flutter/README.md'));
+      const String template = '''
+archive_override(
+    module_name = "ai_rules_dart",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v<dart-version>/rules_dart-v<dart-version>.tar.gz"],
+    integrity = "<sha256-... from the release notes>",
+    strip_prefix = "rules_dart-<dart-version>",
+)''';
+      readme.writeAsStringSync('${readme.readAsStringSync()}\n$template\n');
+      expect(checkFloor(root.path), isEmpty);
+      final List<String> changed = setFloor(
+        root.path,
+        '0.29.0',
+        integrity: floorIntegrity,
+      );
+      expect(changed, contains('rules_flutter/README.md'));
+      final String after = readme.readAsStringSync();
+      expect(after, contains('strip_prefix = "rules_dart-0.29.0"'));
+      expect(after, contains('integrity = "$floorIntegrity"'));
+      expect(after, contains('rules_dart-v0.29.0/rules_dart-v0.29.0.tar.gz'));
+      expect(after, contains(template));
+      expect(checkFloor(root.path, integrity: floorIntegrity), isEmpty);
+    });
     test('names the README archive_override integrity when it disagrees', () {
       expect(checkFloor(root.path, integrity: 'sha256-old'), isEmpty);
       final List<String> problems = checkFloor(
@@ -524,6 +577,24 @@ void main() {
         expect(problems, hasLength(1));
         expect(problems.single, contains('rules_flutter/README.md: differs'));
       });
+      test('refuses a line that rides along in an init default', () async {
+        setFloor(root.path, '0.29.0', integrity: floorIntegrity);
+        final File defaults = File(
+          p.join(
+            root.path,
+            'rules_dart/dart/private/init/lib/src/defaults.dart',
+          ),
+        );
+        defaults.writeAsStringSync('${defaults.readAsStringSync()}// sneaky\n');
+        final List<String> problems = await verify(await commitAll('floor'));
+        expect(problems, hasLength(1));
+        expect(
+          problems.single,
+          contains(
+            'rules_dart/dart/private/init/lib/src/defaults.dart: differs',
+          ),
+        );
+      });
       test('refuses a file the floor does not write', () async {
         setFloor(root.path, '0.29.0', integrity: floorIntegrity);
         File(p.join(root.path, 'rules_flutter/e2e/other/MODULE.bazel'))
@@ -604,6 +675,45 @@ void main() {
         );
         expect(problems, contains(contains('extra.txt: not a plain')));
       });
+    });
+  });
+
+  group('init defaults', () {
+    test('the initializers agree with the real tree', () {
+      final String root = _repoRoot(args);
+      final String floor = declaredFloor(root);
+      final String bazel = File(p.join(root, 'rules_dart/.bazelversion'))
+          .readAsStringSync()
+          .trim();
+      final String dartPin = _pin(
+        root,
+        'rules_dart/MODULE.bazel',
+        r'dart\.toolchain\(dart_version = "([^"]+)"\)',
+        'the default Dart SDK pin',
+      );
+      final String flutterPin = _pin(
+        root,
+        'rules_flutter/MODULE.bazel',
+        r'flutter\.toolchain\(flutter_version = "([^"]+)"\)',
+        'the default Flutter SDK pin',
+      );
+      final String gazellePin = _pin(
+        root,
+        'rules_dart/MODULE.bazel',
+        r'bazel_dep\(name = "gazelle", version = "([^"]+)"',
+        'the gazelle pin',
+      );
+      const dartInit = 'rules_dart/dart/private/init/lib/src/defaults.dart';
+      const flutterInit = 'rules_flutter/tools/init/lib/src/defaults.dart';
+      expect(_constant(root, dartInit, 'defaultRulesDartVersion'), floor);
+      expect(_constant(root, flutterInit, 'defaultRulesDartVersion'), floor);
+      expect(_constant(root, dartInit, 'defaultBazelVersion'), bazel);
+      expect(_constant(root, flutterInit, 'defaultBazelVersion'), bazel);
+      expect(_constant(root, dartInit, 'defaultDartVersion'), dartPin);
+      expect(_constant(root, dartInit, 'defaultFlutterVersion'), flutterPin);
+      expect(_constant(root, flutterInit, 'defaultFlutterVersion'), flutterPin);
+      expect(_constant(root, dartInit, 'defaultGazelleVersion'), gazellePin);
+      expect(_constant(root, flutterInit, 'defaultGazelleVersion'), gazellePin);
     });
   });
 
@@ -1171,6 +1281,43 @@ void main() {
   });
 }
 
+String _constant(String root, String path, String name) {
+  final RegExpMatch? match = RegExp("const String $name = '([^']+)';")
+      .firstMatch(File(p.join(root, path)).readAsStringSync());
+  if (match == null) fail('$path has no $name');
+  return match[1]!;
+}
+
+String _pin(String root, String path, String pattern, String what) {
+  final String source = File(p.join(root, path))
+      .readAsStringSync()
+      .split('\n')
+      .where((String line) => !RegExp(r'^\s*#').hasMatch(line))
+      .join('\n');
+  final RegExpMatch? match = RegExp(pattern).firstMatch(source);
+  if (match == null) fail('$path has no $what');
+  return match[1]!;
+}
+
+String _repoRoot(List<String> args) {
+  if (args.isEmpty) {
+    throw StateError('expected the release test source rlocationpath');
+  }
+  final String mapped = Runfiles.create().rlocation(args.first);
+  final String resolved = File(mapped).resolveSymbolicLinksSync();
+  var dir = File(resolved).parent;
+  while (true) {
+    if (File(p.join(dir.path, 'MODULE.bazel')).existsSync() &&
+        Directory(p.join(dir.path, 'dart')).existsSync()) {
+      return dir.parent.path;
+    }
+    final parent = dir.parent;
+    if (parent.path == dir.path) break;
+    dir = parent;
+  }
+  throw StateError('cannot locate the repository root');
+}
+
 /// A file's text with the place of each floor site, at 0.28.3.
 const _sample = <String, String>{
   'floor table':
@@ -1189,6 +1336,10 @@ const _sample = <String, String>{
       '    integrity = "sha256-old",\n'
       '    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/'
       'rules_dart-v0.28.3/rules_dart-v0.28.3.tar.gz"])',
+  'Dart initializer default':
+      "const String defaultRulesDartVersion = '0.28.3';",
+  'Flutter initializer default':
+      "const String defaultRulesDartVersion = '0.28.3';",
 };
 
 const _exampleDart = '''

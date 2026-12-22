@@ -194,7 +194,7 @@ jobs:
             # one commit and touches only the files that `floor set` or `examples set` writes.
             if [ "$module" = rules_dart ]; then
               change="$(gh api "repos/$REPO/compare/$BASE...$SHA" --jq 'if .ahead_by == 1 and (.files | length > 0 and length < 300 and all(.[];
-                .status == "modified" and (.filename | test("\\Arules_flutter/(README[.]md|docs/(ARCHITECTURE|dependencies)[.]md|flutter/tests/dependency_floors[.]json|([^/]+/)*MODULE[.]bazel)\\z|\\Aexamples/[^/]+/MODULE[.]bazel\\z"))))
+                .status == "modified" and (.filename | test("\\Arules_flutter/(README[.]md|docs/(ARCHITECTURE|dependencies)[.]md|flutter/tests/dependency_floors[.]json|tools/init/lib/src/defaults[.]dart|([^/]+/)*MODULE[.]bazel)\\z|\\Arules_dart/dart/private/init/lib/src/defaults[.]dart\\z|\\Aexamples/[^/]+/MODULE[.]bazel\\z"))))
                 then "floor" else "other" end')"
               want=floor
             else

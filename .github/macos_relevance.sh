@@ -14,7 +14,8 @@
 # DEFAULT-DENY: a path is inert only when a line of macos_inert_paths.txt (next to this
 # script) says so for the module; its header gives the format and the evidence. A
 # `floor` line makes a path inert only when its diff has the shape of a floor commit
-# (the `ai_rules_dart` version line; the floor table's floor/current/resolved lines).
+# (the `ai_rules_dart` version line; the floor table's floor/current/resolved lines;
+# the initializers' default version constants).
 # Renames count as a delete and an add, so both paths are judged.
 #
 # Used by the Full workflows' dedupe jobs (macos_skip.sh).
@@ -84,6 +85,7 @@ floor_shaped() {
   case "$shape" in
     dep) re='^[-+]bazel_dep\(name = "ai_rules_dart", version = "[0-9]+\.[0-9]+\.[0-9]+"(, repo_name = "rules_dart")?\)$' ;;
     json) re='^[-+][[:space:]]*"(floor|current|resolved)": "[0-9]+\.[0-9]+\.[0-9]+",?$' ;;
+    dart) re="^[-+]const String defaultRulesDartVersion = '[0-9]+\\.[0-9]+\\.[0-9]+';$" ;;
     *) die "$rules_file: unknown floor shape '$shape'" ;;
   esac
   lines="$(git diff -U0 --no-renames "$base" "$head" -- "$path" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ' || true)"

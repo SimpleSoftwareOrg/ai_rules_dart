@@ -156,6 +156,22 @@ case "$1 $2" in
   "floor check") cat "$root/rules_flutter/FLOOR" ;;
   "floor set")
     printf '%s\n' "$version" >"$root/rules_flutter/FLOOR"
+    if [ -f "$root/rules_dart/dart/private/init/lib/src/defaults.dart" ]; then
+      python3 - "$root/rules_dart/dart/private/init/lib/src/defaults.dart" "$version" <<'PYCODE'
+import re
+import sys
+path, version = sys.argv[1:]
+with open(path, encoding="utf-8") as f:
+    text = f.read()
+text = re.sub(
+    r"const String defaultRulesDartVersion = '[^']*';",
+    "const String defaultRulesDartVersion = '" + version + "';",
+    text,
+)
+with open(path, "w", encoding="utf-8") as f:
+    f.write(text)
+PYCODE
+    fi
     if [ -f "$root/rules_flutter/README.md" ]; then
       [ -n "$integrity" ] || { echo "floor set needs --integrity" >&2; exit 1; }
       python3 - "$root/rules_flutter/README.md" "$version" "$integrity" <<'PYCODE'
@@ -195,11 +211,16 @@ PYCODE
     files="$(git -C "$root" diff --name-only "$base" "$head" | sort)"
     want=""
     [ ! -d "$root/examples" ] || want="$(printf '%s\n' "$want"; (cd "$root" && git ls-files examples | grep -E '^examples/[^/]+/MODULE.bazel$' || true))"
+    [ ! -f "$root/rules_dart/dart/private/init/lib/src/defaults.dart" ] || want="$(printf '%s\n' "$want"; echo rules_dart/dart/private/init/lib/src/defaults.dart)"
     want="$( (printf '%s\n' "$want"; echo rules_flutter/FLOOR; [ ! -f "$root/rules_flutter/README.md" ] || echo rules_flutter/README.md) | sed '/^$/d' | sort -u )"
     ok=true
     [ -f "$FAKE_DATA/noverify" ] && ok=false
     [ "$files" = "$want" ] || ok=false
     [ "$(git -C "$root" show "$head:rules_flutter/FLOOR")" = "$version" ] || ok=false
+    if [ -f "$root/rules_dart/dart/private/init/lib/src/defaults.dart" ]; then
+      dart_default="$(git -C "$root" show "$head:rules_dart/dart/private/init/lib/src/defaults.dart")" || ok=false
+      grep -Fq "const String defaultRulesDartVersion = '$version';" <<<"$dart_default" || ok=false
+    fi
     if [ -f "$root/rules_flutter/README.md" ]; then
       readme="$(git -C "$root" show "$head:rules_flutter/README.md")" || ok=false
       [ -n "$integrity" ] || ok=false
@@ -262,7 +283,10 @@ git clone -q "$origin" "$clone" 2>/dev/null
 git -C "$clone" config user.email t@example.invalid
 git -C "$clone" config user.name t
 git -C "$clone" checkout -q -b main
-mkdir -p "$clone/rules_flutter" "$clone/rules_dart/tools" "$clone/examples/dart_server" "$clone/examples/flutter_app"
+mkdir -p "$clone/rules_flutter" "$clone/rules_dart/tools" "$clone/rules_dart/dart/private/init/lib/src" \
+  "$clone/examples/dart_server" "$clone/examples/flutter_app"
+touch "$clone/rules_dart/tools/.keep"
+echo "const String defaultRulesDartVersion = '0.40.0';" >"$clone/rules_dart/dart/private/init/lib/src/defaults.dart"
 echo 0.40.0 >"$clone/rules_flutter/FLOOR"
 cat >"$clone/rules_flutter/README.md" <<'MD'
 <!-- block: start-module -->
@@ -305,7 +329,6 @@ archive_override(
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v0.40.0/rules_dart-v0.40.0.tar.gz"],
 )
 MOD
-touch "$clone/rules_dart/tools/.keep"
 git -C "$clone" add -A
 git -C "$clone" commit -q -m base
 git -C "$clone" push -q origin main
@@ -372,6 +395,8 @@ check "subject" test "$(head -n 1 <<<"$msg")" = "chore(flutter): require ai_rule
 check "changelog trailer" grep -Fqx 'Changelog: Requires `ai_rules_dart` 0.41.0 or newer' <<<"$msg"
 check "bot author" test "$(git -C "$origin" log -1 --format=%an refs/heads/release/floor-0.41.0)" = "github-actions[bot]"
 check "floor written" test "$(git -C "$origin" show refs/heads/release/floor-0.41.0:rules_flutter/FLOOR)" = 0.41.0
+check "Dart init default written" grep -Fqx "const String defaultRulesDartVersion = '0.41.0';" \
+  <<<"$(git -C "$origin" show refs/heads/release/floor-0.41.0:rules_dart/dart/private/init/lib/src/defaults.dart)"
 readme="$(git -C "$origin" show refs/heads/release/floor-0.41.0:rules_flutter/README.md)"
 check "README bazel_dep bumped" grep -Fq 'bazel_dep(name = "ai_rules_dart", version = "0.41.0"' <<<"$readme"
 check "README override strip_prefix" grep -Fq 'strip_prefix = "rules_dart-0.41.0"' <<<"$readme"
