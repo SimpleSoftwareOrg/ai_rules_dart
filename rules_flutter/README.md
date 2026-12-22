@@ -2602,13 +2602,15 @@ Measured on a GitHub-hosted Linux runner (4 CPUs, 16 GB, Flutter 3.47.9) with sm
 | Snapshot action, peak memory | 190 MB | 910 MB |
 | Snapshot on disk | 72 MB | 252 MB |
 
+`bazel test` of 40 widget test files (3 cases each) on such a runner took 23.2 s with `core` and 14.1 s with `compiled` once the snapshot was built, and 23.9 s against 20.1 s when it had to be built too. The machine's peak memory use rose from 5.3 to 6.0 GB. After an edit, one widget test file took 1.7 s against 1.3 s.
+
 Leave it off:
 
 - on a machine with less than 2 GB of RAM per CPU (`--local_test_jobs=N` runs fewer testers at once);
 - when most test files are plain `test()`: each tester holds over 100 MB more to save 0.07 s;
 - on CI without a cache and with fewer than about 35 widget test files on 4 CPUs: the slower snapshot action costs more than the tests save.
 
-`bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect on Windows or with `--@rules_flutter//flutter:test_snapshot=false`. macOS: not measured.
+`bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect on Windows or with `--@rules_flutter//flutter:test_snapshot=false`. On a hosted macOS runner (M1, 3 CPUs, 7 GB) the 40 files took 38.7 s against 23.7 s; memory was not measured on macOS.
 
 #### flutter_test_assets
 
