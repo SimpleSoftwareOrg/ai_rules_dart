@@ -137,12 +137,51 @@ dart_test(
     ],
 )
 
-# The quiet VM directory is a faithful SDK layout: tools finding the SDK from
-# the running executable resolve its files.
+# Tools finding the SDK from the running executable resolve its files.
 dart_test(
     name = "quiet_vm_sdk_layout_test",
     size = "small",
     main = "quiet_vm_sdk_layout_test.dart",
+)
+
+dart_test(
+    name = "quiet_vm_spawn_uri_test",
+    size = "small",
+    main = "quiet_vm_spawn_uri_test.dart",
+)
+
+[
+    dart_binary(
+        name = "quiet_vm_probe_" + name,
+        testonly = True,
+        compile_mode = mode,
+        launcher = mode == "kernel",
+        main = "quiet_vm_maps_probe.dart",
+        target_compatible_with = ["@platforms//os:linux"],
+    )
+    for name, mode in [
+        ("kernel", "kernel"),
+        ("jit", "jit-snapshot"),
+    ]
+]
+
+dart_test(
+    name = "quiet_vm_service_isolate_test",
+    size = "small",
+    srcs = ["quiet_vm_maps_probe.dart"],
+    args = [
+        "$(rlocationpath :quiet_vm_probe_kernel)",
+        "$(rlocationpath :quiet_vm_probe_jit)",
+        "$(rlocationpath quiet_vm_maps_probe.dart)",
+    ],
+    data = [
+        "quiet_vm_maps_probe.dart",
+        ":quiet_vm_probe_jit",
+        ":quiet_vm_probe_kernel",
+    ],
+    main = "quiet_vm_service_isolate_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = ["//dart/runfiles"],
 )
 
 dart_test_tags_test_suite(name = "dart_test_tags_test")

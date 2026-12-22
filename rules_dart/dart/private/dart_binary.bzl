@@ -337,13 +337,20 @@ def _binary_snapshot_outputs(ctx, result):
     )
     template = ctx.file._snapshot_launcher_bat if result.is_windows else ctx.file._snapshot_launcher_sh
     runner_files = quiet_vm.files if quiet_vm != None else [runner]
+    if quiet_vm != None:
+        # The launcher reports this `dart` where the quiet VM's link to it does not lead into the SDK.
+        runner_files = runner_files + [result.dart_sdk_info.dart]
 
-    # The runfiles manifest names the quiet VM's directory and none of the files in it.
-    quiet_vm_dir = quiet_vm.files[0].short_path if quiet_vm != None else ""
+    # On Windows the quiet VM is one directory, and the runfiles manifest names none of the files in it.
+    quiet_vm_dir = quiet_vm.files[0].short_path if quiet_vm != None and quiet_vm.files[0].is_directory else ""
+    in_dir = quiet_vm_dir != ""
+    runner_file = runner_files[0] if quiet_vm == None or in_dir else quiet_vm.dart
     substitutions = snapshot_launcher_substitutions({
-        "@RULES_DART_RUNNER@": runfiles_path(runner_files[0], ctx.workspace_name),
-        "@RULES_DART_RUNNER_IN_DIR@": quiet_vm.dart.short_path.removeprefix(quiet_vm_dir) if quiet_vm != None else "",
-        "@RULES_DART_CLI_IN_DIR@": quiet_vm.cli.short_path.removeprefix(quiet_vm_dir) if quiet_vm != None else "",
+        "@RULES_DART_RUNNER@": runfiles_path(runner_file, ctx.workspace_name),
+        "@RULES_DART_RUNNER_IN_DIR@": quiet_vm.dart.short_path.removeprefix(quiet_vm_dir) if in_dir else "",
+        "@RULES_DART_CLI_IN_DIR@": quiet_vm.cli.short_path.removeprefix(quiet_vm_dir) if in_dir else "",
+        "@RULES_DART_CLI@": runfiles_path(quiet_vm.cli, ctx.workspace_name) if quiet_vm != None and not in_dir else "",
+        "@RULES_DART_SDK_CLI@": runfiles_path(result.dart_sdk_info.dart, ctx.workspace_name) if quiet_vm != None and not in_dir else "",
         "@RULES_DART_SNAPSHOT@": runfiles_path(result.output, ctx.workspace_name),
         "@RULES_DART_VM_OPTIONS_FILE@": runfiles_path(vm_options_file, ctx.workspace_name),
         "@RULES_DART_LEGACY_SERVICE@": "1" if quiet_vm != None and quiet_vm.legacy_service else "",
@@ -418,11 +425,13 @@ def _binary_launcher_outputs(ctx, result):
     if quiet_vm != None:
         config["dart_cli"] = runfiles_path(quiet_vm.cli, ctx.workspace_name)
         config["dart_cli_exec"] = quiet_vm.cli.path
+        config["dart_sdk_cli"] = runfiles_path(result.dart_sdk_info.dart, ctx.workspace_name)
+        config["dart_sdk_cli_exec"] = result.dart_sdk_info.dart.path
     ctx.actions.write(
         output = config_file,
         content = json.encode(config),
     )
-    launcher_sdk_files = quiet_vm.files if quiet_vm != None else [result.dart_sdk_info.dart]
+    launcher_sdk_files = (quiet_vm.files if quiet_vm != None else []) + [result.dart_sdk_info.dart]
     runfiles = ctx.runfiles(
         files = ctx.files.data + result.code_asset_libs + [result.output, config_file] + launcher_sdk_files,
         transitive_files = depset(

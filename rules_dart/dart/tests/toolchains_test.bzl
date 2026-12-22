@@ -333,23 +333,20 @@ def _assert_sdk_subsets(env, sdk_info):
         quiet_vm.cli.short_path.endswith(".quiet_vm/bin/dart"),
         "unexpected quiet VM CLI path: %s" % quiet_vm.cli.short_path,
     )
+
+    # The fake SDK has a `dartvm` without `.exe`, so this is the Linux and
+    # macOS shape on every host.
     asserts.equals(
         env,
-        1,
-        len(quiet_vm.files),
-        "the quiet VM is one tree artifact directory",
+        ["dart", "dartvm", "kernel-service.dart.snapshot"],
+        sorted([f.basename for f in quiet_vm.files]),
+        "the quiet VM is the copied VM and the files it looks for beside itself",
     )
-    if quiet_vm.files:
-        asserts.true(
-            env,
-            quiet_vm.files[0].is_directory,
-            "the quiet VM output is a directory tree artifact",
-        )
-        asserts.true(
-            env,
-            quiet_vm.files[0].short_path.endswith(".quiet_vm"),
-            "unexpected quiet VM directory: %s" % quiet_vm.files[0].short_path,
-        )
+    asserts.false(
+        env,
+        any([f.is_directory for f in quiet_vm.files]),
+        "the quiet VM outputs are single files",
+    )
     asserts.false(
         env,
         quiet_vm.legacy_service,
@@ -371,9 +368,9 @@ def _sdk_toolchain_macro_native_test_impl(ctx):
     if quiet_actions:
         asserts.equals(
             env,
-            [f.short_path for f in sdk_info.quiet_vm.files],
+            [sdk_info.quiet_vm.dart.short_path],
             [f.short_path for f in quiet_actions[0].outputs.to_list()],
-            "the quiet VM action writes the quiet VM directory tree artifact",
+            "the quiet VM action writes the copied VM alone; the rest are symlink actions",
         )
     return analysistest.end(env)
 

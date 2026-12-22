@@ -9,8 +9,8 @@ set -euo pipefail
 runner_rlocation='@RULES_DART_RUNNER@'
 snapshot_rlocation='@RULES_DART_SNAPSHOT@'
 vm_options_rlocation='@RULES_DART_VM_OPTIONS_FILE@'
-runner_in_dir='@RULES_DART_RUNNER_IN_DIR@'
-cli_in_dir='@RULES_DART_CLI_IN_DIR@'
+cli_rlocation='@RULES_DART_CLI@'
+sdk_cli_rlocation='@RULES_DART_SDK_CLI@'
 legacy_service='@RULES_DART_LEGACY_SERVICE@'
 
 # Resolves a runfiles-relative key. The lookup order matches the Windows
@@ -67,9 +67,26 @@ runner="$(resolve_runfile "$runner_rlocation")"
 snapshot="$(resolve_runfile "$snapshot_rlocation")"
 vm_options_file="$(resolve_runfile "$vm_options_rlocation")"
 resolved_flags=()
-if [[ -n "$cli_in_dir" ]]; then
-  cli="$runner$cli_in_dir"
-  resolved_flags=("--resolved_executable_name=$cli" "--executable_name=$cli")
+# The quiet VM's `dart` links to the SDK's, which the VM reports as
+# `Platform.resolvedExecutable`. `--executable_name` keeps naming the link: the
+# VM looks for the service isolate's snapshot beside it. Where the link does not
+# lead into a SDK, the `dart` in the runfiles is both.
+if [[ -n "$cli_rlocation" ]]; then
+  cli="$(resolve_runfile "$cli_rlocation")"
+  target="$cli"
+  while [[ -L "$target" ]]; do
+    link="$(readlink "$target")"
+    case "$link" in
+      /*) target="$link" ;;
+      *) target="${target%/*}/$link" ;;
+    esac
+  done
+  if [[ -f "${target%/*/*}/version" ]]; then
+    resolved_flags=("--resolved_executable_name=$target" "--executable_name=$cli")
+  else
+    sdk_cli="$(resolve_runfile "$sdk_cli_rlocation")"
+    resolved_flags=("--resolved_executable_name=$sdk_cli" "--executable_name=$sdk_cli")
+  fi
 fi
 vm_options=()
 service_requested=0
@@ -103,4 +120,4 @@ legacy_flags=()
 if [[ "$service_requested" == 1 ]]; then
   legacy_flags=(--disable-experimental-vm-service --no-dds)
 fi
-exec "$runner$runner_in_dir" ${resolved_flags[@]+"${resolved_flags[@]}"} ${legacy_flags[@]+"${legacy_flags[@]}"} ${vm_options[@]+"${vm_options[@]}"} "$snapshot" "$@"
+exec "$runner" ${resolved_flags[@]+"${resolved_flags[@]}"} ${legacy_flags[@]+"${legacy_flags[@]}"} ${vm_options[@]+"${vm_options[@]}"} "$snapshot" "$@"
