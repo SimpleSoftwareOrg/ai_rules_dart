@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library", "dart_test", "dart_test_group")
 
 exports_files(["pubspec.lock"])
 
@@ -162,4 +162,38 @@ dart_test(
     include_tags = ["smoke"],
     main = "test/tags_test.dart",
     deps = ["@pub_deps//:test"],
+)
+
+# The same files run again in one process, one at a time and then together: a
+# runner VM without `--packages` hung on the second file.
+_GROUPED = [
+    ":dup_nested_test",
+    ":example_test",
+    ":split_test",
+]
+
+dart_test_group(
+    name = "group_serial_test",
+    size = "small",
+    concurrency = 1,
+    tests = _GROUPED,
+)
+
+dart_test_group(
+    name = "group_test",
+    size = "small",
+    tests = _GROUPED,
+)
+
+# Fails on purpose, as `exit_test` does: one member's `exit()` ends the process
+# for all of them.
+dart_test_group(
+    name = "group_exit_test",
+    size = "small",
+    concurrency = 1,
+    tags = ["manual"],
+    tests = [
+        ":example_test",
+        ":exit_test",
+    ],
 )

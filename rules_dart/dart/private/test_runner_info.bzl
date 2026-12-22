@@ -20,3 +20,23 @@ DartTestRunnerSnapshotInfo = provider(
         "snapshot": "File or None: the snapshot, written by the exec SDK's `dart`.",
     },
 )
+
+DartTestSuiteInfo = provider(
+    doc = "What `dart_test_group` needs to run a `dart_test`'s kernel in one `package:test` process with others. " +
+          "A `dart_test` returns it when it runs under the `package:test` runner.",
+    fields = {
+        "dill": "File: the linked kernel of the test.",
+        "base_dill": "File or None: the shared kernel `dill` is a delta against.",
+        "test_path": "str: the test's path as the runner names it.",
+        "main": "File: the test's source, which the runner reads for its annotations.",
+        "package_roots": "File: the packages of the runtime package config.",
+        "runner": "File: the `package:test` runner.",
+        "project_dir": "str or None: the directory the test runs in, as `RULES_DART_TEST_PROJECT_DIR` names it.",
+        "launcher_env": "dict: the launcher variables that choose the VM and the cases (runner, VM, tags).",
+        "env": "dict: the test's `env`, with locations expanded.",
+        "env_inherit": "list of str: the test's `env_inherit`.",
+        "args": "list of str: the test's `args`.",
+        "has_code_assets": "bool: whether the test ships native code assets.",
+        "runfiles": "runfiles: everything the test needs at run time.",
+    },
+)

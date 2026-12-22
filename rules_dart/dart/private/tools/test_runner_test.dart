@@ -14,6 +14,7 @@ import 'test_runner.dart'
         browserTestPlatform,
         concatenateFiles,
         directVmCommand,
+        groupExitMessage,
         junitXml,
         parseLauncherArgs,
         precompiledWithPackageConfig,
@@ -21,7 +22,9 @@ import 'test_runner.dart'
         suiteVmCommand,
         unfinishedTests,
         vmFlagsFor,
-        withEarlyExitErrors;
+        withEarlyExitErrors,
+        withEarlyExitGroupErrors;
+import 'test_runner_group.dart';
 import 'test_runner_packages.dart';
 import 'vm_options.dart'
     show debugPlainMainVmFlags, debugVmServiceFlags, vmServiceListeningLine;
@@ -49,6 +52,7 @@ void main(List<String> args) {
   _concurrentPackageConfigTests(launcher, args);
   _concatenateFilesTests();
   _unfinishedTestsTests();
+  _groupTests();
 
   Future<Process> start(
     List<String> fixtureArgs, {
@@ -1852,5 +1856,149 @@ void _concatenateFilesTests() {
       expect(target.existsSync(), isFalse);
       expect(target.parent.listSync(), isEmpty);
     });
+  });
+}
+
+/// The tests for what only a `dart_test_group` does.
+void _groupTests() {
+  Map<String, Object?> suite(int id, String path) => {
+    'type': 'suite',
+    'suite': {'id': id, 'path': path},
+  };
+  Map<String, Object?> group(int suiteId, int testCount) => {
+    'type': 'group',
+    'group': {'suiteID': suiteId, 'parentID': null, 'testCount': testCount},
+  };
+  Map<String, Object?> start(int id, int suiteId, String name) => {
+    'type': 'testStart',
+    'test': {
+      'id': id,
+      'suiteID': suiteId,
+      'name': name,
+      'groupIDs': name.startsWith('loading ') ? <int>[] : [0],
+    },
+    'time': 0,
+  };
+  Map<String, Object?> done(int id, {String result = 'success'}) => {
+    'type': 'testDone',
+    'testID': id,
+    'result': result,
+    'hidden': false,
+    'time': 4,
+  };
+  List<String> report(List<Map<String, Object?>> events) => [
+    for (final event in events) jsonEncode(event),
+  ];
+
+  test('the group command line takes every path and the concurrency', () {
+    final List<String> command = suiteCommand(
+      runner: 'runner',
+      precompiled: 'pre',
+      testPath: 'test/a_test.dart',
+      morePaths: ['test/b_test.dart'],
+      concurrency: 4,
+      report: 'r.json',
+      env: {},
+      seed: null,
+    );
+    expect(command.sublist(command.length - 3), [
+      '--concurrency=4',
+      'test/a_test.dart',
+      'test/b_test.dart',
+    ]);
+  });
+
+  test('a report with one suite gives the same XML by either name', () {
+    final List<String> one = report([
+      suite(0, 'test/a_test.dart'),
+      start(1, 0, 'a'),
+      done(1),
+    ]);
+    expect(
+      junitXml(one, suiteName: null),
+      junitXml(one, suiteName: 'test/a_test.dart'),
+    );
+  });
+
+  test('a report with three suites gives one testsuite per file', () {
+    final String xml = junitXml(
+      report([
+        suite(0, 'test/a_test.dart'),
+        suite(1, 'test/b_test.dart'),
+        suite(2, 'test/c_test.dart'),
+        start(1, 0, 'a'),
+        start(2, 2, 'c'),
+        start(3, 1, 'b'),
+        done(1),
+        done(2, result: 'failure'),
+        done(3),
+      ]),
+      suiteName: null,
+    );
+    expect(
+      RegExp('<testsuite name="([^"]*)"').allMatches(xml).map((m) => m[1]),
+      ['test/a_test.dart', 'test/b_test.dart', 'test/c_test.dart'],
+    );
+    expect(
+      xml,
+      contains(
+        '<testsuite name="test/c_test.dart" tests="1" failures="1" errors="0"',
+      ),
+    );
+  });
+
+  test('a file is complete when its tests finished or it did not load', () {
+    final events = <Map<String, Object?>>[
+      suite(0, 'test/whole_test.dart'),
+      suite(1, 'test/part_test.dart'),
+      suite(2, 'test/broken_test.dart'),
+      start(1, 0, 'loading test/whole_test.dart'),
+      group(0, 1),
+      start(2, 0, 'w'),
+      done(2),
+      group(1, 2),
+      start(3, 1, 'p'),
+      done(3),
+      start(4, 2, 'loading test/broken_test.dart'),
+      done(4, result: 'error'),
+    ];
+    expect(
+      filesWithoutResult(events.cast<Map<String, dynamic>>(), [
+        'test/whole_test.dart',
+        'test/part_test.dart',
+        'test/broken_test.dart',
+        'test/unseen_test.dart',
+      ]),
+      ['test/part_test.dart', 'test/unseen_test.dart'],
+    );
+  });
+
+  test('the XML of a group that ended early shows an error', () {
+    final List<String> whole = report([
+      suite(0, 'test/a_test.dart'),
+      start(1, 0, 'a'),
+      done(1),
+    ]);
+    String xmlOf(List<String> missing) => junitXml(
+      withEarlyExitGroupErrors(whole, [], missing, ['test/a_test.dart']),
+      suiteName: null,
+    );
+    expect(xmlOf([]), contains('tests="2" failures="0" errors="1"'));
+    expect(
+      xmlOf(['test/b_test.dart']),
+      contains(
+        '<testsuite name="test/b_test.dart" tests="1" failures="0" errors="1"',
+      ),
+    );
+  });
+
+  test('a group that ends early names its files', () {
+    expect(
+      groupExitMessage(['test/b_test.dart'], [(id: 1, name: 'x', time: 0)]),
+      contains(
+        'No complete result for:\n  test/b_test.dart\n'
+        'Running when it ended:\n  x',
+      ),
+    );
   });
 }

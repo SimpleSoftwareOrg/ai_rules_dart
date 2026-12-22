@@ -206,6 +206,65 @@ the cases after it never run. The log names the cases that had started and did
 not finish, as far as the report got: an `exit()` can take the report's last
 lines with it, and then no name is known. `dart test` passes such a run.
 
+## Many files in one process (`dart_test_group`, experimental)
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_test", "dart_test_group")
+
+[dart_test(
+    name = name,
+    size = "small",
+    main = "test/%s.dart" % name,
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+) for name in ["a_test", "b_test"]]
+
+dart_test_group(
+    name = "all_tests",
+    size = "medium",
+    tests = [":a_test", ":b_test"],
+)
+```
+
+A group runs its members' files in one `package:test` process, as `dart test`
+does. It compiles nothing: it uses the kernels of the members. What one test
+process costs to start is paid once.
+
+**Use it** for many small files that run together anyway: CI without cached
+test results, or after a change that reaches most of them. For 20 files on a
+4-CPU Linux runner such a run took 35 to 41 % less time and 46 to 50 % less CPU
+than separate targets (`concurrency = 4`; with 1 it saves CPU and no time).
+
+**Do not use it** for the loop of editing and testing. After an edit of one test
+file the group runs all its files again, where separate targets run that one.
+The whole `bazel test` command then took:
+
+| files | separate targets | group        |
+| ----- | ---------------- | ------------ |
+| 5     | 0.6 to 0.7 s     | 0.8 to 1.0 s |
+| 20    | 0.6 to 0.7 s     | 1.5 to 2.7 s |
+
+It also gains nothing for one file, or for a few files that each run long.
+
+- The files share a process. A file that calls `exit()` fails the whole group,
+  and `Directory.current` set by one file is seen by the others, at every
+  `concurrency`.
+- `concurrency` (default 4) is how many files run at a time. The target
+  reserves as many CPUs.
+- `--test_filter`, `shard_count`, the ordering seed and `test.xml` (one
+  `testsuite` per file) work as for one test. Set `size`, `timeout`, `flaky` and
+  execution tags on the group: the members' do not apply to it.
+- Members share the runner, the `pubspec` directory, `include_tags`,
+  `exclude_tags`, `env` and `env_inherit`. A member with `args` or native code
+  assets is refused.
+- `--debug` and coverage stay with the separate targets: `bazel run` the file's
+  own target. A group writes no coverage.
+
+`//...` matches the group and its members, so it runs every file twice. Tag
+either `manual`. With the group `manual` and named by CI, `bazel test //...` on
+your machine runs the separate targets. With the members `manual`, as above,
+`bazel coverage //...` skips them.
+
 ## Tests that fail only sometimes
 
 ```sh

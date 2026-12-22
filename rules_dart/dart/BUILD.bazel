@@ -403,6 +403,7 @@ bzl_library(
         "//dart/private:dart_package_member",
         "//dart/private:dart_package_metadata",
         "//dart/private:dart_test",
+        "//dart/private:dart_test_group",
         "//dart/private:dart_web_application",
         "//dart/private:dart_web_test",
         "//dart/private:project_defaults",

@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 6
+    min_tests_executed: 8
   - name: sibling shared source is refused
     run: bazel build //:dup_sibling_test
     expect:
@@ -16,3 +16,10 @@ commands:
       non_zero: true
       output_contains:
         - "test/exit_test.dart did not run to the end"
+  - name: a group member that calls exit fails the group
+    run: bazel test --test_output=errors //:group_exit_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "the group did not run to the end"
+        - "test/exit_test.dart"

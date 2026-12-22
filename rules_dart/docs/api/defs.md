@@ -12,6 +12,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
 - `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
+- `dart_test_group`: Experimental. Runs several `dart_test` files in one `package:test` process.
 - `dart_web_test`: Runs a `package:test` suite in headless Chrome (dart2js).
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
@@ -47,6 +48,7 @@ Load this file from your BUILD files to access the following rules:
 - [`dart_build_runner`](#dart_build_runner)
 - [`dart_library`](#dart_library)
 - [`dart_test`](#dart_test)
+- [`dart_test_group`](#dart_test_group)
 
 ## `build_runner_sdk_summary`
 
@@ -625,3 +627,39 @@ Forwards keyword arguments to `dart_test`.
 | `package_name` | `STRING` | No | `""` | The Dart package this executable is part of. Optional: set it (or `language_version`, or `package`) only to make this target a member of a package rooted at its Bazel package directory, as a `dart_library` there would be; left unset, the target contributes no package and its entrypoint takes the version of the package whose root contains it. Defaults to the last component of the Bazel package path when only `language_version` is set. Must agree with every package in `deps` that shares its name or root. Set this or `package`, not both. |
 | `pubspec` | `LABEL` | No | `None` | The project's `pubspec.yaml`. The test runs in its directory, as `dart test` runs a test in its package's, so a file is read by a path relative to the project (`File('test/fixtures/x.json')`). Set by the `dart_test` macro for a test in a project's own package. Without it the test runs in the runfiles root of the main repository. |
 | `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files that are part of this test's package but not reachable via `deps`. |
+
+## `dart_test_group`
+
+*Macro* · **Experimental**
+
+```starlark
+load("@rules_dart//dart:defs.bzl", "dart_test_group")
+
+dart_test_group(name, concurrency = 4, tags = [], **kwargs)
+```
+
+Experimental. Runs the files of several `dart_test` targets in one `package:test` process.
+
+For full runs of many small files: what a test process costs to start is
+paid once, not once per file. Each file keeps its own isolate, annotations
+and results. The group compiles nothing and reuses the members' kernels.
+A file that calls `exit()` or changes `Directory.current` affects the
+others. An edit of one file reruns every file of the group, so keep the
+separate targets for editing: the members stay targets of their own.
+
+### Parameters
+
+| Parameter | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | The target's name. |
+| `concurrency` | No | `4` | Experimental. How many files run at a time. Over 1, the target gets a `cpu:<concurrency>` tag, so Bazel reserves as many CPUs. |
+| `tags` | No | `[]` | The target's tags. |
+| `**kwargs` | No | — | `tests`, the `dart_test` targets, and the common test attributes (`size`, `timeout`, `shard_count`, `flaky`). |
+
+### Attributes forwarded via `**kwargs`
+
+Forwards keyword arguments to `dart_group_test`.
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `tests` | `LABEL_LIST` | Yes | — | Experimental. The `dart_test` targets whose files run in this group. Each must depend on `package:test`, and they must share the runner, project directory, tag selectors, `env` and `env_inherit`. |

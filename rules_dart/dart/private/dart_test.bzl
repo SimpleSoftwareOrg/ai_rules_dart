@@ -56,7 +56,7 @@ load(
 load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
 load("//dart/private:package_files.bzl", "collect_transitive_package_files")
 load("//dart/private:test_package_roots.bzl", "write_package_roots")
-load("//dart/private:test_runner_info.bzl", "DartTestRunnerInfo")
+load("//dart/private:test_runner_info.bzl", "DartTestRunnerInfo", "DartTestSuiteInfo")
 
 # `//docs` extracts the rule's attribute docs (the macro of `//dart:defs.bzl` has none).
 visibility(["//dart/...", "//docs"])
@@ -140,10 +140,12 @@ def _dart_test_impl(ctx):
     if ctx.file.pubspec:
         # The VM runs in the project's directory, as under `dart test`.
         env["RULES_DART_TEST_PROJECT_DIR"] = _project_dir(ctx)
+    user_env = {}
     for key, value in ctx.attr.env.items():
         if key.startswith("RULES_DART_"):
             fail("%s: `env` cannot set %s; rules_dart uses the RULES_DART_ prefix to drive the test" % (ctx.label, key))
-        env[key] = ctx.expand_location(value, ctx.attr.data)
+        user_env[key] = ctx.expand_location(value, ctx.attr.data)
+    env.update(user_env)
     executable, env_info, tool_runfiles = create_test_executable(
         ctx,
         ctx.attr._tool,
@@ -180,7 +182,25 @@ def _dart_test_impl(ctx):
     for data_dep in ctx.attr.data:
         runfiles = runfiles.merge(data_dep[DefaultInfo].default_runfiles)
 
-    return [
+    suite_info = []
+    if runner:
+        suite_info.append(DartTestSuiteInfo(
+            dill = dill,
+            base_dill = kernel.base_dill,
+            test_path = _test_path(ctx),
+            main = ctx.file.main,
+            package_roots = package_roots,
+            runner = runner,
+            project_dir = env.get("RULES_DART_TEST_PROJECT_DIR"),
+            launcher_env = {key: env[key] for key in _SHARED_LAUNCHER_ENV if key in env},
+            env = user_env,
+            env_inherit = ctx.attr.env_inherit,
+            args = ctx.attr.args,
+            has_code_assets = bool(kernel.runtime_libs),
+            runfiles = runfiles,
+        ))
+
+    return suite_info + [
         DefaultInfo(executable = executable, runfiles = runfiles),
         env_info,
         # See `dart_binary`: analyzable and fixable without becoming a valid
@@ -197,6 +217,18 @@ def _dart_test_impl(ctx):
         ),
         OutputGroupInfo(_validation = executable_import_check(ctx, own.record, linked = True)),
     ]
+
+# The launcher variables of a test that name no single suite: a group's members
+# must agree on them, and the group runs with them.
+_SHARED_LAUNCHER_ENV = [
+    "RULES_DART_DART",
+    "RULES_DART_DART_CLI",
+    "RULES_DART_LEGACY_VM_SERVICE",
+    "RULES_DART_TEST_RUNNER",
+    "RULES_DART_TEST_PROJECT_DIR",
+    "RULES_DART_INCLUDE_TAGS",
+    "RULES_DART_EXCLUDE_TAGS",
+]
 
 def _coverage_map(ctx, packages):
     """Writes the map from the source URIs the VM reports to exec paths.
@@ -501,7 +533,7 @@ def _test_vm_transition_impl(settings, _attr):
         return {_VM_PRODUCT: settings[_VM_PRODUCT]}
     return {_VM_PRODUCT: False}
 
-_test_vm_transition = transition(
+test_vm_transition = transition(
     implementation = _test_vm_transition_impl,
     inputs = [_TEST_MODULE_ASPECT, _VM_PRODUCT],
     outputs = [_VM_PRODUCT],
@@ -624,7 +656,7 @@ _DART_TEST_DOC = (
 
 dart_test = rule(
     implementation = _dart_test_impl,
-    cfg = _test_vm_transition,
+    cfg = test_vm_transition,
     attrs = _DART_TEST_ATTRS,
     test = True,
     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS + COVERAGE_MAP_TOOLCHAINS,
@@ -633,7 +665,7 @@ dart_test = rule(
 
 from_pubspec_dart_test = rule(
     implementation = _dart_test_impl,
-    cfg = _test_vm_transition,
+    cfg = test_vm_transition,
     attrs = _DART_TEST_ATTRS | PUBSPEC_IDENTITY_ATTRS,
     test = True,
     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS + COVERAGE_MAP_TOOLCHAINS,
@@ -642,7 +674,7 @@ from_pubspec_dart_test = rule(
 
 dart_test_kernel = rule(
     implementation = _dart_test_kernel_impl,
-    cfg = _test_vm_transition,
+    cfg = test_vm_transition,
     attrs = _SHARED_TEST_ATTRS | {
         "deps": attr.label_list(
             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
