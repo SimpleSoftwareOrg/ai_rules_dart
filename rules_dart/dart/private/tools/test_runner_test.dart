@@ -17,7 +17,8 @@ import 'test_runner.dart'
         parseLauncherArgs,
         precompiledWithPackageConfig,
         suiteCommand,
-        suiteVmCommand;
+        suiteVmCommand,
+        vmFlagsFor;
 import 'test_runner_packages.dart';
 import 'vm_options.dart'
     show debugPlainMainVmFlags, debugVmServiceFlags, vmServiceListeningLine;
@@ -819,7 +820,52 @@ void _coverageIsolationTests(String launcher, List<String> args) {
       expect(lines, hasLength(1), reason: run.stdout);
       final Object? vmArgs = jsonDecode(lines.single);
       expect(vmArgs, isNot(contains('--no-dds')));
+      expect(vmArgs, isNot(contains('--disable-experimental-vm-service')));
       expect(vmArgs, everyElement(isNot(startsWith('--enable-vm-service'))));
+    },
+  );
+
+  test(
+    'RULES_DART_DART_CLI makes the VM report that CLI as its executable',
+    () async {
+      final _Run run = await _launch(
+        launcher,
+        const ['resolved-executable-probe'],
+        {
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': args[1],
+          'RULES_DART_TEST_RUNNER': '',
+          'RULES_DART_DART_CLI': args[2],
+        },
+      );
+      expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
+      final String expected = File(Runfiles.create().rlocation(args[2]))
+          .absolute
+          .path;
+      expect(run.stdout.trim(), 'resolved:$expected');
+    },
+  );
+
+  test('DART_VM_OPTIONS asking for a service adds legacy service flags to the quiet VM', () {
+    expect(
+      vmFlagsFor(null, {
+        'RULES_DART_LEGACY_VM_SERVICE': '1',
+        'DART_VM_OPTIONS': '--enable-vm-service=0',
+      }),
+      containsAll(['--disable-experimental-vm-service', '--no-dds']),
+    );
+  });
+
+  test(
+    'DART_VM_OPTIONS without a service option adds no legacy service flags',
+    () {
+      expect(
+        vmFlagsFor(null, {
+          'RULES_DART_LEGACY_VM_SERVICE': '1',
+          'DART_VM_OPTIONS': '--enable-asserts',
+        }),
+        isEmpty,
+      );
     },
   );
 

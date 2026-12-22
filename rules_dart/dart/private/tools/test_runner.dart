@@ -101,6 +101,10 @@ Future<void> main(List<String> args) async {
   } else {
     dill = File(r.rlocation(dillKey!)).absolute.path;
   }
+  final String? dartCliKey = env['RULES_DART_DART_CLI'];
+  final String? dartCli = dartCliKey == null || dartCliKey.isEmpty
+      ? null
+      : File(r.rlocation(dartCliKey)).absolute.path;
   final String? manifest = _findManifestFile(env);
   final List<String>? manifestLines = manifest == null
       ? null
@@ -141,6 +145,7 @@ Future<void> main(List<String> args) async {
         workspace: workspace,
         coverage: coverage,
         debug: launcherArgs.debug,
+        dartCli: dartCli,
       ),
     );
   }
@@ -179,6 +184,7 @@ Future<void> main(List<String> args) async {
       debug: launcherArgs.debug,
       coverage: coverage,
       platform: platform,
+      dartCli: dartCli,
     ),
   );
 }
@@ -187,6 +193,15 @@ Future<void> main(List<String> args) async {
 String _testArtifactPath(String root, String path, String suffix) {
   return [root, ...path.split('/')].join(Platform.pathSeparator) + suffix;
 }
+
+/// The VM flags for one run: coverage's collector flags, or the legacy service
+/// flags when the quiet VM is in use and `DART_VM_OPTIONS` asks for a service.
+List<String> vmFlagsFor(CoverageConfig? coverage, Map<String, String> env) =>
+    coverage?.vmFlags ??
+    legacyVmServiceFlags(
+      needed: env['RULES_DART_LEGACY_VM_SERVICE'] == '1',
+      options: splitVmOptions(env['DART_VM_OPTIONS']),
+    );
 
 /// The coverage settings for this run, or null when Bazel asked for none.
 ///
@@ -276,8 +291,10 @@ List<String> directVmCommand({
   required List<String> args,
   bool debug = false,
   List<String> coverageFlags = const [],
+  String? dartCli,
 }) => [
   dart,
+  ...resolvedExecutableFlags(dartCli),
   ...coverageFlags,
   if (debug) ...debugPlainMainVmFlags,
   '--packages=$packageConfig',
@@ -295,6 +312,7 @@ Future<int> _runDirectly(
   required String? workspace,
   required CoverageConfig? coverage,
   required bool debug,
+  required String? dartCli,
 }) async {
   final Map<String, String> env = Platform.environment;
   // A plain `main` has no notion of test cases, so there is nothing to filter,
@@ -340,7 +358,8 @@ Future<int> _runDirectly(
     dill: dill,
     args: args,
     debug: debug,
-    coverageFlags: coverage?.vmFlags ?? const [],
+    coverageFlags: vmFlagsFor(coverage, env),
+    dartCli: dartCli,
   );
   final Process vm = await Process.start(
     command.first,
@@ -448,6 +467,7 @@ Future<int> _runUnderRunner({
   required String? seed,
   required bool debug,
   required CoverageConfig? coverage,
+  required String? dartCli,
   String? platform,
 }) async {
   final Map<String, String> env = Platform.environment;
@@ -556,9 +576,10 @@ Future<int> _runUnderRunner({
     env: env,
     seed: seed,
     debug: debug,
-    coverageFlags: coverage?.vmFlags ?? const [],
+    coverageFlags: vmFlagsFor(coverage, env),
     platform: platform,
     packageConfig: packageConfig,
+    dartCli: dartCli,
   );
 
   final Process vmProcess = await Process.start(
@@ -928,8 +949,10 @@ List<String> suiteVmCommand({
   List<String> coverageFlags = const [],
   String? platform,
   String? packageConfig,
+  String? dartCli,
 }) => [
   dart,
+  ...resolvedExecutableFlags(dartCli),
   ...coverageFlags,
   if (debug) ...debugVmServiceFlags,
   if (packageConfig != null) '--packages=$packageConfig',

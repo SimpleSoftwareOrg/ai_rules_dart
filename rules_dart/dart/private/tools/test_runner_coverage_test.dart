@@ -39,6 +39,14 @@ const _uriMap = {
   'org-dartlang-root:///pkg/lib/b.dart': 'pkg/lib/b.dart',
 };
 
+/// The VM service flags a quiet VM needs when the test starts a VM itself.
+/// They are harmless on SDKs that have the experimental service snapshot.
+const _legacyServiceFlags = <String>[
+  '--ignore-unrecognized-flags',
+  '--disable-experimental-vm-service',
+  '--no-dds',
+];
+
 void main() {
   group('lcovFromCoverage records', () {
     final LcovResult result = lcovFromCoverage(
@@ -1534,6 +1542,7 @@ Future<void> main() async {
         final Process refProc = await Process.start(
           Platform.resolvedExecutable,
           [
+            ..._legacyServiceFlags,
             '--pause-isolates-on-exit',
             '--enable-vm-service=0',
             '--branch-coverage',
@@ -1653,6 +1662,7 @@ void main() {
       // 1. Reference run via package:coverage with checkIgnoredLines: true.
       final refInfo = File('${tmp.path}/ref_service.json');
       final Process refProc = await Process.start(Platform.resolvedExecutable, [
+        ..._legacyServiceFlags,
         '--pause-isolates-on-exit',
         '--enable-vm-service=0',
         '--branch-coverage',

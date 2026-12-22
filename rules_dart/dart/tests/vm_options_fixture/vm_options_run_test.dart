@@ -11,11 +11,11 @@ const _vmOptionsPrefix = 'vm_options=';
 const _serviceMarker = 'The Dart VM service is listening on ';
 
 Future<void> main(List<String> args) async {
-  if (args.length != 7) {
+  if (args.length != 8) {
     stderr.writeln(
       'usage: vm_options_run_test.dart <kernel-no-asserts> <kernel-asserts> '
       '<kernel-flag> <kernel-observe> <jit-no-asserts> <jit-asserts> '
-      '<jit-flag>',
+      '<jit-flag> <jit-observe>',
     );
     exit(64);
   }
@@ -42,6 +42,9 @@ Future<void> main(List<String> args) async {
     );
     _expectVmOption(asserts, kind, 'from vm_options');
     _expectVmOption(flag, kind, 'from --@rules_dart//dart:vm_options');
+    _expectNoLegacyServiceFlags(plain, kind, 'without vm_options');
+    _expectNoLegacyServiceFlags(asserts, kind, 'from vm_options');
+    _expectResolvedExecutable(plain, kind);
 
     if (kind == 'kernel') {
       _expectAssert(
@@ -57,7 +60,22 @@ Future<void> main(List<String> args) async {
     _expectArguments(asserts, kind, ['first', 'second arg']);
   }
 
-  await _expectService(launchers[3]);
+  await _expectService(
+    launchers[3],
+    reason: 'kernel vm_options --enable-vm-service=0',
+  );
+  await _expectService(
+    launchers[7],
+    reason: 'jit-snapshot vm_options --enable-vm-service=0',
+  );
+  await _expectService(
+    launchers[4],
+    reason: 'jit-snapshot RULES_DART_VM_OPTIONS --enable-vm-service=0',
+    environment: {
+      'RULES_DART_VM_OPTIONS':
+          '--enable-vm-service=0 --pause-isolates-on-start',
+    },
+  );
 
   stdout.writeln(
     'PASS: VM options, the VM service and arguments reach both launchers',
@@ -154,6 +172,70 @@ List<String>? _parseVmOptions(String stdout) {
   return null;
 }
 
+void _expectResolvedExecutable(String launcher, String kind) {
+  final ProcessResult result = _run(launcher, const <String>[]);
+  _require(
+    ok: result.exitCode == 0,
+    message:
+        '$kind resolved executable: expected exit 0, got ${result.exitCode}:\n'
+        '${result.stdout}${result.stderr}',
+  );
+  String? resolved;
+  for (final String line in const LineSplitter().convert('${result.stdout}')) {
+    if (line.startsWith('resolved_executable=')) {
+      resolved = line.substring('resolved_executable='.length);
+    }
+  }
+  final String name = resolved == null
+      ? ''
+      : resolved.split(RegExp(r'[\\/]')).last.toLowerCase();
+  _require(
+    ok:
+        resolved != null &&
+        (name == 'dart' || name == 'dart.exe') &&
+        resolved.contains('.quiet_vm'),
+    message:
+        '$kind: expected Platform.resolvedExecutable to name the quiet dart '
+        'CLI, got $resolved',
+  );
+  final ProcessResult command = Process.runSync(resolved!, const <String>[
+    'compile',
+    'js',
+    '--version',
+  ]);
+  _require(
+    ok: command.exitCode == 0,
+    message:
+        '$kind: running a subcommand through Platform.resolvedExecutable '
+        'failed (${command.exitCode}):\n${command.stdout}${command.stderr}',
+  );
+}
+
+void _expectNoLegacyServiceFlags(String launcher, String kind, String reason) {
+  final ProcessResult result = _run(launcher, const <String>[]);
+  _require(
+    ok: result.exitCode == 0,
+    message:
+        '$kind $reason: expected exit 0, got ${result.exitCode}:\n'
+        '${result.stdout}${result.stderr}',
+  );
+  final List<String>? executableArguments = _parseVmOptions('${result.stdout}');
+  _require(
+    ok: executableArguments != null,
+    message:
+        '$kind $reason: program did not print $_vmOptionsPrefix to stdout:\n'
+        '${result.stdout}${result.stderr}',
+  );
+  for (final flag in const ['--disable-experimental-vm-service', '--no-dds']) {
+    _require(
+      ok: !executableArguments!.contains(flag),
+      message:
+          '$kind $reason: expected $flag not in Platform.executableArguments, '
+          'got $executableArguments',
+    );
+  }
+}
+
 void _expectArguments(String launcher, String kind, List<String> arguments) {
   final ProcessResult result = _run(launcher, arguments);
   final expected = 'args=${arguments.map((arg) => '[$arg]').join(',')}';
@@ -165,8 +247,17 @@ void _expectArguments(String launcher, String kind, List<String> arguments) {
   );
 }
 
-Future<void> _expectService(String launcher) async {
-  final Process process = await Process.start(launcher, const <String>[]);
+Future<void> _expectService(
+  String launcher, {
+  String? reason,
+  Map<String, String>? environment,
+}) async {
+  final Process process = await Process.start(
+    launcher,
+    const <String>[],
+    environment: environment,
+    runInShell: Platform.isWindows && launcher.toLowerCase().endsWith('.bat'),
+  );
   final found = Completer<Uri>();
   final stderrText = StringBuffer();
   void checkLine(String line) {
@@ -193,7 +284,7 @@ Future<void> _expectService(String launcher) async {
     final Uri address = await found.future.timeout(
       const Duration(seconds: 30),
       onTimeout: () => throw StateError(
-        'kernel did not print a VM service address:\n$stderrText',
+        '${reason ?? 'VM'} did not print a VM service address:\n$stderrText',
       ),
     );
     final segments = <String>[

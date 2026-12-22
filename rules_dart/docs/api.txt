@@ -367,6 +367,7 @@
 @rules_dart//dart:toolchain.bzl DartSdkInfo field module_compiler
 @rules_dart//dart:toolchain.bzl DartSdkInfo field patched_gen_kernel
 @rules_dart//dart:toolchain.bzl DartSdkInfo field prebuilt_tools
+@rules_dart//dart:toolchain.bzl DartSdkInfo field quiet_vm
 @rules_dart//dart:toolchain.bzl DartSdkInfo field runtime_files
 @rules_dart//dart:toolchain.bzl DartSdkInfo field sdk_root
 @rules_dart//dart:toolchain.bzl DartSdkInfo field target_arch

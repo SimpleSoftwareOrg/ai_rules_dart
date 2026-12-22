@@ -136,6 +136,14 @@ dart_test(
     ],
 )
 
+# The quiet VM directory is a faithful SDK layout: tools finding the SDK from
+# the running executable resolve its files.
+dart_test(
+    name = "quiet_vm_sdk_layout_test",
+    size = "small",
+    main = "quiet_vm_sdk_layout_test.dart",
+)
+
 dart_test_tags_test_suite(name = "dart_test_tags_test")
 
 jit_fallback_test_suite(name = "jit_fallback_test")

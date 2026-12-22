@@ -46,7 +46,13 @@ Future<void> main(List<String> args) async {
   final Map<String, dynamic> config = _readConfig(runfiles);
   final String dart = _resolvePath(config, 'dart', 'dart_exec', runfiles);
   final String dill = _resolvePath(config, 'dill', 'dill_exec', runfiles);
-  final List<String> vmOptions = launchVmOptions(config, env);
+  final String? dartCli = _resolveOptionalPath(
+    config,
+    'dart_cli',
+    'dart_cli_exec',
+    runfiles,
+  );
+  final List<String> vmOptions = launcherVmOptions(config, env);
   for (final (String what, String path) in [
     ('Dart VM', dart),
     ('kernel', dill),
@@ -95,7 +101,12 @@ Future<void> main(List<String> args) async {
   final WindowsJob? job = Platform.isWindows ? adoptJob() : null;
   final Process vm = await Process.start(
     scratch == null ? dart : File(dart).absolute.path,
-    [...vmOptions, scratch == null ? dill : File(dill).absolute.path, ...args],
+    [
+      ...resolvedExecutableFlags(dartCli),
+      ...vmOptions,
+      scratch == null ? dill : File(dill).absolute.path,
+      ...args,
+    ],
     workingDirectory: scratch?.path,
     environment: childEnv.isEmpty ? null : childEnv,
     includeParentEnvironment: false,
@@ -118,6 +129,21 @@ Future<void> main(List<String> args) async {
 }
 
 void _stderrLine(String line) => stderr.writeln('kernel_launcher: $line');
+
+/// The final VM options for a run: [launchVmOptions], preceded by the legacy
+/// VM service flags when the quiet VM is in use and any configured, environment
+/// or `DART_VM_OPTIONS` option asks for a service.
+List<String> launcherVmOptions(
+  Map<String, dynamic> config,
+  Map<String, String> env,
+) {
+  final List<String> options = launchVmOptions(config, env);
+  final List<String> flags = legacyVmServiceFlags(
+    needed: config['legacy_vm_service'] == true,
+    options: [...options, ...splitVmOptions(env['DART_VM_OPTIONS'])],
+  );
+  return [...flags, ...options];
+}
 
 /// Puts the launcher in a kill-on-close job; a failure is reported, not hidden:
 /// the program still runs, but ending the launcher may leave the VM behind.
@@ -485,6 +511,16 @@ Iterable<String> candidateConfigRlocations(String exe) sync* {
       yield '_main/$base.kernel_launcher.json';
     }
   }
+}
+
+String? _resolveOptionalPath(
+  Map<String, dynamic> config,
+  String rlocationKey,
+  String execKey,
+  Runfiles? runfiles,
+) {
+  if (config[rlocationKey] == null && config[execKey] == null) return null;
+  return _resolvePath(config, rlocationKey, execKey, runfiles);
 }
 
 String _resolvePath(

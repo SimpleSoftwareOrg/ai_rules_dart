@@ -113,6 +113,10 @@ all, so a non-service option there also fails analysis. Use a kernel or
 A `jit-snapshot` binary's assert mode is fixed at build time, so
 `--enable-asserts` at launch cannot change it. A compiled `exe` already reads
 `DART_VM_OPTIONS` itself; `RULES_DART_VM_OPTIONS` is for the rules' launchers.
+The kernel and `jit-snapshot` launchers start the VM without its service
+isolate unless an option such as `--observe` or `--enable-vm-service` asks for
+one; the launchers then select the legacy service, which needs no service
+snapshot.
 
 ## Hot reload for servers
 

@@ -16,8 +16,10 @@ import 'kernel_launcher.dart'
         exitStatus,
         forwardedSignals,
         launchVmOptions,
+        launcherVmOptions,
         missingFileMessage,
         stdinIsTerminal;
+import 'vm_options.dart' show resolvedExecutableFlags;
 import 'windows_job.dart' show WindowsJob, WindowsJobException;
 
 /// The program the launcher starts in the signal tests: it binds a port,
@@ -332,6 +334,93 @@ void main() {
     test('an old config and no environment variable yield no options', () {
       expect(launchVmOptions(const {}, const {}), isEmpty);
     });
+
+    test(
+      'a quiet VM gets no legacy service flags without a service option',
+      () {
+        expect(
+          launcherVmOptions({
+            'legacy_vm_service': true,
+            'vm_options': ['--enable-asserts'],
+          }, const {}),
+          ['--enable-asserts'],
+        );
+      },
+    );
+
+    test(
+      'a quiet VM adds legacy service flags for --observe in vm_options',
+      () {
+        expect(
+          launcherVmOptions({
+            'legacy_vm_service': true,
+            'vm_options': ['--observe=0'],
+          }, const {}),
+          ['--disable-experimental-vm-service', '--no-dds', '--observe=0'],
+        );
+      },
+    );
+
+    test('a quiet VM adds legacy service flags for RULES_DART_VM_OPTIONS', () {
+      expect(
+        launcherVmOptions(
+          {'legacy_vm_service': true},
+          {'RULES_DART_VM_OPTIONS': '--enable-asserts --enable-vm-service=0'},
+        ),
+        [
+          '--disable-experimental-vm-service',
+          '--no-dds',
+          '--enable-asserts',
+          '--enable-vm-service=0',
+        ],
+      );
+    });
+
+    test('a quiet VM adds legacy service flags for DART_VM_OPTIONS', () {
+      // DART_VM_OPTIONS stays in the environment for the VM itself to read;
+      // the launcher only adds the flags the quiet VM needs to serve a service
+      // without its service isolate or DDS snapshots.
+      expect(
+        launcherVmOptions(
+          {'legacy_vm_service': true},
+          {'DART_VM_OPTIONS': '--serve-devtools'},
+        ),
+        ['--disable-experimental-vm-service', '--no-dds'],
+      );
+    });
+
+    test('a non-service option or false service option adds no flags', () {
+      expect(
+        launcherVmOptions({
+          'legacy_vm_service': true,
+          'vm_options': ['--dart-flags=--observe', '--serve-devtools=false'],
+        }, const {}),
+        ['--dart-flags=--observe', '--serve-devtools=false'],
+      );
+    });
+
+    test('a non-quiet launcher adds no legacy service flags', () {
+      expect(
+        launcherVmOptions(
+          {
+            'vm_options': ['--observe=0'],
+          },
+          {'RULES_DART_VM_OPTIONS': '--enable-vm-service=0'},
+        ),
+        ['--observe=0', '--enable-vm-service=0'],
+      );
+    });
+  });
+
+  group('resolved executable', () {
+    test('names the CLI for Platform.resolvedExecutable and executable', () {
+      expect(resolvedExecutableFlags(null), isEmpty);
+      expect(resolvedExecutableFlags(''), isEmpty);
+      expect(resolvedExecutableFlags('/sdk/bin/dart'), [
+        '--resolved_executable_name=/sdk/bin/dart',
+        '--executable_name=/sdk/bin/dart',
+      ]);
+    });
   });
 
   group('kernel_launcher config lookup (Windows path form)', () {
@@ -532,6 +621,24 @@ void main() {
         final ProcessResult args = Process.runSync(launcher, ['a', 'b c']);
         expect(args.exitCode, 0, reason: '${args.stderr}');
         expect(args.stdout, contains('a|b c'));
+      });
+
+      test("dart_cli in the config is the VM's resolved executable", () {
+        File('${tmp.path}/program.dart').writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main() => stdout.writeln(Platform.resolvedExecutable);\n',
+        );
+        final cli = '${tmp.path}/sdk/bin/dart';
+        File('$launcher.kernel_launcher.json').writeAsStringSync(
+          jsonEncode({
+            'dart_exec': Platform.resolvedExecutable,
+            'dill_exec': '${tmp.path}/program.dart',
+            'dart_cli_exec': cli,
+          }),
+        );
+        final ProcessResult result = Process.runSync(launcher, const []);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect((result.stdout as String).trim(), cli);
       });
 
       test('RULES_DART_VM_OPTIONS reaches the VM', () {

@@ -197,6 +197,16 @@ dart_binary(
 )
 
 dart_binary(
+    name = "jit_observe_bin",
+    compile_mode = "jit-snapshot",
+    main = "main.dart",
+    vm_options = [
+        "--enable-vm-service=0",
+        "--pause-isolates-on-start",
+    ],
+)
+
+dart_binary(
     name = "jit_flag_source_bin",
     compile_mode = "jit-snapshot",
     main = "main.dart",
@@ -244,6 +254,11 @@ launcher_bundle(
     target = ":jit_flag_bin",
 )
 
+launcher_bundle(
+    name = "jit_observe_run",
+    target = ":jit_observe_bin",
+)
+
 dart_test(
     name = "vm_options_run_test",
     size = "small",
@@ -255,11 +270,13 @@ dart_test(
         "$(rlocationpath :jit_no_asserts_run)",
         "$(rlocationpath :jit_asserts_run)",
         "$(rlocationpath :jit_flag_run)",
+        "$(rlocationpath :jit_observe_run)",
     ],
     data = [
         ":jit_asserts_run",
         ":jit_flag_run",
         ":jit_no_asserts_run",
+        ":jit_observe_run",
         ":kernel_asserts_run",
         ":kernel_flag_run",
         ":kernel_no_asserts_run",

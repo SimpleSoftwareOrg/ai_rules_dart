@@ -1521,7 +1521,13 @@ def _entry_unused_inputs_test_impl(ctx):
     )
     return analysistest.end(env)
 
-_entry_unused_inputs_test = analysistest.make(_entry_unused_inputs_test_impl)
+# Isolated: the module action's unused-inputs list names its .closure file
+# when it reads no environment key, so once a build in the same server has run
+# the action, Bazel prunes that file from its inputs.
+_entry_unused_inputs_test = analysistest.make(
+    _entry_unused_inputs_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
 
 def _library_unused_inputs_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -1553,7 +1559,13 @@ def _library_unused_inputs_test_impl(ctx):
     )
     return analysistest.end(env)
 
-_library_unused_inputs_test = analysistest.make(_library_unused_inputs_test_impl)
+# Isolated: the module action's unused-inputs list names its .closure file
+# when it reads no environment key, so once a build in the same server has run
+# the action, Bazel prunes that file from its inputs.
+_library_unused_inputs_test = analysistest.make(
+    _library_unused_inputs_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
 
 def _library_digests_test_impl(ctx):
     env = analysistest.begin(ctx)
