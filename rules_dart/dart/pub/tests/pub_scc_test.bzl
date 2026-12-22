@@ -381,7 +381,7 @@ def _merged_content_test_impl(ctx):
     deps_at = content.find("deps = [")
     meta_at = content.find('"@dart_pub__meta//:meta"')
     asserts.true(env, deps_at != -1 and deps_at < meta_at)
-    asserts.false(env, "rules_dart_library_digests" in content)
+    asserts.false(env, "_rules_dart_library_digests" in content)
     return unittest.end(env)
 
 def _merged_no_library_digests_test_impl(ctx):
@@ -393,7 +393,7 @@ def _merged_no_library_digests_test_impl(ctx):
         env_keys = True,
         library_digests = False,
     )
-    expected = 'package(features = ["-rules_dart_library_digests"])'
+    expected = 'package(features = ["-_rules_dart_library_digests"])'
     pkg_at = content.find(expected)
     load_at = content.rfind("load(")
     lib_at = content.find("dart_library(")

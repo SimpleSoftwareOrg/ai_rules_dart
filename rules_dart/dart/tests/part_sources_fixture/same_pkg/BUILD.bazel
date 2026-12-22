@@ -55,7 +55,7 @@ dart_library(
     name = "no_digests_parent_lib",
     package_name = "same_pkg",
     srcs = ["lib/parent.dart"],
-    features = ["-rules_dart_library_digests"],
+    features = ["-_rules_dart_library_digests"],
     tags = ["no-dart-analyze"],
     visibility = ["//dart/tests:__subpackages__"],
 )

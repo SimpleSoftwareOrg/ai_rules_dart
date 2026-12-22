@@ -66,7 +66,7 @@ The test checks that this table names exactly the public files and module extens
 
 ### Not promised
 
-- Anything in a `private` or `internal` folder, and every name, attribute or field that starts with `_`.
+- Anything in a `private` or `internal` folder, and every name, attribute, field or build feature that starts with `_`.
 - Action mnemonics (`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`, `DartAnalyzerSdkSummary`, `DartFormat`, `DartFormatOptions`, `DartFix`, `DartBaselineValidate`, `DartBaselineSlice`, `DartKernel`, `DartKernelBig`, `DartKernelLink`), `--worker_extra_flag` worker options (`--analysis-*`, `--verify-analysis-cache`, `--worker-timing`, etc.) and progress messages, internal output groups not listed above (`dart_analyzer_summaries`, `dart_format_config`), internal providers (`DartAnalysisModeInfo`, `DartFixOutputsInfo`, `DartAnalysisConfigInfo`, `DartAnalyzerSummaryInfo`), the names and layout of files that are in no output group and no provider field, and the bytes of any output (a new Flutter or Dart release changes them anyway).
 - Custom lints and analyzer plugins (`plugins:` in `analysis_options.yaml`) are unsupported; `//dart/lints:rules_dart_project_lints` is private to `rules_dart`.
 - The text of messages and errors, beyond what [Messages](#messages) says.

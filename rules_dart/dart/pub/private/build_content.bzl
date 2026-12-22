@@ -12,7 +12,7 @@ _LOAD = 'load("@rules_dart//dart:defs.bzl", "dart_library")\n'
 
 # Must match `LIBRARY_DIGESTS_FEATURE` in //dart/private:kernel_library_state.bzl;
 # spelled here so pub repository rules do not load analysis-time `.bzl` files.
-_NO_LIBRARY_DIGESTS_PACKAGE = 'package(features = ["-rules_dart_library_digests"])\n\n'
+_NO_LIBRARY_DIGESTS_PACKAGE = 'package(features = ["-_rules_dart_library_digests"])\n\n'
 
 # The one text every `package_files` attribute uses. The hosted, git and
 # explicit repository rules, and the `pub.package` tag, all state the same
@@ -178,7 +178,7 @@ def make_dart_library_build_content(
         env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
             `env_keys = ENV_KEYS` to `dart_library`.
         library_digests: When False, emit
-            `package(features = ["-rules_dart_library_digests"])` so the
+            `package(features = ["-_rules_dart_library_digests"])` so the
             package declares no per-library digest files.
 
     Returns:
@@ -389,7 +389,7 @@ def make_scc_merged_build_content(members, dep_labels, repo_name, env_keys = Fal
       env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
         `env_keys = ENV_KEYS` to the merged `dart_library`.
       library_digests: When False, emit
-        `package(features = ["-rules_dart_library_digests"])` so the
+        `package(features = ["-_rules_dart_library_digests"])` so the
         merged package declares no per-library digest files.
 
     Returns:
