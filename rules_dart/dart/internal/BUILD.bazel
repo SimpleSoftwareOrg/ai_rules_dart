@@ -52,11 +52,21 @@ alias(
 # The rest of the pinned headless Chrome repository behind the public
 # `@rules_dart//dart/web:chrome_headless_shell` alias, for rules_flutter's
 # `flutter_chrome_headless_shell` alias repository. Manual so wildcard builds
-# do not fetch the browser.
+# do not fetch the browser. Windows has no pinned Chrome build, so these
+# targets are incompatible there and the repository is never fetched.
+config_setting(
+    name = "is_windows",
+    constraint_values = ["@platforms//os:windows"],
+)
+
 filegroup(
     name = "chrome_headless_shell_all_files",
     srcs = ["@dart_chrome_headless_shell//:all_files"],
     tags = ["manual"],
+    target_compatible_with = select({
+        ":is_windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
 )
 
@@ -64,6 +74,10 @@ filegroup(
     name = "chrome_headless_shell_fonts_conf",
     srcs = ["@dart_chrome_headless_shell//:fonts/fonts.conf"],
     tags = ["manual"],
+    target_compatible_with = select({
+        ":is_windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
 )
 

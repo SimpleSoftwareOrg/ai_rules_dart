@@ -242,6 +242,14 @@
 @rules_dart//dart:defs.bzl dart_wasm_binary attr package_name STRING default=""
 @rules_dart//dart:defs.bzl dart_wasm_binary attr srcs LABEL_LIST default=[]
 @rules_dart//dart:defs.bzl dart_wasm_binary rule
+@rules_dart//dart:defs.bzl dart_web_test attr data LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_web_test attr defines STRING_LIST default=[]
+@rules_dart//dart:defs.bzl dart_web_test attr deps LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_web_test attr env STRING_DICT default={}
+@rules_dart//dart:defs.bzl dart_web_test attr main LABEL mandatory
+@rules_dart//dart:defs.bzl dart_web_test attr pubspec LABEL default=None
+@rules_dart//dart:defs.bzl dart_web_test attr srcs LABEL_LIST default=[]
+@rules_dart//dart:defs.bzl dart_web_test rule
 @rules_dart//dart:extensions.bzl dart module_extension
 @rules_dart//dart:extensions.bzl dart tag toolchain
 @rules_dart//dart:extensions.bzl dart tag toolchain attr dart_version STRING mandatory

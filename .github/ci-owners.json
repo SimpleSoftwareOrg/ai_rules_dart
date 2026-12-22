@@ -61,6 +61,7 @@
     ["rules_dart/dart/private/kernel_*", "dart/compile"],
     ["rules_dart/dart/private/tools/compile_wrapper.bzl", "dart/compile"],
     ["rules_dart/dart/private/dart_test*", "dart/test"],
+    ["rules_dart/dart/private/dart_web_test*", "dart/test"],
     ["rules_dart/dart/private/test_package_roots.bzl", "dart/test"],
     ["rules_dart/dart/analyze.bzl", "dart/analysis"],
     ["rules_dart/dart/private/analyze_targets.bzl", "dart/analysis"],

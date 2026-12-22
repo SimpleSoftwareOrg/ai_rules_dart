@@ -68,24 +68,47 @@ import 'vm_options.dart';
 /// process that holds those streams open.
 Future<void> main(List<String> args) async {
   final Map<String, String> env = Platform.environment;
+  final String? platform = env['RULES_DART_TEST_PLATFORM'];
+  final bool browser = platform != null && platform.isNotEmpty;
   final String? dartKey = env['RULES_DART_DART'];
   final String? dillKey = env['RULES_DART_DILL'];
+  final String? precompiledKey = env['RULES_DART_TEST_PRECOMPILED'];
 
-  if (dartKey == null || dillKey == null) {
+  if (dartKey == null || (browser ? precompiledKey == null : dillKey == null)) {
     stderr.writeln('Missing required environment variables.');
     stderr.writeln('  RULES_DART_DART=$dartKey');
-    stderr.writeln('  RULES_DART_DILL=$dillKey');
+    if (browser) {
+      stderr.writeln('  RULES_DART_TEST_PRECOMPILED=$precompiledKey');
+    } else {
+      stderr.writeln('  RULES_DART_DILL=$dillKey');
+    }
     exit(1);
   }
 
   final r = Runfiles.create();
   final String dart = File(r.rlocation(dartKey)).absolute.path;
-  final String dill = File(r.rlocation(dillKey)).absolute.path;
+  final String? testPath = env['RULES_DART_TEST_PATH'];
+  final String dill;
+  if (browser) {
+    if (testPath == null || testPath.isEmpty) {
+      stderr.writeln(
+        'Missing required environment variable RULES_DART_TEST_PATH.',
+      );
+      exit(1);
+    }
+    final String precompiled = File(r.rlocation(precompiledKey!)).absolute.path;
+    dill = _testArtifactPath(precompiled, testPath, '.browser_test.dart.js');
+  } else {
+    dill = File(r.rlocation(dillKey!)).absolute.path;
+  }
   final String? manifest = _findManifestFile(env);
   final List<String>? manifestLines = manifest == null
       ? null
       : File(manifest).readAsLinesSync();
-  final String? workspace = _workspaceName(env, dillKey);
+  final String? workspace = _workspaceName(
+    env,
+    browser ? precompiledKey! : dillKey!,
+  );
   final CoverageConfig? coverage = _coverageConfig(env, r);
   final LauncherArgs launcherArgs;
   try {
@@ -102,6 +125,12 @@ Future<void> main(List<String> args) async {
   // can keep its own runner settings from leaking into the child.
   final String? runnerKey = env['RULES_DART_TEST_RUNNER'];
   if (runnerKey == null || runnerKey.isEmpty) {
+    if (browser) {
+      stderr.writeln(
+        'dart_test: a browser test requires RULES_DART_TEST_RUNNER.',
+      );
+      exit(1);
+    }
     exit(
       await _runDirectly(
         dart,
@@ -149,8 +178,14 @@ Future<void> main(List<String> args) async {
       seed: launcherArgs.seed,
       debug: launcherArgs.debug,
       coverage: coverage,
+      platform: platform,
     ),
   );
+}
+
+/// Joins a forward-slashed test [path] onto [root], ending with [suffix].
+String _testArtifactPath(String root, String path, String suffix) {
+  return [root, ...path.split('/')].join(Platform.pathSeparator) + suffix;
 }
 
 /// The coverage settings for this run, or null when Bazel asked for none.
@@ -175,6 +210,9 @@ String _suiteTimeout(Map<String, String> env) {
   final int? seconds = int.tryParse(env['TEST_TIMEOUT'] ?? '');
   return seconds == null ? 'none' : '${seconds}s';
 }
+
+/// The runtime `package:test` uses for a browser test.
+const String browserTestPlatform = 'chrome';
 
 /// The exit code `package:test`'s runner uses when no test ran.
 const _noTestsRan = 79;
@@ -340,6 +378,47 @@ String _packageConfigText(
   );
 }
 
+/// The `DART_TEST_CONFIG` written for a browser test.
+///
+/// Chrome inside a container or running as root needs `--no-sandbox`.
+const String browserTestConfig = '''
+override_platforms:
+  chrome:
+    settings:
+      arguments: --no-sandbox
+''';
+
+/// The environment a browser test's `package:test` runner gets besides the
+/// launcher's own.
+///
+/// Points package:test at the pinned Chrome, gives the browser the pinned
+/// runtime libraries and font configuration on Linux, and keeps the browser
+/// profile and test-runner scratch files below [tmpDir] (each test's own
+/// directory under `TEST_TMPDIR`).
+Map<String, String> browserTestEnvironment({
+  required String chrome,
+  required String? fontconfig,
+  required String tmpDir,
+  required Map<String, String> env,
+}) {
+  final chromeFile = File(chrome);
+  final result = {'CHROME_EXECUTABLE': chrome, 'TMPDIR': tmpDir};
+  if (fontconfig != null && fontconfig.isNotEmpty) {
+    result['FONTCONFIG_FILE'] = fontconfig;
+    result['FONTCONFIG_PATH'] = File(fontconfig).parent.path;
+  }
+  if (Platform.isLinux) {
+    final String repoRoot = chromeFile.parent.parent.path;
+    result['LD_LIBRARY_PATH'] = [
+      chromeFile.parent.path,
+      '$repoRoot/sysroot/usr/lib/x86_64-linux-gnu',
+      '$repoRoot/sysroot/lib/x86_64-linux-gnu',
+      if ((env['LD_LIBRARY_PATH'] ?? '').isNotEmpty) env['LD_LIBRARY_PATH']!,
+    ].join(':');
+  }
+  return result;
+}
+
 /// The executables for one suite run: the Dart VM and the `package:test`
 /// runner that hosts the suite.
 typedef _SuiteVm = ({String dart, String runner});
@@ -369,30 +448,44 @@ Future<int> _runUnderRunner({
   required String? seed,
   required bool debug,
   required CoverageConfig? coverage,
+  String? platform,
 }) async {
   final Map<String, String> env = Platform.environment;
+  final bool browser = platform != null && platform.isNotEmpty;
 
   if (!_isRunnableLayout(
     dill: source.dill,
     baseDill: source.baseDill,
     testPath: source.testPath,
+    platform: platform,
   )) {
     return 1;
   }
   final Directory tmp = Directory(
     env['TEST_TMPDIR'] ?? Directory.systemTemp.path,
   ).absolute.createTempSync('dart_test.');
-  final _Precompiled pre = precompiledWithPackageConfig(
-    dill: source.dill,
-    baseDill: source.baseDill,
-    testPath: source.testPath,
-    tmp: tmp,
-    json: _packageConfigText(
-      workspace.manifest,
-      workspace.workspace,
-      manifestLines: workspace.manifestLines,
-    ),
-  );
+  final String precompiled;
+  final File? combined;
+  if (browser) {
+    final suffix = '/${source.testPath}.browser_test.dart.js';
+    final String normalized = source.dill.replaceAll(r'\', '/');
+    precompiled = normalized.substring(0, normalized.length - suffix.length);
+    combined = null;
+  } else {
+    final _Precompiled pre = precompiledWithPackageConfig(
+      dill: source.dill,
+      baseDill: source.baseDill,
+      testPath: source.testPath,
+      tmp: tmp,
+      json: _packageConfigText(
+        workspace.manifest,
+        workspace.workspace,
+        manifestLines: workspace.manifestLines,
+      ),
+    );
+    precompiled = pre.precompiled;
+    combined = pre.combined;
+  }
   final String project = env['RULES_DART_TEST_PROJECT_DIR'] ?? '';
   final bool inPlace = _stageSuiteWorkspace(
     testSource: source.testSource,
@@ -403,38 +496,76 @@ Future<int> _runUnderRunner({
     tmp: tmp,
   );
   final String report = staging.joinPaths(tmp.path, 'results.json');
+  final String configPath = staging.joinPaths(
+    tmp.path,
+    'no_global_config/DartTest.yaml',
+  );
+  String? packageConfig;
+  final Map<String, String> childEnv = {
+    ...withoutRulesDartControls(env),
+    ..._childRunfilesEnv(env, workspace.manifest),
+    // The test's `main` gets the launcher's arguments less the seed and
+    // `--debug`, which went to the runner above.
+    'RULES_DART_TEST_ARGS': jsonEncode(args),
+    // The runner reads a per-user config (`~/.dart_test.yaml`, or
+    // `%LOCALAPPDATA%\DartTest.yaml`) unless this names one. A path that
+    // does not exist means none: a developer's own settings must not change
+    // what a test does under Bazel, and Bazel's Windows test environment has
+    // no LOCALAPPDATA for the runner to read at all. Browser tests write a
+    // config there with the pinned Chrome's `--no-sandbox` setting.
+    'DART_TEST_CONFIG': configPath,
+  };
+  if (browser) {
+    final r = Runfiles.create();
+    final String? chromeKey = env['RULES_DART_CHROME'];
+    if (chromeKey == null || chromeKey.isEmpty) {
+      stderr.writeln(
+        'dart_test: missing RULES_DART_CHROME for a browser test.',
+      );
+      return 1;
+    }
+    final String? fontKey = env['RULES_DART_CHROME_FONTCONFIG'];
+    final String? fontconfig = fontKey == null || fontKey.isEmpty
+        ? null
+        : File(r.rlocation(fontKey)).absolute.path;
+    File(configPath).writeAsStringSync(browserTestConfig);
+    packageConfig = staging.joinPaths(tmp.path, 'package_config.json');
+    writePackageConfig(
+      File(packageConfig),
+      _packageConfigText(
+        workspace.manifest,
+        workspace.workspace,
+        manifestLines: workspace.manifestLines,
+      ),
+    );
+    childEnv.addAll(
+      browserTestEnvironment(
+        chrome: File(r.rlocation(chromeKey)).absolute.path,
+        fontconfig: fontconfig,
+        tmpDir: tmp.path,
+        env: env,
+      ),
+    );
+  }
   final List<String> command = suiteVmCommand(
     dart: vm.dart,
     runner: vm.runner,
-    precompiled: pre.precompiled,
+    precompiled: precompiled,
     testPath: source.testPath,
     report: report,
     env: env,
     seed: seed,
     debug: debug,
     coverageFlags: coverage?.vmFlags ?? const [],
+    platform: platform,
+    packageConfig: packageConfig,
   );
 
   final Process vmProcess = await Process.start(
     command.first,
     command.sublist(1),
     workingDirectory: _runDirectory(inPlace ? null : tmp.path, env),
-    environment: {
-      ...withoutRulesDartControls(env),
-      ..._childRunfilesEnv(env, workspace.manifest),
-      // The test's `main` gets the launcher's arguments less the seed and
-      // `--debug`, which went to the runner above.
-      'RULES_DART_TEST_ARGS': jsonEncode(args),
-      // The runner reads a per-user config (`~/.dart_test.yaml`, or
-      // `%LOCALAPPDATA%\DartTest.yaml`) unless this names one. A path that
-      // does not exist means none: a developer's own settings must not change
-      // what a test does under Bazel, and Bazel's Windows test environment has
-      // no LOCALAPPDATA for the runner to read at all.
-      'DART_TEST_CONFIG': staging.joinPaths(
-        tmp.path,
-        'no_global_config/DartTest.yaml',
-      ),
-    },
+    environment: childEnv,
     // The map above is the complete filtered environment: the parent is
     // excluded, so no `RULES_DART_*` control variable reaches the suite.
     includeParentEnvironment: false,
@@ -443,7 +574,7 @@ Future<int> _runUnderRunner({
   final CoverageSession? session = coverage == null
       ? null
       : CoverageSession.attach(coverage, vmProcess, runnerIsRoot: true);
-  final int suiteCode = await _waitForSuite(vmProcess, combined: pre.combined);
+  final int suiteCode = await _waitForSuite(vmProcess, combined: combined);
   // The suite's code is mapped onto Bazel's first, so a coverage failure is
   // never hidden by the "no test ran" tolerance.
   final int code = _finishSuiteRun(
@@ -473,6 +604,7 @@ bool _isRunnableLayout({
   required String dill,
   required String? baseDill,
   required String testPath,
+  String? platform,
 }) {
   // The runner loads the precompiled suite from `<dir>/<path>.vm_test.vm.app.dill`
   // — which is where `dart_test` put the dill, so it is loaded in place — and
@@ -483,7 +615,9 @@ bool _isRunnableLayout({
   // Only where runfiles cannot hold the source at that relative path (Windows
   // or `--noenable_runfiles` has only a manifest) is the workspace's runfiles
   // laid out in a scratch directory from the manifest, to run in.
-  final suffix = '/$testPath.vm_test.vm.app.dill';
+  final suffix = platform == browserTestPlatform
+      ? '/$testPath.browser_test.dart.js'
+      : '/$testPath.vm_test.vm.app.dill';
   final String normalized = dill.replaceAll(r'\', '/');
   if (!normalized.endsWith(suffix)) {
     stderr.writeln('dart_test: $dill is not laid out for $testPath');
@@ -732,6 +866,7 @@ List<String> suiteCommand({
   required Map<String, String> env,
   required String? seed,
   bool debug = false,
+  String? platform,
 }) {
   final String? filter = env['TESTBRIDGE_TEST_ONLY'];
   final String? totalShards = env['TEST_TOTAL_SHARDS'];
@@ -748,6 +883,7 @@ List<String> suiteCommand({
   return [
     '--enable-asserts',
     runner,
+    if (platform != null && platform.isNotEmpty) ...['-p', platform],
     '--precompiled=$precompiled',
     '--reporter=expanded',
     // Bazel's timeout replaces `package:test`'s 30-second default. Not
@@ -790,10 +926,13 @@ List<String> suiteVmCommand({
   required String? seed,
   bool debug = false,
   List<String> coverageFlags = const [],
+  String? platform,
+  String? packageConfig,
 }) => [
   dart,
   ...coverageFlags,
   if (debug) ...debugVmServiceFlags,
+  if (packageConfig != null) '--packages=$packageConfig',
   ...suiteCommand(
     runner: runner,
     precompiled: precompiled,
@@ -802,6 +941,7 @@ List<String> suiteVmCommand({
     env: env,
     seed: seed,
     debug: debug,
+    platform: platform,
   ),
 ];
 

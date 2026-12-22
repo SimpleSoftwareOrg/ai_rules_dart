@@ -173,6 +173,14 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `package` (attribute)
   - `package_name` (attribute)
   - `srcs` (attribute)
+- `dart_web_test` (rule)
+  - `data` (attribute)
+  - `defines` (attribute)
+  - `deps` (attribute)
+  - `env` (attribute)
+  - `main` (attribute)
+  - `pubspec` (attribute)
+  - `srcs` (attribute)
 
 ### `@rules_dart//dart:extensions.bzl`
 

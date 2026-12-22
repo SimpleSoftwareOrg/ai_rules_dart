@@ -529,6 +529,23 @@ bzl_library(
 )
 
 bzl_library(
+    name = "dart_web_test",
+    srcs = ["dart_web_test.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_settings",
+        ":common",
+        ":dart_info",
+        ":dart_web_application",
+        ":package_files",
+        ":semver",
+        ":source_set",
+        ":test_package_roots",
+        "//dart:providers",
+    ],
+)
+
+bzl_library(
     name = "dart_test_runner",
     srcs = ["dart_test_runner.bzl"],
     visibility = ["//visibility:public"],

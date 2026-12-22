@@ -63,7 +63,8 @@ WORKFLOWS = {
                 dict.fromkeys(
                     ["build_hooks", "build_runner", "closed_outlines", "dev_reload", "kernel_dep_shape", "pub_sources", "pub_workspace"],
                     "Linux only, as before the jobs were split",
-                ),
+                )
+                | {"web_test": "runs in pinned chrome-headless-shell, which has no Windows build"},
             ),
             "e2e-floor": (None, dict.fromkeys([".", "dev", "tools"], "has no e2e.yaml, the floor runs specs only")),
         },

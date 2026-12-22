@@ -644,6 +644,50 @@ void main() {
       expect(Directory('${webDir.path}/stale_sub').existsSync(), isFalse);
     });
 
+    test('creates nested output parents and accepts deferred parts in default outputs', () {
+      stageMinimalProject('nested_out');
+      final precompiled = Directory('${tmp.path}/web_test.precompiled')
+        ..createSync();
+      final stub = File('${tmp.path}/stub_nested.dart')
+        ..writeAsStringSync(
+          "import 'dart:io';\n"
+          'void main(List<String> args) {\n'
+          '  final out = args[args.indexOf("-o") + 1];\n'
+          "  File(out).writeAsStringSync('js');\n"
+          "  File('\$out.map').writeAsStringSync('map');\n"
+          "  File('\$out.deps').writeAsStringSync('deps');\n"
+          "  File('\${out}_1.part.js').writeAsStringSync('part');\n"
+          '}\n',
+        );
+
+      final outBuf = StringBuffer();
+      final errBuf = StringBuffer();
+      final int code = runWebCompileRequest(
+        [
+          '--dart=${Platform.resolvedExecutable}',
+          '--project=nested_out.proj',
+          '--output-dir=web_test.precompiled',
+          '--deferred-in-default-outputs',
+          stub.path,
+          '-o',
+          'web_test.precompiled/test/nested_test.dart.browser_test.dart.js',
+          'nested_out.proj/src/pkg/main.dart',
+        ],
+        outSink: outBuf,
+        errSink: errBuf,
+        workingDirectory: tmp.path,
+      );
+
+      expect(code, 0, reason: '$outBuf\n$errBuf');
+      expect(errBuf.toString(), isEmpty);
+      final js =
+          '${precompiled.path}/test/nested_test.dart.browser_test.dart.js';
+      expect(File(js).existsSync(), isTrue);
+      expect(File('$js.map').existsSync(), isTrue);
+      expect(File('$js.deps').existsSync(), isFalse);
+      expect(File('${js}_1.part.js').existsSync(), isTrue);
+    });
+
     test('emits one sorted warning naming JS deferred parts and web_dir output group', () {
       stageMinimalProject('js_def');
       final stub = File('${tmp.path}/stub_js_def.dart')

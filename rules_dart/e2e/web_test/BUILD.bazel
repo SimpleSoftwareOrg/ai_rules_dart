@@ -1,0 +1,49 @@
+load(
+    "@rules_dart//dart:defs.bzl",
+    "dart_analysis_config",
+    "dart_analysis_options",
+    "dart_library",
+    "dart_web_test",
+)
+
+exports_files(["pubspec.lock"])
+
+dart_analysis_config(
+    name = "analysis_config",
+    options = [":options"],
+)
+
+dart_analysis_options(
+    name = "options",
+    src = "analysis_options.yaml",
+    deps = ["@very_good_analysis"],
+)
+
+# The root package's `lib/` sources carry the pubspec's package name, as in
+# `e2e/web_app`, so `package:web_test/...` resolves to them.
+dart_library(
+    name = "web_test_lib",
+    package_name = "web_test",
+    srcs = ["lib/dom_helpers.dart"],
+    deps = ["@pub_deps//:web"],
+)
+
+dart_web_test(
+    name = "passing_test",
+    size = "small",
+    main = "test/passing_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = [
+        ":web_test_lib",
+        "@pub_deps//:test",
+        "@pub_deps//:web",
+    ],
+)
+
+dart_web_test(
+    name = "failing_test",
+    size = "small",
+    main = "test/failing_test.dart",
+    pubspec = "pubspec.yaml",
+    deps = ["@pub_deps//:test"],
+)

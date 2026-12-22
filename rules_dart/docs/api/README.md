@@ -120,6 +120,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`dart_test_runner_snapshot`](utils.md#dart_test_runner_snapshot) | rule | `@rules_dart//dart:utils.bzl` | Runs one training test under the `package:test` runner and keeps the app-JIT snapshot that run writes. |
 | [`dart_toolchain`](toolchain.md#dart_toolchain) | rule | `@rules_dart//dart:toolchain.bzl` | Defines a Dart SDK toolchain. |
 | [`dart_wasm_binary`](defs.md#dart_wasm_binary) | rule | `@rules_dart//dart:defs.bzl` | Compiles a Dart web application to WebAssembly via `dart compile wasm`. |
+| [`dart_web_test`](defs.md#dart_web_test) | test rule | `@rules_dart//dart:defs.bzl` | Compiles a `package:test` suite to JavaScript with dart2js and runs it in the pinned headless Chrome, so tests using `package:web` or `dart:js_interop` run without a browser on the machine. |
 | [`declare_dart_sdk_toolchains`](toolchain.md#declare_dart_sdk_toolchains) | function | `@rules_dart//dart:toolchain.bzl` | Declares SDK filegroups and `dart_toolchain` targets over an extracted Dart SDK. |
 | [`declare_hooks`](utils.md#declare_hooks) | function | `@rules_dart//dart:utils.bzl` | Declares what a library's hooks produce, before its `DartInfo` exists. |
 | [`declare_library_digests`](utils.md#declare_library_digests) | function | `@rules_dart//dart:utils.bzl` | Declares the library digests a module compile writes beside its outline. |
