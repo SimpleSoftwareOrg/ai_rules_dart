@@ -203,7 +203,8 @@ invocation cannot read it.
 A `dart_test` with `package:test` fails when its run stops early, whatever the
 exit code: a test (or code under test) that calls `exit()` ends the process, and
 the cases after it never run. The log names the cases that had started and did
-not finish. `dart test` passes such a run.
+not finish, as far as the report got: an `exit()` can take the report's last
+lines with it, and then no name is known. `dart test` passes such a run.
 
 ## Tests that fail only sometimes
 

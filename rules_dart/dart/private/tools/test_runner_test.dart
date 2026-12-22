@@ -14,12 +14,14 @@ import 'test_runner.dart'
         browserTestPlatform,
         concatenateFiles,
         directVmCommand,
+        junitXml,
         parseLauncherArgs,
         precompiledWithPackageConfig,
         suiteCommand,
         suiteVmCommand,
         unfinishedTests,
-        vmFlagsFor;
+        vmFlagsFor,
+        withEarlyExitErrors;
 import 'test_runner_packages.dart';
 import 'vm_options.dart'
     show debugPlainMainVmFlags, debugVmServiceFlags, vmServiceListeningLine;
@@ -454,24 +456,20 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(_ranOrder(again.report), order);
   });
 
-  test('a suite that calls exit(0) fails and names what has no result', () async {
+  // What the report holds when the process ends is not fixed: its last events
+  // may be lost, the running test's start among them. The names are covered on
+  // fixed report lines below.
+  test('a suite that calls exit(0) fails and says so', () async {
     final _SuiteRun suite = await runSuite(['suite', '--exit=0']);
     expect(suite.run.exitCode, 1, reason: suite.run.stdout);
     expect(
       suite.run.stderr,
       contains(
         'dart_test: $testPath did not run to the end: the test process exited '
-        'before package:test finished, as a call to exit() makes it do.\n'
-        'No result for:\n'
-        '  calls exit\n'
-        'nor for any test that had not started.',
+        'before package:test finished, as a call to exit() makes it do.\n',
       ),
     );
-    expect(suite.report, contains('errors="1"'));
-    expect(
-      suite.report,
-      contains('<error message="did not finish: the test process exited">'),
-    );
+    expect(suite.report, isNot(contains('errors="0"')));
   });
 
   test('a suite that calls exit(3) keeps its exit code', () async {
@@ -541,6 +539,36 @@ void _unfinishedTestsTests() {
       unfinishedTests([start(1, 'a'), done(1), start(2, 'b'), '{"type":"te']),
       [(id: 2, name: 'b', time: 5)],
     );
+  });
+
+  String xmlOf(List<String> report) => junitXml(
+    withEarlyExitErrors(
+      report,
+      unfinishedTests(report)!,
+      testPath: 'pkg/a_test.dart',
+    ),
+    suiteName: 'pkg/a_test.dart',
+  );
+
+  test('the XML records an unfinished test as an error', () {
+    final String xml = xmlOf([start(1, 'a'), done(1), start(2, 'b')]);
+    expect(xml, contains('tests="2" failures="0" errors="1"'));
+    expect(xml, contains('<testcase name="b"'));
+  });
+
+  test('a report that lost its last events still shows an error', () {
+    final String passed = xmlOf([start(1, 'a'), done(1), '{"type":"testSt']);
+    expect(passed, contains('tests="2" failures="0" errors="1"'));
+    expect(passed, contains('<testcase name="pkg/a_test.dart"'));
+    expect(xmlOf([]), contains('tests="1" failures="0" errors="1"'));
+  });
+
+  test('a report that already shows a failure gets no error added', () {
+    final String xml = xmlOf([
+      start(1, 'a'),
+      '{"type":"testDone","testID":1,"result":"failure","time":6}',
+    ]);
+    expect(xml, contains('tests="1" failures="1" errors="0"'));
   });
 
   test('an empty report is a run that did not finish', () {

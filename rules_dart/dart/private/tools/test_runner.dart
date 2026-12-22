@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
@@ -1006,7 +1007,7 @@ int _finishSuiteRun({
   if (unfinished != null) {
     stderr.writeln(prematureExitMessage(testPath, unfinished));
     if (exitCode == 0) exitCode = 1;
-    lines = [...lines, ..._errorEvents(unfinished)];
+    lines = withEarlyExitErrors(lines, unfinished, testPath: testPath);
   }
 
   final String? xmlOutput = env['XML_OUTPUT_FILE'];
@@ -1074,6 +1075,39 @@ String prematureExitMessage(String testPath, List<UnfinishedTest> unfinished) {
       'nor for any test that had not started.',
     ],
   ].join('\n');
+}
+
+/// [report], which ended early, with an error for each test of [unfinished].
+///
+/// An `exit()` can also take the report's last events with it. Where none is
+/// known to be unfinished and none failed, one error for the suite [testPath]
+/// is added, so that the XML of a failed target does not claim success.
+List<String> withEarlyExitErrors(
+  List<String> report,
+  List<UnfinishedTest> unfinished, {
+  required String testPath,
+}) {
+  if (unfinished.isNotEmpty) return [...report, ..._errorEvents(unfinished)];
+  var lastId = 0;
+  for (final Map<String, dynamic> event in _reportEvents(report)) {
+    switch (event['type']) {
+      case 'testStart':
+        final test = event['test'] as Map<String, dynamic>;
+        lastId = math.max(lastId, test['id'] as int);
+      case 'testDone' when event['result'] != 'success':
+        return report;
+    }
+  }
+  final int id = lastId + 1;
+  return [
+    ...report,
+    jsonEncode({
+      'type': 'testStart',
+      'test': {'id': id, 'name': testPath},
+      'time': 0,
+    }),
+    ..._errorEvents([(id: id, name: testPath, time: 0)]),
+  ];
 }
 
 /// Report events that record each of [unfinished] as an error, so that the XML
