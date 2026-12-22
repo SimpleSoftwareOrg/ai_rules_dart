@@ -15,7 +15,7 @@ load(
     "ios_engine_artifact_path",
     "require_sha256",
 )
-load("//flutter/private:chrome_headless_shell_repo.bzl", "chrome_headless_shell_repo")
+load("//flutter/private:chrome_headless_shell_repo.bzl", "chrome_headless_shell_alias_repo")
 load(
     "//flutter/private:engine_artifacts_repo.bzl",
     _ANDROID_ENGINE_JAR_ARCHS = "ANDROID_ENGINE_JAR_ARCHS",
@@ -711,9 +711,8 @@ def _register_shared_toolchains(name):
         name: base name for all created repos, like "flutter"
     """
 
-    # Hermetic Chrome for Testing headless shell and runtime libraries (lazy —
-    # only fetched when a web flutter_integration_test is built).
-    chrome_headless_shell_repo(
+    # rules_dart's pinned headless Chrome under this module's repository name.
+    chrome_headless_shell_alias_repo(
         name = name + "_chrome_headless_shell",
     )
 

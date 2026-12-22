@@ -2183,7 +2183,7 @@ jobs:
           @@+flutter+flutter_font_subset_linux-x64
           @@+flutter+tool_deps__args
           @@+flutter+flutter_linux_sysroot_x64
-          @flutter_chrome_headless_shell
+          @@ai_rules_dart++dart+dart_chrome_headless_shell_linux64
           @flutter_linux_headless_runtime
       - name: A Flutter SDK spoke
         if: ${{ !cancelled() }}

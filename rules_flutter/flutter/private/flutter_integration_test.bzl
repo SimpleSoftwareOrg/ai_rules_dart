@@ -217,6 +217,14 @@ def _ios_integration_test(name, package_name, deps, ios_bundle_id, ios_runner_sr
         **kwargs
     )
 
+# `target_compatible_with` of a web test: empty where a headless Chrome is pinned.
+WEB_TEST_COMPATIBLE = select({
+    Label("//flutter/private:web_test_on_linux_x86_64"): [],
+    Label("//flutter/private:web_test_on_macos_arm64"): [],
+    Label("//flutter/private:web_test_on_macos_x86_64"): [],
+    "//conditions:default": [Label("//flutter/private:web_integration_test_requires_linux_x86_64_or_macos")],
+})
+
 _LINUX = Label("@platforms//os:linux")
 
 def _with_linux_constraint(target_compatible_with):
@@ -434,6 +442,8 @@ def flutter_integration_test_with_projects(
             **kwargs
         )
     else:
+        # No pinned headless Chrome elsewhere, so a wildcard build skips the test.
+        kwargs["target_compatible_with"] = kwargs.get("target_compatible_with", []) + WEB_TEST_COMPATIBLE
         web_integration_test_rule(
             name = name,
             package_name = resolved_package_name,

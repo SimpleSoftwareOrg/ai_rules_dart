@@ -76,6 +76,44 @@ string_list_flag(
     visibility = ["//visibility:public"],
 )
 
+# Where a web `flutter_integration_test` runs: the hosts with a pinned headless
+# Chrome. Elsewhere the macro makes it incompatible through a constraint no
+# platform has, whose name Bazel prints for a test asked for by name.
+config_setting(
+    name = "web_test_on_linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "web_test_on_macos_arm64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+config_setting(
+    name = "web_test_on_macos_x86_64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+constraint_setting(name = "web_test_host")
+
+constraint_value(
+    name = "web_integration_test_requires_linux_x86_64_or_macos",
+    constraint_setting = ":web_test_host",
+    visibility = ["//visibility:public"],
+)
+
 # Compilation mode config_settings for select() in macros.
 # compilation_mode is preserved across platform transitions (e.g. iOS).
 config_setting(
@@ -243,10 +281,6 @@ bzl_library(
     name = "chrome_headless_shell_repo",
     srcs = ["chrome_headless_shell_repo.bzl"],
     visibility = ["//visibility:public"],
-    deps = [
-        ":artifact_urls",
-        ":download",
-    ],
 )
 
 bzl_library(
