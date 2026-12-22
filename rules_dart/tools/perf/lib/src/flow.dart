@@ -118,6 +118,8 @@ final class Ctx {
     this.arms = const [],
     this.reuseScratch = false,
     this.profile = true,
+    this.outputBases,
+    this.commandFlags = const [],
   });
 
   /// The repository root, holding `rules_dart/` and `rules_flutter/`.
@@ -181,6 +183,20 @@ final class Ctx {
   /// row keeps its attribution (`--profile=off` leaves it out).
   final bool profile;
 
+  /// A directory under which every workspace gets an output base of its own,
+  /// or null for the Bazel command's default.
+  final String? outputBases;
+
+  /// Flags every build and test command of a Bazel flow adds.
+  final List<String> commandFlags;
+
+  /// The Bazel command for [workspace].
+  List<String> bazelFor(String workspace) => [
+    ...bazel,
+    if (outputBases != null)
+      '--output_base=$outputBases/${workspace.split('/').last}',
+  ];
+
   /// The log file of [flowId].
   File log(String flowId) {
     final dir = Directory('$scratch/logs')..createSync(recursive: true);
@@ -193,7 +209,12 @@ final class Ctx {
   /// A [Bazel] for [workspace] logging to [flowId]'s log.
   Bazel bazelIn(String workspace, String flowId) {
     workspaces.add(workspace);
-    return Bazel(bazel, workspace, log: log(flowId), env: stockEnv);
+    return Bazel(
+      bazelFor(workspace),
+      workspace,
+      log: log(flowId),
+      env: stockEnv,
+    );
   }
 
   /// A command run with the stock tools' environment.
@@ -207,6 +228,10 @@ final class Ctx {
 
   /// A number no earlier run used, for edits and cache-busting flags.
   int fresh() => ++_salt;
+
+  /// Makes the next [fresh] numbers follow [n], so two contexts can make the
+  /// same edit.
+  void numberEditsFrom(int n) => _salt = n;
 }
 
 /// One measurable flow on one side (the rules or the stock tools).

@@ -44,6 +44,7 @@ final flutter500k = GraphSpec(
 );
 
 const _dartTest = 'rules_dart/e2e/dart_test';
+const _hello = 'rules_flutter/e2e/hello_world';
 const _linux = 'rules_flutter/e2e/linux_example';
 const _ffi = 'rules_flutter/e2e/ffi_example';
 const _plugins = 'rules_flutter/e2e/android_plugins';
@@ -76,6 +77,14 @@ const _mainBody = EditSpec(
   'lib/main.dart',
   EditKind.body,
   anchor: 'void main() {',
+);
+
+/// A body edit of `main` that hello_world's lints accept: its test analyzes it.
+const _helloBody = EditSpec(
+  'lib/main.dart',
+  EditKind.replace,
+  anchor: 'runApp(const MyApp()',
+  to: 'runApp(const MyApp(key: ValueKey({n}))',
 );
 const _definesBody = EditSpec(
   'lib/main_defines.dart',
@@ -532,6 +541,28 @@ List<Flow> catalogue() {
         tags: const {'heavy', '500k', 'stock'},
       ),
     );
+
+  // One widget test: after a body edit, and run again with nothing changed.
+  for (final (step, state, edits, flags) in [
+    ('body', 'edit_body', const [_helloBody], const <String>[]),
+    ('rerun', 'warm', const <EditSpec>[], const ['--nocache_test_results']),
+  ]) {
+    flows.add(
+      BazelFlow(
+        id: 'flutter.test1.$step.rules',
+        tool: 'rules_flutter',
+        corpus: 'e2e/hello_world',
+        flow: step == 'body' ? 'test_after_edit' : 'test_rerun',
+        state: state,
+        tags: const {'android', 'test1'},
+        warm: edits.isNotEmpty,
+        workspace: _e2e(_hello, android: true),
+        command: ['test', ...flags],
+        targets: const ['//:widget_test'],
+        edits: edits,
+      ),
+    );
+  }
 
   // Android, against Gradle (`flutter build apk --debug`).
   BazelFlow android(

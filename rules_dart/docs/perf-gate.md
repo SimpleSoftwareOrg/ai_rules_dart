@@ -22,6 +22,32 @@ harness's own report (`T10`) and the two perf workflows as they are.
 - `dart-perf-linux.yaml` (dispatch) and `dart-perf-scale-linux.yaml` (nightly)
   run flows and print tables; neither checks anything.
 
+## The paired gate (report only)
+
+`bench pair` compares two checkouts on one machine, so it needs no stored
+baseline:
+
+    bazel run //perf:bench -- pair --base=DIR --head=DIR \
+        --flows=flutter.test1. --pairs=10 --scratch=NEW_DIR \
+        [--report=FILE] [--out=FILE]
+
+Each side has its own copy of the flow's workspace and its own output base, runs
+without a disk or remote cache, and makes the same edit in the same pair; the
+side that runs first alternates. A flow is red when head is slower in at least
+90% of the pairs (9 of 10) and the median `head/base` ratio is over 1.10, and
+then again in a second pass; or when head runs an action mnemonic base did not,
+or more actions of one, which needs no second pass. Fewer than 10 pairs are
+refused. A red flow does not change the exit code; 1 means a flow could not be
+measured. The flows are Bazel build and test flows; `flutter.test1.body.rules`
+(a body edit of `lib/main.dart`, then `bazel test //:widget_test`) and
+`flutter.test1.rerun.rules` (the same test with `--nocache_test_results`) run on
+`rules_flutter/e2e/hello_world` and need the Android SDK.
+
+`perf-pair.yaml` (dispatch: `base_ref`, `head_ref`, `flows`, `pairs`) runs it on
+a hosted runner and writes the report to the step summary. With the same commit
+as base and head, the report's range over median of each side is the spread of
+that flow over `pairs` runs on one runner. Nothing is required to pass it yet.
+
 ## What the gate job needs
 
 1. **Baseline rows CI can read.** The rows live in a ledger on a developer
