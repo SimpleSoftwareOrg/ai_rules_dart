@@ -18,6 +18,7 @@ import 'test_runner.dart'
         precompiledWithPackageConfig,
         suiteCommand,
         suiteVmCommand,
+        unfinishedTests,
         vmFlagsFor;
 import 'test_runner_packages.dart';
 import 'vm_options.dart'
@@ -45,6 +46,7 @@ void main(List<String> args) {
   _packageConfigTests();
   _concurrentPackageConfigTests(launcher, args);
   _concatenateFilesTests();
+  _unfinishedTestsTests();
 
   Future<Process> start(
     List<String> fixtureArgs, {
@@ -381,7 +383,10 @@ void _runnerSeedTests(String launcher, List<String> args) {
     suiteDill.length - suffix.length,
   );
 
-  Future<_SuiteRun> runSuite(List<String> launchArgs) async {
+  Future<_SuiteRun> runSuite(
+    List<String> launchArgs, {
+    Map<String, String> extraEnv = const {},
+  }) async {
     final Directory tmp = await Directory.systemTemp.createTemp(
       'test_runner_seed_',
     );
@@ -395,6 +400,7 @@ void _runnerSeedTests(String launcher, List<String> args) {
       'RULES_DART_TEST_MAIN': args[5],
       'RULES_DART_TEST_PATH': testPath,
       'XML_OUTPUT_FILE': report.path,
+      ...extraEnv,
     });
     return (
       run: run,
@@ -446,6 +452,99 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(_reportedSeeds(again.run.stdout), seeds, reason: again.run.stdout);
     expectPassed(again);
     expect(_ranOrder(again.report), order);
+  });
+
+  test('a suite that calls exit(0) fails and names what has no result', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--exit=0']);
+    expect(suite.run.exitCode, 1, reason: suite.run.stdout);
+    expect(
+      suite.run.stderr,
+      contains(
+        'dart_test: $testPath did not run to the end: the test process exited '
+        'before package:test finished, as a call to exit() makes it do.\n'
+        'No result for:\n'
+        '  calls exit\n'
+        'nor for any test that had not started.',
+      ),
+    );
+    expect(suite.report, contains('errors="1"'));
+    expect(
+      suite.report,
+      contains('<error message="did not finish: the test process exited">'),
+    );
+  });
+
+  test('a suite that calls exit(3) keeps its exit code', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--exit=3']);
+    expect(suite.run.exitCode, 3, reason: suite.run.stdout);
+    expect(suite.run.stderr, contains('did not run to the end'));
+  });
+
+  test('a filter that matches nothing still passes', () async {
+    final _SuiteRun suite = await runSuite(
+      ['suite'],
+      extraEnv: {'TESTBRIDGE_TEST_ONLY': 'no case has this name'},
+    );
+    expectPassed(suite);
+    expect(suite.run.stderr, isNot(contains('did not run to the end')));
+  });
+
+  test('a shard without cases still passes', () async {
+    final _SuiteRun suite = await runSuite(
+      ['suite'],
+      extraEnv: {'TEST_TOTAL_SHARDS': '100', 'TEST_SHARD_INDEX': '99'},
+    );
+    expectPassed(suite);
+    expect(suite.run.stderr, isNot(contains('did not run to the end')));
+  });
+
+  test('a --debug run that finishes still passes', () async {
+    final Process process = await Process.start(
+      launcher,
+      ['suite', '--debug'],
+      environment: {
+        'BUILD_WORKSPACE_DIRECTORY': Directory.systemTemp.path,
+        'RULES_DART_DART': args[2],
+        'RULES_DART_DILL': suiteDill,
+        'RULES_DART_TEST_RUNNER': args[4],
+        'RULES_DART_TEST_MAIN': args[5],
+        'RULES_DART_TEST_PATH': testPath,
+        'XML_OUTPUT_FILE': '${Directory.systemTemp.path}/debug-$pid.xml',
+      },
+    );
+    // The runner waits for Enter before the first case.
+    process.stdin.writeln();
+    unawaited(process.stdin.close().catchError((_) {}));
+    final Future<String> out = process.stdout.transform(utf8.decoder).join();
+    final String err = await process.stderr.transform(utf8.decoder).join();
+    expect(await process.exitCode, 0, reason: '${await out}\n$err');
+    expect(err, isNot(contains('did not run to the end')));
+  });
+}
+
+/// The tests for reading where `package:test`'s report ends.
+void _unfinishedTestsTests() {
+  String start(int id, String name) =>
+      '{"type":"testStart","test":{"id":$id,"name":"$name"},"time":5}';
+  String done(int id) =>
+      '{"type":"testDone","testID":$id,"result":"success","time":6}';
+
+  test('a report with a done event has no unfinished test', () {
+    expect(
+      unfinishedTests([start(1, 'a'), '{"type":"done","success":true}']),
+      isNull,
+    );
+  });
+
+  test('a report without one lists the tests started and not done', () {
+    expect(
+      unfinishedTests([start(1, 'a'), done(1), start(2, 'b'), '{"type":"te']),
+      [(id: 2, name: 'b', time: 5)],
+    );
+  });
+
+  test('an empty report is a run that did not finish', () {
+    expect(unfinishedTests([]), isEmpty);
   });
 }
 

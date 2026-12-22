@@ -28,6 +28,7 @@ import 'package:test/test.dart';
 ///   order the driver reads from the launcher's JUnit report, and one that
 ///   writes `suite-args:<json>` of the arguments it was given to stdout and
 ///   fails if a `--test-randomize-ordering-seed=...` option is among them.
+///   `--exit=<code>` adds a case that calls `exit` and one after it.
 Future<void> main(List<String> args) async {
   switch (args) {
     case ['stream']:
@@ -88,6 +89,9 @@ int _isolatedValue(int x) => x * 2;
 /// all but never the declared one by chance.
 const _suiteCases = 8;
 
+/// Makes `suite` declare a case that calls `exit` with the code that follows.
+const _exitFlag = '--exit=';
+
 /// Whether [arg] is the seed option meant for `package:test`'s runner.
 bool _isSeedOption(String arg) =>
     arg.startsWith('--test-randomize-ordering-seed=');
@@ -107,4 +111,13 @@ void _declareSuite(List<String> args) {
   test('collects coverage across Isolate.run', () async {
     expect(await Isolate.run(() => _isolatedValue(21)), 42);
   });
+  // Declared only when asked for, and last: the run ends inside it.
+  for (final arg in args) {
+    if (arg.startsWith(_exitFlag)) {
+      test('calls exit', () {
+        exit(int.parse(arg.substring(_exitFlag.length)));
+      });
+      test('is never run', () => fail('ran after exit'));
+    }
+  }
 }

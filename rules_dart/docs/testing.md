@@ -198,6 +198,13 @@ input path. `// coverage:ignore-file` leaves it out.
 Bazel writes the combined report after every test finishes. A test in the same
 invocation cannot read it.
 
+## Tests that call `exit`
+
+A `dart_test` with `package:test` fails when its run stops early, whatever the
+exit code: a test (or code under test) that calls `exit()` ends the process, and
+the cases after it never run. The log names the cases that had started and did
+not finish. `dart test` passes such a run.
+
 ## Tests that fail only sometimes
 
 ```sh
