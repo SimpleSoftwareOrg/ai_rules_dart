@@ -106,7 +106,71 @@ def _snapshot_command_four_files_test_impl(ctx):
 
 _snapshot_command_four_files_test = unittest.make(_snapshot_command_four_files_test_impl)
 
-def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_aspect_actions = True):
+def _snapshot_command_core_kind_test_impl(ctx):
+    env = unittest.begin(ctx)
+    for form in TEST_SNAPSHOT_FILES:
+        asserts.equals(
+            env,
+            flutter_test_snapshot_command(form),
+            flutter_test_snapshot_command(form, "core"),
+            "%s: `core`, the default of //flutter:test_snapshot_kind, is the script without a kind" % form,
+        )
+    return unittest.end(env)
+
+_snapshot_command_core_kind_test = unittest.make(_snapshot_command_core_kind_test_impl)
+
+def _compiled_two_files_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        "\n".join([
+            "set -eu",
+            'out="$4"',
+            'work="$out/_work"',
+            'mkdir -p "$work"',
+            'cat "$2" "$3" > "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' +
+            '--snapshot_data="$out/vm_snapshot_data.bin" --snapshot_text="$out/vm_snapshot_instructions.bin" "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all ' +
+            '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" --load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--load_isolate_snapshot_data="$out/vm_snapshot_data.bin" --load_isolate_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--snapshot_data="$out/isolate_snapshot_data.bin" --snapshot_text="$out/isolate_snapshot_instructions.bin" "$work/all.dill"',
+            'rm -rf "$work"',
+        ]),
+        flutter_test_snapshot_command("two_files", "compiled"),
+        "compiled, two_files: the core run, then app-jit with --compile_all into the isolate files the runner picks up",
+    )
+    return unittest.end(env)
+
+_compiled_two_files_test = unittest.make(_compiled_two_files_test_impl)
+
+def _compiled_four_files_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        "\n".join([
+            "set -eu",
+            'out="$4"',
+            'work="$out/_work"',
+            'mkdir -p "$work"',
+            'cat "$2" "$3" > "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=core --enable_mirrors=false --enable_asserts ' +
+            '--vm_snapshot_data="$out/vm_snapshot_data.bin" --vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--isolate_snapshot_data="$work/core_isolate_data.bin" --isolate_snapshot_instructions="$work/core_isolate_instructions.bin" "$work/all.dill"',
+            '"$1" --deterministic --snapshot_kind=app-jit --enable_mirrors=false --enable_asserts --compile_all ' +
+            '--load_vm_snapshot_data="$out/vm_snapshot_data.bin" --load_vm_snapshot_instructions="$out/vm_snapshot_instructions.bin" ' +
+            '--load_isolate_snapshot_data="$work/core_isolate_data.bin" --load_isolate_snapshot_instructions="$work/core_isolate_instructions.bin" ' +
+            '--isolate_snapshot_data="$out/isolate_snapshot_data.bin" --isolate_snapshot_instructions="$out/isolate_snapshot_instructions.bin" "$work/all.dill"',
+            'rm -rf "$work"',
+        ]),
+        flutter_test_snapshot_command("four_files", "compiled"),
+        "compiled, four_files (Flutter 3.44): the core run's isolate snapshot feeds app-jit, which writes the runner's",
+    )
+    return unittest.end(env)
+
+_compiled_four_files_test = unittest.make(_compiled_four_files_test_impl)
+
+def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_aspect_actions = True, kind = "core"):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     snapshot_actions = [a for a in target[_ActionsInfo].actions if a.mnemonic == "FlutterTestSnapshot"] if check_aspect_actions else []
@@ -123,12 +187,18 @@ def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_a
     if expect_snapshot:
         if check_aspect_actions:
             asserts.equals(env, 1, len(snapshot_actions), "expected one FlutterTestSnapshot action, got %d" % len(snapshot_actions))
-            scripts = [flutter_test_snapshot_command(form) for form in TEST_SNAPSHOT_FILES]
+            scripts = [flutter_test_snapshot_command(form, kind) for form in TEST_SNAPSHOT_FILES]
             for action in snapshot_actions:
                 asserts.true(
                     env,
                     len([a for a in action.argv if a in scripts]) == 1,
-                    "Linux and macOS run the same core-only script, one of the pinned forms: %s" % action.argv,
+                    "Linux and macOS run the same %s script, one of the pinned forms: %s" % (kind, action.argv),
+                )
+                asserts.equals(
+                    env,
+                    kind == "compiled",
+                    any(["--compile_all" in a for a in action.argv]),
+                    "--compile_all runs for `compiled` alone: %s" % action.argv,
                 )
         suffix = ".app_debug.tracked.flutter_base_snapshot" if expect_tracked else ".flutter_base_snapshot"
         asserts.true(
@@ -166,6 +236,9 @@ def _snapshot_enabled_impl(ctx):
 
 def _snapshot_tracked_enabled_impl(ctx):
     return _assert_snapshot_state(ctx, expect_snapshot = True, expect_tracked = True, check_aspect_actions = False)
+
+def _snapshot_compiled_impl(ctx):
+    return _assert_snapshot_state(ctx, expect_snapshot = True, kind = "compiled")
 
 def _snapshot_disabled_impl(ctx):
     return _assert_snapshot_state(ctx, expect_snapshot = False)
@@ -239,6 +312,32 @@ _flag_disabled_test = _make_snapshot_test(
     },
 )
 
+_linux_compiled_test = _make_snapshot_test(
+    _snapshot_compiled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        str(Label("//flutter:test_snapshot_kind")): "compiled",
+    },
+)
+
+_macos_compiled_test = _make_snapshot_test(
+    _snapshot_compiled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        str(Label("//flutter:test_snapshot_kind")): "compiled",
+    },
+)
+
+_compiled_flag_disabled_test = _make_snapshot_test(
+    _snapshot_disabled_impl,
+    {
+        str(Label("//flutter:test_snapshot")): False,
+        str(Label("//flutter:test_snapshot_kind")): "compiled",
+    },
+)
+
 _linux_tracked_test = _make_snapshot_test(
     _snapshot_tracked_enabled_impl,
     {
@@ -294,6 +393,9 @@ def flutter_test_snapshot_test_suite(name):
         unit_suite,
         _snapshot_command_two_files_test,
         _snapshot_command_four_files_test,
+        _snapshot_command_core_kind_test,
+        _compiled_two_files_test,
+        _compiled_four_files_test,
     )
 
     _linux_default_test(
@@ -313,6 +415,21 @@ def flutter_test_snapshot_test_suite(name):
     )
     _flag_disabled_test(
         name = name + "_flag_disabled",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _linux_compiled_test(
+        name = name + "_linux_compiled",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _macos_compiled_test(
+        name = name + "_macos_compiled",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _compiled_flag_disabled_test(
+        name = name + "_compiled_flag_disabled",
         size = "small",
         target_under_test = ":_snapshot_fixture_test",
     )
@@ -340,6 +457,9 @@ def flutter_test_snapshot_test_suite(name):
             ":" + name + "_macos_default",
             ":" + name + "_windows_module",
             ":" + name + "_flag_disabled",
+            ":" + name + "_linux_compiled",
+            ":" + name + "_macos_compiled",
+            ":" + name + "_compiled_flag_disabled",
             ":" + name + "_linux_tracked",
             ":" + name + "_tracked_flag_disabled",
             ":" + name + "_tracked_module",

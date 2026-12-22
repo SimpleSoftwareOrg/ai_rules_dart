@@ -3,6 +3,21 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 26
+  # The opt-in compiled framework snapshot (`app-jit --compile_all`), run for real, so a Flutter
+  # version that breaks it is red here: widget tests with goldens pass on it, and a failing widget
+  # test stays red with a stack trace that names the test's file and line.
+  - name: compiled framework snapshot runs widget and golden tests
+    os: [linux]
+    run: bazel test //:golden_test --@rules_flutter//flutter:test_snapshot_kind=compiled --test_output=errors
+    min_tests_executed: 1
+  - name: compiled framework snapshot keeps a failing widget test readable
+    os: [linux]
+    run: bazel test //golden_update:failing_test --@rules_flutter//flutter:test_snapshot_kind=compiled --test_output=errors
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Expected: <2>'
+        - 'golden_update/failing_test.dart:6:5'
   # `update_goldens` updates three stale goldens in one run, lists them from
   # `git status`, reports the target that fails for another reason with exit 1,
   # and does not run the target tagged `no-golden-update`.

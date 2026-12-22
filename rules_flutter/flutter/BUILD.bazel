@@ -158,6 +158,26 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# What the snapshot of `:test_snapshot` holds. `core` (the default) is the
+# framework loaded; `compiled` also holds its compiled code, so widget tests
+# start faster, at more memory per running test and a slower, larger snapshot
+# action (README, "Compiled framework snapshot"). No effect with
+# `:test_snapshot=false` or on Windows.
+#
+#   build --@rules_flutter//flutter:test_snapshot_kind=compiled
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+string_flag(
+    name = "test_snapshot_kind",
+    build_setting_default = "core",
+    scope = "target",
+    values = [
+        "core",
+        "compiled",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # Collect branch coverage (`BRDA`, `BRF`, `BRH` records) in `bazel coverage`
 # for `flutter_test` targets. Function coverage is always collected:
 #
