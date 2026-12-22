@@ -72,6 +72,7 @@ def _has_test_config(suite):
     path = "dart_test.yaml"
     if suite.project_dir:
         path = suite.project_dir + "/" + path
+
     # lint-allow: depset-flatten a group's analysis only, one member's runfiles at a time
     staged = suite.runfiles.files.to_list()
     return any([f.short_path == path for f in staged])
