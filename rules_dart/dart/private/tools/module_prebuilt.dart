@@ -1,10 +1,10 @@
 // Key and pack file for a module compiled in advance.
 //
-// Nothing in `module_compiler.dart` uses this library yet. A wrong match puts
-// another module in a user's build; a miss only costs the compile. So the key
-// knows one shape of request, the one a hosted package's library module is
-// compiled with, and every other request has no key. One that reads or writes
-// library digests is another shape: a package from a lock has none.
+// `module_compiler.dart` takes modules from a pack and fills one. A wrong
+// match puts another module in a user's build; a miss only costs the compile.
+// So the key knows one shape of request, the one a hosted package's library
+// module is compiled with, and every other request has no key. One that reads
+// or writes library digests is another shape: a package from a lock has none.
 
 import 'dart:convert';
 import 'dart:io';
@@ -16,6 +16,11 @@ import 'module_env.dart' show longPath;
 /// The option that names the pack. The key leaves out the option, its value
 /// and the pack among the inputs.
 const String prebuiltPackFlag = '--prebuilt-module';
+
+/// The options that fill a pack and that check one. The key leaves them out,
+/// so the request that fills a pack has the key of the one that looks in it.
+const String packOutputFlag = '--pack-output';
+const String verifyPrebuiltFlag = '--verify-prebuilt';
 
 /// A request that has a key.
 ///
@@ -56,7 +61,7 @@ enum _Value {
 }
 
 /// Every option of the one shape. Each is there once, but for [_repeated] and
-/// the pack.
+/// the three of the pack.
 const _options = <String, _Value?>{
   '--target': _Value.text,
   '--dart-sdk-summary': _Value.source,
@@ -77,6 +82,8 @@ const _options = <String, _Value?>{
   '--excluded-output': _Value.output,
   '--unused-inputs-list': _Value.written,
   prebuiltPackFlag: _Value.source,
+  packOutputFlag: _Value.text,
+  verifyPrebuiltFlag: null,
 };
 
 const _repeated = {
@@ -85,6 +92,12 @@ const _repeated = {
   '--source',
   '--input-source',
   '--own-source-file',
+};
+
+const Set<String> _ofThePack = {
+  prebuiltPackFlag,
+  packOutputFlag,
+  verifyPrebuiltFlag,
 };
 
 final _plainText = RegExp(r'^[ -~]+$');
@@ -133,7 +146,7 @@ List<_Argument> _parse(List<String> arguments) {
   final parsed = <_Argument>[];
   final Set<String> missing = {..._options.keys}
     ..removeAll(_repeated)
-    ..addAll(['--record', prebuiltPackFlag]);
+    ..addAll(['--record', ..._ofThePack]);
   for (var i = 0; i < arguments.length; i++) {
     final String option = arguments[i];
     if (!_options.containsKey(option)) {
@@ -152,7 +165,7 @@ List<_Argument> _parse(List<String> arguments) {
     }
     parsed.add((option: option, value: value));
   }
-  missing.remove(prebuiltPackFlag);
+  missing.removeAll(_ofThePack);
   if (missing.isNotEmpty) throw _NoKey('without ${missing.join(' ')}');
   return parsed;
 }
@@ -245,6 +258,7 @@ PrebuiltRequest _request(
       pack = value;
       continue;
     }
+    if (_ofThePack.contains(option)) continue;
     counted.add(option);
     if (value == null) continue;
     final _Value kind = _options[option]!;

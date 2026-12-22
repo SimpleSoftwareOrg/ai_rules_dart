@@ -52,7 +52,7 @@ load("//dart/private:platforms.bzl", "PLATFORMS")
 
 visibility("public")
 
-MODULE_COMPILER_ABI = 3
+MODULE_COMPILER_ABI = 4
 
 # Minimum prebuilt tool ABI version required when new action flags or
 # outputs are introduced by rules_dart: a prebuilt archive built by an older

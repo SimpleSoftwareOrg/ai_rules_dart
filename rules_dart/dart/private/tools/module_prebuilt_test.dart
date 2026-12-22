@@ -344,6 +344,25 @@ void main(List<String> args) {
       expect(tool.key, base);
     });
 
+    test('the request that fills a pack has the key of one that looks', () {
+      final _Request fills = recorded.copy()
+        ..arguments.addAll([
+          packOutputFlag,
+          'bazel-out/k8-fastbuild/bin/flutter.pack',
+        ]);
+      final _Request looks = recorded.copy()
+        ..arguments.addAll([prebuiltPackFlag, 'flutter.pack'])
+        ..inputs['flutter.pack'] = _digest('a pack');
+      final _Request verifies = looks.copy()..arguments.add(verifyPrebuiltFlag);
+      expect(fills.key, base, reason: fills.reason);
+      expect(looks.key, base, reason: looks.reason);
+      expect(verifies.key, base, reason: verifies.reason);
+      for (final twice in [fills, verifies]) {
+        twice.arguments.add(twice.arguments[twice.arguments.length - 1]);
+        expect(twice.key, isNull);
+      }
+    });
+
     test('the pack and the arguments file do not count', () {
       const pack = 'bazel-out/k8-opt-exec/bin/external/tools/flutter.pack';
       final _Request r = recorded.copy();

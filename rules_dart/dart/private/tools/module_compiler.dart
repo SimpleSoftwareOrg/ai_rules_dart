@@ -82,6 +82,10 @@
 // `lib/worker_timing.dart`) each request also writes one line to stderr: the
 // time each phase took, whether the front end's state was kept or started
 // over, and why it started over.
+//
+// A library module can come from a pack (`--prebuilt-module`) in place of
+// the compile, when its request has the key the pack was filled under
+// (`--pack-output`): see `module_prebuilt.dart`.
 
 import 'dart:async';
 import 'dart:collection';
@@ -129,6 +133,7 @@ import 'module_closure.dart';
 import 'module_env.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
+import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
 import 'package_config.dart' show materializePackageConfig;
 
@@ -232,6 +237,12 @@ class Request {
           checkDummyParentsForTest = true;
         case '--output-env-record':
           envRecord = value(++i);
+        case prebuiltPackFlag:
+          prebuiltPack = value(++i);
+        case packOutputFlag:
+          packOutput = value(++i);
+        case verifyPrebuiltFlag:
+          verifyPrebuilt = true;
         case '--check-env-keys':
           checkEnvKeys = true;
         case '--env-key':
@@ -516,6 +527,13 @@ class Request {
   String? excluded;
   String? unusedInputs;
 
+  /// A pack to take the module from (`--prebuilt-module`) or to write it to
+  /// (`--pack-output`), and whether to compile on a hit too and compare
+  /// (`--verify-prebuilt`). See `module_prebuilt.dart`.
+  String? prebuiltPack;
+  String? packOutput;
+  bool verifyPrebuilt = false;
+
   /// The directory the module writes its library digests under
   /// (`--output-library-digests`): one file per key of
   /// [libraryDigestKeys], at `<directory>/<key>`, and the list of them all,
@@ -739,12 +757,60 @@ class _MemoryEntity implements FileSystemEntity {
   Future<String> readAsString() async => utf8.decode(bytes);
 }
 
+/// Notes every file the compiler asks [_files] for, found or not, and the
+/// SHA-256 of what it reads of each.
+class _NotingFileSystem implements FileSystem {
+  _NotingFileSystem(this._files, this._asked, this._read);
+
+  final FileSystem _files;
+  final Set<Object> _asked;
+  final Map<Uri, Set<String>> _read;
+
+  @override
+  FileSystemEntity entityForUri(Uri uri) {
+    _asked.add(uri);
+    return _NotingEntity(_files.entityForUri(uri), _read);
+  }
+}
+
+class _NotingEntity implements FileSystemEntity {
+  _NotingEntity(this._entity, this._read);
+
+  final FileSystemEntity _entity;
+  final Map<Uri, Set<String>> _read;
+
+  Uint8List _note(Uint8List bytes) {
+    (_read[uri] ??= {}).add(_hex(sha256Of(bytes)));
+    return bytes;
+  }
+
+  @override
+  Uri get uri => _entity.uri;
+
+  @override
+  Future<bool> exists() => _entity.exists();
+
+  @override
+  Future<bool> existsAsyncIfPossible() => _entity.existsAsyncIfPossible();
+
+  @override
+  Future<Uint8List> readAsBytes() async => _note(await _entity.readAsBytes());
+
+  @override
+  Future<Uint8List> readAsBytesAsyncIfPossible() async =>
+      _note(await _entity.readAsBytesAsyncIfPossible());
+
+  @override
+  Future<String> readAsString() async => utf8.decode(await readAsBytes());
+}
+
 /// A library the module leaves out, with every source file it is made of.
 typedef _LeftOut = ({String reason, List<Uri> files, List<Uri> sources});
 
 class Compiler {
   Compiler({
     this.persistent = false,
+    this.startFlags = const [],
     this.maxRssMb,
     this.evictOthersAboveMb,
     this.timing = false,
@@ -796,6 +862,22 @@ class Compiler {
 
   /// Whether requests come from Bazel with a digest for each input.
   final bool persistent;
+
+  /// The arguments the worker started with, which a pack's key counts.
+  final List<String> startFlags;
+
+  /// The digests of the running compiler and runtime, hashed once.
+  late final (Uint8List, Uint8List) _toolDigests = (
+    sha256Of(File.fromUri(Platform.script).readAsBytesSync()),
+    sha256Of(File(Platform.resolvedExecutable).readAsBytesSync()),
+  );
+
+  /// In the compile that fills a pack: each URI the front end asked for, and
+  /// each index and outline of a dependency module, by path.
+  Set<Object>? _asked;
+
+  /// In that compile: the SHA-256 of what the front end read, by URI.
+  final Map<Uri, Set<String>> _read = {};
   final int? maxRssMb;
 
   /// Over this many megabytes after a request, the states of other targets
@@ -1058,6 +1140,32 @@ class Compiler {
     StringBuffer log,
   ) async {
     try {
+      // The key is made of the arguments as they came.
+      PrebuiltRequest? prebuilt;
+      final bool fills = rawArgs.contains(packOutputFlag);
+      final bool verifies = rawArgs.contains(verifyPrebuiltFlag);
+      if (fills || verifies || rawArgs.contains(prebuiltPackFlag)) {
+        var whyNot = '';
+        prebuilt = _prebuiltRequest(rawArgs, digests, (why) => whyNot = why);
+        if (prebuilt == null) {
+          if (fills) {
+            log.writeln('$_tool: no pack: $whyNot');
+            return 1;
+          }
+          if (verifies) {
+            log.writeln(
+              '$_tool: --verify-prebuilt: nothing to compare: $whyNot',
+            );
+            return 1;
+          }
+          _timing
+            ?..fact('prebuilt', 'miss')
+            ..reason('prebuilt: $whyNot');
+        } else if (fills) {
+          // Nothing old gets into the pack.
+          clearPrebuiltOutputs(prebuilt);
+        }
+      }
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
       final request = Request(args);
@@ -1094,7 +1202,12 @@ class Compiler {
       final Object error;
       final StackTrace stack;
       try {
-        final int code = await _attempt(request, digests, first);
+        final int code = await _attempt(
+          request,
+          digests,
+          first,
+          prebuilt: prebuilt,
+        );
         log.write(first);
         if (request.poisonStateForTest) _poisoned.add(key);
         if (request.checkDummyParentsForTest) {
@@ -1117,7 +1230,12 @@ class Compiler {
       final second = StringBuffer();
       try {
         final watch = Stopwatch()..start();
-        final int code = await _attempt(request, digests, second);
+        final int code = await _attempt(
+          request,
+          digests,
+          second,
+          prebuilt: prebuilt,
+        );
         log.write(second);
         stderr.writeln(
           '$_tool: an internal error of the front end; the same request '
@@ -1161,16 +1279,220 @@ class Compiler {
     }
   }
 
+  /// The key of the request of [arguments], or null and why to [whyNot].
+  PrebuiltRequest? _prebuiltRequest(
+    List<String> arguments,
+    Map<String, Uint8List> digests,
+    void Function(String reason) whyNot,
+  ) {
+    if (Platform.environment[_moduleBudgetVariable]?.isNotEmpty ?? false) {
+      whyNot('$_moduleBudgetVariable is set');
+      return null;
+    }
+    final (Uint8List compiler, Uint8List runtime) = _toolDigests;
+    return prebuiltRequest(
+      compilerDigest: compiler,
+      runtimeDigest: runtime,
+      startFlags: startFlags,
+      arguments: arguments,
+      inputs: digests,
+      readLines: (path) {
+        try {
+          return File(path).readAsLinesSync();
+        } on FileSystemException {
+          return null;
+        }
+      },
+      whyNot: whyNot,
+    );
+  }
+
+  /// Writes the outputs the pack of [request] has below [into], and returns
+  /// whether it has them. A damaged pack has none, and [log] says so.
+  bool _extract(
+    Request request,
+    PrebuiltRequest prebuilt,
+    String into,
+    StringBuffer log,
+  ) {
+    try {
+      return PrebuiltPack.open(request.prebuiltPack!)
+          .extract(prebuilt, into: into);
+    } on FormatException catch (e) {
+      log.writeln(
+        '$_tool: the pack of prebuilt modules is damaged: ${e.message}',
+      );
+      return false;
+    }
+  }
+
+  /// Compiles [request] in a compiler that has done nothing else, and writes
+  /// the pack, unless the key does not cover all the module was made from.
+  Future<int> _fillPack(
+    Request request,
+    PrebuiltRequest prebuilt,
+    Map<String, Uint8List> digests,
+    StringBuffer log,
+  ) async {
+    final asked = <Object>{};
+    final compiler = Compiler(
+      persistent: persistent,
+      keepModuleMinSources: keepModuleMinSources,
+      bundleMinKernels: bundleMinKernels,
+      bundleKernels: bundleKernels,
+    ).._asked = asked;
+    try {
+      final int code = await compiler._attempt(request, digests, log);
+      if (code != 0) return code;
+    } on FormatException {
+      rethrow;
+    } catch (e, s) {
+      // No second compile here: it would start on the outputs of this one.
+      log.writeln('$_tool: no pack: $e\n$s');
+      return 1;
+    }
+
+    // What the module was made from: every file needs a digest, but for the
+    // package config, which is written from the arguments. The bytes of each
+    // must still have it: the key is made of the digests, and a file may have
+    // changed since Bazel read it.
+    final Uri base = Uri.base;
+    final own = <Uri, String>{
+      for (final String path in [
+        request.platform!,
+        request.packages!,
+        ...asked.whereType<String>(),
+      ])
+        _collapseSlashes(_fileUri(path, base)): path,
+    };
+    for (final Object one in [request.inputModulesFile!, ...asked]) {
+      final String? name = switch (one) {
+        String() => one,
+        Uri() when one.isScheme(request.scheme) => one.pathSegments.join('/'),
+        Uri() => own[_collapseSlashes(one)],
+        _ => null,
+      };
+      if (name == request.packages) continue;
+      final Uint8List? digest = digests[name];
+      if (name == null || digest == null) {
+        log.writeln('$_tool: no pack: ${name ?? one} is no input');
+        return 1;
+      }
+      final String sent = String.fromCharCodes(digest);
+      final File file = File(name);
+      if ((compiler._read[one]?.any((read) => read != sent) ?? false) ||
+          !file.existsSync() ||
+          _hex(sha256Of(file.readAsBytesSync())) != sent) {
+        log.writeln('$_tool: no pack: $name is not what Bazel sent');
+        return 1;
+      }
+    }
+    // No output may name this directory or the configuration.
+    final List<String> here = [
+      for (final String path in [
+        Directory.current.path,
+        base.path,
+        '${prebuilt.root}/',
+      ])
+        latin1.decode(utf8.encode(path)),
+    ];
+    final files = <String, Uint8List>{};
+    for (final String output in prebuilt.outputs) {
+      final Map<String, Uint8List> below = _filesBelow(
+        '${prebuilt.root}/$output',
+      );
+      for (final MapEntry(key: name, value: bytes) in below.entries) {
+        final String content = latin1.decode(bytes);
+        if (here.any(content.contains)) {
+          log.writeln(
+            '$_tool: no pack: $output names its directory or configuration',
+          );
+          return 1;
+        }
+        files[name.isEmpty ? output : '$output/$name'] = bytes;
+      }
+    }
+    writePrebuiltPack(request.packOutput!, {prebuilt.key: files});
+    return 0;
+  }
+
+  /// Compares the compiled outputs with those of the pack, below [scratch]:
+  /// null when they are the same (`--verify-prebuilt`).
+  String? _verifyPrebuilt(PrebuiltRequest prebuilt, String scratch) {
+    final differ = <String>[];
+    for (final String output in prebuilt.outputs) {
+      final String path = '${prebuilt.root}/$output';
+      final Map<String, Uint8List> packed = _filesBelow('$scratch/$path');
+      final Map<String, Uint8List> built = _filesBelow(path);
+      for (final String name in {
+        ...packed.keys,
+        ...built.keys,
+      }.toList()..sort()) {
+        if (!_sameObjects(packed[name], built[name])) {
+          differ.add(name.isEmpty ? path : '$path/$name');
+        }
+      }
+    }
+    if (differ.isEmpty) {
+      Directory(scratch).deleteSync(recursive: true);
+      return null;
+    }
+    return '$_tool: --verify-prebuilt: the pack (kept in $scratch) differs '
+        'from the compile:\n  ${differ.join('\n  ')}';
+  }
+
   /// One compile of [request], its diagnostics and the front end's prints in
   /// [log].
   ///
   /// A fix-up (`--fixup-of`) copies the shared module when the flavour
-  /// compiles it to the same bytes, and compiles it otherwise.
+  /// compiles it to the same bytes, and compiles it otherwise. With the key
+  /// [prebuilt], the module is taken from a pack that has it, or goes into
+  /// the pack the request fills.
   Future<int> _attempt(
     Request request,
     Map<String, Uint8List> digests,
-    StringBuffer log,
-  ) async {
+    StringBuffer log, {
+    PrebuiltRequest? prebuilt,
+  }) async {
+    String? packed;
+    if (request.verifyPrebuilt && request.prebuiltPack == null) {
+      log.writeln('$_tool: --verify-prebuilt: no $prebuiltPackFlag');
+      return 1;
+    }
+    if (prebuilt != null) {
+      if (request.packOutput != null) {
+        return _fillPack(request, prebuilt, digests, log);
+      }
+      final String into = request.verifyPrebuilt
+          ? '${request.output}.prebuilt'
+          : '.';
+      final bool hit;
+      try {
+        hit = _extract(request, prebuilt, into, log);
+      } on Exception catch (e) {
+        log.writeln('$_tool: cannot take the module from the pack: $e');
+        return 1;
+      }
+      _timing?.fact('prebuilt', hit ? 'hit' : 'miss');
+      if (request.verifyPrebuilt) {
+        if (!hit) {
+          log.writeln(
+            '$_tool: --verify-prebuilt: nothing to compare: the pack gave no '
+            'module for this request',
+          );
+          return 1;
+        }
+        packed = into;
+      } else if (hit) {
+        // The outputs are not those of a kept module's last compile.
+        if (_modules.keys.contains(request.output)) {
+          _dropModule(request.output!, 'prebuilt: it came from a pack since');
+        }
+        // Every input decided the module.
+        _writeUnused(request, const []);
+        return 0;
+      }
+    }
     if (request.fixupOf case final FixupOf of) {
       final String? reason = fixupReason(
         of,
@@ -1214,6 +1536,13 @@ class Compiler {
     }
     if (code == 0 && verifyDepEdit && _seedReport != null) {
       final String? difference = await _verifySeeded(request, digests);
+      if (difference != null) {
+        log.writeln(difference);
+        return 1;
+      }
+    }
+    if (code == 0 && packed != null) {
+      final String? difference = _verifyPrebuilt(prebuilt!, packed);
       if (difference != null) {
         log.writeln(difference);
         return 1;
@@ -1372,8 +1701,10 @@ class Compiler {
           (jsonDecode(File('$dir/index.json').readAsStringSync())
               as Map<String, dynamic>);
       indexes.add(indexKeys[dir]!);
+      _asked?.add('$dir/index.json');
       if (index['outline'] case final String name) {
         final String path = '$dir/$name';
+        _asked?.add(path);
         if (!outlineOf.containsKey(dir)) outlinePaths.add(path);
         final Uri uri = outlineOf[dir] = _fileUri(path, base);
         declared.add(uri);
@@ -1405,10 +1736,13 @@ class Compiler {
     ];
     final files = _DeclaredFileSystem(declared);
     // A staged source comes first, as the copy its own module compiled from.
-    final fileSystem = MultiRootFileSystem(r.scheme, [
+    FileSystem fileSystem = MultiRootFileSystem(r.scheme, [
       ...stagedRoots,
       ...r.roots,
     ], files);
+    if (_asked case final Set<Object> asked) {
+      fileSystem = _NotingFileSystem(fileSystem, asked, _read);
+    }
     final flags = targetFlags(trackWidgetCreation: r.trackWidgetCreation);
     Target newTarget() => switch (r.target) {
       'vm' => _RecordingVmTarget(flags),
@@ -4811,10 +5145,12 @@ int? _megabytes(String arg) {
   return megabytes > 0 ? megabytes : null;
 }
 
+const _moduleBudgetVariable = 'RULES_DART_MODULE_BUDGET_MB';
+
 /// The module budget `RULES_DART_MODULE_BUDGET_MB` sets, for measuring; a
 /// `--module-budget-mb` flag overrides it.
 int _moduleBudgetFromEnvironment() {
-  final String? text = Platform.environment['RULES_DART_MODULE_BUDGET_MB'];
+  final String? text = Platform.environment[_moduleBudgetVariable];
   if (text == null || text.isEmpty) return Compiler.defaultModuleBudgetMb;
   return int.tryParse(text) ??
       (throw FormatException(
@@ -4890,6 +5226,7 @@ Future<void> main(List<String> argv) async {
   }
   final compiler = Compiler(
     persistent: persistent,
+    startFlags: args,
     maxRssMb: maxRssMb,
     evictOthersAboveMb: evictOthersAboveMb,
     timing: timing,
