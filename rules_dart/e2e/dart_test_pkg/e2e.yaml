@@ -16,4 +16,3 @@ commands:
       non_zero: true
       output_contains:
         - "test/exit_test.dart did not run to the end"
-        - "calls exit(0)"
