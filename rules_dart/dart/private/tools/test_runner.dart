@@ -739,7 +739,7 @@ Future<int> _runGroup(List<String> args, String specKey) async {
     code: code,
     report: report,
     testPath: paths.first,
-    groupPaths: paths,
+    group: {for (final suite in spec.suites) suite.path: suite.label},
     env: env,
   );
 }
@@ -1146,7 +1146,7 @@ int _finishSuiteRun({
   required String report,
   required String testPath,
   required Map<String, String> env,
-  List<String>? groupPaths,
+  Map<String, String>? group,
 }) {
   // A filter that selects nothing here, or a shard that drew no cases, is not
   // a failure: `bazel test //... --test_filter=x` has to pass every target the
@@ -1166,23 +1166,54 @@ int _finishSuiteRun({
   final List<UnfinishedTest>? unfinished = unfinishedTests(lines);
   if (unfinished != null) {
     if (exitCode == 0) exitCode = 1;
-    if (groupPaths == null) {
+    if (group == null) {
       stderr.writeln(prematureExitMessage(testPath, unfinished));
       lines = withEarlyExitErrors(lines, unfinished, testPath: testPath);
     } else {
+      final List<String> paths = [...group.keys];
       final List<String> missing = filesWithoutResult(
         _reportEvents(lines),
-        groupPaths,
+        paths,
       );
       stderr.writeln(groupExitMessage(missing, unfinished));
-      lines = withEarlyExitGroupErrors(lines, unfinished, missing, groupPaths);
+      lines = withEarlyExitGroupErrors(lines, unfinished, missing, paths);
+    }
+  } else {
+    // The exit code is the whole process's: any isolate left over can
+    // overwrite the runner's, or end the process with its own.
+    if (exitCode == 0) {
+      final List<String>? failed = reportedFailures(lines);
+      if (failed != null) {
+        final String subject = group == null
+            ? 'dart_test: $testPath'
+            : 'dart_test_group: the group';
+        stderr.writeln(overruledExitMessage(subject, failed));
+        exitCode = 1;
+      }
+    }
+    // A member alone fails with 79 when it reports no test; with others that
+    // do, only the report tells. A filter or a shard leaves files empty.
+    if (group != null && !selecting) {
+      final List<String> silent = filesWithoutTest(_reportEvents(lines), [
+        ...group.keys,
+      ]);
+      if (silent.isNotEmpty) {
+        stderr.writeln(
+          silentMembersMessage([for (final f in silent) group[f]!]),
+        );
+        if (exitCode == 0) exitCode = 1;
+        lines = [
+          ...lines,
+          ..._missingFileEvents(lines, silent, const [], 'reported no test'),
+        ];
+      }
     }
   }
 
   final String? xmlOutput = env['XML_OUTPUT_FILE'];
   if (xmlOutput != null) {
     File(xmlOutput).writeAsStringSync(
-      junitXml(lines, suiteName: groupPaths == null ? testPath : null),
+      junitXml(lines, suiteName: group == null ? testPath : null),
     );
   }
   return exitCode;
@@ -1229,6 +1260,46 @@ List<UnfinishedTest>? unfinishedTests(List<String> report) {
     }
   }
   return running.values.toList();
+}
+
+/// The tests a finished report records as not passed, or null when it records a
+/// passing run.
+///
+/// A retried test has one `testDone`, with the result of its last attempt. An
+/// error after a test's `testDone` is a failure after it had completed, which
+/// only the `done` event's `success` sums up.
+List<String>? reportedFailures(List<String> report) {
+  final names = <int, String>{};
+  final done = <int>{};
+  final failed = <int>{};
+  var success = true;
+  for (final Map<String, dynamic> event in _reportEvents(report)) {
+    switch (event['type']) {
+      case 'testStart':
+        final test = event['test'] as Map<String, dynamic>;
+        names[test['id'] as int] = test['name'] as String;
+      case 'testDone':
+        final id = event['testID'] as int;
+        done.add(id);
+        if (event['result'] != 'success') failed.add(id);
+      case 'error' when done.contains(event['testID']):
+        failed.add(event['testID'] as int);
+      case 'done':
+        success = event['success'] != false;
+    }
+  }
+  if (success && failed.isEmpty) return null;
+  return [for (final id in failed) names[id] ?? 'test $id'];
+}
+
+/// What the launcher prints when the report of [subject] shows a failure and
+/// the exit code a pass.
+String overruledExitMessage(String subject, List<String> failed) {
+  final what =
+      "$subject failed: package:test's report records a failure, "
+      'but the process ended as if it had passed. Something set `exitCode` or '
+      'called `exit` after the runner, such as an isolate left over.';
+  return [what, for (final name in failed) '  $name'].join('\n');
 }
 
 /// What the launcher prints for a run of [testPath] that ended early.
@@ -1283,6 +1354,15 @@ List<String> withEarlyExitErrors(
   ];
 }
 
+/// What the launcher prints for a group's members [labels] that ran nothing.
+String silentMembersMessage(List<String> labels) {
+  const what =
+      'dart_test_group: these members reported no test, which each fails on its '
+      'own (no `test()` declared before `main` returned, `@TestOn` for another '
+      'platform, or every test excluded by tags):';
+  return [what, for (final label in labels) '  $label'].join('\n');
+}
+
 /// What the launcher prints for a group's run that ended early: the files of
 /// [missing] have no complete result.
 String groupExitMessage(List<String> missing, List<UnfinishedTest> unfinished) {
@@ -1333,8 +1413,9 @@ List<String> withEarlyExitGroupErrors(
 List<String> _missingFileEvents(
   List<String> report,
   List<String> missing,
-  List<UnfinishedTest> unfinished,
-) {
+  List<UnfinishedTest> unfinished, [
+  String error = _exitedError,
+]) {
   final suiteIds = <String, int>{};
   final suiteOf = <int, int>{};
   var lastSuite = -1;
@@ -1368,20 +1449,25 @@ List<String> _missingFileEvents(
         'test': {'id': test, 'name': file, 'suiteID': suite},
         'time': 0,
       }),
-      ..._errorEvents([(id: test, name: file, time: 0)]),
+      ..._errorEvents([(id: test, name: file, time: 0)], error),
     ]);
   }
   return events;
 }
 
+const _exitedError = 'did not finish: the test process exited';
+
 /// Report events that record each of [unfinished] as an error, so that the XML
 /// does not list a failed target with only passing cases.
-List<String> _errorEvents(List<UnfinishedTest> unfinished) => [
+List<String> _errorEvents(
+  List<UnfinishedTest> unfinished, [
+  String error = _exitedError,
+]) => [
   for (final t in unfinished) ...[
     jsonEncode({
       'type': 'error',
       'testID': t.id,
-      'error': 'did not finish: the test process exited',
+      'error': error,
       'stackTrace': '',
     }),
     jsonEncode({
@@ -1496,9 +1582,10 @@ String junitXml(List<String> lines, {required String? suiteName}) {
         if (test['suiteID'] case final int suite) suiteOf[id] = suite;
       case 'error':
         final id = event['testID'] as int;
-        (byId[id] ??= _Case(
-          id,
-        )).errors.add('${event['error']}\n${event['stackTrace']}');
+        final _Case c = byId[id] ??= _Case(id);
+        c.errors.add('${event['error']}\n${event['stackTrace']}');
+        // After its `testDone`: the case failed after it had completed.
+        if (c.done && c.result == 'success') c.result = 'error';
       case 'print':
         final id = event['testID'] as int;
         (byId[id] ??= _Case(id)).output.writeln(event['message']);
@@ -1506,6 +1593,7 @@ String junitXml(List<String> lines, {required String? suiteName}) {
         final id = event['testID'] as int;
         final _Case c = byId[id] ??= _Case(id);
         c
+          ..done = true
           ..hidden = event['hidden'] as bool? ?? false
           ..skipped = event['skipped'] as bool? ?? false
           ..result = event['result'] as String? ?? 'success'
@@ -1605,13 +1693,20 @@ class _Case {
   final int id;
   final List<String> errors = [];
   final StringBuffer output = StringBuffer();
+  bool done = false;
   bool hidden = false;
   bool skipped = false;
   String result = 'success';
   int millis = 0;
 }
 
-String _text(String s) =>
-    s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+/// What XML 1.0 has no way to write, not even as a character reference.
+final _notXml = RegExp('[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]');
+
+String _text(String s) => s
+    .replaceAll(_notXml, '\uFFFD')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
 
 String _attr(String s) => _text(s).replaceAll('"', '&quot;');

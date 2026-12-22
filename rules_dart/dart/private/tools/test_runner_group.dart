@@ -1,6 +1,6 @@
 /// The parts of the `dart_test` launcher that only a `dart_test_group` uses:
 /// reading the list of suites the rule writes, and telling which files of a
-/// run that stopped early have no complete result.
+/// run have no result.
 library;
 
 import 'dart:convert';
@@ -90,5 +90,33 @@ List<String> filesWithoutResult(
   return [
     for (final file in files)
       if (!complete.contains(file)) file,
+  ];
+}
+
+/// The files among [files] for which a finished report has no test, those
+/// `package:test` hides (loading, set-up) aside. A skipped test counts.
+List<String> filesWithoutTest(
+  Iterable<Map<String, dynamic>> events,
+  List<String> files,
+) {
+  final paths = <int, String>{};
+  final suiteOf = <int, int>{};
+  final reported = <String>{};
+  for (final event in events) {
+    switch (event['type']) {
+      case 'suite':
+        final suite = event['suite'] as Map<String, dynamic>;
+        paths[suite['id'] as int] = '${suite['path']}'.replaceAll(r'\', '/');
+      case 'testStart':
+        final test = event['test'] as Map<String, dynamic>;
+        suiteOf[test['id'] as int] = test['suiteID'] as int;
+      case 'testDone' when event['hidden'] != true:
+        final String? path = paths[suiteOf[event['testID']]];
+        if (path != null) reported.add(path);
+    }
+  }
+  return [
+    for (final file in files)
+      if (!reported.contains(file)) file,
   ];
 }

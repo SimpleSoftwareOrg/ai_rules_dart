@@ -128,6 +128,8 @@ def dart_test_group(name, concurrency = 4, tags = [], **kwargs):
       **kwargs: `tests`, the `dart_test` targets, and the common test
         attributes (`size`, `timeout`, `shard_count`, `flaky`).
     """
+    if type(concurrency) == "select":
+        fail("dart_test_group %s: `concurrency` takes a number, not `select()`: the `cpu:` tag is written from it" % name)
     if concurrency > 1 and not [tag for tag in tags if tag.startswith("cpu:")]:
         tags = tags + ["cpu:%d" % concurrency]
     _dart_group_test(name = name, concurrency = concurrency, tags = tags, **kwargs)

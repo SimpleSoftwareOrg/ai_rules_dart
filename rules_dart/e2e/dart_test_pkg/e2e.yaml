@@ -23,3 +23,25 @@ commands:
       output_contains:
         - "the group did not run to the end"
         - "test/exit_test.dart"
+  - name: a member that reports no test fails the group
+    run: bazel test --test_output=errors //:group_silent_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "these members reported no test"
+        - "//:silent_empty_test"
+        - "//:silent_platform_test"
+        - "//:silent_excluded_test"
+        - "//:silent_late_test"
+  - name: a left-over isolate cannot turn a failed test green
+    run: bazel test --test_output=errors //:leftover_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "package:test's report records a failure"
+  - name: a left-over isolate cannot turn a failed group green
+    run: bazel test --test_output=errors //:group_leftover_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "package:test's report records a failure"

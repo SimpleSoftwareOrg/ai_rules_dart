@@ -58,6 +58,11 @@ def dart_test_group_test_suite(name):
         "group_args",
         "group_plain",
         "group_code_asset",
+        "group_project",
+        "group_config",
+        "group_package_a",
+        "group_package_a2",
+        "group_package_b",
     ]:
         native.genrule(
             name = member_name + "_main",
@@ -85,6 +90,24 @@ def dart_test_group_test_suite(name):
     )
     member("group_code_asset", code_assets = [":group_asset"])
 
+    # A `dart_test.yaml` applies to the tests that run in its directory, the
+    # `pubspec`'s, so these two have one.
+    member("group_project", pubspec = "pubspec.yaml")
+    member("group_config", data = ["dart_test.yaml"], pubspec = "pubspec.yaml")
+    native.genrule(
+        name = "group_pubspec_file",
+        outs = ["pubspec.yaml"],
+        cmd = "echo 'name: group_project' > $@",
+    )
+    member("group_package_a", deps = [test_dep, "//dart/tests/group_packages/a:shared"])
+    member("group_package_a2", deps = [test_dep, "//dart/tests/group_packages/a:shared"])
+    member("group_package_b", deps = [test_dep, "//dart/tests/group_packages/b:shared"])
+    native.genrule(
+        name = "group_config_file",
+        outs = ["dart_test.yaml"],
+        cmd = "echo '{}' > $@",
+    )
+
     def group(group_name, tests, **kwargs):
         dart_test_group(
             name = group_name,
@@ -95,6 +118,8 @@ def dart_test_group_test_suite(name):
 
     group("group_ok", [":group_a", ":group_b"])
     _group_test(name = name + "_accepts", target_under_test = ":group_ok")
+    group("group_one_package", [":group_package_a", ":group_package_a2"])
+    _group_test(name = name + "_accepts_one_package", target_under_test = ":group_one_package")
 
     refused = {
         "empty": ([], "`tests` is empty"),
@@ -106,11 +131,17 @@ def dart_test_group_test_suite(name):
         "args": ([":group_args"], "group_args has `args`"),
         "code_asset": ([":group_code_asset"], "group_code_asset has native code assets"),
         "concurrency": ([":group_b"], "`concurrency` must be at least 1"),
+        "test_config": ([":group_project", ":group_config"], "has a `dart_test.yaml` in `data`"),
+        "two_packages": (
+            [":group_package_a", ":group_package_b"],
+            "different packages named `shared`",
+        ),
     }
     for case, (tests, expected) in refused.items():
+        first = [] if case == "test_config" else [":group_a"]
         group(
             "group_refused_" + case,
-            [":group_a"] + tests if tests else [],
+            first + tests if tests else [],
             concurrency = 0 if case == "concurrency" else 4,
         )
         _failure_test(
@@ -121,5 +152,5 @@ def dart_test_group_test_suite(name):
 
     native.test_suite(
         name = name,
-        tests = [name + "_accepts"] + [name + "_refuses_" + case for case in refused],
+        tests = [name + "_accepts", name + "_accepts_one_package"] + [name + "_refuses_" + case for case in refused],
     )

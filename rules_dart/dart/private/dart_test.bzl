@@ -190,6 +190,7 @@ def _dart_test_impl(ctx):
             test_path = _test_path(ctx),
             main = ctx.file.main,
             package_roots = package_roots,
+            packages = executable_package_set(own),
             runner = runner,
             project_dir = env.get("RULES_DART_TEST_PROJECT_DIR"),
             launcher_env = {key: env[key] for key in _SHARED_LAUNCHER_ENV if key in env},

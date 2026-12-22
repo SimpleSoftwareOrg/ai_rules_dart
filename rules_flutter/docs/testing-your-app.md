@@ -271,7 +271,7 @@ flutter_integration_test(
 bazel test //:web_widget_test --test_output=errors
 ```
 
-The rule compiles the app and the in-app `WidgetTester` suite for the web, serves the bundle from `127.0.0.1` on an ephemeral port, launches the hermetic pinned `chrome-headless-shell` binary (`linux64` on Linux, `mac-arm64` or `mac-x64` on macOS), and drives the suite over a WebSocket. It fails on an assertion failure, uncaught error, browser crash, or timeout. No display or Chrome installation is needed.
+The rule compiles the app and the in-app `WidgetTester` suite for the web, serves the bundle from `127.0.0.1` on an ephemeral port, launches the hermetic pinned `chrome-headless-shell` binary (`linux64` on Linux, `mac-arm64` or `mac-x64` on macOS), and drives the suite over a WebSocket. It fails on an assertion failure, uncaught error, browser crash, or timeout. No display or Chrome installation is needed. It runs on Linux `x86_64` and macOS; other platforms skip it in `bazel test //...`.
 
 This is not a drop-in replacement for upstream `flutter test --platform chrome`, which upstream hides and marks deprecated; it runs an integration test in a real web app rather than a widget unit test in a headless browser.
 

@@ -30,6 +30,7 @@ DartTestSuiteInfo = provider(
         "test_path": "str: the test's path as the runner names it.",
         "main": "File: the test's source, which the runner reads for its annotations.",
         "package_roots": "File: the packages of the runtime package config.",
+        "packages": "list or depset of `DartPackageInfo`: the records `package_roots` lists.",
         "runner": "File: the `package:test` runner.",
         "project_dir": "str or None: the directory the test runs in, as `RULES_DART_TEST_PROJECT_DIR` names it.",
         "launcher_env": "dict: the launcher variables that choose the VM and the cases (runner, VM, tags).",

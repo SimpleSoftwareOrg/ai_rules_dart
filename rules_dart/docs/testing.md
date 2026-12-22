@@ -206,6 +206,10 @@ the cases after it never run. The log names the cases that had started and did
 not finish, as far as the report got: an `exit()` can take the report's last
 lines with it, and then no name is known. `dart test` passes such a run.
 
+A failure in `package:test`'s report also fails the target when the exit code
+says otherwise: the exit code belongs to the whole process, so an isolate a test
+left over can set `exitCode` to 0 after the run, where `dart test` passes.
+
 ## Many files in one process (`dart_test_group`, experimental)
 
 ```starlark
@@ -246,17 +250,29 @@ The whole `bazel test` command then took:
 
 It also gains nothing for one file, or for a few files that each run long.
 
-- The files share a process. A file that calls `exit()` fails the whole group,
-  and `Directory.current` set by one file is seen by the others, at every
-  `concurrency`.
+- The files share a process. A file that calls `exit()` fails the whole group.
+  `Directory.current` set by one file is seen by the others, and they share one
+  `TEST_TMPDIR`, at every `concurrency`: create files under a directory of the
+  test's own.
+- A file that reports no test fails the group, which names its target: no
+  `test()` declared before `main` returned, `@TestOn` for another platform, or
+  every test excluded by tags. Alone, each such target fails too. With
+  `--test_filter` or `shard_count` a file may have nothing to run, so this is
+  not checked, and such a file passes, as it does on its own.
 - `concurrency` (default 4) is how many files run at a time. The target
   reserves as many CPUs.
 - `--test_filter`, `shard_count`, the ordering seed and `test.xml` (one
   `testsuite` per file) work as for one test. Set `size`, `timeout`, `flaky` and
   execution tags on the group: the members' do not apply to it.
+  Shards split the cases of each file, not the files: files with fewer cases
+  than there are shards all fall in the first ones.
 - Members share the runner, the `pubspec` directory, `include_tags`,
   `exclude_tags`, `env` and `env_inherit`. A member with `args` or native code
-  assets is refused.
+  assets is refused, and so are members that differ in having a `dart_test.yaml`
+  in `data`, or in which package a package name stands for.
+- The `data` of all members is staged together: a file that reads what only
+  another member declares passes in the group and fails on its own. Keep running
+  the members' own targets somewhere, such as a nightly job.
 - `--debug` and coverage stay with the separate targets: `bazel run` the file's
   own target. A group writes no coverage.
 

@@ -41,6 +41,69 @@ _SETTING_NAMES = {
     "RULES_DART_EXCLUDE_TAGS": "`exclude_tags`",
 }
 
+def _package_roots(suite):
+    """The `lib_root` each package name of a member stands for; the first one wins.
+
+    Args:
+      suite: The member's `DartTestSuiteInfo`.
+
+    Returns:
+      A dict from package name to `lib_root`.
+    """
+    packages = suite.packages
+    if type(packages) == "depset":
+        packages = packages.to_list()
+    roots = {}
+    for package in packages:
+        if package.package_name:
+            roots.setdefault(package.package_name, package.lib_root)
+    return roots
+
+def _has_test_config(suite):
+    """Whether the member stages a `dart_test.yaml` in the directory it runs in.
+
+    Args:
+      suite: The member's `DartTestSuiteInfo`.
+
+    Returns:
+      A bool.
+    """
+    path = "dart_test.yaml"
+    if suite.project_dir:
+        path = suite.project_dir + "/" + path
+    return any([f.short_path == path for f in suite.runfiles.files.to_list()])
+
+def _check_shared_files(ctx, members):
+    """Fails where a member would see another's package or test configuration.
+
+    A group has one package config and one `dart_test.yaml`.
+
+    Args:
+      ctx: The rule context.
+      members: A list of `(label, DartTestSuiteInfo)`.
+    """
+    first_label, first = members[0]
+    configured = _has_test_config(first)
+    owners = {}
+    for label, suite in members:
+        if _has_test_config(suite) != configured:
+            fail("%s: only one of %s and %s has a `dart_test.yaml` in `data`, and it would apply to both" % (
+                ctx.label,
+                first_label,
+                label,
+            ))
+        for name, lib_root in _package_roots(suite).items():
+            owner, owned = owners.setdefault(name, (label, lib_root))
+            if owned != lib_root:
+                fail("%s: %s and %s have different packages named `%s` (%s and %s), and a group maps a name once" % (
+                    ctx.label,
+                    owner,
+                    label,
+                    name,
+                    owned or ".",
+                    lib_root or ".",
+                ))
+
 def _check_members(ctx):
     """Fails unless every member can run in one process with the others.
 
@@ -77,6 +140,7 @@ def _check_members(ctx):
         if suite.test_path in paths:
             fail("%s: %s and %s are both the test path %s" % (ctx.label, paths[suite.test_path], label, suite.test_path))
         paths[suite.test_path] = label
+    _check_shared_files(ctx, members)
     return members
 
 def _dart_test_group_impl(ctx):

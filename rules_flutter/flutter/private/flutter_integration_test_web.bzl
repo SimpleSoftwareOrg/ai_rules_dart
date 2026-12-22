@@ -455,17 +455,17 @@ _INTEGRATION_TEST_ATTRS["source_maps"] = attr.bool(
 )
 _INTEGRATION_TEST_ATTRS["_chrome_headless_shell"] = attr.label(
     doc = "The pinned `chrome-headless-shell` binary that runs the web bundle.",
-    default = Label("@flutter_chrome_headless_shell//:browser/chrome-headless-shell"),
+    default = Label("@rules_dart//dart/web:chrome_headless_shell"),
     allow_single_file = True,
 )
 _INTEGRATION_TEST_ATTRS["_chrome_fontconfig"] = attr.label(
     doc = "The fontconfig file the headless browser loads.",
-    default = Label("@flutter_chrome_headless_shell//:fonts/fonts.conf"),
+    default = Label("@rules_dart//dart/internal:chrome_headless_shell_fonts_conf"),
     allow_single_file = True,
 )
 _INTEGRATION_TEST_ATTRS["_chrome_all_files"] = attr.label(
     doc = "Every file of the headless browser runtime, made available in runfiles.",
-    default = Label("@flutter_chrome_headless_shell//:all_files"),
+    default = Label("@rules_dart//dart/internal:chrome_headless_shell_all_files"),
 )
 _INTEGRATION_TEST_ATTRS["_roboto_font"] = attr.label(
     doc = "The Roboto font the headless browser renders text with.",

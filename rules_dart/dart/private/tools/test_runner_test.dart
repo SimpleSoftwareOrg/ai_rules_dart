@@ -18,6 +18,8 @@ import 'test_runner.dart'
         junitXml,
         parseLauncherArgs,
         precompiledWithPackageConfig,
+        reportedFailures,
+        silentMembersMessage,
         suiteCommand,
         suiteVmCommand,
         unfinishedTests,
@@ -476,6 +478,30 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(suite.report, isNot(contains('errors="0"')));
   });
 
+  test('a failed case fails the run whatever exit code is left', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--fail-then-zero']);
+    expect(suite.run.exitCode, 1, reason: suite.run.stdout);
+    expect(suite.run.stderr, contains('  fails and leaves an isolate behind'));
+    expect(suite.report, contains('failures="1"'));
+  });
+
+  test('a skipped case still passes', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--skipped']);
+    expectPassed(suite);
+    expect(suite.report, contains('skipped="1"'));
+  });
+
+  test('a case that passes on its retry still passes', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--flaky']);
+    expectPassed(suite);
+    expect(suite.report, contains('failures="0" errors="0"'));
+  });
+
+  test('a suite without any case keeps the exit code 79', () async {
+    final _SuiteRun suite = await runSuite(['suite', '--empty']);
+    expect(suite.run.exitCode, 79, reason: suite.run.stdout);
+  });
+
   test('a suite that calls exit(3) keeps its exit code', () async {
     final _SuiteRun suite = await runSuite(['suite', '--exit=3']);
     expect(suite.run.exitCode, 3, reason: suite.run.stdout);
@@ -573,6 +599,49 @@ void _unfinishedTestsTests() {
       '{"type":"testDone","testID":1,"result":"failure","time":6}',
     ]);
     expect(xml, contains('tests="1" failures="1" errors="0"'));
+  });
+
+  String end({required bool success}) => '{"type":"done","success":$success}';
+  String error(int id) =>
+      '{"type":"error","testID":$id,"error":"late","stackTrace":""}';
+
+  test('a passing report records no failure', () {
+    // The error of an attempt that a retry then passed comes before testDone.
+    expect(
+      reportedFailures([start(1, 'a'), error(1), done(1), end(success: true)]),
+      isNull,
+    );
+  });
+
+  test('a report records a failed case and one that failed late', () {
+    expect(
+      reportedFailures([
+        start(1, 'a'),
+        '{"type":"testDone","testID":1,"result":"failure","time":6}',
+        start(2, 'b'),
+        done(2),
+        error(2),
+        end(success: false),
+      ]),
+      ['a', 'b'],
+    );
+    expect(reportedFailures([end(success: false)]), isEmpty);
+    expect(
+      junitXml([
+        start(2, 'b'),
+        done(2),
+        error(2),
+      ], suiteName: 'pkg/a_test.dart'),
+      contains('tests="1" failures="0" errors="1"'),
+    );
+  });
+
+  test('characters XML cannot hold are replaced in the report', () {
+    final String xml = junitXml([
+      start(1, r'a\u0001b\u001b'),
+      done(1),
+    ], suiteName: 'pkg/a_test.dart');
+    expect(xml, contains('name="a\uFFFDb\uFFFD"'));
   });
 
   test('an empty report is a run that did not finish', () {
@@ -1879,11 +1948,15 @@ void _groupTests() {
     },
     'time': 0,
   };
-  Map<String, Object?> done(int id, {String result = 'success'}) => {
+  Map<String, Object?> done(
+    int id, {
+    String result = 'success',
+    bool hidden = false,
+  }) => {
     'type': 'testDone',
     'testID': id,
     'result': result,
-    'hidden': false,
+    'hidden': hidden,
     'time': 4,
   };
   List<String> report(List<Map<String, Object?>> events) => [
@@ -1989,6 +2062,30 @@ void _groupTests() {
       contains(
         '<testsuite name="test/b_test.dart" tests="1" failures="0" errors="1"',
       ),
+    );
+  });
+
+  test('a group names the files that reported no test', () {
+    final List<String> events = report([
+      suite(0, 'test/a_test.dart'),
+      start(1, 0, 'loading test/a_test.dart'),
+      done(1, hidden: true),
+      start(2, 0, 'a'),
+      done(2),
+      suite(1, 'test/empty_test.dart'),
+      start(3, 1, 'loading test/empty_test.dart'),
+      done(3, hidden: true),
+    ]);
+    expect(
+      filesWithoutTest(
+        events.map((line) => jsonDecode(line) as Map<String, dynamic>),
+        ['test/a_test.dart', 'test/empty_test.dart', 'test/browser_test.dart'],
+      ),
+      ['test/empty_test.dart', 'test/browser_test.dart'],
+    );
+    expect(
+      silentMembersMessage(['//:empty_test']),
+      endsWith('  //:empty_test'),
     );
   });
 

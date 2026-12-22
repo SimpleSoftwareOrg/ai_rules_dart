@@ -197,3 +197,49 @@ dart_test_group(
         ":exit_test",
     ],
 )
+
+# Fails on purpose: each member but the first reports no test, which it fails
+# for on its own, and the others' cases must not hide that.
+_SILENT = [
+    "silent_ok_test",
+    "silent_empty_test",
+    "silent_platform_test",
+    "silent_excluded_test",
+    "silent_late_test",
+]
+
+[dart_test(
+    name = name,
+    size = "small",
+    exclude_tags = ["slow"],
+    main = "test/%s.dart" % name,
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+) for name in _SILENT]
+
+dart_test_group(
+    name = "group_silent_test",
+    size = "small",
+    tags = ["manual"],
+    tests = [":" + name for name in _SILENT],
+)
+
+# Fails on purpose: a case fails, and an isolate it leaves behind sets the exit
+# code of the process to 0.
+dart_test(
+    name = "leftover_test",
+    size = "small",
+    main = "test/leftover_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test_group(
+    name = "group_leftover_test",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        ":example_test",
+        ":leftover_test",
+    ],
+)
