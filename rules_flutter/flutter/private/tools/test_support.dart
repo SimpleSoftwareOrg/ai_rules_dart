@@ -163,6 +163,67 @@ abstract class TestResultSink {
   );
 
   void recordSkipped(String name, String? reason);
+
+  /// The case filed last: the handle a late error of its test needs, as two
+  /// tests can have one name.
+  Object? get lastCase;
+
+  /// Makes room for a late failure of the case [filed]: removes it and returns
+  /// what it held. Null when it has already failed. A hidden fixture that
+  /// passed has no case.
+  ({Duration elapsed, String output})? takePassed(Object? filed);
+}
+
+/// Errors that arrived for no running test, or after their test completed.
+/// One counts when something of the file completes after it. What arrives
+/// after the last completion is only logged, and the verdict stays: `flutter
+/// test` has ended by then. The order of the messages decides, not their time.
+class LateErrors {
+  final List<({String what, void Function() count})> _held = [];
+  bool _ended = false;
+
+  void hold(String what, void Function() count) {
+    _held.add((what: what, count: count));
+    if (_ended) endOfFile();
+  }
+
+  void entryCompleted() {
+    for (final ({String what, void Function() count}) held in _held) {
+      held.count();
+    }
+    _held.clear();
+  }
+
+  /// Logs what is held, and from here on whatever still arrives.
+  void endOfFile() {
+    _ended = true;
+    for (final ({String what, void Function() count}) held in _held) {
+      stdout.writeln(
+        'Error after everything in the file had ended, not counted: '
+        '${held.what}',
+      );
+    }
+    _held.clear();
+  }
+}
+
+/// Files an error that arrives after the test [name] was filed as [filed]: a
+/// pass, or a hidden fixture, becomes a failure, as `package:test` makes it. A
+/// case that has already failed stays one, and the error is printed. Returns
+/// the test's case from here on.
+Object? fileLateError(
+  TestResultSink results,
+  String name,
+  Object? filed,
+  TestFailureSummary error,
+) {
+  final ({Duration elapsed, String output})? passed = results.takePassed(filed);
+  if (passed == null) {
+    stdout.writeln(error);
+    return filed;
+  }
+  results.recordFailure(name, error, passed.elapsed, passed.output);
+  return results.lastCase;
 }
 
 /// Files a test that cannot start and reports whether it was filed.
@@ -265,6 +326,7 @@ RunningTest trackTestRun({
   required Map<int, void Function(Object?)> inbound,
   required void Function(TestFailureSummary) noteFailure,
   void Function(String status, String result)? onStateChange,
+  void Function()? onComplete,
 }) {
   final tracked = RunningTest(
     outputId: channel.outputId,
@@ -279,6 +341,7 @@ RunningTest trackTestRun({
     output: tracked.output,
     noteFailure: noteFailure,
     onStateChange: onStateChange,
+    onComplete: onComplete,
   );
   return tracked;
 }
@@ -295,6 +358,7 @@ void Function(Object?) testMessageHandler({
   required StringBuffer output,
   required void Function(TestFailureSummary) noteFailure,
   void Function(String status, String result)? onStateChange,
+  void Function()? onComplete,
 }) {
   return (data) {
     final Map<String, dynamic> msg = (data as Map).cast<String, dynamic>();
@@ -322,7 +386,10 @@ void Function(Object?) testMessageHandler({
         stdout.writeln(line);
         output.writeln(line);
       case 'complete':
-        if (!completer.isCompleted) completer.complete();
+        if (!completer.isCompleted) {
+          onComplete?.call();
+          completer.complete();
+        }
     }
   };
 }

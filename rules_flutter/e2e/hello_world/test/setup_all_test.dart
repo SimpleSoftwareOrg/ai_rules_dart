@@ -1,6 +1,6 @@
-// A failed `setUpAll` or `tearDownAll` under `flutter_test`, as under stock
-// `flutter test`: the expected cases are what Flutter 3.47.9 runs for the same
-// two files.
+// A failed `setUpAll` or `tearDownAll`, and errors that arrive late, under
+// `flutter_test` as under stock `flutter test`: the expected cases are what
+// Flutter 3.47.9 runs for the same files.
 import 'dart:convert';
 import 'dart:io';
 
@@ -80,5 +80,53 @@ void main() {
     expect(run.exitCode, isNot(0));
     expect(_ran(run.log), ['top tearDownAll']);
     expect(run.cases, {'(setUpAll)': true});
+  });
+
+  test('an error that arrives late fails the case it came from', () async {
+    final run = await _run('LATE');
+    expect(run.exitCode, isNot(0));
+    expect(_ran(run.log), [
+      'setUpAll',
+      'test',
+      'same name',
+      'setUp',
+      'tearDown',
+      'tearDownAll',
+      'testWidgets',
+    ]);
+    expect(run.cases, {
+      'setup_all/late_test.dart': true,
+      'setUpAll (setUpAll)': true,
+      'setUpAll waits': false,
+      'test arms': true,
+      'test waits': false,
+      // Two tests of one name: the failed first is filed last.
+      'same name arms': true,
+      'same name waits': false,
+      'setUp inner arms': true,
+      'setUp waits': false,
+      'tearDown inner arms': true,
+      'tearDown waits': false,
+      'tearDownAll inner arms': false,
+      'tearDownAll inner (tearDownAll)': true,
+      'tearDownAll waits': false,
+      'testWidgets arms': true,
+      'testWidgets waits': false,
+      'last arms': true,
+    });
+    // One failure for the two tests of one name.
+    expect(run.log, contains('9 passed, 9 failed'));
+  });
+
+  test('an error after everything had ended is logged only', () async {
+    final run = await _run('AFTER');
+    expect(run.exitCode, 0, reason: run.log);
+    expect(
+      run.log,
+      contains(
+        'Error after everything in the file had ended, not counted: arms: ',
+      ),
+    );
+    expect(run.cases, {'arms': false});
   });
 }

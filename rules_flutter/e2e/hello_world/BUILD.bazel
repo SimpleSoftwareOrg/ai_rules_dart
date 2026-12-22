@@ -1468,7 +1468,9 @@ bundle_info_e2e_test(
         ],
     )
     for name in [
+        "after",
         "fixtures",
+        "late",
         "top",
     ]
 ]
@@ -1481,7 +1483,9 @@ bundle_info_e2e_test(
         test = ":setup_all_%s_fixture" % name,
     )
     for name in [
+        "after",
         "fixtures",
+        "late",
         "top",
     ]
 ]
@@ -1490,11 +1494,15 @@ dart_test(
     name = "setup_all_test",
     size = "medium",
     data = [
+        ":setup_all_after_launch",
         ":setup_all_fixtures_launch",
+        ":setup_all_late_launch",
         ":setup_all_top_launch",
     ],
     env = {
+        "AFTER": "$(rlocationpath :setup_all_after_launch)",
         "FIXTURES": "$(rlocationpath :setup_all_fixtures_launch)",
+        "LATE": "$(rlocationpath :setup_all_late_launch)",
         "TOP": "$(rlocationpath :setup_all_top_launch)",
     },
     main = "test/setup_all_test.dart",
