@@ -10,6 +10,10 @@ visibility(["//dart/..."])
 
 _LOAD = 'load("@rules_dart//dart:defs.bzl", "dart_library")\n'
 
+# Must match `LIBRARY_DIGESTS_FEATURE` in //dart/private:kernel_library_state.bzl;
+# spelled here so pub repository rules do not load analysis-time `.bzl` files.
+_NO_LIBRARY_DIGESTS_PACKAGE = 'package(features = ["-_rules_dart_library_digests"])\n\n'
+
 # The one text every `package_files` attribute uses. The hosted, git and
 # explicit repository rules, and the `pub.package` tag, all state the same
 # three facts — the default, the opt-in and the opt-out — so they say it once
@@ -127,7 +131,8 @@ def make_dart_library_build_content(
         version = "",
         package_files = ["pubspec.yaml", "LICENSE*"],
         hooks = "",
-        env_keys = False):
+        env_keys = False,
+        library_digests = True):
     """Generate the BUILD.bazel content for a single `dart_library` spoke.
 
     The shape — `srcs = glob(["lib/**/*.dart"], allow_empty = True)`, the
@@ -172,6 +177,9 @@ def make_dart_library_build_content(
             (`hook_attrs_block`), or empty for a package without hooks.
         env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
             `env_keys = ENV_KEYS` to `dart_library`.
+        library_digests: When False, emit
+            `package(features = ["-_rules_dart_library_digests"])` so the
+            package declares no per-library digest files.
 
     Returns:
         BUILD.bazel content as a string.
@@ -214,9 +222,10 @@ dart_library(
         language_version = language_version,
         visibility = "//visibility:private" if name == "test" else "//visibility:public",
     )
+    package_block = "" if library_digests else _NO_LIBRARY_DIGESTS_PACKAGE
     if name != "test":
-        return _LOAD + env_keys_load + "\n" + library + _build_yaml_block(name)
-    return _LOAD + _TEST_RUNNER_LOAD + env_keys_load + "\n" + library + "\n" + _TEST_RUNNER_BLOCK + _build_yaml_block(name)
+        return _LOAD + env_keys_load + "\n" + package_block + library + _build_yaml_block(name)
+    return _LOAD + _TEST_RUNNER_LOAD + env_keys_load + "\n" + package_block + library + "\n" + _TEST_RUNNER_BLOCK + _build_yaml_block(name)
 
 _MEMBER_LOAD = 'load("@rules_dart//dart:defs.bzl", "dart_package_member")\n'
 
@@ -360,7 +369,7 @@ dart_package_member(
         _build_yaml_block(name)
     )
 
-def make_scc_merged_build_content(members, dep_labels, repo_name, env_keys = False):
+def make_scc_merged_build_content(members, dep_labels, repo_name, env_keys = False, library_digests = True):
     """Generate the root BUILD.bazel content of a merged SCC repository.
 
     One `dart_library` names every member package and the edges leaving the
@@ -379,6 +388,9 @@ def make_scc_merged_build_content(members, dep_labels, repo_name, env_keys = Fal
         alias.
       env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
         `env_keys = ENV_KEYS` to the merged `dart_library`.
+      library_digests: When False, emit
+        `package(features = ["-_rules_dart_library_digests"])` so the
+        merged package declares no per-library digest files.
 
     Returns:
       BUILD.bazel content as a string.
@@ -416,8 +428,11 @@ alias(
     env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
     env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
+    package_block = "" if library_digests else _NO_LIBRARY_DIGESTS_PACKAGE
+
     return (
         _LOAD + env_keys_load + "\n" +
+        package_block +
         "dart_library(\n" +
         '    name = "merged",\n' +
         members_block +

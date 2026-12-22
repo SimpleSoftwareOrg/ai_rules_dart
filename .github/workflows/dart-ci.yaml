@@ -239,7 +239,7 @@ jobs:
   # `quick-c`, its hermetic canary one of `quick-d`, as is `run-home`;
   # `hermetic-strict` is `quick-b`, `dbg-mode` and `reproducibility` are
   # `quick-e`, `coverage` is `quick-f` (each step is named `<old job> / <old step>`); the Windows `test`
-  # shards are the jobs `test-windows` (two shards, every run) and `test-windows-main` (main and dispatches only),
+  # shards are the jobs `test-windows` (two shards, every run) and `test-windows-main` (main and dispatches only; some of its parts are jobs of their own),
   # which a pull request that touches only the files `changes` lists as inert skips. Where the
   # comments above and below say "job `X`" for one of the merged names, read
   # "the steps of X".
@@ -1293,7 +1293,7 @@ jobs:
     needs: changes
     # The other Windows shards run on main (pushes and nightlies) and on dispatches, the release's cold run among them;
     # a pull request runs only the two of `test-windows` (owner decision 2026-12-15). A red one on main opens an issue
-    # (ci-main-red.yaml).
+    # (ci-main-red.yaml). The three jobs after this one hold the parts that a merge group can run too.
     if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows-main')
     runs-on: ${{ matrix.os }}
 #u|    concurrency:
@@ -1321,14 +1321,6 @@ jobs:
             folders: |
               e2e/gazelle
             commands: gazelle_up_to_date gazelle_split_up_to_date test_gazelle
-          - os: windows-latest
-            shard: 21
-            parallelism: 3
-            folders: |
-              e2e/hello_world
-              e2e/library_deps
-              e2e/guard_reuse
-              e2e/analyze_composition
           - os: windows-latest
             shard: 4
             parallelism: 3
@@ -1406,18 +1398,6 @@ jobs:
             targets: >-
               //dart/private/tools:analysis_session_test
           - os: windows-latest
-            shard: 23
-            parallelism: 1
-            cpu: 4
-            memory: HOST_RAM*.7
-            heap: 4g
-            folders: |
-              .
-            # //dart/tests/cc_fixture only builds here, and `bazel test` fails on patterns without a test.
-            targets: >-
-              //dart/private/tools:analysis_cache_test
-              //dart/tests/cc_fixture/...
-          - os: windows-latest
             shard: 12
             parallelism: 1
             cpu: 4
@@ -1426,7 +1406,7 @@ jobs:
             folders: |
               .
             targets: *root-snapshot-tests
-          # Split //dart/private/tools/... across shards 13, 25 and 26 on Windows so 60s `small`
+          # Split //dart/private/tools/... across shards 13, 25 and 26 (job `test-windows-runner`) on Windows so 60s `small`
           # subprocess tests do not time out under CPU contention on a 4-vCPU Windows runner.
           - os: windows-latest
             shard: 13
@@ -1477,24 +1457,6 @@ jobs:
               //dart/private/tools:format_runner_test
               //dart/private/tools:summary_offsets_test
           - os: windows-latest
-            shard: 26
-            parallelism: 1
-            cpu: 4
-            memory: HOST_RAM*.7
-            heap: 4g
-            folders: |
-              .
-            targets: >-
-              //dart/private/tools/hook_runner/...
-              //dart/private/tools:test_runner_test
-              //dart/private/tools:test_runner_coverage_test
-              //dart/private/tools:test_runner_cleanup_test
-              //dart/private/tools:kernel_link_test
-              //dart/private/tools:kernel_launcher_test
-              //dart/private/tools:app_jit_snapshot_guard_test
-              //dart/private/tools:web_compile_runner_test
-              //dart/private/tools:sdk_launcher_data_test
-          - os: windows-latest
             shard: 14
             parallelism: 1
             cpu: 4
@@ -1505,25 +1467,6 @@ jobs:
             # Two parts on Windows, with shard 23: 7.7 min together.
             targets: >-
               //dart/tests/import_check_export/...
-          - os: windows-latest
-            shard: 15
-            parallelism: 1
-            cpu: 4
-            memory: HOST_RAM*.7
-            heap: 4g
-            folders: |
-              .
-            # Two parts on Windows, with shard 20: 9.1 min together.
-            targets: >-
-              //dart/tests/...
-              -//dart/tests:all
-              -//dart/tests/cc_fixture/...
-              -//dart/tests/import_check_export/...
-              -//dart/tests/analyzer_summary_fixture/...
-              -//dart/tests/format_fixture/...
-              -//dart/tests/link_modules/...
-              -//dart/tests/pub_root_pin/...
-              -//dart/tests/pub_scc_facts/...
           - os: windows-latest
             shard: 20
             parallelism: 1
@@ -1584,6 +1527,141 @@ jobs:
             targets: *root-tests-all
             target_filter: "^//dart/tests:[a-i]"
             target_filter_rest: true
+    steps: *test-steps
+  # Parts of `test-windows-main` that the merge queue also runs, when a changed file is one where Windows differs
+  # (`windows` in ci-owners.json). This one, for the launchers and the toolchain: the specs that run programs, and //dart/tests.
+  test-windows-launch:
+    defaults:
+      run:
+        working-directory: rules_dart
+    name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
+    needs: changes
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows-launch')
+    runs-on: ${{ matrix.os }}
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows-launch'][format('{0}', matrix.shard)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    permissions:
+      # actions: read looks for repository cache entries that main did not save.
+      actions: read
+      contents: read
+    # A hung folder fails fast instead of burning the runner for hours.
+    # Healthy shards finish well inside this; cold nightly and `uncached` runs
+    # need the headroom. GitHub caps jobs at 6 h.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shard: 21
+            parallelism: 3
+            folders: |
+              e2e/hello_world
+              e2e/library_deps
+              e2e/guard_reuse
+              e2e/analyze_composition
+          - os: windows-latest
+            shard: 15
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            # Two parts on Windows, with shard 20: 9.1 min together.
+            targets: >-
+              //dart/tests/...
+              -//dart/tests:all
+              -//dart/tests/cc_fixture/...
+              -//dart/tests/import_check_export/...
+              -//dart/tests/analyzer_summary_fixture/...
+              -//dart/tests/format_fixture/...
+              -//dart/tests/link_modules/...
+              -//dart/tests/pub_root_pin/...
+              -//dart/tests/pub_scc_facts/...
+    steps: *test-steps
+  # Parts of `test-windows-main` that the merge queue also runs, when a changed file is one where Windows differs
+  # (`windows` in ci-owners.json). This one, for the analysis cache (files and locks).
+  test-windows-cache:
+    defaults:
+      run:
+        working-directory: rules_dart
+    name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
+    needs: changes
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows-cache')
+    runs-on: ${{ matrix.os }}
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows-cache'][format('{0}', matrix.shard)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    permissions:
+      # actions: read looks for repository cache entries that main did not save.
+      actions: read
+      contents: read
+    # A hung folder fails fast instead of burning the runner for hours.
+    # Healthy shards finish well inside this; cold nightly and `uncached` runs
+    # need the headroom. GitHub caps jobs at 6 h.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shard: 23
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            # //dart/tests/cc_fixture only builds here, and `bazel test` fails on patterns without a test.
+            targets: >-
+              //dart/private/tools:analysis_cache_test
+              //dart/tests/cc_fixture/...
+    steps: *test-steps
+  # Parts of `test-windows-main` that the merge queue also runs, when a changed file is one where Windows differs
+  # (`windows` in ci-owners.json). This one, for the test runner, the launcher tests and the other process handling.
+  test-windows-runner:
+    defaults:
+      run:
+        working-directory: rules_dart
+    name: test (${{ matrix.os }}, shard ${{ matrix.shard }})
+    needs: changes
+    if: (github.event_name != 'pull_request' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'test-windows-runner')
+    runs-on: ${{ matrix.os }}
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['test-windows-runner'][format('{0}', matrix.shard)]] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    permissions:
+      # actions: read looks for repository cache entries that main did not save.
+      actions: read
+      contents: read
+    # A hung folder fails fast instead of burning the runner for hours.
+    # Healthy shards finish well inside this; cold nightly and `uncached` runs
+    # need the headroom. GitHub caps jobs at 6 h.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shard: 26
+            parallelism: 1
+            cpu: 4
+            memory: HOST_RAM*.7
+            heap: 4g
+            folders: |
+              .
+            targets: >-
+              //dart/private/tools/hook_runner/...
+              //dart/private/tools:test_runner_test
+              //dart/private/tools:test_runner_coverage_test
+              //dart/private/tools:test_runner_cleanup_test
+              //dart/private/tools:kernel_link_test
+              //dart/private/tools:kernel_launcher_test
+              //dart/private/tools:app_jit_snapshot_guard_test
+              //dart/private/tools:web_compile_runner_test
+              //dart/private/tools:sdk_launcher_data_test
     steps: *test-steps
   # The e2e workspaces again, under the oldest Bazel the module supports
   # (`bazel_compatibility` in MODULE.bazel). The shards below split the
@@ -3863,7 +3941,8 @@ jobs:
   fail-fast:
     name: fail-fast (merge group)
     if: github.event_name == 'merge_group'
-    runs-on: ubuntu-slim
+    # Not `ubuntu-slim`: GitHub ends a job on it after 15 minutes, and a group can take longer than that.
+    runs-on: ubuntu-latest
 #u|    concurrency:
 #u|      # One of four slots, by the pull request's number (else the run's), as for `changes` and `conclusion`.
 #u|      group: ${{ format('rb-tiny-fail-fast{0}', (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '1') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '5') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '9')) && '-2' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '2') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '6')) && '-3' || (endsWith(format('{0}', github.event.pull_request.number || github.run_number), '3') || endsWith(format('{0}', github.event.pull_request.number || github.run_number), '7')) && '-4' || '') }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
@@ -3938,6 +4017,9 @@ jobs:
       - test
       - test-windows
       - test-windows-main
+      - test-windows-launch
+      - test-windows-cache
+      - test-windows-runner
       - e2e-floor
       - mac-smoke
       - format-hermeticity

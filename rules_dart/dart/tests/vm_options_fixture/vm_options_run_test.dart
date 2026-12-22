@@ -193,9 +193,11 @@ void _expectResolvedExecutable(String launcher, String kind) {
     ok:
         resolved != null &&
         (name == 'dart' || name == 'dart.exe') &&
-        resolved.contains('.quiet_vm'),
+        // The quiet VM's `dart` links to the SDK's, except on Windows, where
+        // the quiet VM is a copy of the SDK.
+        resolved.contains('.quiet_vm') == Platform.isWindows,
     message:
-        '$kind: expected Platform.resolvedExecutable to name the quiet dart '
+        "$kind: expected Platform.resolvedExecutable to name the SDK's dart "
         'CLI, got $resolved',
   );
   final ProcessResult command = Process.runSync(resolved!, const <String>[

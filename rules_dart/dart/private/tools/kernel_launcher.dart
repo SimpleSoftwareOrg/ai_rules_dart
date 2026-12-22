@@ -52,6 +52,12 @@ Future<void> main(List<String> args) async {
     'dart_cli_exec',
     runfiles,
   );
+  final String? dartSdkCli = _resolveOptionalPath(
+    config,
+    'dart_sdk_cli',
+    'dart_sdk_cli_exec',
+    runfiles,
+  );
   final List<String> vmOptions = launcherVmOptions(config, env);
   for (final (String what, String path) in [
     ('Dart VM', dart),
@@ -102,7 +108,7 @@ Future<void> main(List<String> args) async {
   final Process vm = await Process.start(
     scratch == null ? dart : File(dart).absolute.path,
     [
-      ...resolvedExecutableFlags(dartCli),
+      ...resolvedExecutableFlags(dartCli, sdkCli: dartSdkCli),
       ...vmOptions,
       scratch == null ? dill : File(dill).absolute.path,
       ...args,

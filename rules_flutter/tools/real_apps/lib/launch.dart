@@ -273,6 +273,10 @@ abstract class LaunchDevice {
   /// Starts the app [id] and returns the id of its process.
   Future<int> start(String id);
 
+  /// What the report says about the start, or null: a start that needed a
+  /// second try.
+  String? get startNote;
+
   /// The id of the process of the app [id], or null when it does not run.
   Future<int?> pid(String id);
 
@@ -323,6 +327,9 @@ Future<LaunchResult> watchLaunch(
 }) async {
   final clock = Stopwatch()..start();
   final int started = await device.start(launch.id);
+  final String? note = device.startNote;
+  // A start that had to wait does not take from the time of the first screen.
+  if (note != null) clock.reset();
   ScreenVerdict? verdict;
   Screen? previous;
   String? waiting;
@@ -412,10 +419,14 @@ Future<LaunchResult> watchLaunch(
   return LaunchResult(
     device: launch.device,
     status: ok ? LaunchStatus.started : LaunchStatus.failed,
-    message: ok
-        ? 'first screen after ${firstScreen}s, in front, stable for '
-              '${poll.inSeconds}s, $verdict'
-        : fatal ?? 'no first screen in ${firstScreen}s: $waiting',
+    message: [
+      ?note,
+      if (ok)
+        'first screen after ${firstScreen}s, in front, stable for '
+            '${poll.inSeconds}s, $verdict'
+      else
+        fatal ?? 'no first screen in ${firstScreen}s: $waiting',
+    ].join('; '),
     screenshot: p.basename(picture),
   );
 }
@@ -558,6 +569,9 @@ Future<String> _checked(
 /// `aosp_atd`, with KVM), booted in a scratch home of its own.
 class _Emulator implements LaunchDevice {
   _Emulator({required this.runtime, required this.scratch, required this.logs});
+
+  @override
+  String? get startNote => null;
 
   final String runtime;
   final String scratch;
@@ -908,6 +922,9 @@ class _Simulator implements LaunchDevice {
   String get _id => _udid!;
 
   @override
+  String? startNote;
+
+  @override
   Future<void> boot() async {
     final SimulatorChoice choice = pickSimulator(
       jsonDecode(await _checked('xcrun', ['simctl', 'list', '-j', 'runtimes'])),
@@ -930,21 +947,10 @@ class _Simulator implements LaunchDevice {
 
   @override
   Future<void> install(String built) async {
-    final dir = Directory(p.join(scratch, 'ipa'));
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
-    dir.createSync(recursive: true);
-    await _checked('unzip', ['-q', built, '-d', dir.path]);
-    final List<Directory> apps = Directory(p.join(dir.path, 'Payload'))
-        .listSync()
-        .whereType<Directory>()
-        .where((d) => d.path.endsWith('.app'))
-        .toList();
-    if (apps.length != 1) {
-      throw RealAppException('$built holds ${apps.length} apps in Payload/');
-    }
+    final String app = await unpackIpa(built, p.join(scratch, 'ipa'));
     await _checked(
       'xcrun',
-      ['simctl', 'install', _id, apps.single.path],
+      ['simctl', 'install', _id, app],
       timeout: const Duration(minutes: 5),
     );
   }
@@ -995,15 +1001,24 @@ class _Simulator implements LaunchDevice {
       onTimeout: () =>
           throw const RealAppException('the log stream did not start'),
     );
-    final String out = await _checked('xcrun', ['simctl', 'launch', _id, id]);
-    final RegExpMatch? m = RegExp(
-      '^${RegExp.escape(id)}: (\\d+)\$',
-      multiLine: true,
-    ).firstMatch(out);
-    if (m == null) {
-      throw RealAppException('simctl launch gave no process: $out');
-    }
-    return int.parse(m.group(1)!);
+    final ({int pid, String? note}) app = await startSimulatorApp(
+      id,
+      launch: () async {
+        final List<String> args = ['simctl', 'launch', _id, id];
+        final _Ran r = await _run('xcrun', args);
+        if (r.code == -1) return null;
+        if (r.code != 0) {
+          throw RealAppException(
+            'xcrun ${args.join(' ')} failed (exit ${r.code}): ${r.err.trim()}',
+          );
+        }
+        return utf8.decode(r.out, allowMalformed: true);
+      },
+      pid: () => pid(id),
+      ran: () => _vmService != null,
+    );
+    startNote = app.note;
+    return app.pid;
   }
 
   @override
@@ -1126,6 +1141,78 @@ class _Simulator implements LaunchDevice {
     await _run('xcrun', ['simctl', 'shutdown', _id]);
     await _run('xcrun', ['simctl', 'delete', _id]);
   }
+}
+
+/// Unpacks the `.ipa` at [built] into [dir] and returns the `.app` directory
+/// inside `Payload/`.
+Future<String> unpackIpa(
+  String built,
+  String dir, {
+  Future<String> Function(
+        String executable,
+        List<String> args, {
+        Duration timeout,
+      })
+      run =
+      _checked,
+}) async {
+  final target = Directory(dir);
+  if (target.existsSync()) target.deleteSync(recursive: true);
+  target.createSync(recursive: true);
+  await run(
+    'unzip',
+    ['-q', built, '-d', target.path],
+    timeout: const Duration(minutes: 5),
+  );
+  final List<Directory> apps = Directory(p.join(target.path, 'Payload'))
+      .listSync()
+      .whereType<Directory>()
+      .where((d) => d.path.endsWith('.app'))
+      .toList();
+  if (apps.length != 1) {
+    throw RealAppException('$built holds ${apps.length} apps in Payload/');
+  }
+  return apps.single.path;
+}
+
+/// Starts the app [id] in the simulator. [launch] is `simctl launch`: its
+/// output, or null when it did not answer in time, which a hosted Mac did once
+/// after a complete boot. Then an app that runs ([pid]) is taken as started,
+/// and one that does not is started a second time. An app that already [ran]
+/// and ended is not: a crash stays a failure. `note` says what happened, for
+/// the report.
+Future<({int pid, String? note})> startSimulatorApp(
+  String id, {
+  required Future<String?> Function() launch,
+  required Future<int?> Function() pid,
+  required bool Function() ran,
+}) async {
+  int started(String out) {
+    final RegExpMatch? m = RegExp(
+      '^${RegExp.escape(id)}: (\\d+)\$',
+      multiLine: true,
+    ).firstMatch(out);
+    if (m == null) {
+      throw RealAppException('simctl launch gave no process: $out');
+    }
+    return int.parse(m.group(1)!);
+  }
+
+  final String? first = await launch();
+  if (first != null) return (pid: started(first), note: null);
+  const late = 'the first `simctl launch` did not answer in 60s';
+  final int? running = await pid();
+  if (running != null) return (pid: running, note: '$late, but the app runs');
+  if (ran()) {
+    throw const RealAppException('$late, and the app ran and ended');
+  }
+  final String? second = await launch();
+  if (second == null) {
+    throw const RealAppException(
+      '`simctl launch` did not answer in 60s, twice',
+    );
+  }
+  return (pid: started(second), note: '$late: started on a second try');
 }
 
 /// What the simulator's log stream keeps: the app's lines (its Dart VM

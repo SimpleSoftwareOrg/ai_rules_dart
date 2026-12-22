@@ -11,6 +11,7 @@ inputs — plus the generated pub-spoke glob that supplies the default.
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo", "DartPackageInfo")
 load("//dart/private:dart_library.bzl", "DartPackageMemberInfo")
+load("//dart/private:kernel_library_state.bzl", "LIBRARY_DIGESTS_FEATURE")
 
 # This suite asserts the generated BUILD shape through the public re-export,
 # which is what rules_flutter consumes; it never reaches into pub/private.
@@ -282,9 +283,40 @@ def _opt_out_package_files_test_impl(ctx):
     asserts.false(env, "data = glob(" in content, "an empty package_files list must emit no data: %s" % content)
     return unittest.end(env)
 
+def _library_digests_default_test_impl(ctx):
+    env = unittest.begin(ctx)
+    content = make_dart_library_build_content(
+        name = "example",
+        deps = [],
+        language_version = "3.0",
+    )
+    asserts.false(env, LIBRARY_DIGESTS_FEATURE in content, "default content keeps library digests: %s" % content)
+    asserts.false(env, "package(" in content, "default content emits no package(): %s" % content)
+    return unittest.end(env)
+
+def _library_digests_disabled_test_impl(ctx):
+    env = unittest.begin(ctx)
+    expected = 'package(features = ["-%s"])' % LIBRARY_DIGESTS_FEATURE
+    for pkg in ["example", "test"]:
+        content = make_dart_library_build_content(
+            name = pkg,
+            deps = [],
+            language_version = "3.0",
+            env_keys = True,
+            library_digests = False,
+        )
+        pkg_at = content.find(expected)
+        load_at = content.rfind("load(")
+        lib_at = content.find("dart_library(")
+        asserts.true(env, pkg_at != -1, "%s emits %s: %s" % (pkg, expected, content))
+        asserts.true(env, load_at < pkg_at and pkg_at < lib_at, "%s places package() between load() and dart_library(): %s" % (pkg, content))
+    return unittest.end(env)
+
 _default_package_files_test = unittest.make(_default_package_files_test_impl)
 _opt_in_package_files_test = unittest.make(_opt_in_package_files_test_impl)
 _opt_out_package_files_test = unittest.make(_opt_out_package_files_test_impl)
+_library_digests_default_test = unittest.make(_library_digests_default_test_impl)
+_library_digests_disabled_test = unittest.make(_library_digests_disabled_test_impl)
 
 def _dart_info_defaults_test_impl(ctx):
     """A producer that predates the package-file fields still builds.
@@ -356,4 +388,6 @@ def package_files_content_test_suite(name):
         _default_package_files_test,
         _opt_in_package_files_test,
         _opt_out_package_files_test,
+        _library_digests_default_test,
+        _library_digests_disabled_test,
     )

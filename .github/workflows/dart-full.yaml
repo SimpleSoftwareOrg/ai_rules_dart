@@ -17,16 +17,17 @@ run-name: "${{ (github.event_name == 'schedule' || inputs.uncached) && 'Dart Ful
 # `uncached: true` to a manual dispatch for a cold run. A tag run (release dispatch)
 # runs every job, matrix entry and step below except `flake-sweep-nightly`,
 # which is no part of the proof: no other job skips work on
-# a tag run that the nightly `schedule` run does. It has no 7-minute target. Its
-# macOS work is one job (two shards of every folder took 53 + 37 min on
-# the v0.28.3 tag).
+# a tag run that the nightly `schedule` run does, except the last_green step of `coverage`. It has no 7-minute target. Its
+# macOS work is one job in two shards, which run at the same time: as one shard it took
+# 41 min of the cold run.
 # One job is not macOS: `flake-sweep-nightly` runs every test in the root
 # workspace ten times on Linux, the cases in random order, to catch a test
 # that fails only now and then or only in some order. It is not push coverage
 # repeated, so it lives here, on the nightly schedule and dispatches only. It
 # is no part of the release proof: a red sweep fails neither the run nor a
 # release, and flake-sweep-report.yaml opens an issue per test instead.
-# The `coverage` job's last_green step is nightly and dispatch only too.
+# The `coverage` job's last_green step runs nightly, and on a dispatch that sets `last_green`:
+# it blocks nothing and took 59 of the 62 min that a release waited for its cold run.
 on:
   push:
     branches: [main]
@@ -34,6 +35,11 @@ on:
     inputs:
       uncached:
         description: Run every test job without restoring or saving any Bazel cache
+        required: false
+        default: false
+        type: boolean
+      last_green:
+        description: Also run the e2e workspaces on Bazel's last_green (about an hour; blocks nothing)
         required: false
         default: false
         type: boolean
@@ -128,11 +134,12 @@ jobs:
       # the Linux `test` shards' of ci.yaml that have an `e2e.yaml`, each once
       # (a spec whose commands two shards share runs whole here); each
       # staged copy takes the version written to its `.bazelversion`.
-      # Nightly and dispatched runs only (CI-05): the step took 24 of this
-      # job's 31 min on every push to main and nothing waited on its result.
-      # A red workspace is now first seen by the nightly (at most a day later).
+      # Nightly runs, and dispatches that ask (`last_green`): the step took 24 of
+      # this job's 31 min on every push to main, and 59 min of a release's cold
+      # dispatch, and nothing waits on its result. A red workspace is first seen
+      # by the nightly (at most a day later).
       - name: e2e workspaces on last_green (never blocking)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'schedule' || inputs.last_green
         continue-on-error: true
         timeout-minutes: 150
         shell: bash
@@ -303,8 +310,9 @@ jobs:
     needs: [dedupe, route]
     if: needs.dedupe.outputs.skip-macos != 'true'
     runs-on: ${{ fromJSON(needs.route.outputs.runs_on) }}
+    # A group for each shard, so the two run at the same time: at most two macOS jobs of this workflow.
     concurrency:
-      group: rb-mac-dart-full
+      group: rb-mac-dart-full${{ matrix.shard == 2 && '-2' || '' }}
       queue: max
     # Cold nightly and `uncached` runs need the headroom. GitHub caps jobs at
     # 6 h.
@@ -313,42 +321,48 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The root workspace takes the most time, so it gets two of the runner's three cores
+          # (`darwin_cpu`) beside one other folder at a time. Longest first in each shard.
+          # - .: cc fixtures, the webcrypto and sqlite3 code assets, link
+          #   modules and cross fixtures, plus the action tools' and
+          #   runfiles' own tests (darwin paths and sandbox).
+          # - e2e/link_hook: native assets through link hooks, Apple linker.
+          # - e2e/cross_compile: exe and AOT for four Linux targets from a
+          #   darwin host.
           - shard: 1
-            parallelism: 3
-            # Longest first, so the long folders never start last.
-            # - e2e/link_hook: native assets through link hooks, Apple linker.
-            # - e2e/build_hooks: build and link hooks of pub and path packages
-            #   compiled with Xcode's clang, loaded by a test and an AOT app.
-            # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
-            # - e2e/cross_compile: exe and AOT for four Linux targets from a
-            #   darwin host.
-            # - e2e/hello_world: the plain macOS host smoke: darwin toolchain
-            #   resolution, every compile mode built and run, split debug info.
-            # - e2e/sdk_coupling: the darwin exec-tools toolchains registered
-            #   by name beside a different target SDK.
-            # - e2e/root_sdk_pin: the darwin archive of a pinned SDK that is
-            #   not the default (3.14.0).
-            # - e2e/other_sdk: the darwin archive of the listed line that is
-            #   not the default (Dart 3.14.1), tests, analysis and format check.
-            # - e2e/oldest_sdk: the darwin archive of the oldest listed line
-            #   (Dart 3.12.2), its module compiler, tests and AOT binary.
+            parallelism: 2
+            darwin_cpu: 2
             folders: |
               e2e/link_hook
+              e2e/cross_compile
+            darwin_folders: |
+              . //dart/private/tools/... //dart/runfiles/...
+          # - e2e/ext_exemplar: sqlite3 and webcrypto over FFI and its
+          #   own dylib; its codegen tests are portable.
+          # - e2e/build_hooks: build and link hooks of pub and path packages
+          #   compiled with Xcode's clang, loaded by a test and an AOT app.
+          # - e2e/gazelle: Go gazelle binary linked by apple_support's cc.
+          # - e2e/hello_world: the plain macOS host smoke: darwin toolchain
+          #   resolution, every compile mode built and run, split debug info.
+          # - e2e/sdk_coupling: the darwin exec-tools toolchains registered
+          #   by name beside a different target SDK.
+          # - e2e/root_sdk_pin: the darwin archive of a pinned SDK that is
+          #   not the default (3.14.0).
+          # - e2e/other_sdk: the darwin archive of the listed line that is
+          #   not the default (Dart 3.14.1), tests, analysis and format check.
+          # - e2e/oldest_sdk: the darwin archive of the oldest listed line
+          #   (Dart 3.12.2), its module compiler, tests and AOT binary.
+          - shard: 2
+            parallelism: 3
+            folders: |
               e2e/build_hooks
               e2e/gazelle
-              e2e/cross_compile
               e2e/hello_world
               e2e/sdk_coupling
               e2e/root_sdk_pin
               e2e/other_sdk
               e2e/oldest_sdk
-            # - .: cc fixtures, the webcrypto and sqlite3 code assets, link
-            #   modules and cross fixtures, plus the action tools' and
-            #   runfiles' own tests (darwin paths and sandbox).
-            # - e2e/ext_exemplar: sqlite3 and webcrypto over FFI and its
-            #   own dylib; its codegen tests are portable.
             darwin_folders: |
-              . //dart/private/tools/... //dart/runfiles/...
               e2e/ext_exemplar
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -416,6 +430,7 @@ jobs:
           FOLDERS: ${{ matrix.folders }}
           DARWIN_FOLDERS: ${{ matrix.darwin_folders }}
           PARALLELISM: ${{ matrix.parallelism }}
+          DARWIN_CPU: ${{ matrix.darwin_cpu }}
         shell: bash
         run: |
           ws="${GITHUB_WORKSPACE//\\//}/rules_dart"
@@ -469,7 +484,7 @@ jobs:
                 echo "darwin-scoped tests ($(wc -l <"$logdir/$slug.targets" | tr -d ' ')):" &&
                 cat "$logdir/$slug.targets" &&
                 [ -s "$logdir/$slug.targets" ] &&
-                bazel --output_base="$outbasedir/$slug" test --test_output=errors --skip_incompatible_explicit_targets --target_pattern_file="$logdir/$slug.targets"
+                bazel --output_base="$outbasedir/$slug" test ${DARWIN_CPU:+--local_resources=cpu=$DARWIN_CPU} --test_output=errors --skip_incompatible_explicit_targets --target_pattern_file="$logdir/$slug.targets"
               elif [ -f "$ws/$folder/e2e.yaml" ]; then
                 cd "$ws/tools" &&
                 bazel --output_base="$outbasedir/$slug" run //e2e_runner:e2e_runner -- --workspace="../$folder" --bazel=bazel

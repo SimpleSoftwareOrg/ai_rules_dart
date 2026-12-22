@@ -1121,9 +1121,13 @@ void _coverageIsolationTests(String launcher, List<String> args) {
         },
       );
       expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
-      final String expected = File(Runfiles.create().rlocation(args[2]))
+      final String cli = File(Runfiles.create().rlocation(args[2]))
           .absolute
           .path;
+      // The VM reports the SDK file the CLI in runfiles links to.
+      final String expected = Platform.isWindows
+          ? cli
+          : File(cli).resolveSymbolicLinksSync();
       expect(run.stdout.trim(), 'resolved:$expected');
     },
   );

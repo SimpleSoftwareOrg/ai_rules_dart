@@ -51,8 +51,9 @@ WORKFLOWS = {
             "last_rc-windows": NEXT_BAZEL,
             "fail-fast": FAIL_FAST,
         },
-        # job -> the job that holds the rest of its parts (test-windows-main: the Windows shards that run on main only)
-        "together": {"test-windows": "test-windows-main"},
+        # job -> the jobs that hold the rest of its parts (test-windows-main: the Windows shards that run on main only; the
+        # others are those of them that the merge queue also runs, ci-owners.json `windows`)
+        "together": {"test-windows": ["test-windows-main", "test-windows-launch", "test-windows-cache", "test-windows-runner"]},
         # job -> the matrix key that numbers its parts
         "targets": {"test": "shard", "test-windows": "shard", "flake-sweep": "part", "strict": "part", "last_rc": "part", "last_rc-windows": "part"},
         # job -> (the `os` of its entries, {absent workspace: reason})
@@ -483,8 +484,8 @@ def check(name, conf):
     jobs = yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))["jobs"]
     fails = needs_problems(jobs, conf["not_needed"]) + leg_problems(jobs) + unrun_problems(jobs) + half_problems(jobs) + pattern_file_problems(jobs)
     for job, more in conf.get("together", {}).items():
-        # One set of parts in two jobs (one of them runs on main only): the checks below see them as one job.
-        both = jobs[job]["strategy"]["matrix"]["include"] + jobs[more]["strategy"]["matrix"]["include"]
+        # One set of parts in several jobs (some of them run on main only): the checks below see them as one job.
+        both = [e for j in (job, *more) for e in jobs[j]["strategy"]["matrix"]["include"]]
         jobs = {**jobs, job: {**jobs[job], "strategy": {**jobs[job]["strategy"], "matrix": {"include": both}}}}
     for job, key in conf.get("targets", {}).items():
         include = jobs[job]["strategy"]["matrix"]["include"]

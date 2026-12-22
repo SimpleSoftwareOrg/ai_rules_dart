@@ -421,6 +421,43 @@ void main() {
         '--executable_name=/sdk/bin/dart',
       ]);
     });
+
+    test(
+      "reports the SDK's dart the CLI links to, keeping the link as executable",
+      () {
+        final Directory tmp = Directory.systemTemp.createTempSync('cli.');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        final String root = tmp.resolveSymbolicLinksSync();
+        File('$root/sdk/version').createSync(recursive: true);
+        File('$root/sdk/bin/dart').createSync(recursive: true);
+        Link('$root/quiet/bin/dart')
+            .createSync('$root/sdk/bin/dart', recursive: true);
+        expect(
+          resolvedExecutableFlags('$root/quiet/bin/dart', sdkCli: '/o/dart'),
+          [
+            '--resolved_executable_name=$root/sdk/bin/dart',
+            '--executable_name=$root/quiet/bin/dart',
+          ],
+        );
+      },
+      testOn: '!windows',
+    );
+
+    test("uses the runfiles SDK's dart where the CLI is a plain file", () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cli.');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      File('${tmp.path}/quiet/bin/dart').createSync(recursive: true);
+      expect(
+        resolvedExecutableFlags(
+          '${tmp.path}/quiet/bin/dart',
+          sdkCli: '/sdk/bin/dart',
+        ),
+        [
+          '--resolved_executable_name=/sdk/bin/dart',
+          '--executable_name=/sdk/bin/dart',
+        ],
+      );
+    }, testOn: '!windows');
   });
 
   group('kernel_launcher config lookup (Windows path form)', () {

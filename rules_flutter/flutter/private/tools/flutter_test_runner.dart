@@ -192,6 +192,19 @@ String seedAnnouncement(int seed) =>
     'flutter_test: running cases in randomized order; reproduce with '
     '$_seedFlag=$seed';
 
+/// One line printed to stderr when a coverage file is empty because no loaded
+/// library is in coverage scope.
+const String emptyCoverageScopeMessage =
+    'flutter_test: no library that coverage counts was loaded, so the '
+    'coverage file is empty.';
+
+/// Returns the stderr line to print after writing the coverage file for
+/// [result], or null when nothing should be printed.
+String? emptyCoverageNotice(coverage.CoverageResult result) =>
+    !result.hadRecords && !result.hadMatchingLibrary
+    ? emptyCoverageScopeMessage
+    : null;
+
 /// Tracks the attempts of one case whose metadata declares [retry] retries.
 ///
 /// `package:test_api` repeats a failed case itself when the runner sends
@@ -1357,6 +1370,7 @@ class _Harness {
       } on IOException catch (e) {
         return _coverageFailure(e);
       }
+      stderr.writeln(emptyCoverageScopeMessage);
       return null;
     }
     if (!enableVmService ||
@@ -1380,11 +1394,14 @@ class _Harness {
           : collection.timeout(
               coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
             ));
-      // Every healthy run yields at least one coverable script unless every
-      // matched file/line was excluded by `// coverage:ignore-*`. Only an empty
-      // VM report means collection reached no source at all.
-      if (!result.hadRecords) return 'collected no coverage records';
+      // An empty report passes when all matched lines were ignored or when no
+      // loaded library is in scope (with one stderr line); otherwise it fails.
+      if (!result.hadRecords && result.hadMatchingLibrary) {
+        return 'collected no coverage records';
+      }
       await File(coverageFile).writeAsString(result.lcov);
+      final String? notice = emptyCoverageNotice(result);
+      if (notice != null) stderr.writeln(notice);
       return null;
     } on FormatException catch (e) {
       // Unbalanced `// coverage:ignore-start` / `// coverage:ignore-end`.

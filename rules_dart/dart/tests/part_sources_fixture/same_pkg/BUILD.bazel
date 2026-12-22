@@ -50,3 +50,24 @@ dart_library(
     tags = ["no-dart-analyze"],
     visibility = ["//dart/tests:__subpackages__"],
 )
+
+dart_library(
+    name = "no_digests_parent_lib",
+    package_name = "same_pkg",
+    srcs = ["lib/parent.dart"],
+    features = ["-_rules_dart_library_digests"],
+    tags = ["no-dart-analyze"],
+    visibility = ["//dart/tests:__subpackages__"],
+)
+
+dart_library(
+    name = "no_digests_part_lib",
+    package_name = "same_pkg",
+    srcs = [
+        "lib/named_part.dart",
+        "lib/uri_part.dart",
+    ],
+    tags = ["no-dart-analyze"],
+    visibility = ["//dart/tests:__subpackages__"],
+    deps = [":no_digests_parent_lib"],
+)

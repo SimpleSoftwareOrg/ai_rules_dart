@@ -1611,6 +1611,53 @@ _library_digests_test = analysistest.make(
     config_settings = pruned_inputs_settings(),
 )
 
+def _no_library_digests_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, target[DartKernelInfo].library_digests, "feature off passes library_digests = None")
+    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
+    action = kernel_actions[0]
+    outputs = [f.short_path for f in action.outputs.to_list()]
+    asserts.false(env, any([".klib/" in p for p in outputs]), "no .klib outputs when feature is disabled: %s" % outputs)
+    argv = action.argv
+    asserts.false(env, "--output-library-digests" in argv, "no --output-library-digests when feature is disabled")
+    asserts.false(env, "--name-shards" in argv, "no --name-shards when feature is disabled")
+    asserts.false(env, "--library-digest" in argv, "no --library-digest when feature is disabled")
+    return analysistest.end(env)
+
+_no_library_digests_test = analysistest.make(
+    _no_library_digests_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
+
+def _no_library_digests_dependant_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.true(env, target[DartKernelInfo].library_digests != None, "dependant keeps its own library digests")
+    kernel_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel"]
+    asserts.equals(env, 1, len(kernel_actions), "dart_library registers one DartKernel module action")
+    action = kernel_actions[0]
+    argv = action.argv
+    pkg = "dart/tests/part_sources_fixture/same_pkg"
+    outputs = [f.short_path for f in action.outputs.to_list()]
+    asserts.true(env, pkg + "/no_digests_part_lib.klib/.libraries" in outputs, "dependant writes its own library digests")
+    asserts.true(env, "--output-library-digests" in argv, "dependant writes its own library digests")
+    asserts.false(env, "--input-library-digests" in argv, "no --input-library-digests for a dependency without digests")
+    inputs = [f.short_path for f in action.inputs.to_list()]
+    asserts.false(env, any([pkg + "/no_digests_parent_lib.klib/" in p for p in inputs]), "no digest inputs for parent without digests")
+    asserts.true(
+        env,
+        pkg + "/no_digests_parent_lib.koutline" in inputs or any([p.startswith(pkg + "/no_digests_parent_lib.koutline/") for p in inputs]),
+        "dependant still reads parent outline",
+    )
+    return analysistest.end(env)
+
+_no_library_digests_dependant_test = analysistest.make(
+    _no_library_digests_dependant_test_impl,
+    config_settings = pruned_inputs_settings(),
+)
+
 def _request_argv(actions, action):
     """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`, which the worker reads in place."""
     argv = action.argv
@@ -1672,12 +1719,14 @@ def _external_outline_direct_test_impl(ctx):
         at = argv.index("--output-outline") if "--output-outline" in argv else -1
         asserts.true(env, at >= 0 and argv[at + 1].endswith("/args.koutline"), "external compile writes outline directly to <name>.koutline: %s" % argv)
         asserts.false(env, any([f.basename.endswith(".koutline.raw") for f in kernel_actions[0].outputs.to_list()]), "external compile declares no .koutline.raw")
+        asserts.false(env, any([".klib/" in f.short_path for f in kernel_actions[0].outputs.to_list()]), "locked pub package declares no .klib outputs")
     symlinks = [a for a in actions if a.mnemonic == "Symlink"]
     asserts.equals(env, [], symlinks, "external dart_library registers no Symlink outline action")
     copies = [a for a in actions if a.mnemonic == "DartOutlineStable"]
     asserts.equals(env, [], copies, "external dart_library registers no DartOutlineStable copy action")
     info = analysistest.target_under_test(env)[DartKernelInfo]
     asserts.true(env, info.koutline != None and info.koutline.basename == "args.koutline", "DartKernelInfo.koutline names the published outline")
+    asserts.equals(env, None, info.library_digests, "locked pub package passes library_digests = None")
     return analysistest.end(env)
 
 _external_outline_direct_test = analysistest.make(_external_outline_direct_test_impl)
@@ -2814,6 +2863,16 @@ def kernel_test_suite(name):
         target_under_test = "//dart/tests/part_sources_fixture/same_pkg:part_lib",
         size = "small",
     )
+    _no_library_digests_test(
+        name = name + "_no_library_digests_test",
+        target_under_test = "//dart/tests/part_sources_fixture/same_pkg:no_digests_parent_lib",
+        size = "small",
+    )
+    _no_library_digests_dependant_test(
+        name = name + "_no_library_digests_dependant_test",
+        target_under_test = "//dart/tests/part_sources_fixture/same_pkg:no_digests_part_lib",
+        size = "small",
+    )
     _outline_publish_test(
         name = name + "_outline_publish_test",
         target_under_test = "//dart/tests/part_sources_fixture/same_pkg:part_lib",
@@ -2904,6 +2963,8 @@ def kernel_test_suite(name):
             ":" + name + "_entry_unused_inputs_test",
             ":" + name + "_library_unused_inputs_test",
             ":" + name + "_library_digests_test",
+            ":" + name + "_no_library_digests_test",
+            ":" + name + "_no_library_digests_dependant_test",
             ":" + name + "_outline_publish_test",
             ":" + name + "_external_outline_direct_test",
             ":" + name + "_closed_outline_test",

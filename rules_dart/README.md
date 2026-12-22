@@ -1345,7 +1345,8 @@ What it costs:
 
 - **Time:** 0.01-0.02 s on each edit Bazel has not seen before, and about 6%
   on a first build into an empty cache, which writes every output. On a CI
-  runner that starts with an empty cache each time, it is only that cost.
+  runner that starts with an empty cache each time, it is only that cost: keep the
+  cache between runs ([On CI](#a-disk-cache-on-ci)).
 - **Disk:** about 100 MB for each quick start after its first test (101 MB the
   counter app, 97 MB the Dart quick start). A test edit adds almost nothing
   (under 0.01 MB); each edit of an executable stores its whole-program files
@@ -1389,6 +1390,56 @@ also give zig a cache outside Bazel's sandbox
 (`HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX` and `--sandbox_writable_path`): see
 [Build hooks](docs/pub.md#build-hooks) (measured on Linux: saves ~18 s per
 small C-hook edit and ~47 s on a first build of three hooks).
+
+#### A disk cache on CI
+
+A hosted CI runner starts empty, so every run builds and tests everything again.
+Restore the disk cache of an earlier run first, and only what the change reaches
+runs. For GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v6
+- uses: actions/cache/restore@v6
+  id: cache
+  with:
+    path: ~/.cache/bazel-disk
+    key: bazel-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel.lock', 'pubspec.lock') }}-${{ github.sha }}
+    restore-keys: |
+      bazel-${{ runner.os }}-${{ hashFiles('.bazelversion', 'MODULE.bazel.lock', 'pubspec.lock') }}-
+      bazel-${{ runner.os }}-
+- run: >-
+    bazel test //...
+    --disk_cache=$HOME/.cache/bazel-disk
+    --experimental_disk_cache_gc_max_size=1G
+    --experimental_disk_cache_gc_idle_delay=0
+- run: sleep 5 && bazel shutdown
+- uses: actions/cache/save@v6
+  if: github.ref == 'refs/heads/main'
+  with:
+    path: ~/.cache/bazel-disk
+    key: ${{ steps.cache.outputs.cache-primary-key }}
+```
+
+- The `sleep` and `--experimental_disk_cache_gc_idle_delay=0` belong to the size
+  limit: Bazel trims the cache only while its server is idle, by default after 5
+  minutes, which a CI job never reaches. Without the two, the limit does nothing.
+- Only `main` saves, so a pull request reads the cache but never fills it.
+- Cache the disk cache only. Bazel's repository cache (the downloaded SDK and
+  packages, 1.3 GB on disk) takes about as long to restore as to download again,
+  or longer.
+
+Measured on GitHub-hosted `ubuntu-latest` (4 CPUs) after an edit of one library;
+medians of 6 runs for the first row, of 5 for the others:
+
+| Tests                                 | What was timed                | With the cache | Without                  |
+| ------------------------------------- | ----------------------------- | -------------- | ------------------------ |
+| 10 `dart_test` files (cache of 52 MB) | the whole job, steps as above | 45 s           | 56 s                     |
+| 15 widget test files                  | the test command only         | 14.8 s         | 32.0 s (`flutter test`)  |
+| 100 widget test files, 5 rerun        | the test command only         | 21.2 s         | 161.3 s (`flutter test`) |
+
+The two widget test rows leave out downloading the SDKs and restoring the cache,
+and compare with stock `flutter test`, which runs every file again. An edit that
+every test reaches gains little: 137.9 s for the 100 files.
 
 #### The edit-loop preset
 

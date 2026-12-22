@@ -1832,6 +1832,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
 - `@rules_flutter//flutter:embed_sources` (bool_flag)
 - `@rules_flutter//flutter:test_snapshot` (bool_flag)
+- `@rules_flutter//flutter:test_snapshot_kind` (string_flag)
 - `@rules_flutter//flutter:branch_coverage` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)
 - `@rules_flutter//flutter:android_debug_key` (label_flag)

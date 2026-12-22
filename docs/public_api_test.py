@@ -984,7 +984,10 @@ def _is_feature_set(node):
 
 
 def build_features(tree, resolver, module):
-    """The build features the rules of a module read, from every .bzl file outside tests and tools."""
+    """The build features the rules of a module read, from every .bzl file outside tests and tools.
+
+    A feature whose name starts with `_` is internal (docs/API-STABILITY.md) and left out.
+    """
     found = set()
     for path in sorted(tree.files):
         parts = path.split("/")
@@ -998,7 +1001,7 @@ def build_features(tree, resolver, module):
             if not _is_feature_set(node.comparators[0]):
                 continue
             _, value = resolver.resolve_expr(path, node.left)
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            if isinstance(value, ast.Constant) and isinstance(value.value, str) and not value.value.startswith("_"):
                 found.add(value.value)
     return [
         Entry("feature:" + f, "`%s` (feature: `--features=%s` turns it on, `--features=-%s` off)" % (f, f, f))
@@ -1460,6 +1463,8 @@ class ParserTest(unittest.TestCase):
             "def _impl(ctx):\n"
             "    if CHECK in ctx.disabled_features or \"dart_size\" in getattr(ctx, \"features\", []):\n"
             "        return []\n"
+            "    if \"_dart_internal\" in ctx.disabled_features:\n"
+            "        return []\n"
             '    return "unrelated" in ctx.attr.names\n'
         ),
         "rules_dart/dart/tests/fixture.bzl": 'def _impl(ctx):\n    return "test_only" in ctx.features\n',
@@ -1519,6 +1524,7 @@ class ParserTest(unittest.TestCase):
         self.assertIn("- `# gazelle:dart_split`", text)
         self.assertIn("- `dart_check` (feature:", text)
         self.assertIn("- `dart_size` (feature:", text)
+        self.assertNotIn("_dart_internal", text)
         self.assertNotIn("unrelated", text)
         self.assertNotIn("test_only", text)
 

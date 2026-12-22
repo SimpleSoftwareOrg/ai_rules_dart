@@ -741,6 +741,77 @@ launch:
     );
   });
 
+  group('unpackIpa', () {
+    test('unpacks with a 5 minute timeout and returns the app', () async {
+      final String dir = p.join(tmp.path, 'ipa');
+      Duration? seenTimeout;
+      List<String>? seenArgs;
+      String? seenExe;
+      final String app = await unpackIpa(
+        '/tmp/demo.ipa',
+        dir,
+        run: (exe, args, {timeout = const Duration(seconds: 60)}) async {
+          seenExe = exe;
+          seenArgs = args;
+          seenTimeout = timeout;
+          Directory(
+            p.join(dir, 'Payload', 'Demo.app'),
+          ).createSync(recursive: true);
+          return '';
+        },
+      );
+      expect(seenExe, 'unzip');
+      expect(seenArgs, ['-q', '/tmp/demo.ipa', '-d', dir]);
+      expect(seenTimeout, const Duration(minutes: 5));
+      expect(app, p.join(dir, 'Payload', 'Demo.app'));
+    });
+  });
+
+  group('startSimulatorApp', () {
+    Future<({int pid, String? note})> start(
+      List<String?> answers, {
+      int? running,
+      bool ran = false,
+    }) => startSimulatorApp(
+      'a.b',
+      launch: () async => answers.removeAt(0),
+      pid: () async => running,
+      ran: () => ran,
+    );
+
+    test('an answer in time is one start, without a note', () async {
+      expect(await start(['a.b: 12\n']), (pid: 12, note: null));
+    });
+
+    test('a start that did not answer is tried again and noted', () async {
+      final ({int pid, String? note}) app = await start([null, 'a.b: 13\n']);
+      expect(app.pid, 13);
+      expect(app.note, contains('started on a second try'));
+    });
+
+    test('an app that runs is not started again', () async {
+      final ({int pid, String? note}) app = await start([null], running: 7);
+      expect(app.pid, 7);
+      expect(app.note, contains('but the app runs'));
+    });
+
+    test('an app that ran and ended stays a failure', () async {
+      final answers = <String?>[null, 'a.b: 13\n'];
+      await expectLater(
+        start(answers, ran: true),
+        throwsA(isA<RealAppException>()),
+      );
+      expect(answers, hasLength(1));
+    });
+
+    test('no answer twice fails', () async {
+      await expectLater(
+        start([null, null]),
+        throwsA(isA<RealAppException>()),
+      );
+    });
+  });
+
   group('pickSimulator', () {
     Map<String, Object?> runtime(
       String id,
@@ -878,6 +949,8 @@ class _FakeDevice implements LaunchDevice {
   Future<void> install(String built) async {}
   @override
   Future<int> start(String id) async => pids.first;
+  @override
+  String? startNote;
   @override
   Future<int?> pid(String id) async =>
       _pid < pids.length ? pids[_pid++] : pidsThen;

@@ -8,7 +8,8 @@
   ci_gate.py
       check (pre-commit): unit tests, ci-owners.json agrees with ci-inputs.json, planted changes, and git diff handling
 
-In a merge group, a job runs only when the files changed between --base and --head have an owner that starts it. The full
+In a merge group, a job runs only when the files changed between --base and --head have an owner that starts it, or
+match a pattern of `windows` in ci-owners.json (the few Windows parts for files where Windows differs). The full
 suite runs afterwards on main. A path matching `everything[workflow]`, with no rule (area `*`), with a tag listed in `full`,
 or with no known owner makes the plan FULL (every selectable job runs and `skip` is `[]`). Any error exits non-zero with
 nothing on stdout so the caller runs everything.
@@ -163,6 +164,14 @@ def validate_inputs(workflow, manifest, owners):
                 raise ValueError(f"owners `starts[{tag}][{workflow}]` names non-selectable job: {job}")
             if job not in gate_set:
                 raise ValueError(f"owners `starts[{tag}][{workflow}]` names job not in `gate[{workflow}]`: {job}")
+    windows = owners.get("windows", {})
+    if not isinstance(windows, dict) or not all(_is_str_pairs(rows) for rows in windows.values()):
+        raise ValueError("owners `windows` must map a workflow to [pattern, job] strings")
+    for rule, job in windows.get(workflow, []):
+        if job not in selectable_set:
+            raise ValueError(f"owners `windows[{workflow}]` names non-selectable job: {job}")
+        if job in gate_set:
+            raise ValueError(f"owners `windows[{workflow}]` names a job of `gate[{workflow}]`: {job}")
     pipeline = owners.get("pipeline", [])
     if not _is_str_pairs(pipeline):
         raise ValueError("owners `pipeline` must be a list of [pattern, tag] strings")
@@ -187,6 +196,7 @@ def compute_plan(workflow, changed, manifest, owners):
     full_tags = set(owners.get("full", []))
     gate_set = set(owners["gate"][workflow])
     starts = owners["starts"]
+    windows = [(pattern(rule), job) for rule, job in owners.get("windows", {}).get(workflow, [])]
     merge_parts = [
         own for own in manifest["parts"][workflow].values()
         if own.get("only") in (None, "main") and own["job"] in gate_set
@@ -225,6 +235,14 @@ def compute_plan(workflow, changed, manifest, owners):
         for job in jobs:
             if job in selectable_set:
                 paths = reasons.setdefault(job, {}).setdefault(tag, [])
+                if path not in paths:
+                    paths.append(path)
+
+    # Parts where Windows differs: added to what the owners start, never instead of it.
+    for path in changed:
+        for pat, job in windows:
+            if pat.fullmatch(path):
+                paths = reasons.setdefault(job, {}).setdefault("windows", [])
                 if path not in paths:
                     paths.append(path)
 

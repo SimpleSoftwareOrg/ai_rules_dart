@@ -28,13 +28,13 @@ If you already have a Flutter project, paste the release notes' `MODULE.bazel` b
 ```starlark
 # MODULE.bazel
 bazel_dep(name = "ai_rules_flutter", version = "1.3.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.4.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.4.1", repo_name = "rules_dart")
 archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-1.3.0",
     integrity = "sha256-Kpz05aZR+EY26oAX3zIcU53inGPwcPlivq8tk+WyoqQ=",
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.3.0/rules_flutter-v1.3.0.tar.gz"])
-archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.4.0",
-    integrity = "sha256-Xx+b+MOuT5rw3nJITBuEHczhSPpiWgAEZUyhX4KV4wk=",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.4.0/rules_dart-v1.4.0.tar.gz"])
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.4.1",
+    integrity = "sha256-unH5/9Y932CaDbOpzi4rchXWpSqgzoM88+aRhYeRvlQ=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.4.1/rules_dart-v1.4.1.tar.gz"])
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.9")
 use_repo(flutter, "flutter_toolchains")
@@ -194,7 +194,7 @@ stays supported, and which platforms are stable, beta or experimental:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.4.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.4.1", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
@@ -252,12 +252,12 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.4.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.4.1, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "ai_rules_dart", version = "1.4.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.4.1", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
@@ -772,7 +772,7 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 
 | Feature | Modules | Notes |
 |---|---|---|
-| Every app | `ai_rules_dart` 1.4.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
+| Every app | `ai_rules_dart` 1.4.1 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
 | Repository tools | Resolved inside `rules_flutter` | `rules_flutter_tool_deps` is the ruleset's own isolated `pub.from_lock` hub in rules_dart's `pub` extension, shipped with its plan, so a consumer makes no pub request for it and never names it. |
@@ -2527,7 +2527,7 @@ One limit comes from Flutter rather than from these rules:
 
 `bazel coverage` collects line and function coverage for `flutter_test` targets as LCOV with workspace-relative `SF:` paths (`app/lib/main.dart`, or `bazel-out/<cfg>/bin/...` for generated `.dart` files), matching `dart_test` so combined LCOV reports across Dart and Flutter tests merge cleanly. Function records (`FN`, `FNDA`, `FNF`, `FNH`) are always written, with `FNDA:0` for a function that never ran. Branch records (`BRDA`, `BRF`, `BRH`) are written with `--@rules_flutter//flutter:branch_coverage`:
 
-Collection obeys Bazel's `--instrumentation_filter` (which excludes external `flutter.pub` packages by default) and `--instrument_test_targets` (`false` by default, so library `deps` are measured rather than the test entrypoint itself):
+Collection obeys Bazel's `--instrumentation_filter` (which excludes external `flutter.pub` packages by default) and `--instrument_test_targets` (`false` by default, so library `deps` are measured rather than the test entrypoint itself). The test's own `srcs` stay uncounted unless `--instrument_test_targets=true` is passed:
 
 ```sh
 bazel coverage --combined_report=lcov --instrumentation_filter='^//app[/:]' //app/...
@@ -2577,9 +2577,42 @@ Do not set `DART_VM_OPTIONS`: the Flutter test VM reads it and fails with `Unrec
 
 Each library in a `flutter_test` closure is compiled once into its own outline kernel (a separate, action-cached build action), and the test action links the entry module against those outlines and runs the resulting kernel under `flutter_tester`. Editing one library therefore recompiles only that library's outline plus the link — other libraries' outlines are reused.
 
-On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.dill` + `flutter_test.flutter_base.dill`) is also loaded once per configuration into a deterministic core snapshot via `gen_snapshot`, so `flutter_tester` starts from the loaded framework instead of concatenating and loading the base `.dill` on every test run: pure-Dart tests run about 15-20 % faster than from the base `.dill`. The snapshot holds no compiled code, so functions are JIT-compiled when a test first calls them, and widget tests start at about base-dill speed. Compiling the framework ahead (an app-jit snapshot with `--compile_all`) made them start faster (0.80 s against 1.06 s for a small `testWidgets` file), but its action peaked at about 900 MB and each running widget test's `flutter_tester` at about 290 MB instead of about 140 MB (#1356). No tool Flutter ships can compile only the code tests use, so the snapshot action is a single core run: about 190 MB peak, 0.3 s and 72 MB on disk per configuration (#1358). Pass `--@rules_flutter//flutter:test_snapshot=false` to disable snapshotting and fall back to concatenating the base `.dill` at test time (Windows always uses the base `.dill` fallback).
+On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.dill` + `flutter_test.flutter_base.dill`) is also loaded once per configuration into a deterministic core snapshot via `gen_snapshot`, so `flutter_tester` starts from the loaded framework instead of concatenating and loading the base `.dill` on every test run: pure-Dart tests run about 15-20 % faster than from the base `.dill`. The snapshot holds no compiled code, so functions are JIT-compiled when a test first calls them, and widget tests start at about base-dill speed. Compiling the framework ahead (an app-jit snapshot with `--compile_all`) made them start faster (0.80 s against 1.06 s for a small `testWidgets` file), but its action peaked at about 900 MB and each running widget test's `flutter_tester` at about 290 MB instead of about 140 MB (#1356). No tool Flutter ships can compile only the code tests use, so by default the snapshot action is a single core run (the compiled snapshot is [opt-in](#compiled-framework-snapshot-opt-in)): about 190 MB peak, 0.3 s and 72 MB on disk per configuration (#1358). Pass `--@rules_flutter//flutter:test_snapshot=false` to disable snapshotting and fall back to concatenating the base `.dill` at test time (Windows always uses the base `.dill` fallback).
 
 A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_base_snapshot` directory (or base `.dill` fallback) plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
+
+#### Compiled framework snapshot (opt-in)
+
+```
+# .bazelrc
+build --@rules_flutter//flutter:test_snapshot_kind=compiled
+```
+
+The default is `core`: the framework loaded, not compiled. `compiled` adds a second `gen_snapshot` run (`app-jit --compile_all`) on Linux and macOS, so widget and golden tests no longer JIT-compile the framework, and each running `flutter_tester` holds more memory. Set it on a `build` line: `test` inherits it, so `build` and `test` share one analysis.
+
+Tested with Flutter 3.47.9 (Linux and macOS) and 3.44.8 (Linux), not with 3.50. On Linux, `--debug` breakpoints in the test file and in framework files hit, and `bazel coverage` with branch coverage writes the same LCOV as with `core`.
+
+Measured on a GitHub-hosted Linux runner (4 CPUs, 16 GB, Flutter 3.47.9) with small test files, one test at a time unless it says otherwise:
+
+| | `core` | `compiled` |
+| --- | --- | --- |
+| Widget test, wall | 2.31 s | 1.32 s |
+| Golden test, wall | 1.31 s | 0.49 s |
+| Plain `test()` file, wall | 0.29 s | 0.21 s |
+| Memory per tester (PSS), widget test, 4 at once | 173 MB | 298 MB |
+| Snapshot action, time | 0.3 s | 8.7 s |
+| Snapshot action, peak memory | 190 MB | 910 MB |
+| Snapshot on disk | 72 MB | 252 MB |
+
+`bazel test` of 40 widget test files (3 cases each) on such a runner took 23.2 s with `core` and 14.1 s with `compiled` once the snapshot was built, and 23.9 s against 20.1 s when it had to be built too. The machine's peak memory use rose from 5.3 to 6.0 GB. After an edit, one widget test file took 1.7 s against 1.3 s.
+
+Leave it off:
+
+- on a machine with less than 2 GB of RAM per CPU (`--local_test_jobs=N` runs fewer testers at once);
+- when most test files are plain `test()`: each tester holds over 100 MB more to save 0.07 s;
+- on CI without a cache and with fewer than about 35 widget test files on 4 CPUs: the slower snapshot action costs more than the tests save.
+
+`bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect on Windows or with `--@rules_flutter//flutter:test_snapshot=false`. On a hosted macOS runner (M1, 3 CPUs, 7 GB) the 40 files took 38.7 s against 23.7 s; memory was not measured on macOS.
 
 #### flutter_test_assets
 

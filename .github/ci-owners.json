@@ -161,6 +161,42 @@
     [".github/runner-slots.json", "ci/slots"],
     [".github/runner_slots.py", "ci/slots"]
   ],
+  "windows": {
+    "dart-ci.yaml": [
+      ["rules_dart/**.bat", "test-windows-launch"],
+      ["rules_dart/**.bat.tpl", "test-windows-launch"],
+      ["rules_dart/**.ps1", "test-windows-launch"],
+      ["rules_dart/**.ps1.tpl", "test-windows-launch"],
+      ["rules_dart/dart/private/tools/*launcher*", "test-windows-launch"],
+      ["rules_dart/dart/private/tools/vm_options.dart", "test-windows-launch"],
+      ["rules_dart/dart/private/tools/quiet_vm.dart", "test-windows-launch"],
+      ["rules_dart/dart/private/tools/windows_job.dart", "test-windows-launch"],
+      ["rules_dart/dart/private/dart_binary*", "test-windows-launch"],
+      ["rules_dart/dart/toolchain.bzl", "test-windows-launch"],
+      ["rules_dart/dart/extensions.bzl", "test-windows-launch"],
+      ["rules_dart/dart/repositories.bzl", "test-windows-launch"],
+      ["rules_dart/dart/private/*toolchain*", "test-windows-launch"],
+      ["rules_dart/dart/private/sdk_*", "test-windows-launch"],
+      ["rules_dart/dart/private/download.bzl", "test-windows-launch"],
+      ["rules_dart/dart/private/platforms.bzl", "test-windows-launch"],
+      ["rules_dart/dart/private/versions.bzl", "test-windows-launch"],
+      ["rules_dart/dart/private/prebuilt_tools.bzl", "test-windows-launch"],
+      ["rules_dart/dart/private/tools/analysis_cache*", "test-windows-cache"],
+      ["rules_dart/**.bat", "test-windows-runner"],
+      ["rules_dart/**.bat.tpl", "test-windows-runner"],
+      ["rules_dart/**.ps1", "test-windows-runner"],
+      ["rules_dart/**.ps1.tpl", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/*launcher*", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/test_runner*", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/vm_options.dart", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/windows_job.dart", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/hook_runner/**", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/kernel_link*", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/web_compile_runner*", "test-windows-runner"],
+      ["rules_dart/dart/private/tools/app_jit_snapshot*", "test-windows-runner"],
+      ["rules_dart/dart/private/dart_test*", "test-windows-runner"]
+    ]
+  },
   "gate": {
     "dart-ci.yaml": ["test", "test-windows", "format-hermeticity", "quick-a", "quick-b", "quick-c", "quick-d", "quick-e", "quick-f", "mod-tidy", "ops-tests", "snippet-tests", "examples"],
     "flutter-ci.yaml": ["unit-tests", "e2e-linux-app", "e2e-linux-small", "e2e-linux-integration", "e2e-linux-android", "e2e-linux-examples", "e2e-init", "e2e-windows", "quick", "snippet-tests", "examples"]

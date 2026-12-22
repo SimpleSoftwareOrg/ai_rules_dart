@@ -26,7 +26,7 @@ DartSdkInfo = provider(
         "compile_files": "depset[File]: The SDK files `dart compile`, `gen_kernel` and `dart format` read. A subset of `tool_files`; equal to it when the toolchain names none.",
         "runtime_files": "depset[File]: The SDK files a test needs at run time to run a compiled kernel. A subset of `tool_files`; equal to it when the toolchain names none.",
         "analyze_files": "depset[File]: The SDK files `dart analyze`, `dart fix` and the analyzer-summary tool read: the launcher, the analysis snapshots and the SDK's `lib/` sources. A subset of `tool_files`; equal to it when the toolchain names none.",
-        "quiet_vm": "struct or None: The SDK's `dartvm` copied into a quiet VM directory declared as one tree artifact and laid out as the SDK: every directory is a real directory, every file is a relative symlink to the real SDK except `bin/dartvm` (and Windows loader `bin/*.dll`) copied and `bin/snapshots/dart_runtime_service_vm.dart.snapshot` left out; `None` when the SDK has no `dartvm`. `struct(dart, cli, files, legacy_service)`: `dart` is the copied VM path (`path` and `short_path`), `cli` is the sibling `bin/dart` CLI launcher (`path` and `short_path`) the VM reports as `Platform.resolvedExecutable`, `files` are the outputs to carry in runfiles (the directory tree artifact), and `legacy_service` says whether a requested VM service needs `--disable-experimental-vm-service` and `--no-dds`.",
+        "quiet_vm": "struct or None: The SDK's `dartvm` copied into a quiet VM directory, without the experimental VM service snapshot; `None` when the SDK has no `dartvm`. On Linux and macOS the directory holds the copy and links to the SDK's `dart`, kernel service and `.sym` file; on Windows it is a copy of the whole SDK, declared as one tree artifact. `struct(dart, cli, files, legacy_service)`: `dart` is the copied VM (`path` and `short_path`), `cli` the `bin/dart` beside it (`path` and `short_path`) the VM reports as `Platform.executable`, `files` are the outputs to carry in runfiles (not one directory: do not use `files[0]` as the VM's root), and `legacy_service` says whether a requested VM service needs `--disable-experimental-vm-service` and `--no-dds`.",
         "target_os": "str: Cross-compilation target OS (`macos`, `linux`, `windows`), or empty for native.",
         "target_arch": "str: Cross-compilation target architecture (`x64`, `arm64`, `riscv64`, `arm`), or empty for native.",
         "cross_gen_snapshot": "File or None: Pinned host-to-target `gen_snapshot` binary for cross-compilation (`target_os`/`target_arch`), or `None` for native.",
@@ -101,79 +101,109 @@ def _relative_under(root, path):
         return path[len(prefix):]
     return None
 
-def _quiet_vm(ctx, tool_files, dartvm):
-    """Declares the quiet JIT VM directory for this SDK.
+def _quiet_vm(ctx, tool_files, runtime_files, dartvm):
+    """Declares the quiet JIT VM for this SDK.
 
-    The directory is a faithful copy of the SDK layout, declared as one tree
-    artifact built by a single action: every directory is a real directory,
-    and every file is a relative symlink to the real SDK except `bin/dartvm`
-    (and Windows loader `bin/*.dll`) copied as real files and
-    `bin/snapshots/dart_runtime_service_vm.dart.snapshot`, the experimental VM
-    service isolate, left out. Directories are real rather than symlinks
-    because Windows creates relative directory symlinks with the wrong type,
-    leaving `lib/` untraversable. The VM therefore starts without the service
-    isolate, while tools finding the SDK from the running executable (the
-    analyzer, `package:test`'s runner, ...) see the SDK's files. A service
-    request is served by the legacy isolate (`--disable-experimental-vm-service`,
-    `--no-dds`).
+    A VM that finds no `dart_runtime_service_vm.dart.snapshot` beside its own
+    executable or beside `--executable_name` starts without the experimental VM
+    service isolate. On Linux and macOS the quiet VM is `bin/dartvm` copied (so
+    that it resolves its own directory, not the SDK's), and links to the files it
+    looks for beside itself: the `dart` CLI, and the kernel service and `.sym`
+    file where the SDK has them. A few declared files, none of them a relative
+    link into `external/`, which Bazel would check again on every build.
+
+    On Windows it is a copy of the whole SDK layout without that snapshot,
+    declared as one tree artifact: a symlink there may be a copy, and a copied
+    `dart.exe` has no SDK around it to run commands with.
+
+    A service request is served by the legacy isolate
+    (`--disable-experimental-vm-service`, `--no-dds`).
 
     Args:
       ctx: The `dart_toolchain` rule context.
       tool_files: Depset of every file in the SDK.
+      runtime_files: The toolchain's runtime subset, with `dartvm` added.
       dartvm: The SDK's `dartvm` File, or None.
 
     Returns:
       `struct(dart, cli, files, legacy_service)` or None when the SDK has no
       `dartvm`. `dart` carries the copied VM's `path` and `short_path`, `cli`
-      the sibling `bin/dart` CLI launcher's, and `files` is the single
-      directory tree artifact to carry in runfiles.
+      the sibling `bin/dart` CLI launcher's, and `files` are the outputs to
+      carry in runfiles.
     """
     if dartvm == None:
         return None
     root = _sdk_root_path(ctx.file.dart)
     dart_rel = _relative_under(root, dartvm.path) or ("bin/" + dartvm.basename)
+    slash = dart_rel.rfind("/")
+    bin_prefix = dart_rel[:slash + 1] if slash >= 0 else ""
+    name = dart_rel[slash + 1:] if slash >= 0 else dart_rel
+    cli_rel = _relative_under(root, ctx.file.dart.path)
+    if cli_rel == None:
+        cli_rel = bin_prefix + ("dart.exe" if name.endswith(".exe") else "dart")
+
+    # The files of the SDK the quiet VM looks for beside itself.
+    kernel_service = bin_prefix + "snapshots/kernel-service.dart.snapshot"
+    beside = {kernel_service: None, dart_rel + ".sym": None}
     service_snapshot = "bin/snapshots/dart_runtime_service_vm.dart.snapshot"
     legacy_service = False
 
-    # lint-allow: depset-flatten the launcher flags are fixed at analysis time; a depset has no membership test, and this only asks whether the one service snapshot exists
+    # lint-allow: depset-flatten the outputs and launcher flags are fixed at analysis time; a depset has no membership test, and this only looks for three files
     for f in tool_files.to_list():
-        if _relative_under(root, f.path) == service_snapshot:
+        rel = _relative_under(root, f.path)
+        if rel == service_snapshot:
             legacy_service = True
+        elif rel in beside:
+            beside[rel] = f
 
-    out_dir = ctx.actions.declare_directory(ctx.label.name + ".quiet_vm")
     args = ctx.actions.args()
     args.add(ctx.file._quiet_vm_tool)
-    args.add(root)
-    args.add(out_dir.path)
-    args.add(dart_rel)
+    if name.endswith(".exe"):
+        out_dir = ctx.actions.declare_directory(ctx.label.name + ".quiet_vm")
+        dart = struct(path = out_dir.path + "/" + dart_rel, short_path = out_dir.short_path + "/" + dart_rel)
+        cli = struct(path = out_dir.path + "/" + cli_rel, short_path = out_dir.short_path + "/" + cli_rel)
+        files = [out_dir]
+        outputs = files
+        args.add(root)
+        args.add(out_dir.path)
+        args.add(dart_rel)
+        inputs = depset(direct = [ctx.file._quiet_vm_tool], transitive = [tool_files])
+    else:
+        prefix = ctx.label.name + ".quiet_vm/"
+        dart = ctx.actions.declare_file(prefix + dart_rel)
+        cli = ctx.actions.declare_file(prefix + cli_rel)
+        ctx.actions.symlink(output = cli, target_file = ctx.file.dart, is_executable = True)
+        files = [dart, cli]
+        for rel, target in beside.items():
+            if target != None:
+                link = ctx.actions.declare_file(prefix + rel)
+                ctx.actions.symlink(output = link, target_file = target)
+                files.append(link)
+        outputs = [dart]
+        args.add("copy")
+        args.add(dartvm)
+        args.add(dart)
+
+        # The tool runs from source, which the kernel service compiles; a
+        # toolchain's `runtime_files` need not hold it.
+        direct = [ctx.file._quiet_vm_tool]
+        if beside[kernel_service] != None:
+            direct.append(beside[kernel_service])
+        inputs = depset(direct = direct, transitive = [runtime_files])
+
     ctx.actions.run(
         executable = dartvm,
         arguments = [args],
-        inputs = depset(
-            direct = [ctx.file._quiet_vm_tool],
-            transitive = [tool_files],
-        ),
-        outputs = [out_dir],
+        inputs = inputs,
+        outputs = outputs,
         mnemonic = "DartQuietVm",
         progress_message = "Preparing a quiet JIT VM for Dart SDK %s" % ctx.attr.version,
         toolchain = None,
     )
-    cli_rel = _relative_under(root, ctx.file.dart.path)
-    if cli_rel == None:
-        slash = dart_rel.rfind("/")
-        directory = dart_rel[:slash + 1] if slash >= 0 else ""
-        name = dart_rel[slash + 1:] if slash >= 0 else dart_rel
-        cli_rel = directory + ("dart.exe" if name.endswith(".exe") else "dart")
     return struct(
-        dart = struct(
-            path = out_dir.path + "/" + dart_rel,
-            short_path = out_dir.short_path + "/" + dart_rel,
-        ),
-        cli = struct(
-            path = out_dir.path + "/" + cli_rel,
-            short_path = out_dir.short_path + "/" + cli_rel,
-        ),
-        files = [out_dir],
+        dart = dart,
+        cli = cli,
+        files = files,
         legacy_service = legacy_service,
     )
 
@@ -334,7 +364,7 @@ def _dart_toolchain_impl(ctx):
         runtime_files = _subset_with_dartvm(runtime_files, dartvm)
 
     kernel_module_files = _kernel_module_files(ctx.file.dart, compile_files)
-    quiet_vm = _quiet_vm(ctx, tool_files, dartvm)
+    quiet_vm = _quiet_vm(ctx, tool_files, runtime_files, dartvm)
     dart_sdk_info = DartSdkInfo(
         dart = ctx.file.dart,
         sdk_root = sdk_root,

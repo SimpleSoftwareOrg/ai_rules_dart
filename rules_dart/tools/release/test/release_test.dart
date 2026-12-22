@@ -187,6 +187,66 @@ void main(List<String> args) {
     });
   });
 
+  group('floor lines', () {
+    const floor131 = '- Requires `ai_rules_dart` 1.3.1 or newer';
+    const floor140 = '- Requires `ai_rules_dart` 1.4.0 or newer';
+
+    test('rules_dart notes name no floor', () {
+      expect(
+        tidyNotes(
+          dart,
+          '## 1.4.1\n\n### Changed\n\n$floor140\n- Faster builds\n\n\nFooter\n',
+        ),
+        '## 1.4.1\n\n### Changed\n\n- Faster builds\n\n\nFooter\n',
+      );
+    });
+    test('a heading with nothing but the floor goes with it', () {
+      expect(
+        tidyNotes(
+          dart,
+          '## 1.4.1\n\n### Changed\n\n$floor140\n\n### Fixed\n\n- A fix\n',
+        ),
+        '## 1.4.1\n\n### Fixed\n\n- A fix\n',
+      );
+      expect(
+        tidyNotes(dart, '## 1.4.1\n\n### Changed\n\n$floor140\n\n\nFooter\n'),
+        '## 1.4.1\n\nNo user-facing changes.\n\n\nFooter\n',
+      );
+    });
+    test('rules_flutter notes keep the newest floor only', () {
+      // By version, not by place: 1.10.0 is newer than 1.4.0.
+      const floor1100 = '- Requires `ai_rules_dart` 1.10.0 or newer';
+      expect(
+        tidyNotes(
+          flutter,
+          '## 1.4.0\n\n### Changed\n\n$floor131\n- A guide\n$floor140\n',
+        ),
+        '## 1.4.0\n\n### Changed\n\n- A guide\n$floor140\n',
+      );
+      expect(
+        tidyNotes(flutter, '### Changed\n\n$floor1100\n$floor140\n'),
+        '### Changed\n\n$floor1100\n',
+      );
+    });
+    test('notes without a floor line are left as they are', () {
+      const notes = '## 1.4.0\n\n### Added\n\n- A rule\n\n\nFooter\n';
+      expect(tidyNotes(dart, notes), notes);
+      expect(tidyNotes(flutter, notes), notes);
+    });
+    test('a floor commit releases rules_flutter, never rules_dart', () {
+      final List<Commit> commits = [
+        c('chore(flutter): require ai_rules_dart 1.4.0', [
+          floor140.substring(2),
+        ]),
+      ];
+      expect(nextVersion(dart.baseline, moduleEntries(dart, commits)), isNull);
+      expect(
+        nextVersion(flutter.baseline, moduleEntries(flutter, commits)),
+        isNotNull,
+      );
+    });
+  });
+
   group('notesBase', () {
     test('starts at the baseline commit before the module has a release', () {
       expect(notesBase(dart, ['v0.28.3', 'rules_flutter-v0.30.3']), dartSha);

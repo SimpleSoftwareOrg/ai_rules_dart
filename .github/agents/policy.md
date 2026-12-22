@@ -159,6 +159,8 @@ changes how a release is built or published. A PR that touches them needs both r
   - what changed;
   - how it was verified: the commands that ran and their results, and what did not run (left
     to CI, needs macOS, needs a person);
+  - for `perf`, the wall time of the whole command before and after, not only of the action
+    that it speeds up;
   - risks and tradeoffs, such as build-time or CI-time cost;
   - overlaps with open PRs that change the same files or behaviour;
   - public API changes (rules, macros, attributes, flags, providers added, renamed or removed),

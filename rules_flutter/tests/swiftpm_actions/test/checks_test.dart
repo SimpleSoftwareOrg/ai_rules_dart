@@ -241,6 +241,44 @@ void main() {
     test('a malformed budget line is refused', () {
       expect(() => parseBudget('ObjcCompile many'), throwsFormatException);
     });
+    test('toolchain actions are ignored; unknown app, plugin, and pub mnemonics fail', () {
+      final List<Action> actions = [
+        _action('ObjcCompile', '//:app'),
+        _action(
+          'DartQuietVm',
+          '@@ai_rules_dart++dart+dart_macos-arm64//:dart_toolchain',
+        ),
+        _action(
+          'DartPatchSnapshot',
+          '@@ai_rules_dart++dart+dart_toolchains//:darwin-arm64_toolchain',
+        ),
+        _action(
+          'ExecutableSymlink',
+          '@@ai_rules_flutter++flutter+flutter_darwin-arm64//:dart_toolchain',
+        ),
+      ];
+      final Map<String, int> counts = countShapeActions(actions);
+      expect(counts, {'ObjcCompile': 1});
+      expect(checkShape(counts, budget), isEmpty);
+
+      for (final String label in [
+        '//:app',
+        _plugin,
+        _pkg('promises', 'FBLPromises_lib'),
+        '@@ai_rules_dart++pub+foo//:foo',
+        '@@ai_rules_flutter++flutter+deps__dart_toolchain//:dart_toolchain',
+      ]) {
+        final Map<String, int> withUnknown = countShapeActions([
+          ...actions,
+          _action('UnknownMnemonic', label),
+        ]);
+        expect(
+          checkShape(withUnknown, budget),
+          hasLength(1),
+          reason: label,
+        );
+      }
+    });
     test(
       'shapeBudget is sorted and tracks FlutterApple mnemonics in place of AppleBundleVersion',
       () {
@@ -248,6 +286,9 @@ void main() {
         final List<String> keys = parsed.keys.toList();
         expect(keys, orderedEquals([...keys]..sort()));
         expect(parsed, isNot(contains('AppleBundleVersion')));
+        expect(parsed, isNot(contains('DartPatchSnapshot')));
+        expect(parsed, isNot(contains('DartQuietVm')));
+        expect(parsed, isNot(contains('ExecutableSymlink')));
         expect(parsed['CompileRootInfoPlist'], 1);
         expect(parsed['FlutterAppleBundleVersion'], 1);
         expect(parsed['FlutterAppleInfoPlistVersion'], 1);
