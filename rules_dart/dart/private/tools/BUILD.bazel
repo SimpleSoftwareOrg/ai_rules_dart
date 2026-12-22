@@ -143,6 +143,9 @@ dart_test(
     size = "medium",
     timeout = "long",
     srcs = [
+        "lib/worker_protocol.dart",
+        "module_env.dart",
+        "module_prebuilt.dart",
         "module_uri_cache.dart",
         "worker_test_encode.dart",
     ],
@@ -873,6 +876,7 @@ filegroup(
         "module_env.dart",
         "module_lru.dart",
         "module_outline.dart",
+        "module_prebuilt.dart",
         "module_uri_cache.dart",
         "package_config.dart",
     ],

@@ -7,6 +7,7 @@
 // compiler, built from the pinned sources of that SDK's tag (see
 // `//dart/private:module_compiler_tools.bzl`).
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show Random;
@@ -15,6 +16,8 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'lib/worker_protocol.dart' show sha256Of;
+import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
 import 'worker_test_encode.dart';
 
@@ -516,14 +519,17 @@ class _Worker {
     _process.stderr.transform(utf8.decoder).listen(_log.write);
   }
 
-  static Future<_Worker> start({List<String> flags = const []}) async =>
-      _Worker._(
-        await Process.start(_dartaotruntime, [
-          _tool,
-          '--persistent_worker',
-          ...flags,
-        ], workingDirectory: _ws.path),
-      );
+  static Future<_Worker> start({
+    List<String> flags = const [],
+    Map<String, String>? environment,
+  }) async => _Worker._(
+    await Process.start(
+      _dartaotruntime,
+      [_tool, '--persistent_worker', ...flags],
+      workingDirectory: _ws.path,
+      environment: environment,
+    ),
+  );
 
   final Process _process;
   final List<int> _bytes = [];
@@ -5972,6 +5978,567 @@ int fn0() => 0;
         expect(await worker.close(), 0);
       },
     );
+  });
+
+  group('a module compiled in advance', () {
+    // The library package `pk`: a part, a ring, a dependency `dep` and a
+    // library the VM target leaves out.
+    void writePackages(Directory ws) {
+      final Directory before = _ws;
+      _ws = ws;
+      _write('dep/lib/dep.dart', 'int depValue(int x) => x + 1;\n');
+      _write('pk/lib/a.dart', '''
+import 'package:dep/dep.dart';
+import 'b.dart';
+
+part 'a_part.dart';
+
+class A {
+  int run(int x) => depValue(x) + part() + (x > 0 ? B().run(x - 1) : 0);
+}
+''');
+      _write('pk/lib/a_part.dart', "part of 'a.dart';\n\nint part() => 2;\n");
+      _write(
+        'pk/lib/b.dart',
+        "import 'a.dart';\n\nclass B {\n  int run(int x) => A().run(x);\n}\n",
+      );
+      _write('pk/lib/web.dart', "import 'dart:html';\n\nElement? e;\n");
+      _write(
+        'use/lib/use.dart',
+        "import 'package:pk/a.dart';\n\nint use() => A().run(3);\n",
+      );
+      File(_platform).copySync('${ws.path}/platform.dill');
+      _ws = before;
+    }
+
+    String bin(String config) => 'bazel-out/$config/bin';
+
+    /// The request of the one shape for the package [name], in [config].
+    List<String> args(
+      String name, {
+      String config = 'k8-fastbuild',
+      List<String> deps = const [],
+    }) {
+      final out = '${bin(config)}/$name';
+      final List<String> records = [
+        for (final String package in [name, ...deps]) '$package|$package|',
+      ];
+      _write(
+        '$out.closure',
+        [
+          for (final String dep in deps) '--input-kmod\n=|bin|$dep.koutline',
+          '',
+        ].join('\n').trimRight(),
+      );
+      final List<String> files = [
+        for (final FileSystemEntity entity in Directory(
+          '${_ws.path}/$name/lib',
+        ).listSync(recursive: true))
+          if (entity is File) _relative(entity, '$name/lib'),
+      ]..sort();
+      return [
+        '--target', 'vm',
+        '--dart-sdk-summary', 'platform.dill',
+        '--packages-file', '$out.package_config.json',
+        for (final String record in records) ...['--record', record],
+        '--multi-root', '.',
+        '--multi-root-scheme', 'org-dartlang-root',
+        '--check-env-keys',
+        '--target-label', '//$name',
+        '--closure-file', '$out.closure',
+        '--closure-root', bin(config),
+        for (final String file in files)
+          if (file != 'a_part.dart') ...['--source', 'package:$name/$file'],
+        for (final String file in files) ...[
+          '--input-source',
+          '$name/lib/$file',
+          '--own-source-file',
+          '$name/lib/$file',
+        ],
+        '--output', '$out.kmod',
+        '--output-outline', '$out.koutline',
+        '--excluded-output', '$out.excluded',
+        '--unused-inputs-list', '$out.unused', //
+      ];
+    }
+
+    /// What Bazel sends for [request]: each file it names, and the files of
+    /// the outlines the closure file names.
+    Map<String, Uint8List> inputsOf(List<String> request) {
+      final inputs = <String, Uint8List>{};
+      void add(String path) {
+        final file = File('${_ws.path}/$path');
+        if (!file.existsSync()) return;
+        inputs[path] = ascii.encode(
+          [
+            for (final int b in sha256Of(file.readAsBytesSync()))
+              b.toRadixString(16).padLeft(2, '0'),
+          ].join(),
+        );
+      }
+
+      for (var i = 1; i < request.length; i++) {
+        switch (request[i - 1]) {
+          case '--dart-sdk-summary' || '--input-source' || '--prebuilt-module':
+            add(request[i]);
+          case '--closure-file':
+            add(request[i]);
+            final List<String> lines = _text(request[i]).split('\n');
+            for (final line in lines) {
+              if (!line.startsWith('=|bin|')) continue;
+              final String root =
+                  request[request.indexOf('--closure-root') + 1];
+              final dir = '$root/${line.substring(6)}';
+              add('$dir/index.json');
+              add('$dir/outline.dill');
+            }
+        }
+      }
+      return inputs;
+    }
+
+    Future<({int exitCode, String output})> send(
+      _Worker worker,
+      List<String> request,
+    ) => worker.request(request, inputs: inputsOf(request));
+
+    Future<void> compile(_Worker worker, List<String> request) async {
+      final ({int exitCode, String output}) result = await send(
+        worker,
+        request,
+      );
+      expect(result.exitCode, 0, reason: result.output);
+    }
+
+    Map<String, List<int>> outputs(
+      String name, {
+      String config = 'k8-fastbuild',
+    }) {
+      final out = '${bin(config)}/$name';
+      return {
+        for (final String dir in ['kmod', 'koutline'])
+          for (final MapEntry(:key, :value) in _tree('$out.$dir').entries)
+            '$dir/$key': value,
+        'excluded': _read('$out.excluded'),
+      };
+    }
+
+    const flags = ['--worker-timing', '--keep-module-min-sources=1'];
+    late _Worker worker;
+
+    /// Compiles `dep`, fills `pk.pack` from `pk` and returns what a compile
+    /// of `pk` without the pack writes.
+    Future<Map<String, List<int>>> fill([List<String> started = flags]) async {
+      await compile(worker, args('dep'));
+      final _Worker plain = await _Worker.start(flags: started);
+      await compile(plain, args('pk', deps: ['dep']));
+      await plain.close();
+      final Map<String, List<int>> compiled = outputs('pk');
+      await compile(worker, [
+        ...args('pk', deps: ['dep']),
+        '--pack-output',
+        'pk.pack',
+      ]);
+      expect(outputs('pk'), compiled);
+      return compiled;
+    }
+
+    List<String> look({String config = 'k8-fastbuild'}) => [
+      ...args('pk', config: config, deps: ['dep']),
+      '--prebuilt-module',
+      'pk.pack',
+    ];
+
+    /// Sends [request] and expects it to succeed, and to hit or to miss.
+    Future<String> looks(List<String> request, {required bool hit}) async {
+      final int from = worker.log.length;
+      final ({int exitCode, String output}) result = await send(
+        worker,
+        request,
+      );
+      expect(result.exitCode, 0, reason: result.output);
+      final said = 'prebuilt=${hit ? 'hit' : 'miss'}';
+      // The timing line is written before the response, on another pipe.
+      for (var i = 0; i < 400; i++) {
+        if (worker.log.substring(from).contains('exit=')) break;
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(worker.log.substring(from), contains(said));
+      return result.output;
+    }
+
+    setUp(() async {
+      writePackages(_ws);
+      worker = await _Worker.start(flags: flags);
+    });
+
+    tearDown(() => worker.close());
+
+    test('gives a hit the bytes of a compile, in another directory and '
+        'configuration', () async {
+      final Map<String, List<int>> compiled = await fill();
+      expect(
+        compiled.keys,
+        containsAll(['kmod/index.json', 'koutline/sources/pk/lib/web.dart']),
+      );
+      await worker.close();
+      final Directory filled = _ws;
+      final Directory other = Directory.systemTemp.createTempSync('other_');
+      addTearDown(() => filled.deleteSync(recursive: true));
+      writePackages(other);
+      _ws = other;
+      File('${filled.path}/pk.pack').copySync('${other.path}/pk.pack');
+      worker = await _Worker.start(flags: flags);
+      const config = 'k8-opt';
+      await compile(worker, args('dep', config: config));
+      // Nothing old stays.
+      _write('${bin(config)}/pk.kmod/k9.bin', 'old');
+      _write('${bin(config)}/pk.koutline/sources/old.dart', 'old');
+      await looks(look(config: config), hit: true);
+      expect(outputs('pk', config: config), compiled);
+      expect(_read('${bin(config)}/pk.unused'), isEmpty);
+      expect(
+        _text('${bin(config)}/pk.package_config.json'),
+        contains('"name": "dep"'),
+      );
+    });
+
+    test('fills the pack with the bundles the worker writes', () async {
+      const unbundled = [...flags, '--bundle-min-kernels=0'];
+      await worker.close();
+      worker = await _Worker.start(flags: unbundled);
+      final Map<String, List<int>> compiled = await fill(unbundled);
+      expect(compiled.keys, isNot(contains('kmod/k0.bin')));
+      await looks(look(), hit: true);
+      expect(outputs('pk'), compiled);
+    });
+
+    test('leaves the worker able to compile what comes next', () async {
+      final Map<String, List<int>> compiled = await fill();
+      // A hit after a compile of the module the worker keeps.
+      await compile(worker, args('pk', deps: ['dep']));
+      await looks(look(), hit: true);
+      // A dependant, and an edit, against what the hit wrote.
+      final List<String> use = args('use', deps: ['pk', 'dep']);
+      await compile(worker, use);
+      final Map<String, List<int>> used = outputs('use');
+      _edit('pk/lib/b.dart', 'A().run(x)', 'A().run(x) + 7');
+      await looks(look(), hit: false);
+      final Map<String, List<int>> edited = outputs('pk');
+      expect(edited, isNot(compiled));
+      await worker.close();
+      worker = await _Worker.start(flags: flags);
+      await compile(worker, args('pk', deps: ['dep']));
+      expect(outputs('pk'), edited);
+      _edit('pk/lib/b.dart', 'A().run(x) + 7', 'A().run(x)');
+      await compile(worker, args('pk', deps: ['dep']));
+      expect(outputs('pk'), compiled);
+      await compile(worker, args('use', deps: ['pk', 'dep']));
+      expect(outputs('use'), used);
+    });
+
+    test('compiles on another start flag, on the budget variable and '
+        'without digests', () async {
+      final Map<String, List<int>> compiled = await fill();
+      await worker.close();
+      worker = await _Worker.start(flags: [...flags, '--bundle-kernels=3']);
+      await looks(look(), hit: false);
+      await worker.close();
+      worker = await _Worker.start(
+        flags: flags,
+        environment: {'RULES_DART_MODULE_BUDGET_MB': '700'},
+      );
+      await looks(look(), hit: false);
+      _compile(look());
+      expect(outputs('pk'), compiled);
+      final ProcessResult filling = _run([
+        ...args('pk', deps: ['dep']),
+        '--pack-output',
+        'none.pack',
+      ]);
+      expect(filling.exitCode, isNot(0));
+      expect('${filling.stderr}', contains('no pack: not an input'));
+      expect(File('${_ws.path}/none.pack').existsSync(), isFalse);
+    });
+
+    test('compiles when the pack is damaged, and says so', () async {
+      final Map<String, List<int>> compiled = await fill();
+      final Uint8List bytes = _read('pk.pack');
+      bytes[bytes.length - 1] ^= 1;
+      File('${_ws.path}/pk.pack').writeAsBytesSync(bytes);
+      final String said = await looks(look(), hit: false);
+      expect(said, contains('pack of prebuilt modules is damaged'));
+      expect(outputs('pk'), compiled);
+      // Any other error fails the request.
+      File('${_ws.path}/pk.pack').deleteSync();
+      final ({int exitCode, String output}) gone = await worker.request(
+        look(),
+        inputs: {...inputsOf(look()), 'pk.pack': ascii.encode('0' * 64)},
+      );
+      expect(gone.exitCode, 1);
+      expect(gone.output, contains('cannot take the module from the pack'));
+    });
+
+    test('--verify-prebuilt compares a hit with a compile', () async {
+      await fill();
+      final List<String> verify = [...look(), '--verify-prebuilt'];
+      await looks(verify, hit: true);
+      expect(
+        Directory('${_ws.path}/${bin('k8-fastbuild')}/pk.kmod.prebuilt')
+            .existsSync(),
+        isFalse,
+      );
+      // A pack with the right key and other bytes.
+      final Uint8List pack = _read('pk.pack');
+      final int size = ByteData.sublistView(pack).getUint32(8);
+      final index = jsonDecode(utf8.decode(pack.sublist(44, 44 + size))) as Map;
+      final key = (index['entries'] as Map).keys.single as String;
+      writePrebuiltPack('${_ws.path}/pk.pack', {
+        key: {
+          for (final MapEntry(key: name, :value) in outputs('pk').entries)
+            'bin/pk.$name': name == 'excluded'
+                ? utf8.encode('other')
+                : Uint8List.fromList(value),
+        },
+      });
+      final ({int exitCode, String output}) result = await send(worker, verify);
+      expect(result.exitCode, 1);
+      expect(
+        result.output,
+        allOf(contains('--verify-prebuilt'), contains('pk.excluded')),
+      );
+    });
+
+    test('--verify-prebuilt fails when there is nothing to compare', () async {
+      await fill();
+      Future<void> fails(List<String> request, String why) async {
+        final ({int exitCode, String output}) result = await send(
+          worker,
+          request,
+        );
+        expect(result.exitCode, 1, reason: result.output);
+        expect(result.output, contains(why));
+      }
+
+      final List<String> verify = [...look(), '--verify-prebuilt'];
+      await fails([
+        ...verify,
+        '--embed-sources',
+      ], 'nothing to compare: unknown');
+      await fails([
+        ...args('pk', deps: ['dep']),
+        '--verify-prebuilt',
+      ], 'no --prebuilt-module');
+      _edit('pk/lib/b.dart', 'A().run(x)', 'A().run(x) + 7');
+      await fails(verify, 'nothing to compare: the pack gave no module');
+      _edit('pk/lib/b.dart', 'A().run(x) + 7', 'A().run(x)');
+      final Uint8List bytes = _read('pk.pack');
+      bytes[bytes.length - 1] ^= 1;
+      File('${_ws.path}/pk.pack').writeAsBytesSync(bytes);
+      await fails(verify, 'pack of prebuilt modules is damaged');
+    });
+
+    test('fills no pack from a file that changed since its digest', () async {
+      await compile(worker, args('dep'));
+      final dir = '${bin('k8-fastbuild')}/dep.koutline';
+      final List<String> request = [
+        ...args('pk', deps: ['dep']),
+        '--pack-output',
+        'pk.pack',
+      ];
+      // A source, the closure file, the platform and a dependency's index
+      // and outline: each changes after Bazel hashed it.
+      for (final path in [
+        'pk/lib/a_part.dart',
+        '${bin('k8-fastbuild')}/pk.closure',
+        'platform.dill',
+        '$dir/index.json',
+        '$dir/outline.dill',
+      ]) {
+        final Map<String, Uint8List> inputs = inputsOf(request);
+        final Uint8List before = _read(path);
+        final file = File('${_ws.path}/$path');
+        // Bytes the compile does not mind: a line at the end of a text, and
+        // another digest for a kernel.
+        if (path.endsWith('.dill')) {
+          inputs[path] = ascii.encode('0' * 64);
+        } else {
+          file.writeAsStringSync('\n', mode: FileMode.append);
+        }
+        final ({int exitCode, String output}) result = await worker.request(
+          request,
+          inputs: inputs,
+        );
+        file.writeAsBytesSync(before);
+        expect(result.exitCode, 1, reason: '$path\n${result.output}');
+        expect(result.output, contains('$path is not what Bazel sent'));
+        expect(File('${_ws.path}/pk.pack').existsSync(), isFalse);
+      }
+      await compile(worker, request);
+    });
+
+    group('fills no pack from', () {
+      // What `dep` compiles to, the same for every case.
+      final built = <String, Uint8List>{};
+      Future<void> compileDep() async {
+        if (built.isEmpty) {
+          await compile(worker, args('dep'));
+          for (final dir in ['kmod', 'koutline']) {
+            final out = '${bin('k8-fastbuild')}/dep.$dir';
+            for (final String name in _tree(out).keys) {
+              built['$out/$name'] = _read('$out/$name');
+            }
+          }
+        }
+        built.forEach(
+          (path, bytes) => File('${_ws.path}/$path')
+            ..createSync(recursive: true)
+            ..writeAsBytesSync(bytes),
+        );
+      }
+
+      // Each case changes the request so that a file without a digest, or
+      // the directory or configuration, would decide what goes into it.
+      Future<void> refused(
+        String why, {
+        FutureOr<void> Function()? edit,
+        List<String> Function(List<String>)? change,
+      }) async {
+        await compileDep();
+        await edit?.call();
+        List<String> request = [
+          ...args('pk', deps: ['dep']),
+          '--pack-output',
+          'pk.pack',
+        ];
+        final Map<String, Uint8List> inputs = inputsOf(request);
+        request = change?.call(request) ?? request;
+        _write('pk.pack', 'old');
+        final ({int exitCode, String output}) result = await worker.request(
+          request,
+          inputs: inputs,
+        );
+        expect(result.exitCode, isNot(0), reason: result.output);
+        expect(result.output, contains(why));
+        expect(
+          File('${_ws.path}/pk.pack').existsSync() && _text('pk.pack') != 'old',
+          isFalse,
+        );
+      }
+
+      void import(String uri) =>
+          _write('pk/lib/bad.dart', "import '$uri';\n\nconst int bad = 1;\n");
+
+      test(
+        'an import of a file that is not there',
+        () => refused('is no input', edit: () => import('gone.dart')),
+      );
+
+      test(
+        'an import of a file that is there and is no input',
+        () => refused(
+          'is no input',
+          edit: () {
+            _write('pk/other.dart', 'int other = 1;\n');
+            import('../other.dart');
+          },
+        ),
+      );
+
+      test(
+        'a file: import of an absolute path of a source',
+        () => refused(
+          'a_part.dart is no input',
+          edit: () => import('${_ws.uri}pk/lib/a_part.dart'),
+        ),
+      );
+
+      test(
+        'a file: import of an absolute path outside',
+        () => refused(
+          'is no input',
+          edit: () => import('file:///nowhere/x.dart'),
+        ),
+      );
+
+      // The package config is the one file that needs no digest.
+      test('a file: import of an absolute path of the package config', () {
+        return refused(
+          'names its directory or configuration',
+          edit: () =>
+              import('${_ws.uri}${bin('k8-fastbuild')}/pk.package_config.json'),
+        );
+      });
+
+      test(
+        'an output that names the configuration',
+        () => refused(
+          'names its directory or configuration',
+          edit: () => _write(
+            'pk/lib/bad.dart',
+            "const String bad = 'bazel-out/k8-fastbuild/bin';\n",
+          ),
+        ),
+      );
+
+      void editIndex(void Function(Map<String, dynamic> index) change) {
+        final path = '${bin('k8-fastbuild')}/dep.koutline/index.json';
+        final index = jsonDecode(_text(path)) as Map<String, dynamic>;
+        change(index);
+        _write(path, jsonEncode(index));
+      }
+
+      test(
+        'an index that names a kernel that is no input',
+        () => refused(
+          'other.dill is no input',
+          edit: () {
+            final dir = '${_ws.path}/${bin('k8-fastbuild')}/dep.koutline';
+            File('$dir/outline.dill').copySync('$dir/other.dill');
+            editIndex((index) => index['outline'] = 'other.dill');
+          },
+        ),
+      );
+
+      test('an index that names a carried module that is no input', () {
+        final String id = 'ab' * 32;
+        return refused(
+          'closure/$id/index.json is no input',
+          edit: () async {
+            _write('other/lib/other.dart', 'int other = 1;\n');
+            await compile(worker, args('other'));
+            final dir = '${bin('k8-fastbuild')}/dep.koutline';
+            for (final file in ['index.json', 'outline.dill']) {
+              File('${_ws.path}/$dir/closure/$id/$file')
+                ..createSync(recursive: true)
+                ..writeAsBytesSync(
+                  _read('${bin('k8-fastbuild')}/other.koutline/$file'),
+                );
+            }
+            editIndex((index) => index['closure'] = [id]);
+          },
+        );
+      });
+
+      test(
+        'a request of another shape',
+        () => refused(
+          'no pack: unknown argument',
+          change: (request) => [...request, '--embed-sources'],
+        ),
+      );
+
+      test(
+        'a compile that fails',
+        () => refused(
+          "undeclared Dart environment key(s) 'C'",
+          edit: () => _write(
+            'pk/lib/bad.dart',
+            "const String bad = String.fromEnvironment('C');\n",
+          ),
+        ),
+      );
+    });
   });
 
   group('--closure-file', () {

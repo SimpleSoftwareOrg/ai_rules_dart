@@ -409,7 +409,7 @@ def _dart_toolchain_impl(ctx):
         module_compiler_abi = MODULE_COMPILER_ABI
     supports_closure_file = module_compiler_abi >= 1
     supports_closure_relative = module_compiler_abi >= 2
-    supports_closure_defines = module_compiler_abi >= MODULE_COMPILER_ABI
+    supports_closure_defines = module_compiler_abi >= 3
     toolchain_info = platform_common.ToolchainInfo(
         dart_sdk_info = dart_sdk_info,
         module_compiler_closure_file = supports_closure_file,
