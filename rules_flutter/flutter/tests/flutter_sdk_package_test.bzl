@@ -17,6 +17,7 @@ load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_ver
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint")
+load("//flutter/private:flutter_pub_package_helpers.bzl", "LIBRARY_DIGESTS_FEATURE")
 load("//flutter/private:flutter_sdk_package.bzl", "make_flutter_sdk_build_content")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
@@ -223,6 +224,37 @@ def _sdk_spoke_emits_env_keys_when_enabled_test_impl(ctx):
 
     return unittest.end(env)
 
+def _sdk_spoke_disables_library_digests_test_impl(ctx):
+    """SDK spokes disable library digests only when `library_digests = False`."""
+    env = unittest.begin(ctx)
+    expected = 'package(features = ["-%s"])' % LIBRARY_DIGESTS_FEATURE
+
+    default_content = make_flutter_sdk_build_content(
+        name = "flutter",
+        deps = ["meta"],
+        language_version = "3.11",
+        hub_name = "hub",
+    )
+    asserts.false(env, "package(" in default_content, default_content)
+    asserts.false(env, LIBRARY_DIGESTS_FEATURE in default_content, default_content)
+
+    for pkg, rule_call in [("flutter", "flutter_library("), ("flutter_test", "dart_library(")]:
+        content = make_flutter_sdk_build_content(
+            name = pkg,
+            deps = ["meta"],
+            language_version = "3.11",
+            hub_name = "hub",
+            env_keys = True,
+            library_digests = False,
+        )
+        pkg_at = content.find(expected)
+        load_at = content.rfind("load(")
+        rule_at = content.find(rule_call)
+        asserts.true(env, pkg_at != -1, content)
+        asserts.true(env, load_at < pkg_at and pkg_at < rule_at, content)
+
+    return unittest.end(env)
+
 _derives_the_language_version_from_the_sdk_constraint_test = unittest.make(
     _derives_the_language_version_from_the_sdk_constraint_test_impl,
 )
@@ -250,6 +282,9 @@ _clean_sdk_constraints_read_as_before_test = unittest.make(
 _sdk_spoke_emits_env_keys_when_enabled_test = unittest.make(
     _sdk_spoke_emits_env_keys_when_enabled_test_impl,
 )
+_sdk_spoke_disables_library_digests_test = unittest.make(
+    _sdk_spoke_disables_library_digests_test_impl,
+)
 
 def flutter_sdk_package_test_suite(name):
     small_unittest_suite(
@@ -263,4 +298,5 @@ def flutter_sdk_package_test_suite(name):
         _bare_number_sdk_constraint_is_refused_test,
         _clean_sdk_constraints_read_as_before_test,
         _sdk_spoke_emits_env_keys_when_enabled_test,
+        _sdk_spoke_disables_library_digests_test,
     )

@@ -25,6 +25,10 @@ load(
 )
 load("//flutter/private:flutter_pub_cycle_breaks.bzl", "apply_cycle_breaks")
 load(
+    "//flutter/private:flutter_pub_package_helpers.bzl",
+    "LIBRARY_DIGESTS_FEATURE",
+)
+load(
     "//flutter/private:flutter_pub_path.bzl",
     "collect_path_deps",
     "normalize_realpath",
@@ -185,6 +189,8 @@ def _merged_spoke_build_2cycle_test_impl(ctx):
         apple_aliases = apple_aliases,
     )
     asserts.true(env, 'dart_library(\n    name = "merged",' in root_content_snippet(root_build), root_build)
+    asserts.false(env, "package(" in root_build, root_build)
+    asserts.false(env, LIBRARY_DIGESTS_FEATURE in root_build, root_build)
     asserts.true(env, '"//cycle_a:cycle_a"' in root_build, root_build)
     asserts.true(env, '"//cycle_b:cycle_b"' in root_build, root_build)
     asserts.true(env, '"@hub__outside_dep//:outside_dep"' in root_build, root_build)
@@ -465,9 +471,10 @@ def _make_scc_ws_node(tree, rel_parts):
         readdir = _readdir,
     )
 
-def _make_scc_repo_test_ctx(members, pubspecs):
+def _make_scc_repo_test_ctx(members, pubspecs, files = None):
     """Builds a minimal fake repository context for `flutter_pub_scc_package_impl`."""
-    files = {}
+    if files == None:
+        files = {}
     repo_entries = {}
     ws_root = _make_scc_ws_node({
         "packages": {
@@ -617,8 +624,16 @@ def _scc_repo_metadata_test_impl(ctx):
             "planned_deps": ["pkg_a"],
         },
     ]
-    hosted_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(hosted_members, pubspecs))
+    hosted_files = {}
+    hosted_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(hosted_members, pubspecs, hosted_files))
     asserts.true(env, hosted_meta != None and hosted_meta.reproducible)
+    expected = 'package(features = ["-%s"])' % LIBRARY_DIGESTS_FEATURE
+    hosted_build = hosted_files["BUILD.bazel"]
+    pkg_at = hosted_build.find(expected)
+    load_at = hosted_build.rfind("load(")
+    lib_at = hosted_build.find("dart_library(")
+    asserts.true(env, pkg_at != -1, hosted_build)
+    asserts.true(env, load_at < pkg_at and pkg_at < lib_at, hosted_build)
 
     mixed_members = [
         {
@@ -630,8 +645,11 @@ def _scc_repo_metadata_test_impl(ctx):
         },
         hosted_members[1],
     ]
-    mixed_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(mixed_members, pubspecs))
+    mixed_files = {}
+    mixed_meta = flutter_pub_scc_package_impl(_make_scc_repo_test_ctx(mixed_members, pubspecs, mixed_files))
     asserts.true(env, mixed_meta != None and not mixed_meta.reproducible)
+    asserts.false(env, "package(" in mixed_files["BUILD.bazel"], mixed_files["BUILD.bazel"])
+    asserts.false(env, LIBRARY_DIGESTS_FEATURE in mixed_files["BUILD.bazel"], mixed_files["BUILD.bazel"])
 
     return unittest.end(env)
 

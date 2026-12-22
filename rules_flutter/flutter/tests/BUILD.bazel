@@ -884,9 +884,31 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/unused_inputs_fixture/b:BUILD.bazel",
     "//flutter/tests/unused_inputs_fixture/c:BUILD.bazel",
     "//flutter/tests/unused_inputs_fixture/d:BUILD.bazel",
+    "//flutter/tests/unused_inputs_fixture/no_digests:BUILD.bazel",
+    "//flutter/tests/unused_inputs_fixture/no_digests_dep:BUILD.bazel",
     "//flutter/tests/windows_plugin_fixture:BUILD.bazel",
     "BUILD.bazel",
 ] + glob(["*.bzl"])
+
+dart_test(
+    name = "library_digests_feature_test",
+    size = "small",
+    data = [
+        "//flutter:providers.bzl",
+        "//flutter/private:flutter_pub_package_helpers",
+        "@rules_dart//dart/private:kernel_library_state",
+        "@rules_dart//dart/pub:defs.bzl",
+    ],
+    env = {
+        "DART_ANCHOR": "$(rlocationpath @rules_dart//dart/pub:defs.bzl)",
+        "FLUTTER_ANCHOR": "$(rlocationpath //flutter:providers.bzl)",
+    },
+    main = "library_digests_feature_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
 
 dart_test(
     name = "rules_dart_loads_test",

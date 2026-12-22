@@ -21,6 +21,7 @@ load(
 )
 load(
     "//flutter/private:flutter_pub_package_helpers.bzl",
+    "NO_LIBRARY_DIGESTS_PACKAGE",
     "format_spoke_data_attr",
     "make_flutter_test_package_bzl_content",
 )
@@ -77,7 +78,7 @@ def _merge_load_blocks(blocks):
             out.append(block)
     return "\n".join(out)
 
-def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_aliases = [], env_keys = False):
+def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_aliases = [], env_keys = False, library_digests = True):
     """Generates the root BUILD.bazel content of a merged SCC spoke repository.
 
     Args:
@@ -87,6 +88,9 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
         apple_aliases: Optional alias declarations for Apple/desktop targets.
         env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
             `env_keys = ENV_KEYS` to the merged `dart_library`.
+        library_digests: When False, emit
+            `package(features = ["-_rules_dart_library_digests"])` so the
+            merged package declares no per-library digest files.
 
     Returns:
         The content string for the root BUILD.bazel file.
@@ -145,11 +149,12 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
 
     env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
     env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
+    package_block = "" if library_digests else NO_LIBRARY_DIGESTS_PACKAGE
 
     return """load("@rules_dart//dart:defs.bzl", "dart_library")
 load("@rules_flutter//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
 {env_keys_load}
-dart_library(
+{package_block}dart_library(
     name = "merged",
 {members}{deps}{env_keys})
 
@@ -158,6 +163,7 @@ dart_library(
 {aliases}
 """.format(
         env_keys_load = env_keys_load,
+        package_block = package_block,
         members = members_block,
         deps = deps_block,
         env_keys = env_keys_block,

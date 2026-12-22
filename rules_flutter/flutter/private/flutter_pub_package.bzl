@@ -62,6 +62,7 @@ load(
 )
 load(
     ":flutter_pub_package_helpers.bzl",
+    _NO_LIBRARY_DIGESTS_PACKAGE = "NO_LIBRARY_DIGESTS_PACKAGE",
     _check_pubspec_identity_mismatch = "check_pubspec_identity_mismatch",
     _hub_dep_env_labels = "hub_dep_env_labels",
     _make_flutter_test_package_bzl_content = "make_flutter_test_package_bzl_content",
@@ -127,7 +128,8 @@ def make_flutter_library_build_content(
         data_patterns,
         version = "",
         hooks = "",
-        env_keys = False):
+        env_keys = False,
+        library_digests = True):
     """Generate BUILD content for a non-plugin Flutter spoke shipping fonts/assets/shaders.
 
     Counterpart to `make_dart_library_build_content` — used when the spoke
@@ -151,6 +153,9 @@ def make_flutter_library_build_content(
             `hook_attrs_block`), or "".
         env_keys: When True, load `ENV_KEYS` from `:env_keys.bzl` and pass
             `env_keys = ENV_KEYS` to `flutter_library`.
+        library_digests: When False, emit
+            `package(features = ["-_rules_dart_library_digests"])` so the
+            package declares no per-library digest files.
 
     Returns:
         BUILD.bazel content as a string.
@@ -164,11 +169,12 @@ def make_flutter_library_build_content(
     pub_attrs = _pub_attrs(data_patterns)
     env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
     env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
+    package_block = "" if library_digests else _NO_LIBRARY_DIGESTS_PACKAGE
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
 {env_keys_load}
-flutter_library(
+{package_block}flutter_library(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"], allow_empty = True),
 {resources}{deps}    package_name = "{name}",
@@ -177,6 +183,7 @@ flutter_library(
 )
 """.format(
         env_keys_load = env_keys_load,
+        package_block = package_block,
         name = name,
         resources = _RESOURCES_GLOB_BLOCK,
         deps = deps_block,
@@ -230,7 +237,8 @@ def make_flutter_plugin_build_content(
         windows_extra_includes = [],
         env_keys = False,
         apple_macos_privacy_bundles = {},
-        apple_ios_privacy_bundles = {}):
+        apple_ios_privacy_bundles = {},
+        library_digests = True):
     """Generate BUILD content for a Flutter plugin spoke.
 
     Emits a `flutter_plugin` plus optional per-platform
@@ -289,6 +297,9 @@ def make_flutter_plugin_build_content(
             podspec `resource_bundles`, or empty `{}`.
         apple_ios_privacy_bundles: `{path: bundle_name}` map from iOS
             podspec `resource_bundles`, or empty `{}`.
+        library_digests: When False, emit
+            `package(features = ["-_rules_dart_library_digests"])` so the
+            package declares no per-library digest files.
 
     Returns:
         BUILD.bazel content as a string.
@@ -363,11 +374,12 @@ def make_flutter_plugin_build_content(
     pub_attrs = _pub_attrs(data_patterns)
     env_keys_load = 'load(":env_keys.bzl", "ENV_KEYS")\n' if env_keys else ""
     env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
+    package_block = "" if library_digests else _NO_LIBRARY_DIGESTS_PACKAGE
 
     return """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
 {env_keys_load}{extra_loads}
-flutter_plugin(
+{package_block}flutter_plugin(
     name = "{name}",
     srcs = glob(["lib/**/*.dart"], allow_empty = True),
 {resources}{deps}    package_name = "{name}",
@@ -379,6 +391,7 @@ flutter_plugin(
 {extra_targets}
 """.format(
         env_keys_load = env_keys_load,
+        package_block = package_block,
         name = name,
         version = _format_version_attr(version),
         env_keys = env_keys_block,
@@ -925,7 +938,7 @@ def _spoke_asset_inputs(roots):
         has_contributions = roots.whole or bool(roots.dirs) or bool(roots.files),
     )
 
-def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
+def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets, library_digests = True):
     """Builds a `flutter_plugin` spoke."""
     package_name = ctx.attr.package_name
     apple = _detect_apple_plugin_sources(ctx, package_name, pubspec.plugin_block)
@@ -988,6 +1001,7 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         windows_outside_hdrs = win_cmake.outside_hdrs,
         windows_extra_includes = win_cmake.extra_includes,
         env_keys = True,
+        library_digests = library_digests,
     )
     build_content = apply_apple_native_deps(ctx, package_name, apple, build_content, own = own)
     if own:
@@ -996,7 +1010,7 @@ def _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets):
         build_content = swiftpm_own_content(build_content, package_name, own_macos)
     return struct(build_content = build_content)
 
-def _build_library_spoke_content(ctx, pubspec, dep_labels, assets):
+def _build_library_spoke_content(ctx, pubspec, dep_labels, assets, library_digests = True):
     """Builds a `flutter_library` spoke for asset/font/shader contributions.
 
     No plugin block, but the pubspec has flutter.fonts/assets/shaders:
@@ -1012,10 +1026,11 @@ def _build_library_spoke_content(ctx, pubspec, dep_labels, assets):
         hooks = _hooks_block(ctx),
         data_patterns = assets.data_patterns,
         env_keys = True,
+        library_digests = library_digests,
     )
     return struct(build_content = build_content)
 
-def _build_dart_spoke_content(ctx, pubspec, dep_labels):
+def _build_dart_spoke_content(ctx, pubspec, dep_labels, library_digests = True):
     """Builds a plain `dart_library` spoke via rules_dart's generator."""
     build_content = make_dart_library_build_content(
         name = ctx.attr.package_name,
@@ -1034,18 +1049,21 @@ def _build_dart_spoke_content(ctx, pubspec, dep_labels):
             "dart_test_package(",
             'load(":flutter_test_package.bzl", "flutter_test_package")\n\nflutter_test_package(',
         )
+    if not library_digests:
+        # Bazel takes `package()` before the file's `load`s.
+        build_content = _NO_LIBRARY_DIGESTS_PACKAGE + build_content
     return struct(build_content = build_content)
 
-def _build_spoke_content(ctx, pubspec, dep_labels, assets):
+def _build_spoke_content(ctx, pubspec, dep_labels, assets, library_digests = True):
     """Builds the spoke BUILD content for whichever branch the pubspec selects.
 
     Returns `struct(build_content)`.
     """
     if pubspec.plugin_block.present:
-        return _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets)
+        return _build_plugin_spoke_content(ctx, pubspec, dep_labels, assets, library_digests = library_digests)
     if assets.has_contributions:
-        return _build_library_spoke_content(ctx, pubspec, dep_labels, assets)
-    return _build_dart_spoke_content(ctx, pubspec, dep_labels)
+        return _build_library_spoke_content(ctx, pubspec, dep_labels, assets, library_digests = library_digests)
+    return _build_dart_spoke_content(ctx, pubspec, dep_labels, library_digests = library_digests)
 
 def _flutter_pub_package_impl(ctx):
     # rules_dart's fetch of a hosted package: a sha256-verified download,
@@ -1257,9 +1275,16 @@ def _generate_spoke(ctx, pubspec_data = None):
         _hub_dep_env_labels(ctx.attr.hub_name, dep_labels),
     ))
 
-    spoke = _build_spoke_content(ctx, pubspec, dep_labels, assets)
+    spoke = _build_spoke_content(
+        ctx,
+        pubspec,
+        dep_labels,
+        assets,
+        library_digests = not (hasattr(ctx.attr, "resolved_ref") or hasattr(ctx.attr, "sha256")),
+    )
     ctx.file("BUILD.bazel", spoke.build_content)
 
+generate_spoke = _generate_spoke
 spoke_asset_inputs = _spoke_asset_inputs
 detect_desktop_plugin_sources = _detect_desktop_plugin_sources
 

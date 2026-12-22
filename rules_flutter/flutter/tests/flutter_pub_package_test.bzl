@@ -9,13 +9,18 @@ load(
     "apply_overlay_substitutions",
     "find_hardcoded_hub_dep",
     "find_hardcoded_language_version",
+    "generate_spoke",
     "make_flutter_library_build_content",
     "make_flutter_plugin_build_content",
     "render_overlay_deps",
     "resolve_overlay",
     "resolve_overlay_roots",
 )
-load("//flutter/private:flutter_pub_package_helpers.bzl", "hub_dep_env_labels")
+load(
+    "//flutter/private:flutter_pub_package_helpers.bzl",
+    "LIBRARY_DIGESTS_FEATURE",
+    "hub_dep_env_labels",
+)
 load("//flutter/private:starlark_literal.bzl", "starlark_string_literal")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
@@ -846,6 +851,135 @@ spoke_env_keys_generation_test = unittest.make(
     _spoke_env_keys_generation_test_impl,
 )
 
+def _assert_no_digests_before_rule(env, content, rule_call, label):
+    expected = 'package(features = ["-%s"])' % LIBRARY_DIGESTS_FEATURE
+    pkg_at = content.find(expected)
+    rule_at = content.find(rule_call)
+    asserts.true(env, pkg_at != -1, "%s emits %s:\n%s" % (label, expected, content))
+    asserts.true(env, pkg_at < rule_at and content.count("package(features") == 1, "%s calls package() once, before %s:\n%s" % (label, rule_call, content))
+
+def _spoke_library_digests_content_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    lib_default = make_flutter_library_build_content(
+        name = "icons",
+        deps = [],
+        language_version = "3.4",
+        data_patterns = [],
+    )
+    asserts.false(env, "package(" in lib_default, lib_default)
+    asserts.false(env, LIBRARY_DIGESTS_FEATURE in lib_default, lib_default)
+
+    lib_off = make_flutter_library_build_content(
+        name = "icons",
+        deps = [],
+        language_version = "3.4",
+        data_patterns = [],
+        env_keys = True,
+        library_digests = False,
+    )
+    _assert_no_digests_before_rule(env, lib_off, "flutter_library(", "flutter_library")
+
+    plugin_default = make_flutter_plugin_build_content(
+        name = "my_plugin",
+        deps = [],
+        language_version = "3.4",
+        plugin_platforms_json = "{}",
+        apple_macos_srcs_dirs = [],
+        apple_ios_srcs_dirs = [],
+        apple_macos_include_dirs = [],
+        apple_ios_include_dirs = [],
+        apple_macos_privacy_manifests = [],
+        apple_ios_privacy_manifests = [],
+        linux_src_dir = "",
+        windows_src_dir = "",
+    )
+    asserts.false(env, "package(" in plugin_default, plugin_default)
+    asserts.false(env, LIBRARY_DIGESTS_FEATURE in plugin_default, plugin_default)
+
+    plugin_off = make_flutter_plugin_build_content(
+        name = "my_plugin",
+        deps = [],
+        language_version = "3.4",
+        plugin_platforms_json = "{}",
+        apple_macos_srcs_dirs = [],
+        apple_ios_srcs_dirs = [],
+        apple_macos_include_dirs = [],
+        apple_ios_include_dirs = [],
+        apple_macos_privacy_manifests = [],
+        apple_ios_privacy_manifests = [],
+        linux_src_dir = "",
+        windows_src_dir = "",
+        env_keys = True,
+        library_digests = False,
+    )
+    _assert_no_digests_before_rule(env, plugin_off, "flutter_plugin(", "flutter_plugin")
+
+    return unittest.end(env)
+
+spoke_library_digests_content_test = unittest.make(
+    _spoke_library_digests_content_test_impl,
+)
+
+def _fake_spoke_ctx(package_name, extra_attrs):
+    files = {}
+    base_attrs = {
+        "package_name": package_name,
+        "hub_name": "hub",
+        "version": "1.0.0",
+        "planned_deps": [],
+        "deps": [],
+        "overlay_roots": [],
+        "plugin_native_deps": None,
+        "plugin_defines": [],
+        "has_windows_link_libs": False,
+        "build_hook_defines": {},
+        "build_hook_network": False,
+        "build_hook_extra_files": [],
+        "hook_user_defines": "",
+        "hook_pubspec": "",
+        "hook_data": [],
+        "hook_network": False,
+    }
+    base_attrs.update(extra_attrs)
+    missing = struct(
+        exists = False,
+        is_dir = False,
+        readdir = lambda: [],
+    )
+    return files, struct(
+        name = "hub__" + package_name,
+        attr = struct(**base_attrs),
+        path = lambda _p: missing,
+        read = lambda _p, watch = "auto": "",
+        file = lambda path, content: files.update({path: content}),
+        watch = lambda _p: None,
+    )
+
+def _generate_spoke_library_digests_test_impl(ctx):
+    """Hosted and git spokes disable library digests; path spokes keep them."""
+    env = unittest.begin(ctx)
+    pubspec = {"name": "demo", "version": "1.0.0", "environment": {"sdk": "^3.4.0"}}
+
+    hosted_files, hosted_ctx = _fake_spoke_ctx("demo", {"sha256": "a" * 64})
+    generate_spoke(hosted_ctx, pubspec_data = pubspec)
+    _assert_no_digests_before_rule(env, hosted_files["BUILD.bazel"], "dart_library(", "hosted")
+
+    git_files, git_ctx = _fake_spoke_ctx("demo", {"resolved_ref": "b" * 40})
+    generate_spoke(git_ctx, pubspec_data = pubspec)
+    _assert_no_digests_before_rule(env, git_files["BUILD.bazel"], "dart_library(", "git")
+
+    path_files, path_ctx = _fake_spoke_ctx("demo", {"path": "packages/demo"})
+    generate_spoke(path_ctx, pubspec_data = pubspec)
+    asserts.false(env, "package(" in path_files["BUILD.bazel"], "path keeps digests:\n%s" % path_files["BUILD.bazel"])
+    asserts.false(env, LIBRARY_DIGESTS_FEATURE in path_files["BUILD.bazel"], "path keeps digests:\n%s" % path_files["BUILD.bazel"])
+
+    return unittest.end(env)
+
+generate_spoke_library_digests_test = unittest.make(
+    _generate_spoke_library_digests_test_impl,
+)
+
 def flutter_pub_package_test_suite(name):
     small_unittest_suite(
         name,
@@ -867,4 +1001,6 @@ def flutter_pub_package_test_suite(name):
         library_spoke_carries_resources_test,
         spoke_sdk_constraint_refusal_test,
         spoke_env_keys_generation_test,
+        spoke_library_digests_content_test,
+        generate_spoke_library_digests_test,
     )
