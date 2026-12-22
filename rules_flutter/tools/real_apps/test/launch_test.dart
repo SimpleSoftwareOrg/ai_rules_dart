@@ -741,6 +741,32 @@ launch:
     );
   });
 
+  group('unpackIpa', () {
+    test('unpacks with a 5 minute timeout and returns the app', () async {
+      final String dir = p.join(tmp.path, 'ipa');
+      Duration? seenTimeout;
+      List<String>? seenArgs;
+      String? seenExe;
+      final String app = await unpackIpa(
+        '/tmp/demo.ipa',
+        dir,
+        run: (exe, args, {timeout = const Duration(seconds: 60)}) async {
+          seenExe = exe;
+          seenArgs = args;
+          seenTimeout = timeout;
+          Directory(
+            p.join(dir, 'Payload', 'Demo.app'),
+          ).createSync(recursive: true);
+          return '';
+        },
+      );
+      expect(seenExe, 'unzip');
+      expect(seenArgs, ['-q', '/tmp/demo.ipa', '-d', dir]);
+      expect(seenTimeout, const Duration(minutes: 5));
+      expect(app, p.join(dir, 'Payload', 'Demo.app'));
+    });
+  });
+
   group('startSimulatorApp', () {
     Future<({int pid, String? note})> start(
       List<String?> answers, {

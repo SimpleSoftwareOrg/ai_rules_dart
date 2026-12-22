@@ -11,8 +11,9 @@
 /// and 17 version fix-ups) moved into `Symlink` (24 + 25), not measured again.
 /// `FlutterApplePlistValues` (1 action, #476) renders declared `Info.plist` variables before `FlutterPlistMerge`.
 /// `FileWrite` 69 -> 81 (#1339): each module compile writes its closure (`<module>.closure`) to a file.
-/// `DartQuietVm` 2 (#829): each configuration of the Dart toolchain declares one, as `DartPatchSnapshot`; the app
-/// builds neither. `ExecutableSymlink` 2 (#1534): the `dart` link beside each quiet VM, not built either.
+/// Actions of the Dart toolchain repositories and targets (`DartQuietVm`,
+/// `DartPatchSnapshot`, `ExecutableSymlink`) are left out by owner label in
+/// `countShapeActions`.
 library;
 
 /// `Mnemonic count` lines.
@@ -29,9 +30,6 @@ CreateCombinedDossierZip 1
 DartImportCheck 1
 DartKernel 26
 DartKernelLink 1
-DartPatchSnapshot 2
-DartQuietVm 2
-ExecutableSymlink 2
 FileWrite 81
 FlutterAppVersion 1
 FlutterAppleBundleVersion 1
