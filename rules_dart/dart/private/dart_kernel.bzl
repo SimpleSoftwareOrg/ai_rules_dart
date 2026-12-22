@@ -811,6 +811,7 @@ def kernel_tools_for(ctx):
         closure_file = getattr(toolchain, "module_compiler_closure_file", True),
         closure_relative = getattr(toolchain, "module_compiler_closure_relative", True),
         closure_defines = getattr(toolchain, "module_compiler_closure_defines", True),
+        prebuilt_module = getattr(toolchain, "module_compiler_prebuilt", False),
     )
 
 def no_module_compiler_error(label, dart_sdk_info):
