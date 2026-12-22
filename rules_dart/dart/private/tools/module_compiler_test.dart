@@ -6461,11 +6461,14 @@ class A {
         ),
       );
 
-      // The package config is the one file that needs no digest. It is named by
-      // its real path, as the compiler sees it: macOS links the folder for
-      // temporary files.
+      // The package config is the one file that needs no digest. Its folder is
+      // named as the compiler, which runs in it, sees it: macOS gives the
+      // target of a link there, Windows keeps a short name (`RUNNER~1`).
       test('a file: import of an absolute path of the package config', () {
-        final Uri real = Directory(_ws.resolveSymbolicLinksSync()).uri;
+        final Directory before = Directory.current;
+        Directory.current = _ws;
+        final Uri real = Directory.current.uri;
+        Directory.current = before;
         return refused(
           'names its directory or configuration',
           edit: () =>
