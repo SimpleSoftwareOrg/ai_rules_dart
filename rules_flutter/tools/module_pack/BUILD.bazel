@@ -1,0 +1,33 @@
+# The locks `release tools build` fills the pack of prebuilt modules from, one
+# key per lock. `renew.sh` writes them again.
+load("@rules_dart//dart:defs.bzl", "dart_test")
+
+# Fails when a lock no longer fits the Flutter version of the rules.
+dart_test(
+    name = "lock_fit_test",
+    size = "small",
+    args = [
+        "$(rlocationpath @flutter_sdk_source//:packages/flutter/pubspec.yaml)",
+        "$(rlocationpath @flutter_sdk_source//:packages/flutter_test/pubspec.yaml)",
+        "$(rlocationpath meta-1.18.3.lock)",
+        "$(rlocationpath meta-1.19.0.lock)",
+        "$(rlocationpath check/meta-1.19.0-vector_math-2.4.0.lock)",
+        "$(rlocationpath check/meta-1.19.0-vector_math-2.4.2.lock)",
+        "$(rlocationpath check/meta-1.19.0-vector_math-2.4.3.lock)",
+    ],
+    data = [
+        "check/meta-1.19.0-vector_math-2.4.0.lock",
+        "check/meta-1.19.0-vector_math-2.4.2.lock",
+        "check/meta-1.19.0-vector_math-2.4.3.lock",
+        "meta-1.18.3.lock",
+        "meta-1.19.0.lock",
+        "@flutter_sdk_source//:packages/flutter/pubspec.yaml",
+        "@flutter_sdk_source//:packages/flutter_test/pubspec.yaml",
+    ],
+    main = "lock_fit_test.dart",
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+        "@tool_deps//:yaml",
+    ],
+)
