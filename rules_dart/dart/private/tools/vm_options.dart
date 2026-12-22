@@ -4,6 +4,8 @@
 /// and `dart_test`'s runner.
 library;
 
+import 'dart:io';
+
 /// The VM option that starts the Dart VM service on a free port.
 const String enableVmServiceFlag = '--enable-vm-service=0';
 
@@ -96,15 +98,47 @@ List<String> legacyVmServiceFlags({
 }
 
 /// The VM flags that make the VM report [dartCli] as the executable that
-/// started it (`Platform.resolvedExecutable` and `Platform.executable`).
+/// started it (`Platform.executable`), and the SDK's `dart` it links to as
+/// `Platform.resolvedExecutable`, two levels below the SDK's root.
+///
+/// Where the link does not lead into a SDK (it can arrive as a plain file, as
+/// under remote execution), [sdkCli], the SDK's `dart` in the runfiles, is
+/// reported as both. On Windows the quiet VM is a copy of the whole SDK layout,
+/// so [dartCli] is both.
 ///
 /// A `dart` CLI launcher starts its VM with these; a launcher that starts the
 /// quiet VM directly must pass them too, so a program that runs
 /// `Platform.resolvedExecutable <command>` reaches the CLI.
-List<String> resolvedExecutableFlags(String? dartCli) {
+///
+/// The quiet VM looks for the service isolate's snapshot beside
+/// `--executable_name`, so that option never names the real SDK while [dartCli]
+/// leads there.
+List<String> resolvedExecutableFlags(String? dartCli, {String? sdkCli}) {
   if (dartCli == null || dartCli.isEmpty) return const <String>[];
+  String resolved = dartCli;
+  String executable = dartCli;
+  if (!Platform.isWindows) {
+    final String? inSdk = _cliInSdk(dartCli);
+    if (inSdk != null) {
+      resolved = inSdk;
+    } else if (sdkCli != null && sdkCli.isNotEmpty) {
+      resolved = executable = sdkCli;
+    }
+  }
   return <String>[
-    '--resolved_executable_name=$dartCli',
-    '--executable_name=$dartCli',
+    '--resolved_executable_name=$resolved',
+    '--executable_name=$executable',
   ];
+}
+
+/// The file [cli] links to, when the SDK's `version` file sits two levels above.
+String? _cliInSdk(String cli) {
+  final String target;
+  try {
+    target = File(cli).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return null;
+  }
+  final String root = File(target).parent.parent.path;
+  return File('$root/version').existsSync() ? target : null;
 }

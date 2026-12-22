@@ -99,6 +99,7 @@ def _dart_test_impl(ctx):
     }
     if quiet_vm != None:
         env["RULES_DART_DART_CLI"] = runfiles_path(quiet_vm.cli, workspace_name)
+        env["RULES_DART_DART_SDK_CLI"] = runfiles_path(dart_sdk_info.dart, workspace_name)
     if quiet_vm != None and quiet_vm.legacy_service:
         env["RULES_DART_LEGACY_VM_SERVICE"] = "1"
 
@@ -162,7 +163,7 @@ def _dart_test_impl(ctx):
     # only `runtime_files` (the symlink targets) and the quiet VM's outputs. A
     # test that runs SDK commands itself (`dart format`, `dart compile`)
     # declares `@rules_dart//dart` in `data`, which brings the whole SDK.
-    quiet_vm_files = quiet_vm.files if quiet_vm != None else []
+    quiet_vm_files = quiet_vm.files + [dart_sdk_info.dart] if quiet_vm != None else []
     runfiles = ctx.runfiles(
         files = (
             [dill, generated_list, package_roots] + coverage_files + kernel.runtime_libs +

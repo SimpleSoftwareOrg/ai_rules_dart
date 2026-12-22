@@ -151,6 +151,12 @@ def _kernel_launcher_binary_test_impl(ctx):
                 ".quiet_vm/bin/dart" in config[key],
                 "the kernel launcher's %s must name the quiet dart CLI, got %s" % (key, config[key]),
             )
+        for key in ("dart_sdk_cli", "dart_sdk_cli_exec"):
+            asserts.true(
+                env,
+                ".quiet_vm" not in config[key] and config[key].removesuffix(".exe").endswith("/bin/dart"),
+                "the kernel launcher's %s must name the SDK's dart, got %s" % (key, config[key]),
+            )
         asserts.true(
             env,
             config["legacy_vm_service"],
@@ -197,13 +203,25 @@ def _snapshot_launcher_binary_test_impl(ctx):
     )
     if ctx.attr.expected_mode == "jit-snapshot":
         substitutions = launchers[0].substitutions
-        asserts.true(
-            env,
-            substitutions["@RULES_DART_RUNNER@"].endswith(".quiet_vm"),
-            "the launcher looks up the quiet VM's directory, the only key of it in a runfiles manifest, got %s" % substitutions["@RULES_DART_RUNNER@"],
-        )
-        asserts.equals(env, "/bin/dartvm", substitutions["@RULES_DART_RUNNER_IN_DIR@"].removesuffix(".exe"))
-        asserts.equals(env, "/bin/dart", substitutions["@RULES_DART_CLI_IN_DIR@"].removesuffix(".exe"))
+        runner = substitutions["@RULES_DART_RUNNER@"]
+        if default_exe.basename.endswith(".bat"):
+            asserts.true(
+                env,
+                runner.endswith(".quiet_vm"),
+                "the launcher looks up the quiet VM's directory, the only key of it in a runfiles manifest, got %s" % runner,
+            )
+            asserts.equals(env, "/bin/dartvm.exe", substitutions["@RULES_DART_RUNNER_IN_DIR@"])
+            asserts.equals(env, "/bin/dart.exe", substitutions["@RULES_DART_CLI_IN_DIR@"])
+        else:
+            asserts.true(env, runner.endswith(".quiet_vm/bin/dartvm"), "unexpected runner %s" % runner)
+            cli = substitutions["@RULES_DART_CLI@"]
+            asserts.true(env, cli.endswith(".quiet_vm/bin/dart"), "unexpected quiet dart CLI %s" % cli)
+            sdk_cli = substitutions["@RULES_DART_SDK_CLI@"]
+            asserts.true(
+                env,
+                ".quiet_vm" not in sdk_cli and sdk_cli.endswith("/bin/dart"),
+                "unexpected SDK dart %s" % sdk_cli,
+            )
     return analysistest.end(env)
 
 _snapshot_launcher_binary_test = analysistest.make(
@@ -232,12 +250,18 @@ def _snapshot_runfiles_test_impl(ctx):
         )
     if ctx.attr.expected_quiet_vm:
         runfiles = target[DefaultInfo].default_runfiles.files.to_list()
-        quiet = [f for f in runfiles if f.is_directory and f.short_path.endswith(".quiet_vm")]
+
+        # One directory on Windows, the copied VM and its links elsewhere.
+        quiet = [
+            f
+            for f in runfiles
+            if (f.is_directory and f.short_path.endswith(".quiet_vm")) or f.short_path.endswith(".quiet_vm/bin/dartvm")
+        ]
         asserts.equals(
             env,
             1,
             len(quiet),
-            "expected the quiet VM directory in default_runfiles, got %s" % sorted([f.short_path for f in runfiles]),
+            "expected the quiet VM in default_runfiles, got %s" % sorted([f.short_path for f in runfiles]),
         )
         if RunEnvironmentInfo in target and "RULES_DART_DART" in target[RunEnvironmentInfo].environment:
             environment = target[RunEnvironmentInfo].environment

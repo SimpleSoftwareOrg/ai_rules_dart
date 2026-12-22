@@ -107,6 +107,10 @@ Future<void> main(List<String> args) async {
   final String? dartCli = dartCliKey == null || dartCliKey.isEmpty
       ? null
       : File(r.rlocation(dartCliKey)).absolute.path;
+  final String? dartSdkCliKey = env['RULES_DART_DART_SDK_CLI'];
+  final String? dartSdkCli = dartSdkCliKey == null || dartSdkCliKey.isEmpty
+      ? null
+      : File(r.rlocation(dartSdkCliKey)).absolute.path;
   final String? manifest = _findManifestFile(env);
   final List<String>? manifestLines = manifest == null
       ? null
@@ -148,6 +152,7 @@ Future<void> main(List<String> args) async {
         coverage: coverage,
         debug: launcherArgs.debug,
         dartCli: dartCli,
+        dartSdkCli: dartSdkCli,
       ),
     );
   }
@@ -187,6 +192,7 @@ Future<void> main(List<String> args) async {
       coverage: coverage,
       platform: platform,
       dartCli: dartCli,
+      dartSdkCli: dartSdkCli,
     ),
   );
 }
@@ -294,9 +300,10 @@ List<String> directVmCommand({
   bool debug = false,
   List<String> coverageFlags = const [],
   String? dartCli,
+  String? dartSdkCli,
 }) => [
   dart,
-  ...resolvedExecutableFlags(dartCli),
+  ...resolvedExecutableFlags(dartCli, sdkCli: dartSdkCli),
   ...coverageFlags,
   if (debug) ...debugPlainMainVmFlags,
   '--packages=$packageConfig',
@@ -315,6 +322,7 @@ Future<int> _runDirectly(
   required CoverageConfig? coverage,
   required bool debug,
   required String? dartCli,
+  required String? dartSdkCli,
 }) async {
   final Map<String, String> env = Platform.environment;
   // A plain `main` has no notion of test cases, so there is nothing to filter,
@@ -362,6 +370,7 @@ Future<int> _runDirectly(
     debug: debug,
     coverageFlags: vmFlagsFor(coverage, env),
     dartCli: dartCli,
+    dartSdkCli: dartSdkCli,
   );
   final Process vm = await Process.start(
     command.first,
@@ -470,6 +479,7 @@ Future<int> _runUnderRunner({
   required bool debug,
   required CoverageConfig? coverage,
   required String? dartCli,
+  required String? dartSdkCli,
   String? platform,
 }) async {
   final Map<String, String> env = Platform.environment;
@@ -582,6 +592,7 @@ Future<int> _runUnderRunner({
     platform: platform,
     packageConfig: packageConfig,
     dartCli: dartCli,
+    dartSdkCli: dartSdkCli,
   );
 
   final Process vmProcess = await Process.start(
@@ -952,9 +963,10 @@ List<String> suiteVmCommand({
   String? platform,
   String? packageConfig,
   String? dartCli,
+  String? dartSdkCli,
 }) => [
   dart,
-  ...resolvedExecutableFlags(dartCli),
+  ...resolvedExecutableFlags(dartCli, sdkCli: dartSdkCli),
   ...coverageFlags,
   if (debug) ...debugVmServiceFlags,
   if (packageConfig != null) '--packages=$packageConfig',
