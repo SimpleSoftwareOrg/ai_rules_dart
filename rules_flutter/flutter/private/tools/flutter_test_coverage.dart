@@ -205,9 +205,19 @@ typedef IgnoredLineRange = ({int start, int end});
 /// or `null`.
 typedef SourceFileResolver = String? Function(String scriptOrExec);
 
-/// Outcome of coverage collection: rendered LCOV text and whether the VM
-/// reported any coverable lines before `// coverage:ignore-*` filtering.
-typedef CoverageResult = ({String lcov, bool hadRecords});
+/// Outcome of coverage collection: rendered LCOV text, whether the VM
+/// reported any coverable lines before `// coverage:ignore-*` filtering, and
+/// whether any isolate had a loaded library matching the coverage scope.
+///
+/// When `hadRecords` is false, `hadMatchingLibrary` separates a real failure
+/// from a test that loaded nothing to cover. It is true when the check was not
+/// run (such as [formatSourceReportLcov]) or when the VM reported no isolate
+/// or no library list.
+typedef CoverageResult = ({
+  String lcov,
+  bool hadRecords,
+  bool hadMatchingLibrary,
+});
 
 /// Like [collectCoverage], also returning whether the VM reported any
 /// coverable lines before ignore filtering so an all-ignored suite is
@@ -224,7 +234,7 @@ Future<CoverageResult> collectCoverageResult(
 }) async {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
     await connection?.close();
-    return (lcov: '', hadRecords: true);
+    return (lcov: '', hadRecords: true, hadMatchingLibrary: false);
   }
   if (connection != null) {
     try {
@@ -271,7 +281,7 @@ Future<CoverageResult> _collectWithRpc(
   bool branchCoverage = false,
 }) async {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
-    return (lcov: '', hadRecords: true);
+    return (lcov: '', hadRecords: true, hadMatchingLibrary: false);
   }
   final ExecPaths? paths = uriMap == null ? null : ExecPaths(uriMap);
   bool isCollectible(String uri) =>
@@ -310,12 +320,99 @@ Future<CoverageResult> _collectWithRpc(
     uriMap: uriMap,
     manifest: manifest,
   );
-  return _renderCoverageFiles(
+  final CoverageResult rendered = _renderCoverageFiles(
     resolved.files,
     resolved.urisByPath,
     checkIgnoredLines: checkIgnoredLines,
     resolveSource: resolveSource,
     ignoredLinesCache: ignoredCache,
+  );
+  if (rendered.hadRecords) return rendered;
+  final bool hadMatchingLibrary = await _hasLoadedMatchingLibrary(
+    rpc,
+    isolates,
+    libraries,
+    paths: paths,
+    manifest: manifest,
+  );
+  return (
+    lcov: rendered.lcov,
+    hadRecords: false,
+    hadMatchingLibrary: hadMatchingLibrary,
+  );
+}
+
+Future<bool> _hasLoadedMatchingLibrary(
+  _VmServiceRpc rpc,
+  List<dynamic> isolates,
+  List<String> libraries, {
+  required ExecPaths? paths,
+  required Set<String>? manifest,
+}) async {
+  if (isolates.isEmpty) return true;
+  for (final iso in isolates) {
+    final id = (iso as Map)['id'] as String;
+    final Map<String, dynamic> isolate = await rpc.call('getIsolate', {
+      'isolateId': id,
+    });
+    final Object? loaded = isolate['libraries'];
+    if (loaded is! List) return true;
+    for (final Map<dynamic, dynamic> entry
+        in loaded.cast<Map<dynamic, dynamic>>()) {
+      final uri = entry['uri'] as String;
+      if (_matchesCoverageTarget(
+        uri,
+        libraries,
+        paths: paths,
+        manifest: manifest,
+      )) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/// Decides whether loaded library [uri] is in coverage scope.
+///
+/// With [paths] (a `uriMap`), ignores [libraries] and checks the map and
+/// [manifest], including `org-dartlang-app:` and `file:` forms of mapped or
+/// manifest paths. Without [paths], keeps the [libraries] prefix filter.
+bool _matchesCoverageTarget(
+  String uri,
+  List<String> libraries, {
+  required ExecPaths? paths,
+  required Set<String>? manifest,
+}) {
+  if (paths == null) {
+    if (libraries.isNotEmpty && !libraries.any(uri.startsWith)) {
+      return false;
+    }
+    return _isCollectibleUri(uri, paths: null, manifest: manifest);
+  }
+  if (_isCollectibleUri(uri, paths: paths, manifest: manifest)) return true;
+  final Uri? parsed = Uri.tryParse(uri);
+  if (parsed == null ||
+      (parsed.scheme != 'org-dartlang-app' && parsed.scheme != 'file')) {
+    return false;
+  }
+  if (paths.resolve(uri) != null) return false;
+  final List<String> segments = parsed.pathSegments;
+  if (segments.isEmpty) return false;
+  if (parsed.scheme == 'org-dartlang-app') {
+    final String? appResolved = paths.resolve(
+      Uri(scheme: 'file', host: '', pathSegments: segments).toString(),
+    );
+    if (appResolved != null) {
+      return manifest == null || manifest.contains(appResolved);
+    }
+  }
+  if (manifest == null) return false;
+  final filePath = '/${segments.join('/')}';
+  return manifest.any(
+    (String entry) =>
+        entry.isNotEmpty &&
+        (filePath == '/$entry' || filePath.endsWith('/$entry')),
   );
 }
 
@@ -739,7 +836,7 @@ CoverageResult _renderCoverageFiles(
   final String lcov = rendered.isEmpty
       ? ''
       : formatLcov(rendered, includeBranchSummary: true).trimRight();
-  return (lcov: lcov, hadRecords: hadRecords);
+  return (lcov: lcov, hadRecords: hadRecords, hadMatchingLibrary: true);
 }
 
 LcovFile _filterIgnoredFile(LcovFile file, List<IgnoredLineRange> ignored) {
@@ -887,7 +984,7 @@ CoverageResult formatSourceReportLcov(
   Set<String>? manifest,
 }) {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
-    return (lcov: '', hadRecords: true);
+    return (lcov: '', hadRecords: true, hadMatchingLibrary: false);
   }
   final Map<String, LcovFile> rawFiles = _collectReportFiles(
     report,

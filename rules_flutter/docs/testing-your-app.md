@@ -73,7 +73,7 @@ bazel test //:text_contrast_test --local_test_jobs=1 --runs_per_test=2 --test_ou
 
 ## Coverage
 
-`bazel coverage` collects line coverage for `flutter_test` targets as LCOV with workspace-relative `SF:` paths, matching `dart_test`. Collection obeys Bazel's `--instrumentation_filter` and `--instrument_test_targets` (`false` by default, so library dependencies are measured instead of the test entrypoint). `// coverage:ignore-line`, `// coverage:ignore-start` / `// coverage:ignore-end`, and `// coverage:ignore-file` are honoured; an unbalanced ignore block fails coverage collection.
+`bazel coverage` collects line coverage for `flutter_test` targets as LCOV with workspace-relative `SF:` paths, matching `dart_test`. Collection obeys Bazel's `--instrumentation_filter` and `--instrument_test_targets` (`false` by default, so library dependencies are measured instead of the test entrypoint). The test's own `srcs` stay uncounted unless `--instrument_test_targets=true` is passed. `// coverage:ignore-line`, `// coverage:ignore-start` / `// coverage:ignore-end`, and `// coverage:ignore-file` are honoured; an unbalanced ignore block fails coverage collection.
 
 ```sh
 bazel coverage //:text_contrast_test --combined_report=lcov --instrumentation_filter='^//:test_libs_lib$' --test_output=errors
