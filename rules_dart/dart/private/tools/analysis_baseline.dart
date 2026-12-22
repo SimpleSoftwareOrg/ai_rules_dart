@@ -249,4 +249,4 @@ void _checkBaselinePath(String prefix, String path) {
   }
 }
 
-final _windowsDrive = RegExp(r'^[A-Za-z]:');
+final _windowsDrive = RegExp('^[A-Za-z]:');
