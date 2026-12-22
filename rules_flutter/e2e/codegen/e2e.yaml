@@ -3,6 +3,13 @@ commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
     min_tests_executed: 26
+  # Tests with no instrumented library (no project import or library only in
+  # the test's own `srcs`) pass `bazel coverage` with empty coverage output.
+  - name: coverage passes for tests with no instrumented library
+    os: [linux]
+    run: bazel coverage //:golden_test //:user_test --nocache_test_results --test_output=errors
+    expect:
+      exit_code: 0
   # The opt-in compiled framework snapshot (`app-jit --compile_all`), run for real, so a Flutter
   # version that breaks it is red here: widget tests with goldens pass on it, and a failing widget
   # test stays red with a stack trace that names the test's file and line.

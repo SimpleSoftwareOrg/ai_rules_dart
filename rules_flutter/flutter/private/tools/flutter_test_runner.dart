@@ -1380,10 +1380,12 @@ class _Harness {
           : collection.timeout(
               coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
             ));
-      // Every healthy run yields at least one coverable script unless every
-      // matched file/line was excluded by `// coverage:ignore-*`. Only an empty
-      // VM report means collection reached no source at all.
-      if (!result.hadRecords) return 'collected no coverage records';
+      // An empty report passes when all matched lines were ignored or when no
+      // loaded library matched what the test was told to cover; otherwise it
+      // stays a failure.
+      if (!result.hadRecords && result.hadMatchingLibrary) {
+        return 'collected no coverage records';
+      }
       await File(coverageFile).writeAsString(result.lcov);
       return null;
     } on FormatException catch (e) {

@@ -2527,7 +2527,7 @@ One limit comes from Flutter rather than from these rules:
 
 `bazel coverage` collects line and function coverage for `flutter_test` targets as LCOV with workspace-relative `SF:` paths (`app/lib/main.dart`, or `bazel-out/<cfg>/bin/...` for generated `.dart` files), matching `dart_test` so combined LCOV reports across Dart and Flutter tests merge cleanly. Function records (`FN`, `FNDA`, `FNF`, `FNH`) are always written, with `FNDA:0` for a function that never ran. Branch records (`BRDA`, `BRF`, `BRH`) are written with `--@rules_flutter//flutter:branch_coverage`:
 
-Collection obeys Bazel's `--instrumentation_filter` (which excludes external `flutter.pub` packages by default) and `--instrument_test_targets` (`false` by default, so library `deps` are measured rather than the test entrypoint itself):
+Collection obeys Bazel's `--instrumentation_filter` (which excludes external `flutter.pub` packages by default) and `--instrument_test_targets` (`false` by default, so library `deps` are measured rather than the test entrypoint itself). The test's own `srcs` stay uncounted unless `--instrument_test_targets=true` is passed:
 
 ```sh
 bazel coverage --combined_report=lcov --instrumentation_filter='^//app[/:]' //app/...

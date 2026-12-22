@@ -741,7 +741,9 @@ int f(int n) {
             );
 
         expect(result.hadRecords, isTrue);
+        expect(result.hadMatchingLibrary, isTrue);
         expect(result.lcov, isEmpty);
+        expect(calledMethods, isNot(contains('getIsolate')));
       },
     );
 
@@ -787,6 +789,215 @@ int f(int n) {
         ),
       );
     });
+  });
+
+  group('collectCoverageResult empty report', () {
+    Map<String, dynamic> emptyReport() => {
+      'result': {'scripts': const <Object>[], 'ranges': const <Object>[]},
+    };
+
+    test(
+      'returns hadMatchingLibrary false when no loaded library matches',
+      () async {
+        vm.handlers['getSourceReport'] = emptyReport;
+        vm.handlers['getIsolate'] = () => {
+          'result': {
+            'id': 'iso-1',
+            'libraries': [
+              {'type': '@Library', 'id': 'l-0', 'uri': 'dart:core'},
+              {
+                'type': '@Library',
+                'id': 'l-1',
+                'uri': 'package:flutter/material.dart',
+              },
+              {
+                'type': '@Library',
+                'id': 'l-2',
+                'uri': 'org-dartlang-app:///test/golden_test.dart',
+              },
+            ],
+          },
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(vm.httpUri, const ['package:app/']);
+
+        expect(result.hadRecords, isFalse);
+        expect(result.hadMatchingLibrary, isFalse);
+        expect(result.lcov, isEmpty);
+        expect(calledMethods, ['getVM', 'getSourceReport', 'getIsolate']);
+      },
+    );
+
+    test(
+      'returns hadMatchingLibrary false when loaded library is outside manifest',
+      () async {
+        vm.handlers['getSourceReport'] = emptyReport;
+        vm.handlers['getIsolate'] = () => {
+          'result': {
+            'id': 'iso-1',
+            'libraries': [
+              {'type': '@Library', 'id': 'l-0', 'uri': 'dart:core'},
+              {'type': '@Library', 'id': 'l-1', 'uri': 'package:app/user.dart'},
+            ],
+          },
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              const ['package:app/'],
+              uriMap: const {
+                'package:app/user.dart': 'lib/user.dart',
+                'package:app/other.dart': 'lib/other.dart',
+              },
+              manifest: const {'lib/other.dart'},
+            );
+
+        expect(result.hadRecords, isFalse);
+        expect(result.hadMatchingLibrary, isFalse);
+        expect(result.lcov, isEmpty);
+      },
+    );
+
+    test(
+      'returns hadMatchingLibrary true when a loaded library matches the scope',
+      () async {
+        vm.handlers['getSourceReport'] = emptyReport;
+        vm.handlers['getIsolate'] = () => {
+          'result': {
+            'id': 'iso-1',
+            'libraries': [
+              {'type': '@Library', 'id': 'l-0', 'uri': 'dart:core'},
+              {'type': '@Library', 'id': 'l-1', 'uri': 'package:app/a.dart'},
+            ],
+          },
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(
+              vm.httpUri,
+              const ['package:app/'],
+              uriMap: const {'package:app/a.dart': 'app/lib/a.dart'},
+              manifest: const {'app/lib/a.dart'},
+            );
+
+        expect(result.hadRecords, isFalse);
+        expect(result.hadMatchingLibrary, isTrue);
+        expect(result.lcov, isEmpty);
+      },
+    );
+
+    test(
+      'returns hadMatchingLibrary true when a later isolate loads a matching library',
+      () async {
+        vm.handlers['getVM'] = () => {
+          'result': {
+            'isolates': [
+              {'id': 'iso-1'},
+              {'id': 'iso-2'},
+            ],
+          },
+        };
+        vm.handlers['getSourceReport'] = emptyReport;
+        vm.handlersWithParams['getIsolate'] = (params) =>
+            switch (params['isolateId']) {
+              'iso-1' => {
+                'result': {
+                  'id': 'iso-1',
+                  'libraries': [
+                    {'type': '@Library', 'id': 'l-0', 'uri': 'dart:core'},
+                  ],
+                },
+              },
+              'iso-2' => {
+                'result': {
+                  'id': 'iso-2',
+                  'libraries': [
+                    {
+                      'type': '@Library',
+                      'id': 'l-1',
+                      'uri': 'package:app/a.dart',
+                    },
+                  ],
+                },
+              },
+              _ => throw StateError(
+                'unexpected isolate ${params['isolateId']}',
+              ),
+            };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(vm.httpUri, const ['package:app/']);
+
+        expect(result.hadRecords, isFalse);
+        expect(result.hadMatchingLibrary, isTrue);
+      },
+    );
+
+    test('returns hadMatchingLibrary true when VM lists no isolates', () async {
+      vm.handlers['getVM'] = () => {
+        'result': {'isolates': const <Object>[]},
+      };
+
+      final coverage.CoverageResult result = await coverage
+          .collectCoverageResult(vm.httpUri, const ['package:app/']);
+
+      expect(result.hadRecords, isFalse);
+      expect(result.hadMatchingLibrary, isTrue);
+      expect(calledMethods, ['getVM']);
+    });
+
+    test(
+      'returns hadMatchingLibrary true when getIsolate omits libraries',
+      () async {
+        vm.handlers['getSourceReport'] = emptyReport;
+        vm.handlers['getIsolate'] = () => {
+          'result': {'id': 'iso-1'},
+        };
+
+        final coverage.CoverageResult result = await coverage
+            .collectCoverageResult(vm.httpUri, const ['package:app/']);
+
+        expect(result.hadRecords, isFalse);
+        expect(result.hadMatchingLibrary, isTrue);
+      },
+    );
+
+    test(
+      'raises when getIsolate refuses or returns malformed entries',
+      () async {
+        vm.handlers['getSourceReport'] = emptyReport;
+        vm.handlers['getIsolate'] = () => {
+          'error': {'code': 112, 'message': 'isolate exited'},
+        };
+
+        await expectLater(
+          coverage.collectCoverageResult(vm.httpUri, const ['package:app/']),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('getIsolate'), contains('isolate exited')),
+            ),
+          ),
+        );
+
+        vm.handlers['getIsolate'] = () => {
+          'result': {
+            'id': 'iso-1',
+            'libraries': [
+              {'type': '@Library', 'id': 'l-0', 'uri': 42},
+            ],
+          },
+        };
+
+        await expectLater(
+          coverage.collectCoverageResult(vm.httpUri, const ['package:app/']),
+          throwsA(isA<TypeError>()),
+        );
+      },
+    );
   });
 
   group('CoverageConnection', () {
