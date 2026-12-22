@@ -538,13 +538,37 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(suite.run.exitCode, isNot(0), reason: suite.run.stdout);
   });
 
-  test('a shard without cases passes whatever is left behind', () async {
-    final _SuiteRun suite = await runSuite(
-      ['suite', '--empty', '--zero'],
-      extraEnv: {'TEST_TOTAL_SHARDS': '2', 'TEST_SHARD_INDEX': '1'},
-    );
-    expectPassed(suite);
-  });
+  for (final MapEntry(key: name, value: selection) in {
+    'a filter': {'TESTBRIDGE_TEST_ONLY': 'case'},
+    'a shard': {'TEST_TOTAL_SHARDS': '2', 'TEST_SHARD_INDEX': '0'},
+  }.entries) {
+    test('$name does not excuse exit code 0 without a case', () async {
+      final _SuiteRun suite = await runSuite([
+        'suite',
+        '--empty',
+        '--zero',
+      ], extraEnv: selection);
+      expect(suite.run.exitCode, 79, reason: suite.run.stdout);
+      expect(suite.run.stderr, contains('ran no test'));
+    });
+
+    test('$name does not excuse a run terminated before its cases', () async {
+      final _SuiteRun suite = await runSuite([
+        'suite',
+        '--zero',
+        '--terminate',
+      ], extraEnv: selection);
+      expect(suite.run.exitCode, isNot(0), reason: suite.run.stdout);
+    });
+
+    test('$name that leaves a suite without a case passes', () async {
+      final _SuiteRun suite = await runSuite([
+        'suite',
+        '--empty',
+      ], extraEnv: selection);
+      expectPassed(suite);
+    });
+  }
 
   test('a suite that calls exit(3) keeps its exit code', () async {
     final _SuiteRun suite = await runSuite(['suite', '--exit=3']);
