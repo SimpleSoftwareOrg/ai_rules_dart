@@ -1184,7 +1184,7 @@ int _finishSuiteRun({
     if (exitCode == 0) {
       final List<String>? failed = reportedFailures(lines);
       if (failed != null) {
-        final String subject = group == null
+        final subject = group == null
             ? 'dart_test: $testPath'
             : 'dart_test_group: the group';
         stderr.writeln(overruledExitMessage(subject, failed));
