@@ -134,12 +134,14 @@ def _flutter_sdk_binary_impl(ctx):
 
     if _is_windows(ctx):
         script = ctx.actions.declare_file(ctx.label.name + ".bat")
+
+        # With LF line ends cmd.exe misses `call` and `goto` labels, depending on their byte offsets.
         ctx.actions.write(
             output = script,
             content = _BAT_TEMPLATE.format(
                 dart = dart_path.replace("/", "\\"),
                 suppress = RUN_HOME_SUPPRESS_ANALYTICS,
-            ),
+            ).replace("\n", "\r\n"),
             is_executable = True,
         )
     else:
