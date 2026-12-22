@@ -57,6 +57,27 @@ platform(
     visibility = ["//visibility:public"],
 )
 
+# A pack of `package:flutter` compiled in advance, taken instead of the toolchain's (#457):
+#   --@rules_flutter//flutter/private:module_pack=//pack:flutter.pack
+label_flag(
+    name = "module_pack",
+    build_setting_default = ":no_module_pack",
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "no_module_pack",
+    srcs = [],
+)
+
+# Writes such a pack instead of taking one: the compile of `package:flutter` adds
+# `flutter.flutter.module_pack` to its outputs.
+bool_flag(
+    name = "module_pack_output",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Set by `flutter_android_bundle(native_debug_symbols = True)` on its own transition, never on a
 # command line: the Android AOT library keeps its symbol table, as in a stock build, where
 # gen_snapshot does not strip and the Android build does (it takes the symbols for the app bundle

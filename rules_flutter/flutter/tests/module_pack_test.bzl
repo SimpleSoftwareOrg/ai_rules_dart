@@ -1,0 +1,159 @@
+"""Analysis tests: which real module compiles name a pack of prebuilt modules.
+
+The targets are `package:flutter` of an external repository (`@module_pack_flutter`) and a library of another one
+that depends on it, each analysed without a pack, with one and with `//flutter/private:module_pack_output`:
+
+- under `flutter_kernel_module_aspect`, `package:flutter` names the pack, the other library does not;
+- under an application's aspect, tracking or not, no module does;
+- apart from the pack's own argument the arguments are those without it, item for item.
+"""
+
+load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
+load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
+
+visibility(["//flutter/tests/..."])
+
+_FLUTTER = "flutter"
+_OTHER = "other"
+
+_CompilesInfo = provider(
+    doc = "The module compiles of a target and of its dependencies.",
+    fields = ["compiles"],
+)
+
+def _inspect_impl(target, ctx):
+    return [_CompilesInfo(compiles = depset(
+        direct = [
+            struct(
+                module = target.label.name,
+                argv = tuple(action.argv),
+                inputs = tuple([f.path for f in action.inputs.to_list() if f.basename == "flutter.pack"]),
+                outputs = tuple([f.basename for f in action.outputs.to_list()]),
+            )
+            for action in target.actions
+            if action.mnemonic.startswith("DartKernel")
+        ],
+        transitive = [dep[_CompilesInfo].compiles for dep in getattr(ctx.rule.attr, "deps", [])],
+    ))]
+
+_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    attr_aspects = ["deps"],
+    requires = [flutter_kernel_module_aspect],
+)
+
+_app_inspect_aspect = aspect(
+    implementation = _inspect_impl,
+    attr_aspects = ["deps"],
+    requires = [flutter_app_kernel_module_aspect],
+)
+
+_PACK = str(Label("//flutter/private:module_pack"))
+_PACK_OUTPUT = str(Label("//flutter/private:module_pack_output"))
+_PROFILE = str(Label("//flutter:profile"))
+
+def _pack_transition(pack, pack_output):
+    return transition(
+        implementation = lambda _settings, _attr: {
+            "//command_line_option:compilation_mode": "dbg",
+            _PROFILE: False,
+            _PACK: pack,
+            _PACK_OUTPUT: pack_output,
+        },
+        inputs = [],
+        outputs = ["//command_line_option:compilation_mode", _PROFILE, _PACK, _PACK_OUTPUT],
+    )
+
+_NO_PACK = _pack_transition(str(Label("//flutter/private:no_module_pack")), False)
+_WITH_PACK = _pack_transition(str(Label("//flutter/tests:module_pack_fixture/flutter.pack")), False)
+_WRITES_PACK = _pack_transition(str(Label("//flutter/tests:module_pack_fixture/flutter.pack")), True)
+
+def _without_configuration(argument):
+    """`argument` with the configuration of each `bazel-out` path left out."""
+    parts = argument.split("bazel-out/")
+    return "bazel-out/".join([parts[0]] + [part.partition("/")[2] for part in parts[1:]])
+
+def _compiles(target):
+    """The compiles of `target[0]` by module, each with its arguments free of the configuration."""
+    return {
+        c.module: struct(argv = [_without_configuration(a) for a in c.argv], inputs = c.inputs, outputs = c.outputs)
+        for c in target[0][_CompilesInfo].compiles.to_list()
+    }
+
+def _split(argv, flag):
+    """`(value, rest)`: the value after `flag` (None without it) and the other arguments."""
+    if flag not in argv:
+        return None, argv
+    at = argv.index(flag)
+    return argv[at + 1], argv[:at] + argv[at + 2:]
+
+def _test_impl(ctx):
+    env = unittest.begin(ctx)
+    plain = _compiles(ctx.attr.without_pack)
+    modules = sorted(plain.keys())
+    asserts.equals(env, ctx.attr.modules, modules)
+    for case, flag, target in [
+        ("with a pack", "--prebuilt-module", ctx.attr.with_pack),
+        ("writing a pack", "--pack-output", ctx.attr.writes_pack),
+    ]:
+        compiles = _compiles(target)
+        asserts.equals(env, modules, sorted(compiles.keys()), case)
+        for module, compile in compiles.items():
+            named = module in ctx.attr.named
+            what = "%s, %s" % (module, case)
+            value, rest = _split(compile.argv, flag)
+            asserts.equals(env, named, value != None, "%s: %s in %s" % (what, flag, compile.argv))
+            asserts.equals(env, plain[module].argv, rest, what + ": the other arguments")
+            takes = named and flag == "--prebuilt-module"
+            asserts.equals(env, 1 if takes else 0, len(compile.inputs), what + ": the pack as an input")
+            if takes:
+                asserts.equals(env, _without_configuration(compile.inputs[0]), value, what)
+            writes = named and flag == "--pack-output"
+            asserts.equals(env, writes, "flutter.flutter.module_pack" in compile.outputs, what + ": the pack as an output")
+    for module, compile in plain.items():
+        asserts.false(env, "--prebuilt-module" in compile.argv or "--pack-output" in compile.argv, module)
+        asserts.equals(env, (), compile.inputs, module)
+    return unittest.end(env)
+
+def _make_test(inspect, extra_attrs = {}):
+    return unittest.make(
+        _test_impl,
+        attrs = {
+            "without_pack": attr.label(cfg = _NO_PACK, aspects = [inspect]),
+            "with_pack": attr.label(cfg = _WITH_PACK, aspects = [inspect]),
+            "writes_pack": attr.label(cfg = _WRITES_PACK, aspects = [inspect]),
+            "modules": attr.string_list(doc = "The modules compiled, sorted."),
+            "named": attr.string_list(doc = "The modules whose compile names the pack."),
+        } | extra_attrs,
+    )
+
+_library_test = _make_test(_inspect_aspect)
+
+_app_test = _make_test(_app_inspect_aspect, {"track_widget_creation": attr.bool()})
+
+def module_pack_test_suite(name):
+    """Defines the tests of which module compiles name a pack.
+
+    Args:
+        name: The test suite name.
+    """
+    tests = []
+
+    def _add(rule, test_name, target, **kwargs):
+        tests.append(name + "_" + test_name)
+        rule(
+            name = tests[-1],
+            size = "small",
+            without_pack = target,
+            with_pack = target,
+            writes_pack = target,
+            **kwargs
+        )
+
+    flutter = "@module_pack_flutter//:flutter"
+    other = "@module_pack_other//:other"
+    _add(_library_test, "flutter", flutter, modules = [_FLUTTER], named = [_FLUTTER])
+    _add(_library_test, "dependant", other, modules = [_FLUTTER, _OTHER], named = [_FLUTTER])
+    _add(_app_test, "app", other, modules = [_FLUTTER, _OTHER])
+    _add(_app_test, "tracked", other, modules = [_FLUTTER, _OTHER], track_widget_creation = True)
+    native.test_suite(name = name, tests = tests)

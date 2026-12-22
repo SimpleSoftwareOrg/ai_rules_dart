@@ -142,11 +142,13 @@ def _archive_repo_manifest_test_impl(ctx):
         asserts.true(env, "name = %r" % name in build, "archive BUILD missing snapshot %s" % name)
         asserts.true(env, "src = %r" % ("files/%s.aot" % name) in build, "archive BUILD missing snapshot src for %s" % name)
     asserts.false(env, "abi =" in build, "older manifests without abi must omit abi attribute: %s" % build)
+    asserts.true(env, 'filegroup(name = "module_pack", srcs = [],' in build, "a manifest without a pack gives an empty group: %s" % build)
 
     # Manifest with analyzer_summary abi = 1 emits abi = 1 for analyzer_summary.
     abi_files = {}
     abi_manifest = _synthetic_manifest()
     abi_manifest["module_compiler_abi"] = 3
+    abi_manifest["module_pack"] = "files/flutter.pack"
     if "analyzer_summary" in abi_manifest["tools"]:
         abi_manifest["tools"]["analyzer_summary"]["abi"] = 1
     flutter_tools_archive_repo_impl(struct(
@@ -162,6 +164,7 @@ def _archive_repo_manifest_test_impl(ctx):
         repo_metadata = lambda reproducible: struct(reproducible = reproducible),
     ))
     abi_build = abi_files.get("BUILD.bazel", "")
+    asserts.true(env, 'filegroup(name = "module_pack", srcs = ["files/flutter.pack"],' in abi_build, abi_build)
     asserts.true(env, 'name = "module_compiler"' in abi_build and "abi = 3," in abi_build, "expected abi = 3 for module_compiler: %s" % abi_build)
     if "analyzer_summary" in abi_manifest["tools"]:
         asserts.true(env, "abi = 1," in abi_build, "expected abi = 1 for analyzer_summary: %s" % abi_build)

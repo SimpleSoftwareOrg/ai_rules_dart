@@ -286,3 +286,32 @@ flutter_dev.pub(
     lock = "//tools/tool_deps:pubspec.lock",
     plan = "//tools/tool_deps:pub_plan.json",
 )
+
+# Two external repositories for `//flutter/tests:module_pack_test`: a pack is named only for `package:flutter` of an
+# external repository.
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+
+[
+    new_local_repository(
+        name = "module_pack_" + name,
+        build_file_content = """load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+flutter_library(
+    name = "%s",
+    package_name = "%s",
+    srcs = ["lib/%s.dart"],
+    visibility = ["//visibility:public"],
+    deps = %s,
+)
+""" % (name, name, name, deps),
+        dev_dependency = True,
+        path = "flutter/tests/module_pack_fixture/" + name,
+    )
+    for name, deps in [
+        ("flutter", []),
+        (
+            "other",
+            ["@module_pack_flutter//:flutter"],
+        ),
+    ]
+]
