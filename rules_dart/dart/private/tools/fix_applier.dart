@@ -85,8 +85,8 @@ Never _rejectCode(String raw, String code) {
   stderr.writeln(
     'fix_applier: $raw cannot select fix codes when fixes are applied: they '
     'are computed by the build action before this tool runs.\n'
-    '  Pass the build setting instead (repeatable for several codes), for '
-    'example:\n'
+    '  Pass the build setting instead (comma-separated for several codes), '
+    'for example:\n'
     '    bazel run //:fix $flag',
   );
   exit(64);

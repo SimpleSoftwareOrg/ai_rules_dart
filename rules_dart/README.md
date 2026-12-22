@@ -1721,14 +1721,13 @@ bazel run //:fix              # write the fixes into your sources
 bazel run //:fix -- --dry-run # print them as a diff, change nothing
 ```
 
-Select only some fix codes with the repeatable
+Select only some fix codes with the
 `@rules_dart//dart:fix_codes` build setting, which reaches
 `dart fix --apply --code=<code>`:
 
 ```sh
 bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides
-bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides \
-    --@rules_dart//dart:fix_codes=prefer_final_locals
+bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides,prefer_final_locals
 bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides -- --dry-run
 ```
 

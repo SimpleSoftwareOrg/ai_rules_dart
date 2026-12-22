@@ -1,0 +1,9 @@
+{
+  "fixed": [
+    {
+      "staged": "src/codes/lib/model.dart",
+      "workspace": "codes/lib/model.dart"
+    }
+  ],
+  "dropped": []
+}

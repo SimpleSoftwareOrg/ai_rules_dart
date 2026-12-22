@@ -1,0 +1,63 @@
+load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
+load("@bazel_skylib//rules:run_binary.bzl", "run_binary")
+load("@rules_dart//dart:defs.bzl", "dart_fix", "dart_library")
+
+# The fixture for `@rules_dart//dart:fix_codes`: two fixable problems with
+# different codes in one file. Its default build shows that without the flag
+# both fixes apply; `e2e.yaml` runs the same target with the flag set to one
+# code and checks that only that fix appears. The violations are load-bearing,
+# so its `bazel run` calls all pass `--dry-run`.
+dart_library(
+    name = "lib",
+    package_name = "fix_codes",
+    srcs = ["lib/model.dart"],
+    tags = ["no-dart-analyze"],
+)
+
+dart_fix(
+    name = "fix",
+    target = ":lib",
+)
+
+filegroup(
+    name = "manifest",
+    srcs = [":fix"],
+    output_group = "dart_fix_manifest",
+)
+
+filegroup(
+    name = "fixes",
+    srcs = [":fix"],
+    output_group = "dart_fix_fixes",
+)
+
+diff_test(
+    name = "manifest_test",
+    size = "small",
+    file1 = ":manifest",
+    file2 = "golden/fix_manifest.json",
+)
+
+run_binary(
+    name = "model_fixed",
+    srcs = [":fixes"],
+    outs = ["model_fixed.dart"],
+    args = [
+        "--fixes",
+        "$(execpath :fixes)",
+        "--out",
+        "$(execpath model_fixed.dart)",
+        "--content",
+        "codes/lib/model.dart",
+        "--path",
+        "codes/lib/model.dart",
+    ],
+    tool = "//tools:check_fixes",
+)
+
+diff_test(
+    name = "model_fixed_test",
+    size = "small",
+    file1 = ":model_fixed.dart",
+    file2 = "golden/model.dart",
+)

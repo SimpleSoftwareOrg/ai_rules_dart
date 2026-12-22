@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 9
+    min_tests_executed: 11
   - name: fix
     run: bazel run //dirty:fix
     expect:
@@ -16,3 +16,42 @@ commands:
       exit_code: 0
       stdout_contains:
         - "fix_applier: 0 files would be written, 0 dropped (dry run, nothing modified)"
+  # Without `fix_codes`, both fixes in the two-code fixture apply.
+  - name: fix codes default applies both
+    run: bazel run //codes:fix -- --dry-run
+    expect:
+      exit_code: 0
+      stdout_contains:
+        - "+  @override"
+        - "+    final local = 2;"
+  # With one code selected only that code's fix appears, `--dry-run` included.
+  - name: fix codes selects annotate_overrides only
+    run: bazel run //codes:fix --@rules_dart//dart:fix_codes=annotate_overrides -- --dry-run
+    expect:
+      exit_code: 0
+      stdout_contains:
+        - "+  @override"
+      output_not_contains:
+        - "+    final local = 2;"
+  - name: fix codes selects prefer_final_locals only
+    run: bazel run //codes:fix --@rules_dart//dart:fix_codes=prefer_final_locals -- --dry-run
+    expect:
+      exit_code: 0
+      stdout_contains:
+        - "+    final local = 2;"
+      output_not_contains:
+        - "+  @override"
+  # Fixes are computed by the build action, so a run-time --code cannot select
+  # them; the applier refuses it and names the build setting.
+  - name: fix rejects runtime --code
+    run: bazel run //codes:fix -- --code=annotate_overrides
+    expect:
+      non_zero: true
+      output_contains:
+        - "--@rules_dart//dart:fix_codes=annotate_overrides"
+  - name: fix unknown code fails with dart fix text
+    run: bazel run //codes:fix --@rules_dart//dart:fix_codes=no_such_code -- --dry-run
+    expect:
+      non_zero: true
+      output_contains:
+        - "not defined by the analyzer"

@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "int_flag", "repeatable_string_flag", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "int_flag", "string_flag", "string_list_flag")
 load("//dart/private:build_settings.bzl", "dart_defines_flag", "refused_dart_libraries_flag")
 load("//dart/private:copy_toolchain.bzl", "copy_toolchain")
 load("//dart/private:dart_sdk_binary.bzl", "dart_sdk_binary")
@@ -198,16 +198,14 @@ int_flag(
 )
 
 # Diagnostic codes `dart_fix` passes to `dart fix --apply --code=<code>`,
-# limiting the fixes applied. Repeatable — one code per occurrence, and a
-# single comma-separated value is also split — so a Bazel run can select one
+# limiting the fixes applied. Comma-separated, so a Bazel run can select one
 # or several codes:
 #   bazel run //:fix --@rules_dart//dart:fix_codes=migrate_design_widgets
-#   bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides \
-#       --@rules_dart//dart:fix_codes=prefer_final_locals
+#   bazel run //:fix --@rules_dart//dart:fix_codes=annotate_overrides,prefer_final_locals
 # Empty by default, which applies every enabled fix. A selected code's fixes
 # apply even when the project's options do not enable its lint, as with stock
 # `dart fix --code`.
-repeatable_string_flag(
+string_list_flag(
     name = "fix_codes",
     build_setting_default = [],
     visibility = ["//visibility:public"],

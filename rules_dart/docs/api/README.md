@@ -40,7 +40,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | `@rules_dart//dart:build_runner_dep_outlines` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:closed_outlines` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:extra_dart_defines` | `dart_defines_flag` | `[]` | stable |
-| `@rules_dart//dart:fix_codes` | `repeatable_string_flag` | `[]` | stable |
+| `@rules_dart//dart:fix_codes` | `string_list_flag` | `[]` | stable |
 | `@rules_dart//dart:hook_android_api` | `int_flag` | `24` | stable |
 | `@rules_dart//dart:jit_snapshot_fallback` | `bool_flag` | `False` | stable |
 | `@rules_dart//dart:jit_snapshot_lock_timeout` | `int_flag` | `300` | stable |

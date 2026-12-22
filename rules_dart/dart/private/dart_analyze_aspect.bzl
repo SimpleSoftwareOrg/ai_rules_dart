@@ -1102,9 +1102,7 @@ def _dart_analyze_aspect_impl(target, ctx):
         fix_mismatch = kernel_sdk_mismatch_error(ctx.label, "_fix_tool", ctx.attr._fix_tool, dart_sdk_info.version)
         if fix_mismatch != None:
             fail(fix_mismatch)
-        codes = []
-        for raw_codes in ctx.attr._fix_codes[BuildSettingInfo].value:
-            codes.extend([code for code in raw_codes.split(",") if code])
+        codes = [code for code in ctx.attr._fix_codes[BuildSettingInfo].value if code]
         fixes, manifest = _analyze_fix_outputs(ctx, name, _get_staged(), own_paths, _get_sdk_inputs(), dart_sdk_info, codes)
         groups["dart_fix_fixes"] = depset([fixes])
         groups["dart_fix_manifest"] = depset([manifest])
@@ -1147,7 +1145,7 @@ dart_analyze = aspect(
             providers = [BuildSettingInfo],
         ),
         "_fix_codes": attr.label(
-            doc = "Build setting: diagnostic codes the fix action selects, repeatable; empty applies every enabled fix. Defaults to `//dart:fix_codes`.",
+            doc = "Build setting: diagnostic codes the fix action selects; empty applies every enabled fix. Defaults to `//dart:fix_codes`.",
             default = "//dart:fix_codes",
             providers = [BuildSettingInfo],
         ),
