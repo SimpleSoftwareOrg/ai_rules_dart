@@ -947,21 +947,10 @@ class _Simulator implements LaunchDevice {
 
   @override
   Future<void> install(String built) async {
-    final dir = Directory(p.join(scratch, 'ipa'));
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
-    dir.createSync(recursive: true);
-    await _checked('unzip', ['-q', built, '-d', dir.path]);
-    final List<Directory> apps = Directory(p.join(dir.path, 'Payload'))
-        .listSync()
-        .whereType<Directory>()
-        .where((d) => d.path.endsWith('.app'))
-        .toList();
-    if (apps.length != 1) {
-      throw RealAppException('$built holds ${apps.length} apps in Payload/');
-    }
+    final String app = await unpackIpa(built, p.join(scratch, 'ipa'));
     await _checked(
       'xcrun',
-      ['simctl', 'install', _id, apps.single.path],
+      ['simctl', 'install', _id, app],
       timeout: const Duration(minutes: 5),
     );
   }
@@ -1152,6 +1141,38 @@ class _Simulator implements LaunchDevice {
     await _run('xcrun', ['simctl', 'shutdown', _id]);
     await _run('xcrun', ['simctl', 'delete', _id]);
   }
+}
+
+/// Unpacks the `.ipa` at [built] into [dir] and returns the `.app` directory
+/// inside `Payload/`.
+Future<String> unpackIpa(
+  String built,
+  String dir, {
+  Future<String> Function(
+        String executable,
+        List<String> args, {
+        Duration timeout,
+      })
+      run =
+      _checked,
+}) async {
+  final target = Directory(dir);
+  if (target.existsSync()) target.deleteSync(recursive: true);
+  target.createSync(recursive: true);
+  await run(
+    'unzip',
+    ['-q', built, '-d', target.path],
+    timeout: const Duration(minutes: 5),
+  );
+  final List<Directory> apps = Directory(p.join(target.path, 'Payload'))
+      .listSync()
+      .whereType<Directory>()
+      .where((d) => d.path.endsWith('.app'))
+      .toList();
+  if (apps.length != 1) {
+    throw RealAppException('$built holds ${apps.length} apps in Payload/');
+  }
+  return apps.single.path;
 }
 
 /// Starts the app [id] in the simulator. [launch] is `simctl launch`: its
