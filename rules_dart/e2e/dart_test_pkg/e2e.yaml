@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 6
+    min_tests_executed: 8
   - name: sibling shared source is refused
     run: bazel build //:dup_sibling_test
     expect:
@@ -16,3 +16,58 @@ commands:
       non_zero: true
       output_contains:
         - "test/exit_test.dart did not run to the end"
+  - name: a group member that calls exit fails the group
+    run: bazel test --test_output=errors //:group_exit_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "the group did not run to the end"
+        - "test/exit_test.dart"
+  - name: a member that reports no test fails the group
+    run: bazel test --test_output=errors //:group_silent_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "these members reported no test"
+        - "//:silent_empty_test"
+        - "//:silent_platform_test"
+        - "//:silent_excluded_test"
+        - "//:silent_late_test"
+  - name: a left-over isolate cannot turn a failed test green
+    run: bazel test --test_output=errors //:leftover_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "package:test's report records a failure"
+  - name: a left-over isolate cannot turn a failed group green
+    run: bazel test --test_output=errors //:group_leftover_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "package:test's report records a failure"
+  - name: emptying TEST_TMPDIR does not hide an early exit
+    run: bazel test --test_output=errors //:wipe_exit_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "test/wipe_exit_test.dart did not run to the end"
+  - name: emptying TEST_TMPDIR does not hide an early exit of a group
+    run: bazel test --test_output=errors //:group_wipe_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "the group did not run to the end"
+  - name: a filter leaves members of a group nothing to run
+    run: bazel test --test_output=errors --test_filter=addition //:group_test
+  - name: a filter does not excuse a group that ran nothing and ended with 0
+    run: bazel test --test_output=errors --test_filter=addition //:group_zero_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "ran no test"
+  - name: a shard does not excuse a group that ran nothing and ended with 0
+    run: bazel test --test_output=errors //:group_zero_sharded_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "ran no test"

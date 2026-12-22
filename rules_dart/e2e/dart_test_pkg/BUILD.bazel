@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_library", "dart_test", "dart_test_group")
 
 exports_files(["pubspec.lock"])
 
@@ -162,4 +162,140 @@ dart_test(
     include_tags = ["smoke"],
     main = "test/tags_test.dart",
     deps = ["@pub_deps//:test"],
+)
+
+# The same files run again in one process, one at a time and then together: a
+# runner VM without `--packages` hung on the second file.
+_GROUPED = [
+    ":dup_nested_test",
+    ":example_test",
+    ":split_test",
+]
+
+dart_test_group(
+    name = "group_serial_test",
+    size = "small",
+    concurrency = 1,
+    tests = _GROUPED,
+)
+
+dart_test_group(
+    name = "group_test",
+    size = "small",
+    tests = _GROUPED,
+)
+
+# Fails on purpose, as `exit_test` does: one member's `exit()` ends the process
+# for all of them.
+dart_test_group(
+    name = "group_exit_test",
+    size = "small",
+    concurrency = 1,
+    tags = ["manual"],
+    tests = [
+        ":example_test",
+        ":exit_test",
+    ],
+)
+
+# Fails on purpose: each member but the first reports no test, which it fails
+# for on its own, and the others' cases must not hide that.
+_SILENT = [
+    "silent_ok_test",
+    "silent_empty_test",
+    "silent_platform_test",
+    "silent_excluded_test",
+    "silent_late_test",
+]
+
+[dart_test(
+    name = name,
+    size = "small",
+    exclude_tags = ["slow"],
+    main = "test/%s.dart" % name,
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+) for name in _SILENT]
+
+dart_test_group(
+    name = "group_silent_test",
+    size = "small",
+    tags = ["manual"],
+    tests = [":" + name for name in _SILENT],
+)
+
+# Fails on purpose: a case fails, and an isolate it leaves behind sets the exit
+# code of the process to 0.
+dart_test(
+    name = "leftover_test",
+    size = "small",
+    main = "test/leftover_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test_group(
+    name = "group_leftover_test",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        ":example_test",
+        ":leftover_test",
+    ],
+)
+
+# Fails on purpose: the run ends early after the report's name is gone.
+dart_test(
+    name = "wipe_exit_test",
+    size = "small",
+    main = "test/wipe_exit_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test_group(
+    name = "group_wipe_test",
+    size = "small",
+    concurrency = 1,
+    tags = ["manual"],
+    tests = [
+        ":example_test",
+        ":wipe_exit_test",
+    ],
+)
+
+# A filter or a shard may leave a member nothing to run; the group passes then.
+dart_test_group(
+    name = "group_selected_test",
+    size = "small",
+    shard_count = 3,
+    tests = [
+        ":example_test",
+        ":split_test",
+    ],
+)
+
+# Fails on purpose, with a filter and a shard too: nothing runs, and the exit
+# code says it passed.
+dart_test(
+    name = "silent_zero_test",
+    size = "small",
+    main = "test/silent_zero_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test_group(
+    name = "group_zero_test",
+    size = "small",
+    tags = ["manual"],
+    tests = [":silent_zero_test"],
+)
+
+dart_test_group(
+    name = "group_zero_sharded_test",
+    size = "small",
+    shard_count = 2,
+    tags = ["manual"],
+    tests = [":silent_zero_test"],
 )
