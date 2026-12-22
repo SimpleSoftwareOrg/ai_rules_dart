@@ -39,12 +39,15 @@ Commands (each takes --module=rules_dart|rules_flutter)
                          Print the git ref the release notes of TAG start at.
   floor check            Fail, listing the places, when the floor of
                          rules_flutter on ai_rules_dart differs between
-                         MODULE.bazel files, tables, docs and README.
+                         MODULE.bazel files, tables, docs, README and the
+                         initializers' default constants.
   floor set X.Y.Z [--integrity=sha256-...]
                          Write that floor at all of them, including the
                          README archive_override URL, strip_prefix and
-                         integrity of the ai_rules_dart release, and the
-                         examples that depend on ai_rules_dart.
+                         integrity of the ai_rules_dart release, the
+                         examples that depend on ai_rules_dart, and the
+                         version constants the Dart and Flutter initializers
+                         write into new projects.
   floor verify --base=REF --head=REF [--integrity=sha256-...] X.Y.Z
                          Exit 0 and print `floor-only X.Y.Z` only when the
                          change from REF to REF is exactly what `floor set

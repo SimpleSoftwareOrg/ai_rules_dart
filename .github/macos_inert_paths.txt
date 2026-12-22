@@ -11,7 +11,9 @@
 #                             of a floor commit (RELEASING.md step 7): kind `dep`
 #                             = every changed line is the `ai_rules_dart`
 #                             bazel_dep with a version; kind `json` = every
-#                             changed line is a floor/current/resolved version
+#                             changed line is a floor/current/resolved version;
+#                             kind `dart` = every changed line is the
+#                             initializers' `defaultRulesDartVersion` constant.
 # <scope>: dart (the macOS legs of dart-full.yaml), flutter (the core tier of
 # flutter-full.yaml; the nightly tier is the net for the rest) or both.
 # <pattern>: a bash `case` pattern over the repo-relative path; `*` also
@@ -236,10 +238,12 @@ inert flutter rules_flutter/e2e/windows_example/*
 inert flutter examples/flutter_app/*
 
 # The floor commit (RELEASING.md step 7): `floor set` rewrites the ai_rules_dart version in
-# rules_flutter/MODULE.bazel and the e2e workspaces' MODULE.bazel, and the floor table. The
-# number is inert inside the repository (local_path_override), so such a diff is inert for
-# the flutter legs only while it has exactly that shape. The docs and README the command
-# also edits are Markdown (inert above).
+# rules_flutter/MODULE.bazel and the e2e workspaces' MODULE.bazel, the floor table, and the
+# Dart and Flutter initializers' default constants. The number is inert inside the repository
+# (local_path_override), so such a diff is inert for the flutter legs only while it has exactly
+# that shape. The docs and README the command also edits are Markdown (inert above).
 floor flutter rules_flutter/MODULE.bazel dep
 floor flutter rules_flutter/e2e/*/MODULE.bazel dep
 floor flutter rules_flutter/flutter/tests/dependency_floors.json json
+floor both rules_dart/dart/private/init/lib/src/defaults.dart dart
+floor both rules_flutter/tools/init/lib/src/defaults.dart dart

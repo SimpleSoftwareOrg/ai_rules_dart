@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:pbxproj/pbxproj.dart';
 import 'package:rules_flutter_init/init.dart';
+import 'package:rules_flutter_init/src/defaults.dart';
 import 'package:rules_flutter_init/src/inspect.dart';
 import 'package:rules_flutter_init/src/platforms.dart';
 import 'package:rules_flutter_init/src/targets.dart';
@@ -164,7 +165,7 @@ void main() {
       expect(
         moduleBazel,
         contains(
-          'bazel_dep(name = "ai_rules_dart", version = "1.2.0", repo_name = "rules_dart")',
+          'bazel_dep(name = "ai_rules_dart", version = "$defaultRulesDartVersion", repo_name = "rules_dart")',
         ),
       );
       expect(moduleBazel, contains('bazel_dep(name = "gazelle"'));

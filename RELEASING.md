@@ -581,9 +581,10 @@ must then hold `<tag>/<file>`.
    pull request. The same commit moves `examples/*/MODULE.bazel` to the new `ai_rules_dart` release. With the automatic
    releases on, `auto-release.yaml` merges it (`floor_pr.sh --merge`); else a person does. A second job with `PUBLISH_TOKEN` opens and merges it; it runs nothing but `gh`, because whatever runs in a
    job can read the job's secrets, and looks again at the branch, the pull request and `main` first.
-   - `floor verify --base=REF --head=REF X.Y.Z` writes the floor on a copy of `rules_flutter/` as REF has it and
-     demands that the head changes exactly those files, as ordinary modified files, with exactly those bytes. A stray
-     line or file fails it, the job refuses before it pushes anything, and nothing is opened.
+   - `floor verify --base=REF --head=REF X.Y.Z` writes the floor on a copy of `rules_flutter/`, `rules_dart/` and
+     `examples/` as REF has them and demands that the head changes exactly those files, as ordinary modified files,
+     with exactly those bytes. A stray line or file fails it, the job refuses before it pushes anything, and nothing
+     is opened.
    - Before the merge everything is proven again, on the head commit, with the tool of `main`: one commit with the
      written message on top of `main`, `floor verify` on it and on what the merge makes of `main`, and a green
      `pull_request` run of each workflow behind the required checks, the newest one, with no other pull request of the
@@ -610,7 +611,9 @@ must then hold `<tag>/<file>`.
    version in `rules_flutter/MODULE.bazel` (`bazel_dep` on `ai_rules_dart`), the floor table
    (`flutter/tests/dependency_floors.json`), `docs/dependencies.md`, `docs/ARCHITECTURE.md`, the README (including the
    `ai_rules_dart` `archive_override`'s URL, `strip_prefix` and `integrity`) and every e2e workspace that names a
-   floor, the `examples/*/MODULE.bazel` that name `ai_rules_dart`; `bazel run //release:release -- floor check` fails,
+   floor, the `defaultRulesDartVersion` constants of the Dart and Flutter initializers
+   (`rules_dart/dart/private/init/lib/src/defaults.dart`, `rules_flutter/tools/init/lib/src/defaults.dart`), the
+   `examples/*/MODULE.bazel` that name `ai_rules_dart`; `bazel run //release:release -- floor check` fails,
    listing the places, when they differ. Inside the repository the number is inert (`local_path_override`), and a
    rehearsal showed the lockfiles identical before and after (`bazel run //refresh_locks -- --check rules_flutter`
    confirms). Commit it as
