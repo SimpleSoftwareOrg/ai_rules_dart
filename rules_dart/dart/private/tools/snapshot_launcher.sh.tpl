@@ -9,7 +9,8 @@ set -euo pipefail
 runner_rlocation='@RULES_DART_RUNNER@'
 snapshot_rlocation='@RULES_DART_SNAPSHOT@'
 vm_options_rlocation='@RULES_DART_VM_OPTIONS_FILE@'
-cli_rlocation='@RULES_DART_CLI@'
+runner_in_dir='@RULES_DART_RUNNER_IN_DIR@'
+cli_in_dir='@RULES_DART_CLI_IN_DIR@'
 legacy_service='@RULES_DART_LEGACY_SERVICE@'
 
 # Resolves a runfiles-relative key. The lookup order matches the Windows
@@ -66,8 +67,8 @@ runner="$(resolve_runfile "$runner_rlocation")"
 snapshot="$(resolve_runfile "$snapshot_rlocation")"
 vm_options_file="$(resolve_runfile "$vm_options_rlocation")"
 resolved_flags=()
-if [[ -n "$cli_rlocation" ]]; then
-  cli="$(resolve_runfile "$cli_rlocation")"
+if [[ -n "$cli_in_dir" ]]; then
+  cli="$runner$cli_in_dir"
   resolved_flags=("--resolved_executable_name=$cli" "--executable_name=$cli")
 fi
 vm_options=()
@@ -102,4 +103,4 @@ legacy_flags=()
 if [[ "$service_requested" == 1 ]]; then
   legacy_flags=(--disable-experimental-vm-service --no-dds)
 fi
-exec "$runner" ${resolved_flags[@]+"${resolved_flags[@]}"} ${legacy_flags[@]+"${legacy_flags[@]}"} ${vm_options[@]+"${vm_options[@]}"} "$snapshot" "$@"
+exec "$runner$runner_in_dir" ${resolved_flags[@]+"${resolved_flags[@]}"} ${legacy_flags[@]+"${legacy_flags[@]}"} ${vm_options[@]+"${vm_options[@]}"} "$snapshot" "$@"

@@ -2110,7 +2110,7 @@ void main() {
       expect(firstSlot, isNotNull);
       expect(p.basename(acquired), p.basename(firstSlot!));
       expect(Directory(acquired).existsSync(), isTrue);
-    });
+    }, skip: Platform.isWindows ? 'Windows cannot delete an open file' : false);
 
     test('cleanup skips a slot whose lock is held', () async {
       final Directory shared = tmp.createTempSync('slot_cleanup_locked');

@@ -12,7 +12,8 @@ setlocal enableextensions
 set "RUNNER_KEY=@RULES_DART_RUNNER@"
 set "SNAPSHOT_KEY=@RULES_DART_SNAPSHOT@"
 set "VM_OPTIONS_KEY=@RULES_DART_VM_OPTIONS_FILE@"
-set "CLI_KEY=@RULES_DART_CLI@"
+set "RUNNER_IN_DIR=@RULES_DART_RUNNER_IN_DIR@"
+set "CLI_IN_DIR=@RULES_DART_CLI_IN_DIR@"
 set "LEGACY_SERVICE=@RULES_DART_LEGACY_SERVICE@"
 set "SELF=%~f0"
 set "SELF_EXE=%~dpn0.exe"
@@ -28,13 +29,8 @@ if not defined SNAPSHOT goto :missing
 set "VM_OPTIONS_FILE="
 call :resolve "%VM_OPTIONS_KEY%" VM_OPTIONS_FILE
 if not defined VM_OPTIONS_FILE goto :missing
-set "CLI="
-if not defined CLI_KEY goto :cli_resolved
-call :resolve "%CLI_KEY%" CLI
-if not defined CLI goto :missing
-:cli_resolved
 set "RESOLVED_FLAGS="
-if defined CLI set RESOLVED_FLAGS="--resolved_executable_name=%CLI%" "--executable_name=%CLI%"
+if defined CLI_IN_DIR set RESOLVED_FLAGS="--resolved_executable_name=%RUNNER%%CLI_IN_DIR%" "--executable_name=%RUNNER%%CLI_IN_DIR%"
 
 set "SERVICE_REQUESTED="
 set "OPTION_SERVICE="
@@ -45,7 +41,7 @@ set "RULES_DART_VM_OPTIONS="
 if defined DART_VM_OPTIONS call :scan_dart_options
 set "LEGACY_FLAGS="
 if defined SERVICE_REQUESTED set "LEGACY_FLAGS=--disable-experimental-vm-service --no-dds"
-"%RUNNER%" %RESOLVED_FLAGS% %LEGACY_FLAGS% %VM_ARGS% "%SNAPSHOT%" %*
+"%RUNNER%%RUNNER_IN_DIR%" %RESOLVED_FLAGS% %LEGACY_FLAGS% %VM_ARGS% "%SNAPSHOT%" %*
 exit /b %ERRORLEVEL%
 
 :add_option
@@ -56,10 +52,7 @@ exit /b 0
 :check_service
 if not defined LEGACY_SERVICE exit /b 0
 set "OPTION_SERVICE="
-set "OPTION_ARG=%~1"
-set "OPTION_ARG=%OPTION_ARG:= %"
-set "OPTION_ARG=%OPTION_ARG:	= %"
-for /f "tokens=1,2" %%A in ("%OPTION_ARG%") do call :check_option_token "%%A" "%%B"
+for /f "tokens=1,2 delims==	 " %%A in ("%~1") do call :check_option_token "%%A" "%%B"
 if defined OPTION_SERVICE set "SERVICE_REQUESTED=1"
 exit /b 0
 
