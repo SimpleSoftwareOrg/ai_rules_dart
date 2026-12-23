@@ -282,6 +282,8 @@ On Windows, one `.bazelrc` setting is recommended so Bazel creates real symlinks
 startup --windows_enable_symlinks
 ```
 
+Two more settings, both opt-in, shorten the wait before each build on Windows; see [what they save and what they cost](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/troubleshooting.md#windows-less-waiting-before-each-build).
+
 Import `@rules_dart//dart:consumer.bazelrc` (recommended Bazel flags and conservative worker pool caps) from `.bazelrc`; on large workspaces also consider `dart/consumer_big_module.bazelrc`, or import `@rules_dart//dart:consumer_low_ram.bazelrc` on 4-8 GB hosts. See [Recommended Bazel settings](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#recommended-bazel-settings) in rules_dart's README.
 
 For iOS and macOS, a cache flag makes the first build several times faster (`e2e/hello_world`'s first iOS build: about 480 s to 133 s on 3 CPUs) at the cost of C-family `layering_check` on macOS: `common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0`. See [A faster first build without a cache](docs/ios-build-cache.md#a-faster-first-build-without-a-cache) before you add it.

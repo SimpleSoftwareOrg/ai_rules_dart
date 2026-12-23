@@ -166,6 +166,31 @@ ERROR: ... Cannot create symbolic link : A required privilege is not held by the
 startup --windows_enable_symlinks
 ```
 
+### Windows: less waiting before each build
+
+At the start of each build, Bazel checks thousands of files of external repositories: the packages in `pubspec.lock`, the Dart SDK, and other rules. Two opt-in lines in `.bazelrc` make it skip almost all of them:
+
+```ini
+common --repo_contents_cache=
+common --noexperimental_check_external_repository_files
+```
+
+One `dart_test`, after an edit of the library that it tests, on four GitHub `windows-latest` runners (medians of 12 rounds; Bazel 9.3.2 on the first two, 9.3.0 on the others):
+
+| Runner | Without the lines | With both | `dart test` |
+| ------ | ----------------- | --------- | ----------- |
+| 1      | 1.06 s            | 0.87 s    | 0.61 s      |
+| 2      | 2.03 s            | 1.59 s    | 1.08 s      |
+| 3      | 1.23 s            | 1.08 s    | 0.77 s      |
+| 4      | 1.93 s            | 1.51 s    | 1.08 s      |
+
+- **Set both.** On its own, neither line gave a clear gain: Bazel always checks the files in its repository contents cache, and that cache is on by default.
+- **Linux and macOS** were not measured. In a `.bazelrc` that they share, write `common:windows` in place of `common`, and add the line `common --enable_platform_specific_config`.
+- **A changed `pubspec.lock` still takes effect** in the next build. So does an edit in a module that you use through `local_path_override`.
+- **Run `bazel shutdown` before you change the Dart version.** Otherwise the next build stops with `dartaotruntime.exe (Permission denied)`, because Bazel's workers still run the old SDK in the directory that Bazel must replace. If it stops there, `bazel shutdown` and a new build put it right.
+- **Bazel does not notice a file edited by hand in an external repository**, for example in a package under `external/` in the output base. After such an edit run `bazel shutdown`, and the next build sees it. To get the original file back, follow it with `bazel fetch --force --repo=@@<repository>`.
+- **More disk space.** Each output base unpacks its own copy of every external repository, where the cache shares one.
+
 ## Integrity error after copying a release `archive_override` block
 
 <!-- external: bazel-integrity | Bazel downloader reports checksum mismatch when archive_override url and integrity come from different releases -->
