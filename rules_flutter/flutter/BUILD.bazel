@@ -116,9 +116,12 @@ config_setting(
 # A debug application's modules: compiled once without the app's defines,
 # flavor and `dart_defines`, shared by every flavour, and fixed up per flavour
 # (a module the flavour's environment changes compiles again, every other is
-# copied). False compiles every module per flavour:
+# copied). False shares no modules between flavours:
 #
 #   bazel build //app --@rules_flutter//flutter:share_flavour_modules=false
+#
+# An app with a version (Flutter 3.47 or later) is still fixed up for it, so for
+# most apps false saves no compile.
 #
 # Not in the exec configuration (`scope`): a tool is the same tool for both values.
 bool_flag(
