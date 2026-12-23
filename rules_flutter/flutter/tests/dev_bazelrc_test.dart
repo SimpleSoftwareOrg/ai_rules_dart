@@ -1,14 +1,20 @@
-// `flutter/dev.bazelrc` holds only opt-in `--config=dev` settings backed by
-// paired A/B measurements, and keeps CI and remote builds untouched.
+// `flutter/dev.bazelrc` holds only opt-in settings, each under its config and
+// backed by a paired A/B measurement, and keeps CI and remote builds untouched.
 import 'dart:io';
 
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-/// Allowed `--flag=value` settings in `flutter/dev.bazelrc`, each admitted by a
-/// paired A/B measurement (issue #925).
+/// Allowed `--flag=value` settings in `flutter/dev.bazelrc` by the config that
+/// holds them, each admitted by a paired A/B measurement (issue #925).
+///
+/// `fast_tests` is no part of `dev`: its label resolves only in a workspace that
+/// calls the module `rules_flutter`, and `--config=dev` must work in every one.
 const Map<String, Set<String>> _known = {
-  '--strategy': {'ObjcCompile=local'},
+  'build:dev': {'--strategy=ObjcCompile=local'},
+  'build:fast_tests': {
+    '--@rules_flutter//flutter:test_snapshot_kind=compiled',
+  },
 };
 
 /// Flag prefixes/substrings that must never appear in `flutter/dev.bazelrc`.
@@ -34,23 +40,23 @@ void main(List<String> args) {
   test('has at least one setting', () => expect(settings, isNotEmpty));
 
   for (final words in settings) {
-    test('`${words.join(' ')}` is an opt-in measured dev setting', () {
+    test('`${words.join(' ')}` is an opt-in measured setting', () {
       expect(words.length, 2, reason: 'one flag per line');
       expect(
-        words[0],
-        'build:dev',
-        reason: 'must be scoped to build:dev so query/mod and CI are untouched',
+        _known,
+        contains(words[0]),
+        reason:
+            'must be under a build config so query/mod and CI are untouched',
       );
       final int eq = words[1].indexOf('=');
       expect(eq, greaterThan(0), reason: 'expected --flag=value');
       final String flag = words[1].substring(0, eq);
-      final String value = words[1].substring(eq + 1);
       for (final String bad in _forbidden) {
         expect(flag, isNot(contains(bad)));
       }
       expect(
-        _known[flag],
-        contains(value),
+        _known[words[0]],
+        contains(words[1]),
         reason: 'measure it first, then list it',
       );
     });
@@ -58,11 +64,11 @@ void main(List<String> args) {
 
   test('every known setting is used', () {
     final Set<String> used = {
-      for (final List<String> w in settings) w[1],
+      for (final List<String> w in settings) w.join(' '),
     };
     final Set<String> expected = {
       for (final MapEntry<String, Set<String>> e in _known.entries)
-        for (final String v in e.value) '${e.key}=$v',
+        for (final String v in e.value) '${e.key} $v',
     };
     expect(used, expected);
   });
@@ -71,6 +77,7 @@ void main(List<String> args) {
     expect(readme, contains('flutter/dev.bazelrc'));
     expect(readme, contains('build:dev --strategy=ObjcCompile=local'));
     expect(readme, contains('--config=dev'));
+    expect(readme, contains('--config=fast_tests'));
     expect(readme, contains('Keep it out of CI and remote builds'));
   });
 }
