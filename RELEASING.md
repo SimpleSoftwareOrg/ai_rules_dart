@@ -493,11 +493,19 @@ for Flutter's):
   ship tools and which build from source.
 - The table in the repository is empty: the repository, and a consumer on a path override, builds every tool from
   source. `--repo_env=RULES_DART_TOOLS=source` does the same for a consumer of a release, in both modules.
-- An SDK bump needs nothing here: the release builds the tools of whatever SDK the tag pins.
-- The set is one per module, for its default line (rules_dart: Dart 3.14.4, the newest listed patch; rules_flutter:
-  Flutter 3.47.9, the customers' line, not the newest listed one). A workspace that selects another line (Dart 3.13.5,
-  Flutter 3.50.3) builds its module compiler,
-  snapshot tools and asset tool from source, about 16 s more on a first build, and takes the pub scanner, which carries
+- A bump of the default SDK needs only rules_flutter's locks written again (`tools/module_pack/renew.sh`): the
+  release builds the tools of whatever SDK the tag pins.
+- A release builds the set for the module's default version (rules_dart: Dart 3.14.4, the newest listed patch;
+  rules_flutter: Flutter 3.47.9, the customers' line, not the newest listed one). rules_flutter's is built for a second
+  version too, the newest listed patch of the other line, now Flutter 3.50.4 (`alsoVersion` in
+  `rules_dart/tools/release/lib/tools.dart`), by five more jobs beside the default's. Those may fail: the
+  platforms they leave out build from source, and the release's notes, the run's warnings and the step summary name
+  them. All five jobs of the default version must pass, as before.
+- To move the second version, change `alsoVersion`, the matrix of `prebuilt-tools.yaml` and `renew.sh` in
+  `rules_flutter/tools/module_pack` with the locks it writes (`.github/release_token_test.py` compares the three), and
+  rehearse. A workspace that selects any other version (Dart 3.13.5, Flutter 3.50.3) builds its module compiler,
+  snapshot tools and asset tool from source (46 s more on a first build of 15 Flutter tests, with `package:flutter`
+  itself), and takes the pub scanner, which carries
   its own runtime, prebuilt. CI runs `e2e/other_sdk` and `e2e/other_line` on every change, so the release gate's proof
   runs include that line.
 - Nothing about the table is done by hand: the jobs build the archives and `release_prep.sh` writes the table; a

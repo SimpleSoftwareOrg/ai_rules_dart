@@ -3,7 +3,8 @@
   "runs_on": {
     "agent-run.yaml#run": ["linux", "macos", "self"],
     "dart-full.yaml#test-macos": ["macos", "self"],
-    "flutter-full.yaml#e2e-macos": ["macos", "self"]
+    "flutter-full.yaml#e2e-macos": ["macos", "self"],
+    "prebuilt-tools.yaml#build": ["linux", "macos"]
   },
   "external": {
     "dart-publish.yaml#publish": {"linux": 1, "why": "bazel-contrib/publish-to-bcr publish.yaml: one job"},

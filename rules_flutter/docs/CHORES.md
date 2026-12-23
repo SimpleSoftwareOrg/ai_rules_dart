@@ -68,6 +68,8 @@ and is locked and pinned again with that line's stock SDK.
   Dart SDK has no module compiler cannot compile debug modules. Drop the old
   Dart version only with its Flutter line: every listed Flutter needs its own
   Dart's rows to build
+- The second version a release prebuilds its tools for (today 3.50.4), when the bump is the newest patch of its line,
+  and `tools/module_pack/<version>/`: see "Prebuilt tools" in `RELEASING.md` (repository root)
 - `flutter/private/sdk_lines.bzl` — a new minor that changes how stock builds
   (the icon shaker's input, a path in an archive, a `flutter_tools` call of the
   asset tool) gets its own `FLUTTER_SDK_LINES` entry, naming the stock change;

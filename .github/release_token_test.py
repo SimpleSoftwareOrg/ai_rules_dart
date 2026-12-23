@@ -498,6 +498,17 @@ else:
                     self.checkout(ref)
                     self.assertIs(self.bash(check["run"], SHA=sha)[0], want, (ref, sha))
 
+    def test_the_second_version_of_the_tools(self):
+        root = HERE.parent
+        also = re.findall(r"alsoVersion: '([^']+)'", (root / "rules_dart/tools/release/lib/tools.dart").read_text())
+        default = re.findall(r'^flutter\.toolchain\(flutter_version = "([^"]+)"\)', (root / "rules_flutter/MODULE.bazel").read_text(), re.M)
+        job = WORKFLOWS["prebuilt-tools.yaml"]["jobs"]["build"]
+        self.assertEqual(json.loads(re.search(r"&& '(\[.*?\])'", job["strategy"]["matrix"]["version"])[1]), ["", *also])
+        self.assertEqual(sorted(p.name for p in (root / "rules_flutter/tools/module_pack").iterdir() if p.is_dir()), sorted(default + also))
+        self.assertNotEqual(default, also)
+        # Only its jobs may fail; the default version's stop a release.
+        self.assertEqual(job["continue-on-error"], "${{ inputs.rehearse || matrix.version != '' }}")
+
     def test_the_commit_is_handed_on(self):
         for name, module in self.RELEASE.items():
             with self.subTest(name):

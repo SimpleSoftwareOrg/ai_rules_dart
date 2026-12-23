@@ -74,17 +74,18 @@ Commands (each takes --module=rules_dart|rules_flutter)
                          the change from REF to REF is exactly what `examples
                          set X.Y.Z --module=M` writes on REF's tree. Else list
                          what differs and exit 1.
-  tools build --platform=P --out=DIR [--work=DIR] [--bazel=CMD]
+  tools build --platform=P --out=DIR [--version=V] [--work=DIR] [--bazel=CMD]
                          Build the module's prebuilt tool set twice, in two
                          consumer workspaces of the checkout with no cache,
                          and write tools-P.tar.gz and tools-P.json to DIR, and
                          rules_dart's pub archive scanner as pub_scanner-P.tar.gz.
                          When the two builds differ, write only the sidecar,
                          which says what differed: that platform ships no tools.
-                         A failed build exits non-zero.
+                         A failed build exits non-zero. --version selects the
+                         SDK version the release builds beside the default.
                          For rules_flutter each build also fills, with the
                          compiler it just built, one pack of prebuilt modules
-                         per lock in rules_flutter/tools/module_pack, and puts
+                         per lock in rules_flutter/tools/module_pack/V, and puts
                          the merge of them in the archive.
   tools pack-check --platform=P --out=DIR --work=DIR [--bazel=CMD]
                          Exit 1 unless a real flutter_test of an empty project
@@ -565,6 +566,11 @@ Future<void> _toolsBuild(
     );
     exit(2);
   }
+  final String asked = options['version'] ?? '';
+  if (asked.isNotEmpty && asked != set.alsoVersion) {
+    stderr.writeln('release: --version must be ${set.alsoVersion}');
+    exit(2);
+  }
   final out = Directory(_option(options, 'out'))..createSync(recursive: true);
   final String bazel = options['bazel'] ?? 'bazel';
   final work = Directory(
@@ -577,8 +583,9 @@ Future<void> _toolsBuild(
   for (final n in [1, 2]) {
     final ws = Directory(p.join(work.path, 'build-$n'))
       ..createSync(recursive: true);
-    File(p.join(ws.path, 'MODULE.bazel'))
-        .writeAsStringSync(consumerModule(set, root));
+    File(p.join(ws.path, 'MODULE.bazel')).writeAsStringSync(
+      consumerModule(set, root, asked.isEmpty ? null : asked),
+    );
     File(p.join(ws.path, 'BUILD.bazel')).writeAsStringSync('');
     File(p.join(ws.path, '.bazelversion')).writeAsStringSync(bazelVersion);
     // No cache: the second build must make every byte again.
@@ -635,6 +642,10 @@ Future<void> _toolsBuild(
       : null;
   if (version is! String) {
     stderr.writeln('release: tools.json has no ${set.versionKey}');
+    exit(1);
+  }
+  if ((asked.isNotEmpty || version == set.alsoVersion) && version != asked) {
+    stderr.writeln('release: the set is of $version, not "$asked"');
     exit(1);
   }
   final List<String> problems = differences(builds[0], builds[1]);

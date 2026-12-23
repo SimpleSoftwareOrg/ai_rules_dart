@@ -14,9 +14,10 @@ import 'tools.dart';
 /// The pack's path inside the tools archive.
 const String packFile = 'files/flutter.pack';
 
-/// Where the locks of the filled keys are, below the repository root. A pack
-/// holds one key per `<name>.lock` in it. The locks in its `check/` fill
-/// nothing: each must find the key of one of the others.
+/// Where the locks of the filled keys are, below the repository root, in a
+/// directory per Flutter version. A pack holds one key per `<name>.lock` in
+/// its version's. The locks in the `check/` there fill nothing: each must find
+/// the key of one of the others.
 const String packLocks = 'rules_flutter/tools/module_pack';
 
 const _merge = '@rules_dart//dart/private/tools:module_pack_merge';
@@ -26,10 +27,6 @@ const _emptyPack = 'empty.pack';
 /// depend on the host; paths, extraction and the host's compiler do.
 const _fullCheck = 'linux-x64';
 
-/// The lock the other hosts check, the one most projects have: `meta` 1.18.3
-/// with `vector_math` 2.4.0 is in 258 of the 508 public Flutter 3.47 locks
-/// counted on 2026-12-22, the next pair in 110.
-const _commonLock = 'meta-1.18.3.lock';
 const _fillSetting =
     '--@rules_flutter//flutter/private:module_pack_output=true';
 const _noCache = ['--disk_cache=', '--remote_cache='];
@@ -117,8 +114,7 @@ Directory _workspace(
         'bazel_dep(name = "ai_rules_dart", version = "0.0.0", '
         'repo_name = "rules_dart")\n'
         '$dart\n'
-        'flutter = use_extension('
-        '"@rules_flutter//flutter:extensions.bzl", "flutter")\n'
+        '${flutterToolchain(version)}'
         'flutter.pub(name = "deps", lock = "//:pubspec.lock")\n'
         'use_repo(flutter, "deps", "flutter_toolchains")\n'
         'register_toolchains("@flutter_toolchains//:all")\n',
@@ -150,15 +146,17 @@ void _copy(Directory from, String to) {
   }
 }
 
-List<File> _locks(String root, [String below = '']) {
+List<File> _locks(String root, String version, [String below = '']) {
   final List<File> locks =
-      Directory(p.join(root, packLocks, below))
+      Directory(p.join(root, packLocks, version, below))
           .listSync()
           .whereType<File>()
           .where((f) => f.path.endsWith('.lock'))
           .toList()
         ..sort((a, b) => a.path.compareTo(b.path));
-  if (locks.isEmpty) throw StateError('no locks in $packLocks/$below');
+  if (locks.isEmpty) {
+    throw StateError('no locks in $packLocks/$version/$below');
+  }
   return locks;
 }
 
@@ -236,14 +234,15 @@ Future<void> _mergePacks(
 Future<SetFiles> addPack(PackJob job, SetFiles files) async {
   final manifest =
       jsonDecode(utf8.decode(files['tools.json']!)) as Map<String, Object?>;
+  final version = manifest['flutter_version']! as String;
   final Directory ws = _workspace(
     job,
     'pack-fill-${job.n}',
     tarGz(files),
-    version: manifest['flutter_version']! as String,
+    version: version,
   );
   final packs = <File>[];
-  for (final File lock in _locks(job.root)) {
+  for (final File lock in _locks(job.root, version)) {
     final watch = Stopwatch()..start();
     lock.copySync(p.join(ws.path, 'pubspec.lock'));
     await _bazel(job, ws, [
@@ -382,10 +381,12 @@ Future<void> _compare(PackJob job, Directory ws, File lock) async {
 
 /// Proves that a consumer of the archive [archive] takes `package:flutter`
 /// from its pack, with the bytes of a compile. Every host does so for
-/// [_commonLock] with the released rules_dart rules_flutter names, as a
-/// consumer has it; [_fullCheck] instead compares every filled lock with the
-/// checkout's rules_dart, requires a hit for the locks in `check/`, and one
-/// with the released rules_dart.
+/// the version's first lock with the released rules_dart rules_flutter names,
+/// as a consumer has it (for Flutter 3.47 the one most projects have: `meta`
+/// 1.18.3 with `vector_math` 2.4.0 is in 258 of the 508 public locks counted on
+/// 2026-12-22, the next pair in 110); [_fullCheck] instead compares every
+/// filled lock with the checkout's rules_dart, requires a hit for the locks in
+/// `check/`, and one with the released rules_dart.
 Future<void> checkPack(PackJob job, List<int> archive) async {
   final SetFiles files = untarGz(archive);
   final manifest =
@@ -413,10 +414,10 @@ Future<void> checkPack(PackJob job, List<int> archive) async {
   final bool full = job.platform == _fullCheck;
   if (full) {
     final Directory ws = workspace('pack-check');
-    for (final File lock in _locks(job.root)) {
+    for (final File lock in _locks(job.root, version)) {
       await _compare(job, ws, lock);
     }
-    for (final File lock in _locks(job.root, 'check')) {
+    for (final File lock in _locks(job.root, version, 'check')) {
       lock.copySync(p.join(ws.path, 'pubspec.lock'));
       stdout.writeln('tools: ${p.basename(lock.path)} fills nothing:');
       await _probeRun(job, ws, 'hit');
@@ -424,7 +425,7 @@ Future<void> checkPack(PackJob job, List<int> archive) async {
     await _bazel(job, ws, ['shutdown']);
   }
   final Directory released = workspace('pack-check-released', dartVersion);
-  final common = File(p.join(job.root, packLocks, _commonLock));
+  final File common = _locks(job.root, version).first;
   if (full) {
     common.copySync(p.join(released.path, 'pubspec.lock'));
     await _probeRun(job, released, 'hit');
