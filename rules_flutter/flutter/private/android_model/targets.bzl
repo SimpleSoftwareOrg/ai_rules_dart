@@ -2576,6 +2576,7 @@ def android_model_app(
             visibility = visibility,
             **t
         )
+
         # The payload is the first ABI's, but its native-assets manifest lists that build's target only
         # (`android_arm`); the app's lists the targets of every ABI it ships, as a stock build writes it.
         files = {}
