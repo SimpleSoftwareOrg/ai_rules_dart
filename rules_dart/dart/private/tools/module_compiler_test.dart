@@ -223,8 +223,9 @@ List<String> _digestArgs(
   List<String> digestDeps = const [],
   String out = 'out',
   int shards = 64,
+  Map<String, String> inputs = const {},
 }) => [
-  ..._moduleArgs(name, deps: deps, out: out),
+  ..._moduleArgs(name, deps: deps, out: out, inputs: inputs),
   '--output-library-digests',
   '$out/$name.klib',
   '--name-shards',
@@ -345,6 +346,8 @@ bool _sameBytes(List<int> a, List<int> b) {
   }
   return true;
 }
+
+List<String> _noOptions() => const [];
 
 /// What compiling a dependant again, against the outlines in `edited`, gives.
 enum _Recompiled { same, changed, fails }
@@ -3222,6 +3225,207 @@ void uPrint() {
           2,
         );
       }
+    });
+
+    /// Compiles `kseq`, every file below `kseq/lib`, against [deps], and again
+    /// after each of [edits]: in a worker that keeps it from the first compile,
+    /// and from scratch. Expects the same outputs, or that both fail, and
+    /// returns the state of each of the worker's requests. [options] gives the
+    /// request's other options, for each compile anew.
+    Future<List<String>> compareEdits(
+      List<void Function()> edits, {
+      List<String> deps = const [],
+      List<String> Function() options = _noOptions,
+    }) async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', '--keep-module-min-sources=1'],
+      );
+      List<String> request(String out) => [
+        ..._digestArgs(
+          'kseq',
+          deps: deps,
+          out: out,
+          inputs: {for (final dep in deps) dep: 'out/$dep.koutline'},
+        ),
+        ...options(),
+      ];
+      for (var i = 0; i <= edits.length; i++) {
+        if (i > 0) edits[i - 1]();
+        // As Bazel does before it runs the action.
+        for (final out in ['cold', 'kept']) {
+          final directory = Directory('${_ws.path}/$out');
+          if (directory.existsSync()) directory.deleteSync(recursive: true);
+        }
+        final ProcessResult cold = _run(request('cold'));
+        final ({int exitCode, String output}) kept = await worker.request(
+          request('kept'),
+        );
+        final why = 'after edit $i: ${cold.stderr}\n${kept.output}';
+        expect(kept.exitCode, cold.exitCode, reason: why);
+        if (cold.exitCode != 0) continue;
+        for (final tree in ['kseq.kmod', 'kseq.koutline', 'kseq.klib']) {
+          expect(
+            _sameTree('cold/$tree', 'kept/$tree'),
+            isTrue,
+            reason: '$why: $tree',
+          );
+        }
+      }
+      expect(await worker.close(), 0);
+      return [
+        for (final RegExpMatch match in RegExp(
+          r'timing kept/kseq\.kmod .* state=(\S+)',
+        ).allMatches(worker.log))
+          match[1]!,
+      ];
+    }
+
+    // `--track-widget-creation` gives a widget's constructors a parameter
+    // after the types are inferred. A library that is compiled again must see
+    // the reused ones without it, however it reaches them.
+    test('a library that tears off the constructors of widgets it did not '
+        'compile again', () async {
+      _write('flutter/lib/src/widgets/framework.dart', '''
+import 'widget_inspector.dart';
+
+abstract class Widget {
+  const Widget({this.key});
+
+  final Object? key;
+}
+''');
+      _write('flutter/lib/src/widgets/widget_inspector.dart', '''
+abstract class _HasCreationLocation {
+  _Location? get _location;
+}
+
+class _Location {
+  const _Location({
+    required this.file,
+    required this.line,
+    required this.column,
+    this.name,
+  });
+
+  final String file;
+  final int line;
+  final int column;
+  final String? name;
+}
+
+const widgetFactory = _WidgetFactory();
+
+class _WidgetFactory {
+  const _WidgetFactory();
+}
+''');
+      _write('flutter/lib/widgets.dart', '''
+export 'src/widgets/framework.dart';
+export 'src/widgets/widget_inspector.dart';
+''');
+      _write('kseq/lib/box.dart', '''
+import 'package:flutter/widgets.dart';
+
+class Box extends Widget {
+  const Box({super.key, this.child});
+  const Box.around(this.child, {super.key});
+  const Box.empty() : this();
+  const factory Box.other({Object? key, Widget? child}) = Box;
+  factory Box.made({int? size}) {
+    return Box();
+  }
+
+  final Widget? child;
+}
+
+class Of<T> extends Widget {
+  const Of({super.key, this.value});
+
+  final T? value;
+}
+
+class Plain implements Widget {
+  const Plain({this.key});
+
+  final Object? key;
+}
+
+mixin Marked {}
+
+typedef BoxOf = Box;
+
+extension Boxes on int {
+  @widgetFactory
+  Widget box({int? size}) {
+    return Box();
+  }
+}
+
+int inBox() {
+  return 0;
+}
+''');
+      const uses = {
+        'added': '''
+final makers = [Box.new];
+void add() {
+  makers.add(({Object? key, Widget? child}) => const Box());
+}
+''',
+        'inferred': 'final maker = Box.new;',
+        'named': 'final makers = [Box.around, Box.empty];',
+        'factories': 'final makers = [Box.other, Box.made];',
+        'typedef': 'final makers = [BoxOf.new, BoxOf.other];',
+        'generic': 'final makers = [Of<int>.new]; final any = Of.new;',
+        'constant': 'const makers = [Box.new, Box.empty];',
+        'extension': 'final makers = [1.box, Boxes(2).box];',
+        'subclass': '''
+class Sub extends Box {
+  const Sub({super.key, super.child});
+  Sub.around(super.child) : super.around();
+}
+final makers = [Sub.new, Sub.around];
+''',
+        'mixed': '''
+class Mixed = Box with Marked;
+final makers = [Mixed.new, Mixed.around];
+''',
+        'implemented': 'final makers = [Plain.new, Plain().key];',
+      };
+      uses.forEach((name, text) {
+        _write('kseq/lib/$name.dart', '''
+import 'package:flutter/widgets.dart';
+
+import 'box.dart';
+
+$text
+
+int count() {
+  return 0;
+}
+''');
+      });
+      const track = '--track-widget-creation';
+      _compile([..._moduleArgs('flutter'), track]);
+      void editUses(String from, String to) {
+        for (final String name in uses.keys) {
+          _edit('kseq/lib/$name.dart', from, to);
+        }
+      }
+
+      final List<String> states = await compareEdits(
+        [
+          () => editUses('return 0', 'return 1'),
+          () => _edit('kseq/lib/box.dart', 'return 0', 'return 1'),
+          () => editUses('return 1', 'return 2'),
+        ],
+        deps: ['flutter'],
+        options: () => [track],
+      );
+      expect(states, [
+        'module-fresh',
+        for (var i = 0; i < 3; i++) 'module-kept',
+      ]);
     });
 
     test('keeps no module with --keep-module-min-sources=0', () async {

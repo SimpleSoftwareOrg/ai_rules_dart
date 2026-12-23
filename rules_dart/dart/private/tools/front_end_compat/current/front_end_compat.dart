@@ -29,6 +29,18 @@ bool declaresDefaultValue(FunctionNode function) => [
   ...function.namedParameters,
 ].any((FunctionParameter parameter) => parameter.initializer != null);
 
+/// Takes the named parameter [name] off [function]. Returns what puts it back,
+/// or null when [function] has none.
+void Function()? hideNamedParameter(FunctionNode function, String name) {
+  final NamedParameterList all = function.namedParameters;
+  if (!all.any((parameter) => parameter.parameterName == name)) return null;
+  function.namedParameters = NamedParameterList.from([
+    for (final parameter in all)
+      if (parameter.parameterName != name) parameter,
+  ]);
+  return () => function.namedParameters = all;
+}
+
 /// A listener told when an `import` directive ends.
 mixin ImportEndListener on Listener {
   /// Called at the end of each `import` directive.
