@@ -2629,13 +2629,13 @@ Whole commands, `core` against `compiled`, on three hosted machines for each sys
 | Memory for each running test, one alone | 195 MB to 369 MB | 144 MB to 247 MB |
 | Memory for each running test, whole suite | 166 MB to 283 MB | 144 MB to 243 MB |
 
-We recommend it for projects with many test files, also on CI, because there the first build itself is faster. We measured 100 files, and nothing between 15 and 100.
+We recommend it for projects with many test files, also on CI, because there the first build itself is faster. In an earlier measurement on one Linux machine that was already so with 40 files: 23.9 s against 20.1 s with the snapshot action included. We have no numbers between 15 and 40.
 
 Leave it off:
 
 - when you run the whole suite and the machine is short of memory: Bazel runs about one test per CPU, and each needs 100 to 120 MB more (`--local_test_jobs=N` runs fewer at once);
 - when most test files are plain `test()`: each tester holds over 100 MB more to save 0.07 s;
-- on CI without a cache and with few test files (15 or fewer in our measurements): the first build takes longer than the tests save.
+- on CI without a cache and with few test files (15 or fewer in our measurements; 40 were faster): the first build takes longer than the tests save.
 
 `bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect with `--@rules_flutter//flutter:test_snapshot=false`, or on Windows, where Flutter's test engine only starts from the snapshot built into it.
 
