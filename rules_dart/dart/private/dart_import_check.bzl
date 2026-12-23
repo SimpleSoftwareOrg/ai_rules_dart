@@ -264,7 +264,7 @@ target in another repository, one with no sources, one built with the
 unchanged run no action of their own.""",
 )
 
-def executable_import_check(ctx, own_record, linked = False):
+def executable_import_check(ctx, own_record, linked = False, check_main = True):
     """Checks an executable's own sources and gathers the stamps below it.
 
     The result is the executable's `_validation` output group contents, so
@@ -280,6 +280,8 @@ def executable_import_check(ctx, own_record, linked = False):
       own_record: The executable's own `DartPackageInfo` (`executable_package`'s
         `record`), or `None` when it states no package.
       linked: Whether the executable linked per-library kernel modules.
+      check_main: Whether `main` is the target's own source. False for one that
+        a rule of this ruleset generated, whose imports no `deps` name.
 
     Returns:
       A depset of the check stamps for the `_validation` output group.
@@ -291,7 +293,7 @@ def executable_import_check(ctx, own_record, linked = False):
     # A `main` that a library in `deps` lists is that library's, and its
     # check reads it against the library's own `deps`.
     entry_point = entry_point_library(ctx.file.main, ctx.attr.deps)
-    own = ([] if entry_point != None else [ctx.file.main]) + ctx.files.srcs
+    own = ([] if entry_point != None or not check_main else [ctx.file.main]) + ctx.files.srcs
     srcs = _checked_sources(own)
     if runtime != None and srcs:
         stamps.append(_declare_check(ctx, tool, runtime, struct(

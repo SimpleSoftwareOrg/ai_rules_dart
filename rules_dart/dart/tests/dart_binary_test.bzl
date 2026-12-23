@@ -392,6 +392,11 @@ def _test_runner_snapshot_training_flags_test_impl(ctx):
         any([a.startswith("--file-reporter=") for a in argv]),
         "DartTestRunnerSnapshot must omit --file-reporter= (JsonReporter breaks determinism): %s" % argv,
     )
+    asserts.true(
+        env,
+        "--env=RULES_DART_RUNNER_TRAINING=events.json" in argv,
+        "DartTestRunnerSnapshot must tell the runner that it trains, and where to write its constant events: %s" % argv,
+    )
     return analysistest.end(env)
 
 _test_runner_snapshot_training_flags_test = analysistest.make(_test_runner_snapshot_training_flags_test_impl)

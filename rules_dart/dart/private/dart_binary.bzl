@@ -235,7 +235,12 @@ def _binary_output_groups(ctx, result):
       the split symbols file.
     """
     checks = [
-        executable_import_check(ctx, result.own.record, linked = result.linked),
+        executable_import_check(
+            ctx,
+            result.own.record,
+            linked = result.linked,
+            check_main = DartTestRunnerMainInfo not in ctx.attr.main,
+        ),
         link_modules_check(ctx, result.compile_mode),
     ]
     validation = depset(transitive = checks)
