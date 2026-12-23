@@ -473,8 +473,9 @@ the targets of their native-assets manifest, from the application's assets, and 
 `dart` split is then packed by one `RdfApk` that reads the application's `flutter_assets` directory, the
 native-assets manifest, `kernel_blob.bin` and the VM snapshots where they are built (`stored_files`,
 `stored_trees` and `stored_overlays` of `rdf_apk`, written uncompressed and in the order of the zip part
-they replace), without the `FlutterAndroidDebugAssets` copy and the `RdfZip` part. `//:app_apk` is
-unchanged: its `dart` part is a zip as before.
+they replace), without the `FlutterAndroidDebugAssets` copy and the `RdfZip` part. `//:app_apk` stores
+`kernel_blob.bin` from where it is built too (`stored_files`); the assets and the VM snapshots, which no
+Dart edit changes, are one zip part. The app bundle of a debug build has the kernel in a zip part of its own.
 
 `versionCode` and `versionName` are the app's build number and build name, as in a stock build: the
 flags `--@rules_flutter//flutter:build_number` and `build_name` (stock's `--build-number` and
