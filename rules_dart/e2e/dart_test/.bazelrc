@@ -1,3 +1,8 @@
+# The rules_flutter README recommends this for Windows, and docs/troubleshooting.md gives it as the fix for a
+# privilege error. Bazel's symlink actions then make real links there, so the executable of a test is a link.
+# The setting does nothing elsewhere.
+startup --windows_enable_symlinks
+
 # Exercises the `--@rules_dart//dart:extra_dart_defines` command-line channel
 # the way a real config group would: one define this build sets only from the
 # flag, and one that collides with a target's own `defines` so the precedence
