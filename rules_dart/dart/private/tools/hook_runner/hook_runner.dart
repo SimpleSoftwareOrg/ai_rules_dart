@@ -655,6 +655,9 @@ Map<String, Object?> readAssetDirectory(String path) {
 /// Copies the files [json] names into [out] and writes `assets.json` with
 /// paths relative to [out]. Files are numbered so two assets with one file
 /// name cannot collide; the original name is kept.
+///
+/// A hook may name a file of its package, and Bazel links those at the root of
+/// the workspace into the exec root.
 void _writeAssetDirectory(
   Map<String, Object?> json,
   Directory out,
@@ -668,7 +671,7 @@ void _writeAssetDirectory(
     final source = File(file);
     final rel = '${n++}/${source.uri.pathSegments.last}';
     final target = File('${out.path}/$rel')..parent.createSync(recursive: true);
-    source.copySync(target.path);
+    copyFollowingLinks(source.path, target.path);
     return copied[file] = rel;
   });
   // The runner's dependency list names absolute sandbox paths: Bazel tracks
@@ -716,7 +719,10 @@ int _copyDeclaredDataAssets(
     return 1;
   }
   for (final MapEntry<String, String> entry in declared.entries) {
-    File.fromUri(emitted[entry.key]!.file).copySync(entry.value);
+    copyFollowingLinks(
+      File.fromUri(emitted[entry.key]!.file).path,
+      entry.value,
+    );
   }
   return 0;
 }

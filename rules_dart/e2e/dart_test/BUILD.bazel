@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_binary_bundle", "dart_code_asset", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_binary_bundle", "dart_code_asset", "dart_library", "dart_link_hook", "dart_test")
 load(":link.bzl", "link")
 
 dart_analysis_config(
@@ -92,6 +92,35 @@ dart_test(
     size = "small",
     code_assets = [":linked_asset"],
     main = "test/simple_test.dart",
+)
+
+# A package at the root of the workspace whose hooks hand over a file of the
+# package as it is. Bazel links the files there into its exec root, so on
+# Windows the hooks' file is a link. Nothing loads this one either.
+dart_library(
+    name = "root_package",
+    package_name = "root_package",
+    srcs = ["lib/root_package.dart"],
+    build_hook = "hook/build.dart",
+    hook_srcs = [
+        "hook/build.dart",
+        "prebuilt_library.txt",
+    ],
+    link_hook = "hook/link.dart",
+)
+
+dart_test(
+    name = "hook_file_test",
+    size = "small",
+    main = "test/simple_test.dart",
+    deps = [":root_package"],
+)
+
+dart_link_hook(
+    name = "hook_data",
+    data_assets = ["package:root_package/prebuilt.txt"],
+    recorded_uses = "recorded_uses.json",
+    deps = [":root_package"],
 )
 
 # A bundle with a link among its data files: `bazel test //...` builds it.

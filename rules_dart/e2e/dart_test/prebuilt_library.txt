@@ -1,0 +1,1 @@
+Stands for a library that a package ships ready made.
