@@ -12,6 +12,7 @@ load(
     "flutter_windows_runner_lib_gen",
 )
 load(":extra_dir.bzl", "extra_dir")
+load(":link.bzl", "link")
 
 exports_files(["pubspec.lock"])
 
@@ -70,12 +71,20 @@ extra_dir(
     target_compatible_with = ["@platforms//os:windows"],
 )
 
+link(
+    name = "linked_license",
+    src = "test/LICENSE",
+    out = "linked/LICENSE.txt",
+    target_compatible_with = ["@platforms//os:windows"],
+)
+
 flutter_windows_app(
     name = "app",
     additional_contents = {
         ":additional_helper": "bin",
         "test/LICENSE": "data",
         ":extra_notices": "extras",
+        ":linked_license": "extras",
     },
     application = ":app_flutter",
     target_compatible_with = ["@platforms//os:windows"],

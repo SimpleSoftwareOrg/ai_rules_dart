@@ -114,6 +114,20 @@ void main() {
     failed = true;
   }
 
+  // The files behind links: a symlink action's output, and one in a directory.
+  for (final MapEntry(key: path, value: text) in const {
+    'extras/LICENSE.txt': 'Example MIT License',
+    'extras/linked_extra.txt': 'Extra asset',
+  }.entries) {
+    final file = File('$bundlePath/$path');
+    check('additional $path', file.path, nonEmpty: true);
+    if (FileSystemEntity.isLinkSync(file.path) ||
+        (file.existsSync() && !file.readAsStringSync().contains(text))) {
+      stderr.writeln('FAIL: $path is a link or has unexpected contents');
+      failed = true;
+    }
+  }
+
   final helperPath = '$bundlePath/bin/additional_helper.exe';
   check('additional cc_binary helper', helperPath, nonEmpty: true);
   if (File(helperPath).existsSync()) {

@@ -1,3 +1,6 @@
+# As the README recommends for Windows: Bazel's symlink actions make real links.
+startup --windows_enable_symlinks
+
 try-import %workspace%/.bazelrc.user
 
 # `dart analyze` and the `dart format` check run as an aspect over every Dart

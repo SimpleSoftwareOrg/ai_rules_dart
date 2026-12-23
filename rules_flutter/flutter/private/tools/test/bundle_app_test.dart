@@ -81,6 +81,31 @@ void main() {
       expect(File('$outputDir/copied/sub/file2.txt').readAsStringSync(), 'two');
     });
 
+    test('copies the file behind a link, named or in a directory', () async {
+      final srcFile = File('${tempDir.path}/source.txt')
+        ..writeAsStringSync('hello');
+      Link('${tempDir.path}/link.txt').createSync(srcFile.path);
+      Directory('${tempDir.path}/tree').createSync();
+      Link('${tempDir.path}/tree/link.txt').createSync(srcFile.path);
+      final outputDir = '${tempDir.path}/output';
+
+      await run({
+        'output_dir': outputDir,
+        'copies': [
+          {'src': '${tempDir.path}/link.txt', 'dst': 'link.txt'},
+        ],
+        'copy_dirs': [
+          {'src': '${tempDir.path}/tree', 'dst': 'tree'},
+        ],
+      });
+
+      for (final path in ['link.txt', 'tree/link.txt']) {
+        final copy = '$outputDir/$path';
+        expect(FileSystemEntity.isLinkSync(copy), isFalse, reason: path);
+        expect(File(copy).readAsStringSync(), 'hello', reason: path);
+      }
+    });
+
     test('excludes by exact name and by extension, and only those', () async {
       final srcDir = Directory('${tempDir.path}/srcdir')..createSync();
       File('${srcDir.path}/main.dart.js').writeAsStringSync('js');

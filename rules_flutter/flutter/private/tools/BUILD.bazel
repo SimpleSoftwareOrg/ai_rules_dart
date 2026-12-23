@@ -286,7 +286,10 @@ dart_binary(
 # on every HOST_COMPATIBLE host from the SDK the other `exe` tools use; no extra download.
 dart_binary(
     name = "bundle_app",
-    srcs = ["chmod.dart"],
+    srcs = [
+        "chmod.dart",
+        "copy_file.dart",
+    ],
     compile_mode = "exe",
     main = "bundle_app.dart",
     modular_kernel = False,
@@ -752,7 +755,10 @@ _TOOL_SRCS = {
     ],
     "merge_plists.dart": ["plist_parse.dart"],
     "web_guard.dart": ["directive_guard.dart"],
-    "bundle_app.dart": ["chmod.dart"],
+    "bundle_app.dart": [
+        "chmod.dart",
+        "copy_file.dart",
+    ],
     "desktop_export.dart": [
         "chmod.dart",
         "crc32.dart",

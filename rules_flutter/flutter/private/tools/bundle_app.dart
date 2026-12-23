@@ -37,6 +37,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'chmod.dart' as chmodlib;
+import 'copy_file.dart';
 
 Future<void> main(List<String> args) async {
   if (args.length != 2 || args[0] != '--config') {
@@ -68,7 +69,7 @@ Future<void> main(List<String> args) async {
     final dst = '$outputDir/$dstRel';
     final Directory dstDir = File(dst).parent;
     if (!dstDir.existsSync()) dstDir.createSync(recursive: true);
-    File(src).copySync(dst);
+    copyFollowingLinks(src, dst);
     final bool executable = (copy['executable'] as bool?) ?? false;
     if (!Platform.isWindows && (executable || _isExecutable(src))) {
       chmodlib.chmodFile(dst, 0x1ed);
@@ -214,7 +215,7 @@ void _copyDirectory(
     final String relPath = _joinRelPath(dirDst, name);
     if (entity is File) {
       _recordPath(written, relPath, source, caseInsensitive: caseInsensitive);
-      entity.copySync(dstPath);
+      copyFollowingLinks(entity.path, dstPath);
       if (!Platform.isWindows && _isExecutable(entity.path)) {
         chmodlib.chmodFile(dstPath, 0x1ed);
       }
