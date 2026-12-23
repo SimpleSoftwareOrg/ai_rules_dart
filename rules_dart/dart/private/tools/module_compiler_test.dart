@@ -4976,6 +4976,206 @@ void main() => print(const A().one.doubled);
       });
     }
 
+    // `low` and `high` are two libraries of one package, and `high` depends
+    // on `low`: a file both list is compiled by `low` alone, so `high` must
+    // run again when `low` gains or loses it, whatever it uses of `low`.
+    group('a library runs again when a dependency', () {
+      /// The request of `low` or `high`: the files [lib] of package `core`,
+      /// against [deps], with the digests of those in [digestDeps].
+      List<String> args(
+        String name,
+        List<String> lib,
+        String out, {
+        List<String> deps = const [],
+        List<String> digestDeps = const [],
+        List<String> extra = const [],
+      }) => [
+        ..._common('$out/$name.package_config.json', ['core', 'other']),
+        for (final String dep in deps) ...[
+          '--input-kmod',
+          '$out/$dep.koutline',
+        ],
+        for (final String file in lib) ...[
+          '--source',
+          'package:core/$file',
+          '--input-source',
+          'core/lib/$file',
+          '--library-digest',
+          'core/lib/$file',
+        ],
+        '--output',
+        '$out/$name.kmod',
+        '--output-outline',
+        '$out/$name.koutline',
+        '--output-library-digests',
+        '$out/$name.klib',
+        '--name-shards',
+        '64',
+        '--excluded-output',
+        '$out/$name.excluded',
+        '--unused-inputs-list',
+        '$out/$name.unused',
+        for (final String dep in digestDeps) ...[
+          '--input-library-digests',
+          '$out/$dep.koutline',
+          '$out/$dep.klib',
+        ],
+        ...extra,
+      ];
+
+      /// Whether an input of [name] that it does not name as unused changed:
+      /// the outlines of [deps], and the digests of [digestDeps].
+      bool reruns(String name, List<String> deps, List<String> digestDeps) {
+        final Set<String> unused = _unused(name);
+        bool changed(String input) =>
+            !unused.contains('out/$input') &&
+            !_sameTree('out/$input', 'edited/$input');
+        bool changedFile(String root) {
+          final Map<String, List<int>> after = _tree('edited/$root');
+          return _tree('out/$root').entries.any((entry) {
+            final List<int>? now = after[entry.key];
+            return !unused.contains('out/$root/${entry.key}') &&
+                (now == null || !_sameBytes(entry.value, now));
+          });
+        }
+
+        return deps.any((dep) => changed('$dep.koutline')) ||
+            digestDeps.any((dep) => changedFile('$dep.klib'));
+      }
+
+      setUp(() {
+        _write('core/lib/shared.dart', 'int inBoth() => 1;\n');
+        _write('core/lib/uses.dart', """
+import 'a.dart';
+
+int high() => const A().one;
+""");
+        _write('core/lib/alone.dart', 'int high() => 1;\n');
+      });
+
+      const some = ['a.dart', 'a_part.dart'];
+      const both = [...some, 'shared.dart'];
+      for (final digests in [true, false]) {
+        for (final (String how, String file) in [
+          ('it uses', 'uses.dart'),
+          ('it does not use', 'alone.dart'),
+        ]) {
+          for (final (String what, List<String> before, List<String> after) in [
+            ('loses', both, some),
+            ('gains', some, both),
+          ]) {
+            test('$how $what a source both list'
+                '${digests ? '' : ', with no library digests'}', () {
+              final digestDeps = [if (digests) 'low'];
+              List<String> high(String out) => args(
+                'high',
+                ['shared.dart', file],
+                out,
+                deps: ['low'],
+                digestDeps: digestDeps,
+              );
+              _compile(args('low', before, 'out'));
+              _compile(high('out'));
+              _compile(args('low', after, 'edited'));
+              expect(reruns('high', ['low'], digestDeps), isTrue);
+              _compile(high('edited'));
+              expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+            });
+          }
+        }
+      }
+
+      test('carried by the outline of another loses a source both list', () {
+        _write('other/lib/other.dart', """
+import 'package:core/a.dart';
+
+A make() => const A();
+""");
+        const closed = ['--write-closure'];
+        void compile(String out, List<String> low) {
+          _compile(args('low', low, out, extra: closed));
+          _compile(
+            _moduleArgs('other', deps: ['low'], out: out, extra: closed),
+          );
+          _compile(
+            args('high', ['shared.dart', 'alone.dart'], out, deps: ['other']),
+          );
+        }
+
+        compile('out', both);
+        compile('edited', some);
+        expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+        expect(reruns('high', ['other'], []), isTrue);
+      });
+
+      // A merged import cycle is one module of several packages.
+      test('of several packages gains a source both list', () {
+        List<String> two(String out, List<String> other) => [
+          ...args('low', some, out),
+          for (final String file in other) ...[
+            '--source',
+            'package:other/$file',
+            '--input-source',
+            'other/lib/$file',
+            '--library-digest',
+            'other/lib/$file',
+          ],
+        ];
+        _write('other/lib/own.dart', 'int own() => 1;\n');
+        _write('other/lib/other.dart', 'int other() => 1;\n');
+        _write('other/lib/user.dart', 'int user() => 1;\n');
+        List<String> high(String out) => [
+          ...args('high', [], out, deps: ['low'], digestDeps: ['low']),
+          for (final file in ['other.dart', 'user.dart']) ...[
+            '--source',
+            'package:other/$file',
+            '--input-source',
+            'other/lib/$file',
+            '--library-digest',
+            'other/lib/$file',
+          ],
+        ];
+        _compile(two('out', ['own.dart']));
+        _compile(high('out'));
+        _compile(two('edited', ['own.dart', 'other.dart']));
+        _compile(high('edited'));
+        expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+        expect(reruns('high', ['low'], ['low']), isTrue);
+      });
+
+      // The point of the digests: another package's new file reruns nothing.
+      test('of its own package gains a file, and of another does not', () {
+        for (final name in ['low', 'user']) {
+          _write('user/lib/user.dart', """
+import 'package:core/a.dart';
+
+int one() => const A().one;
+""");
+          List<String> dependant(String out) => name == 'user'
+              ? _digestArgs(
+                  'user',
+                  deps: ['low'],
+                  digestDeps: ['low'],
+                  out: out,
+                )
+              : args(
+                  'high',
+                  ['uses.dart'],
+                  out,
+                  deps: ['low'],
+                  digestDeps: ['low'],
+                );
+          _compile(args('low', some, 'out'));
+          _compile(dependant('out'));
+          _compile(args('low', both, 'edited'));
+          expect(
+            reruns(name == 'user' ? 'user' : 'high', ['low'], ['low']),
+            name != 'user',
+          );
+        }
+      });
+    });
+
     test('an entry whose main a library re-exports sees it move', () {
       _write('core/lib/main1.dart', "void main() => print('one');\n");
       _write('core/lib/main2.dart', "void main() => print('two');\n");
