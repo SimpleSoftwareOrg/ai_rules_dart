@@ -69,8 +69,8 @@ suite host (`dart_test_suite_host`): the suite side of `package:test`, trained
 under the same rules, which loads the test's own kernel. The runner spawns it in
 place of that kernel. The VM keeps the host's copy of a library even where the
 test brings another version, so a test runs in the host only when it is linked
-against the base kernel the host holds (see `_usable_suite_host` in
-`dart_test.bzl`), and its link compares the digests of both.
+against the base kernel the host holds. The one check of that is
+`_usable_suite_host` in `dart_test.bzl`.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
