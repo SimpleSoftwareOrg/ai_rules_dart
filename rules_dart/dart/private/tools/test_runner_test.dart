@@ -22,6 +22,7 @@ import 'test_runner.dart'
         reportedFailures,
         silentMembersMessage,
         suiteCommand,
+        suiteHostFor,
         suiteVmCommand,
         unfinishedTests,
         vmFlagsFor,
@@ -1816,6 +1817,57 @@ void _packageConfigTests() {
       expect(target.readAsStringSync(), '{"a":2}');
       // Compare as URIs: the listing spells separators the platform's way.
       expect(target.parent.listSync().map((e) => e.uri), [target.uri]);
+    });
+
+    test(
+      'links the suite host and the kernel, from runfiles it cannot write to',
+      skip: Platform.isWindows ? 'the rule builds no host on Windows' : false,
+      () {
+        const testPath = 'pkg/my_test.dart';
+        const suite = '$testPath.vm_test.vm.app.dill';
+        final dill = File('${tree.path}/host_pre/$suite')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('delta');
+        final base = File('${tree.path}/base.dill')..writeAsStringSync('base');
+        final host = File('${tree.path}/host.jit')..writeAsStringSync('host');
+        // No file can be made below a file, for root either.
+        File('${tree.path}/host_pre/.dart_tool').writeAsStringSync('');
+        final scratch = Directory('${tree.path}/host_scratch')..createSync();
+
+        final ({String precompiled, File? combined}) result =
+            precompiledWithPackageConfig(
+              dill: dill.path,
+              baseDill: base.path,
+              suiteHost: host.path,
+              testPath: testPath,
+              tmp: scratch,
+              json: '{}',
+            );
+
+        expect(result.combined, isNull);
+        expect(result.precompiled, '${scratch.path}/precompiled');
+        expect(Link('${result.precompiled}/$suite').targetSync(), host.path);
+        expect(
+          Link('${result.precompiled}/$suite.suite').targetSync(),
+          dill.path,
+        );
+        expect(
+          File('${result.precompiled}/.dart_tool/package_config.json')
+              .readAsStringSync(),
+          '{}',
+        );
+      },
+    );
+
+    test('takes the suite host unless it runs for a debugger or coverage', () {
+      String? hostFor(Map<String, String> env, {bool debug = false}) =>
+          suiteHostFor(env, debug: debug, locate: (key) => '/runfiles/$key');
+      const env = {'RULES_DART_SUITE_HOST': 'host.jit'};
+      expect(hostFor(env), '/runfiles/host.jit');
+      expect(hostFor(env, debug: true), isNull);
+      expect(hostFor({...env, 'COVERAGE_OUTPUT_FILE': '/lcov'}), isNull);
+      expect(hostFor(const {}), isNull);
+      expect(hostFor(const {'RULES_DART_SUITE_HOST': ''}), isNull);
     });
 
     test('falls back to copying precompiled kernel when package_config dir cannot be written', () {
