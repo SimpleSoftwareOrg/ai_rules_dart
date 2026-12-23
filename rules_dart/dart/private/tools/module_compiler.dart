@@ -1588,7 +1588,11 @@ class Compiler {
   }) async {
     final Uri base = Uri.base;
     final Uri platform = _fileUri(r.platform!, base);
-    final Uri packages = _fileUri(r.packages!, base);
+    // Not [_fileUri]: the front end reads the package config again only when
+    // it is given another `Uri` object. With the one of the last request, a
+    // module compiled twice in a row got the language versions and roots its
+    // packages had the first time.
+    final Uri packages = base.resolveUri(Uri.file(r.packages!));
     final declared = <Uri>{
       platform,
       packages,
@@ -1864,7 +1868,6 @@ class Compiler {
       if (module != null) {
         state = _reuseModule(
           module.state,
-          packages,
           fileSystem,
           newTarget(),
           outlines,
@@ -3000,11 +3003,10 @@ class Compiler {
   /// source the state compiled, and hands the front end its dependency
   /// outlines to load once more, which invalidates every library it
   /// compiled before too (`_invalidateNotKeptUserBuilders`). The outlines
-  /// are those it loaded, so it keeps them; the caller invalidates the
-  /// sources that changed.
+  /// are those it loaded, so it keeps them, and the package config it read;
+  /// the caller invalidates the sources that changed.
   fe.InitializedCompilerState _reuseModule(
     fe.InitializedCompilerState state,
-    Uri packages,
     FileSystem fileSystem,
     Target target,
     List<Uri> outlines,
@@ -3013,9 +3015,7 @@ class Compiler {
     for (final WorkerInputComponent input in cache.values) {
       input.component.adoptChildren();
     }
-    state.options
-      ..packagesFileUri = packages
-      ..fileSystem = fileSystem;
+    state.options.fileSystem = fileSystem;
     state.processedOpts.clearFileSystemCache();
     adoptModularCompatibility(state.options.target!, target);
     final fromDill = <Uri, Uri>{};

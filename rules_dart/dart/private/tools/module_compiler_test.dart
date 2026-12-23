@@ -1324,6 +1324,40 @@ String web() => '';
       expect(worker.log, isNot(contains('module_compiler:')));
     });
 
+    // A pub package goes to another version and back: its outputs keep their
+    // paths, and its language version decides what `_` is.
+    test('reads the package config again when a module comes twice in a '
+        'row', () async {
+      const older = 'int count(List<int> l) => l.fold(0, (_, __) => 1);\n';
+      const newer = 'int count(List<int> l) => l.fold(0, (_, _) => 1);\n';
+      List<String> request(String out, String version) => [
+        for (final String arg in _moduleArgs('dep', out: out))
+          if (arg == 'dep|dep|') '$arg$version' else arg,
+      ];
+      final _Worker worker = await _Worker.start();
+      for (final (int i, (String version, String text)) in const [
+        ('3.6', older),
+        ('3.8', newer),
+        ('3.6', older),
+        ('3.6', newer),
+        ('3.8', newer),
+      ].indexed) {
+        _write('dep/lib/dep.dart', text);
+        final ProcessResult cold = _run(request('cold$i', version));
+        final ({int exitCode, String output}) warm = await worker.request(
+          request('warm', version),
+        );
+        final why = 'request $i: ${warm.output}';
+        expect(cold.exitCode, i == 3 ? isNot(0) : 0, reason: why);
+        expect(warm.exitCode, cold.exitCode, reason: why);
+        if (cold.exitCode != 0) continue;
+        for (final tree in ['dep.kmod', 'dep.koutline']) {
+          expect(_sameTree('warm/$tree', 'cold$i/$tree'), isTrue, reason: why);
+        }
+      }
+      expect(await worker.close(), 0);
+    });
+
     // Every request reads the index of each module it depends on. A worker
     // parses one once per digest Bazel gives for it, and again when the
     // digest changes.
