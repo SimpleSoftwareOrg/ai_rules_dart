@@ -4090,8 +4090,9 @@ Map<Library, String> _digestsOf(
 /// What each library exports by name is in the name shards instead
 /// (`.names/<i>`, see [Request.nameShards]): a name added to a barrel's
 /// library changes the shard of that name, not the barrel's digest. Each
-/// extension the module exports is in `.extensions`, which every dependant
-/// reads: an extension applies to code that does not name it.
+/// extension the module exports is in `.extensions`, with each library that
+/// exports it, which every dependant reads: an extension applies to code that
+/// does not name it.
 Future<void> _writeLibraryDigests(
   Request r,
   List<Library> own,
@@ -4137,7 +4138,9 @@ Future<void> _writeLibraryDigests(
         '${entry.name}\t${entry.kind}\t${entry.declaring}\t$exporter',
       );
     }
-    extensions.addAll(exportedExtensions(library));
+    for (final String extension in exportedExtensions(library)) {
+      extensions.add('$extension\t$exporter');
+    }
   }
   for (var i = 0; i < r.nameShards; i++) {
     files['$root/$_namesDir/$i'] = _lines(shards[i]);

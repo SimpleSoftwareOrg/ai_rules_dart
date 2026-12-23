@@ -4775,6 +4775,28 @@ int useTag() => 'x'.tag();
         );
       });
 
+      test('its barrel hiding an extension it uses', () {
+        _append('core/lib/b.dart', '''
+extension Doubled on int {
+  int get doubled => this * 2;
+}
+''');
+        _write('user/lib/user.dart', '''
+import 'package:core/core.dart';
+
+int two() => 1.doubled;
+''');
+        expectRerun(
+          'user',
+          () => _edit(
+            'core/lib/core.dart',
+            "export 'b.dart';",
+            "export 'b.dart' hide Doubled;",
+          ),
+          expected: _Recompiled.fails,
+        );
+      });
+
       test('a new name in a library it re-exports', () {
         _write('user/lib/user.dart', '''
 export 'package:core/core.dart';
