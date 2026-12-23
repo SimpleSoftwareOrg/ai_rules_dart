@@ -2198,6 +2198,26 @@ int f(int n) {
       expect(debug, isNot(contains('--disable-vm-service')));
     });
 
+    test('samples the CPU only when the VM service is on', () {
+      List<String> command({required bool service, required bool debug}) =>
+          runner.buildTesterCommand(
+            tester: '/path/to/flutter_tester',
+            icu: '/path/to/icudtl.dat',
+            assetsDir: null,
+            dill: '/path/to/test.dill',
+            enableVmService: service,
+            impeller: false,
+            debug: debug,
+          );
+      const flag = '--enable-dart-profiling';
+      final List<String> plain = command(service: false, debug: false);
+      expect(plain, isNot(contains(flag)));
+      final List<String> coverage = command(service: true, debug: false);
+      expect(coverage, contains(flag));
+      final List<String> debug = command(service: true, debug: true);
+      expect(debug, contains(flag));
+    });
+
     test(
       'debug also pauses a coverage run that already starts the service',
       () {

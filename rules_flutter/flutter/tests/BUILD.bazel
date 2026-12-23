@@ -808,6 +808,8 @@ _FLUTTER_STARLARK_DATA = [
     "//flutter/tests/dart_asset_fixture/hook_library:BUILD.bazel",
     "//flutter/tests/dbg_assert_fixture:BUILD.bazel",
     "//flutter/tests/dbg_assert_fixture:dbg_flutter_test.bzl",
+    "//flutter/tests/debug_run_fixture:BUILD.bazel",
+    "//flutter/tests/debug_run_fixture:debug_run_test.bzl",
     "//flutter/tests/defines_config_fixture:BUILD.bazel",
     "//flutter/tests/defines_config_fixture/bad:BUILD.bazel",
     "//flutter/tests/defines_config_fixture/trimmed:BUILD.bazel",
