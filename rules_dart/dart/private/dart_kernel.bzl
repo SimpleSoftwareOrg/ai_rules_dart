@@ -1978,6 +1978,7 @@ def modular_executable_kernel(
             packages = entry_packages,
             dep_kmods = dep_outline_closure,
             extra_inputs = cross_pkg_srcs,
+            dep_library_digests = dep_library_digests(dep_kernels),
             list_closure = list_closure,
         ),
         kernel_module_outputs(

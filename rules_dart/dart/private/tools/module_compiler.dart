@@ -2207,13 +2207,15 @@ class Compiler {
       }
       Set<String>? lookedUp;
       final exportsFrom = <String>{};
+      final onlyImported = <Library>{};
       if (leftOut.isEmpty && listed.isNotEmpty) {
         final dirOf = <Uri, String>{
           for (final MapEntry(key: String dir, value: Uri dill)
               in outlineOf.entries)
             dill: dir,
         };
-        final names = <String>{};
+        // The program's `main`, which the linked library may re-export.
+        final names = <String>{if (linkedMain != null) 'main'};
         var complete = true;
         for (final Library library in own) {
           final _LibraryUses? uses = usesIn(library);
@@ -2238,13 +2240,20 @@ class Compiler {
           // A library that re-exports a dependency's library exports each
           // name it gains: the whole of that module's names counts.
           for (final LibraryDependency dependency in library.dependencies) {
-            if (!dependency.isExport) continue;
-            final Uri target = dependency.targetLibrary.importUri;
-            if (dirOf[fromDill[target]] case final String dir) {
-              exportsFrom.add(dir);
+            final Library target = dependency.targetLibrary;
+            if (dirOf[fromDill[target.importUri]] case final String dir) {
+              if (dependency.isExport) exportsFrom.add(dir);
+              if (listed.containsKey(dir)) onlyImported.add(target);
             }
           }
         }
+        // A name looked up that the library exports is in a shard the module
+        // reads, which changes when the library goes. When there is none,
+        // only the library's digest tells whether the import still resolves.
+        onlyImported.removeWhere(
+          (library) =>
+              exportedNames(library).any((entry) => names.contains(entry.name)),
+        );
         // A source with no text (none should be) leaves every dependency's
         // outline governing.
         if (complete) lookedUp = names;
@@ -2308,6 +2317,7 @@ class Compiler {
           {...named, ...constantClasses, if (linkedMain != null) linkedMain},
           names,
           exportsFrom,
+          onlyImported,
           listed,
           fromDill,
           outlineOf,
@@ -3147,9 +3157,10 @@ class Compiler {
   ///    its libraries, the module, the digest of every library [used] does
   ///    not name, and every name shard it does not name: Bazel then reruns
   ///    the compile only when the outline of a library it used changes, a
-  ///    name it looks up is added or removed, an extension the module
-  ///    exports changes (`.extensions`), or the module gains or loses a
-  ///    source (`.libraries`);
+  ///    name it looks up is added or removed, or an extension the module
+  ///    exports changes (`.extensions`). A source the module gains or loses
+  ///    matters only through these, and each shard says how many there are,
+  ///    so `.libraries` is named too;
   ///  * the library digests and name shards only, when [used] is not known,
   ///    or names a library with no digest of its own, or the compile read a
   ///    staged source: the module itself then stands for all of them;
@@ -3201,6 +3212,7 @@ class Compiler {
     final Set<int>? usedShards = used!.shards;
     return [
       dir,
+      '$root/.libraries',
       ...digests((key) => !usedKeys.contains(key)),
       if (usedShards != null) ...names((i) => !usedShards.contains(i)),
     ];
@@ -3240,12 +3252,15 @@ class Compiler {
   /// module, compiled as one, kept each of those up to date. What a library
   /// re-exports is not used through it: an importer that uses a declaration
   /// a barrel re-exports names the declaration itself, and the names the
-  /// barrel exports are in the name shards.
+  /// barrel exports are in the name shards. The libraries of [onlyImported],
+  /// which the module imports and looks no name up in, are used by
+  /// themselves: without them the module does not compile.
   Map<String, _Used> _usedOfDigests(
     Request r,
     Set<Library> uses,
     Set<String> lookedUp,
     Set<String> exportsFrom,
+    Set<Library> onlyImported,
     Map<String, _Listed> listed,
     Map<Uri, Uri> fromDill,
     Map<String, Uri> outlineOf,
@@ -3294,7 +3309,7 @@ class Compiler {
           ),
     };
     if (reached == null) return out;
-    for (final Library library in {...resolved, ...reached}) {
+    for (final Library library in {...resolved, ...reached, ...onlyImported}) {
       final String? dir = dirOf[fromDill[library.importUri]];
       if (dir == null) continue;
       // The key the module that compiled the library gave it, under its
@@ -4089,10 +4104,11 @@ Map<Library, String> _digestsOf(
 ///
 /// What each library exports by name is in the name shards instead
 /// (`.names/<i>`, see [Request.nameShards]): a name added to a barrel's
-/// library changes the shard of that name, not the barrel's digest. Each
-/// extension the module exports is in `.extensions`, with each library that
-/// exports it, which every dependant reads: an extension applies to code that
-/// does not name it.
+/// library changes the shard of that name, not the barrel's digest. The
+/// first line of each shard is the number of shards: with another number, a
+/// name may be in another shard. Each extension the module exports is in
+/// `.extensions`, with each library that exports it, which every dependant
+/// reads: an extension applies to code that does not name it.
 Future<void> _writeLibraryDigests(
   Request r,
   List<Library> own,
@@ -4123,10 +4139,11 @@ Future<void> _writeLibraryDigests(
     }
   }
   final keys = r.libraryDigestKeys.toSet().toList()..sort();
+  final count = '$_shardsLine\t${r.nameShards}\n';
   final files = <String, Object>{
     for (final String key in keys) '$root/$key': content[key] ?? 'none\n',
     '$root/.libraries':
-        '$_shardsLine\t${r.nameShards}\n'
+        '$count'
         '${keys.map((key) => '$key\t${kind[key] ?? 'none'}\n').join()}',
   };
   final shards = List.generate(r.nameShards, (_) => <String>{});
@@ -4143,7 +4160,7 @@ Future<void> _writeLibraryDigests(
     }
   }
   for (var i = 0; i < r.nameShards; i++) {
-    files['$root/$_namesDir/$i'] = _lines(shards[i]);
+    files['$root/$_namesDir/$i'] = '$count${_lines(shards[i])}';
   }
   files['$root/$_extensionsFile'] = _lines(extensions);
   await _writeFiles(files);
@@ -4201,7 +4218,8 @@ Future<void> _writeFiles(Map<String, Object> files) async {
   }
 }
 
-/// The first line of `.libraries`: the number of name shards.
+/// The first line of `.libraries` and of each name shard: the number of name
+/// shards.
 const _shardsLine = '.shards';
 
 /// Where a module's name shards are, below its digests.

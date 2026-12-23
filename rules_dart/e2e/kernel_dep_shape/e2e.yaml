@@ -68,6 +68,52 @@ commands:
     expect:
       output_contains:
         - "api 43 10"
+  # A library `//api` gains reruns no dependant that looks none of its names
+  # up; one that imports it must notice when it goes, though it uses nothing
+  # of it.
+  - name: a library nothing imports recompiles no dependant
+    run: bazel build --disk_cache= --subcommands //pkg:api_app
+    write_files:
+      api/lib/fresh.dart: |
+        library;
+    replace_in_files:
+      api/BUILD.bazel:
+        - find: '        "lib/other.dart",'
+          replace: "        \"lib/fresh.dart\",\n        \"lib/other.dart\","
+    expect:
+      output_contains:
+        - "Compiling Dart kernel module api/api.kmod"
+      output_not_contains:
+        - "Compiling Dart kernel module pkg/uses_api.kmod"
+        - "Compiling Dart kernel module pkg/api_app.entry.kmod"
+  - name: an entry imports it
+    run: bazel run //pkg:api_app
+    replace_in_files:
+      pkg/bin/use_api.dart:
+        - find: "import 'package:pkg/uses_api.dart';"
+          replace: "import 'package:api/fresh.dart';\nimport 'package:pkg/uses_api.dart';"
+    expect:
+      output_contains:
+        - "api 43 10"
+  - name: a library an entry imports and does not use is missed when it goes
+    run: bazel build //pkg:api_app
+    replace_in_files:
+      api/BUILD.bazel:
+        - find: '        "lib/fresh.dart",'
+          replace: ""
+    expect:
+      non_zero: true
+      output_contains:
+        - "package:api/fresh.dart"
+  - name: it comes back
+    run: bazel run //pkg:api_app
+    replace_in_files:
+      api/BUILD.bazel:
+        - find: '        "lib/other.dart",'
+          replace: "        \"lib/fresh.dart\",\n        \"lib/other.dart\","
+    expect:
+      output_contains:
+        - "api 43 10"
   # Adding a dependency at the bottom of the graph whose outline is not read
   # above must not recompile upper library modules or the entry module, thanks
   # to `.kmod.closure` being listed in `unused_inputs_list`.
