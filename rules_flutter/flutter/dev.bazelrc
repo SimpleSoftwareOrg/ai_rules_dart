@@ -1,6 +1,7 @@
 # Bazel settings for the local edit loop (edit a file, rebuild, repeat) and
-# local macOS/iOS builds. They are opt-in: each applies only under
-# `--config=dev`, leaving CI and remote builds untouched.
+# local macOS/iOS builds. They are opt-in: each applies only under its own
+# config, `--config=dev` or `--config=fast_tests`, leaving CI and remote builds
+# untouched.
 #
 # Import it from your own `.bazelrc` (after `rules_dart`'s `dev.bazelrc` if
 # you use it):
@@ -24,3 +25,17 @@
 #   - Clean Objective-C pods (`e2e/ios_pods`, 62 ObjcCompile, 8 pairs): 41.94 -> 7.78 s (-82.1%)
 # Clear the cache with `bazel clean` if a stale module ever causes errors.
 build:dev --strategy=ObjcCompile=local
+
+# Start widget tests from a framework that is compiled already, so a test run
+# after an edit does not compile it again. Measured on hosted Linux runners
+# (4 CPUs, 16 GB), one widget test after an edit of the library it tests, 12 pairs:
+#   - Flutter 3.47.9: 2.18 -> 1.50 s (-31%); `flutter test` 3.33 s
+#   - Flutter 3.50.3: 2.06 -> 1.36 s (-34%); `flutter test` 3.25 s
+# It costs 252 MB on disk instead of 72 MB, 125 to 180 MB more memory for each
+# running test, and about 8 s more on a first build. Leave it off on a machine
+# with under 2 GB of RAM per CPU. No effect on Windows.
+#
+# Not in `dev`: the label needs `bazel_dep(name = "ai_rules_flutter",
+# repo_name = "rules_flutter")`, and with another name the config fails.
+# To have it always, put `build --config=fast_tests` in `.bazelrc.user`.
+build:fast_tests --@rules_flutter//flutter:test_snapshot_kind=compiled

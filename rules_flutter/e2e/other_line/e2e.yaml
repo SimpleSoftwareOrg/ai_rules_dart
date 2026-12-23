@@ -12,6 +12,28 @@ commands:
   - name: test_other
     run: bazel test --target_pattern_file=other.txt --skip_incompatible_explicit_targets --test_output=errors
     min_tests_executed: 2
+  # The opt-in compiled framework snapshot on this line: widget and golden tests pass on it, a failing
+  # test names its file and line, and coverage counts the library's lines.
+  - name: compiled_snapshot
+    os: [linux]
+    run: bazel test //:widget_test //:golden_test --@rules_flutter//flutter:test_snapshot_kind=compiled --test_output=errors
+    min_tests_executed: 2
+  - name: compiled_snapshot_failing_test
+    os: [linux]
+    run: bazel test //:failing_test --@rules_flutter//flutter:test_snapshot_kind=compiled --test_output=errors
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Found 0 widgets with text "2"'
+        - 'test/failing_test.dart:11:5'
+  - name: compiled_snapshot_coverage
+    os: [linux]
+    run: bazel coverage //:widget_test --@rules_flutter//flutter:test_snapshot_kind=compiled --nocache_test_results --test_output=all
+    min_tests_executed: 1
+    expect:
+      exit_code: 0
+      output_not_contains:
+        - 'no library that coverage counts was loaded'
   - name: linux_app
     os: [linux]
     run: bazel build //:linux

@@ -40,6 +40,36 @@ flutter_test(
     ],
 )
 
+# Not on Windows: without a runfiles tree, Bazel's default there, the test does not find its golden.
+flutter_test(
+    name = "golden_test",
+    package_name = "other_line",
+    main = "test/golden_test.dart",
+    pubspec = "pubspec.yaml",
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+# Fails on purpose: `e2e.yaml` runs it on the compiled framework snapshot and reads its message.
+flutter_test(
+    name = "failing_test",
+    package_name = "other_line",
+    main = "test/failing_test.dart",
+    pubspec = "pubspec.yaml",
+    tags = ["manual"],
+    deps = [
+        ":lib",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
 # The release web build (`bazel test` builds it in release mode): dart2js, the icon font shaken.
 flutter_web_app(
     name = "web",
