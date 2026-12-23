@@ -29,16 +29,22 @@ void _mirror(Directory source, Directory destination, String relative) {
   destination.createSync(recursive: true);
   for (final FileSystemEntity entry in source.listSync(followLinks: false)) {
     final String name = _basename(entry.path);
-    final String childRelative = relative.isEmpty ? name : '$relative/$name';
+    final childRelative = relative.isEmpty ? name : '$relative/$name';
     if (childRelative ==
         'bin/snapshots/dart_runtime_service_vm.dart.snapshot') {
       continue;
     }
-    final String target = '${destination.path}/$name';
-    if (entry is Directory) {
-      _mirror(entry, Directory(target), childRelative);
+    final target = '${destination.path}/$name';
+    // `flutter.toolchain(local_path = ...)` links the SDK's files and
+    // directories. `File.copySync` refuses a link on Windows and says that it
+    // cannot find the file.
+    final String real = entry is Link
+        ? entry.resolveSymbolicLinksSync()
+        : entry.path;
+    if (FileSystemEntity.isDirectorySync(real)) {
+      _mirror(Directory(real), Directory(target), childRelative);
     } else {
-      File(entry.path).copySync(target);
+      File(real).copySync(target);
     }
   }
 }
