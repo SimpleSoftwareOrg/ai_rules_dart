@@ -3428,6 +3428,49 @@ int count() {
       ]);
     });
 
+    // The kernel names the constructors that a file's constants called, and the
+    // front end lists them in the order it evaluated them.
+    test('a library whose constants another library reads', () async {
+      const constants = '''
+enum Mode { on, off }
+
+class Pad {
+  const Pad(this.value);
+
+  final int value;
+}
+
+class Style {
+  static const pad = Pad(4);
+}
+''';
+      _write('kseq/lib/style.dart', '''
+part 'style_part.dart';
+
+$constants
+int inStyle() {
+  return 0;
+}
+''');
+      final String inPart = constants.replaceAllMapped(
+        RegExp('Mode|Pad|Style'),
+        (match) => 'Part${match[0]}',
+      );
+      _write('kseq/lib/style_part.dart', "part of 'style.dart';\n\n$inPart");
+      // Before `style.dart` by name, so a compile of both evaluates `pad` first.
+      _write('kseq/lib/app.dart', '''
+import 'style.dart';
+
+int inApp() {
+  return Style.pad.value + PartStyle.pad.value;
+}
+''');
+      final List<String> states = await compareEdits([
+        () => _edit('kseq/lib/style.dart', 'return 0', 'return 1'),
+      ]);
+      expect(states, ['module-fresh', 'module-kept']);
+    });
+
     test('keeps no module with --keep-module-min-sources=0', () async {
       final _Worker worker = await _Worker.start(
         flags: ['--worker-timing', '--keep-module-min-sources=0'],

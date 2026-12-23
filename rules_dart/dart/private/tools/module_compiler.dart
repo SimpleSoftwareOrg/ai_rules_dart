@@ -2354,7 +2354,7 @@ class Compiler {
           : null;
       _Written? written;
       await compiler.context.runInContext((_) async {
-        _makeStable(component, compiled);
+        _makeStable(component, compiled, fileOf);
         if (!r.entry) component.setMainMethodAndMode(null, true);
         if (linkedMainProcedure != null) {
           component.setMainMethodAndMode(linkedMainProcedure.reference, true);
@@ -4705,7 +4705,15 @@ Uint8List _nativeAssetsKernel(String path) {
 /// outline's, were named when they were read, and sorting and naming every
 /// library of the closure cost each request time in proportion to the
 /// closure, not to the module.
-void _makeStable(Component component, List<Library> compiled) {
+///
+/// The constructors a file's constants call are sorted too: the front end lists
+/// them as it evaluates the constants, and a constant that another library
+/// reads is evaluated earlier when that library is compiled as well.
+void _makeStable(
+  Component component,
+  List<Library> compiled,
+  Uri Function(Uri) fileOf,
+) {
   final Set<Library> mine = compiled.toSet();
   final List<Library> all = component.libraries;
   final List<int> slots = [
@@ -4726,6 +4734,13 @@ void _makeStable(Component component, List<Library> compiled) {
   for (final Library library in sorted) {
     library.additionalExports.sort();
     library.problemsAsJson?.sort();
+    for (final Uri file in Compiler._filesOf(library, fileOf)) {
+      final Source? source = component.uriToSource[file];
+      if (source?.constantCoverageConstructors case final constructors?) {
+        final List<Reference> inOrder = constructors.toList()..sort();
+        source!.constantCoverageConstructors = inOrder.toSet();
+      }
+    }
   }
 }
 
