@@ -18,7 +18,7 @@ commands:
     min_tests_executed: 1
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 7
+    min_tests_executed: 9
   - name: test filter selects one case
     run: bazel test //:tags_test --test_filter='slow' --test_output=errors
     min_tests_executed: 1
@@ -42,3 +42,13 @@ commands:
   - name: web widget test in headless Chrome
     run: bazel test //:web_widget_test --test_output=errors
     min_tests_executed: 1
+  # `low` stops listing a source that the libraries over it list too: they
+  # must run again and compile it, or no module of the test defines it.
+  - name: two libraries of one package list one source
+    run: bazel test //split:all --test_output=errors
+  - name: the lower library stops listing it
+    run: bazel test //split:all --test_output=errors
+    replace_in_files:
+      - path: split/BUILD.bazel
+        from: '        "lib/both.dart",  # low'
+        to: ""
