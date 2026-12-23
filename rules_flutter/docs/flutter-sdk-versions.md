@@ -17,8 +17,8 @@ sha256.
 ## Release lines
 
 The tables list three stable lines: 3.47.9, the default, and the older patch
-3.47.7 (`flutter.toolchain(flutter_version = "3.47.7")`), 3.50.3 and 3.50.1, the
-current stable line (`flutter.toolchain(flutter_version = "3.50.3")`), and
+3.47.7 (`flutter.toolchain(flutter_version = "3.47.7")`), 3.50.4, 3.50.3 and
+3.50.1, the current stable line (`flutter.toolchain(flutter_version = "3.50.4")`), and
 3.44.8, for apps not yet on 3.47 (`flutter.toolchain(flutter_version =
 "3.44.8")`; the 3.44 line is held at the release its users run, not its newest
 patch). The

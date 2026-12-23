@@ -28,8 +28,9 @@ issue #64; `e2e/oldest_line` selects it). A patch
 replaces its minor's earlier rows, except on the 3.44 line, which is held at
 3.44.8, the release its customers run (the owner's word of 2026-12-09; 3.44.9,
 listed in 0.49.0, was replaced by it): a newer 3.44 patch is not listed.
-Until the owner says the older rows may go, 3.50.3 and 3.47.9 are listed beside
-the 3.50.1 and 3.47.7 they would replace (#390): projects pin those. A new minor does not drop the oldest listed
+Until the owner says the older rows may go, 3.50.4, 3.50.3 and 3.47.9 are
+listed beside the 3.50.3, 3.50.1 and 3.47.7 they would replace (#390, #1548):
+projects pin those. A new minor does not drop the oldest listed
 line by itself: a line is dropped only on the owner's word, and then its rows,
 its `FLUTTER_SDK_LINES` entry and the `assets_tool/api_<line>` directory it
 alone names go, and `e2e/other_line` is deleted (with one line listed there is
@@ -41,7 +42,7 @@ rules_dart's Dart 3.12 support (its `front_end_compat/sdk_3_12` and
 **Which release is the default**: the customers' line, not the newest listed
 release, until the owner says otherwise (his choice of 2026-11-29: "Back to
 3.13.5 / 3.47.7"), at its newest listed patch. Today that is Flutter 3.47.9
-(since #390), and 3.47.7, 3.50.3 and 3.50.1 are listed and selectable beside it. So a new release is listed without becoming the default:
+(since #390), and 3.47.7, 3.50.4, 3.50.3 and 3.50.1 are listed and selectable beside it. So a new release is listed without becoming the default:
 the `MODULE.bazel`, README and app-file items below that say "the default" run
 only when the owner moves the customers' line. `e2e/other_line` selects the
 listed line that is not the default (today 3.50.3), and the workspaces that
