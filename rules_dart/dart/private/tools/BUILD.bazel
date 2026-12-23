@@ -18,6 +18,7 @@ exports_files(
     [
         "noop.dart",
         "runner_training_test.dart",
+        "suite_host.dart",
     ],
     visibility = ["//visibility:public"],
 )

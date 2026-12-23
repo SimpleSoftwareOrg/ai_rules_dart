@@ -96,20 +96,35 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. Whether `dart_test` starts each test from an app-JIT snapshot of
+# `package:test`'s own code (the suite host), so the VM does not compile that
+# code again in every test. A test that cannot use the host runs as without the
+# flag: one with code assets or its own `defines`, one under `bazel coverage` or
+# `--debug`, and every test on a Windows host or for another platform. A test
+# that calls `exit()` fails with and without the host, but its report loses its
+# last events more often with it. To turn it on, put
+#   common --@rules_dart//dart:test_suite_host
+# in `.bazelrc`.
+bool_flag(
+    name = "test_suite_host",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Whether an app-JIT snapshot training (`dart_binary(compile_mode = "jit-snapshot")`
-# and the `package:test` runner snapshot) may fall back to a private scratch
-# directory when the keyed training path is unavailable (see
+# and the snapshots of the `package:test` runner and suite host) may fall back to
+# a private scratch directory when the keyed training path is unavailable (see
 # `app_jit_snapshot.dart`). Off by default: the fallback trains different bytes
 # under the same action key, so one host's state would leak into shared outputs.
 # When the path is blocked, the action fails and names the blocker instead;
 # remove the entry, or pass this flag to allow the fallback whose bytes are not
 # reproducible:
 #   bazel build //... --@rules_dart//dart:jit_snapshot_fallback=true
-# The flag is part of both snapshot actions' command lines, so builds that allow
+# The flag is part of every training action's command line, so builds that allow
 # the fallback and builds that do not have different action keys. A
 # fallback-trained snapshot stays cached under the same action key (in the local
 # action cache and the output tree) until `bazel clean`, so a build after the
-# host is fixed keeps the fallback bytes. With the flag on, both snapshot
+# host is fixed keeps the fallback bytes. With the flag on, the training
 # actions carry `no-cache`, so they are never uploaded to or served from
 # a disk or remote cache.
 bool_flag(
@@ -192,7 +207,7 @@ bool_flag(
 # default; `--@rules_dart//dart:jit_snapshot_fallback=true` allows the
 # non-reproducible private-scratch fallback instead. Must be above 0:
 #   bazel build //... --@rules_dart//dart:jit_snapshot_lock_timeout=20
-# The flag reaches both snapshot actions' command lines only when it differs
+# The flag reaches the training actions' command lines only when it differs
 # from the default, so the action key follows a non-default deadline.
 # The Android API level a build hook targets (`targetNdkApi` in its input):
 # the app's minSdk, as `flutter build` passes it. 24 is Flutter 3.47's

@@ -131,6 +131,7 @@ Compiles a test to the kernel that `dart_test` runs under the `package:test` run
 | `code_assets_from_deps` | `BOOLEAN` | No | `True` | Whether to take the native code assets of `deps`: the outputs of their packages' build hooks, and their `code_assets`. Defaults to `True`. Leave this on for a test that runs the native packages it depends on. Turn it off for a pure-Dart `dart_test` that imports packages for their Dart API (such as `package:drift` with a mock or custom executor) without loading their native libraries at runtime: no build hook then runs. |
 | `defines` | `STRING_LIST` | No | `[]` | Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time compile, so `String.fromEnvironment` resolves to it. Set these here rather than at run time: the test's `main` is compiled to a kernel during the build, and environment declarations are resolved by the front end at that point — the VM cannot supply them later. |
 | `deps` | `LABEL_LIST` | No | `[]` | `dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`. |
+| `kind` | `STRING` | No | `"runner"` | Experimental. What the kernel is for: `runner` (default), a whole program for the `package:test` runner; `suite`, a test the suite host loads, linked against the shared base kernel of `package:test`; `suite_host`, the suite host itself, a program that holds that base kernel. |
 | `language_version` | `STRING` | No | `""` | Dart language version of the package this executable is part of, in `<major>.<minor>` form. Emitted as the package's `languageVersion` in the generated `package_config.json`, so the entrypoint compiles, analyzes and is format-checked at it. For an executable whose Bazel package has no `dart_library` to state it. Must equal the version a `dart_library` of the same package states. Set this or `package`, not both. |
 | `package` | `LABEL` | No | `None` | A `dart_package_metadata` declaring this Dart package's `package_name` and `language_version`. Mutually exclusive with the inline `package_name` / `language_version` attributes: set `package` to state those facts once for every rule building this package, or set them inline, but never both. Referencing a target is what lets rules in *different* BUILD files share one declaration, which a macro cannot do. |
 | `package_name` | `STRING` | No | `""` | The Dart package this executable is part of. Optional: set it (or `language_version`, or `package`) only to make this target a member of a package rooted at its Bazel package directory, as a `dart_library` there would be; left unset, the target contributes no package and its entrypoint takes the version of the package whose root contains it. Defaults to the last component of the Bazel package path when only `language_version` is set. Must agree with every package in `deps` that shares its name or root. Set this or `package`, not both. |
@@ -154,6 +155,7 @@ load("@rules_dart//dart:utils.bzl", "dart_test_package")
 | `library` | `LABEL` | Yes | — | The `package:test` `dart_library`. |
 | `runner` | `LABEL` | Yes | — | A kernel-mode `dart_binary` built from `library`. |
 | `snapshot` | `LABEL` | No | `None` | A `dart_test_runner_snapshot` of `runner`. Its snapshot runs in place of the kernel when one was built. |
+| `suite_host` | `LABEL` | No | `None` | Experimental. The `dart_test_suite_host` tests start from, or None while `//dart:test_suite_host` is off. |
 
 ## `dart_test_runner_binary`
 
@@ -1504,7 +1506,7 @@ A list: `["--keep-module-min-sources=..."]` for the pool.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_link_action")
 
-kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None)
+kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None, append_base = None)
 ```
 
 Links an executable's or base module's kernel from reachable module kernels.
@@ -1526,6 +1528,7 @@ SDK as an input unless `platform_dill` is provided.
 | `base_keys` | No | `None` | Optional `.keys` File listing `<kmod>:<dill>` SCCs already present in a shared base `.dill` (to skip emitting into `output`). |
 | `write_keys` | No | `None` | Optional `.keys` File to write the emitted `<kmod>:<dill>` keys to. |
 | `platform_dill` | No | `None` | Optional platform `.dill` File to prepend as the first sub-component in `output`. |
+| `append_base` | No | `None` | Experimental. Optional base `.dill` File to write after the delta, so `output` is a whole program that holds exactly that base. |
 
 ## `kernel_mnemonic`
 

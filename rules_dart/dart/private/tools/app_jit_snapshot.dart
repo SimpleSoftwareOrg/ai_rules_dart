@@ -10,7 +10,7 @@
 // Usage:
 //   dart app_jit_snapshot.dart --dart=<dart> --snapshot=<out> \
 //       [--dartvm=<dartvm>] [--enable-asserts] [--fallback-allowed] \
-//       [--train-key=<key>] [--lock-timeout=<seconds>] \
+//       [--train-key=<key>] [--lock-timeout=<seconds>] [--off-switch=<flag>] \
 //       [--env=KEY=VALUE]... [--copy=DEST=SOURCE]... [--copy-tree=DEST=DIR]... \
 //       -- <dart arguments>
 //
@@ -100,10 +100,10 @@
 // private-scratch fallback (whose bytes are not reproducible, so builds that
 // allow it and builds that do not have different action keys; a
 // fallback-trained snapshot stays cached under the same action key until
-// `bazel clean`), or, for the
-// runner snapshot, `--@rules_dart//dart:test_runner_snapshot=false` to run
-// the kernel instead. Windows keeps the private scratch directory beside the
-// output with the one notice below. Under linux-sandbox with a hermetic
+// `bazel clean`), or, for the snapshots of tests, turn the snapshot off with
+// the build setting that `--off-switch` names (`test_runner_snapshot` for the
+// runner, `test_suite_host` for the suite host). Windows keeps the private
+// scratch directory beside the output with the one notice below. Under linux-sandbox with a hermetic
 // `/tmp` (the default on CI Linux runners) the path is private per action, so
 // host state cannot block it there; that sandbox was not executed while
 // making this change (the machine has no user namespaces), so the claim is
@@ -149,6 +149,7 @@ typedef _TrainingJob = ({
   String? snapshot,
   String? trainKey,
   int lockTimeout,
+  String offSwitch,
   List<String> dartArgs,
   bool enableAsserts,
   bool fallbackAllowed,
@@ -165,6 +166,7 @@ _TrainingJob _parseTrainArgs(List<String> argv) {
   String? snapshot;
   String? trainKey;
   int lockTimeout = defaultLockTimeoutSecs;
+  var offSwitch = 'test_runner_snapshot';
   var enableAsserts = false;
   var fallbackAllowed = false;
   final env = <String, String>{};
@@ -218,6 +220,10 @@ _TrainingJob _parseTrainArgs(List<String> argv) {
           _usage('expected seconds above 0 in $arg');
         }
         lockTimeout = secs;
+      case '--off-switch':
+        // The build setting under `//dart` that builds without this snapshot,
+        // for the message of a blocked training. The suite host passes its own.
+        offSwitch = value;
       case '--env':
         final _Pair pair = _Pair.parse(value, arg);
         env[pair.key] = pair.value;
@@ -236,6 +242,7 @@ _TrainingJob _parseTrainArgs(List<String> argv) {
     snapshot: snapshot,
     trainKey: trainKey,
     lockTimeout: lockTimeout,
+    offSwitch: offSwitch,
     dartArgs: dartArgs,
     enableAsserts: enableAsserts,
     fallbackAllowed: fallbackAllowed,
@@ -267,6 +274,7 @@ void _trainFromArgs(_TrainingJob job) {
       snapshot: snapshot,
       trainKey: job.trainKey,
       lockTimeout: job.lockTimeout,
+      offSwitch: job.offSwitch,
       dartArgs: dartArgs,
       enableAsserts: job.enableAsserts,
       fallbackAllowed: job.fallbackAllowed,
@@ -297,7 +305,7 @@ Never _usage(String problem) {
     'usage: dart app_jit_snapshot.dart --dart=<dart> '
     '--snapshot=<out> [--dartvm=<dartvm>] [--enable-asserts] '
     '[--fallback-allowed] [--train-key=<key>] [--lock-timeout=<seconds>] '
-    '[--env=K=V]... '
+    '[--off-switch=<flag>] [--env=K=V]... '
     '[--copy=D=S]... [--copy-tree=D=DIR]... -- <dart arguments>',
   );
   exit(64);
@@ -1015,8 +1023,9 @@ void _deleteTreeNoFollow(String path) {
 /// root) must remove it, since we cannot remove another user's lock. A blocked
 /// training directory of our own names removing
 /// the entry; another user's names its owner (or root) removing it, since we
-/// cannot under `/tmp`'s sticky bit.
-void _writeUnavailableError() {
+/// cannot under `/tmp`'s sticky bit. [offSwitch] is the build setting that
+/// builds tests without this snapshot (`--off-switch=`).
+void _writeUnavailableError(String offSwitch) {
   final String remedy;
   if (_lockWaitTimedOut) {
     final holder = _lockHolderPidAtDeadline == null
@@ -1051,8 +1060,8 @@ void _writeUnavailableError() {
     '$_constantDirUnavailable. $remedy'
     '`--@rules_dart//dart:jit_snapshot_fallback=true`, which allows the '
     'private-scratch fallback whose bytes are not reproducible, or, for '
-    'tests, `--@rules_dart//dart:test_runner_snapshot=false` to run the '
-    "runner's kernel instead of its snapshot",
+    'tests, `--@rules_dart//dart:$offSwitch=false` to run them without this '
+    'snapshot',
   );
 }
 
@@ -1109,7 +1118,7 @@ int _trainInScratch({required _TrainingJob job, required File out}) {
     }
   }
   if (!Platform.isWindows && !job.fallbackAllowed) {
-    _writeUnavailableError();
+    _writeUnavailableError(job.offSwitch);
     return 1;
   }
   _warnFallback();

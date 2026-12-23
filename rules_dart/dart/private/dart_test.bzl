@@ -53,6 +53,7 @@ load(
     "executable_package_set",
     "executable_packages",
 )
+load("//dart/private:kernel_exec_link.bzl", "exec_base_dill")
 load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
 load("//dart/private:package_files.bzl", "collect_transitive_package_files")
 load("//dart/private:test_package_roots.bzl", "write_package_roots")
@@ -83,8 +84,15 @@ def _dart_test_impl(ctx):
     # The build-time compile resolves each package, and the test's own `main`
     # with any generated sibling sources (e.g. a `.mocks.dart`), where they sit.
     own = executable_package(ctx, [ctx.file.main] + ctx.files.srcs)
-    runner = _test_runner(ctx, own, dart_sdk_info)
-    kernel = _compile_test_kernel(ctx, own, bootstrap = runner != None, use_base_dill = runner != None)
+    runner_info = _test_runner(ctx, own, dart_sdk_info)
+    runner = runner_info.runner if runner_info != None else None
+    kernel = _compile_test_kernel(
+        ctx,
+        own,
+        bootstrap = runner != None,
+        use_base_dill = runner != None,
+        suite_host = getattr(runner_info, "suite_host", None),
+    )
     dill = kernel.dill
 
     # Thin launcher: run the self-contained dill with asserts enabled. The dill
@@ -134,6 +142,10 @@ def _dart_test_impl(ctx):
         runner_files = [runner, ctx.file.main] + (
             [kernel.base_dill] if kernel.base_dill != None else []
         )
+        if kernel.suite_host != None:
+            # The base kernel stays: the launcher runs `--debug` and coverage without the host.
+            env["RULES_DART_SUITE_HOST"] = runfiles_path(kernel.suite_host.snapshot, workspace_name)
+            runner_files.append(kernel.suite_host.snapshot)
     if ctx.attr.include_tags:
         env["RULES_DART_INCLUDE_TAGS"] = " && ".join(["(%s)" % t for t in ctx.attr.include_tags])
     if ctx.attr.exclude_tags:
@@ -264,7 +276,38 @@ def _coverage_map(ctx, packages):
         packages,
     )
 
-def _compile_test_kernel(ctx, own, bootstrap, use_base_dill = False):
+def _usable_suite_host(ctx, suite_host, native_assets):
+    """The suite host this test may run in, or None to run it from its own kernels.
+
+    The VM silently keeps a library the host already holds, so the host must
+    hold the very base kernel the test is linked against. Another version of a
+    library in that base cannot reach the test beside it: a package with two
+    roots in one closure fails the analysis (`modular_executable_tools`).
+
+    Args:
+      ctx: The rule context.
+      suite_host: The `DartTestSuiteHostInfo` beside the test's runner, or None.
+      native_assets: depset of the native assets the test ships. The VM looks
+        for them beside the host's snapshot, so such a test runs without it.
+
+    Returns:
+      `suite_host`, or None.
+    """
+    if suite_host == None or suite_host.snapshot == None:
+        return None
+    if native_assets or ctx.configuration.coverage_enabled:
+        return None
+
+    # The only barrier against a test that passes with an old version of a
+    # library: nothing behind it, in the link, the launcher or the VM, would
+    # notice another base. It also leaves out a test with its own `defines`,
+    # whose libraries, and so its base, are compiled for it alone.
+    base_dill, _, _ = exec_base_dill(linked_kernels(ctx.attr.deps))
+    if base_dill == None or base_dill != suite_host.base_dill:
+        return None
+    return suite_host
+
+def _compile_test_kernel(ctx, own, bootstrap, use_base_dill = False, append_base = False, suite = False, suite_host = None):
     """Compiles a test's `main` to the kernel that a test runs from.
 
     `dart_test` and `dart_test_kernel` both compile through here, so the kernel
@@ -281,11 +324,17 @@ def _compile_test_kernel(ctx, own, bootstrap, use_base_dill = False):
       use_base_dill: Whether to link `dill` in modular mode as a delta against a
         shared `base_dill` provided by `deps` (e.g. `package:test`), returning
         that `base_dill` in the result struct.
+      append_base: Whether to write the `base_dill` after the delta: a whole
+        program.
+      suite: Whether the kernel is loaded by the suite host.
+      suite_host: The `DartTestSuiteHostInfo` to load the kernel with, where
+        the test can (see `_usable_suite_host`), or None.
 
     Returns:
-      `struct(dill, base_dill, runtime_libs)`: the kernel `.dill` File, the
-      shared `base_dill` File (or `None`), and the code-asset libraries that
-      ship in runfiles beside it.
+      `struct(dill, base_dill, runtime_libs, suite_host)`: the kernel `.dill`
+      File, the shared `base_dill` File (or `None`), the code-asset libraries
+      that ship in runfiles beside it, and the `suite_host` it runs in (or
+      `None`).
     """
     if ctx.attr.code_assets_from_deps:
         hook_err = executable_hook_error(ctx.label, own)
@@ -303,7 +352,17 @@ def _compile_test_kernel(ctx, own, bootstrap, use_base_dill = False):
         resolved_assets = native_assets,
         closure = own.closure,
     )
-    return _compile_modular_test_kernel(ctx, own, bootstrap, kernel_tools, native_assets, use_base_dill = use_base_dill)
+    suite_host = _usable_suite_host(ctx, suite_host, native_assets)
+    return _compile_modular_test_kernel(
+        ctx,
+        own,
+        bootstrap,
+        kernel_tools,
+        native_assets,
+        kernel_link_options(use_base_dill = use_base_dill, append_base = append_base),
+        suite = suite or suite_host != None,
+        suite_host = suite_host,
+    )
 
 def _test_native_assets(ctx, native_assets, dill):
     """Writes the code-asset mapping a test's kernel embeds, and bundles its libraries.
@@ -357,7 +416,7 @@ def _test_kernel_output(ctx, bootstrap):
         )
     return ctx.actions.declare_file(ctx.label.name + ".dill")
 
-def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_base_dill = False):
+def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, link, suite, suite_host):
     """Compiles a test's entry module and links it: the one way a test's kernel is built.
 
     The entry module holds only the test (or its bootstrap) and the test's own
@@ -372,15 +431,18 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
       tools: The exec kernel tools, from `modular_executable_tools`.
       native_assets: depset of the native assets the test ships. Their
         mapping is embedded in the entry module, against the linked `dill`.
-      use_base_dill: Whether to link `dill` as a delta against a shared `base_dill`.
+      link: The struct from `kernel_link_options()`.
+      suite: Whether the kernel is loaded by the suite host, which looks its
+        bootstrap's `main` up.
+      suite_host: The `DartTestSuiteHostInfo` the kernel runs in, or None.
 
     Returns:
-      `struct(dill, base_dill, runtime_libs)`, as `_compile_test_kernel` returns.
+      The struct `_compile_test_kernel` returns.
     """
     dill = _test_kernel_output(ctx, bootstrap)
     native_assets_yaml, runtime_libs = _test_native_assets(ctx, native_assets, dill)
     if bootstrap:
-        entry_files = [_write_modular_bootstrap(ctx, getattr(tools, "entry_point", None)), ctx.file.main]
+        entry_files = [_write_modular_bootstrap(ctx, getattr(tools, "entry_point", None), suite), ctx.file.main]
     else:
         entry_files = [ctx.file.main]
     base_dill = modular_executable_kernel(
@@ -391,13 +453,18 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, use_
         linked_kernels(ctx.attr.deps),
         dill,
         kernel_compile_settings(product = False),
-        kernel_link_options(use_base_dill = use_base_dill),
+        link,
         own_defines = ctx.attr.defines,
         native_assets = native_assets_yaml,
     )
-    return struct(dill = dill, base_dill = base_dill, runtime_libs = runtime_libs)
+    return struct(
+        dill = dill,
+        base_dill = base_dill,
+        runtime_libs = runtime_libs,
+        suite_host = suite_host,
+    )
 
-def _write_modular_bootstrap(ctx, entry_point = None):
+def _write_modular_bootstrap(ctx, entry_point, suite):
     """Writes the modular entrypoint: the runner's bootstrap, importing the test by URI.
 
     The monolithic bootstrap imports the test by a path relative to itself. A
@@ -409,6 +476,8 @@ def _write_modular_bootstrap(ctx, entry_point = None):
     Args:
       ctx: The rule context.
       entry_point: The struct from `entry_point_library`, or None.
+      suite: Whether the suite host looks `main` up. The VM lets it only where
+        `main` is marked as an entry point.
 
     Returns:
       The bootstrap File.
@@ -419,13 +488,23 @@ def _write_modular_bootstrap(ctx, entry_point = None):
         content = _BOOTSTRAP.format(
             test = ctx.file.main.short_path,
             import_path = entry_point.uri if entry_point != None else entry_source_uri(ctx.file.main.short_path),
+            pragma = "@pragma('vm:entry-point')\n" if suite else "",
         ),
     )
     return bootstrap
 
 def _dart_test_kernel_impl(ctx):
     own = executable_package(ctx, [ctx.file.main] + ctx.files.srcs)
-    dill = _compile_test_kernel(ctx, own, bootstrap = True).dill
+    kind = ctx.attr.kind
+    kernel = _compile_test_kernel(
+        ctx,
+        own,
+        bootstrap = kind != "suite_host",
+        use_base_dill = kind != "runner",
+        append_base = kind == "suite_host",
+        suite = kind == "suite",
+    )
+    dill = kernel.dill
     test_path = _test_path(ctx)
 
     # The runner's `--precompiled` directory: the kernel's path less the
@@ -435,9 +514,10 @@ def _dart_test_kernel_impl(ctx):
         DefaultInfo(files = depset([dill])),
         DartTestKernelInfo(
             dill = dill,
-            precompiled_dir = dill.path[:-len(suffix)],
+            precompiled_dir = dill.path[:-len(suffix)] if kind != "suite_host" else None,
             test_path = test_path,
             source = ctx.file.main,
+            base_dill = kernel.base_dill,
         ),
     ]
 
@@ -456,7 +536,7 @@ def _test_runner(ctx, own, dart_sdk_info):
       dart_sdk_info: The `DartSdkInfo` that will execute the test and runner.
 
     Returns:
-      The runner `.dill` File, or `None`.
+      The `DartTestRunnerInfo` of the dependency, or `None`.
     """
     for dep in ctx.attr.deps:
         if DartTestRunnerInfo in dep:
@@ -468,7 +548,7 @@ def _test_runner(ctx, own, dart_sdk_info):
                     "Dart SDK %s, but will be executed by Dart SDK %s. A kernel binary can " +
                     "only run on the exact Dart SDK version that compiled it."
                 ) % (ctx.label, dep.label, runner_sdk, dart_sdk_info.version))
-            return info.runner
+            return info
     if executable_has_package(own, "test"):
         fail(("%s: depends on `package:test` without listing it in " +
               "`deps`. Add the `package:test` target (e.g. " +
@@ -511,7 +591,7 @@ import 'package:test/bootstrap/vm.dart';
 
 import '{import_path}' as test;
 
-void main(List<String> _, SendPort sendPort) {{
+{pragma}void main(List<String> _, SendPort sendPort) {{
   internalBootstrapVmTest(() {{
     final Function main = test.main;
     // The runner calls `main` with no arguments. A test that reads its
@@ -679,6 +759,11 @@ dart_test_kernel = rule(
     implementation = _dart_test_kernel_impl,
     cfg = test_vm_transition,
     attrs = _SHARED_TEST_ATTRS | {
+        "kind": attr.string(
+            doc = "Experimental. What the kernel is for: `runner` (default), a whole program for the `package:test` runner; `suite`, a test the suite host loads, linked against the shared base kernel of `package:test`; `suite_host`, the suite host itself, a program that holds that base kernel.",
+            default = "runner",
+            values = ["runner", "suite", "suite_host"],
+        ),
         "deps": attr.label_list(
             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
             providers = [DartInfo],

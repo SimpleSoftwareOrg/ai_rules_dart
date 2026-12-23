@@ -35,6 +35,7 @@ load(
     "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
+    "dart_test_suite_host",
 )
 """
 
@@ -42,7 +43,9 @@ load(
 # from this same package, so the two can never be different versions. Built
 # once here and shared by every test that depends on `package:test`. The
 # snapshot is trained on `runner_training_test.dart`, compiled against this same
-# `package:test`.
+# `package:test`. The suite host is behind a `select()`: with
+# `//dart:test_suite_host` off nothing of it is analyzed. Its targets are
+# `manual`, so that a wildcard over this package does not build them either.
 _TEST_RUNNER_BLOCK = """\
 dart_test_runner_main(name = "test_runner_main")
 
@@ -65,11 +68,38 @@ dart_test_runner_snapshot(
     training = ":runner_training",
 )
 
+dart_test_kernel(
+    name = "suite_host_kernel",
+    kind = "suite_host",
+    main = "@rules_dart//dart/private/tools:suite_host.dart",
+    tags = ["manual"],
+    deps = [":{library}"],
+)
+
+dart_test_kernel(
+    name = "suite_host_training",
+    kind = "suite",
+    main = "@rules_dart//dart/private/tools:runner_training_test.dart",
+    tags = ["manual"],
+    deps = [":{library}"],
+)
+
+dart_test_suite_host(
+    name = "suite_host",
+    host = ":suite_host_kernel",
+    tags = ["manual"],
+    training = ":suite_host_training",
+)
+
 dart_test_package(
     name = "test",
     library = ":{library}",
     runner = ":test_runner",
     snapshot = ":test_runner_snapshot",
+    suite_host = select({{
+        "@rules_dart//dart/private:test_suite_host_on": ":suite_host",
+        "//conditions:default": None,
+    }}),
     visibility = ["//visibility:public"],
 )
 """.format(library = _TEST_LIBRARY)
@@ -241,6 +271,7 @@ load(
     "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
+    "dart_test_suite_host",
 )
 """
 
@@ -266,11 +297,38 @@ dart_test_runner_snapshot(
     training = ":runner_training",
 )
 
+dart_test_kernel(
+    name = "suite_host_kernel",
+    kind = "suite_host",
+    main = "@rules_dart//dart/private/tools:suite_host.dart",
+    tags = ["manual"],
+    deps = ["{merged}"],
+)
+
+dart_test_kernel(
+    name = "suite_host_training",
+    kind = "suite",
+    main = "@rules_dart//dart/private/tools:runner_training_test.dart",
+    tags = ["manual"],
+    deps = ["{merged}"],
+)
+
+dart_test_suite_host(
+    name = "suite_host",
+    host = ":suite_host_kernel",
+    tags = ["manual"],
+    training = ":suite_host_training",
+)
+
 dart_test_package(
     name = "test",
     library = "{merged}",
     runner = ":test_runner",
     snapshot = ":test_runner_snapshot",
+    suite_host = select({{
+        "@rules_dart//dart/private:test_suite_host_on": ":suite_host",
+        "//conditions:default": None,
+    }}),
     visibility = ["//visibility:public"],
 )
 """

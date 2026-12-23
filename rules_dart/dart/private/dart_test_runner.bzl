@@ -61,6 +61,16 @@ key (in the local action cache and the output tree) until `bazel clean`, so a
 build after the host is fixed keeps the fallback bytes. With the flag on, both
 snapshot actions carry `no-cache`, so they are never uploaded to or served
 from a disk or remote cache.
+
+The runner spawns each test in an isolate group of its own, where nothing of its
+snapshot can be used, so the VM compiles `package:test`'s code again in every
+test. With `//dart:test_suite_host` on, the spoke keeps one more snapshot, the
+suite host (`dart_test_suite_host`): the suite side of `package:test`, trained
+under the same rules, which loads the test's own kernel. The runner spawns it in
+place of that kernel. The VM keeps the host's copy of a library even where the
+test brings another version, so a test runs in the host only when it is linked
+against the base kernel the host holds (see `_usable_suite_host` in
+`dart_test.bzl`), and its link compares the digests of both.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -69,7 +79,7 @@ load("//dart/private:common.bzl", "JIT_SNAPSHOT_LOCK_TIMEOUT_DEFAULT", "jit_trai
 load("//dart/private:dart_compile.bzl", "jit_tool_entry")
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect")
 load("//dart/private:dart_kernel.bzl", "DartKernelInfo", "dart_kernel_module_aspect")
-load("//dart/private:test_runner_info.bzl", _DartTestRunnerInfo = "DartTestRunnerInfo", _DartTestRunnerSnapshotInfo = "DartTestRunnerSnapshotInfo")
+load("//dart/private:test_runner_info.bzl", "DartTestSuiteHostInfo", _DartTestRunnerInfo = "DartTestRunnerInfo", _DartTestRunnerSnapshotInfo = "DartTestRunnerSnapshotInfo")
 
 # rules_flutter v0.28.1 to v0.28.5 load this file from a generated
 # `flutter_test_package.bzl`. The restriction returns once a rules_flutter
@@ -83,9 +93,10 @@ DartTestKernelInfo = provider(
     doc = "A test compiled to the kernel that runs under a `package:test` runner.",
     fields = {
         "dill": "File: the kernel, declared where the runner's `--precompiled` layout expects it.",
-        "precompiled_dir": "str: the `--precompiled` directory holding `dill`, as an exec-root path.",
+        "precompiled_dir": "str or None: the `--precompiled` directory holding `dill`, as an exec-root path. None for the suite host's kernel, which is no test.",
         "test_path": "str: the test's path as the runner names it, under `precompiled_dir`.",
         "source": "File: the test's source, which the runner reads for its annotations.",
+        "base_dill": "File or None: the shared base kernel `dill` is a delta against.",
     },
 )
 
@@ -207,11 +218,12 @@ def _dart_test_package_impl(ctx):
     # in every `deps`. Without it, each test that depends on `package:test` would
     # find no module kernel for it and compile whole-program.
     forwarded = [library[DartKernelInfo]] if DartKernelInfo in library else []
+    suite_host = ctx.attr.suite_host[DartTestSuiteHostInfo] if ctx.attr.suite_host != None else None
     checked = library[DartImportCheckInfo] if DartImportCheckInfo in library else None
     return [
         library[DefaultInfo],
         library[DartInfo],
-        DartTestRunnerInfo(runner = runner, sdk_version = sdk_version),
+        DartTestRunnerInfo(runner = runner, sdk_version = sdk_version, suite_host = suite_host),
         OutputGroupInfo(_validation = checked.stamps if checked else depset()),
     ] + forwarded
 
@@ -232,9 +244,79 @@ dart_test_package = rule(
             doc = "A `dart_test_runner_snapshot` of `runner`. Its snapshot runs in place of the kernel when one was built.",
             providers = [DartTestRunnerSnapshotInfo],
         ),
+        "suite_host": attr.label(
+            doc = "Experimental. The `dart_test_suite_host` tests start from, or None while `//dart:test_suite_host` is off.",
+            default = None,
+            providers = [DartTestSuiteHostInfo],
+        ),
     },
     doc = "`package:test` as a dependency, carrying the runner built from it.",
 )
+
+def _training_lock_timeout(ctx, rule_name):
+    lock_timeout = ctx.attr._lock_timeout[BuildSettingInfo].value
+    if lock_timeout <= 0:
+        fail("%s: `//dart:jit_snapshot_lock_timeout` must be above 0, got %r" % (rule_name, lock_timeout))
+    return lock_timeout
+
+def _training_args(ctx, exec_sdk, snapshot, lock_timeout):
+    """The arguments every training starts with, up to its `--env` and `--copy` entries.
+
+    Args:
+      ctx: The rule context, carrying `_JIT_TRAINING_ATTRS`.
+      exec_sdk: The `DartSdkInfo` that trains.
+      snapshot: The snapshot File to write.
+      lock_timeout: Seconds to wait for the training lock.
+
+    Returns:
+      `struct(args, package_config, dartvm, fallback_allowed)`.
+    """
+    dartvm = sdk_dartvm(exec_sdk)
+    pkg_cfg = ctx.actions.declare_file(ctx.label.name + ".jit_package_config.json")
+    ctx.actions.write(
+        output = pkg_cfg,
+        content = '{"configVersion": 2, "packages": []}\n',
+    )
+    args = ctx.actions.args()
+    args.add(pkg_cfg, format = "--packages=%s")
+    args.add(jit_tool_entry(ctx.files._tool))
+    args.add(exec_sdk.dart, format = "--dart=%s")
+    if dartvm != None:
+        args.add(dartvm, format = "--dartvm=%s")
+    args.add(snapshot, format = "--snapshot=%s")
+    args.add("--train-key=" + jit_train_key(snapshot.short_path))
+    if lock_timeout != JIT_SNAPSHOT_LOCK_TIMEOUT_DEFAULT:
+        args.add("--lock-timeout=%d" % lock_timeout)
+    args.add("--enable-asserts")
+
+    # With the fallback allowed the trained bytes may be this host's
+    # private-scratch ones, so the action carries `no-cache` and never
+    # reaches a shared cache. Without it no dict is built and the action is as
+    # before.
+    fallback_allowed = ctx.attr._fallback[BuildSettingInfo].value
+    if fallback_allowed:
+        args.add("--fallback-allowed")
+    return struct(args = args, package_config = pkg_cfg, dartvm = dartvm, fallback_allowed = fallback_allowed)
+
+def _run_training(ctx, exec_sdk, training, snapshot, inputs, transitive_inputs, mnemonic, progress_message):
+    ctx.actions.run(
+        executable = exec_sdk.dart,
+        arguments = [training.args],
+        inputs = depset(
+            direct = ctx.files._tool + [
+                ctx.file._comma_patch,
+                training.package_config,
+                exec_sdk.dart,
+            ] + inputs + ([training.dartvm] if training.dartvm != None else []),
+            transitive = [exec_sdk.compile_files, exec_sdk.runtime_files] + transitive_inputs,
+        ),
+        outputs = [snapshot],
+        mnemonic = mnemonic,
+        progress_message = progress_message,
+        env = writable_home_env(exec_sdk.dart, snapshot),
+        execution_requirements = {"no-cache": "1"} if training.fallback_allowed else None,
+        toolchain = "//dart:exec_tools_toolchain_type",
+    )
 
 def dart_test_runner_snapshot_impl(ctx):
     """Builds the `package:test` runner snapshot, or none where it cannot be built.
@@ -273,9 +355,7 @@ def dart_test_runner_snapshot_impl(ctx):
     if mismatch != None:
         fail(mismatch)
 
-    lock_timeout = ctx.attr._lock_timeout[BuildSettingInfo].value
-    if lock_timeout <= 0:
-        fail("dart_test_runner_snapshot: `//dart:jit_snapshot_lock_timeout` must be above 0, got %r" % lock_timeout)
+    lock_timeout = _training_lock_timeout(ctx, "dart_test_runner_snapshot")
 
     runner = _runner_kernel(ctx, ctx.attr.runner)
     runner_runfiles = ctx.attr.runner[DefaultInfo].default_runfiles.files
@@ -296,31 +376,8 @@ def dart_test_runner_snapshot_impl(ctx):
     # allowed the action carries `no-cache` instead (see below), so a
     # fallback-trained snapshot is never uploaded to or served from a disk or
     # remote cache.
-    dartvm = sdk_dartvm(exec_sdk)
-    pkg_cfg = ctx.actions.declare_file(ctx.label.name + ".jit_package_config.json")
-    ctx.actions.write(
-        output = pkg_cfg,
-        content = '{"configVersion": 2, "packages": []}\n',
-    )
-    args = ctx.actions.args()
-    args.add(pkg_cfg, format = "--packages=%s")
-    args.add(jit_tool_entry(ctx.files._tool))
-    args.add(exec_sdk.dart, format = "--dart=%s")
-    if dartvm != None:
-        args.add(dartvm, format = "--dartvm=%s")
-    args.add(snapshot, format = "--snapshot=%s")
-    args.add("--train-key=" + jit_train_key(snapshot.short_path))
-    if lock_timeout != JIT_SNAPSHOT_LOCK_TIMEOUT_DEFAULT:
-        args.add("--lock-timeout=%d" % lock_timeout)
-    args.add("--enable-asserts")
-
-    # With the fallback allowed the trained bytes may be this host's
-    # private-scratch ones, so the action carries `no-cache` and never
-    # reaches a shared cache. Without it no dict is built and the action is as
-    # before.
-    fallback_allowed = ctx.attr._fallback[BuildSettingInfo].value
-    if fallback_allowed:
-        args.add("--fallback-allowed")
+    job = _training_args(ctx, exec_sdk, snapshot, lock_timeout)
+    args = job.args
     args.add("--env=DART_TEST_CONFIG=none/DartTest.yaml")
     args.add("--env=%s=events.json" % _TRAINING_ENV)
     args.add("--env=TMPDIR=.")
@@ -341,31 +398,43 @@ def dart_test_runner_snapshot_impl(ctx):
     args.add("--reporter=expanded")
     args.add("--timeout=300s")
     args.add(training.test_path)
-    ctx.actions.run(
-        executable = exec_sdk.dart,
-        arguments = [args],
-        inputs = depset(
-            direct = ctx.files._tool + [
-                ctx.file._comma_patch,
-                pkg_cfg,
-                exec_sdk.dart,
-                runner,
-                training.dill,
-                training.source,
-            ] + ([dartvm] if dartvm != None else []),
-            transitive = [exec_sdk.compile_files, exec_sdk.runtime_files, runner_runfiles],
-        ),
-        outputs = [snapshot],
+    _run_training(
+        ctx,
+        exec_sdk,
+        job,
+        snapshot,
+        inputs = [runner, training.dill, training.source],
+        transitive_inputs = [runner_runfiles],
         mnemonic = "DartTestRunnerSnapshot",
         progress_message = "Snapshotting the test runner %{label}",
-        env = writable_home_env(exec_sdk.dart, snapshot),
-        execution_requirements = {"no-cache": "1"} if fallback_allowed else None,
-        toolchain = "//dart:exec_tools_toolchain_type",
     )
     return [
         DefaultInfo(files = depset([snapshot])),
         DartTestRunnerSnapshotInfo(snapshot = snapshot),
     ]
+
+_JIT_TRAINING_ATTRS = {
+    "_tool": attr.label(
+        doc = "Every source the JIT tool imports, staged beside its entry in the action that trains the snapshot.",
+        default = "//dart/private/tools:jit_tool_srcs",
+        allow_files = True,
+    ),
+    "_comma_patch": attr.label(
+        doc = "The `comma_patch.dart` source staged beside the JIT tool's entry when training a snapshot from source. Defaults to `//dart/private/tools:comma_patch.dart`.",
+        default = "//dart/private/tools:comma_patch.dart",
+        allow_single_file = True,
+    ),
+    "_fallback": attr.label(
+        doc = "Whether `--fallback-allowed` is passed when the keyed training path is unavailable.",
+        default = "//dart:jit_snapshot_fallback",
+        providers = [BuildSettingInfo],
+    ),
+    "_lock_timeout": attr.label(
+        doc = "Seconds the training waits for the keyed training lock. Passed as `--lock-timeout=` only when it differs from the default.",
+        default = "//dart:jit_snapshot_lock_timeout",
+        providers = [BuildSettingInfo],
+    ),
+}
 
 dart_test_runner_snapshot = rule(
     implementation = dart_test_runner_snapshot_impl,
@@ -379,35 +448,89 @@ dart_test_runner_snapshot = rule(
             mandatory = True,
             providers = [DartTestKernelInfo],
         ),
-        "_tool": attr.label(
-            doc = "Every source the JIT tool imports, staged beside its entry in the action that trains the runner snapshot.",
-            default = "//dart/private/tools:jit_tool_srcs",
-            allow_files = True,
-        ),
-        "_comma_patch": attr.label(
-            doc = "The `comma_patch.dart` source staged beside the JIT tool's entry when training the runner snapshot from source. Defaults to `//dart/private/tools:comma_patch.dart`.",
-            default = "//dart/private/tools:comma_patch.dart",
-            allow_single_file = True,
-        ),
         "_enabled": attr.label(
             doc = "Build setting gating snapshot training: when off, tests run the runner's kernel instead of a trained app-JIT snapshot. Defaults to `//dart:test_runner_snapshot`.",
             default = "//dart:test_runner_snapshot",
             providers = [BuildSettingInfo],
         ),
-        "_fallback": attr.label(
-            doc = "Whether `--fallback-allowed` is passed when the keyed training path is unavailable.",
-            default = "//dart:jit_snapshot_fallback",
-            providers = [BuildSettingInfo],
-        ),
-        "_lock_timeout": attr.label(
-            doc = "Seconds the training waits for the keyed training lock. Passed as `--lock-timeout=` only when it differs from the default.",
-            default = "//dart:jit_snapshot_lock_timeout",
-            providers = [BuildSettingInfo],
-        ),
-    },
+    } | _JIT_TRAINING_ATTRS,
     toolchains = [
         "//dart:toolchain_type",
         "//dart:exec_tools_toolchain_type",
     ],
     doc = "Runs one training test under the `package:test` runner and keeps the app-JIT snapshot that run writes. Empty where exec and target SDKs differ, where the exec host is Windows, or where `--@rules_dart//dart:test_runner_snapshot=false` turns snapshots off. Fails where the keyed training path is blocked by another user's entry, or its lock stays held past `--@rules_dart//dart:jit_snapshot_lock_timeout` seconds, unless `--@rules_dart//dart:jit_snapshot_fallback=true` allows the fallback.",
+)
+
+def dart_test_suite_host_impl(ctx):
+    """Builds the suite host's snapshot, or none where it cannot be built.
+
+    Args:
+      ctx: The `dart_test_suite_host` rule context, or a fake one that a test
+        drives the action through.
+
+    Returns:
+      `[DefaultInfo, DartTestSuiteHostInfo]`.
+    """
+    target_sdk = ctx.toolchains["//dart:toolchain_type"].dart_sdk_info
+    exec_sdk = ctx.toolchains["//dart:exec_tools_toolchain_type"].dart_sdk_info
+    training = ctx.attr.training[DartTestKernelInfo]
+
+    # As for the runner's snapshot: only the VM that wrote it takes it, and a
+    # Windows path has no room for the training directory.
+    is_windows = exec_sdk.dart.basename.endswith(".exe")
+    if is_windows or exec_sdk.dart.path != target_sdk.dart.path or training.base_dill == None:
+        return [
+            DefaultInfo(),
+            DartTestSuiteHostInfo(snapshot = None, base_dill = None),
+        ]
+
+    if ctx.attr.host[DartTestKernelInfo].base_dill != training.base_dill:
+        fail("%s: `host` and `training` are linked against different base kernels: give both the same `deps`" % ctx.label)
+    host = ctx.attr.host[DartTestKernelInfo].dill
+    snapshot = ctx.actions.declare_file(ctx.label.name + ".jit")
+    job = _training_args(ctx, exec_sdk, snapshot, _training_lock_timeout(ctx, "dart_test_suite_host"))
+    job.args.add("--off-switch=test_suite_host")
+    job.args.add("--env=TMPDIR=.")
+    job.args.add("--env=HOME=.")
+    job.args.add(host, format = "--copy=host.dill=%s")
+    job.args.add(training.dill, format = "--copy=host.dill.suite=%s")
+    job.args.add("--")
+    job.args.add("host.dill")
+    _run_training(
+        ctx,
+        exec_sdk,
+        job,
+        snapshot,
+        inputs = [host, training.dill],
+        transitive_inputs = [],
+        mnemonic = "DartTestSuiteHostSnapshot",
+        progress_message = "Snapshotting the test suite host %{label}",
+    )
+    return [
+        DefaultInfo(files = depset([snapshot])),
+        DartTestSuiteHostInfo(
+            snapshot = snapshot,
+            base_dill = training.base_dill,
+        ),
+    ]
+
+dart_test_suite_host = rule(
+    implementation = dart_test_suite_host_impl,
+    attrs = {
+        "host": attr.label(
+            doc = "A `dart_test_kernel(kind = \"suite_host\")` of `suite_host.dart`.",
+            mandatory = True,
+            providers = [DartTestKernelInfo],
+        ),
+        "training": attr.label(
+            doc = "A `dart_test_kernel(kind = \"suite\")` of the test the host is trained on. The host is for tests linked against the same base kernel.",
+            mandatory = True,
+            providers = [DartTestKernelInfo],
+        ),
+    } | _JIT_TRAINING_ATTRS,
+    toolchains = [
+        "//dart:toolchain_type",
+        "//dart:exec_tools_toolchain_type",
+    ],
+    doc = "Experimental. Loads one training test into the suite host and keeps the app-JIT snapshot that run writes. Empty where exec and target SDKs differ, where the exec host is Windows, and while `//dart:test_suite_host` is off.",
 )
