@@ -178,6 +178,7 @@ def _write_scc_member_build(ctx, parsed):
         link_hook = "hook/link.dart" if ctx.path(name + "/hook/link.dart").exists else "",
         merged_label = "//:merged",
         package_files = parsed.package_files,
+        suite_host = True,
     ))
 
 def _write_scc_build_files(ctx, parsed_members, repo_name):

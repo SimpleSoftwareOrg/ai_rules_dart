@@ -1980,11 +1980,16 @@ void main(List<String> args) {
       'RULES_DART_JIT_TRAIN_DIR': snapshot.constantTrainDir,
       'RULES_DART_JIT_TRAIN_LOCK': lock.path,
     };
-    List<String> toolArgs(String snapshotOut, {bool fallback = false}) => [
+    List<String> toolArgs(
+      String snapshotOut, {
+      bool fallback = false,
+      String? offSwitch,
+    }) => [
       tool,
       '--dart=${Platform.resolvedExecutable}',
       '--snapshot=$snapshotOut',
       if (fallback) '--fallback-allowed',
+      if (offSwitch != null) '--off-switch=$offSwitch',
       '--copy=input.dill=$dill',
       '--',
       'input.dill',
@@ -2012,6 +2017,20 @@ void main(List<String> args) {
       lock.readAsStringSync(),
       'not ours to open',
       reason: 'lock never touched',
+    );
+    final ProcessResult deniedHost = Process.runSync(
+      Platform.resolvedExecutable,
+      toolArgs(outJit, offSwitch: 'test_suite_host'),
+      environment: trainEnv,
+    );
+    expect(deniedHost.exitCode, isNot(0));
+    expect(
+      deniedHost.stderr,
+      allOf(
+        contains('--@rules_dart//dart:test_suite_host=false'),
+        isNot(contains('test_runner_snapshot')),
+      ),
+      reason: 'the flag that turns off the snapshot that cannot be trained',
     );
 
     final allowedOut = '${tmp.path}/lockblocked_allowed/app.jit';

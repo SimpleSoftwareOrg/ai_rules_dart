@@ -531,6 +531,7 @@ bzl_library(
         ":dart_kernel",
         ":dart_test_runner",
         ":executable_package",
+        ":kernel_exec_link",
         ":kernel_params",
         ":package_files",
         ":source_set",
@@ -585,6 +586,13 @@ bzl_library(
         ":source_set",
         "//dart:providers",
     ],
+)
+
+# Read by the BUILD file of every `package:test` repository `pub` generates.
+config_setting(
+    name = "test_suite_host_on",
+    flag_values = {"//dart:test_suite_host": "True"},
+    visibility = ["//visibility:public"],
 )
 
 # Target platforms with a pinned headless Chrome, and the constraint no platform

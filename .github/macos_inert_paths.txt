@@ -176,6 +176,7 @@ inert dart rules_dart/e2e/repro_canary/*
 inert dart rules_dart/e2e/run_home/*
 inert dart rules_dart/e2e/sdk_unknown_version/*
 inert dart rules_dart/e2e/smoke/*
+inert dart rules_dart/e2e/suite_host/*
 inert dart rules_dart/e2e/web_app/*
 
 # --- rules_flutter macOS legs (core tier) ---------------------------------------------

@@ -171,6 +171,23 @@ void main(List<String> args) {
       },
     );
 
+    test('writes the base after the delta when asked to', skip: skip, () async {
+      final keys = File('${_tmp.path}/base.keys')
+        ..writeAsStringSync('dep/lib/b.dart\n');
+      final base = File('${_tmp.path}/base.dill')..writeAsStringSync('BASE');
+      final List<String> args = write(bundled: false);
+      final ProcessResult result = await Process.run(_dartBin, [
+        _toolDillPath,
+        '--base-keys',
+        keys.path,
+        '--append-base',
+        base.path,
+        ...args,
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(File(args.first).readAsStringSync(), 'EAAABASE');
+    });
+
     test(
       'names the kernel an index puts outside its bundle',
       skip: skip,

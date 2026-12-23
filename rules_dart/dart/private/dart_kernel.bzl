@@ -1468,7 +1468,8 @@ def kernel_link_action(
         seed_modules = [],
         base_keys = None,
         write_keys = None,
-        platform_dill = None):
+        platform_dill = None,
+        append_base = None):
     """Links an executable's or base module's kernel from reachable module kernels.
 
     `kernel_link` reads each module's `index.json`, and writes the kernels reachable
@@ -1489,6 +1490,8 @@ def kernel_link_action(
       write_keys: Optional `.keys` File to write the emitted `<kmod>:<dill>` keys to.
       platform_dill: Optional platform `.dill` File to prepend as the first
         sub-component in `output`.
+      append_base: Experimental. Optional base `.dill` File to write after the delta, so
+        `output` is a whole program that holds exactly that base.
     """
 
     # The module list can run long, and a Windows command line has a length limit,
@@ -1500,6 +1503,8 @@ def kernel_link_action(
         args.add("--write-keys", write_keys)
     if base_keys != None:
         args.add("--base-keys", base_keys)
+    if append_base != None:
+        args.add("--append-base", append_base)
     if seed_modules:
         args.add_all(seed_modules, before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
@@ -1515,6 +1520,8 @@ def kernel_link_action(
     direct_inputs.extend(seed_modules)
     if base_keys != None:
         direct_inputs.append(base_keys)
+    if append_base != None:
+        direct_inputs.append(append_base)
     if platform_dill != None:
         direct_inputs.append(platform_dill)
 
@@ -1999,7 +2006,15 @@ def modular_executable_kernel(
     if link.use_base_dill:
         base_dill, base_keys, base_kmods = exec_base_dill(dep_kernels)
     link_dep_closure = exec_link_closure(dep_closure, base_dill, base_keys, base_kmods)
-    kernel_link_action(ctx, link_dep_closure, entry, output, base_keys = base_keys, platform_dill = link.platform_dill)
+    kernel_link_action(
+        ctx,
+        link_dep_closure,
+        entry,
+        output,
+        base_keys = base_keys,
+        platform_dill = link.platform_dill,
+        append_base = base_dill if link.append_base else None,
+    )
     return base_dill
 
 _TEST_API_BASE_PACKAGES = {

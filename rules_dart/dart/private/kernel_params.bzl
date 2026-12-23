@@ -92,7 +92,7 @@ def kernel_compile_settings(
         embed_sources = embed_sources,
     )
 
-def kernel_link_options(use_base_dill = False, platform_dill = None):
+def kernel_link_options(use_base_dill = False, platform_dill = None, append_base = False):
     """How `modular_executable_kernel()` links its output.
 
     Args:
@@ -100,11 +100,13 @@ def kernel_link_options(use_base_dill = False, platform_dill = None):
         base dill the dependencies provide.
       platform_dill: Optional platform `.dill` File the link prepends, so the
         output is a whole program a front end can load with `--from-dill`.
+      append_base: Whether to write the shared base dill after the delta, so
+        the output is a whole program. Needs `use_base_dill`.
 
     Returns:
       A struct with those fields.
     """
-    return struct(use_base_dill = use_base_dill, platform_dill = platform_dill)
+    return struct(use_base_dill = use_base_dill, platform_dill = platform_dill, append_base = append_base)
 
 def kernel_module_inputs(
         sources,

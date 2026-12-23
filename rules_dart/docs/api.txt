@@ -332,6 +332,7 @@
 @rules_dart//dart:providers.bzl DartRecordedUsesInfo provider
 @rules_dart//dart:providers.bzl DartTestRunnerInfo field runner
 @rules_dart//dart:providers.bzl DartTestRunnerInfo field sdk_version
+@rules_dart//dart:providers.bzl DartTestRunnerInfo field suite_host [experimental]
 @rules_dart//dart:providers.bzl DartTestRunnerInfo provider
 @rules_dart//dart:providers.bzl DartTestRunnerSnapshotInfo field snapshot
 @rules_dart//dart:providers.bzl DartTestRunnerSnapshotInfo provider
@@ -508,6 +509,7 @@
 @rules_dart//dart:utils.bzl dart_test_kernel attr code_assets_from_deps BOOLEAN default=True
 @rules_dart//dart:utils.bzl dart_test_kernel attr defines STRING_LIST default=[]
 @rules_dart//dart:utils.bzl dart_test_kernel attr deps LABEL_LIST default=[]
+@rules_dart//dart:utils.bzl dart_test_kernel attr kind STRING default="runner" [experimental]
 @rules_dart//dart:utils.bzl dart_test_kernel attr language_version STRING default=""
 @rules_dart//dart:utils.bzl dart_test_kernel attr main LABEL mandatory
 @rules_dart//dart:utils.bzl dart_test_kernel attr package LABEL default=None
@@ -517,6 +519,7 @@
 @rules_dart//dart:utils.bzl dart_test_package attr library LABEL mandatory
 @rules_dart//dart:utils.bzl dart_test_package attr runner LABEL mandatory
 @rules_dart//dart:utils.bzl dart_test_package attr snapshot LABEL default=None
+@rules_dart//dart:utils.bzl dart_test_package attr suite_host LABEL default=None [experimental]
 @rules_dart//dart:utils.bzl dart_test_package rule
 @rules_dart//dart:utils.bzl dart_test_runner_binary attr code_assets LABEL_LIST default=[]
 @rules_dart//dart:utils.bzl dart_test_runner_binary attr code_assets_from_deps BOOLEAN default=True
@@ -634,6 +637,7 @@
 @rules_dart//dart:utils.bzl kernel_keep_args function
 @rules_dart//dart:utils.bzl kernel_keep_args param mnemonic mandatory
 @rules_dart//dart:utils.bzl kernel_link_action function
+@rules_dart//dart:utils.bzl kernel_link_action param append_base default=None [experimental]
 @rules_dart//dart:utils.bzl kernel_link_action param base_keys default=None
 @rules_dart//dart:utils.bzl kernel_link_action param ctx mandatory
 @rules_dart//dart:utils.bzl kernel_link_action param dep_kmods mandatory
@@ -803,6 +807,7 @@ flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
 flag @rules_dart//dart:test_module_aspect bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
+flag @rules_dart//dart:test_suite_host bool_flag default=False [experimental]
 flag @rules_dart//dart:vm_options repeatable_string_flag default=[]
 
 # Output groups (by hand): output_group <rule or macro> <group>

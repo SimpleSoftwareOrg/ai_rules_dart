@@ -96,6 +96,7 @@ def _pub_package_impl(ctx):
             settings = None,
         ),
         env_keys = True,
+        suite_host = True,
     )
 
     ctx.file("BUILD.bazel", build_content)

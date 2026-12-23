@@ -1,0 +1,105 @@
+load("@rules_dart//dart:defs.bzl", "dart_code_asset", "dart_test")
+load(":other_hub.bzl", "test_with_other_runner")
+
+exports_files([
+    "older_matcher.lock",
+    "pubspec.lock",
+])
+
+# Passes only with `package:matcher` 0.12.19 or later.
+dart_test(
+    name = "matcher_version_test",
+    size = "small",
+    main = "test/matcher_version_test.dart",
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test(
+    name = "in_host_test",
+    size = "small",
+    env = {"IN_SUITE_HOST": "yes"},
+    main = "test/in_host_test.dart",
+    deps = ["@pub_deps//:test"],
+)
+
+# A second hub in the same build has an older `package:matcher`, and a host of
+# its own that holds it.
+dart_test(
+    name = "older_matcher_test",
+    size = "small",
+    main = "test/older_matcher_test.dart",
+    deps = ["@older_deps//:test"],
+)
+
+dart_test(
+    name = "older_in_host_test",
+    size = "small",
+    env = {"IN_SUITE_HOST": "yes"},
+    main = "test/in_host_test.dart",
+    deps = ["@older_deps//:test"],
+)
+
+# Compiled against the older hub, but run by the newer one's runner, whose host
+# holds the newer `package:matcher`. In that host both tests would fail.
+test_with_other_runner(
+    name = "older_test_with_newer_runner",
+    library = "@older_deps//:test",
+    runner_of = "@pub_deps//:test",
+)
+
+dart_test(
+    name = "other_host_matcher_test",
+    size = "small",
+    main = "test/older_matcher_test.dart",
+    deps = [":older_test_with_newer_runner"],
+)
+
+dart_test(
+    name = "other_host_in_host_test",
+    size = "small",
+    env = {"IN_SUITE_HOST": "no"},
+    main = "test/in_host_test.dart",
+    deps = [":older_test_with_newer_runner"],
+)
+
+# The VM looks for a test's code assets beside the program it runs, so this one
+# does without the host. Nothing loads the asset; any file will do.
+genrule(
+    name = "library",
+    outs = ["asset.so"],
+    cmd = "echo any > $@",
+    cmd_bat = "echo any > $@",
+)
+
+dart_code_asset(
+    name = "asset",
+    asset_id = "package:suite_host/asset.dart",
+    prebuilt = "asset.so",
+)
+
+dart_test(
+    name = "code_asset_test",
+    size = "small",
+    code_assets = [":asset"],
+    env = {"IN_SUITE_HOST": "no"},
+    main = "test/in_host_test.dart",
+    deps = ["@pub_deps//:test"],
+)
+
+# Fails on purpose, in every way a case can end.
+dart_test(
+    name = "outcomes_test",
+    size = "small",
+    main = "test/outcomes_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+# Fails on purpose: `exit(0)` ends the process before the report is complete.
+dart_test(
+    name = "exit_test",
+    size = "small",
+    main = "test/exit_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)

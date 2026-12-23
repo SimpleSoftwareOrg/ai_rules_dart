@@ -171,14 +171,19 @@ Future<void> main(List<String> args) async {
       exit(1);
     }
   }
+  final String? suiteHost = suiteHostFor(
+    env,
+    debug: launcherArgs.debug,
+    locate: (key) => File(r.rlocation(key)).absolute.path,
+  );
   final ({String dart, String runner}) suiteVm = (
     dart: dart,
     runner: File(r.rlocation(runnerKey)).absolute.path,
   );
-  final ({String? baseDill, String dill, String testPath, String testSource})
-  suiteSource = (
+  final _SuiteSource suiteSource = (
     dill: dill,
     baseDill: baseDill,
+    suiteHost: suiteHost,
     testSource: File(r.rlocation(env['RULES_DART_TEST_MAIN']!)).absolute.path,
     testPath: env['RULES_DART_TEST_PATH']!,
   );
@@ -200,6 +205,22 @@ Future<void> main(List<String> args) async {
       dartSdkCli: dartSdkCli,
     ),
   );
+}
+
+/// The suite host's snapshot this run starts the test from, or null for the
+/// test's own kernels.
+///
+/// The rule names one where the test can use it. A run for a debugger
+/// ([debug]) or for coverage takes the test's own kernels all the same: both
+/// read a VM in which the test is the whole program.
+String? suiteHostFor(
+  Map<String, String> env, {
+  required bool debug,
+  required String Function(String key) locate,
+}) {
+  final String key = env['RULES_DART_SUITE_HOST'] ?? '';
+  final bool coverage = (env['COVERAGE_OUTPUT_FILE'] ?? '').isNotEmpty;
+  return key.isEmpty || debug || coverage ? null : locate(key);
 }
 
 /// Joins a forward-slashed test [path] onto [root], ending with [suffix].
@@ -463,6 +484,7 @@ typedef _SuiteVm = ({String dart, String runner});
 typedef _SuiteSource = ({
   String dill,
   String? baseDill,
+  String? suiteHost,
   String testSource,
   String testPath,
 });
@@ -510,6 +532,7 @@ Future<int> _runUnderRunner({
     final _Precompiled pre = precompiledWithPackageConfig(
       dill: source.dill,
       baseDill: source.baseDill,
+      suiteHost: source.suiteHost,
       testPath: source.testPath,
       tmp: tmp,
       json: _packageConfigText(
@@ -819,15 +842,29 @@ typedef _Precompiled = ({String precompiled, File? combined});
 
 /// Prepares the precompiled suite directory (see [_Precompiled]).
 ///
+/// With a [suiteHost] the runner finds a link to that snapshot where it looks
+/// for the test's kernel, and the host finds the kernel as its own path with
+/// `.suite` after it. No kernel is copied.
+///
 /// The layout is already checked by [_isRunnableLayout].
 _Precompiled _preparePrecompiled({
   required String dill,
   required String? baseDill,
+  required String? suiteHost,
   required String testPath,
   required Directory tmp,
   bool copy = false,
 }) {
   final suffix = '/$testPath.vm_test.vm.app.dill';
+  if (suiteHost != null) {
+    final String directory = staging.joinPaths(tmp.path, 'precompiled');
+    final script = Link(staging.joinPaths(tmp.path, 'precompiled$suffix'));
+    script
+      ..parent.createSync(recursive: true)
+      ..createSync(suiteHost);
+    Link('${script.path}.suite').createSync(dill);
+    return (precompiled: directory, combined: null);
+  }
   String precompiled = dill.substring(0, dill.length - suffix.length);
   File? combined;
   if (baseDill != null || copy) {
@@ -913,10 +950,12 @@ void _copyFileInto(File source, RandomAccessFile target, Uint8List buffer) {
   required Directory tmp,
   required String json,
   String? baseDill,
+  String? suiteHost,
 }) {
   _Precompiled prepare({required bool copy}) => _preparePrecompiled(
     dill: dill,
     baseDill: baseDill,
+    suiteHost: suiteHost,
     testPath: testPath,
     tmp: tmp,
     copy: copy,

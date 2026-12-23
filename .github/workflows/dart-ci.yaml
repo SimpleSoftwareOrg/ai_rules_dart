@@ -352,6 +352,7 @@ jobs:
               e2e/cross_compile
               e2e/analysis
               e2e/dart_test_pkg
+              e2e/suite_host
               e2e/analyze_composition
           - os: ubuntu-latest
             shard: 18
@@ -1358,6 +1359,7 @@ jobs:
               e2e/isolated_hub
               e2e/pub_lock_cross_module
               e2e/dart_test_pkg
+              e2e/suite_host
               e2e/pub_lock_dedup
               e2e/analysis
           - os: windows-latest
@@ -1762,6 +1764,7 @@ jobs:
               e2e/dart_test
               e2e/fix
               e2e/dart_test_pkg
+              e2e/suite_host
               e2e/analysis
               e2e/ide
           - shard: 8

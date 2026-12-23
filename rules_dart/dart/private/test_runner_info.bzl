@@ -11,6 +11,7 @@ DartTestRunnerInfo = provider(
     fields = {
         "runner": "File: the runner the launcher runs — its kernel (`.dill`), or the app-JIT snapshot of it where one was built.",
         "sdk_version": "str: The Dart SDK version that compiled `runner` when it is a kernel, or empty.",
+        "suite_host": "Experimental. `DartTestSuiteHostInfo` or None: the snapshot tests start from. Absent or None while `//dart:test_suite_host` is off and where it cannot be built.",
     },
 )
 
@@ -18,6 +19,14 @@ DartTestRunnerSnapshotInfo = provider(
     doc = "The app-JIT snapshot of a `package:test` runner, or `None` where it cannot be built.",
     fields = {
         "snapshot": "File or None: the snapshot, written by the exec SDK's `dart`.",
+    },
+)
+
+DartTestSuiteHostInfo = provider(
+    doc = "The app-JIT snapshot of the suite host (`suite_host.dart`), which a test's isolate starts from.",
+    fields = {
+        "snapshot": "File or None: the snapshot, written by the exec SDK's `dart`, or None where it cannot be built.",
+        "base_dill": "File or None: the shared base kernel the snapshot holds. A test linked against another one must not run in the host.",
     },
 )
 

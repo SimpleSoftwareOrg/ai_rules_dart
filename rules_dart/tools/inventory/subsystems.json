@@ -91,6 +91,7 @@
         "rules_dart/dart/private/tools/jit_*",
         "rules_dart/dart/private/tools/comma_patch*",
         "rules_dart/dart/private/tools/runner_training_test.dart",
+        "rules_dart/dart/private/tools/suite_host.dart",
         "rules_dart/dart/tests/*jit*"
       ]
     },

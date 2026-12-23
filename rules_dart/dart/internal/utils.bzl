@@ -129,6 +129,7 @@ load(
     _dart_test_package = "dart_test_package",
     _dart_test_runner_main = "dart_test_runner_main",
     _dart_test_runner_snapshot = "dart_test_runner_snapshot",
+    _dart_test_suite_host = "dart_test_suite_host",
 )
 load(
     "//dart/private:download.bzl",
@@ -260,6 +261,7 @@ dart_test_package = _dart_test_package
 dart_test_runner_binary = _dart_test_runner_binary
 dart_test_runner_main = _dart_test_runner_main
 dart_test_runner_snapshot = _dart_test_runner_snapshot
+dart_test_suite_host = _dart_test_suite_host
 pinned_download = _pinned_download
 pinned_download_and_extract = _pinned_download_and_extract
 
