@@ -1362,6 +1362,43 @@ String web() => '';
       expect(await worker.close(), 0);
     });
 
+    // The package's own language version is too old for its source, which
+    // fails, and is then corrected.
+    for (final (String what, List<String> flags) in const [
+      ('shared by modules', <String>[]),
+      ('of one module', ['--keep-module-min-sources=1']),
+    ]) {
+      test('compiles a module that failed under another language version, in '
+          'a state $what', () async {
+        _write('dep/lib/dep.dart', '''
+int first((int, int) pair) {
+  final (int one, _) = pair;
+  return one;
+}
+''');
+        final _Worker worker = await _Worker.start(flags: flags);
+        for (final (int i, String version) in const [
+          '2.19',
+          '3.4',
+          '2.19',
+          '2.19',
+          '3.4',
+          '3.4',
+        ].indexed) {
+          final List<String> request = [
+            for (final String arg in _moduleArgs('dep', out: 'warm'))
+              if (arg == 'dep|dep|') '$arg$version' else arg,
+          ];
+          final ({int exitCode, String output}) result = await worker.request(
+            request,
+          );
+          final why = 'request $i, $version: ${result.output}';
+          expect(result.exitCode, version == '3.4' ? 0 : 1, reason: why);
+        }
+        expect(await worker.close(), 0);
+      });
+    }
+
     // Every request reads the index of each module it depends on. A worker
     // parses one once per digest Bazel gives for it, and again when the
     // digest changes.
@@ -3248,6 +3285,8 @@ void uPrint() {
           out: out,
           inputs: {for (final dep in deps) dep: 'out/$dep.koutline'},
         ),
+        '--output-env-record',
+        '$out/kseq.env',
         ...options(),
       ];
       for (var i = 0; i <= edits.length; i++) {
@@ -3270,6 +3309,9 @@ void uPrint() {
             isTrue,
             reason: '$why: $tree',
           );
+        }
+        for (final file in ['kseq.env', 'kseq.excluded', 'kseq.unused']) {
+          expect(_text('kept/$file'), _text('cold/$file'), reason: why);
         }
       }
       expect(await worker.close(), 0);
@@ -3470,6 +3512,117 @@ int inApp() {
         () => _edit('kseq/lib/style.dart', 'return 0', 'return 1'),
       ]);
       expect(states, ['module-fresh', 'module-kept']);
+    });
+
+    // One short sequence for each thing a kept module needs to be right.
+    group('writes what a compile from scratch writes after', () {
+      test('an edit of a part only', () async {
+        _write('kseq/lib/whole.dart', "part 'piece.dart';\n");
+        _write('kseq/lib/piece.dart', '''
+part of 'whole.dart';
+
+int inPiece() {
+  return 0;
+}
+''');
+        _write('kseq/lib/user.dart', '''
+import 'whole.dart';
+
+final used = inPiece();
+''');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/piece.dart', 'return 0', 'return 1'),
+          () => _edit('kseq/lib/piece.dart', 'int inPiece', 'num inPiece'),
+        ]);
+        expect(states, ['module-fresh', 'module-kept', 'module-kept']);
+      });
+
+      // Libraries that import each other are one kernel, written again with
+      // the one that was not compiled. What the target's transformations
+      // noted of its calls is not in its own tree.
+      test('an edit of one of two libraries that import each other', () async {
+        for (final (String name, String other) in const [
+          ('left', 'right'),
+          ('right', 'left'),
+        ]) {
+          _write('kseq/lib/$name.dart', '''
+import '$other.dart';
+
+void $name(List<int> list) {
+  list.add(0);
+  if (list.length < 9) $other(list);
+}
+''');
+        }
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/left.dart', 'add(0)', 'add(1)'),
+          () => _edit('kseq/lib/right.dart', 'add(0)', 'add(2)'),
+        ]);
+        expect(states, ['module-fresh', 'module-kept', 'module-kept']);
+      });
+
+      test('an error and its correction', () async {
+        _write('kseq/lib/api.dart', 'int api(int x) {\n  return x;\n}\n');
+        _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+final used = api(0);
+''');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/api.dart', 'return x', 'return nope'),
+          () => _edit('kseq/lib/api.dart', 'return nope', 'return x'),
+          () => _edit('kseq/lib/api.dart', 'int x', 'num x'),
+          () => _edit('kseq/lib/api.dart', 'num x', 'int x'),
+          () => _edit('kseq/lib/api.dart', 'return x', 'return x + 1'),
+        ]);
+        // No state is kept over an error.
+        expect(states, [
+          'module-fresh',
+          'module-kept',
+          'module-fresh',
+          'module-kept',
+          'module-fresh',
+          'module-kept',
+        ]);
+      });
+
+      test('a changed dependency, option or list of files', () async {
+        _write('kseq/lib/user.dart', '''
+import 'package:kdep/kdep.dart';
+
+const fromDep = depConst;
+const fromOption = String.fromEnvironment('NAME');
+''');
+        _write('kseq/lib/other.dart', 'int other() => 0;\n');
+        var option = 'one';
+        final List<String> states = await compareEdits(
+          [
+            () {
+              _edit('kdep/lib/kdep.dart', 'depConst = 1', 'depConst = 2');
+              _compile(_digestArgs('kdep'));
+            },
+            () => option = 'two',
+            () => _write('kseq/lib/more.dart', 'int more() => 0;\n'),
+            () => File('${_ws.path}/kseq/lib/more.dart').deleteSync(),
+          ],
+          deps: ['kdep'],
+          options: () => ['-DNAME=$option'],
+        );
+        expect(states, [for (var i = 0; i < 5; i++) 'module-fresh']);
+      });
+
+      test('an edit beside a library that reads the environment', () async {
+        _write(
+          'kseq/lib/reader.dart',
+          "const read = bool.fromEnvironment('FLAG');\n",
+        );
+        _write('kseq/lib/other.dart', 'int other() => 0;\n');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/other.dart', '0', '1'),
+        ], options: () => ['-DFLAG=true']);
+        expect(states, ['module-fresh', 'module-kept']);
+        expect(_text('kept/kseq.env'), contains('FLAG'));
+      });
     });
 
     test('keeps no module with --keep-module-min-sources=0', () async {

@@ -260,6 +260,10 @@ ${'// A comment.\n' * comments}
 class K$i extends ${up == null ? 'Shape' : 'K$up with M$up'} {
   ${up == null ? 'const K$i();' : 'K$i();'}
 ${field ? '\n  final int extra$i = $constant;\n' : ''}
+  void add$i(List<int> list) {
+    list.add($body);
+  }
+
   int m$i(int x) {
     final list = <int>[for (var i = 0; i < x; i++) i * $body];
     return list.fold(depConst, (a, b) => a + b)${broken ? ' + nope' : ''};
