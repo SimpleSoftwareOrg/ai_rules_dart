@@ -608,18 +608,32 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(suite.run.stderr, isNot(contains('did not run to the end')));
   });
 
-  test('a run that trains the snapshot keeps the exit code', () async {
+  test('no environment reaches the code that only the training runs', () async {
+    final Directory tmp = await Directory.systemTemp.createTemp(
+      'test_runner_events_',
+    );
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final events = File('${tmp.path}/events.json');
+    final Map<String, String> env = {
+      'RULES_DART_RUNNER_TRAINING': events.path,
+      'rules_dart_runner_training': events.path,
+    };
+    expectPassed(await runSuite(['suite'], extraEnv: env));
+    expect(events.existsSync(), isFalse);
+
+    // The runner itself does read the variable, except on Windows, which trains
+    // no snapshot, and keeps its exit code.
     final r = Runfiles.create();
     Future<int> run(String argument) async {
-      final ProcessResult result = await Process.run(
-        r.rlocation(args[2]),
-        [r.rlocation(args[4]), argument],
-        environment: {'RULES_DART_RUNNER_TRAINING': '1'},
-      );
+      final ProcessResult result = await Process.run(r.rlocation(args[2]), [
+        r.rlocation(args[4]),
+        argument,
+      ], environment: env);
       return result.exitCode;
     }
 
     expect(await run('--help'), 0);
+    expect(events.existsSync(), !Platform.isWindows);
     expect(await run('no_such_test.dart'), isNot(0));
   });
 

@@ -1,4 +1,5 @@
 load("//dart:defs.bzl", "dart_binary", "dart_test")
+load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
 load(
     "//dart/tests:layering_check_test.bzl",
     "layering_action_test",
@@ -247,6 +248,31 @@ layering_binary_test(
     expect_module_checks = 3,
     expect_stamps = 1,
     target_under_test = ":test_linked",
+)
+
+# The generated runner entrypoint imports packages that `deps` need not name, so
+# a runner checks no source of its own.
+dart_test_runner_main(
+    name = "generated_runner_main",
+    tags = ["manual"],
+)
+
+dart_binary(
+    name = "generated_runner",
+    compile_mode = "kernel",
+    link_modules = False,
+    main = ":generated_runner_main",
+    modular_kernel = False,
+    tags = ["manual"],
+    deps = ["//dart/tests/layering_check_fixture/leaf"],
+)
+
+layering_binary_test(
+    name = "generated_runner_test",
+    size = "small",
+    expect_import_stamps = 1,
+    expect_own_check = False,
+    target_under_test = ":generated_runner",
 )
 
 layering_binary_test(
