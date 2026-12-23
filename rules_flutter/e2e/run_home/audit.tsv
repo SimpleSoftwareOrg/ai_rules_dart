@@ -31,6 +31,7 @@
 @rules_flutter//flutter/private/tools:macho_edit	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_fat_archive_test	unit test of the fat-archive writer; runs on the host, spawns no CLI
 @rules_flutter//flutter/private/tools:macos_notarize_test	Dart unit test of macos_notarize over stubbed codesign/ditto/xcrun commands and temp dirs; no real CLI spawn or network
+@rules_flutter//flutter/private/tools:manifest_workspace_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:merge_android_manifests	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:plist_values	exec build tool (AOT); substitutes Info.plist and entitlements variables, outputs only, no CLI spawn
