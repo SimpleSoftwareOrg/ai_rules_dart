@@ -135,6 +135,17 @@ def platform_to_arch(platform):
         return platform.split("-")[1]
     return ""
 
+def gen_snapshot_binary_name(host_platform):
+    """Returns the file name of a cross-compile gen_snapshot, which its archive holds at the top.
+
+    Args:
+        host_platform: Host platform string (e.g. "windows-x64", "linux-x64").
+
+    Returns:
+        "gen_snapshot.exe" on Windows, "gen_snapshot" everywhere else.
+    """
+    return "gen_snapshot.exe" if host_platform.startswith("windows") else "gen_snapshot"
+
 def gen_snapshot_host_platform(host_platform):
     """Map a host platform to the gen_snapshot artifact host platform.
 

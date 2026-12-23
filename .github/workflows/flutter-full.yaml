@@ -5,7 +5,8 @@
 # run — what only a Mac proves (Apple toolchains and SDKs, macOS and iOS
 # bundles, the iOS simulator, Xcode, CocoaPods and SwiftPM, the Apple linker,
 # darwin toolchain resolution, the Apple model's pods and its pin step) — plus
-# the Android example (too heavy for push CI) on Linux. Linux and Windows
+# the Android example (too heavy for push CI) on Linux and, nightly, a release
+# Android app on Windows (`e2e-windows-android`). Linux and Windows
 # coverage otherwise lives in push CI, which also proves every Android and
 # portable target, so the macOS legs never build Android (but for hello_world's
 # on the nightly) and some run only their macOS-gated tests.
@@ -3623,10 +3624,49 @@ jobs:
           cd "$work"
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel test --repo_env="ANDROID_HOME=$ANDROID_HOME" --test_output=errors //...
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web //:app_android
+  # A release and a profile APK and an app bundle built on Windows: no other job compiles Dart ahead of time for Android
+  # there, and up to rules_flutter 1.7.0 every such build failed (a gen_snapshot named without `.exe`). The app is
+  # e2e/android_plugins, whose release build also shrinks the desugared core library.
+  e2e-windows-android:
+    name: E2E nightly (release Android app, windows-latest)
+    if: (inputs.legs == '' || inputs.legs == 'all') && github.ref_type != 'tag' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: windows-latest
+#u|    concurrency:
+#u|      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
+#u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
+#u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./rules_flutter/.github/actions/android-ndk
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      # See e2e-windows in flutter-ci.yaml.
+      - name: Normalize ANDROID_NDK_HOME to forward slashes
+        shell: pwsh
+        run: |
+          $ndk = $env:ANDROID_NDK_HOME ?? $env:ANDROID_NDK_ROOT
+          "ANDROID_NDK_HOME=$($ndk -replace '\\','/')" >> $env:GITHUB_ENV
+      - name: bazel test (e2e/android_plugins, the release and the profile app)
+        working-directory: rules_flutter/e2e/android_plugins
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        # The tests of an APK open it in their runfiles, which Windows makes only when told to.
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --windows_enable_symlinks test --enable_runfiles //:app_release_test //:app_release_bundle_test //:app_profile_test --test_output=errors
   conclusion:
     name: Conclusion
     # Not `mac`: when the watcher fails, every leg runs in e2e-macos-fallback.
-    needs: [dedupe, route, e2e-macos, e2e-macos-self, e2e-macos-mac, e2e-macos-fallback, e2e-macos-parallel, e2e-linux-nightly, e2e-hot-reload-linux, e2e-hot-reload-android, e2e-hot-reload-ios, e2e-hot-reload-macos, examples-nightly]
+    needs: [dedupe, route, e2e-macos, e2e-macos-self, e2e-macos-mac, e2e-macos-fallback, e2e-macos-parallel, e2e-linux-nightly, e2e-hot-reload-linux, e2e-hot-reload-android, e2e-hot-reload-ios, e2e-hot-reload-macos, examples-nightly, e2e-windows-android]
     if: always()
     outputs:
       # "true" for a partial run (a dispatch with `legs`): never a proof.

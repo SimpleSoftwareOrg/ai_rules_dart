@@ -33,6 +33,7 @@ load(
     "cpp_client_wrapper_artifact_path",
     "engine_arch_for_os",
     "engine_filegroup_for_os",
+    "gen_snapshot_binary_name",
     "gen_snapshot_host_platform",
 )
 load("//flutter/private:flutter_android_engine_repo.bzl", "flutter_android_engine_repo")
@@ -133,9 +134,10 @@ def resolve_aot_gen_snapshot(name, host_platform, target_platform):
         return None
 
     if target_platform.startswith("android"):
+        binary = gen_snapshot_binary_name(host_platform)
         return struct(
-            release = "@{}_cross_{}_{}//:gen_snapshot".format(name, host_platform, target_platform),
-            profile = "@{}_cross_{}_{}_profile//:gen_snapshot".format(name, host_platform, target_platform),
+            release = "@{}_cross_{}_{}//:{}".format(name, host_platform, target_platform, binary),
+            profile = "@{}_cross_{}_{}_profile//:{}".format(name, host_platform, target_platform, binary),
         )
 
     return None
@@ -328,7 +330,7 @@ def _register_download_cross_repos(name, flutter_version, engine_revision, engin
                         ),
                     },
                     engine_base_url = engine_base_url,
-                    build_file_content = 'exports_files(["gen_snapshot"], visibility = ["//visibility:public"])\n',
+                    build_file_content = 'exports_files(["{}"], visibility = ["//visibility:public"])\n'.format(gen_snapshot_binary_name(host_platform)),
                 )
                 profile_gen_snapshot_label = aot_labels.profile
 
@@ -856,7 +858,7 @@ def _register_local_cross_repos(name, local_path):
                     name = name + "_cross_" + host_platform + "_" + target_platform + "_profile",
                     engine_revision = "",
                     downloads = {profile_gen_snapshot_path: ""},
-                    build_file_content = 'exports_files(["gen_snapshot"], visibility = ["//visibility:public"])\n',
+                    build_file_content = 'exports_files(["{}"], visibility = ["//visibility:public"])\n'.format(gen_snapshot_binary_name(host_platform)),
                     local_path = local_path,
                 )
 

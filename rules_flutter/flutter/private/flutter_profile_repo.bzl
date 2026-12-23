@@ -11,7 +11,7 @@ its repo.
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load(":artifact_urls.bzl", "desktop_engine_artifact_path", "engine_artifact_url", "host_artifacts_path", "require_sha256")
 load(":download.bzl", "pinned_download_and_extract")
-load(":engine_helpers.bzl", "PLATFORM_PREFIX_TO_OS", "engine_arch_for_os", "extract_macos_inner_framework")
+load(":engine_helpers.bzl", "PLATFORM_PREFIX_TO_OS", "engine_arch_for_os", "extract_macos_inner_framework", "gen_snapshot_binary_name")
 load(":local_sdk.bzl", "engine_cache_dir", "host_engine_cache_dir", "link_local_dir", "link_local_file", "macos_framework_cache_path", "resolve_local_sdk_root")
 
 visibility(["//flutter/..."])
@@ -103,13 +103,12 @@ def _link_profile_artifact(repository_ctx, sdk_root, artifact_path, output):
                 fail("flutter local SDK: no root layout known for profile artifact " + artifact_path)
         else:
             # A cross-compile gen_snapshot archive: one binary at the top.
-            host = base[:-len(".zip")]
-            binary = "gen_snapshot.exe" if host.startswith("windows") else "gen_snapshot"
+            binary = gen_snapshot_binary_name(base[:-len(".zip")])
             link_local_file(
                 repository_ctx,
                 sdk_root,
                 sdk_dir_rel + "/" + binary,
-                "gen_snapshot",
+                binary,
                 "the profile cross-compile gen_snapshot",
             )
         return

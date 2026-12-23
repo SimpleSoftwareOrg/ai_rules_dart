@@ -98,6 +98,8 @@ def _cross_compilation_pairs_valid_test_impl(ctx):
             )
             aot = resolve_aot_gen_snapshot("flutter", host, target)
             if target.startswith("android-"):
+                # As the archive of the host names it.
+                binary = "gen_snapshot.exe" if host == "windows-x64" else "gen_snapshot"
                 asserts.true(
                     env,
                     supports_aot_cross_compilation(host, target),
@@ -105,12 +107,12 @@ def _cross_compilation_pairs_valid_test_impl(ctx):
                 )
                 asserts.equals(
                     env,
-                    "@flutter_cross_{}_{}//:gen_snapshot".format(host, target),
+                    "@flutter_cross_{}_{}//:{}".format(host, target, binary),
                     aot.release,
                 )
                 asserts.equals(
                     env,
-                    "@flutter_cross_{}_{}_profile//:gen_snapshot".format(host, target),
+                    "@flutter_cross_{}_{}_profile//:{}".format(host, target, binary),
                     aot.profile,
                 )
             elif target == "ios-arm64" and host.startswith("darwin-"):
@@ -346,6 +348,19 @@ def _apple_aot_matrix_by_host_target_mode_test_impl(ctx):
         darwin_android_build.count('"@rules_flutter//flutter/private:dbg": None'),
         "Android cross repo keeps dbg=None on aot_toolchain only: gen_snapshot lives in the cross repo itself",
     )
+
+    # A release build names the downloaded gen_snapshot as the archive of its host does.
+    for host, binary in {"linux-x64": "gen_snapshot", "windows-x64": "gen_snapshot.exe"}.items():
+        android_build = generate_cross_repo_build(
+            flutter_version = "3.47.7",
+            engine_revision = "deadbeef",
+            host_platform = host,
+            target_platform = "android-arm",
+            host_repo_name = "flutter_" + host,
+            downloaded_gen_snapshot = True,
+        )
+        asserts.true(env, 'exports_files(["{}"]'.format(binary) in android_build, "{} must export {}".format(host, binary))
+        asserts.equals(env, 2, android_build.count('":{}"'.format(binary)), "both toolchains on {} must name {}".format(host, binary))
     return unittest.end(env)
 
 def _apple_backend_values_test_impl(ctx):
