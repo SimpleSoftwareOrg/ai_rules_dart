@@ -2346,9 +2346,16 @@ class Compiler {
               (parsedIndexes[dir]!['excluded'] as List).cast<String>(),
         ),
       );
-      final Set<String> wholeUsed = depModules.carriersOf(
-        (String dir) => needed.contains(outlineOf[dir]) || sharesSources(dir),
-      );
+      final Set<String> copied = closure?.carried ?? const {};
+      final wholeUsed = {
+        ...copied,
+        ...depModules.carriersOf(
+          (String dir) =>
+              needed.contains(outlineOf[dir]) ||
+              copied.contains(dir) ||
+              sharesSources(dir),
+        ),
+      };
       // The file also holds the defines: a compile that read nothing of its
       // environment is the same bytes under any other.
       final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
@@ -4040,7 +4047,8 @@ class Compiler {
         : _reachedDirs(closure, own, named);
     if (closure != null) {
       final Set<Library> ownSet = own.toSet();
-      final carriedSet = {...carriedDirs!, ...closure.staticDirs};
+      closure.carried = carriedDirs!.toSet();
+      final carriedSet = {...carriedDirs, ...closure.staticDirs};
       restore.addAll(
         own.map(
           (Library l) =>
@@ -5597,6 +5605,10 @@ class _ClosureRequest {
 
   /// The modules every dependant declares: no outline carries them.
   final Set<String> staticDirs;
+
+  /// The modules this outline carries, once it is written: it holds a copy of
+  /// their whole outline, so any change of one is a change of this module.
+  Set<String> carried = const {};
 }
 
 /// The library of the node [reference] names, or null when it is bound to

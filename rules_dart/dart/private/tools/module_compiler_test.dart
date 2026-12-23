@@ -5108,6 +5108,26 @@ A make() => const A();
         expect(reruns('high', ['other'], []), isTrue);
       });
 
+      test('whose outline it carries gains a file it does not use', () {
+        // The outline of `user` holds a copy of the whole outline of `core`.
+        _write('user/lib/user.dart', """
+import 'package:core/a.dart';
+
+A make() => const A();
+""");
+        List<String> user(String out) => [
+          ..._digestArgs('user', deps: ['low'], digestDeps: ['low'], out: out),
+          '--write-closure',
+        ];
+        const closed = ['--write-closure'];
+        _compile(args('low', some, 'out', extra: closed));
+        _compile(user('out'));
+        _compile(args('low', both, 'edited', extra: closed));
+        _compile(user('edited'));
+        expect(_sameTree('out/user.koutline', 'edited/user.koutline'), isFalse);
+        expect(reruns('user', ['low'], ['low']), isTrue);
+      });
+
       // A merged import cycle is one module of several packages.
       test('of several packages gains a source both list', () {
         List<String> two(String out, List<String> other) => [
