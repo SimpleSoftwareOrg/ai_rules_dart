@@ -7,6 +7,12 @@
 package rules_flutter.android;
 
 import com.android.apksig.ApkSigner;
+import com.android.apksig.ApkSignerEngine;
+import com.android.apksig.DefaultApkSignerEngine;
+import com.android.apksig.apk.ApkUtils;
+import com.android.apksig.util.DataSource;
+import com.android.apksig.util.DataSources;
+import com.android.apksig.zip.ZipSections;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
@@ -32,6 +38,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -697,7 +704,12 @@ final class Apk {
         return;
       }
       ApkSigner.SignerConfig config = signer(a.one("--keystore"), a.one("--ks-pass"), a.one("--key-alias"), a.one("--key-pass"));
-      sign(config, unsigned, out, Integer.parseInt(a.one("--min-sdk")), a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
+      int minSdk = Integer.parseInt(a.one("--min-sdk"));
+      if (!a.has("--v1") && signInPlace(config, unsigned, minSdk, !a.has("--no-v2"), a.has("--v3"))) {
+        Files.move(unsigned, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      } else {
+        sign(config, unsigned, out, minSdk, a.has("--v1"), !a.has("--no-v2"), a.has("--v3"));
+      }
     } finally {
       Files.deleteIfExists(unsigned);
     }
@@ -775,6 +787,48 @@ final class Apk {
         zipLibPart.put(e.name, part);
         z.copy(in, e, e.name, libAlign > 1 && e.method == 0 ? libAlign : defaultAlign);
       }
+    }
+  }
+
+  /** Entries that {@link ApkSigner} drops, writes anew or reads, whatever the signature schemes. */
+  private static final Set<String> SIGNER_ENTRIES = Set.of("pinlist.meta", "stamp-cert-sha256", "assets/com.android.hints.pins.txt");
+
+  /**
+   * Signs an aligned APK where it is, byte for byte as {@link #sign} without a JAR signature, which copies the whole file.
+   * Nothing inside the archive depends on the key then: the signing block goes before the central directory.
+   * Returns false, with the APK as it was, when there is no such signature to make or the signer would change an entry.
+   */
+  static boolean signInPlace(ApkSigner.SignerConfig config, Path apk, int minSdk, boolean v2, boolean v3) throws Exception {
+    if (!v2 && !v3) return false;
+    try (DefaultApkSignerEngine engine = Bundle.createSignerEngine(config, minSdk, false, v2, v3)) {
+      try (ZipArchive.ZipIn in = new ZipArchive.ZipIn(apk)) {
+        for (ZipArchive.Entry e : in.entries) {
+          if (e.name.endsWith("/") || SIGNER_ENTRIES.contains(e.name)
+              || engine.inputJarEntry(e.name).getOutputPolicy() != ApkSignerEngine.InputJarEntryInstructions.OutputPolicy.OUTPUT) {
+            return false;
+          }
+        }
+      }
+      try (FileChannel ch = FileChannel.open(apk, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+        DataSource file = DataSources.asDataSource(ch, 0, ch.size());
+        ZipSections zip = ApkUtils.findZipSections(file);
+        long entriesEnd = zip.getZipCentralDirectoryOffset();
+        ByteBuffer directory = file.getByteBuffer(entriesEnd, (int) zip.getZipCentralDirectorySizeBytes());
+        ByteBuffer end = zip.getZipEndOfCentralDirectory();
+        ApkSignerEngine.OutputApkSigningBlockRequest2 request = engine.outputZipSections2(
+            file.slice(0, entriesEnd), DataSources.asDataSource(directory), DataSources.asDataSource(end));
+        byte[] block = request.getApkSigningBlock();
+        long directoryStart = entriesEnd + request.getPaddingSizeBeforeApkSigningBlock() + block.length;
+        ApkUtils.setZipEocdCentralDirectoryOffset(end, directoryStart);
+        ch.position(entriesEnd);
+        ByteBuffer[] rest = {ByteBuffer.allocate(request.getPaddingSizeBeforeApkSigningBlock()), ByteBuffer.wrap(block), directory, end};
+        for (ByteBuffer b : rest) {
+          while (b.hasRemaining()) ch.write(b);
+        }
+        request.done();
+        engine.outputDone();
+      }
+      return true;
     }
   }
 

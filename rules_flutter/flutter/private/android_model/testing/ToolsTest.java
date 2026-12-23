@@ -958,6 +958,88 @@ public final class ToolsTest {
     }
   }
 
+  private static final class SignSpec {
+    final String name;
+    final int minSdk;
+    final List<String> flags;
+    final String extraEntry;
+    final boolean inPlace;
+
+    SignSpec(String name, int minSdk, List<String> flags, String extraEntry, boolean inPlace) {
+      this.name = name;
+      this.minSdk = minSdk;
+      this.flags = flags;
+      this.extraEntry = extraEntry;
+      this.inPlace = inPlace;
+    }
+  }
+
+  /**
+   * `pack` signs the APK where it is and gives the bytes of AGP's signer, in every scheme it has without a JAR signature; the
+   * signer itself takes over for a JAR signature (below API 24) and for an archive whose entries it would change.
+   */
+  private static void apkSignInPlace(Path tmp) throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("asip"));
+    Path ks = createDebugKeystore(dir.resolve("debug.keystore"));
+    check(ks != null, "keytool must be present in java.home/bin to run apkSignInPlace");
+    if (ks == null) return;
+    ApkSigner.SignerConfig signer = Apk.signer(ks.toString(), "android", "androiddebugkey", "android");
+    byte[] payload = new byte[3 * 1024 * 1024 + 17]; // more than one chunk of the digest
+    new Random(7).nextBytes(payload);
+    Path kernel = Files.write(dir.resolve("kernel_blob.bin"), payload);
+    Path text = Files.writeString(dir.resolve("text"), "text ".repeat(500));
+    List<String> plain = List.of("--stored-entry", "assets/kernel_blob.bin=" + kernel, "--entry", "assets/café.txt=" + text);
+
+    List<SignSpec> variants = List.of(
+        new SignSpec("v2", 24, List.of(), null, true),
+        new SignSpec("v2-sdk35", 35, List.of(), null, true),
+        new SignSpec("v2-v3", 24, List.of("--v3"), null, true),
+        new SignSpec("v3-only", 28, List.of("--no-v2", "--v3"), null, true),
+        new SignSpec("v1-v2", 21, List.of("--v1"), null, false),
+        new SignSpec("v1-only", 21, List.of("--v1", "--no-v2"), null, false),
+        new SignSpec("jar-manifest", 24, List.of(), "META-INF/MANIFEST.MF", false),
+        new SignSpec("jar-signature", 24, List.of(), "META-INF/OTHER.SF", false),
+        new SignSpec("pin-list", 24, List.of(), "pinlist.meta", false),
+        new SignSpec("source-stamp", 24, List.of(), "stamp-cert-sha256", false));
+    for (SignSpec v : variants) {
+      List<String> entries = new ArrayList<>(plain);
+      if (v.extraEntry != null) entries.addAll(List.of("--entry", v.extraEntry + "=" + text));
+      Path unsigned = dir.resolve(v.name + "-unsigned.apk");
+      List<String> pack = new ArrayList<>(List.of("--unsigned", "--out", unsigned.toString()));
+      pack.addAll(entries);
+      Apk.pack(pack);
+      boolean v1 = v.flags.contains("--v1");
+      boolean v2 = !v.flags.contains("--no-v2");
+      boolean v3 = v.flags.contains("--v3");
+      Path want = dir.resolve(v.name + "-want.apk");
+      Apk.sign(signer, unsigned, want, v.minSdk, v1, v2, v3);
+
+      Path out = dir.resolve(v.name + ".apk");
+      pack = new ArrayList<>(List.of("--out", out.toString(), "--min-sdk", "" + v.minSdk,
+          "--keystore", ks.toString(), "--ks-pass", "android", "--key-alias", "androiddebugkey", "--key-pass", "android"));
+      pack.addAll(v.flags);
+      pack.addAll(entries);
+      Apk.pack(pack);
+      check(Files.mismatch(want, out) == -1, v.name + ": the packed APK differs from ApkSigner's at byte " + Files.mismatch(want, out));
+      check(!Files.exists(dir.resolve(v.name + ".apk.unsigned")), v.name + ": the unsigned APK is left behind");
+      if (v.minSdk < 26) { // From API 26 on the verifier reads the binary manifest, which this archive does not have.
+        ApkVerifier.Result vr = new ApkVerifier.Builder(out.toFile())
+            .setMinCheckedPlatformVersion(v.minSdk)
+            .setMaxCheckedPlatformVersion(25)
+            .build()
+            .verify();
+        check(vr.isVerified() && vr.getErrors().isEmpty(), v.name + ": ApkVerifier failed: " + vr.getErrors());
+      }
+
+      if (!v1) {
+        byte[] before = Files.readAllBytes(unsigned);
+        check(Apk.signInPlace(signer, unsigned, v.minSdk, v2, v3) == v.inPlace, v.name + ": expected signed in place: " + v.inPlace);
+        check(v.inPlace == !Arrays.equals(before, Files.readAllBytes(unsigned)), v.name + ": the APK is changed only when it is signed in place");
+      }
+    }
+    check(!Apk.signInPlace(signer, dir.resolve("v2-unsigned.apk"), 24, false, false), "no scheme: nothing to sign in place");
+  }
+
   /** Stream-signing during Bundle.deflate matches two-pass BundleDeflate + ApkSigner byte-for-byte. */
   private static void bundleStreamSign(Path tmp) throws Exception {
     Path dir = Files.createDirectories(tmp.resolve("bss"));
@@ -1756,6 +1838,7 @@ public final class ToolsTest {
     nativeAssets(tmp);
     storedPayload(tmp);
     bundleDeflate(tmp);
+    apkSignInPlace(tmp);
     bundleStreamSign(tmp);
     multiplexWorkerAndCaches(tmp);
     l8SplitAndParity(tmp);

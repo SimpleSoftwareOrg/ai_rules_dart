@@ -245,7 +245,7 @@ final class Bundle {
       BundleDeflate.deflate(stored, out, maxOffset);
       return;
     }
-    DefaultApkSignerEngine engine = createSignerEngine(signer, minSdk);
+    DefaultApkSignerEngine engine = createSignerEngine(signer, minSdk, true, false, false);
     try {
       engine.inputApkSigningBlock(null);
       BundleDeflate.deflate(stored, out, maxOffset, new SigningObserver(engine));
@@ -254,7 +254,7 @@ final class Bundle {
     }
   }
 
-  private static DefaultApkSignerEngine createSignerEngine(ApkSigner.SignerConfig signer, int minSdk) throws IOException {
+  static DefaultApkSignerEngine createSignerEngine(ApkSigner.SignerConfig signer, int minSdk, boolean v1, boolean v2, boolean v3) throws IOException {
     try {
       DefaultApkSignerEngine.SignerConfig.Builder sc = new DefaultApkSignerEngine.SignerConfig.Builder(
           signer.getName(), signer.getKeyConfig(), signer.getCertificates(), signer.getDeterministicDsaSigning());
@@ -262,15 +262,15 @@ final class Bundle {
         sc.setLineageForMinSdkVersion(signer.getSigningCertificateLineage(), signer.getMinSdkVersion());
       }
       return new DefaultApkSignerEngine.Builder(List.of(sc.build()), minSdk)
-          .setV1SigningEnabled(true)
-          .setV2SigningEnabled(false)
-          .setV3SigningEnabled(false)
+          .setV1SigningEnabled(v1)
+          .setV2SigningEnabled(v2)
+          .setV3SigningEnabled(v3)
           .setVerityEnabled(false)
           .setDebuggableApkPermitted(true)
           .setOtherSignersSignaturesPreserved(false)
           .build();
     } catch (InvalidKeyException e) {
-      throw new IOException("failed to initialize bundle signer", e);
+      throw new IOException("failed to initialize the signer", e);
     }
   }
 
