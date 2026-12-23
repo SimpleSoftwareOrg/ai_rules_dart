@@ -666,6 +666,7 @@ dart_binary(
     srcs = [
         "bundle_binary.dart",
         "coverage_map_expand.dart",
+        "test_runner_workspace.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "aot-snapshot",
@@ -679,7 +680,10 @@ dart_binary(
 dart_test(
     name = "bundle_binary_test",
     size = "small",
-    srcs = ["bundle_binary.dart"],
+    srcs = [
+        "bundle_binary.dart",
+        "test_runner_workspace.dart",
+    ],
     main = "bundle_binary_test.dart",
     deps = ["@ext_pub_deps//:test"],
 )
@@ -699,6 +703,7 @@ dart_test(
         "bundle_binary.dart",
         "copy_tree.dart",
         "coverage_map_expand.dart",
+        "test_runner_workspace.dart",
     ],
     main = "copy_tree_test.dart",
     deps = ["@ext_pub_deps//:test"],
