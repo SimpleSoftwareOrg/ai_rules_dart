@@ -188,7 +188,7 @@ void main() {
         readFile(tempRoot, '.bazelrc'),
         contains('startup --windows_enable_symlinks'),
       );
-      expect(readFile(tempRoot, '.gitignore'), '/bazel-*\n');
+      expect(readFile(tempRoot, '.gitignore'), '/bazel-*\n.bazelrc.user\n');
       expect(
         File(p.join(tempRoot.path, '.bazelignore')).existsSync(),
         isFalse,
@@ -252,6 +252,134 @@ void main() {
     expect(out.toString(), contains('bazel build //...'));
     expect(out.toString(), isNot(contains('bazel test //...')));
   });
+
+  group('fast_tests', () {
+    const configLine =
+        'build:fast_tests --@rules_flutter//flutter:test_snapshot_kind=compiled';
+    const command =
+        '  bazel test --config=fast_tests //...'
+        '  # faster widget tests after the first run';
+
+    Future<String> init({bool isWindows = false}) async {
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+        isWindows: isWindows,
+      );
+      expect(code, 0, reason: err.toString());
+      return out.toString();
+    }
+
+    String moduleNaming(String repoArg) => moduleWithGazelle(
+      'bazel_dep(name = "gazelle", version = "0.54.0")',
+    ).replaceFirst(', repo_name = "rules_flutter"', repoArg);
+
+    test('is in a new .bazelrc, not switched on', () async {
+      createFlutterProject(tempRoot, platforms: const <String>[]);
+      final List<String> next = (await init()).split('\n');
+      final List<String> bazelRc = readFile(tempRoot, '.bazelrc').split('\n');
+      expect(bazelRc, contains(configLine));
+      expect(
+        bazelRc.where((String l) => l.isNotEmpty && !l.startsWith('#')),
+        <String>[
+          'startup --windows_enable_symlinks',
+          configLine,
+          'try-import %workspace%/.bazelrc.user',
+        ],
+      );
+      expect(next.indexOf(command), next.indexOf('  bazel test //...') + 1);
+    });
+
+    test('is in a new .bazelrc beside a complete MODULE.bazel, and a second '
+        'run is a no-op', () async {
+      createFlutterProject(tempRoot, platforms: const <String>[]);
+      writeFile(
+        tempRoot,
+        'MODULE.bazel',
+        moduleNaming(', repo_name = "rules_flutter"'),
+      );
+      expect(await init(), contains(command));
+      final String bazelRc = readFile(tempRoot, '.bazelrc');
+      expect(bazelRc, contains(configLine));
+
+      final String second = await init();
+      expect(second, contains('Everything is already initialized.'));
+      expect(second, isNot(contains('fast_tests')));
+      expect(readFile(tempRoot, '.bazelrc'), bazelRc);
+    });
+
+    test('is not suggested for an existing .bazelrc', () async {
+      createFlutterProject(tempRoot, platforms: const <String>[]);
+      writeFile(tempRoot, '.bazelrc', 'build --jobs=4\n');
+      final String out = await init();
+      expect(out, contains('Add to .bazelrc:'));
+      expect(out, isNot(contains('fast_tests')));
+      expect(readFile(tempRoot, '.bazelrc'), 'build --jobs=4\n');
+    });
+
+    for (final repoArg in const <String>['', ', repo_name = "flutter_rules"']) {
+      test('is left out when MODULE.bazel has `$repoArg`', () async {
+        createFlutterProject(tempRoot, platforms: const <String>[]);
+        writeFile(tempRoot, 'MODULE.bazel', moduleNaming(repoArg));
+        expect(await init(), isNot(contains('fast_tests')));
+        final String bazelRc = readFile(tempRoot, '.bazelrc');
+        expect(bazelRc, contains('try-import %workspace%/.bazelrc.user'));
+        expect(bazelRc, isNot(contains('fast_tests')));
+      });
+    }
+
+    test('is not a next command on Windows or without tests', () async {
+      createFlutterProject(
+        tempRoot,
+        platforms: const <String>[],
+        withTests: false,
+      );
+      expect(await init(), isNot(contains('--config=fast_tests')));
+      expect(readFile(tempRoot, '.bazelrc'), contains(configLine));
+
+      File(p.join(tempRoot.path, '.bazelrc')).deleteSync();
+      writeFile(tempRoot, 'test/widget_test.dart', 'void main() {}\n');
+      final String windows = await init(isWindows: true);
+      expect(windows, contains('  bazel test //...'));
+      expect(windows, isNot(contains('--config=fast_tests')));
+      expect(readFile(tempRoot, '.bazelrc'), contains(configLine));
+    });
+  });
+
+  test(
+    'suggests .bazelrc.user for .gitignore when .bazelrc names it',
+    () async {
+      createFlutterProject(tempRoot, platforms: const <String>[]);
+      writeFile(tempRoot, '.gitignore', '/bazel-*\n');
+      expect(
+        await dryRun(tempRoot),
+        contains(
+          'Existing file left unchanged: .gitignore '
+          '(Ignore your own settings in .bazelrc.user.)\n'
+          'Add to .gitignore:\n'
+          '---\n'
+          '.bazelrc.user\n'
+          '---',
+        ),
+      );
+
+      writeFile(tempRoot, '.gitignore', '.dart_tool/\n');
+      expect(
+        await dryRun(tempRoot),
+        contains('---\n/bazel-*\n.bazelrc.user\n---'),
+      );
+
+      writeFile(tempRoot, '.gitignore', '/bazel-*\n/.bazelrc.user\n');
+      expect(await dryRun(tempRoot), isNot(contains('Add to .gitignore')));
+
+      writeFile(tempRoot, '.gitignore', '/bazel-*\n');
+      writeFile(tempRoot, '.bazelrc', 'startup --windows_enable_symlinks\n');
+      expect(await dryRun(tempRoot), isNot(contains('Add to .gitignore')));
+    },
+  );
 
   test('subfolder init changes nothing on a second run', () async {
     final appDir = Directory(p.join(tempRoot.path, 'app'))..createSync();
