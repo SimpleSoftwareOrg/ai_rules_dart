@@ -1484,8 +1484,10 @@ kernel_keep_args(mnemonic)
 The worker's startup flag for the keep threshold of a module action.
 
 `DartKernelBig` keeps modules of at least `KEEP_MODULE_MIN_SOURCES` sources;
-`DartKernel` passes `--keep-module-min-sources=0` so medium modules do not
-pin front-end state in the small-module worker pool.
+`DartKernel` passes `--keep-module-min-sources=0`: a build compiles most
+modules once, and a state for each would be wasted. Its workers keep a
+module only while it is being edited (`--keep-edited-min-sources`, whose
+default is in the worker).
 
 ### Parameters
 

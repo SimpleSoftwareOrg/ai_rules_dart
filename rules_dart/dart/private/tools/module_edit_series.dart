@@ -1,0 +1,295 @@
+// A generated package and a random series of edits to it, for the test that a
+// module compiled from the state a worker kept is the one a compile from
+// scratch writes (see `module_compiler_test.dart`).
+
+import 'dart:math' show Random;
+
+/// The package `kedit` and its dependency `kdep`, as text, and the edits.
+///
+/// Library `l<i>` imports up to three before it, extends the class, reads the
+/// constant and calls the functions of one of them, and every tenth is in an
+/// import cycle with the next. Some have a part, one of every eight is
+/// generated: it is below [generatedRoot], where the build writes files.
+class EditSeries {
+  EditSeries(int seed, int libraries) : _random = Random(seed) {
+    for (var i = 0; i < libraries; i++) {
+      _add();
+    }
+  }
+
+  static const generatedRoot = 'gen';
+
+  final Random _random;
+  final List<_Library> _libraries = [];
+  int _shape = 0;
+  int _depApi = 0;
+  int _depBody = 0;
+  _Library? _broken;
+
+  /// Whether `FLAG` is defined: a constant and a conditional import read it.
+  bool flag = false;
+
+  /// Whether the package has an error, which the next [step] corrects.
+  bool get broken => _broken != null;
+
+  /// The language version of `kedit`.
+  String version = '3.8';
+
+  /// Whether `kdep` is the newer of its two releases.
+  bool newDependency = false;
+
+  int get length => _libraries.length;
+
+  void _add() {
+    final int i = _libraries.length;
+    _libraries.add(
+      _Library(
+        imports: {
+          for (var k = 0; k < 3 && i > 0; k++)
+            i - 1 - _random.nextInt(i < 12 ? i : 12),
+        },
+        part: i % 6 == 1,
+        generated: i % 8 == 5,
+      ),
+    );
+  }
+
+  /// The edits, by name; the ones to the module's own sources come first.
+  static const _own = [
+    'body',
+    'body',
+    'arrow',
+    'signature',
+    'constant',
+    'comment',
+    'enum',
+    'extension',
+    'mixin',
+    'field',
+    'partBody',
+    'untouched',
+    'error',
+  ];
+  static const _inputs = [
+    'part',
+    'addFile',
+    'removeFile',
+    'import',
+    'depBody',
+    'depApi',
+    'depShape',
+    'depVersion',
+    'version',
+    'flag',
+  ];
+
+  /// Makes one to three edits and returns their names.
+  String step() {
+    if (_broken case final _Library library) {
+      _broken = null;
+      library.broken = false;
+      return 'corrected';
+    }
+    return [
+      for (var k = 0; k <= _random.nextInt(3); k++)
+        _edit(
+          _random.nextInt(8) > 0
+              ? _own[_random.nextInt(_own.length)]
+              : _inputs[_random.nextInt(_inputs.length)],
+        ),
+    ].join('+');
+  }
+
+  String _edit(String name) {
+    final int at = _random.nextInt(_libraries.length);
+    final _Library library = _libraries[at];
+    switch (name) {
+      case 'body':
+        library.body++;
+      case 'arrow':
+        library.arrow++;
+      case 'signature':
+        library.signature = (library.signature + 1) % 3;
+      case 'constant':
+        library.constant++;
+      case 'comment':
+        library.comments = (library.comments + 1) % 4;
+      case 'enum':
+        library.values = (library.values + 1) % 3;
+      case 'extension':
+        library.extension = !library.extension;
+      case 'mixin':
+        library.mixin++;
+      case 'field':
+        library.field = !library.field;
+      case 'partBody':
+        library.partBody++;
+      case 'untouched':
+        break;
+      case 'error':
+        // One error at a time, for the next step to correct.
+        (_broken ??= library).broken = true;
+      case 'part':
+        library.part = !library.part;
+      case 'addFile':
+        _add();
+      case 'removeFile':
+        // The last library has no importer but its partner in a cycle.
+        if (_libraries.length > 2) _libraries.removeLast();
+        if (!_libraries.contains(_broken)) _broken = null;
+      case 'import':
+        if (at > 0) {
+          final int other = _random.nextInt(at);
+          if (!library.imports.remove(other) || library.imports.isEmpty) {
+            library.imports.add(other);
+          }
+        }
+      case 'depBody':
+        _depBody++;
+      case 'depApi':
+        _depApi++;
+      case 'depShape':
+        _shape++;
+      case 'depVersion':
+        newDependency = !newDependency;
+      case 'version':
+        version = version == '3.8' ? '3.9' : '3.8';
+      case 'flag':
+        flag = !flag;
+    }
+    return '$name@$at';
+  }
+
+  /// The language version of `kdep`: another release of it has another one.
+  String get dependencyVersion => newDependency ? '3.8' : '3.6';
+
+  /// The sources of `kdep`, by path.
+  Map<String, String> dependency() => {
+    'kdep/lib/kdep.dart':
+        '''
+export 'src/shape.dart';
+
+const int depConst = ${_depApi ~/ 2};
+
+int depFn(int x) {
+  return x + $_depBody;
+}
+
+int depCount(List<int> list) {
+  return list.fold(0, (_, ${newDependency ? '_' : '__'}) => 1);
+}
+${[for (var i = 0; i < _depApi; i++) 'int depMore$i() => $i;'].join('\n')}
+''',
+    'kdep/lib/src/shape.dart':
+        '''
+class Shape {
+  const Shape() : tag = 'shape$_shape';
+
+  final String tag;
+}
+''',
+  };
+
+  static String _name(int i) => 'l${'$i'.padLeft(4, '0')}';
+
+  /// The sources of `kedit`, by path.
+  Map<String, String> sources() {
+    final files = <String, String>{
+      'kedit/lib/kedit.dart': [
+        for (var i = 0; i < length; i += 3) "export 'src/${_name(i)}.dart';\n",
+      ].join(),
+      'kedit/lib/src/when_a.dart': "String when() => 'a';\n",
+      'kedit/lib/src/when_b.dart': "String when() => 'b';\n",
+    };
+    for (final (int i, _Library library) in _libraries.indexed) {
+      final root = library.generated ? '$generatedRoot/' : '';
+      final path = '${root}kedit/lib/src/${_name(i)}';
+      files['$path.dart'] = library.text(i, length);
+      if (library.part) {
+        files['${path}_p.dart'] =
+            '''
+part of '${_name(i)}.dart';
+
+int inPart$i() {
+  return ${library.partBody};
+}
+''';
+      }
+    }
+    return files;
+  }
+}
+
+class _Library {
+  _Library({
+    required this.imports,
+    required this.part,
+    required this.generated,
+  });
+
+  final Set<int> imports;
+  final bool generated;
+  bool part;
+  int body = 0;
+  int arrow = 0;
+  int signature = 0;
+  int constant = 0;
+  int comments = 0;
+  int values = 0;
+  int mixin = 0;
+  int partBody = 0;
+  bool extension = false;
+  bool field = false;
+  bool broken = false;
+
+  String text(int i, int length) {
+    final List<int> before = [
+      for (final int j in imports)
+        if (j < i) j,
+    ]..sort();
+    // Library 3 of every ten and the next import each other.
+    final int? next = i % 10 == 3 && i + 1 < length ? i + 1 : null;
+    final all = <int>{...before, ?next, if (i % 10 == 4) i - 1};
+    final int? up = before.isEmpty ? null : before.last;
+    final result = signature == 1 ? 'num' : 'int';
+    final more = signature == 2 ? ', [int y = 2]' : '';
+    return '''
+import 'package:kdep/kdep.dart';
+${i % 9 == 2 ? "import 'when_a.dart' if (FLAG) 'when_b.dart';\n" : ''}${[for (final int j in all) "import '${j.isEven ? 'package:kedit/src/' : ''}${EditSeries._name(j)}.dart';\n"].join()}${part ? "part '${EditSeries._name(i)}_p.dart';\n" : ''}
+${'// A comment.\n' * comments}
+class K$i extends ${up == null ? 'Shape' : 'K$up with M$up'} {
+  ${up == null ? 'const K$i();' : 'K$i();'}
+${field ? '\n  final int extra$i = $constant;\n' : ''}
+  int m$i(int x) {
+    final list = <int>[for (var i = 0; i < x; i++) i * $body];
+    return list.fold(depConst, (a, b) => a + b)${broken ? ' + nope' : ''};
+  }
+}
+
+mixin M$i {
+  int mm$i() {
+    return $mixin;
+  }
+}
+
+enum E$i { a, b${values > 0 ? ', c' : ''}${values > 1 ? ', d' : ''} }
+
+const int c$i = ${up == null ? 'depConst' : 'c$up'} + $constant;
+const shape$i = Shape();
+const bool flag$i = ${i % 7 == 1 ? "bool.fromEnvironment('FLAG')" : 'false'};
+
+$result f$i(int x$more) {
+  num sum = K$i().m$i(x) + depFn(x) + depCount([x]) + $body;
+${[for (final int j in before) '  sum += f$j(x) + E$j.values.length;\n'].join()}${next == null ? '' : '  if (x < 0) sum += c$next;\n'}${part ? '  sum += inPart$i();\n' : ''}  return sum.toInt();
+}
+
+int a$i() => $arrow + c$i;
+
+var inferred$i = f$i(1);
+${up == null ? '' : 'var also$i = inferred$up;\n'}${i % 9 == 2 ? 'String when$i() => when();\n' : ''}
+extension X$i on K$i {
+  int ext$i() => a$i()${extension ? ' + 1' : ''};
+${extension ? '\n  int more$i() => 2;\n' : ''}}
+''';
+  }
+}

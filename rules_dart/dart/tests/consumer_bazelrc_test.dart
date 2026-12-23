@@ -141,6 +141,7 @@ void main(List<String> args) {
         'common --worker_max_instances=DartFormat=1',
         'common --worker_max_instances=DartBuildRunner=1',
         'common --worker_extra_flag=DartKernel=--max-rss-mb=1536',
+        'common --worker_extra_flag=DartKernel=--keep-edited-min-sources=0',
         'common --worker_extra_flag=DartKernelBig=--max-rss-mb=1536',
         'common --worker_extra_flag=DartKernelBig=--module-budget-mb=768',
         'common --worker_extra_flag=DartKernelLink=--max-cache-mb=384',

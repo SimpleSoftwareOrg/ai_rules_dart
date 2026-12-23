@@ -67,11 +67,19 @@
 //
 //  * over `--evict-others-above-mb=N` megabytes, the worker drops the states
 //    of the other targets and environments and idle kept modules, never the
-//    state or kept module in use.
+//    state or kept module in use. A worker that keeps only modules that are
+//    being edited drops the states first, and those modules when the next
+//    request still ends over the budget.
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
 // For each flag the last one given wins, and 0 sets no budget.
+//
+// A module of enough sources gets a state of its own, on which its next
+// request compiles only the sources that changed: from its first request with
+// `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once
+// two requests in a row differ in its own sources only, so a build that
+// compiles each module once keeps none (see `ModuleEdits`).
 //
 // A request whose compile throws (an internal error of the front end, not a
 // diagnostic) is compiled once more from a fresh state, so a build never
@@ -815,12 +823,20 @@ class Compiler {
     this.depEditRule = 'used',
     this.depEditClosurePercent = 50,
     this.keepModuleMinSources = defaultKeepModuleMinSources,
-    int moduleBudgetMb = defaultModuleBudgetMb,
+    this.keepEditedMinSources = defaultKeepEditedMinSources,
+    int? moduleBudgetMb,
     int moduleKbPerSource = defaultModuleKbPerSource,
     this.bundleMinKernels = _defaultBundleMinKernels,
     this.bundleKernels = _defaultBundleKernels,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
-       _modules = ModuleLru<_ModuleState>(moduleBudgetMb << 20) {
+       _modules = ModuleLru<_ModuleState>(
+         (moduleBudgetMb ??
+                 (keepModuleMinSources > 0
+                     ? defaultModuleBudgetMb
+                     : defaultEditedBudgetMb)) <<
+             20,
+         atLeast: keepModuleMinSources > 0 ? 1 : 2,
+       ) {
     _initKernelDummies();
   }
 
@@ -835,6 +851,16 @@ class Compiler {
   /// sets a higher budget and a lower per-source cost for the worker that
   /// compiles them (see the README).
   static const defaultModuleBudgetMb = 768;
+
+  /// The same for a worker that keeps only modules that are being edited
+  /// (`--keep-module-min-sources=0`): after edits that took turns between 20
+  /// packages of 100 files, an idle worker held 210 to 290 MB more than one
+  /// that keeps none, and 480 MB more with a budget of 512. Such a worker keeps
+  /// two modules whatever they cost, because an edit of an app's library
+  /// compiles it twice: as every target reads it, and with the app's flavour.
+  /// So packages of 300 files took 360 MB more in one worker, and 450 MB when
+  /// edits of a declaration gave two workers states of their own.
+  static const defaultEditedBudgetMb = 256;
 
   /// What a kept module costs at least, per source, in kilobytes
   /// (`--module-kb-per-source=N`): what a fresh compile adds to the process
@@ -855,6 +881,15 @@ class Compiler {
   /// (`--keep-module-min-sources=N`; 0 keeps none). See [_ModuleState].
   final int keepModuleMinSources;
   static const defaultKeepModuleMinSources = 256;
+
+  /// The fewest sources a smaller library module has for the worker to keep it
+  /// once it is being edited (`--keep-edited-min-sources=N`; 0 keeps none):
+  /// from the second of two requests that differ in the module's own sources
+  /// alone. See [ModuleEdits]. A state of a Flutter module's own costs about
+  /// 100 MB and 0.3 to 0.4 s once, whatever its size: at 60 sources each later
+  /// edit saved 0.07 s, at 300 it saved 0.35 s.
+  final int keepEditedMinSources;
+  static const defaultKeepEditedMinSources = 100;
 
   /// Whether requests come from Bazel with a digest for each input.
   final bool persistent;
@@ -953,6 +988,9 @@ class Compiler {
   /// The modules the worker keeps, by their `--output`, least recently
   /// used first, within the module budget. See [_ModuleState].
   final ModuleLru<_ModuleState> _modules;
+
+  /// The last request of each module the worker may keep.
+  final ModuleEdits _edits = ModuleEdits();
 
   /// The module of the request being compiled, when the worker keeps it.
   String? _moduleInUse;
@@ -1084,15 +1122,22 @@ class Compiler {
           for (final String key in _states.keys)
             if (key != inUse) key,
         ];
+        // Modules kept because they are being edited outlast the shared states,
+        // which those edits do not use: they go when the next request still
+        // finds the process over the budget.
+        final bool statesOnly =
+            keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
         final List<String> otherModules = [
-          for (final String key in _modules.keys)
-            if (key != module) key,
+          if (!statesOnly)
+            for (final String key in _modules.keys)
+              if (key != module) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
           _drop(key, reason);
         }
         for (final String key in otherModules) {
+          _edits.evicted(key);
           _dropModule(key, reason);
         }
         _indexes = ModuleLru(_indexBudgetBytes);
@@ -1713,7 +1758,10 @@ class Compiler {
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       // A module that leaves a library out compiles twice, which a kept
       // state does not do: it is compiled as every other module is.
-      if (_unkeepable[moduleId] == moduleKey) moduleId = null;
+      if (_unkeepable[moduleId] == moduleKey ||
+          !_worthKeeping(moduleId, moduleKey, r)) {
+        moduleId = null;
+      }
     }
     _moduleInUse = moduleId;
     void addChangedPath(String path, Set<Uri> target) {
@@ -1758,10 +1806,7 @@ class Compiler {
       rssBefore = ProcessInfo.currentRss;
       String? why = _droppedModules.remove(moduleId);
       if (previous != null && previous.key != moduleKey) {
-        why =
-            "module-inputs: an input other than the module's own sources "
-            'changed (a dependency, the SDK, an option or the list of '
-            'sources)';
+        why = _inputsReason;
         moduleBytes = 0;
         if (depEditSeed && previous.ownKey != ownKey) {
           timing?.fact('seedskip', 'own-key: the module itself changed');
@@ -1789,8 +1834,12 @@ class Compiler {
         if (module == null) {
           timing.reason(
             why ??
-                'module-new: the first request for this module (the worker '
-                    'keeps up to ${_modules.budgetBytes >> 20} MB of modules)',
+                (_keepsFirst(r)
+                    ? 'module-new: the first request for this module (the '
+                          'worker keeps up to ${_modules.budgetBytes >> 20} MB '
+                          'of modules)'
+                    : 'module-edited: the second request in a row that '
+                          "changes only the module's own sources"),
           );
         }
       }
@@ -2386,12 +2435,9 @@ class Compiler {
           ),
           cost,
         );
+        _edits.setCost(moduleId, cost);
         for (final String id in dropped) {
-          _dropModule(
-            id,
-            'module-evicted: other kept modules came since and the worker '
-            'keeps up to ${_modules.budgetBytes >> 20} MB of modules',
-          );
+          _dropModule(id, _evictedReason);
           timing?.count('evicted');
         }
         timing?.fact(
@@ -3046,23 +3092,57 @@ class Compiler {
         _ => null,
       };
 
-  /// Whether the worker keeps [r]'s module for its next request: a library
-  /// module of at least [keepModuleMinSources] sources, in a worker.
+  /// Whether the worker may keep [r]'s module for its next request: a library
+  /// module of enough sources, in a worker.
   bool _keepsModule(Request r) =>
       persistent &&
-      keepModuleMinSources > 0 &&
       !r.entry &&
       !r.poisonStateForTest &&
-      r.sources.length >= keepModuleMinSources;
+      (_keepsFirst(r) ||
+          keepEditedMinSources > 0 && r.sources.length >= keepEditedMinSources);
 
-  /// Drops the kept module [id], if the worker keeps it, and records why
-  /// for the timing line of its next request.
+  /// Whether [r]'s module is kept from its first compile.
+  bool _keepsFirst(Request r) =>
+      keepModuleMinSources > 0 && r.sources.length >= keepModuleMinSources;
+
+  /// Whether [r]'s module, which [_keepsModule], gets or has a state of its
+  /// own: it is kept from its first compile, or it is being edited (see
+  /// [ModuleEdits]). A module that is no longer kept is dropped.
+  bool _worthKeeping(String id, String key, Request r) {
+    if (_keepsFirst(r)) return true;
+    final dropped = <String>[];
+    final bool edited = _edits.request(
+      id,
+      key,
+      r.sources.length * _moduleBytesPerSource,
+      _modules,
+      dropped,
+    );
+    for (final other in dropped) {
+      _dropModule(other, _evictedReason);
+    }
+    if (!edited && _modules.contains(id)) {
+      _dropModule(id, _inputsReason);
+    }
+    return edited;
+  }
+
+  static const _inputsReason =
+      "module-inputs: an input other than the module's own sources changed (a "
+      'dependency, the SDK, an option or the list of sources)';
+
+  String get _evictedReason =>
+      'module-evicted: other kept modules came since and the worker keeps up '
+      'to ${_modules.budgetBytes >> 20} MB of modules';
+
   String? _checkEnvKeysError(Request r) => envKeysError(
     _envReads,
     r.envKeys,
     targetLabel: r.label.isNotEmpty ? r.label : (r.output ?? ''),
   );
 
+  /// Drops the kept module [id], if the worker keeps it, and records why
+  /// for the timing line of its next request.
   void _dropModule(String id, String reason) {
     _modules.remove(id);
     _droppedModules.remove(id);
@@ -5081,11 +5161,11 @@ int? _megabytes(String arg) {
 
 const _moduleBudgetVariable = 'RULES_DART_MODULE_BUDGET_MB';
 
-/// The module budget `RULES_DART_MODULE_BUDGET_MB` sets, for measuring; a
-/// `--module-budget-mb` flag overrides it.
-int _moduleBudgetFromEnvironment() {
+/// The module budget `RULES_DART_MODULE_BUDGET_MB` sets, for measuring, or
+/// null; a `--module-budget-mb` flag overrides it.
+int? _moduleBudgetFromEnvironment() {
   final String? text = Platform.environment[_moduleBudgetVariable];
-  if (text == null || text.isEmpty) return Compiler.defaultModuleBudgetMb;
+  if (text == null || text.isEmpty) return null;
   return int.tryParse(text) ??
       (throw FormatException(
         'RULES_DART_MODULE_BUDGET_MB is not a number of megabytes: $text',
@@ -5096,7 +5176,8 @@ Future<void> main(List<String> argv) async {
   int? maxRssMb;
   int? evictOthersAboveMb;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
-  int moduleBudgetMb = _moduleBudgetFromEnvironment();
+  int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
+  int? moduleBudgetMb = _moduleBudgetFromEnvironment();
   int moduleKbPerSource = Compiler.defaultModuleKbPerSource;
   int bundleMinKernels = _defaultBundleMinKernels;
   int bundleKernels = _defaultBundleKernels;
@@ -5128,6 +5209,8 @@ Future<void> main(List<String> argv) async {
       evictOthersAboveMb = _megabytes(arg);
     } else if (arg.startsWith('--keep-module-min-sources=')) {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
+    } else if (arg.startsWith('--keep-edited-min-sources=')) {
+      keepEditedMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--module-budget-mb=')) {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--bundle-min-kernels=')) {
@@ -5169,6 +5252,7 @@ Future<void> main(List<String> argv) async {
     depEditRule: depEditRule,
     depEditClosurePercent: depEditClosurePercent,
     keepModuleMinSources: keepModuleMinSources,
+    keepEditedMinSources: keepEditedMinSources,
     moduleBudgetMb: moduleBudgetMb,
     moduleKbPerSource: moduleKbPerSource,
     bundleMinKernels: bundleMinKernels,

@@ -1572,21 +1572,31 @@ Both run as persistent workers that keep state between requests:
   `--evict-others-above-mb` leaves them, `--max-rss-mb` drops them.
   Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
   every request for a big module to a worker that keeps big modules only. That
-  split alone takes a 20,000-file body edit from 36 s to about 15 s. A smaller
-  module runs as `DartKernel`, whose workers keep none, to save memory
-  (`--keep-module-min-sources=0`): an edit compiles the whole module again. To
-  keep modules of `N` or more sources there too, pass
-  `--worker_extra_flag=DartKernel=--keep-module-min-sources=N`; Bazel hands a
-  request to any idle worker of a mnemonic, so the next request may miss the
-  worker that keeps the module. For one worker with a 1,280 MB module budget,
-  85 KB per source, and a 2,560 MB hard RSS cap (`--max-rss-mb=2560`), import
-  `dart/consumer_big_module.bazelrc` after `consumer.bazelrc`.
+  split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
+  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc`
+  after `consumer.bazelrc`.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
   of yours needs a `DartKernelBig` twin, and the `worker_timing` config
   needs its second line (`--worker_extra_flag=DartKernelBig=--worker-timing`);
   the worker's log is `worker-<n>-DartKernelBig.log`.
+- A smaller module runs as `DartKernel`, whose workers keep a library module of
+  100 sources or more only while you edit it. A worker's first compile of the
+  module is a compile of the whole; so is the second, which also gives the
+  module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
+  Flutter one); from the third on it compiles only what changed. A changed
+  dependency, option or list of sources starts that over; a build that compiles
+  every module once keeps nothing. A state costs 70 MB (100 Dart files) to 230
+  MB (a Flutter app of 1,100 libraries), and a worker keeps up to 256 MB of
+  them, but at least the last two. When more modules are edited in turn than
+  fit, those that are kept stay and the others compile whole.
+  `--worker_extra_flag=DartKernel=--keep-edited-min-sources=N` sets another
+  size (`0` keeps none, as `consumer_low_ram.bazelrc` does), and
+  `--worker_extra_flag=DartKernel=--module-budget-mb=N` another budget.
+  `--worker_extra_flag=DartKernel=--keep-module-min-sources=N` keeps modules of
+  `N` or more sources from their first compile, which a clean build pays for.
 - `kernel_link` keeps the `index.json`, base keys and `.dill` files it read,
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
@@ -1686,10 +1696,12 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   outlines it read again, of `outlines`.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
-  `reason`: `module-new`, `module-inputs` (an input other than its own
-  sources changed), `module-evicted` (other kept modules came since, past the module budget),
-  `max-rss`, `retry`, or `reused-wrong` (the front end reused a library whose
-  source changed, and the module was compiled again from scratch).
+  `reason`: `module-new`, `module-edited` (the second request in a row for a
+  module below `BIG_MODULE_MIN_SOURCES`), `module-inputs` (an input other than
+  its own sources changed), `module-evicted` (other kept modules came since,
+  past the module budget), `max-rss`, `retry`, or `reused-wrong` (the front end
+  reused a library whose source changed, and the module was compiled again from
+  scratch).
 - `kernel_link` counts the inputs its caches served (`hits`), the ones it read
   from disk (`reads`), and of those the ones whose cached copy changed
   (`stale`); `evicted` entries went to stay within the budget, and
