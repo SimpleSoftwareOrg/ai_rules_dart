@@ -805,7 +805,9 @@ List<String> buildTesterCommand({
       '--enable-software-rendering',
       '--skia-deterministic-rendering',
     ],
-    '--enable-dart-profiling',
+    // CPU samples are read over the VM service only. Without it nobody can
+    // ask for them, and the sampling thread would interrupt the test.
+    if (enableVmService || debug) '--enable-dart-profiling',
     '--non-interactive',
     '--use-test-fonts',
     '--disable-asset-fonts',

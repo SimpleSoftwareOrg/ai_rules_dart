@@ -1,0 +1,49 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_test", "dart_binary")
+load("//flutter:defs.bzl", "flutter_test")
+load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load(":debug_run_test.bzl", "debug_run_test")
+
+# `manual`: it runs until a debugger ends it.
+flutter_test(
+    name = "busy_test",
+    package_name = "debug_run_fixture",
+    main = "test/busy_test.dart",
+    tags = ["manual"],
+    target_compatible_with = HOST_COMPATIBLE,
+    deps = ["//flutter/tests/flutter_test_analyze_fixture/fake_test_api"],
+)
+
+dart_binary(
+    name = "cpu_samples_driver",
+    package_name = "debug_run_fixture",
+    main = "tools/cpu_samples_driver.dart",
+    tags = ["manual"],
+    target_compatible_with = HOST_COMPATIBLE,
+    deps = ["@rules_dart//dart/runfiles"],
+)
+
+# The tester gets no profiler unless its VM service is on: with `--debug` DevTools still gets CPU samples.
+debug_run_test(
+    name = "cpu_samples_test",
+    size = "small",
+    driver = ":cpu_samples_driver",
+    target_compatible_with = HOST_COMPATIBLE,
+    test = ":busy_test",
+)
+
+dart_analysis_test(
+    name = "analysis_test",
+    target_compatible_with = HOST_COMPATIBLE,
+    targets = [
+        ":busy_test",
+        ":cpu_samples_driver",
+    ],
+)
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "debug_run_test.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)
