@@ -442,7 +442,7 @@ build:profile -c opt --@rules_flutter//flutter:profile
 
 The prebuilt tools carry `package:flutter` already compiled, so a first `flutter_test` build does not compile it (11 to 12 s faster on GitHub's Linux runners). Nothing has to be set up. It is used when all of these hold:
 
-- Flutter 3.47.9, with `meta` 1.18.3 or 1.19.0 in your `pubspec.lock`, and the `flutter.pub` hub is named `deps`.
+- Flutter 3.47.9 with `meta` 1.18.3 or 1.19.0 in your `pubspec.lock`, or Flutter 3.50.4 with `meta` 1.19.0, and the `flutter.pub` hub is named `deps`.
 - No `--@rules_flutter//flutter:extra_dart_defines`, and no define of the test that `package:flutter` reads, such as `FLUTTER_APP_FLAVOR`. Other `defines` of a test do not matter.
 - `track_widget_creation` is off, Bazel runs the compiler as a persistent worker (the default), and `--experimental_output_paths=strip` is not set.
 

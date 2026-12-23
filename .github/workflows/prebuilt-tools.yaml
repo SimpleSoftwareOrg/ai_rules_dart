@@ -37,7 +37,7 @@ permissions:
   contents: read
 jobs:
   build:
-    name: tools (${{ matrix.platform }})
+    name: tools (${{ matrix.platform }}${{ matrix.version && format(', {0}', matrix.version) }})
     strategy:
       # Every platform runs to its end, so one attempt shows every platform's
       # problem instead of the first one's. In a release, `release` needs all
@@ -49,6 +49,12 @@ jobs:
       # run builds the failed platforms again and keeps the gate's result.
       fail-fast: false
       matrix:
+        # '' is the default SDK version of the module. The other is the
+        # `alsoVersion` of the module's tool set (rules_dart/tools/release):
+        # its jobs run beside the default's and may fail, and the platforms
+        # they leave out build from source, as the release's notes then say.
+        version: ${{ fromJSON(inputs.module == 'rules_flutter' && '["", "3.50.4"]' || '[""]') }}
+        platform: [linux-x64, linux-arm64, macos-arm64, macos-x64, windows-x64]
         include:
           - platform: linux-x64
             runner: ubuntu-latest
@@ -66,14 +72,15 @@ jobs:
 #u|      group: rb-tools-${{ startsWith(matrix.runner, 'macos') && matrix.platform || 'linux' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
 #u|      queue: max
     timeout-minutes: 60
-    # A rehearsal never turns the run red; a release does.
-    continue-on-error: ${{ inputs.rehearse }}
+    # A rehearsal never turns the run red; a release does, for the default version.
+    continue-on-error: ${{ inputs.rehearse || matrix.version != '' }}
     defaults:
       run:
         shell: bash
     env:
       MODULE: ${{ inputs.module }}
       PLATFORM: ${{ matrix.platform }}
+      VERSION: ${{ matrix.version }}
       # Git Bash on Windows rewrites an argument that looks like a path, and
       # turned `//release:release` into `/release:release` (the first
       # rehearsal's windows-x64 job: "invalid package name '/release'").
@@ -93,19 +100,23 @@ jobs:
       - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
         # No cache of any kind in a job that leads to a release (.github/release_token_test.py): code that
         # ran in main's cache scope can have put anything there, a false Bazel included.
+      # A step that times out fails its job, which the second version may do. A
+      # job that times out is cancelled, and `release` is then skipped even so.
       - name: Build the tool set twice and compare
+        timeout-minutes: ${{ matrix.version != '' && 40 || 60 }}
         # The release tool lives in rules_dart/tools; the set it builds is the
         # module's, from this checkout.
         working-directory: rules_dart/tools
         run: >-
           bazel run //release:release -- tools build --module="$MODULE"
-          --platform="$PLATFORM" --out="$RUNNER_TEMP/prebuilt-tools"
+          --platform="$PLATFORM" --version="$VERSION" --out="$RUNNER_TEMP/prebuilt-tools"
           --work="$RUNNER_TEMP/prebuilt-tools-work"
       # A pack nobody hits is a release that only got bigger: a real
       # flutter_test of an empty project must take package:flutter from the
       # archive, with the bytes of a compile. No archive: the builds differed.
       - name: A consumer takes package:flutter from the archive's pack
         if: ${{ inputs.module == 'rules_flutter' }}
+        timeout-minutes: ${{ matrix.version != '' && 15 || 60 }}
         working-directory: rules_dart/tools
         run: |
           if [[ ! -f "$RUNNER_TEMP/prebuilt-tools/tools-$PLATFORM.tar.gz" ]]; then
@@ -121,6 +132,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/prebuilt-tools"
           side="$out/tools-$PLATFORM.json"
+          MODULE+="${VERSION:+ $VERSION}"
           if [[ ! -f "$side" ]]; then
             verdict="the build failed (no sidecar)"; tools=-; scanner=-
           elif grep -q '"sha256": "' "$side"; then
@@ -143,7 +155,7 @@ jobs:
           } >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: prebuilt-tools-${{ inputs.module }}-${{ matrix.platform }}
+          name: prebuilt-tools-${{ inputs.module }}-${{ matrix.version && format('{0}-', matrix.version) }}${{ matrix.platform }}
           path: ${{ runner.temp }}/prebuilt-tools/
           if-no-files-found: error
   # A rehearsal of what the release's `build` job does with the uploads. The
@@ -214,14 +226,15 @@ jobs:
             echo '|---|---|---|---|---|'
             for side in prebuilt-tools-"${MODULE}"-*/tools-*.json; do
               dir=$(dirname "$side"); platform=$(basename "$side" .json); platform=${platform#tools-}
+              version=$(jq -r .version "$side")
               if grep -q '"sha256": "' "$side"; then
                 tools=$(wc -c <"$dir/tools-$platform.tar.gz" | tr -d ' ')
                 scanner=-
                 [[ -f "$dir/pub_scanner-$platform.tar.gz" ]] &&
                   scanner=$(wc -c <"$dir/pub_scanner-$platform.tar.gz" | tr -d ' ')
-                echo "| $MODULE | $platform | byte-equal | $tools | $scanner |"
+                echo "| $MODULE $version | $platform | byte-equal | $tools | $scanner |"
               else
-                echo "| $MODULE | $platform | the two builds differ | - | - |"
+                echo "| $MODULE $version | $platform | the two builds differ | - | - |"
               fi
             done
           } >>"$GITHUB_STEP_SUMMARY"

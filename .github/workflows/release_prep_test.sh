@@ -84,7 +84,7 @@ case "$cmd" in
                 --artifacts=*) ls "${a#--artifacts=}" >"$dir/tools.artifacts" ;;
               esac
             done
-            echo "Prebuilt tools: none."
+            cat "$dir/tools.note" 2>/dev/null || echo "Prebuilt tools: none."
             exit 0
             ;;
         esac
@@ -292,6 +292,23 @@ finish_case() {
 
 PASS=0
 FAILS=0
+
+# A platform without tools does not stop the release, and is named where people look: the run, its summary, the notes.
+start_case a_platform_without_tools_is_named
+echo '[{"tag_name": "rules_dart-v0.28.9", "draft": false}]' >"$D/releases.json"
+note="Prebuilt tools: linux-x64 (1.0.0). Built from source: linux-x64 (2.0.0) (no tools were uploaded there)."
+echo "$note" >"$D/tools.note"
+run_prep rules_dart-v0.29.0 GITHUB_STEP_SUMMARY="$D/summary"
+want_exit 0
+want_stdout "$note"
+want_stderr "::warning title=rules_dart-v0.29.0 ships without some prebuilt tools::$note"
+[ "$(cat "$D/summary")" = "$note" ] || fail "the step summary does not name it"
+rm "$D/tools.note" "$D/summary"
+rm -rf "$D/out" && mkdir "$D/out"
+run_prep rules_dart-v0.29.0 GITHUB_STEP_SUMMARY="$D/summary"
+want_exit 0
+grep -q '::warning' "$D/stderr" && fail "it warns though nothing is missing"
+finish_case
 
 # Case 1: rules_dart's archive holds the module only, under the prefix the BCR
 # template names, with MODULE.bazel at its top and what export-ignore removes
