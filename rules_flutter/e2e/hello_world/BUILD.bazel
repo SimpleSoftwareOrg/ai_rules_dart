@@ -321,6 +321,21 @@ flutter_test(
     ],
 )
 
+# A test finds its golden and its `data` by path, also on Windows, where Bazel
+# makes no runfiles tree by default.
+flutter_test(
+    name = "golden_test",
+    package_name = "hello_world",
+    size = "medium",
+    data = ["test/goldens/box.png"],
+    main = "test/golden_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
 # Bazel's test protocol under `flutter_test`: `--test_filter` selects cases,
 # `shard_count` splits them, and each case is reported in the XML Bazel
 # collects. (Its `size`/`timeout` as the suite's default timeout is unit-tested

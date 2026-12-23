@@ -51,6 +51,7 @@ import 'package:runfiles/runfiles.dart';
 import 'bazel_test_protocol.dart';
 import 'dart_test_yaml.dart';
 import 'flutter_test_coverage.dart' as coverage;
+import 'manifest_workspace.dart';
 import 'run_home.dart' as run_home;
 import 'test_support.dart';
 
@@ -329,16 +330,6 @@ void main(List<String> args) async {
     exit(64);
   }
   final String path = Platform.environment['FLUTTER_TEST_PATH'] ?? 'test.dart';
-  // This process runs in the main repository's runfiles directory, which
-  // `FLUTTER_TEST_PATH` (a `short_path`) is relative to.
-  final String testFile = Directory.current.absolute.uri
-      .resolve(path)
-      .toFilePath();
-  final String workingDirectory = testerWorkingDirectory(
-    Platform.environment,
-    Directory.current.path,
-    (directory) => Directory(directory).existsSync(),
-  );
   final String? rawCoverageOutput =
       Platform.environment['COVERAGE_OUTPUT_FILE'];
   final String? coverageOutput =
@@ -354,7 +345,7 @@ void main(List<String> args) async {
   final coverage.SourceFileResolver? resolveCoverageSource;
   if (coverageOutput != null) {
     final String? mapKey = Platform.environment['RULES_DART_COVERAGE_MAP'];
-    final String? coverageWorkspace = _coverageWorkspace(Platform.environment);
+    final String? coverageWorkspace = _mainWorkspace(Platform.environment);
     if (mapKey != null && mapKey.isNotEmpty) {
       try {
         coverageUriMap = coverage.readUriMap(r.rlocation(mapKey));
@@ -436,6 +427,16 @@ void main(List<String> args) async {
     dartTestYaml.warnings.forEach(stdout.writeln);
   }
 
+  // This process runs in the main repository's runfiles directory, which
+  // `FLUTTER_TEST_PATH` (a `short_path`) is relative to.
+  final Directory? laidOut = _layOutTestFiles(Platform.environment);
+  final Directory root = (laidOut ?? Directory.current).absolute;
+  final String testFile = root.uri.resolve(path).toFilePath();
+  final String workingDirectory = testerWorkingDirectory(
+    Platform.environment,
+    root.path,
+    (directory) => Directory(directory).existsSync(),
+  );
   exitCode = await _runOnce(
     FlutterTestRun(
       tester: files.tester,
@@ -464,6 +465,40 @@ void main(List<String> args) async {
       dartTestYaml: dartTestYaml,
     ),
   );
+  if (laidOut != null) {
+    cleanupQuietly(() => laidOut.deleteSync(recursive: true));
+  }
+}
+
+/// A new directory with the test's files at the paths they have in a runfiles
+/// tree, or null where this process already runs in one.
+///
+/// Leaves out what the runner itself names by absolute path (the kernels, the
+/// snapshot, the asset bundle): they are large, and a test does not look for
+/// them.
+Directory? _layOutTestFiles(Map<String, String> env) {
+  final String? manifest = findRunfilesManifest(env, Platform.executable);
+  final String? workspace = _mainWorkspace(env);
+  if (manifest == null || workspace == null) return null;
+  final List<WorkspaceEntry> entries = workspaceEntries(
+    File(manifest).readAsLinesSync(),
+    workspace,
+    except: {
+      for (final key in const [
+        'FLUTTER_TEST_ASSETS',
+        'FLUTTER_TEST_BASE_DILL',
+        'FLUTTER_TEST_DILL',
+        'FLUTTER_TEST_ICU',
+        'FLUTTER_TEST_SNAPSHOT',
+        'FLUTTER_TEST_TESTER',
+      ])
+        ?env[key],
+    },
+  );
+  if (entriesInPlace(entries, Directory.current.path)) return null;
+  final Directory into = _tmpDir(env).createTempSync('flutter_test_files.');
+  layOutEntries(entries, into.path);
+  return into;
 }
 
 /// The coverage scope in `FLUTTER_TEST_COVERAGE_LIBRARIES`: one library URI
@@ -506,7 +541,11 @@ Map<String, String> _readCoveragePackageRoots(
   };
 }
 
-String? _coverageWorkspace(Map<String, String> env) {
+/// Where scratch files of a run go: below `TEST_TMPDIR` where Bazel sets it.
+Directory _tmpDir(Map<String, String> env) =>
+    Directory(env['TEST_TMPDIR'] ?? Directory.systemTemp.path).absolute;
+
+String? _mainWorkspace(Map<String, String> env) {
   final String? fromEnv = env['TEST_WORKSPACE'];
   if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
   final String? mapKey = env['RULES_DART_COVERAGE_MAP'];
@@ -785,11 +824,9 @@ Future<int> _runOnce(FlutterTestRun run) async {
   // shares one it is always combined, never silently dropped for a lone run
   // of the delta kernel. Null (or empty) means a whole-program kernel.
   if (baseDill != null && baseDill.isNotEmpty) {
-    final tmpDir = Directory(
-      Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path,
-    );
+    final Directory tmpDir = _tmpDir(Platform.environment);
     combinedDill = File(
-      '${tmpDir.absolute.path}/flutter_test_${pid}_${DateTime.now().microsecondsSinceEpoch}.dill',
+      '${tmpDir.path}/flutter_test_${pid}_${DateTime.now().microsecondsSinceEpoch}.dill',
     );
     combineDillFiles(run.dill, baseDill, combinedDill);
     effectiveDill = combinedDill.path;
