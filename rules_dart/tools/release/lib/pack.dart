@@ -286,6 +286,28 @@ Future<SetFiles> addPack(PackJob job, SetFiles files) async {
   };
 }
 
+/// The `prebuilt` facts in what was written to the worker logs [after] (path
+/// to content) since [before]. A restarted Bazel server reuses the names of
+/// its old logs, so a log counts from the end of its old content only if it
+/// still starts with that.
+Set<String> prebuiltFacts(
+  Map<String, Uint8List> before,
+  Map<String, Uint8List> after,
+) {
+  final facts = <String>{};
+  after.forEach((path, bytes) {
+    final String log = latin1.decode(bytes);
+    final String old = latin1.decode(before[path] ?? Uint8List(0));
+    final String written = log.startsWith(old)
+        ? log.substring(old.length)
+        : log;
+    for (final Match m in RegExp(r'prebuilt=(\w+)').allMatches(written)) {
+      facts.add(m[1]!);
+    }
+  });
+  return facts;
+}
+
 /// Runs the probe test of [ws] with an empty cache and [flags], requires
 /// every `prebuilt` fact of the compiler's timing lines to be [fact], and
 /// returns the SHA-256 of each file of the module.
@@ -305,8 +327,10 @@ Future<Map<String, String>> _probeRun(
   final logs = Directory(p.join(base, 'bazel-workers'));
   List<File> workerLogs() =>
       logs.existsSync() ? logs.listSync().whereType<File>().toList() : const [];
-  // Only what this run writes counts.
-  final before = {for (final File f in workerLogs()) f.path: f.lengthSync()};
+  Map<String, Uint8List> contents() => {
+    for (final File f in workerLogs()) f.path: f.readAsBytesSync(),
+  };
+  final Map<String, Uint8List> before = contents();
   await _bazel(job, ws, [
     'test',
     ..._noCache,
@@ -315,18 +339,7 @@ Future<Map<String, String>> _probeRun(
     ...flags,
     '//:probe_test',
   ]);
-  final facts = <String?>{};
-  for (final File log in workerLogs()) {
-    final Uint8List bytes = log.readAsBytesSync();
-    final int from = before[log.path] ?? 0;
-    final String written = utf8.decode(
-      bytes.sublist(from <= bytes.length ? from : 0),
-      allowMalformed: true,
-    );
-    for (final Match m in RegExp(r'prebuilt=(\w+)').allMatches(written)) {
-      facts.add(m[1]);
-    }
-  }
+  final Set<String> facts = prebuiltFacts(before, contents());
   if (facts.length != 1 || facts.single != fact) {
     throw StateError(
       'the compile of package:flutter says prebuilt=$facts, not $fact',

@@ -9,6 +9,7 @@ import 'package:release/floor.dart';
 import 'package:release/git.dart';
 import 'package:release/macho.dart';
 import 'package:release/modules.dart';
+import 'package:release/pack.dart';
 import 'package:release/release.dart';
 import 'package:release/tools.dart';
 import 'package:runfiles/runfiles.dart';
@@ -1126,6 +1127,26 @@ archive_override(
         runtime: 'dartaotruntime',
         snapshot: 'scanner',
       ));
+    });
+  });
+
+  group('prebuiltFacts', () {
+    Map<String, Uint8List> log(String text) => {
+      'multiplex-worker-1-DartKernel.log': utf8.encode(text),
+    };
+    const miss = 'timing //:a total=9000ms prebuilt=miss rss=700MB\n';
+    const hit = 'timing //:a total=351ms prebuilt=hit rss=98MB\n';
+
+    test('counts only what was added to a log', () {
+      expect(prebuiltFacts(log(miss), log('$miss$hit')), {'hit'});
+      expect(prebuiltFacts(log(miss), log(miss)), isEmpty);
+      expect(prebuiltFacts(const {}, log('$miss$hit')), {'miss', 'hit'});
+    });
+
+    test('reads a log of a restarted server from its start', () {
+      for (final rest in ['', 'x' * miss.length]) {
+        expect(prebuiltFacts(log(miss), log('$hit$rest')), {'hit'});
+      }
     });
   });
 
