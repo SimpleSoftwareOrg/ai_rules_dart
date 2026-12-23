@@ -12,7 +12,7 @@ locks with the pinned toolchain.
 module(name = "rules_flutter_pub_first_lock")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.6.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.6.1", repo_name = "rules_dart")
 
 local_path_override(
     module_name = "ai_rules_flutter",
