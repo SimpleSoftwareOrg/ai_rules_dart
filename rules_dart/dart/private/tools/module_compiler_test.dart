@@ -3623,6 +3623,35 @@ const fromOption = String.fromEnvironment('NAME');
         expect(states, ['module-fresh', 'module-kept']);
         expect(_text('kept/kseq.env'), contains('FLAG'));
       });
+
+      test('an import of a library the target does not have', () async {
+        _write('kseq/lib/api.dart', 'int api() => 0;\n');
+        _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+final used = api();
+''');
+        const missing = "import 'dart:ui';\n";
+        final List<String> states = await compareEdits([
+          () => _write(
+            'kseq/lib/user.dart',
+            '$missing${_text('kseq/lib/user.dart')}',
+          ),
+          () => _edit('kseq/lib/api.dart', '=> 0', '=> 1'),
+          () => _edit('kseq/lib/user.dart', missing, ''),
+          () => _edit('kseq/lib/api.dart', '=> 1', '=> 2'),
+          () => _edit('kseq/lib/api.dart', '=> 2', '=> 3'),
+        ]);
+        // It is compiled as every other module is until it leaves nothing out.
+        expect(states, [
+          'module-fresh',
+          'fresh',
+          'kept',
+          'kept',
+          'module-fresh',
+          'module-kept',
+        ]);
+      });
     });
 
     test('keeps no module with --keep-module-min-sources=0', () async {

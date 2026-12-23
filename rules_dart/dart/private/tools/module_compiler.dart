@@ -2430,6 +2430,8 @@ class Compiler {
         timing?.lap('write');
         return 0;
       }
+      // A mistyped import, say, is corrected: the module can be kept again.
+      if (moduleId == null) _unkeepable.remove(r.output);
       final Map<String, _Used> used = switch (lookedUp) {
         final Set<String> names => _usedOfDigests(
           r,
