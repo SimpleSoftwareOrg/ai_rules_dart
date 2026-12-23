@@ -1299,7 +1299,7 @@ jobs:
           - leg: gradle models 8
             shard: android-models-2
             folders: e2e/other_line
-            commands: list_other test_other linux_app linux_app_from_macos
+            commands: list_other test_other compiled_snapshot compiled_snapshot_failing_test compiled_snapshot_coverage linux_app linux_app_from_macos
             timeout: 40
           - leg: gradle models 3
             shard: android-models-3
