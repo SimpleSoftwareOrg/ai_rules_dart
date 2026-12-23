@@ -3,9 +3,9 @@
 // `dart/private/dart_kernel.bzl`.
 //
 // The arguments are a params file holding optional flags (`--write-keys <path>`,
-// `--base-keys <path>`, repeatable `--seed-module <dir>`), `<output>`, the entry
-// module's directory (when `--seed-module` is not used), and then each dependency
-// module's directory, one per line. Each directory holds an `index.json` that
+// `--base-keys <path>`, `--append-base <path>`, repeatable `--seed-module <dir>`),
+// `<output>`, the entry module's directory (when `--seed-module` is not used), and
+// then each dependency module's directory, one per line. Each directory holds an `index.json` that
 // lists its kernels: the file of each, the keys of the libraries it defines, and
 // the keys it imports. The entry's index names the entry kernel and what the
 // entry imports.
@@ -16,6 +16,9 @@
 // dependency kernel whose `<dir>:<dill>` key is already in the base kernel is
 // skipped from the output (while still traversed during reachability so
 // transitive imports through base modules are discovered).
+//
+// `--append-base <path>` writes that base kernel after the others, so a delta
+// against it becomes a whole program that holds exactly that base.
 //
 // The entry comes first because the VM runs the `main` of the first component that
 // has one, and a dependency's component can have a `main` of its own: a library that
@@ -699,6 +702,7 @@ int linkOne(
     entry: entry,
     order: walker.order,
     baseKeys: baseKeys,
+    appendBasePath: parsed.appendBasePath,
     writeKeysPath: parsed.writeKeysPath,
     cache: cache,
     inputs: inputs,
@@ -711,6 +715,7 @@ int linkOne(
 typedef _LinkArgs = ({
   String? writeKeysPath,
   String? baseKeysPath,
+  String? appendBasePath,
   String? platform,
   List<String> seedModules,
   List<String> paths,
@@ -720,6 +725,7 @@ typedef _LinkArgs = ({
 _LinkArgs _parseLinkArgs(List<String> rawArgs) {
   String? writeKeysPath;
   String? baseKeysPath;
+  String? appendBasePath;
   String? platform;
   final seedModules = <String>[];
   final paths = <String>[];
@@ -730,6 +736,8 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
       writeKeysPath = rawArgs[++i];
     } else if (arg == '--base-keys') {
       baseKeysPath = rawArgs[++i];
+    } else if (arg == '--append-base') {
+      appendBasePath = rawArgs[++i];
     } else if (arg == '--seed-module') {
       seedModules.add(rawArgs[++i]);
     } else if (arg == '--platform' && i + 1 < rawArgs.length) {
@@ -743,6 +751,7 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
   return (
     writeKeysPath: writeKeysPath,
     baseKeysPath: baseKeysPath,
+    appendBasePath: appendBasePath,
     platform: platform,
     seedModules: seedModules,
     paths: paths,
@@ -863,6 +872,7 @@ typedef _LinkedOutput = ({
   _Kernel? entry,
   List<_Kernel> order,
   Set<String> baseKeys,
+  String? appendBasePath,
   String? writeKeysPath,
   KernelLinkCache cache,
   Map<String, Uint8List>? inputs,
@@ -916,6 +926,9 @@ void _emitLinked(_LinkedOutput linked) {
     }
     if (held > 0) {
       out.writeFromSync(_gathered, 0, held);
+    }
+    if (linked.appendBasePath case final String base) {
+      out.writeFromSync(linked.cache.dillBytesOf(base, linked.inputs));
     }
   } finally {
     out.closeSync();
