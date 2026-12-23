@@ -457,7 +457,7 @@ def _main_in_lib_impl(ctx):
             asserts.false(env, _MAIN_IN_LIB_URI in sources, "the bootstrap is the entry point, and imports main: %s" % sources)
         asserts.false(
             env,
-            any([f.short_path == _MAIN_IN_LIB or f.short_path.endswith("/" + _MAIN_IN_LIB) for f in action.inputs.to_list()]),
+            any([f.short_path == _MAIN_IN_LIB or f.short_path.endswith("/" + _MAIN_IN_LIB) for f in action.inputs.to_list() if ".klib/" not in f.short_path]),
             "the entry reads no file of main",
         )
     links = _link_modules(env)

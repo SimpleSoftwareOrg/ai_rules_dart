@@ -58,6 +58,11 @@ def _entry_unused_inputs_test_impl(ctx):
         ctx.attr.target_under_test.label.name + ".flutter_entry.kmod.unused_inputs" in basenames,
         "the entry action declares the unused-inputs list, got %s" % basenames,
     )
+    asserts.true(
+        env,
+        "--input-library-digests" in entries[0].argv,
+        "the entry action reads the library digests of its dependencies",
+    )
     return analysistest.end(env)
 
 _entry_unused_inputs_test = analysistest.make(_entry_unused_inputs_test_impl)

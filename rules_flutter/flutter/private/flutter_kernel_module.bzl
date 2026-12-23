@@ -1720,6 +1720,7 @@ def _compile_flutter_entry_module(
             closure_excluded = depset(
                 transitive = [k.closure_excluded for k in dep_kernels],
             ),
+            dep_library_digests = dep_library_digests(dep_kernels),
         ),
         options = _flutter_module_options(
             env,
