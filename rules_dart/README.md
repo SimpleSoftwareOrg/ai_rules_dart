@@ -1553,9 +1553,10 @@ Both run as persistent workers that keep state between requests:
   `--worker_extra_flag=DartKernel=--evict-others-above-mb=N`, or none with
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
   it the worker drops the state in use too, so the next request starts over.
-- A library module of 256 sources or more is compiled on a state of its own,
-  which the worker keeps for the module's next request: that request
-  compiles again only the sources whose digests changed and the libraries
+- A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
+  directory, which pub packages use, counts as one source) is compiled on a
+  state of its own, which the worker keeps for the module's next request: that
+  request compiles again only the sources whose digests changed and the libraries
   that import them, directly or not (an edit inside a block body leaves even
   those), and writes the same bytes as a compile from scratch. Every input
   but the module's own sources must be as it was (the dependency outlines,
@@ -1564,25 +1565,22 @@ Both run as persistent workers that keep state between requests:
   once their estimated cost (what the module's first compile added to the
   worker, and at least 360 KB per source) passes 768 MB; the module in use
   stays whatever it costs. Set another budget with
-  `--worker_extra_flag=DartKernel=--module-budget-mb=N` (`0` keeps one module;
+  `--worker_extra_flag=DartKernelBig=--module-budget-mb=N` (`0` keeps one module;
   `RULES_DART_MODULE_BUDGET_MB` sets it for a measurement, and the flag wins)
   and another per-source cost with `--module-kb-per-source=N` (a 20,000-file
   package held 39 KB per source).
-  `--evict-others-above-mb` leaves them, `--max-rss-mb` drops them. Set
-  another size with
-  `--worker_extra_flag=DartKernel=--keep-module-min-sources=N`, or keep none
-  with `0`.
-  A module of 2,048 or more sources (`BIG_MODULE_MIN_SOURCES`; the worker keeps
-  any module of 256, `KEEP_MODULE_MIN_SOURCES`, passed to it as a flag) runs as
-  `DartKernelBig`, a pool of its own, so that Bazel hands every request for a
-  big module to a worker that keeps big modules only. (A source directory,
-  which pub packages use, counts as one source.) Bazel hands a request to any
-  idle worker of a mnemonic: among the small ones a kept module sits in a
-  random worker, and the 256 to 2,047 band is still routed that way. That
-  split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
-  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
-  RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc` after
-  `consumer.bazelrc`.
+  `--evict-others-above-mb` leaves them, `--max-rss-mb` drops them.
+  Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
+  every request for a big module to a worker that keeps big modules only. That
+  split alone takes a 20,000-file body edit from 36 s to about 15 s. A smaller
+  module runs as `DartKernel`, whose workers keep none, to save memory
+  (`--keep-module-min-sources=0`): an edit compiles the whole module again. To
+  keep modules of `N` or more sources there too, pass
+  `--worker_extra_flag=DartKernel=--keep-module-min-sources=N`; Bazel hands a
+  request to any idle worker of a mnemonic, so the next request may miss the
+  worker that keeps the module. For one worker with a 1,280 MB module budget,
+  85 KB per source, and a 2,560 MB hard RSS cap (`--max-rss-mb=2560`), import
+  `dart/consumer_big_module.bazelrc` after `consumer.bazelrc`.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
