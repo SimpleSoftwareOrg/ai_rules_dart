@@ -12,6 +12,8 @@
 
 import 'dart:io';
 
+import 'test_runner_workspace.dart' show copyFollowingLinks;
+
 /// The first line of a params file that asks for a binary bundle.
 const String requestTag = '--binary-bundle';
 
@@ -185,7 +187,7 @@ void _copyFile(String srcPath, String dstPath, {bool executable = false}) {
   if (dst.existsSync()) {
     dst.deleteSync();
   }
-  File(srcPath).copySync(dstPath);
+  copyFollowingLinks(srcPath, dstPath);
   if (!Platform.isWindows) {
     final mode = executable ? '0755' : '0644';
     final ProcessResult res = Process.runSync(

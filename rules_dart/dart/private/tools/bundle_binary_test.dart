@@ -46,6 +46,28 @@ void main() {
     }
   });
 
+  test('copies the file behind a link in data', () {
+    final File exe = writeInput('server', 'exe-bytes');
+    final File data = writeInput('data.txt', 'data');
+    final link = Link('${tmp.path}/in/link.txt')..createSync(data.path);
+    final outDir = '${tmp.path}/out_link';
+
+    writeBinaryBundle(<String>[
+      '--out',
+      outDir,
+      '--bin',
+      exe.path,
+      'server',
+      '--data',
+      link.path,
+      'link.txt',
+    ], isMacOsOverride: false);
+
+    final copy = '$outDir/share/link.txt';
+    expect(FileSystemEntity.isLinkSync(copy), isFalse);
+    expect(File(copy).readAsStringSync(), 'data');
+  });
+
   test('copies runtime files beside dartaotruntime.exe in bin/', () {
     final File aot = writeInput('app.aot', 'aot-bytes');
     final File runtime = writeInput('sdk/bin/dartaotruntime.exe', 'rt-bytes');
