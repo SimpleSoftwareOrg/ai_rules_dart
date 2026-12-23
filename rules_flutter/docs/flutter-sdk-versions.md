@@ -44,7 +44,7 @@ local SDK take their line's entry by the version they carry, and a version
 between two lines takes the older one's. Every e2e workspace builds on the
 default unless it exists for the other line and says so; `e2e/other_line` is
 the proof of the line that is not the default: a project stock 3.47.7 made,
-locked with stock 3.50.1 and pinned again with stock 3.50.3, built and shipped on 3.50.3.
+locked with stock 3.50.1 and pinned again with stock 3.50.4, built and shipped on 3.50.4.
 `e2e/oldest_line` is the proof of the oldest line: a project stock 3.44 made,
 pinned with stock 3.44.8, built and shipped on 3.44.8; `e2e/ios_path_plugin`
 builds its iOS app on 3.44.8 too (`line_3_44/`, with the 3.44 project's own

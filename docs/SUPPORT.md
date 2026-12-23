@@ -67,8 +67,8 @@ What you build for, and how much it may change. The same words are used for the 
 
 | Line | Release | Its Dart | Analyzer engine | State | Note |
 |---|---|---|---|---|---|
-| 3.50 | 3.50.4 | 3.14.4 | pinned analyzer worker | listed, not tested | the newest patch of the line |
-| 3.50 | 3.50.3 | 3.14.3 | pinned analyzer worker | tested | the newest stable line; `rules_flutter/e2e/other_line` |
+| 3.50 | 3.50.4 | 3.14.4 | pinned analyzer worker | tested | the newest stable line; `rules_flutter/e2e/other_line` |
+| 3.50 | 3.50.3 | 3.14.3 | pinned analyzer worker | tested | the Android build only; `rules_flutter/e2e/android_template` |
 | 3.50 | 3.50.1 | 3.14.0 | pinned analyzer worker | tested | `rules_flutter/e2e/pubspec_assets` and the iOS jobs of Flutter Full |
 | 3.47 | 3.47.9 | 3.13.7 | pinned analyzer worker | tested | the default |
 | 3.47 | 3.47.7 | 3.13.5 | pinned analyzer worker | tested | `rules_flutter/e2e/android_agp8` |
@@ -85,8 +85,8 @@ For **Flutter 3.44** (`3.44.8`), iOS builds and tests are supported with the **C
 
 | Version | Analyzer engine | State | Note |
 |---|---|---|---|
-| 3.14.4 | pinned analyzer worker | tested | the default of `rules_dart`; every `rules_dart` test; the Dart of Flutter 3.50.4 |
-| 3.14.3 | pinned analyzer worker | tested | the Dart of Flutter 3.50.3, through `rules_flutter/e2e/other_line` |
+| 3.14.4 | pinned analyzer worker | tested | the default of `rules_dart`; every `rules_dart` test; the Dart of Flutter 3.50.4, through `rules_flutter/e2e/other_line` |
+| 3.14.3 | pinned analyzer worker | tested | the Dart of Flutter 3.50.3, through `rules_flutter/e2e/android_template` |
 | 3.14.2 | pinned analyzer worker | listed, not tested | |
 | 3.14.1 | pinned analyzer worker | listed, not tested | |
 | 3.14.0 | pinned analyzer worker | tested | the Dart of Flutter 3.50.1, through `rules_flutter/e2e/pubspec_assets` |

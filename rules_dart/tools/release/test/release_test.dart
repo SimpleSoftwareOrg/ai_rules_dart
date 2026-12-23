@@ -861,6 +861,12 @@ archive_override(
         module,
         contains('module_name = "ai_rules_flutter", path = "/r/rules_flutter"'),
       );
+      // The default version is the one a consumer gets who names none.
+      expect(module, isNot(contains('flutter.toolchain')));
+      expect(
+        consumerModule(toolSets['rules_flutter']!, '/r', '3.50.4'),
+        endsWith('flutter.toolchain(flutter_version = "3.50.4")\n'),
+      );
     });
 
     test('each consumer workspace has an output base of its own', () {
@@ -960,6 +966,62 @@ archive_override(
         Sidecar.parse(sidecar('linux-x64', digest).encode()).sha256,
         digest,
       );
+    });
+
+    test('the second version ships what arrived, and is named', () {
+      final ToolSet flutter = toolSets['rules_flutter']!;
+      final String also = flutter.alsoVersion!;
+      final List<int> archive = tarGz(files);
+      Sidecar of(String platform, String version, {bool differs = false}) =>
+          Sidecar(
+            module: 'rules_flutter',
+            platform: platform,
+            version: version,
+            sha256: differs ? null : sha256.convert(archive).toString(),
+            problems: [if (differs) 'files/x: a != b'],
+          );
+      ({
+        Map<String, Object?> table,
+        List<String> absent,
+        List<String> differed,
+        List<String> missing,
+      })
+      table(List<Sidecar> sidecars) => toolsTable(
+        set: flutter,
+        tag: 't',
+        download: 'd',
+        archives: {
+          for (final s in sidecars) s: s.sha256 == null ? null : archive,
+        },
+      );
+      final result = table([
+        of('linux-x64', also),
+        for (final p in platforms) of(p, '3.47.9'),
+        of('macos-x64', also, differs: true),
+      ]);
+      final tools = result.table['tools']! as Map<String, Object?>;
+      expect((tools['3.47.9']! as Map<String, Object?>).keys, platforms);
+      expect(tools[also], {
+        'linux-x64': containsPair('url', 'd/t/t-tools-$also-linux-x64.tar.gz'),
+      });
+      expect(result.differed, ['macos-x64 ($also)']);
+      expect(result.missing, [
+        'linux-arm64 ($also)',
+        'macos-arm64 ($also)',
+        'windows-x64 ($also)',
+      ]);
+      // Without any of its jobs the default version is still complete.
+      final alone = table([for (final p in platforms) of(p, '3.47.9')]);
+      expect((alone.table['tools']! as Map<String, Object?>).keys, ['3.47.9']);
+      expect(alone.missing, [for (final p in platforms) '$p ($also)']);
+      // A platform the default version lacks is named by its name alone.
+      expect(table([of('linux-x64', also)]).missing, containsAll(platforms));
+      for (final v in ['3.47.9', also]) {
+        expect(
+          () => table([of('linux-x64', v), of('linux-x64', v, differs: true)]),
+          throwsFormatException,
+        );
+      }
     });
 
     test('a wrong archive, a twice-listed or unknown platform is refused', () {

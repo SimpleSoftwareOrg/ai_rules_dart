@@ -1,11 +1,11 @@
-"""E2e test: the listed line that is not the default, Flutter 3.50.3 (Dart 3.14.3).
+"""E2e test: the listed line that is not the default, Flutter 3.50.4 (Dart 3.14.4).
 
-The default is the customers' line, 3.47.9; this workspace selects 3.50.3, which the rules list
+The default is the customers' line, 3.47.9; this workspace selects 3.50.4, which the rules list
 beside it. The project is what stock 3.47.7 made (`flutter create --platforms=android,web,linux` and
 `flutter pub add shared_preferences`), moved to 3.50 the way an app moves: its `pubspec.lock` is
-what stock 3.50.1's `flutter pub get` wrote (3.50.3's writes the same), its Android Gradle plugin and
+what stock 3.50.1's `flutter pub get` wrote (3.50.4's writes the same), its Android Gradle plugin and
 Kotlin are 3.50's floors (9.1.1, 2.4.10), and `android_model.json` is the pin `bazel run //:android_pin`
-wrote with 3.50.3.
+wrote with 3.50.4.
 The builds here take the 3.50 line's behaviour from `//flutter/private:sdk_lines.bzl` (the icon font
 shaken from the uses the compilers record). When the default moves to this line, select the listed
 line that is then not the default here, and lock and pin again with its stock SDK.
@@ -57,7 +57,7 @@ archive_override(
 )
 
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
-flutter.toolchain(flutter_version = "3.50.3")
+flutter.toolchain(flutter_version = "3.50.4")
 flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",

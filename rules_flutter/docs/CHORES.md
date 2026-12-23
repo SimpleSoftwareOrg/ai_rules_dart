@@ -45,7 +45,7 @@ release, until the owner says otherwise (his choice of 2026-11-29: "Back to
 (since #390), and 3.47.7, 3.50.4, 3.50.3 and 3.50.1 are listed and selectable beside it. So a new release is listed without becoming the default:
 the `MODULE.bazel`, README and app-file items below that say "the default" run
 only when the owner moves the customers' line. `e2e/other_line` selects the
-listed line that is not the default (today 3.50.3), and the workspaces that
+listed line that is not the default (today 3.50.4), and the workspaces that
 exist for one line name it with a comment (`android_template`: 3.50.3;
 `pubspec_assets`: 3.50.1; `aar_host`: the default, because its Gradle file
 names the engine; `ios_pods` and `apple_pin` name their lines). When the
@@ -68,6 +68,8 @@ and is locked and pinned again with that line's stock SDK.
   Dart SDK has no module compiler cannot compile debug modules. Drop the old
   Dart version only with its Flutter line: every listed Flutter needs its own
   Dart's rows to build
+- The second version a release prebuilds its tools for (today 3.50.4), when the bump is the newest patch of its line,
+  and `tools/module_pack/<version>/`: see "Prebuilt tools" in `RELEASING.md` (repository root)
 - `flutter/private/sdk_lines.bzl` — a new minor that changes how stock builds
   (the icon shaker's input, a path in an archive, a `flutter_tools` call of the
   asset tool) gets its own `FLUTTER_SDK_LINES` entry, naming the stock change;

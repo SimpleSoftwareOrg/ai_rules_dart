@@ -1,4 +1,4 @@
-"""E2e: the project stock Flutter 3.47.7 made, built, tested and shipped on 3.50.3, the other line."""
+"""E2e: the project stock Flutter 3.47.7 made, built, tested and shipped on 3.50.4, the other line."""
 
 load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
@@ -131,7 +131,7 @@ flutter_linux_app(
 )
 
 # Opens the release web build and the release APK: each MaterialIcons font holds the few glyphs the
-# program names, not the 8661 of the full font. On 3.50.3 the web build keeps 6 (as stock 3.50.1's
+# program names, not the 8661 of the full font. On 3.50.4 the web build keeps 6 (as stock 3.50.1's
 # `flutter build web --release` does) and the APK 8; stock 3.47.7 kept 67 and 8.
 dart_test(
     name = "icon_font_test",
