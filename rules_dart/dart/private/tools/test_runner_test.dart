@@ -608,6 +608,21 @@ void _runnerSeedTests(String launcher, List<String> args) {
     expect(suite.run.stderr, isNot(contains('did not run to the end')));
   });
 
+  test('a run that trains the snapshot keeps the exit code', () async {
+    final r = Runfiles.create();
+    Future<int> run(String argument) async {
+      final ProcessResult result = await Process.run(
+        r.rlocation(args[2]),
+        [r.rlocation(args[4]), argument],
+        environment: {'RULES_DART_RUNNER_TRAINING': '1'},
+      );
+      return result.exitCode;
+    }
+
+    expect(await run('--help'), 0);
+    expect(await run('no_such_test.dart'), isNot(0));
+  });
+
   test('a --debug run that finishes still passes', () async {
     final Process process = await Process.start(
       launcher,
