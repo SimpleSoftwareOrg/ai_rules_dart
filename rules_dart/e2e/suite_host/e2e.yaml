@@ -1,0 +1,76 @@
+schema: mivr-e2e-spec/1
+# `.bazelrc` turns the suite host on: a snapshot that holds `package:test` and
+# loads each test's own kernel. The VM keeps a library the snapshot holds even
+# where the test brings another version, so the order below matters: one warm
+# server, and a test must see the version its lock names after every change.
+# The two versions of `matcher` have the same language version on purpose: this
+# is about the host, not about how a warm compiler worker follows that.
+commands:
+  - name: tests run in the host that holds their own package:test, or in none
+    run: bazel test --test_output=errors //...
+    min_tests_executed: 7
+  - name: a test sees the older matcher its lock names
+    run: bazel test --test_output=errors //:matcher_version_test
+    replace_in_files:
+      pubspec.lock:
+        - find: "dc0b7dc7651697ea4ff3e69ef44b0407ea32c487a39fff6a4004fa585e901861"
+          replace: "12956d0ad8390bbcc63ca2e1469c0619946ccb52809807067a7020d57e647aa6"
+        - find: '    version: "0.12.19"'
+          replace: '    version: "0.12.18"'
+    expect:
+      non_zero: true
+      output_contains:
+        - "type 'String' is not a subtype of type 'int'"
+  - name: and the newer one again
+    run: bazel test --test_output=errors //:matcher_version_test
+    replace_in_files:
+      pubspec.lock:
+        - find: "12956d0ad8390bbcc63ca2e1469c0619946ccb52809807067a7020d57e647aa6"
+          replace: "dc0b7dc7651697ea4ff3e69ef44b0407ea32c487a39fff6a4004fa585e901861"
+        - find: '    version: "0.12.18"'
+          replace: '    version: "0.12.19"'
+    min_tests_executed: 1
+  - name: and the older one again
+    run: bazel test --test_output=errors //:matcher_version_test
+    replace_in_files:
+      pubspec.lock:
+        - find: "dc0b7dc7651697ea4ff3e69ef44b0407ea32c487a39fff6a4004fa585e901861"
+          replace: "12956d0ad8390bbcc63ca2e1469c0619946ccb52809807067a7020d57e647aa6"
+        - find: '    version: "0.12.19"'
+          replace: '    version: "0.12.18"'
+    expect:
+      non_zero: true
+      output_contains:
+        - "type 'String' is not a subtype of type 'int'"
+  - name: every outcome of a case is reported
+    run: bazel test --test_output=errors //:outcomes_test
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "started 1 times"
+        - "Expected: <2>"
+        - "Bad state: thrown in a case"
+        - "Bad state: thrown too late"
+        - "Skip: on purpose"
+        - "+3 ~1 -3: Some tests failed."
+      test_xml_contains:
+        - 'tests="7" failures="1" errors="2" skipped="1"'
+  - name: the same outcomes without the host
+    run: bazel test --test_output=errors --@rules_dart//dart:test_suite_host=false //:outcomes_test
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "started 1 times"
+        - "Expected: <2>"
+        - "Bad state: thrown in a case"
+        - "Bad state: thrown too late"
+        - "Skip: on purpose"
+        - "+3 ~1 -3: Some tests failed."
+      test_xml_contains:
+        - 'tests="7" failures="1" errors="2" skipped="1"'
+  - name: a test that calls exit is not a pass
+    run: bazel test --test_output=errors //:exit_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "test/exit_test.dart did not run to the end"

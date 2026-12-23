@@ -1,0 +1,3 @@
+common --@rules_dart//dart:test_suite_host
+
+try-import %workspace%/.bazelrc.user
