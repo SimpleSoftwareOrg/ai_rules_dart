@@ -20,6 +20,7 @@ CHECKED_LINES = {
     "3.47.9": 90,
     "3.50.1": 85,
     "3.50.3": 85,
+    "3.50.4": 85,
 }
 
 def pinned_flutter_versions():
