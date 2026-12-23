@@ -857,7 +857,7 @@ On Windows, Dart AOT code (`data/app.so`) is an ELF library whose split debug in
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
-| `:app` | The directory `app_web/` to serve: `index.html`, `flutter_bootstrap.js`, the dart2wasm module and its dart2js fallback. Debug also gives the DDC files the dev server loads. | `dump_info` (dart2js's `--dump-info` JSON when `dump_info = True`, else empty) |
+| `:app` | The directory `app_web/` to serve: `index.html`, `flutter_bootstrap.js`, the dart2wasm module and its dart2js fallback. Debug also gives the SDK's DDC files, without compiled app code. | `dump_info` (dart2js's `--dump-info` JSON when `dump_info = True`, else empty) |
 
 ### macOS
 
@@ -2023,7 +2023,7 @@ flutter_web_app(
 )
 ```
 
-Unlike the other platforms, the web macro takes `main` and `deps` directly rather than a `flutter_application`. Web compilation goes through dart2wasm or dart2js, which is a different pipeline from the AOT one. `bazel build -c dbg` of a web app compiles the whole program with dart2wasm after every edit; `flutter_dev run -d chrome` (see [The dev loop](#the-dev-loop)) is the fast way during development.
+Unlike the other platforms, the web macro takes `main` and `deps` directly rather than a `flutter_application`. Web compilation goes through dart2wasm or dart2js, which is a different pipeline from the AOT one. `bazel build -c dbg` of a web app compiles the whole program with its `compiler` (dart2wasm by default) after every edit; `flutter_dev run -d chrome` (see [The dev loop](#the-dev-loop)) is the fast way during development.
 
 | Attribute | Description |
 |---|---|
@@ -2585,6 +2585,8 @@ In VS Code, add an attach configuration to `.vscode/launch.json` and paste the p
 Set breakpoints in `lib/` or the test file, start the configuration, and resume when the debugger attaches. In IntelliJ and Android Studio, choose **Run -> Attach to Process** (or **Attach to Dart VM**) and enter the same URI in the Dart VM Service field, set breakpoints, then resume the isolate.
 
 Do not set `DART_VM_OPTIONS`: the Flutter test VM reads it and fails with `Unrecognized flags: ...` instead of starting the test. Use `--debug` instead.
+
+The Dart CPU profiler is on only with `--debug` and in `bazel coverage`. On Flutter before 3.50, a test that calls `NativeRuntime.streamTimelineTo` with the Perfetto recorder can therefore crash `flutter_tester` when an isolate ends while it streams. Pass `enableProfiler: true` to that call.
 
 #### Modular compilation and the test action's cache key
 
