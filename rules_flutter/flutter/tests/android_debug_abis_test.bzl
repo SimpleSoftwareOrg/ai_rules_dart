@@ -16,6 +16,7 @@ visibility(["//flutter/tests/..."])
 
 _FLAG = str(Label("//flutter:android_abis"))
 _FIXTURE = ":"
+_KERNEL_ENTRY = "assets/flutter_assets/kernel_blob.bin"
 
 def _input_paths(action):
     return [f.path for f in action.inputs.to_list()]
@@ -83,6 +84,42 @@ def _split_dart_test_impl(ctx):
         paths = _input_paths(action)
         assets = [p for p in paths if p.endswith("flutter_app_flutter_assets")]
         asserts.equals(env, 1, len(assets), "expected one flutter_assets dir, got %s" % assets)
+    return analysistest.end(env)
+
+def _whole_apk_kernel_test_impl(ctx):
+    """The whole debug APK stores the kernel from where it is built; no copy or zip part of it is an input."""
+    env = analysistest.begin(ctx)
+    action = _apk_action(env)
+    if action:
+        argv = action.argv
+        kernels = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--stored-file" and argv[i + 1].startswith(_KERNEL_ENTRY + "=")]
+        asserts.equals(env, 1, len(kernels), "expected the kernel as one stored file in %s" % argv)
+        paths = _input_paths(action)
+        asserts.true(env, any([p.endswith("/dbg_app_dart.zip") for p in paths]), "expected the zip part of the assets in %s" % paths)
+        asserts.false(env, any([p.endswith("/dbg_app_dart_kernel.zip") or p.endswith("_debug_flutter_assets") for p in paths]), "unexpected copy of the kernel in %s" % paths)
+    return analysistest.end(env)
+
+def _assets_zip_test_impl(ctx):
+    """The zip part of the assets has the snapshots and not the kernel, so a Dart edit does not make it again."""
+    env = analysistest.begin(ctx)
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "RdfZip"]
+    asserts.equals(env, 1, len(actions), "expected one RdfZip action")
+    if actions:
+        entries = [a.split("=")[0] for a in actions[0].argv]
+        for snapshot in ("vm_snapshot_data", "isolate_snapshot_data"):
+            asserts.true(env, "assets/flutter_assets/" + snapshot in entries, "expected %s in %s" % (snapshot, entries))
+        paths = _input_paths(actions[0])
+        asserts.false(env, _KERNEL_ENTRY in entries or any([p.endswith(".dill") or p.endswith("_debug_flutter_assets") for p in paths]), "unexpected kernel in %s" % paths)
+    return analysistest.end(env)
+
+def _bundle_kernel_test_impl(ctx):
+    """The app bundle of a debug build has the assets and the kernel, each as a zip part."""
+    env = analysistest.begin(ctx)
+    action = _bundle_action(env)
+    if action:
+        paths = _input_paths(action)
+        for part in ("/dbg_app_dart.zip", "/dbg_app_dart_kernel.zip"):
+            asserts.true(env, any([p.endswith(part) for p in paths]), "expected %s in %s" % (part, paths))
     return analysistest.end(env)
 
 def _native_assets_manifest_test_impl(ctx):
@@ -183,6 +220,10 @@ _split_dart_x64_test = analysistest.make(
     _split_dart_test_impl,
     config_settings = {_FLAG: ["x86_64"]},
 )
+
+_whole_apk_kernel_test = analysistest.make(_whole_apk_kernel_test_impl)
+_assets_zip_test = analysistest.make(_assets_zip_test_impl)
+_bundle_kernel_test = analysistest.make(_bundle_kernel_test_impl)
 
 _native_assets_default_test = analysistest.make(
     _native_assets_manifest_test_impl,
@@ -294,6 +335,9 @@ def android_debug_abis_test_suite(name):
     add("default_apk", _apk_default_test, "dbg_app_apk", present_abis = ["armeabi-v7a", "arm64-v8a", "x86_64"], absent_abis = [])
     add("default_seed_apk", _apk_default_test, "dbg_app_apk_seed", present_abis = ["armeabi-v7a", "arm64-v8a", "x86_64"], absent_abis = [])
     add("default_native_assets", _native_assets_default_test, "dbg_app_native_assets_manifest", expected_count = 3)
+    add("whole_apk_kernel", _whole_apk_kernel_test, "dbg_app_apk")
+    add("assets_zip", _assets_zip_test, "dbg_app_dart")
+    add("debug_bundle_kernel", _bundle_kernel_test, "dbg_app_bundle")
 
     # 2. Single ABI (`x86_64`): plain APK, seed APK, base split, dart split, and pruning checks.
     add("x64_apk", _apk_x64_test, "dbg_app_apk", present_abis = ["x86_64"], absent_abis = ["armeabi-v7a", "arm64-v8a"])
@@ -301,7 +345,6 @@ def android_debug_abis_test_suite(name):
     add("x64_base_split", _apk_x64_test, "dbg_app_base", present_abis = ["x86_64"], absent_abis = ["armeabi-v7a", "arm64-v8a"])
     add("x64_dart_split", _split_dart_x64_test, "dbg_app_split_dart")
     add("x64_first_bundle", _first_bundle_x64_test, "dbg_app_first_bundle", expected_asset_cpu = "x86_64")
-    add("x64_flutter_assets", _first_bundle_x64_test, "dbg_app_flutter_assets", expected_asset_cpu = "x86_64")
     add("x64_native_assets", _native_assets_x64_test, "dbg_app_native_assets_manifest", expected_count = 1)
 
     # FlutterBundleInfo of a narrowed debug APK and AAB describes the active ABI's bundle (Dart's `x64`), not
