@@ -123,8 +123,7 @@ import 'package:stack_trace/stack_trace.dart';
 import 'package:test/src/executable.dart' as runner;
 
 void main(List<String> args) {
-  // Windows trains no snapshot, and there a variable's name has no case, so the
-  // launcher's filter could miss a spelling of this one.
+  // Windows trains no snapshot.
   final String? events = Platform.isWindows
       ? null
       : Platform.environment['%s'];
