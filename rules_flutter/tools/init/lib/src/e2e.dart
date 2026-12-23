@@ -619,6 +619,14 @@ List<String> missingInitBuildPlatforms(
   ];
 }
 
+/// Whether `init` printed tests for a new project, but not the run with its
+/// `fast_tests` config.
+bool missesFastTestsRun(InitRunPlan plan) =>
+    plan.tests.isNotEmpty &&
+    !plan.tests.any(
+      (InitCommand c) => c.tokens.contains('--config=fast_tests'),
+    );
+
 String? _testLogPathForLabel(String projectDir, String label) {
   final String target;
   if (label.startsWith('//')) {
@@ -1315,6 +1323,11 @@ Future<int> runInitE2e(
     if (missing.isNotEmpty) {
       throw InitE2eException(
         'init printed no build target for: ${missing.join(', ')}',
+      );
+    }
+    if (missesFastTestsRun(plan)) {
+      throw const InitE2eException(
+        'init printed no `bazel test --config=fast_tests`',
       );
     }
     for (final InitCommand command in plan.preparation) {

@@ -45,38 +45,58 @@ bool _isBazel9OrNewer(String raw) {
   return major != null && major >= 9;
 }
 
-/// Plans `.gitignore`, creating it or printing `/bazel-*`.
+/// Plans `.gitignore`, creating it or printing the missing patterns.
+///
+/// `.bazelrc.user` is suggested for an existing `.gitignore` only when the
+/// `.bazelrc` ([bazelRcContent], or the one `init` creates) names it.
 void planGitignore(
   String workspaceRoot, {
   required String? existing,
+  required String? bazelRcContent,
   required List<PlannedFileCreate> creates,
   required List<ExistingFileAddition> additions,
 }) {
+  final bool usesUserBazelRc =
+      bazelRcContent == null ||
+      nonCommentLines(
+        bazelRcContent,
+      ).any((String line) => line.contains('.bazelrc.user'));
   if (existing == null) {
     creates.add(
       PlannedFileCreate(
         absolutePath: p.join(workspaceRoot, '.gitignore'),
         displayPath: '.gitignore',
-        content: '/bazel-*\n',
+        content: '/bazel-*\n${usesUserBazelRc ? '.bazelrc.user\n' : ''}',
       ),
     );
     return;
   }
 
-  final bool hasBazelIgnore = nonCommentLines(existing).any((String line) {
-    final String pattern = line.trim();
-    return pattern == '/bazel-*' ||
-        pattern == '/bazel-*/' ||
-        pattern == 'bazel-*' ||
-        pattern == 'bazel-*/';
-  });
-  if (!hasBazelIgnore) {
+  final patterns = <String>{
+    for (final String line in nonCommentLines(existing)) line.trim(),
+  };
+  final bool needsBazelLinks = !patterns.any(
+    const <String>{'/bazel-*', '/bazel-*/', 'bazel-*', 'bazel-*/'}.contains,
+  );
+  final bool needsUserBazelRc =
+      usesUserBazelRc &&
+      !patterns.any(
+        const <String>{'.bazelrc.user', '/.bazelrc.user'}.contains,
+      );
+  if (needsBazelLinks || needsUserBazelRc) {
+    final String reason = <String>[
+      if (needsBazelLinks)
+        'Bazel convenience symlinks created at the workspace root',
+      if (needsUserBazelRc) 'your own settings in .bazelrc.user',
+    ].join(' and ');
     additions.add(
-      const ExistingFileAddition(
+      ExistingFileAddition(
         displayPath: '.gitignore',
-        reason:
-            'Ignore Bazel convenience symlinks created at the workspace root.',
-        snippet: '/bazel-*',
+        reason: 'Ignore $reason.',
+        snippet: <String>[
+          if (needsBazelLinks) '/bazel-*',
+          if (needsUserBazelRc) '.bazelrc.user',
+        ].join('\n'),
       ),
     );
   }

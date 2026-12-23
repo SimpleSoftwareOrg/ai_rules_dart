@@ -175,6 +175,7 @@ Next commands:
   bazel build //:init_e2e_linux
   bazel build //:init_e2e_web
   bazel test //...
+  bazel test --config=fast_tests //...  # faster widget tests after the first run
 ''';
     final InitOutput parsed = parseInitOutput(output);
     expect(parsed.additions.keys.toList(), <String>[
@@ -202,6 +203,7 @@ Next commands:
       'bazel build //:init_e2e_linux',
       'bazel build //:init_e2e_web',
       'bazel test //...',
+      'bazel test --config=fast_tests //...',
     ]);
     expect(parsed.commands.first.tokens, <String>['flutter', 'pub', 'get']);
     expect(parsed.commands.first.isFlutterCommand, isTrue);
@@ -220,8 +222,9 @@ Next commands:
     );
     expect(
       plan.tests.map((InitCommand c) => c.raw).toList(),
-      <String>['bazel test //...'],
+      <String>['bazel test //...', 'bazel test --config=fast_tests //...'],
     );
+    expect(missesFastTestsRun(plan), isFalse);
     expect(
       plan.builds.map((InitCommand c) => c.raw).toList(),
       <String>[
@@ -276,6 +279,8 @@ Next commands:
 '''),
     );
     expect(initFallbackCheckArgs(withTests), isNull);
+    expect(missesFastTestsRun(withTests), isTrue);
+    expect(missesFastTestsRun(plan), isFalse);
   });
 
   test('applies only the MODULE.bazel addition and skips other files', () {
