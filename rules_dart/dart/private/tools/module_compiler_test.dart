@@ -17,6 +17,7 @@ import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'lib/worker_protocol.dart' show sha256Of;
+import 'module_edit_series.dart';
 import 'module_uri_cache.dart';
 import 'worker_test_encode.dart';
 
@@ -3498,6 +3499,256 @@ int inApp() {
         matches(RegExp(' state=module-kept .* kernels=0/')),
         matches(RegExp(' state=module-kept .* kernels=1/')),
       ]);
+    });
+  });
+
+  group('a worker that keeps a module once it is edited', () {
+    /// [args] with the language version of each package in [versions].
+    List<String> versioned(List<String> args, Map<String, String> versions) => [
+      for (final arg in args)
+        if (arg.split('|') case [final String name, _, ''])
+          '$arg${versions[name] ?? ''}'
+        else
+          arg,
+    ];
+
+    /// The request for `kedit` into [out], against `out`'s `kdep`.
+    List<String> request(String out, Iterable<String> files, {bool? flag}) {
+      final List<String> sorted = files.toList()..sort();
+      return [
+        ..._common('$out/kedit.package_config.json', ['kedit', 'kdep']),
+        '--multi-root',
+        EditSeries.generatedRoot,
+        if (flag ?? false) '-DFLAG=true',
+        '--input-kmod',
+        'out/kdep.koutline',
+        for (final file in sorted) ...[
+          '--source',
+          'package:kedit/${file.split('kedit/lib/').last}',
+          '--input-source',
+          file,
+        ],
+        for (final (String option, String suffix) in const [
+          ('--output', 'kmod'),
+          ('--output-outline', 'koutline'),
+          ('--excluded-output', 'excluded'),
+          ('--unused-inputs-list', 'unused'),
+          ('--output-library-digests', 'klib'),
+        ]) ...[option, '$out/kedit.$suffix'],
+        '--name-shards',
+        '8',
+        for (final file in sorted) ...['--library-digest', file],
+        '--input-library-digests',
+        'out/kdep.koutline',
+        'out/kdep.klib',
+      ];
+    }
+
+    void writeAll(Map<String, String> files) => files.forEach(_write);
+
+    /// What the timing line of each request for `kedit` says of its state.
+    List<String> states(_Worker worker) => [
+      for (final String line in const LineSplitter().convert(worker.log))
+        if (line.startsWith('module_compiler: timing ') &&
+            line.contains('/kedit.kmod '))
+          RegExp(' state=([^ ]*)').firstMatch(line)![1]!,
+    ];
+
+    test('keeps it from the second request that changes only its own '
+        'sources, and lets go when another input changes', () async {
+      final series = EditSeries(1, 90);
+      writeAll(series.dependency());
+      _compile(_digestArgs('kdep'));
+      final Map<String, String> files = series.sources();
+      writeAll(files);
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', '--keep-module-min-sources=0'],
+      );
+      final _Worker off = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=0',
+        ],
+      );
+      Future<void> step(_Worker worker, {bool flag = false}) async {
+        final ({int exitCode, String output}) result = await worker.request(
+          request('kept', files.keys, flag: flag),
+        );
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      for (var i = 0; i < 3; i++) {
+        await step(worker);
+        await step(off);
+      }
+      // Another option, and back: each a module compiled as every other is.
+      await step(worker, flag: true);
+      await step(worker);
+      await step(worker);
+      await step(worker);
+      expect(await worker.close(), 0);
+      expect(await off.close(), 0);
+      expect(states(worker), [
+        'fresh',
+        'module-fresh',
+        'module-kept',
+        'fresh',
+        'kept',
+        'module-fresh',
+        'module-kept',
+      ]);
+      expect(states(off), ['fresh', 'kept', 'kept']);
+    });
+
+    test('drops the shared states first when the process grows too big, and '
+        'the other kept modules when it still is', () async {
+      final series = EditSeries(1, 5);
+      writeAll(series.dependency());
+      _compile(_digestArgs('kdep'));
+      final Map<String, String> files = series.sources();
+      writeAll(files);
+      final _Worker worker = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=1',
+          '--evict-others-above-mb=100',
+        ],
+      );
+      for (final (String out, String rss) in const [
+        ('one', '50'),
+        ('two', '50'),
+        ('one', '50'),
+        ('two', '50'),
+        ('one', '150'),
+        ('two', '50'),
+        ('one', '150'),
+        ('two', '50'),
+      ]) {
+        final ({int exitCode, String output}) result = await worker.request([
+          ...request(out, files.keys),
+          '--rss-mb-for-test',
+          rss,
+        ]);
+        expect(result.exitCode, 0, reason: result.output);
+      }
+      expect(await worker.close(), 0);
+      expect(states(worker), [
+        'fresh',
+        'kept',
+        'module-fresh',
+        'module-fresh',
+        'module-kept',
+        'module-kept',
+        'module-kept',
+        'fresh',
+      ]);
+    });
+
+    test('writes what a compile from scratch writes, over a random series of '
+        'edits (RDF_EDIT_SEED, RDF_EDIT_STEPS, RDF_EDIT_LIBS)', () async {
+      int setting(String name, int otherwise) =>
+          int.tryParse(Platform.environment[name] ?? '') ?? otherwise;
+      final int seed = setting('RDF_EDIT_SEED', 1);
+      final int steps = setting('RDF_EDIT_STEPS', 16);
+      final series = EditSeries(seed, setting('RDF_EDIT_LIBS', 60));
+      final _Worker worker = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=1',
+        ],
+      );
+      var before = <String, String>{};
+      var dependency = '';
+      var wasNew = false;
+      final done = <String>[];
+      for (var i = 0; i <= steps; i++) {
+        done.add(i == 0 ? 'first' : series.step());
+        final why = 'seed $seed, step $i of: ${done.join(', ')}';
+        final released = series.newDependency != wasNew;
+        wasNew = series.newDependency;
+        if ('${series.dependency()}' != dependency) {
+          dependency = '${series.dependency()}';
+          // Another release comes, goes back and comes again.
+          for (final bool newer in [
+            wasNew,
+            if (released) ...[!wasNew, wasNew],
+          ]) {
+            series.newDependency = newer;
+            writeAll(series.dependency());
+            final Map<String, String> versions = {
+              'kdep': series.dependencyVersion,
+            };
+            _compile(versioned(_digestArgs('kdep', out: 'cold'), versions));
+            final ({int exitCode, String output}) result = await worker.request(
+              versioned(_digestArgs('kdep'), versions),
+            );
+            expect(result.exitCode, 0, reason: '$why\n${result.output}');
+            for (final tree in ['kdep.kmod', 'kdep.koutline', 'kdep.klib']) {
+              expect(
+                _sameTree('cold/$tree', 'out/$tree'),
+                isTrue,
+                reason: '$why: $tree',
+              );
+            }
+          }
+        }
+        final Map<String, String> versions = {
+          'kdep': series.dependencyVersion,
+          'kedit': series.version,
+        };
+        final Map<String, String> files = series.sources();
+        for (final String gone in before.keys) {
+          if (!files.containsKey(gone)) File('${_ws.path}/$gone').deleteSync();
+        }
+        writeAll(files);
+        before = files;
+        // As Bazel does before it runs the action.
+        for (final out in ['cold', 'kept']) {
+          final directory = Directory('${_ws.path}/$out');
+          if (directory.existsSync()) directory.deleteSync(recursive: true);
+        }
+        final ProcessResult cold = _run(
+          versioned(request('cold', files.keys, flag: series.flag), versions),
+        );
+        final ({int exitCode, String output}) kept = await worker.request(
+          versioned(request('kept', files.keys, flag: series.flag), versions),
+        );
+        expect(
+          cold.exitCode,
+          series.broken ? isNot(0) : 0,
+          reason: '$why\n${cold.stderr}',
+        );
+        expect(kept.exitCode, cold.exitCode, reason: '$why\n${kept.output}');
+        if (cold.exitCode != 0) {
+          expect(kept.output, contains('nope'), reason: why);
+          continue;
+        }
+        for (final tree in ['kedit.kmod', 'kedit.koutline', 'kedit.klib']) {
+          expect(
+            _sameTree('cold/$tree', 'kept/$tree'),
+            isTrue,
+            reason: '$why: $tree',
+          );
+        }
+        for (final file in ['kedit.unused', 'kedit.excluded']) {
+          expect(
+            _text('kept/$file'),
+            _text('cold/$file'),
+            reason: '$why: $file',
+          );
+        }
+      }
+      expect(await worker.close(), 0);
+      final List<String> all = states(worker);
+      printOnFailure('$all');
+      stderr.writeln(
+        'edits seed=$seed steps=$steps compared, from a kept state: '
+        '${all.where((state) => state == 'module-kept').length}',
+      );
+      expect(all, contains('module-kept'));
     });
   });
 
