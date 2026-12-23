@@ -54,8 +54,12 @@ final class Apk {
   private static final int DOS_TIME = (1 << 11) | (1 << 5) | 1;
   private static final int DOS_DATE = (1 << 9) | (1 << 5) | 1;
 
+  /** The most entries of a zip file without zip64: their number has 16 bits. */
+  static final int MAX_ENTRIES = 0xffff;
+
   /** Writes a zip file: fixed timestamps, entries in the order given, stored entries aligned. */
   static final class ZipWriter implements Closeable {
+    private final Path out;
     private final FileChannel ch;
     private final ByteArrayOutputStream central = new ByteArrayOutputStream();
     private final Map<String, Boolean> names = new HashMap<>();
@@ -63,6 +67,7 @@ final class Apk {
     private int count = 0;
 
     ZipWriter(Path out) throws IOException {
+      this.out = out;
       ch = FileChannel.open(out, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
     }
 
@@ -166,17 +171,33 @@ final class Apk {
       }
     }
 
+    /**
+     * Fails when a zip file without zip64, which Android does not read, cannot hold `count` entries that end at `end`.
+     * Every offset and packed size is below `end`; the sizes come from arrays and from zip files that `ZipIn` reads.
+     */
+    static void checkLimits(Path out, int count, long end) throws IOException {
+      if (count > MAX_ENTRIES) {
+        throw new IOException(out.getFileName() + " has " + count + " entries, and Android reads zip files of at most " + MAX_ENTRIES);
+      }
+      if (end >= BundleDeflate.ZIP32_LIMIT) {
+        throw new IOException(out.getFileName() + " has " + end + " bytes of entries, and Android reads zip files of less than 4 GB ("
+            + BundleDeflate.ZIP32_LIMIT + " bytes)");
+      }
+    }
+
     @Override
     public void close() throws IOException {
-      byte[] cd = central.toByteArray();
-      long cdOffset = pos;
-      write(ByteBuffer.wrap(cd));
-      ByteBuffer e = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN);
-      e.putInt(0x06054b50).putShort((short) 0).putShort((short) 0).putShort((short) count).putShort((short) count);
-      e.putInt(cd.length).putInt((int) cdOffset).putShort((short) 0);
-      e.flip();
-      write(e);
-      ch.close();
+      try (ch) {
+        checkLimits(out, count, pos);
+        byte[] cd = central.toByteArray();
+        long cdOffset = pos;
+        write(ByteBuffer.wrap(cd));
+        ByteBuffer e = ByteBuffer.allocate(22).order(ByteOrder.LITTLE_ENDIAN);
+        e.putInt(0x06054b50).putShort((short) 0).putShort((short) 0).putShort((short) count).putShort((short) count);
+        e.putInt(cd.length).putInt((int) cdOffset).putShort((short) 0);
+        e.flip();
+        write(e);
+      }
     }
   }
 
@@ -794,24 +815,27 @@ final class Apk {
   private static final Set<String> SIGNER_ENTRIES = Set.of("pinlist.meta", "stamp-cert-sha256", "assets/com.android.hints.pins.txt");
 
   /**
-   * Signs an aligned APK where it is, byte for byte as {@link #sign} without a JAR signature, which copies the whole file.
+   * Signs an aligned APK where it is, as {@link #sign} without a JAR signature, which copies the whole file. With an RSA
+   * key the bytes are the same; an EC or DSA signature is random, and there only the signature's own bytes differ.
    * Nothing inside the archive depends on the key then: the signing block goes before the central directory.
-   * Returns false, with the APK as it was, when there is no such signature to make or the signer would change an entry.
+   * Returns false, with the APK as it was, when there is no such signature to make, the signer would change an entry or
+   * the APK has the most entries a zip file can have, a number that `ZipIn` takes for the mark of zip64.
    */
   static boolean signInPlace(ApkSigner.SignerConfig config, Path apk, int minSdk, boolean v2, boolean v3) throws Exception {
     if (!v2 && !v3) return false;
     try (DefaultApkSignerEngine engine = Bundle.createSignerEngine(config, minSdk, false, v2, v3)) {
-      try (ZipArchive.ZipIn in = new ZipArchive.ZipIn(apk)) {
-        for (ZipArchive.Entry e : in.entries) {
-          if (e.name.endsWith("/") || SIGNER_ENTRIES.contains(e.name)
-              || engine.inputJarEntry(e.name).getOutputPolicy() != ApkSignerEngine.InputJarEntryInstructions.OutputPolicy.OUTPUT) {
-            return false;
-          }
-        }
-      }
       try (FileChannel ch = FileChannel.open(apk, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
         DataSource file = DataSources.asDataSource(ch, 0, ch.size());
         ZipSections zip = ApkUtils.findZipSections(file);
+        if (zip.getZipCentralDirectoryRecordCount() == MAX_ENTRIES) return false;
+        try (ZipArchive.ZipIn in = new ZipArchive.ZipIn(apk)) {
+          for (ZipArchive.Entry e : in.entries) {
+            if (e.name.endsWith("/") || SIGNER_ENTRIES.contains(e.name)
+                || engine.inputJarEntry(e.name).getOutputPolicy() != ApkSignerEngine.InputJarEntryInstructions.OutputPolicy.OUTPUT) {
+              return false;
+            }
+          }
+        }
         long entriesEnd = zip.getZipCentralDirectoryOffset();
         ByteBuffer directory = file.getByteBuffer(entriesEnd, (int) zip.getZipCentralDirectorySizeBytes());
         ByteBuffer end = zip.getZipEndOfCentralDirectory();

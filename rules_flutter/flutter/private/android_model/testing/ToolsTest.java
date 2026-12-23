@@ -975,7 +975,7 @@ public final class ToolsTest {
   }
 
   /**
-   * `pack` signs the APK where it is and gives the bytes of AGP's signer, in every scheme it has without a JAR signature; the
+   * `pack` signs the APK where it is and gives the bytes of AGP's signer (the key is RSA), in every scheme it has without a JAR signature; the
    * signer itself takes over for a JAR signature (below API 24) and for an archive whose entries it would change.
    */
   private static void apkSignInPlace(Path tmp) throws Exception {
@@ -987,7 +987,7 @@ public final class ToolsTest {
     byte[] payload = new byte[3 * 1024 * 1024 + 17]; // more than one chunk of the digest
     new Random(7).nextBytes(payload);
     Path kernel = Files.write(dir.resolve("kernel_blob.bin"), payload);
-    Path text = Files.writeString(dir.resolve("text"), "text ".repeat(500));
+    Path text = Files.writeString(dir.resolve("text"), "text\n".repeat(500)); // also a list of patterns to pin
     List<String> plain = List.of("--stored-entry", "assets/kernel_blob.bin=" + kernel, "--entry", "assets/café.txt=" + text);
 
     List<SignSpec> variants = List.of(
@@ -1000,6 +1000,7 @@ public final class ToolsTest {
         new SignSpec("jar-manifest", 24, List.of(), "META-INF/MANIFEST.MF", false),
         new SignSpec("jar-signature", 24, List.of(), "META-INF/OTHER.SF", false),
         new SignSpec("pin-list", 24, List.of(), "pinlist.meta", false),
+        new SignSpec("pin-hints", 24, List.of(), "assets/com.android.hints.pins.txt", false),
         new SignSpec("source-stamp", 24, List.of(), "stamp-cert-sha256", false));
     for (SignSpec v : variants) {
       List<String> entries = new ArrayList<>(plain);
@@ -1038,6 +1039,41 @@ public final class ToolsTest {
       }
     }
     check(!Apk.signInPlace(signer, dir.resolve("v2-unsigned.apk"), 24, false, false), "no scheme: nothing to sign in place");
+
+    // The most entries a zip file can have, 65535, are packed and signed; one more fails and says why.
+    Path most = dir.resolve("most.ap_");
+    try (Apk.ZipWriter z = new Apk.ZipWriter(most)) {
+      for (int i = 0; i < 65534; i++) z.add("res/" + i, new byte[0], Apk.STORE, 1);
+    }
+    List<String> full = List.of("--min-sdk", "24", "--resources", most.toString(), "--entry", "a=" + text,
+        "--keystore", ks.toString(), "--ks-pass", "android", "--key-alias", "androiddebugkey", "--key-pass", "android");
+    List<String> pack = new ArrayList<>(List.of("--out", dir.resolve("full.apk").toString()));
+    pack.addAll(full);
+    Apk.pack(pack);
+    try (ZipFile zip = new ZipFile(dir.resolve("full.apk").toFile())) {
+      check(zip.size() == 65535, "an APK of 65535 entries has " + zip.size());
+    }
+    ApkVerifier.Result vr = new ApkVerifier.Builder(dir.resolve("full.apk").toFile())
+        .setMinCheckedPlatformVersion(24)
+        .setMaxCheckedPlatformVersion(25)
+        .build()
+        .verify();
+    check(vr.isVerified() && vr.isVerifiedUsingV2Scheme(), "an APK of 65535 entries is signed: " + vr.getErrors());
+    pack = new ArrayList<>(List.of("--out", dir.resolve("over.apk").toString(), "--entry", "b=" + text));
+    pack.addAll(full);
+    try {
+      Apk.pack(pack);
+      check(false, "an APK of 65536 entries is packed");
+    } catch (java.io.IOException e) {
+      check(e.getMessage().contains("65536 entries") && e.getMessage().contains("at most 65535"), "65536 entries: " + e.getMessage());
+    }
+    Apk.ZipWriter.checkLimits(most, 65535, 0xfffffffeL);
+    try {
+      Apk.ZipWriter.checkLimits(most, 1, 0xffffffffL);
+      check(false, "a zip file with 4 GB of entries is written");
+    } catch (java.io.IOException e) {
+      check(e.getMessage().contains("less than 4 GB"), "4 GB of entries: " + e.getMessage());
+    }
   }
 
   /** Stream-signing during Bundle.deflate matches two-pass BundleDeflate + ApkSigner byte-for-byte. */
