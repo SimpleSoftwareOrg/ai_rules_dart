@@ -1611,15 +1611,19 @@ Both run as persistent workers that keep state between requests:
   module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
   Flutter one); from the third on it compiles only what changed. A changed
   dependency, option or list of sources starts that over; a build that compiles
-  every module once keeps nothing. A state costs 70 MB (100 Dart files) to 230
-  MB (a Flutter app of 1,100 libraries), and a worker keeps up to 256 MB of
-  them, but at least the last two. When more modules are edited in turn than
-  fit, those that are kept stay and the others compile whole.
+  every module once keeps nothing. No state outlives a compile error: the build
+  after one compiles the whole module again, and the next only what changed. A
+  state costs 70 MB (100 Dart files) to 230 MB (a Flutter app of 1,100
+  libraries), and a worker keeps up to 256 MB of them, but at least the last
+  two. When more modules are edited in turn than fit, those that are kept stay
+  and the others compile whole.
   `--worker_extra_flag=DartKernel=--keep-edited-min-sources=N` sets another
   size (`0` keeps none, as `consumer_low_ram.bazelrc` does), and
   `--worker_extra_flag=DartKernel=--module-budget-mb=N` another budget.
   `--worker_extra_flag=DartKernel=--keep-module-min-sources=N` keeps modules of
   `N` or more sources from their first compile, which a clean build pays for.
+  A Flutter workspace compiles with the worker that its rules_flutter ships, so
+  there this begins with the first release of rules_flutter after 1.7.0.
 - `kernel_link` keeps the `index.json`, base keys and `.dill` files it read,
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
