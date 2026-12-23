@@ -9,6 +9,7 @@ schema: mivr-e2e-spec/1
 # On Windows the end of a failed test's log is missing now and then, so what a
 # test reports is read from `test.xml`, which the launcher writes itself. Bazel's
 # count goes with it: the runner takes an older `test.xml` when no test ran.
+# Only up to the colon: with `--color=yes`, as in CI, colour codes follow.
 commands:
   - name: tests run in the host that holds their own package:test, or in none
     run: bazel test --test_output=errors //...
@@ -24,7 +25,7 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "Executed 1 out of 1 test: 1 fails locally."
+        - "Executed 1 out of 1 test: "
       test_xml_contains:
         - "type 'String' is not a subtype of type 'int'"
   - name: and the newer one again
@@ -47,7 +48,7 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "Executed 1 out of 1 test: 1 fails locally."
+        - "Executed 1 out of 1 test: "
       test_xml_contains:
         - "type 'String' is not a subtype of type 'int'"
   - name: every outcome of a case is reported
@@ -55,7 +56,7 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "Executed 1 out of 1 test: 1 fails locally."
+        - "Executed 1 out of 1 test: "
       test_xml_contains:
         - 'tests="7" failures="1" errors="2" skipped="1"'
         - '<failure message="Expected: &lt;2&gt;">'
@@ -67,7 +68,7 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "Executed 1 out of 1 test: 1 fails locally."
+        - "Executed 1 out of 1 test: "
       test_xml_contains:
         - 'tests="7" failures="1" errors="2" skipped="1"'
         - '<failure message="Expected: &lt;2&gt;">'
@@ -94,6 +95,6 @@ commands:
     expect:
       non_zero: true
       output_contains:
-        - "Executed 1 out of 1 test: 1 fails locally."
+        - "Executed 1 out of 1 test: "
       test_xml_contains:
         - '<error message="did not finish: the test process exited">'
