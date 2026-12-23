@@ -108,8 +108,22 @@ void materializeWorkspace({
       if (destFile.existsSync()) {
         destFile.deleteSync();
       }
-      File(real).copySync(destination);
+      copyFollowingLinks(real, destination);
     }
+  }
+}
+
+/// Copies the file at [from] to [to], reading through a link at [from].
+///
+/// On Windows `File.copySync` refuses a link and says that it cannot find the
+/// file. With `startup --windows_enable_symlinks` the output of a Bazel symlink
+/// action is one: a test's own executable, for example.
+void copyFollowingLinks(String from, String to) {
+  final source = File(from);
+  if (Platform.isWindows && FileSystemEntity.isLinkSync(from)) {
+    File(source.resolveSymbolicLinksSync()).copySync(to);
+  } else {
+    source.copySync(to);
   }
 }
 
@@ -130,7 +144,7 @@ void copyDirectory(Directory from, Directory to) {
       if (targetFile.existsSync()) {
         targetFile.deleteSync();
       }
-      entity.copySync(target);
+      copyFollowingLinks(entity.path, target);
     }
   }
 }

@@ -984,7 +984,7 @@ bool _stageSuiteWorkspace({
     for (final source in staged) {
       final inScratch = File(staging.joinPaths(tmp.path, source.testPath));
       if (!inScratch.existsSync()) {
-        File(source.testSource).copySync(inScratch.path);
+        staging.copyFollowingLinks(source.testSource, inScratch.path);
       }
     }
   }

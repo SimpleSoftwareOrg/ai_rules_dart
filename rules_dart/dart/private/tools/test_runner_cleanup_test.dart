@@ -103,6 +103,32 @@ void main() {
       );
     });
 
+    test('copies the file behind a link, listed or inside a directory', () {
+      final Directory real = Directory.systemTemp.createTempSync('tr_real');
+      addTearDown(() => real.deleteSync(recursive: true));
+      final Directory into = Directory.systemTemp.createTempSync('tr_into');
+      addTearDown(() => into.deleteSync(recursive: true));
+      final target = File('${real.path}/launcher.exe')
+        ..writeAsStringSync('launcher');
+      Directory('${real.path}/tree').createSync();
+      // On Windows this needs Developer Mode or administrator rights.
+      Link('${real.path}/calc_test.exe').createSync(target.path);
+      Link('${real.path}/tree/linked.exe').createSync(target.path);
+      materializeWorkspace(
+        manifest: [
+          'ws/calc_test.exe ${real.path}/calc_test.exe',
+          'ws/tree ${real.path}/tree',
+        ],
+        workspace: 'ws',
+        into: into.path,
+      );
+      for (final name in ['calc_test.exe', 'tree/linked.exe']) {
+        final copy = '${into.path}/$name';
+        expect(FileSystemEntity.isLinkSync(copy), isFalse, reason: name);
+        expect(File(copy).readAsStringSync(), 'launcher', reason: name);
+      }
+    });
+
     test('replaces a stale file already at the destination', () {
       final Directory real = Directory.systemTemp.createTempSync('tr_real');
       addTearDown(() => real.deleteSync(recursive: true));
