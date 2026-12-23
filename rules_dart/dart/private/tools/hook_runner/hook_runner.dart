@@ -40,6 +40,7 @@ import 'package:logging/logging.dart';
 import 'package:package_config/package_config.dart';
 import 'package:path/path.dart' as p;
 
+import '../test_runner_workspace.dart' show copyFollowingLinks;
 import 'hook_apple_app.dart';
 import 'hook_apple_min_os.dart';
 import 'hook_bundle.dart';
@@ -1014,7 +1015,9 @@ KernelAssetPath _kernelPath(
   if (bundle != null && copy) {
     final target = File('$bundle/$inBundle')
       ..parent.createSync(recursive: true);
-    if (!target.existsSync()) source.copySync(target.path);
+    // The `prebuilt` file of a `dart_code_asset` is a link where a symlink
+    // action made it.
+    if (!target.existsSync()) copyFollowingLinks(source.path, target.path);
   }
   switch (style) {
     case 'basename':

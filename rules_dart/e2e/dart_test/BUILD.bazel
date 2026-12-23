@@ -1,4 +1,5 @@
-load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_code_asset", "dart_test")
+load(":link.bzl", "link")
 
 dart_analysis_config(
     name = "analysis_config",
@@ -69,6 +70,28 @@ dart_test(
         "GREETING=hello from bazel",
     ],
     main = "test/defines_test.dart",
+)
+
+# A code asset whose `prebuilt` file is a link on every system, as a rule that
+# renames a library makes one. Building the test copies the file into the
+# test's own directory; nothing loads it, so any file will do.
+link(
+    name = "linked_library",
+    src = "pubspec.yaml",
+    out = "linked/libasset.so",
+)
+
+dart_code_asset(
+    name = "linked_asset",
+    asset_id = "package:dart_test_e2e/linked.dart",
+    prebuilt = ":linked_library",
+)
+
+dart_test(
+    name = "linked_asset_test",
+    size = "small",
+    code_assets = [":linked_asset"],
+    main = "test/simple_test.dart",
 )
 
 # A test that prints and then hangs until Bazel's timeout kills it. Whatever it

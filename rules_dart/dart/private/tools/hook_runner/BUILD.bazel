@@ -23,6 +23,7 @@ dart_binary(
         "hook_c_compiler.dart",
         "hook_file_system.dart",
         "hook_unused_inputs.dart",
+        "//dart/private/tools:test_runner_workspace.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "aot-snapshot",
