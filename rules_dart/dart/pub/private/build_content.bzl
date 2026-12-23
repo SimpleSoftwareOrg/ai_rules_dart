@@ -35,7 +35,6 @@ load(
     "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
-    "dart_test_suite_host",
 )
 """
 
@@ -43,9 +42,8 @@ load(
 # from this same package, so the two can never be different versions. Built
 # once here and shared by every test that depends on `package:test`. The
 # snapshot is trained on `runner_training_test.dart`, compiled against this same
-# `package:test`. The suite host is behind a `select()`: with
-# `//dart:test_suite_host` off nothing of it is analyzed. Its targets are
-# `manual`, so that a wildcard over this package does not build them either.
+# `package:test`. The two seams are empty unless the caller asks for the suite
+# host; see `_suite_host_text`.
 _TEST_RUNNER_BLOCK = """\
 dart_test_runner_main(name = "test_runner_main")
 
@@ -67,13 +65,25 @@ dart_test_runner_snapshot(
     runner = ":test_runner",
     training = ":runner_training",
 )
+{suite_host_targets}
+dart_test_package(
+    name = "test",
+    library = ":{library}",
+    runner = ":test_runner",
+    snapshot = ":test_runner_snapshot",
+{suite_host_attribute}    visibility = ["//visibility:public"],
+)
+"""
 
+_SUITE_HOST_LOAD = 'load("@rules_dart//dart/internal:utils.bzl", "dart_test_suite_host")\n'
+
+_SUITE_HOST_TARGETS = """
 dart_test_kernel(
     name = "suite_host_kernel",
     kind = "suite_host",
     main = "@rules_dart//dart/private/tools:suite_host.dart",
     tags = ["manual"],
-    deps = [":{library}"],
+    deps = ["{library}"],
 )
 
 dart_test_kernel(
@@ -81,7 +91,7 @@ dart_test_kernel(
     kind = "suite",
     main = "@rules_dart//dart/private/tools:runner_training_test.dart",
     tags = ["manual"],
-    deps = [":{library}"],
+    deps = ["{library}"],
 )
 
 dart_test_suite_host(
@@ -90,19 +100,37 @@ dart_test_suite_host(
     tags = ["manual"],
     training = ":suite_host_training",
 )
+"""
 
-dart_test_package(
-    name = "test",
-    library = ":{library}",
-    runner = ":test_runner",
-    snapshot = ":test_runner_snapshot",
-    suite_host = select({{
+_SUITE_HOST_ATTRIBUTE = """\
+    suite_host = select({
         "@rules_dart//dart/private:test_suite_host_on": ":suite_host",
         "//conditions:default": None,
-    }}),
-    visibility = ["//visibility:public"],
-)
-""".format(library = _TEST_LIBRARY)
+    }),
+"""
+
+def _suite_host_text(enabled, library):
+    """The parts of `package:test`'s BUILD text that name the suite host.
+
+    The suite host is behind a `select()`: with `//dart:test_suite_host` off
+    nothing of it is analyzed. Its targets are `manual`, so that a wildcard
+    over the package does not build them either.
+
+    Args:
+        enabled: Whether the caller asked for the suite host.
+        library: Label of the library that carries `package:test`'s sources.
+
+    Returns:
+        A struct of `load_line`, `targets` and `attribute`, each empty when not
+        enabled.
+    """
+    if not enabled:
+        return struct(load_line = "", targets = "", attribute = "")
+    return struct(
+        load_line = _SUITE_HOST_LOAD,
+        targets = _SUITE_HOST_TARGETS.format(library = library),
+        attribute = _SUITE_HOST_ATTRIBUTE,
+    )
 
 def build_yaml_target(name):
     """The name of the file group holding a package's `build.yaml`.
@@ -162,7 +190,8 @@ def make_dart_library_build_content(
         package_files = ["pubspec.yaml", "LICENSE*"],
         hooks = "",
         env_keys = False,
-        library_digests = True):
+        library_digests = True,
+        suite_host = False):
     """Generate the BUILD.bazel content for a single `dart_library` spoke.
 
     The shape — `srcs = glob(["lib/**/*.dart"], allow_empty = True)`, the
@@ -210,6 +239,10 @@ def make_dart_library_build_content(
         library_digests: When False, emit
             `package(features = ["-_rules_dart_library_digests"])` so the
             package declares no per-library digest files.
+        suite_host: When True and `name` is `"test"`, also declare the suite
+            host of `//dart:test_suite_host`. Off by default because released
+            versions of rules_flutter turn `dart_test_package(` into a rule of
+            their own, which has no `suite_host` attribute.
 
     Returns:
         BUILD.bazel content as a string.
@@ -255,7 +288,13 @@ dart_library(
     package_block = "" if library_digests else _NO_LIBRARY_DIGESTS_PACKAGE
     if name != "test":
         return _LOAD + env_keys_load + "\n" + package_block + library + _build_yaml_block(name)
-    return _LOAD + _TEST_RUNNER_LOAD + env_keys_load + "\n" + package_block + library + "\n" + _TEST_RUNNER_BLOCK + _build_yaml_block(name)
+    host = _suite_host_text(suite_host, ":" + _TEST_LIBRARY)
+    runner = _TEST_RUNNER_BLOCK.format(
+        library = _TEST_LIBRARY,
+        suite_host_targets = host.targets,
+        suite_host_attribute = host.attribute,
+    )
+    return _LOAD + _TEST_RUNNER_LOAD + host.load_line + env_keys_load + "\n" + package_block + library + "\n" + runner + _build_yaml_block(name)
 
 _MEMBER_LOAD = 'load("@rules_dart//dart:defs.bzl", "dart_package_member")\n'
 
@@ -271,7 +310,6 @@ load(
     "dart_test_runner_binary",
     "dart_test_runner_main",
     "dart_test_runner_snapshot",
-    "dart_test_suite_host",
 )
 """
 
@@ -296,40 +334,13 @@ dart_test_runner_snapshot(
     runner = ":test_runner",
     training = ":runner_training",
 )
-
-dart_test_kernel(
-    name = "suite_host_kernel",
-    kind = "suite_host",
-    main = "@rules_dart//dart/private/tools:suite_host.dart",
-    tags = ["manual"],
-    deps = ["{merged}"],
-)
-
-dart_test_kernel(
-    name = "suite_host_training",
-    kind = "suite",
-    main = "@rules_dart//dart/private/tools:runner_training_test.dart",
-    tags = ["manual"],
-    deps = ["{merged}"],
-)
-
-dart_test_suite_host(
-    name = "suite_host",
-    host = ":suite_host_kernel",
-    tags = ["manual"],
-    training = ":suite_host_training",
-)
-
+{suite_host_targets}
 dart_test_package(
     name = "test",
     library = "{merged}",
     runner = ":test_runner",
     snapshot = ":test_runner_snapshot",
-    suite_host = select({{
-        "@rules_dart//dart/private:test_suite_host_on": ":suite_host",
-        "//conditions:default": None,
-    }}),
-    visibility = ["//visibility:public"],
+{suite_host_attribute}    visibility = ["//visibility:public"],
 )
 """
 
@@ -355,7 +366,8 @@ def make_dart_package_member_build_content(
         version = "",
         link_hook = "",
         merged_label = "//:merged",
-        package_files = ["pubspec.yaml", "LICENSE*"]):
+        package_files = ["pubspec.yaml", "LICENSE*"],
+        suite_host = False):
     """Generate the BUILD.bazel content for one member of a merged SCC repository.
 
     The member lives in its own subdirectory of the merged repository (so its
@@ -379,6 +391,7 @@ def make_dart_package_member_build_content(
         emitted as the generated `dart_package_member`'s `data`. The same
         deliberately small default and exclusions as
         `make_dart_library_build_content`; `[]` opts out.
+      suite_host: As for `make_dart_library_build_content`.
 
     Returns:
       BUILD.bazel content as a string.
@@ -421,9 +434,14 @@ dart_package_member(
     )
     if name != "test":
         return _MEMBER_LOAD + "\n" + member + _build_yaml_block(name)
+    host = _suite_host_text(suite_host, merged_label)
     return (
-        _MEMBER_TEST_RUNNER_LOAD + "\n" + member + "\n" +
-        _MEMBER_TEST_RUNNER_BLOCK.format(merged = merged_label) +
+        _MEMBER_TEST_RUNNER_LOAD + host.load_line + "\n" + member + "\n" +
+        _MEMBER_TEST_RUNNER_BLOCK.format(
+            merged = merged_label,
+            suite_host_targets = host.targets,
+            suite_host_attribute = host.attribute,
+        ) +
         _build_yaml_block(name)
     )
 

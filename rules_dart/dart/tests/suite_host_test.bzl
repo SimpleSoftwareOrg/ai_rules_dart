@@ -9,6 +9,8 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:defs.bzl", "dart_code_asset", "dart_library", "dart_test")
 load("//dart/private:dart_test_runner.bzl", "DartTestKernelInfo", "dart_test_package", "dart_test_suite_host", "dart_test_suite_host_impl")
 load("//dart/private:test_runner_info.bzl", "DartTestSuiteHostInfo")
+load("//dart/pub/internal:pub_lock_package.bzl", "make_dart_library_build_content")
+load("//dart/pub/internal:pub_lock_scc.bzl", "make_dart_package_member_build_content")
 
 visibility(["//dart/..."])
 
@@ -194,6 +196,41 @@ def _training_test_impl(ctx):
 
 _training_test = unittest.make(_training_test_impl)
 
+def _opt_in_test_impl(ctx):
+    """`package:test`'s BUILD text names the suite host only when asked to.
+
+    Released versions of rules_flutter turn `dart_test_package(` into a rule of
+    their own, so an attribute their rule lacks fails every Flutter test.
+
+    Args:
+      ctx: The unit test's context.
+
+    Returns:
+      The result of the unit test.
+    """
+    env = unittest.begin(ctx)
+    for library, generate in [
+        (":test_library", lambda **kw: make_dart_library_build_content(name = "test", deps = [], language_version = "3.0", **kw)),
+        ("//:merged", lambda **kw: make_dart_package_member_build_content(name = "test", language_version = "3.0", **kw)),
+    ]:
+        content = generate()
+        asserts.false(env, "suite_host" in content, "the default text: %s" % content)
+        asserts.true(env, """
+dart_test_package(
+    name = "test",
+    library = "%s",
+    runner = ":test_runner",
+    snapshot = ":test_runner_snapshot",
+    visibility = ["//visibility:public"],
+)
+""" % library in content, "the attributes rules_flutter's rule has: %s" % content)
+        content = generate(suite_host = True)
+        for part in ["\"dart_test_suite_host\")\n", "\ndart_test_suite_host(\n", "\n    suite_host = select({\n"]:
+            asserts.true(env, part in content, "no %r in %s" % (part, content))
+    return unittest.end(env)
+
+_opt_in_test = unittest.make(_opt_in_test_impl)
+
 def suite_host_test_suite(name):
     """Declares the tests of the suite host's rules.
 
@@ -289,6 +326,7 @@ def suite_host_test_suite(name):
         target_compatible_with = _POSIX_ONLY,
         target_under_test = ":suite_host_mismatch",
     )
+    unittest.suite(name + "_opt_in", _opt_in_test)
     unittest.suite(name + "_training", _training_test)
     native.test_suite(
         name = name,
@@ -299,6 +337,7 @@ def suite_host_test_suite(name):
             name + "_flag_off",
             name + "_flag_on",
             name + "_mismatch",
+            name + "_opt_in",
             name + "_other_base",
             name + "_training",
             name + "_vendored",
