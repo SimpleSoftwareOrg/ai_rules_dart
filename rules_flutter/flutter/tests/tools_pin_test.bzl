@@ -97,7 +97,7 @@ def _version_test_impl(ctx):
         "a line newer than the known ones",
     )
     asserts.true(env, "Flutter line 3.48 is not one" in tools_pin_version_problem("3.48.0-1.0.pre", "api_3_47"), "a line between two known ones")
-    asserts.true(env, "Flutter line 3.50 takes api_3_50" in tools_pin_version_problem("3.50.4", "api_3_47"), "the API of another line")
+    asserts.true(env, "Flutter line 3.50 takes api_3_50" in tools_pin_version_problem("3.50.10", "api_3_47"), "the API of another line")
     return unittest.end(env)
 
 _version_test = unittest.make(_version_test_impl)

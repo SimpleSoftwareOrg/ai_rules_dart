@@ -16,7 +16,7 @@ For `dart` commands (`dart --help`), see [`rules_dart`'s `docs/cli-parity.md`](h
 | Stock `flutter` command | Bazel equivalent | Limits |
 | --- | --- | --- |
 | `flutter bash-completion` | Not needed | `rules_flutter` does not ship a `bin/flutter` binary; configure shell completion on your host `flutter` if installed. |
-| `flutter channel` | Edit `flutter.toolchain(flutter_version = "...")` in `MODULE.bazel` | Supported stable lines (`3.47.9` default, `3.50.3`, `3.44.8`) are pinned by SHA-256 ([`docs/flutter-sdk-versions.md`](flutter-sdk-versions.md)); custom builds use `flutter.version(...)`. |
+| `flutter channel` | Edit `flutter.toolchain(flutter_version = "...")` in `MODULE.bazel` | Supported stable lines (`3.47.9` default, `3.50.4`, `3.44.8`) are pinned by SHA-256 ([`docs/flutter-sdk-versions.md`](flutter-sdk-versions.md)); custom builds use `flutter.version(...)`. |
 | `flutter config` | `MODULE.bazel` (`flutter.toolchain(...)`) and `.bazelrc` (`--@rules_flutter//flutter:*`) | Declarative Bazel configuration replaces stateful host tool config. |
 | `flutter doctor` | `bazel test //...` (and stock `flutter doctor` for host tools) | Bazel fetches pinned Dart and Flutter artifacts itself; host `flutter doctor` is only needed for `ANDROID_HOME`, Xcode, devices, and the stock `flutter` used by `flutter_dev` or pin commands. |
 | `flutter downgrade` | Edit `flutter.toolchain(flutter_version = "...")` in `MODULE.bazel` | Pin an older listed release or custom `flutter.version`; re-run `pub get` and platform pins if needed. |
