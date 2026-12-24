@@ -3346,11 +3346,14 @@ void uPrint() {
       }
     });
 
+    late List<int> passes;
+
     /// Compiles `kseq`, every file below `kseq/lib`, against [deps], and again
     /// after each of [edits]: in a worker that keeps it from the first compile,
     /// and from scratch. Expects the same outputs, or that both fail, and
-    /// returns the state of each of the worker's requests. [options] gives the
-    /// request's other options, for each compile anew.
+    /// returns the state of each of the worker's requests, and leaves in
+    /// [passes] how often each compiled. [options] gives the request's other
+    /// options, for each compile anew.
     Future<List<String>> compareEdits(
       List<void Function()> edits, {
       List<String> deps = const [],
@@ -3400,6 +3403,12 @@ void uPrint() {
         }
       }
       expect(await worker.close(), 0);
+      passes = [
+        for (final RegExpMatch match in RegExp(
+          r'timing kept/kseq\.kmod .* passes=(\d+)',
+        ).allMatches(worker.log))
+          int.parse(match[1]!),
+      ];
       // Else a wrong error of the kept state would go by unseen.
       expect(worker.log, isNot(contains('Please report it')));
       return [
@@ -3734,7 +3743,8 @@ int inApp() {
         () => _edit('kseq/lib/app.dart', 'return 1', 'return 2'),
         () => _edit('kseq/lib/app.dart', 'return 2', 'return 3'),
       ]);
-      expect(states, isNot(contains('module-kept')));
+      // The shared state, which the first request did not make.
+      expect(states, ['module-fresh', 'fresh', 'kept', 'kept']);
       expect(_tree('cold/kseq.kmod'), isNotEmpty, reason: 'it compiles');
     });
 
@@ -4076,7 +4086,7 @@ import 'api""");
           ]);
           // The last but one leaves the users of the old name out.
           expect(states, [
-            fresh, kept, kept, kept, kept, fresh, fresh, 'fresh', 'kept', //
+            fresh, kept, kept, kept, kept, fresh, fresh, 'fresh', fresh, //
           ]);
         });
 
@@ -4090,7 +4100,25 @@ import 'api"""),
             () => _edit('kseq/lib/api.dart', 'x + 1', 'x + 2'),
             () => _edit('kseq/lib/api.dart', 'x + 2', 'x + 3'),
           ]);
-          expect(states.last, kept);
+          // It leaves the library out on the shared state while it lasts.
+          expect(states, [fresh, 'fresh', 'kept', fresh, kept, kept]);
+          expect(passes, [1, 3, 2, 1, 1, 1]);
+          expect(_text('kept/kseq.excluded'), startsWith('# 3 of 3'));
+        });
+
+        test('that goes and comes back while a library names it', () async {
+          _write('kseq/lib/late.dart', 'int late() => 0;\n');
+          _edit('kseq/lib/user.dart', "import 'api", """
+import 'late.dart';
+import 'api""");
+          final List<String> states = await compareEdits([
+            () => delete('kseq/lib/late.dart'),
+            () => _edit('kseq/lib/api.dart', 'return x', 'return x + 1'),
+            () => _write('kseq/lib/late.dart', 'int late() => 0;\n'),
+            () => _edit('kseq/lib/api.dart', 'x + 1', 'x + 2'),
+          ]);
+          expect(states, [fresh, 'fresh', 'kept', fresh, kept]);
+          expect(passes, [1, 3, 2, 1, 1]);
           expect(_text('kept/kseq.excluded'), startsWith('# 3 of 3'));
         });
 

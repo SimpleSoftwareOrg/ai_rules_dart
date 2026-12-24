@@ -1231,8 +1231,10 @@ class Compiler {
   /// Why a kept module was dropped, for the timing line of its next request.
   final Map<String, String> _droppedModules = {};
 
-  /// The modules that left a library out, by `--output`, with the key they
-  /// did it under: they are compiled on the shared state while it holds.
+  /// The modules that left a library out, by `--output`, with the
+  /// [_moduleKey] and the [_ownKey] they did it under: they are compiled on
+  /// the shared state while both hold. The first alone does not tell that a
+  /// file they import has come.
   final Map<String, String> _unkeepable = {};
 
   void _drop(String key, String reason) {
@@ -2053,7 +2055,7 @@ class Compiler {
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       // A module that leaves a library out compiles twice, which a kept
       // state does not do: it is compiled as every other module is.
-      if (_unkeepable[moduleId] == moduleKey ||
+      if (_unkeepable[moduleId] == '$moduleKey $ownKey' ||
           !_worthKeeping(moduleId, moduleKey, r)) {
         moduleId = null;
       }
@@ -2445,7 +2447,7 @@ class Compiler {
           return 1;
         }
         if (bad.isNotEmpty && moduleId != null) {
-          _keepNoMore(moduleId, moduleKey!);
+          _keepNoMore(moduleId, '$moduleKey $ownKey');
           return await _compile(r, digests, log, mode: _Mode.shared);
         }
         if (bad.isNotEmpty) {
@@ -2687,7 +2689,7 @@ class Compiler {
                 (state.options.target! as _ReusedAsWritten).hasExternalInMixin,
               ) ||
               r.trackWidgetCreation && own.any(_addsCreationLocation))) {
-        _keepNoMore(r.output!, moduleKey);
+        _keepNoMore(r.output!, '$moduleKey $ownKey');
         moduleId = null;
       } else if (moduleId == null) {
         // A mistyped import, say, is corrected: it can be kept again.
@@ -3520,8 +3522,8 @@ class Compiler {
     targetLabel: r.label.isNotEmpty ? r.label : (r.output ?? ''),
   );
 
-  /// Compiles the module [id] as every other module is until its [key]
-  /// changes, or until it turns out that it can be kept.
+  /// Compiles the module [id] as every other module is until its [key] (see
+  /// [_unkeepable]) changes, or until it turns out that it can be kept.
   void _keepNoMore(String id, String key) {
     _unkeepable[id] = key;
     while (_unkeepable.length > _maxDropped) {
