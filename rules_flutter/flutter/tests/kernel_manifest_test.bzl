@@ -1,6 +1,7 @@
 """Tests for `_write_kernel_manifest` via `flutter_kernel_compile_action`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:utils.bzl", "FLUTTER_KERNEL_COMPILE_ATTRS", "FLUTTER_KERNEL_COMPILE_TOOLCHAINS", "flutter_kernel_compile_tools")
 load(
     "//flutter/private:flutter_compile.bzl",
@@ -11,6 +12,7 @@ load(
     "flutter_kernel_sources",
     "write_kernel_manifest",
 )
+load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -353,6 +355,76 @@ def _manifest_action_analysis_test_impl(ctx):
     return analysistest.end(env)
 
 _manifest_action_analysis_test = analysistest.make(_manifest_action_analysis_test_impl)
+
+_third_configuration = transition(
+    implementation = lambda _settings, _attr: {"//command_line_option:compilation_mode": "dbg"},
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode"],
+)
+
+def _configurations_subject_impl(ctx):
+    pkg_cfg = ctx.actions.declare_file(ctx.label.name + ".package_config.json")
+    ctx.actions.write(pkg_cfg, '{"configVersion": 2, "packages": []}\n')
+    output = ctx.actions.declare_file(ctx.label.name + ".dill")
+    flutter_kernel_compile_action(
+        ctx,
+        flutter_kernel_compile_tools(ctx),
+        flutter_kernel_sources(main = ctx.file.main, srcs = ctx.files.deps + ctx.files.third, package_config = pkg_cfg),
+        flutter_kernel_outputs(output = output),
+        flutter_kernel_options(),
+        flutter_kernel_dills(),
+    )
+    return [DefaultInfo(files = depset([output]))]
+
+_configurations_subject = rule(
+    implementation = _configurations_subject_impl,
+    attrs = {
+        "main": attr.label(allow_single_file = [".dart"], mandatory = True),
+        "deps": attr.label_list(allow_files = [".dart"], cfg = app_deps_transition),
+        "third": attr.label_list(allow_files = [".dart"], cfg = _third_configuration),
+    } | FLUTTER_KERNEL_COMPILE_ATTRS,
+    toolchains = FLUTTER_KERNEL_COMPILE_TOOLCHAINS,
+)
+
+def _configurations_test_impl(ctx):
+    """A generated file is found before any place where another build writes it."""
+    env = analysistest.begin(ctx)
+    actions = {a.mnemonic: a for a in analysistest.target_actions(env)}
+    compile = actions["FlutterKernelCompile"]
+    roots = [compile.argv[i + 1] for i, arg in enumerate(compile.argv) if arg == "--filesystem-root"]
+    inputs = {f.path: True for f in compile.inputs.to_list()}
+    asserts.equals(env, ctx.attr.configurations + 2, len(roots), "the symlinks, the configurations and the exec root: %s" % roots)
+    for name in ["two_main.g.dart", "two_dep_a.g.dart", "two_dep_b.g.dart"] + ctx.attr.third:
+        for root in roots:
+            path = "%s/flutter/tests/%s" % (root, name)
+            if path in inputs:
+                break
+            asserts.true(env, root.endswith(".dill.in"), "a file that another build left at %s hides the declared one" % path)
+
+    writes = [
+        a
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "FileWrite" and a.outputs.to_list()[0].basename.endswith(".flutter_inputs")
+    ]
+    lines = writes[0].content.splitlines() if writes[0].content != None else writes[0].argv
+    link = "%s/flutter/tests/two_main.g.dart" % roots[0]
+    links = [link] + ["%s/flutter/tests/%s" % (roots[0], name) for name in ctx.attr.third]
+    asserts.equals(env, links, lines[lines.index("# staged") + 1:lines.index("# allowed-reads")], "the symlinks the compile may read")
+    asserts.equals(env, link, lines[lines.index("# output") - 1], "the entrypoint's second spelling")
+    return analysistest.end(env)
+
+_configurations_test = analysistest.make(
+    _configurations_test_impl,
+    attrs = {"configurations": attr.int(mandatory = True), "third": attr.string_list()},
+)
+
+def _one_path_twice_test_impl(ctx):
+    """Two declared files at one path stop the analysis: the compile could read only one."""
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "conflicting generated inputs at org-dartlang-app:///flutter/tests/two_main.g.dart: ")
+    return analysistest.end(env)
+
+_one_path_twice_test = analysistest.make(_one_path_twice_test_impl, expect_failure = True)
 _unit_direct_nones_test = unittest.make(_manifest_write_direct_with_nones_test_impl)
 _unit_full_test = unittest.make(_manifest_full_fields_test_impl)
 _unit_from_dill_test = unittest.make(_manifest_from_dill_and_minimal_test_impl)
@@ -374,6 +446,58 @@ def kernel_manifest_test_suite(name):
         size = "small",
         target_under_test = ":" + name + "_subject",
     )
+    for file in ["two_main", "two_dep_a", "two_dep_b", "two_third"]:
+        write_file(
+            name = name + "_" + file,
+            out = file + ".g.dart",
+            content = ["void main() {}", ""],
+            tags = ["manual"],
+        )
+    _configurations_subject(
+        name = name + "_two_configurations_subject",
+        main = "two_main.g.dart",
+        tags = ["manual"],
+        deps = ["two_dep_a.g.dart", "two_dep_b.g.dart"],
+    )
+    _configurations_test(
+        name = name + "_two_configurations",
+        size = "small",
+        configurations = 2,
+        target_under_test = ":" + name + "_two_configurations_subject",
+    )
+    _configurations_subject(
+        name = name + "_three_configurations_subject",
+        main = "two_main.g.dart",
+        tags = ["manual"],
+        third = ["two_third.g.dart"],
+        deps = ["two_dep_a.g.dart", "two_dep_b.g.dart"],
+    )
+    _configurations_test(
+        name = name + "_three_configurations",
+        size = "small",
+        configurations = 3,
+        target_under_test = ":" + name + "_three_configurations_subject",
+        third = ["two_third.g.dart"],
+    )
+
+    # `deps` have the most files, so their directory comes first: the path is in it and in another one, then in
+    # the two others.
+    for shape, deps, third in [
+        ("first", ["two_main.g.dart", "two_dep_a.g.dart"], []),
+        ("others", ["two_dep_a.g.dart", "two_dep_b.g.dart"], ["two_main.g.dart"]),
+    ]:
+        _configurations_subject(
+            name = "%s_one_path_%s_subject" % (name, shape),
+            main = "two_main.g.dart",
+            tags = ["manual"],
+            third = third,
+            deps = deps,
+        )
+        _one_path_twice_test(
+            name = "%s_one_path_%s" % (name, shape),
+            size = "small",
+            target_under_test = ":%s_one_path_%s_subject" % (name, shape),
+        )
     small_unittest_suite(
         name + "_unit",
         _unit_direct_nones_test,
@@ -385,5 +509,9 @@ def kernel_manifest_test_suite(name):
         tests = [
             ":" + name + "_unit",
             ":" + name + "_analysis",
+            ":" + name + "_two_configurations",
+            ":" + name + "_three_configurations",
+            ":" + name + "_one_path_first",
+            ":" + name + "_one_path_others",
         ],
     )

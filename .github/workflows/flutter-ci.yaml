@@ -72,7 +72,7 @@
 #     the repo contents cache)
 #   e2e-windows:         (main and dispatches only, never on pull requests) hello_world (including its Android
 #     targets without `no-windows-ci` and its lockfile check), windows_example, and plugin_example's
-#     windows_bundle_build_test (Windows), codegen's l10n_test, and other_line's and oldest_line's widget tests and web builds
+#     windows_bundle_build_test (Windows), codegen's l10n_test and flutter_codegen_test, and other_line's and oldest_line's widget tests and web builds
 #     (their Android targets stay on Linux in e2e-linux-android)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
@@ -2135,6 +2135,15 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:l10n_test --test_output=errors
+      # The dependencies are built on their own first: the app must not take their copies of the generated files (#1632).
+      - name: bazel build //dep_lib //dep_part, then test //:flutter_codegen_test (e2e/codegen)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/codegen
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: |
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build //dep_lib //dep_part
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:flutter_codegen_test --test_output=errors
       # The listed line that is not the default (Flutter 3.50.1, Dart 3.14.0;
       # the default is 3.47.7): its Windows archives are fetched only here. The widget test and the release web
       # build run; its Android targets (a debug and a release APK) and the Linux

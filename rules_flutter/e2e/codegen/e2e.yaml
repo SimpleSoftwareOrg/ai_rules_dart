@@ -103,6 +103,17 @@ commands:
   # `deps`, `--closure-root` must come from the facade's `root_anchors`.
   - name: tracked dbg flutter_test over facade-only dep resolves fastbuild outlines
     run: bazel test -c dbg --disk_cache= //:unused_inputs_facade_dbg_test --test_output=errors
+  # The first step left the generated files of `//dep_lib` in two output
+  # folders: its own build's, and the one `//:app` builds its `deps` in. The
+  # edit makes the first copy old. Without a sandbox the compile sees both, and
+  # must read the one that it declares.
+  - name: an app reads its own build of a dependency's generated file without a sandbox
+    os: [linux]
+    run: bazel build //:app --strategy=FlutterKernelCompile=local
+    replace_in_files:
+      - path: dep_lib/lib/catalog.dart
+        from: '  final String name;'
+        to: "  final String name;\n\n  /// Changes the generated file.\n  // final int edited;"
   # A path of l10n.yaml that leads outside the project is refused, naming the
   # key: gen-l10n writes there, and the build declares what it writes in the
   # project's package. `output-localization-file` is relative to `output-dir`
