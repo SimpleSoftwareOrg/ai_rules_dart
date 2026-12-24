@@ -1679,6 +1679,14 @@ Both run as persistent workers that keep state between requests:
   `bazel clean --expunge`) — and `--analysis-cache-dir-mb=N` (4096 by default,
   trimmed to 80%) it also keeps its entries on disk, so a new worker, after
   `bazel shutdown` or a changed flag, starts from them.
+  A lint that makes the worker grow by 1,500 MB, which takes a package of about
+  45 MB of source, lets go of the libraries it loaded and reads back from that
+  store what it still needs (`--analysis-let-go-mb=N`, `0` never does;
+  experimental). A package of 106 MB is linted in 2.4 GB instead of 4.1 GB, in
+  3 to 13 % more time; `aws_client`, 130 MB, in 2.1 GB instead of 4.3 GB, in 3
+  to 18 % more time. It saves little where the options exclude most files of a
+  package. Give the worker `--analysis-cache-dir` for a package of this size. A
+  summary does not let go.
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
   `--worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies` turns on the

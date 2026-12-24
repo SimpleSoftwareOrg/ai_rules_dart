@@ -3,7 +3,12 @@
 ///
 /// The driver loads them when it is asked for anything of theirs, but an
 /// exception thrown there ends its work loop, and with it the process.
+///
+/// [LettingGo] drops what it loaded, while a request goes on.
 library;
+
+import 'dart:io' show ProcessInfo;
+import 'dart:math' show max;
 
 import 'package:analyzer/src/dart/analysis/driver.dart' show AnalysisDriver;
 import 'package:analyzer/src/dart/analysis/file_state.dart'
@@ -16,6 +21,9 @@ import 'package:analyzer/src/fine/requirements.dart'
     show globalResultRequirements;
 import 'package:analyzer/src/util/performance/operation_performance.dart'
     show OperationPerformanceImpl;
+import 'package:rules_dart_worker/worker_protocol.dart' show compactHeap;
+
+import 'analysis_cache.dart' show SaltedByteStore;
 
 /// What the analyzer threw as it linked the libraries of [cycle].
 final class LinkFailure implements Exception {
@@ -68,5 +76,87 @@ void loadLibrary(AnalysisDriver driver, String path, {bool toResolve = false}) {
       ),
       stackTrace,
     );
+  }
+}
+
+/// Has every [LettingGo] let go when it says so, whatever the process holds;
+/// tests set it.
+bool Function()? letGoForTesting;
+
+/// Drops the elements a request loaded each time the process grew by [mb]
+/// megabytes, between two files.
+///
+/// The elements of a library, once read, stay with the driver's library
+/// context, with all that was resolved from them: up to 70 MB for each
+/// megabyte of source. What is needed after that is read back from the linked
+/// bytes in [store].
+final class LettingGo {
+  LettingGo({
+    required this.mb,
+    required this.store,
+    required this._replaceContexts,
+    int Function() held = _currentRss,
+  }) : _measure = held,
+       _held = held() {
+    store.linkedKeys = {};
+  }
+
+  static int _currentRss() => ProcessInfo.currentRss;
+
+  /// How much the process grows before it lets go.
+  final int mb;
+  final SaltedByteStore store;
+
+  /// Gives the request's drivers new library contexts, unless one must keep
+  /// the one it has.
+  final bool Function() _replaceContexts;
+
+  /// The bytes the process holds.
+  final int Function() _measure;
+
+  /// What it held when the request began, or last let go.
+  int _held;
+
+  /// How much source was loaded or checked since, and at how much the process
+  /// is measured next: that takes longer than to load a small file.
+  int _source = 0;
+  int _measureAt = _leastSource;
+
+  /// A single cycle of libraries may take more than [mb] by itself, and comes
+  /// back with the next file: so much source is read before it goes again.
+  static const int _leastSource = 8 << 20;
+  static const int _sourceBetweenMeasures = 1 << 20;
+
+  /// The analyzer links a small cycle again now and then. More than this is
+  /// one the store did not keep.
+  static const int _mostLinkedAgain = 16 << 20;
+
+  /// How often it let go.
+  int count = 0;
+
+  /// Whether to let go now that [source] more characters were loaded or
+  /// checked, or, [atEnd], that all were.
+  ///
+  /// Not once a large cycle was linked a second time: then the store does not
+  /// hold what the driver needs back.
+  bool due(int source, {bool atEnd = false}) {
+    if (store.linkedAgain > _mostLinkedAgain) return false;
+    if (letGoForTesting case final bool Function() asked?) return asked();
+    _source += source;
+    if (!atEnd && _source < _measureAt) return false;
+    _measureAt = max(_leastSource, _source + _sourceBetweenMeasures);
+    return _measure() - _held > mb << 20;
+  }
+
+  /// Lets go of everything loaded. The analyzer must not be at work.
+  Future<void> letGo() async {
+    // What it does not find there it would link again.
+    await store.flush();
+    if (!_replaceContexts()) return;
+    compactHeap();
+    count++;
+    _held = _measure();
+    _source = 0;
+    _measureAt = _leastSource;
   }
 }

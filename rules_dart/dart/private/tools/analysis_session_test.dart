@@ -28,22 +28,19 @@ import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'package:test/test.dart';
 
 import 'analysis_cache.dart';
+import 'analysis_session_test_support.dart';
 import 'analyzer_summary.dart';
 import 'api_edit_variants.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
+import 'library_loading.dart' show letGoForTesting;
 import 'summary_offsets.dart';
-
-final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
-
-/// One request's result.
-typedef _Run = ({int code, String printed, Uint8List? stamp, String timing});
 
 /// The texts of a dependency's libraries and of a target's files.
 typedef _Sources = ({Map<String, String> libraries, Map<String, String> files});
 
 /// A request after edits of some libraries of its dependency and [files].
-typedef _Ask = Future<_Run> Function({
+typedef _Ask = Future<RequestRun> Function({
   String? libP,
   String? libQ,
   String? libX,
@@ -51,191 +48,9 @@ typedef _Ask = Future<_Run> Function({
 });
 
 void main() {
-  late Directory tmp;
-  late File sdkSummary;
-
-  setUpAll(() async {
-    tmp = Directory.systemTemp.createTempSync('analysis_session_test').absolute;
-    sdkSummary = File(p.join(tmp.path, 'sdk.sum'));
-    final err = StringBuffer();
-    expect(
-      await runSingleRequest(
-        ['sdk', '--sdk', _sdkDir.path, '--out', sdkSummary.path],
-        outSink: err,
-        errSink: err,
-        resourceProvider: PhysicalResourceProvider.INSTANCE,
-      ),
-      0,
-      reason: '$err',
-    );
-  });
-
-  tearDownAll(() => tmp.deleteSync(recursive: true));
-
-  _Target target(String name) =>
-      _Target(name, p.join(tmp.path, name), sdkSummary.path);
-
-  /// Runs [t]'s request, with [cache] when given.
-  Future<_Run> run(
-    _Target t, {
-    AnalysisCache? cache,
-    fs.ResourceProvider? resourceProvider,
-  }) async {
-    final ({List<String> args, Map<String, Uint8List> digests}) r = t.write();
-    if (File(t.stamp).existsSync()) File(t.stamp).deleteSync();
-    final printed = StringBuffer();
-    final timing = WorkerTiming('t');
-    final int code = await runCachedRequest(
-      r.args,
-      outSink: printed,
-      errSink: printed,
-      resourceProvider: resourceProvider ?? PhysicalResourceProvider.INSTANCE,
-      analysisCache: cache,
-      inputDigests: r.digests,
-      timing: timing,
-    );
-    return (
-      code: code,
-      printed: printed.toString(),
-      stamp: File(t.stamp).existsSync()
-          ? File(t.stamp).readAsBytesSync()
-          : null,
-      timing: timing.line(),
-    );
-  }
-
-  /// Runs [t] with [cache] and without, and expects the two to agree.
-  Future<_Run> runBoth(_Target t, AnalysisCache cache) async {
-    final _Run cached = await run(t, cache: cache);
-    // Nothing is left in the action's output directory.
-    expect(Directory(t.project).existsSync(), isFalse);
-    final _Run fresh = await run(t);
-    expect(cached.code, fresh.code, reason: cached.printed);
-    expect(cached.printed, fresh.printed);
-    expect(cached.stamp, fresh.stamp);
-    return cached;
-  }
-
-  /// A package of [n] libraries in a chain, each calling the one before.
-  Map<String, String> chain(String prefix, int n, {String body = '1'}) => {
-    for (var i = 0; i < n; i++)
-      'f$i.dart': [
-        if (i > 0) "import 'f${i - 1}.dart';",
-        'int ${prefix}F$i() => ${i > 0 ? '${prefix}F${i - 1}() + ' : ''}$body;',
-      ].join('\n'),
-  };
-
-  /// Writes [libraries], by file name, as package `dep`'s in [dep], and
-  /// summarizes them to `dep.sum` and `dep.digest` there.
-  Future<void> summarizeLibraries(
-    Directory dep,
-    Map<String, String> libraries,
-  ) async {
-    for (final MapEntry(:key, :value) in libraries.entries) {
-      File(p.join(dep.path, 'lib', key))
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync(value);
-    }
-    File(p.join(dep.path, 'package_config.json')).writeAsStringSync(
-      jsonEncode({
-        'configVersion': 2,
-        'packages': [
-          {
-            'name': 'dep',
-            'rootUri': p.toUri(dep.path).toString(),
-            'packageUri': 'lib/',
-            'languageVersion': '3.3',
-          },
-        ],
-      }),
-    );
-    final out = StringBuffer();
-    final int code = await runSingleRequest(
-      [
-        'summarize',
-        '--sdk',
-        _sdkDir.path,
-        '--sdk-summary',
-        sdkSummary.path,
-        '--packages',
-        p.join(dep.path, 'package_config.json'),
-        for (final String name in libraries.keys) ...[
-          '--source',
-          p.join(dep.path, 'lib', name),
-          '--uri',
-          'package:dep/$name',
-        ],
-        '--out',
-        p.join(dep.path, 'dep.sum'),
-        '--digest-out',
-        p.join(dep.path, 'dep.digest'),
-      ],
-      outSink: out,
-      errSink: out,
-      resourceProvider: PhysicalResourceProvider.INSTANCE,
-    );
-    expect(code, 0, reason: '$out');
-  }
-
-  /// Writes [text] as package `dep`'s library in [dep], and [extra], if
-  /// any, as a second, and summarizes them to `dep.sum` there.
-  Future<void> summarizeDep(
-    Directory dep,
-    String text, {
-    String? extra,
-    String packageName = 'dep',
-  }) async {
-    File(p.join(dep.path, 'lib', 'd.dart'))
-      ..parent.createSync(recursive: true)
-      ..writeAsStringSync(text);
-    if (extra != null) {
-      File(p.join(dep.path, 'lib', 'e.dart')).writeAsStringSync(extra);
-    }
-    File(p.join(dep.path, 'package_config.json')).writeAsStringSync(
-      jsonEncode({
-        'configVersion': 2,
-        'packages': [
-          {
-            'name': packageName,
-            'rootUri': p.toUri(dep.path).toString(),
-            'packageUri': 'lib/',
-            'languageVersion': '3.0',
-          },
-        ],
-      }),
-    );
-    final out = StringBuffer();
-    final int code = await runSingleRequest(
-      [
-        'summarize',
-        '--sdk',
-        _sdkDir.path,
-        '--sdk-summary',
-        sdkSummary.path,
-        '--packages',
-        p.join(dep.path, 'package_config.json'),
-        '--source',
-        p.join(dep.path, 'lib', 'd.dart'),
-        '--uri',
-        'package:$packageName/d.dart',
-        if (extra != null) ...[
-          '--source',
-          p.join(dep.path, 'lib', 'e.dart'),
-          '--uri',
-          'package:$packageName/e.dart',
-        ],
-        '--out',
-        p.join(dep.path, 'dep.sum'),
-      ],
-      outSink: out,
-      errSink: out,
-      resourceProvider: PhysicalResourceProvider.INSTANCE,
-    );
-    expect(code, 0, reason: '$out');
-  }
-
-  AnalysisCache newCache() =>
-      AnalysisCache(maxBytes: 256 << 20, sessionMinFiles: 1, storeMinInputs: 0);
+  setUpRequests(
+    () => Directory.systemTemp.createTempSync('analysis_session_test'),
+  );
 
   test('absoluteInputPath is p.normalize(p.absolute(path))', () {
     final paths = <String>[
@@ -306,19 +121,19 @@ void main() {
   test('a session answers a body edit, re-resolving only that file', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
-    final _Target t = target('body')..files.addAll(chain('b', 20));
-    final _Run first = await runBoth(t, cache);
+    final RequestTarget t = target('body')..files.addAll(chain('b', 20));
+    final RequestRun first = await runBoth(t, cache);
     expect(first.code, 0, reason: first.printed);
     expect(first.timing, contains('session=new'));
 
     t.files['f3.dart'] = t.files['f3.dart']!.replaceFirst('+ 1;', '+ 2;');
-    final _Run second = await runBoth(t, cache);
+    final RequestRun second = await runBoth(t, cache);
     expect(second.timing, contains('session=hit'));
     expect(second.timing, contains('changed=1'));
     expect(second.timing, contains('puts=1'));
 
     // Nothing changed: nothing is resolved again.
-    final _Run third = await runBoth(t, cache);
+    final RequestRun third = await runBoth(t, cache);
     expect(third.timing, contains('session=hit'));
     expect(third.timing, contains('changed=0'));
     expect(third.timing, contains('puts=0'));
@@ -327,12 +142,12 @@ void main() {
   test('a session reports a new error and its fix', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
-    final _Target t = target('error')..files.addAll(chain('e', 5));
+    final RequestTarget t = target('error')..files.addAll(chain('e', 5));
     expect((await runBoth(t, cache)).code, 0);
 
     final String clean = t.files['f2.dart']!;
     t.files['f2.dart'] = '$clean\nint broken() => "text";\n';
-    final _Run broken = await runBoth(t, cache);
+    final RequestRun broken = await runBoth(t, cache);
     expect(broken.code, isNot(0));
     expect(broken.printed, contains('return_of_invalid_type'));
     expect(broken.timing, contains('session=hit'));
@@ -342,7 +157,7 @@ void main() {
     expect((await runBoth(t, cache)).code, isNot(0));
 
     t.files['f2.dart'] = clean;
-    final _Run fixed = await runBoth(t, cache);
+    final RequestRun fixed = await runBoth(t, cache);
     expect(fixed.code, 0, reason: fixed.printed);
     expect(fixed.timing, contains('session=hit'));
   });
@@ -354,7 +169,7 @@ void main() {
     final dep = Directory(p.join(tmp.path, 'stub_dep'))
       ..createSync(recursive: true);
     await summarizeDep(dep, 'int answer() => 42;\n');
-    final _Target t = target('stub_reopen')
+    final RequestTarget t = target('stub_reopen')
       ..named = true
       ..extraPackages.add('pkg\tdep\t../dep\t3.0\t')
       ..summaries.add(p.join(dep.path, 'dep.sum'))
@@ -363,19 +178,19 @@ void main() {
           '  rules:\n'
           '    depend_on_referenced_packages: true\n'
       ..files['a.dart'] = 'int x() => 1;\n';
-    final _Run first = await runBoth(t, cache);
+    final RequestRun first = await runBoth(t, cache);
     expect(first.code, 0, reason: first.printed);
     expect(first.timing, contains('session=new'));
 
     t.files['a.dart'] = "import 'package:dep/d.dart';\nint x() => answer();\n";
-    final _Run second = await runBoth(t, cache);
+    final RequestRun second = await runBoth(t, cache);
     expect(second.code, 0, reason: second.printed);
     expect(second.printed, isNot(contains('depend_on_referenced_packages')));
     expect(second.timing, contains('reopen=pubspec_stubs'));
 
     t.files['a.dart'] =
         "import 'package:dep/d.dart';\nint x() => answer() + 1;\n";
-    final _Run third = await runBoth(t, cache);
+    final RequestRun third = await runBoth(t, cache);
     expect(third.code, 0, reason: third.printed);
     expect(third.timing, contains('session=hit'));
   });
@@ -397,12 +212,12 @@ void main() {
           fineDependencies: fine,
         );
         addTearDown(cache.clear);
-        final _Target t = target('throws')..files.addAll(chain('h', 5));
+        final RequestTarget t = target('throws')..files.addAll(chain('h', 5));
         expect((await runBoth(t, cache)).code, 0);
 
         final String clean = t.files['f2.dart']!;
         t.files['f2.dart'] = '$clean\n$throwing\n';
-        final _Run broken = await run(t, cache: cache);
+        final RequestRun broken = await run(t, cache: cache);
         expect(broken.code, isNot(0));
         expect(broken.printed, contains('the analyzer failed on '));
         expect(broken.timing, contains('reopen=stale'));
@@ -422,7 +237,7 @@ void main() {
       fineDependencies: true,
     );
     addTearDown(cache.clear);
-    final _Target t = target('fine')
+    final RequestTarget t = target('fine')
       ..files.addAll(chain('d', 6))
       ..files['f6.dart'] =
           "import 'f0.dart';\nimport 'f1.dart';\n"
@@ -432,7 +247,7 @@ void main() {
 
     // An added declaration no other library uses.
     t.files['f0.dart'] = '$first\nint unused() => 1;\n';
-    final _Run added = await runBoth(t, cache);
+    final RequestRun added = await runBoth(t, cache);
     expect(added.code, 0, reason: added.printed);
     expect(added.timing, contains('session=hit'));
 
@@ -441,24 +256,24 @@ void main() {
       'int dF0()',
       "String dF0() => '1';\nint dG0()",
     );
-    final _Run retyped = await runBoth(t, cache);
+    final RequestRun retyped = await runBoth(t, cache);
     expect(retyped.code, isNot(0));
     expect(retyped.printed, contains('f1.dart'));
 
     // A renamed declaration the others use.
     t.files['f0.dart'] = first.replaceFirst('dF0()', 'dH0()');
-    final _Run renamed = await runBoth(t, cache);
+    final RequestRun renamed = await runBoth(t, cache);
     expect(renamed.code, isNot(0));
     expect(renamed.printed, contains('f6.dart'));
 
     // An added declaration that makes another library's import ambiguous.
     t.files['f0.dart'] = '$first\nint dF1() => 0;\n';
-    final _Run ambiguous = await runBoth(t, cache);
+    final RequestRun ambiguous = await runBoth(t, cache);
     expect(ambiguous.code, isNot(0));
     expect(ambiguous.printed, contains('ambiguous_import'));
 
     t.files['f0.dart'] = first;
-    final _Run back = await runBoth(t, cache);
+    final RequestRun back = await runBoth(t, cache);
     expect(back.code, 0, reason: back.printed);
     expect(back.timing, contains('session=hit'));
   });
@@ -479,7 +294,7 @@ void main() {
         'int answer() => 42;\n'
         'class Box {\n  int get v => 1;\n}\n';
     await summarizeDep(dep, first);
-    final _Target t = target('fuser')
+    final RequestTarget t = target('fuser')
       ..files.addAll(chain('n', 12))
       ..files['u0.dart'] =
           "import 'package:dep/d.dart';\nint uAnswer() => answer();\n"
@@ -495,34 +310,34 @@ void main() {
     // An added declaration no library uses: no library is linked or
     // analyzed again, those that import the dependency included.
     await summarizeDep(dep, '${first}int unused() => 1;\n');
-    final _Run added = await runBoth(t, cache);
+    final RequestRun added = await runBoth(t, cache);
     expect(added.code, 0, reason: added.printed);
     expect(added.timing, contains('session=swapped'));
-    expect(_count(added.timing, 'misses'), 0, reason: added.timing);
+    expect(timingCount(added.timing, 'misses'), 0, reason: added.timing);
 
     // A changed return type a library uses.
     await summarizeDep(
       dep,
       first.replaceFirst('int answer() => 42', "String answer() => '42'"),
     );
-    final _Run retyped = await runBoth(t, cache);
+    final RequestRun retyped = await runBoth(t, cache);
     expect(retyped.code, isNot(0));
     expect(retyped.printed, contains('u0.dart'));
 
     // A renamed member a library uses.
     await summarizeDep(dep, first.replaceFirst('get v', 'get w'));
-    final _Run renamed = await runBoth(t, cache);
+    final RequestRun renamed = await runBoth(t, cache);
     expect(renamed.code, isNot(0));
     expect(renamed.printed, contains('u1.dart'));
 
     // An added declaration that makes a library's imports ambiguous.
     await summarizeDep(dep, '${first}int other() => 1;\n');
-    final _Run ambiguous = await runBoth(t, cache);
+    final RequestRun ambiguous = await runBoth(t, cache);
     expect(ambiguous.code, isNot(0));
     expect(ambiguous.printed, contains('ambiguous_import'));
 
     await summarizeDep(dep, first);
-    final _Run back = await runBoth(t, cache);
+    final RequestRun back = await runBoth(t, cache);
     expect(back.code, 0, reason: back.printed);
   });
 
@@ -545,7 +360,7 @@ void main() {
         for (var i = 0; i < 24; i++) 'z$i.dart': 'class Z$i {}\n',
       };
       await summarizeLibraries(dep, now);
-      final _Target t = target('muser$seed')
+      final RequestTarget t = target('muser$seed')
         ..files['u.dart'] = _variantsUser
         ..summaries.add(p.join(dep.path, 'dep.sum'))
         ..digests.add(p.join(dep.path, 'dep.digest'));
@@ -620,7 +435,7 @@ void main() {
           for (var i = 0; i < 24; i++) 'z$i.dart': 'class Z$i {}\n',
         };
         await summarizeLibraries(dep, now);
-        final _Target t = target('suser$fine$seed')
+        final RequestTarget t = target('suser$fine$seed')
           ..files.addAll({
             for (final MapEntry(:key, :value) in userEditVariants.entries)
               key: value[0],
@@ -666,7 +481,7 @@ void main() {
           }
           if (kind == 4) edits.add(edit(userEditVariants, t.files));
           printOnFailure('step $step\n${edits.join('\n')}');
-          final _Run r = await runBoth(t, cache);
+          final RequestRun r = await runBoth(t, cache);
           if (RegExp(r'\bloaded=(\d+)').firstMatch(r.timing)
               case final RegExpMatch loaded?
               when int.parse(loaded.group(1)!) < t.files.length ~/ 2) {
@@ -689,7 +504,7 @@ void main() {
       );
       addTearDown(cache.clear);
       addTearDown(() => classHierarchyByLibrary = true);
-      final _Target t = target('hierarchy$fine')
+      final RequestTarget t = target('hierarchy$fine')
         ..options = ''
         ..files['i.dart'] =
             'abstract class I<T> {}\n'
@@ -704,11 +519,11 @@ void main() {
             "import 'a.dart';\nimport 'i.dart';\n"
             'abstract class C extends A with M {}\n'
             'abstract class D extends C implements J {}\n';
-      Future<_Run> compare() async {
+      Future<RequestRun> compare() async {
         classHierarchyByLibrary = true;
-        final _Run indexed = await run(t, cache: cache);
+        final RequestRun indexed = await run(t, cache: cache);
         classHierarchyByLibrary = false;
-        final _Run analyzers = await run(t);
+        final RequestRun analyzers = await run(t);
         classHierarchyByLibrary = true;
         expect(indexed.code, analyzers.code, reason: indexed.printed);
         expect(indexed.printed, analyzers.printed);
@@ -716,7 +531,7 @@ void main() {
         return indexed;
       }
 
-      final _Run conflicting = await compare();
+      final RequestRun conflicting = await compare();
       expect(conflicting.printed, contains('conflicting_generic_interfaces'));
 
       // Supertypes change in the library the others extend: the session
@@ -725,12 +540,12 @@ void main() {
         'J implements I<String>',
         'J implements I<int>',
       );
-      final _Run consistent = await compare();
+      final RequestRun consistent = await compare();
       expect(consistent.code, 0, reason: consistent.printed);
       expect(consistent.timing, contains('session=hit'));
 
       t.files['a.dart'] = t.files['a.dart']!.replaceFirst('I<int>', 'I<num>');
-      final _Run moved = await compare();
+      final RequestRun moved = await compare();
       expect(moved.code, isNot(0));
       expect(moved.timing, contains('session=hit'));
 
@@ -743,18 +558,18 @@ void main() {
       'and only those', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
-    final _Target t = target('reuse')..files.addAll(chain('r', 6));
+    final RequestTarget t = target('reuse')..files.addAll(chain('r', 6));
     expect((await runBoth(t, cache)).code, 0);
 
     // A body edit of the last library: the others are reused.
     t.files['f5.dart'] = t.files['f5.dart']!.replaceFirst('+ 1;', '+ 2;');
-    final _Run body = await runBoth(t, cache);
+    final RequestRun body = await runBoth(t, cache);
     expect(body.timing, contains('reused=5'));
 
     // An API edit of the first breaks the second, which is asked again.
     final String first = t.files['f0.dart']!;
     t.files['f0.dart'] = first.replaceFirst('rF0()', 'rG0()');
-    final _Run broken = await runBoth(t, cache);
+    final RequestRun broken = await runBoth(t, cache);
     expect(broken.code, isNot(0));
     expect(broken.printed, contains('f1.dart'));
 
@@ -770,7 +585,7 @@ void main() {
       'reached', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
-    final _Target t = target('refused')..files.addAll(chain('q', 4));
+    final RequestTarget t = target('refused')..files.addAll(chain('q', 4));
     expect((await runBoth(t, cache)).code, 0);
 
     final String third = t.files['f3.dart']!;
@@ -781,7 +596,7 @@ void main() {
     // Only the refused file changes back: the first's API edit still breaks
     // the second.
     t.files['f3.dart'] = third;
-    final _Run broken = await runBoth(t, cache);
+    final RequestRun broken = await runBoth(t, cache);
     expect(broken.code, isNot(0));
     expect(broken.printed, contains('f1.dart'));
   });
@@ -789,7 +604,7 @@ void main() {
   test("a body edit of a part asks again for its library's files", () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
-    final _Target t = target('part')
+    final RequestTarget t = target('part')
       ..files.addAll({
         'lib.dart':
             "part 'part.dart';\n\nint _helper() => 1;\n\nint pub() => 2;\n",
@@ -798,7 +613,7 @@ void main() {
     expect((await runBoth(t, cache)).code, 0);
 
     t.files['part.dart'] = "part of 'lib.dart';\n\nint usePart() => 3;\n";
-    final _Run unused = await runBoth(t, cache);
+    final RequestRun unused = await runBoth(t, cache);
     expect(unused.printed, contains('unused_element'));
     expect(unused.timing, contains('session=hit'));
   });
@@ -822,7 +637,7 @@ void main() {
       'q.dart': 'class Q {\n  int m() => 1;\n}\n',
       'x.dart': _getterOf('P'),
     };
-    final _Target t = target(name)
+    final RequestTarget t = target(name)
       ..files.addAll(files)
       ..summaries.add(p.join(dep.path, 'dep.sum'))
       ..digests.add(p.join(dep.path, 'dep.digest'));
@@ -847,19 +662,19 @@ void main() {
     expect((await ask()).code, 0);
     expect((await ask(files: {'h.dart': "String h() => '';\n"})).code, 1);
     expect((await ask(files: {'h.dart': hub})).code, 0);
-    _Run asked = await ask(files: {'h.dart': '${hub}int more() => 1;\n'});
-    expect(_count(asked.timing, 'affected'), 1);
+    RequestRun asked = await ask(files: {'h.dart': '${hub}int more() => 1;\n'});
+    expect(timingCount(asked.timing, 'affected'), 1);
 
     // Also when another library they use changed before it was undone.
     const more = '${hub}int more() => 1;\n';
     expect((await ask(files: {'h.dart': 'bool h() => true;\n'})).code, 1);
     expect((await ask(files: {'h.dart': 'num? h() => 1;\n'})).code, 1);
     await ask(libP: 'class P {\n  int m() => 1;\n}\nint unused() => 1;\n');
-    final _Run undone = await ask(files: {'h.dart': more});
+    final RequestRun undone = await ask(files: {'h.dart': more});
     expect(undone.code, 0);
-    expect(_count(undone.timing, 'misses'), 0);
+    expect(timingCount(undone.timing, 'misses'), 0);
     asked = await ask(files: {'h.dart': '${hub}int other() => 1;\n'});
-    expect(_count(asked.timing, 'affected'), 1);
+    expect(timingCount(asked.timing, 'affected'), 1);
   });
 
   test('a session answers when a library becomes a part of one that does not '
@@ -885,7 +700,7 @@ void main() {
     expect((await ask()).code, 0);
     const unused = 'class P {\n  int m() => 1;\n}\nint unused() => 1;\n';
     // What it uses is the same, so it is not asked.
-    expect(_count((await ask(libP: unused)).timing, 'affected'), 0);
+    expect(timingCount((await ask(libP: unused)).timing, 'affected'), 0);
 
     // As a lint would that reads the fragments of a declaration.
     testFineAfterLibraryAnalyzerHook = (units) {
@@ -899,8 +714,8 @@ void main() {
     addTearDown(() => testFineAfterLibraryAnalyzerHook = null);
     const user = "import 'package:dep/x.dart';\nint u() => o.m() + 1;\n";
     await ask(files: {'u.dart': user});
-    final _Run asked = await ask(libP: 'class P {\n  int m() => 1;\n}\n');
-    expect(_count(asked.timing, 'affected'), 1);
+    final RequestRun asked = await ask(libP: 'class P {\n  int m() => 1;\n}\n');
+    expect(timingCount(asked.timing, 'affected'), 1);
   });
 
   test('a session asks again for findings the analyzer gave back from an '
@@ -913,7 +728,9 @@ void main() {
     // The findings of the first request, by their old key, while the
     // requirements stored last are those of the second.
     expect((await ask(libX: _getterOf('P'))).code, 0);
-    final _Run broken = await ask(libP: 'class P {\n  num m() => 1;\n}\n');
+    final RequestRun broken = await ask(
+      libP: 'class P {\n  num m() => 1;\n}\n',
+    );
     expect(broken.printed, contains('return_of_invalid_type'));
   });
 
@@ -935,7 +752,9 @@ void main() {
     expect((await ask(files: {'a.dart': ring})).code, 0);
     expect((await ask(libX: _getterOf('Q'))).code, 0);
     expect((await ask(files: {'a.dart': alone})).code, 0);
-    final _Run broken = await ask(libQ: 'class Q {\n  num m() => 1;\n}\n');
+    final RequestRun broken = await ask(
+      libQ: 'class Q {\n  num m() => 1;\n}\n',
+    );
     expect(broken.printed, contains('return_of_invalid_type'));
   });
 
@@ -949,7 +768,7 @@ void main() {
         fineDependencies: fine,
       );
       addTearDown(cache.clear);
-      final _Target t = target('reached$fine')
+      final RequestTarget t = target('reached$fine')
         ..files.addAll({
           'used.dart': 'int used() => 1;\n',
           'lib.dart': "import 'used.dart';\n\npart 'part.dart';\n",
@@ -957,7 +776,7 @@ void main() {
         });
       expect((await runBoth(t, cache)).code, 0);
       t.files['used.dart'] = 'num used() => 1;\n';
-      final _Run broken = await runBoth(t, cache);
+      final RequestRun broken = await runBoth(t, cache);
       expect(broken.printed, contains('part.dart:3:14'));
       expect(broken.timing, contains('session=hit'));
     });
@@ -975,7 +794,7 @@ void main() {
       );
       addTearDown(cache.clear);
       const other = "part of 'own.dart';\n\nint f() => 1;\n";
-      final _Target t = target('included$fine')
+      final RequestTarget t = target('included$fine')
         ..files.addAll({
           'own.dart': 'int own() => 1;\n',
           'lib.dart': "part 'file.dart';\n\nint g() => 1;\n",
@@ -986,7 +805,7 @@ void main() {
         contains('part_of_different_library'),
       );
       t.files['file.dart'] = 'int f() => 1;\n';
-      final _Run library = await runBoth(t, cache);
+      final RequestRun library = await runBoth(t, cache);
       expect(library.printed, contains('part_of_non_part'));
       expect(library.timing, contains('session=hit'));
       t.files['file.dart'] = other;
@@ -1004,7 +823,7 @@ void main() {
       test(
         'finds what an edit of a supertype means for the classes below it '
         '(fine-grained dependencies: $fine, in a dependency: $fromDep)',
-        timeout: const Timeout(Duration(minutes: 3)),
+        timeout: longTest,
         () async {
           final cache = AnalysisCache(
             maxBytes: 256 << 20,
@@ -1013,17 +832,25 @@ void main() {
             fineDependencies: fine,
           );
           addTearDown(cache.clear);
+          final goingCache = AnalysisCache(
+            maxBytes: 256 << 20,
+            sessionMinFiles: 1,
+            storeMinInputs: 0,
+            fineDependencies: fine,
+          );
+          addTearDown(goingCache.clear);
+          addTearDown(() => letGoForTesting = null);
           final dep = Directory(p.join(tmp.path, 'super$fine$fromDep'))
             ..createSync(recursive: true);
           final q = "import '${fromDep ? 'package:dep/' : ''}q.dart';\n";
           const own = 'mixin P {\n  int m() => 1;\n}\n';
-          final _Target t = target('super_user$fine$fromDep')
+          final RequestTarget t = target('super_user$fine$fromDep')
             ..options =
                 'linter:\n  rules:\n    - annotate_overrides\n'
                 '    - avoid_renaming_method_parameters\n'
                 '    - unnecessary_overrides\n'
             ..files.addAll({
-              for (final (int i, String shape) in _shapesBelow.indexed)
+              for (final (int i, String shape) in shapesBelow.indexed)
                 'shape$i.dart': '$q$own$shape\n',
               'mid.dart': '${q}abstract class Mid implements Q {}\n',
               'mid_conflict.dart':
@@ -1060,30 +887,22 @@ void main() {
               ..summaries.add(p.join(dep.path, 'dep.sum'))
               ..digests.add(p.join(dep.path, 'dep.digest'));
           }
-          for (final (int step, String member) in const [
-            '',
-            "String m() => '';",
-            'int m() => 1;',
-            'int m();',
-            '',
-            'int get m => 1;',
-            'int m() => 1;',
-            'int m([int? more]) => 1;',
-            'num m() => 1;',
-            "String m() => '';",
-            '',
-          ].indexed) {
-            printOnFailure('step $step: $member');
-            final text = 'abstract mixin class Q {\n  $member\n}\n';
+          for (final (int step, String text) in supertypeVariants.indexed) {
+            printOnFailure('step $step: $text');
             if (fromDep) {
               await summarizeLibraries(dep, {'q.dart': text});
             } else {
               t.files['q.dart'] = text;
             }
-            final _Run r = await runBoth(t, cache);
+            final RequestRun r = await runBoth(t, cache);
             if (step > 0 && fine) {
               expect(r.timing, matches('session=(hit|swapped)'));
             }
+            letGoForTesting = () => true;
+            final RequestRun going = await run(t, cache: goingCache);
+            letGoForTesting = null;
+            expect(going.printed, r.printed);
+            expect(going.timing, contains('let_go'));
           }
         },
       );
@@ -1094,12 +913,12 @@ void main() {
       'failing until it is fixed', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
-    final _Target t = target('guard')..files.addAll(chain('g', 5));
+    final RequestTarget t = target('guard')..files.addAll(chain('g', 5));
     expect((await runBoth(t, cache)).code, 0);
 
     final String clean = t.files['f1.dart']!;
     t.files['f1.dart'] = "import '../../../../../../host.dart';\n$clean";
-    final _Run refused = await runBoth(t, cache);
+    final RequestRun refused = await runBoth(t, cache);
     expect(refused.code, isNot(0));
     expect(refused.printed, contains('is not a declared input'));
     // The message names the request's project, not the session's, spelled
@@ -1108,7 +927,7 @@ void main() {
 
     // Another file changes; the refused one did not.
     t.files['f3.dart'] = t.files['f3.dart']!.replaceFirst('+ 1;', '+ 3;');
-    final _Run still = await runBoth(t, cache);
+    final RequestRun still = await runBoth(t, cache);
     expect(still.code, isNot(0));
     expect(still.timing, contains('session=hit'));
 
@@ -1121,13 +940,13 @@ void main() {
     () async {
       final AnalysisCache cache = newCache();
       addTearDown(cache.clear);
-      final _Target t = target('options')..files.addAll(chain('o', 3));
+      final RequestTarget t = target('options')..files.addAll(chain('o', 3));
       t.files['f0.dart'] = "void log() { print('x'); }\n";
-      final _Run linted = await runBoth(t, cache);
+      final RequestRun linted = await runBoth(t, cache);
       expect(linted.printed, contains('avoid_print'));
 
       t.options = 'linter:\n  rules: []\n';
-      final _Run unlinted = await runBoth(t, cache);
+      final RequestRun unlinted = await runBoth(t, cache);
       expect(unlinted.printed, isNot(contains('avoid_print')));
       expect(unlinted.timing, contains('reopen=changed:analysis_options.yaml'));
       expect(unlinted.timing, contains('session=new'));
@@ -1142,14 +961,14 @@ void main() {
     Future<void> summarize(String text) => summarizeDep(dep, text);
 
     await summarize('int answer() => 42;\n');
-    final _Target t = target('user')
+    final RequestTarget t = target('user')
       ..files['u.dart'] =
           "import 'package:dep/d.dart';\nint use() => answer();\n"
       ..summaries.add(p.join(dep.path, 'dep.sum'));
     expect((await runBoth(t, cache)).code, 0);
 
     await summarize('int question() => 42;\n');
-    final _Run after = await runBoth(t, cache);
+    final RequestRun after = await runBoth(t, cache);
     expect(after.code, isNot(0));
     expect(after.printed, contains('undefined_function'));
     expect(after.timing, contains('swap=changed:dep.sum'));
@@ -1158,7 +977,7 @@ void main() {
     // The session answers the next edit.
     t.files['u.dart'] =
         "import 'package:dep/d.dart';\nint use() => question();\n";
-    final _Run fixed = await runBoth(t, cache);
+    final RequestRun fixed = await runBoth(t, cache);
     expect(fixed.code, 0, reason: fixed.printed);
     expect(fixed.timing, contains('session=hit'));
 
@@ -1169,7 +988,7 @@ void main() {
         "import 'package:dep/d.dart';\n"
         'int use() => answer() + question();\n'
         'String bad() => use();\n';
-    final _Run both = await runBoth(t, cache);
+    final RequestRun both = await runBoth(t, cache);
     expect(both.printed, contains('return_of_invalid_type'));
     expect(both.timing, contains('session=swapped'));
 
@@ -1178,7 +997,7 @@ void main() {
     t.files['u.dart'] =
         "import '../../../../../../host.dart';\n"
         "import 'package:dep/d.dart';\nint use() => answer();\n";
-    final _Run refused = await runBoth(t, cache);
+    final RequestRun refused = await runBoth(t, cache);
     expect(refused.code, isNot(0));
     expect(refused.printed, contains('is not a declared input'));
 
@@ -1196,7 +1015,7 @@ void main() {
     t.files['u.dart'] =
         "import 'package:dep/d.dart';\nimport 'package:dep/e.dart';\n"
         'int use() => answer() + more();\n';
-    final _Run grown = await runBoth(t, cache);
+    final RequestRun grown = await runBoth(t, cache);
     expect(grown.code, 0, reason: grown.printed);
     expect(grown.timing, contains('relink=changed:dep.sum'));
     expect(grown.timing, contains('session=relinked'));
@@ -1208,7 +1027,7 @@ void main() {
       'String answer() => "7";\n',
       extra: 'int more() => 1;\n',
     );
-    final _Run swapped = await runBoth(t, cache);
+    final RequestRun swapped = await runBoth(t, cache);
     expect(swapped.printed, contains('return_of_invalid_type'));
     expect(swapped.timing, contains('session=swapped'));
     beforeSwapCheckForTesting = (AnalysisDriver driver) {
@@ -1218,7 +1037,7 @@ void main() {
     addTearDown(() => beforeSwapCheckForTesting = null);
     t.files['u.dart'] =
         "import 'package:dep/d.dart';\nint use() => answer() + 1;\n";
-    final _Run stale = await runBoth(t, cache);
+    final RequestRun stale = await runBoth(t, cache);
     expect(stale.printed, contains('argument_type_not_assignable'));
     expect(stale.timing, contains('reopen=stale'));
     expect(stale.timing, contains('session=new'));
@@ -1226,7 +1045,7 @@ void main() {
     // The new session reads the bundle as it is now.
     t.files['u.dart'] =
         "import 'package:dep/d.dart';\nint use() => answer().length;\n";
-    final _Run next = await runBoth(t, cache);
+    final RequestRun next = await runBoth(t, cache);
     expect(next.code, 0, reason: next.printed);
     expect(next.timing, contains('session=hit'));
   });
@@ -1239,13 +1058,13 @@ void main() {
     final String depSumPath = p.join(dep.path, 'dep.sum');
     await summarizeDep(dep, 'int answer() => 42;\n');
 
-    final _Target t = target('swap_reads_user')
+    final RequestTarget t = target('swap_reads_user')
       ..files['u.dart'] =
           "import 'package:dep/d.dart';\nint use() => answer();\n"
       ..summaries.add(depSumPath);
 
     final spy1 = _SessionCountingProvider(PhysicalResourceProvider.INSTANCE);
-    final _Run cold = await run(t, cache: cache, resourceProvider: spy1);
+    final RequestRun cold = await run(t, cache: cache, resourceProvider: spy1);
     expect(cold.code, 0, reason: cold.printed);
     expect(cold.timing, contains('session=new'));
     // 1 read in `_readSummaryBundles` + 1 read in `_summaryBundleUris` (down
@@ -1257,7 +1076,7 @@ void main() {
     // `BoundedResourceProvider`, so swap must re-read updated bytes from
     // disk via `readSummariesWithOffsets` (not stale `preReadSummariesOf`).
     await summarizeDep(dep, 'String answer() => "ok";\n');
-    final _Run swapped = await run(t, cache: cache);
+    final RequestRun swapped = await run(t, cache: cache);
     expect(swapped.code, isNot(0));
     expect(swapped.printed, contains('return_of_invalid_type'));
     expect(swapped.timing, contains('swap=changed:dep.sum'));
@@ -1286,7 +1105,7 @@ void main() {
     // 1. Sessionless `analyze` with `--unused-inputs-out`: each summary and
     // the SDK summary must be read exactly once.
     final String analyzeUnusedOut = p.join(tmp.path, 'once_analyze.unused');
-    final _Target analyzeTarget = target('once_analyze_target')
+    final RequestTarget analyzeTarget = target('once_analyze_target')
       ..files['u.dart'] =
           "import 'package:dep/d.dart';\nint use() => answer();\n"
       ..summaries.addAll([usedSum, unusedSum])
@@ -1294,7 +1113,7 @@ void main() {
     final spyAnalyze = _SessionCountingProvider(
       PhysicalResourceProvider.INSTANCE,
     );
-    final _Run analyzeRun = await run(
+    final RequestRun analyzeRun = await run(
       analyzeTarget,
       resourceProvider: spyAnalyze,
     );
@@ -1332,7 +1151,7 @@ void main() {
       [
         'summarize',
         '--sdk',
-        _sdkDir.path,
+        sdkDir.path,
         '--sdk-summary',
         sdkSummary.path,
         '--packages',
@@ -1374,19 +1193,19 @@ void main() {
         ..createSync(recursive: true);
       await summarizeDep(dep, 'int answer() => 42;\n');
       final String unusedFile = p.join(tmp.path, 'swap_unused.unused');
-      final _Target t = target('swap_unused')
+      final RequestTarget t = target('swap_unused')
         ..files['u.dart'] =
             "import 'package:dep/d.dart';\nint use() => answer();\n"
         ..files['v.dart'] = 'int v() => 1;\n'
         ..summaries.add(p.join(dep.path, 'dep.sum'))
         ..unusedOut = unusedFile;
 
-      final _Run opened = await runBoth(t, cache);
+      final RequestRun opened = await runBoth(t, cache);
       expect(opened.timing, contains('session=new'));
       expect(File(unusedFile).readAsStringSync(), isEmpty);
 
       await summarizeDep(dep, 'int answer() => 43;\nint extra() => 1;\n');
-      final _Run swapped = await runBoth(t, cache);
+      final RequestRun swapped = await runBoth(t, cache);
       expect(swapped.timing, contains('swap=changed:dep.sum'));
       expect(swapped.timing, contains('session=swapped'));
       expect(File(unusedFile).readAsStringSync(), isEmpty);
@@ -1394,7 +1213,7 @@ void main() {
       // Dropping below sessionMinFiles falls back to sessionless _analyze on
       // the same swapped salt; hitting store must keep unused-inputs empty.
       t.files.remove('v.dart');
-      final _Run afterDrop = await run(t, cache: cache);
+      final RequestRun afterDrop = await run(t, cache: cache);
       expect(afterDrop.code, 0, reason: afterDrop.printed);
       expect(afterDrop.timing, isNot(contains('hits=0')));
       expect(File(unusedFile).readAsStringSync(), isEmpty);
@@ -1415,13 +1234,13 @@ void main() {
       storeMinInputs: 0,
     );
     addTearDown(analyzeCache.clear);
-    final _Target t = target('opened_bundles_analyze')
+    final RequestTarget t = target('opened_bundles_analyze')
       ..files['u.dart'] =
           "import 'package:dep/d.dart';\nint use() => answer();\n"
       ..files['v.dart'] = 'int v() => 1;\n'
       ..summaries.add(depSum)
       ..unusedOut = p.join(tmp.path, 'opened_bundles_analyze.unused');
-    final _Run analyzeRun = await run(t, cache: analyzeCache);
+    final RequestRun analyzeRun = await run(t, cache: analyzeCache);
     expect(analyzeRun.code, 0, reason: analyzeRun.printed);
     expect(analyzeRun.timing, contains('session=new'));
     expect(analyzeCache.sessions!.length, 1);
@@ -1462,7 +1281,7 @@ void main() {
         final args = <String>[
           'summarize',
           '--sdk',
-          _sdkDir.path,
+          sdkDir.path,
           '--stage-dir',
           stage,
           '--summary-root',
@@ -1529,7 +1348,7 @@ void main() {
   test('a request without input digests uses no session', () async {
     final AnalysisCache cache = newCache();
     addTearDown(cache.clear);
-    final _Target t = target('nodigests')..files.addAll(chain('n', 3));
+    final RequestTarget t = target('nodigests')..files.addAll(chain('n', 3));
     final out = StringBuffer();
     final timing = WorkerTiming('t');
     final int code = await runCachedRequest(
@@ -1582,8 +1401,8 @@ void main() {
     test('a package under the bound keeps none', () async {
       final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       addTearDown(cache.clear);
-      final _Target t = target('small')..files.addAll(chain('s', 3));
-      final _Run first = await runBoth(t, cache);
+      final RequestTarget t = target('small')..files.addAll(chain('s', 3));
+      final RequestRun first = await runBoth(t, cache);
       expect(first.timing, isNot(contains('session=')));
       expect(cache.sessions!.length, 0);
     });
@@ -1606,7 +1425,7 @@ void main() {
 
         // 2 own Dart files + 100 summary digests (> 100 total input digests):
         // must NOT open or keep a session when minFiles is 10.
-        final _Target small = target('small_many_digests')
+        final RequestTarget small = target('small_many_digests')
           ..files.addAll(chain('s', 2));
         for (var i = 0; i < 100; i++) {
           final digestFile = File(p.join(small.dir, 'in', 'dep_$i.digest'))
@@ -1614,7 +1433,7 @@ void main() {
             ..writeAsStringSync('package:dep_$i/d.dart\t0123456789abcdef\n');
           small.digests.add(digestFile.path);
         }
-        final _Run smallRun = await runBoth(small, cache);
+        final RequestRun smallRun = await runBoth(small, cache);
         expect(smallRun.code, 0, reason: smallRun.printed);
         expect(smallRun.timing, isNot(contains('session=')));
         expect(cache.sessions!.length, 0);
@@ -1630,9 +1449,9 @@ void main() {
 
         // 10 own Dart files (>= 10): DOES open and keep a session, and a
         // body edit hits it.
-        final _Target large = target('ten_own_files')
+        final RequestTarget large = target('ten_own_files')
           ..files.addAll(chain('k', 10));
-        final _Run first = await runBoth(large, cache);
+        final RequestRun first = await runBoth(large, cache);
         expect(first.code, 0, reason: first.printed);
         expect(first.timing, contains('session=new'));
         expect(cache.sessions!.length, 1);
@@ -1641,7 +1460,7 @@ void main() {
           '1;',
           '2;',
         );
-        final _Run second = await runBoth(large, cache);
+        final RequestRun second = await runBoth(large, cache);
         expect(second.code, 0, reason: second.printed);
         expect(second.timing, contains('session=hit'));
       },
@@ -1758,7 +1577,7 @@ void main() {
       );
       addTearDown(cache.clear);
       final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
-      final _Target t = target('stable')..files.addAll(chain('s', 4));
+      final RequestTarget t = target('stable')..files.addAll(chain('s', 4));
       expect((await runBoth(t, cache)).code, 0);
       expect(cache.sessions!.length, 1);
       final String firstSlot = p.dirname(
@@ -1771,7 +1590,7 @@ void main() {
 
       // Reopening keeps the exact same slot directory path.
       t.options = 'linter:\n  rules: []\n';
-      final _Run reopened = await runBoth(t, cache);
+      final RequestRun reopened = await runBoth(t, cache);
       expect(reopened.timing, contains('session=new'));
       expect(
         p.dirname(cache.sessions!.dirsForTesting.values.single),
@@ -1804,7 +1623,7 @@ void main() {
     test('persistent worker stdin EOF disposes sessions and cleans up temp folders', () async {
       final Directory sessionTmp = tmp.createTempSync('worker_eof_tmp');
       final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
-      final _Target t = target('eof_worker')..files.addAll(chain('w', 4));
+      final RequestTarget t = target('eof_worker')..files.addAll(chain('w', 4));
       final ({List<String> args, Map<String, Uint8List> digests}) req = t
           .write();
 
@@ -1855,7 +1674,7 @@ void main() {
         'dir',
       );
       final String deepProject = p.join(deepStage, 'deep_app.proj');
-      final _Target t = target('short_worker')
+      final RequestTarget t = target('short_worker')
         ..files['f0.dart'] =
             "import 'file:///etc/hosts';\nvoid main() { print(1); }\n";
       final ({List<String> args, Map<String, Uint8List> digests}) req = t
@@ -1961,7 +1780,7 @@ void main() {
         'stage',
       );
       final String deepProject = p.join(deepStage, 'gated_app.proj');
-      final _Target t = target('gate_short_worker')
+      final RequestTarget t = target('gate_short_worker')
         ..files['f0.dart'] =
             "import 'file:///etc/hosts';\nvoid main() { print(1); }\n";
       final ({List<String> args, Map<String, Uint8List> digests}) req = t
@@ -2060,7 +1879,7 @@ void main() {
       // With --analysis-store-min-inputs=0 and --verify-analysis-cache, a
       // clean 1-file request uses both the store and short dir cleanly.
       final String cacheDirZero = p.join(tmp.path, 'gate_zero_disk');
-      final _Target cleanTarget = target('gate_zero_worker')
+      final RequestTarget cleanTarget = target('gate_zero_worker')
         ..files['f0.dart'] = 'int mainValue() => 1;\n';
       final ({List<String> args, Map<String, Uint8List> digests}) cleanReq =
           cleanTarget.write();
@@ -2212,7 +2031,7 @@ void main() {
       await summarizeLibraries(Directory(depDir), {
         'lib.dart': 'int value() => 1;\n',
       });
-      final _Target userTarget = target('sdk_dedup_user')
+      final RequestTarget userTarget = target('sdk_dedup_user')
         ..files['u.dart'] =
             "import 'package:dep/lib.dart';\nint f() => value();\n"
         ..summaries.add(sumPath);
@@ -2243,7 +2062,7 @@ void main() {
     test('runPersistentWorker evicts over --analysis-max-rss-mb and cancels idle timer on exit', () async {
       final Directory sessionTmp = tmp.createTempSync('rss_worker');
       final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
-      final _Target cleanTarget = target('rss_target')
+      final RequestTarget cleanTarget = target('rss_target')
         ..files['f0.dart'] = 'int ok() => 1;\n';
       final ({List<String> args, Map<String, Uint8List> digests}) req =
           cleanTarget.write();
@@ -2324,7 +2143,7 @@ void main() {
     });
 
     test('runSingleRequest strips --analysis-max-rss-mb and rejects invalid values', () async {
-      final _Target cleanTarget = target('single_req_rss')
+      final RequestTarget cleanTarget = target('single_req_rss')
         ..files['f0.dart'] = 'int ok() => 1;\n';
       final ({List<String> args, Map<String, Uint8List> digests}) req =
           cleanTarget.write();
@@ -2350,7 +2169,7 @@ void main() {
     });
 
     test('runPersistentWorker reads RULES_DART_ANALYSIS_MAX_RSS_MB and allows CLI override', () async {
-      final _Target cleanTarget = target('rss_env_target')
+      final RequestTarget cleanTarget = target('rss_env_target')
         ..files['f0.dart'] = 'int ok() => 1;\n';
       final ({List<String> args, Map<String, Uint8List> digests}) req =
           cleanTarget.write();
@@ -2438,92 +2257,6 @@ void main() {
   });
 }
 
-/// A target's inputs and the `analyze` request over them.
-final class _Target {
-  _Target(this.name, this.dir, this.sdkSummary);
-
-  final String name;
-  final String dir;
-  final String sdkSummary;
-  final Map<String, String> files = {};
-  String options = 'linter:\n  rules:\n    - avoid_print\n';
-  final List<String> summaries = [];
-  final List<String> digests = [];
-  final List<String> extraPackages = [];
-  bool named = false;
-  String? unusedOut;
-
-  String get project => p.join(dir, 'out', '$name.stage', '$name.proj');
-  String get stamp => p.join(dir, 'out', '$name.analyzed');
-  String input(String rel) => p.join(dir, 'in', rel);
-
-  /// Writes the inputs and the manifest, and returns the arguments and
-  /// the digest of every input.
-  ({List<String> args, Map<String, Uint8List> digests}) write() {
-    final String opts = input('analysis_options.yaml');
-    final inputs = <String>[opts, sdkSummary, ...summaries, ...digests];
-    File(opts)
-      ..parent.createSync(recursive: true)
-      ..writeAsStringSync(options);
-    final records = <String>[
-      'name\t$name',
-      'sdk\t${Platform.version.split(' ').first}',
-      'named\t${named ? '1' : '0'}',
-      'pkg\t$name\tpkg/$name\t3.0\t',
-      ...extraPackages,
-    ];
-    for (final MapEntry(key: String rel, value: String text) in files.entries) {
-      final String path = input('pkg/$name/lib/$rel');
-      File(path)
-        ..parent.createSync(recursive: true)
-        ..writeAsStringSync(text);
-      inputs.add(path);
-      records.add('file\t$path\tpkg/$name/lib/$rel\t\t0');
-    }
-    records.add('file\t$opts\tanalysis_options.yaml\t\t0');
-    for (final String rel in files.keys) {
-      records.add('own\t${input('pkg/$name/lib/$rel')}\tpkg/$name/lib/$rel');
-    }
-    records.add('options\t$opts\tanalysis_options.yaml');
-    final String manifest = p.join(dir, 'out', '$name.layout');
-    File(manifest)
-      ..parent.createSync(recursive: true)
-      ..writeAsStringSync('${records.join('\n')}\n');
-    inputs.add(manifest);
-    return (
-      args: [
-        'analyze',
-        '--sdk',
-        _sdkDir.path,
-        '--layout',
-        manifest,
-        '--project',
-        project,
-        '--stamp',
-        stamp,
-        '--sdk-summary',
-        sdkSummary,
-        for (final String rel in files.keys) ...[
-          '--source',
-          'src/pkg/$name/lib/$rel',
-        ],
-        for (final String s in summaries) ...['--summary', s],
-        for (final String d in digests) ...['--summary-digest', d],
-        if (unusedOut case final String unused) ...[
-          '--unused-inputs-out',
-          unused,
-        ],
-      ],
-      digests: {
-        for (final String path in inputs)
-          p.normalize(path): Uint8List.fromList(
-            sha256.convert(File(path).readAsBytesSync()).bytes,
-          ),
-      },
-    );
-  }
-}
-
 final class _Fake implements AnalysisSession {
   _Fake(this.files);
 
@@ -2534,55 +2267,6 @@ final class _Fake implements AnalysisSession {
   @override
   Future<void> dispose() async => disposed = true;
 }
-
-/// Classes whose findings depend on a member `m` of `Q`, or on there being none;
-/// `P` has one that gives an int.
-const _shapesBelow = [
-  'abstract class A implements P, Q {}',
-  'abstract class A extends Object with P implements Q {}',
-  'class A extends Object with P implements Q {}',
-  'class A with P, Q {}',
-  'class A implements Q {}',
-  'abstract class X implements Q {}\nclass A extends X {}',
-  'class A with Q {}',
-  'class A extends Object with Q {\n  int m() => 1;\n}',
-  'class A implements Q {\n  int m() => 1;\n}',
-  'class A extends Object with Q {\n  @override\n  int m() => 1;\n}',
-  'class A extends Object with Q {\n  @override\n  int m() => super.m();\n}',
-  'class A extends Object with Q {\n  int m = 1;\n}',
-  'class A extends Object with Q {\n  int f() => super.m();\n}',
-  'class A extends Object with Q {\n  int f() => m();\n}',
-  'abstract class A extends Object with Q {}\nint f(A a) => a.m();',
-  'abstract class A implements P, Q {\n  m();\n}',
-  'enum A with Q { x }',
-  'enum A with P implements Q { x }',
-  '''
-class R implements Q {
-  int m() => 1;
-}
-extension type A(R r) implements Q {}''',
-  'extension type A(Never r) implements P, Q {}',
-  'mixin A on P, Q {}',
-  'mixin A on Q {\n  int f() => super.m();\n}',
-  '''
-class N {
-  @override
-  dynamic noSuchMethod(Invocation i) => 1;
-}
-class A extends N implements Q {}''',
-  '''
-abstract class X implements Q {}
-abstract class A extends X implements P {}''',
-  '''
-abstract class A implements P, Q {}
-abstract class A2 extends A {
-  int k() => 1;
-}''',
-];
-
-/// The number after `[name]=` in a worker timing [line].
-int _count(String line, String name) =>
-    int.parse(RegExp('\\b$name=(\\d+)').firstMatch(line)!.group(1)!);
 
 /// Checks that [partial] and [all], each built from [before], differ only in
 /// what the new IDs are: both keep the same old ones, and where one has a
