@@ -1,0 +1,25 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_test")
+load("//flutter:defs.bzl", "flutter_library")
+
+flutter_library(
+    name = "words",
+    package_name = "entry_in_library_fixture",
+    srcs = ["lib/words.dart"],
+    visibility = ["//flutter/tests/entry_in_library_fixture:__subpackages__"],
+)
+
+dart_analysis_test(
+    name = "analysis_test",
+    size = "small",
+    targets = [":words"],
+)
+
+exports_files(
+    ["lib/main.dart"],
+    visibility = ["//flutter/tests/entry_in_library_fixture:__subpackages__"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

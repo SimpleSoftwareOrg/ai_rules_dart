@@ -1,0 +1,32 @@
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//flutter:defs.bzl", "flutter_kernel_target")
+load(":dbg_files.bzl", "dbg_files")
+
+# A `main` that no library lists, in the `lib/` of another package than the program's own.
+flutter_kernel_target(
+    name = "app",
+    package_name = "entry_in_library_program",
+    main = "//flutter/tests/entry_in_library_fixture:lib/main.dart",
+    tags = ["manual"],
+    deps = ["//flutter/tests/entry_in_library_fixture:words"],
+)
+
+dbg_files(
+    name = "app_dbg",
+    tags = ["manual"],
+    target = ":app",
+)
+
+build_test(
+    name = "app_dbg_test",
+    size = "small",
+    targets = [":app_dbg"],
+)
+
+exports_files(
+    [
+        "BUILD.bazel",
+        "dbg_files.bzl",
+    ],
+    visibility = ["//flutter/tests:__pkg__"],
+)

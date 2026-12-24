@@ -1,0 +1,28 @@
+load("@rules_dart//dart:defs.bzl", "dart_analysis_test")
+load("//flutter:defs.bzl", "flutter_test")
+load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+
+# A Bazel package inside another package's `lib/`: the generated bootstrap lies in that `lib/`.
+flutter_test(
+    name = "nested_test",
+    package_name = "entry_in_library_nested",
+    size = "small",
+    main = "nested_test.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    deps = [
+        "//flutter/tests/entry_in_library_fixture:words",
+        "//flutter/tests/flutter_test_analyze_fixture/fake_test_api",
+    ],
+)
+
+dart_analysis_test(
+    name = "analysis_test",
+    size = "small",
+    target_compatible_with = HOST_COMPATIBLE,
+    targets = [":nested_test"],
+)
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)
