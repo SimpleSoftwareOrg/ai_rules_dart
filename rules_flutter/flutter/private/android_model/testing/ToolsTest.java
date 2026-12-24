@@ -181,6 +181,15 @@ public final class ToolsTest {
       check(!java.util.Arrays.equals(first, second), "the base file's resources are not replaced by the overlay file");
       check(new String(first, StandardCharsets.ISO_8859_1).contains("LaunchTheme"), "the base file still has LaunchTheme");
     }
+
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    // `aapt2 compile --legacy -o dir files...`, with the length a Windows command line can have.
+    Path aapt2 = script(tmp, "aapt2_short", "[ $(echo \"$0 $*\" | wc -c) -lt 32767 ] || { echo 'too long'; exit 1; }\n"
+        + "dir=$4; shift 4; for f; do : > \"$dir/drawable_${f##*/}.flat\"; done");
+    List<String> many = new ArrayList<>(List.of("--out", out.toString(), "--aapt2", aapt2.toString()));
+    for (int i = 0; i < 600; i++) many.add(tmp.resolve("rc/main/res/drawable/" + "image_".repeat(12) + i + ".png").toString());
+    code = Resources.rescompile(many, new PrintStream(err));
+    check(code == 0 && names(out).size() == 600, "a library with many images is compiled in several short commands: " + err);
   }
 
   private static Path script(Path tmp, String name, String body) throws Exception {
@@ -201,6 +210,9 @@ public final class ToolsTest {
     Path out = tmp.resolve("ok.so");
     Apk.stripLibrary(works.toString(), lib, out, new PrintStream(err));
     check(Files.readString(out).equals("library!") && err.size() == 0, "a library the tool strips is the tool's output, with no warning");
+    Path sealed = tmp.resolve("sealed.so");
+    Apk.stripLibrary(script(tmp, "strip_sealed", "cp \"$4\" \"$3\"; chmod 444 \"$3\"").toString(), lib, sealed, new PrintStream(err));
+    check(Files.isWritable(sealed), "Windows can delete the stripped copy of a read-only library");
     Path outBad = tmp.resolve("bad.so");
     Apk.stripLibrary(fails.toString(), lib, outBad, new PrintStream(err));
     String warning = err.toString(StandardCharsets.UTF_8);
