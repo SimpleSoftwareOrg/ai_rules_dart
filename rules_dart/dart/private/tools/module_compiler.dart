@@ -2354,6 +2354,20 @@ class Compiler {
             return await _compile(r, digests, log);
           }
         }
+        // A file that is a part of two libraries is an error, which the front end
+        // does not find when it reused one of them.
+        final parts = <Uri>{};
+        for (final Library library in own) {
+          for (final Uri part in _filesOf(library, fileOf).skip(1)) {
+            if (parts.add(_collapseSlashes(part))) continue;
+            _dropModule(
+              moduleId!,
+              'part-of-two: $part is a part of two libraries; compiled again '
+              'from a fresh state',
+            );
+            return await _compile(r, digests, log);
+          }
+        }
         _carryMetadata(component, module.metadata, module.libraries, reused);
         timing?.fact('reused', reused.length);
       }

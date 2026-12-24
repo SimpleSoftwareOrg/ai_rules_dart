@@ -3992,6 +3992,20 @@ const fromOption = String.fromEnvironment('NAME');
         expect(states, [for (var i = 0; i < 5; i++) 'module-fresh']);
       });
 
+      // The error is of the other library, which the front end reuses.
+      test('an edit that takes the part of another library too', () async {
+        const one = "library names;\n\npart 'shared.dart';\n";
+        _write('kseq/lib/one.dart', one);
+        _write('kseq/lib/two.dart', 'library names;\n');
+        _write('kseq/lib/shared.dart', 'part of names;\n\nint x() => 1;\n');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/two.dart', 's;', "s;\n\npart 'shared.dart';"),
+          () => _edit('kseq/lib/one.dart', "part 'shared.dart';", ''),
+        ]);
+        expect(states.last, 'module-fresh');
+        expect(_text('kept/kseq.excluded'), startsWith('# 2 of 2'));
+      });
+
       test('an edit beside a library that reads the environment', () async {
         _write(
           'kseq/lib/reader.dart',
