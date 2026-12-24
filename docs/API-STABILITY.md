@@ -150,6 +150,7 @@ As decided in #756 (owner decision of 2026-12-15):
 |---|---|
 | `apple_model.pin` (CocoaPods, `flutter_apple_pin`, `apple_model.json`) | stable on iOS, fully supported for all of 1.x, new features included |
 | `swiftpm_model` (`bazel run //:swiftpm_pin`, `swiftpm_model.json`) | stable on iOS and supported |
+| both models on one hub (`swiftpm_model` of `apple_model.pin`) | stable on iOS and supported for all of 1.x; `rules_flutter/e2e/ios_mixed` proves it (see [SUPPORT.md](SUPPORT.md)) |
 | `swift_package_resolved`, `swift_package_sha256`, `swift_package_build_files` | deprecated in the docs, no message; removed in 2.0.0 (#758) |
 | `ios_podfile_lock`, `ios_pod_deps`, `ios_pod_ignore` | removed in 1.0.0 (#920) |
 | `swift_package_product_deps`, `apple_plugin_deps`, `apple_plugin_defines` | stable (`ios_plugin_deps`, `ios_plugin_defines` deprecated in 1.0.0, removed in 2.0.0; #437) |
