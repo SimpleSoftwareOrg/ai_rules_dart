@@ -577,6 +577,12 @@ jobs:
           echo "Building and testing the Android targets on the macOS host:"
           cat "$RUNNER_TEMP/android_targets"
           bazel test --test_output=errors --skip_incompatible_explicit_targets --target_pattern_file="$RUNNER_TEMP/android_targets"
+      # The release and the profile APK and the app bundle: gen_snapshot, the shrinker and the bundle's
+      # tools for a Mac host. hello_world pins the debug variant only.
+      - name: Android release and profile on a macOS host (e2e/android_template)
+        if: ${{ !cancelled() && contains(matrix.named, ' hello_world_android ') }}
+        working-directory: rules_flutter/e2e/android_template
+        run: bazel test --test_output=errors //:android_release_test //:android_profile_test //:android_release_bundle_test
       # The macOS half of POD-2: build each plugin expected.json records as
       # "ok" as the spoke's generated device library, one at a time.
       # build_expected.json names what each build must do; a plugin it does not
