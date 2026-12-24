@@ -3186,6 +3186,7 @@ class Compiler {
   /// packages in its `.extensions`, which a compile that uses the dependency
   /// reads, or for one that uses nothing of it, the arguments, when the rule
   /// names there what each direct dependency owns of the compile's packages.
+  /// Nothing tells for an indirect dependency it uses nothing of (#1614).
   ///
   /// An entry shares no source of its own with a dependency (analysis refuses
   /// it, and decides who owns `main`), so only the libraries it compiles for
