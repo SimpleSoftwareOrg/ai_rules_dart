@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "pod_source_reproducible", "system_tar")
+load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -171,6 +171,19 @@ def _reproducible_test_impl(ctx):
 
 _reproducible_test = unittest.make(_reproducible_test_impl)
 
+def _included_sources_test_impl(ctx):
+    """libwebp compiles `sharpyuv/sharpyuv_cpu.c`, which includes `src/dsp/cpu.c`."""
+    env = unittest.begin(ctx)
+    sources = ["sharpyuv/sharpyuv_cpu.c", "src/dsp/cpu.c", "src/dsp/yuv.c", "Classes/A.mm"]
+    asserts.equals(env, ["src/dsp/cpu.c"], included_sources(sources, ["#include \"src/dsp/cpu.c\""]))
+    asserts.equals(env, ["Classes/A.mm", "src/dsp/yuv.c"], included_sources(sources, ["#  include \"../yuv.c\"", "#import <./A.mm>"]))
+
+    # A file of no pod, and a name that is only the end of another.
+    asserts.equals(env, [], included_sources(sources, ["#include \"sqlite3.c\"", "#include \"pu.c\""]))
+    return unittest.end(env)
+
+_included_sources_test = unittest.make(_included_sources_test_impl)
+
 def pod_source_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -185,5 +198,6 @@ def pod_source_test_suite(name):
             _system_tar_test,
             _pub_git_fetch_test,
             _reproducible_test,
+            _included_sources_test,
         ]]
     )

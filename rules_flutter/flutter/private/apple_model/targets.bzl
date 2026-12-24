@@ -270,10 +270,14 @@ def pod_library(name, pod, model, store, visibility = None, tags = []):
     # it to Objective-C dependents only with this feature. Xcode puts the same into the pod's
     # framework, and other pods import it (`@import GTMAppAuth;` in GoogleSignIn).
     swift_features = ["swift.propagate_generated_module_map"]
+
+    # Sources that others include (`pod_source.bzl`): inputs of their compiles, as headers are.
+    included = [root + "/" + s for s in pod.get("included_sources", [])]
     link = dict(
         sdk_frameworks = pod["frameworks"],
         weak_sdk_frameworks = pod["weak_frameworks"],
         sdk_dylibs = pod["libraries"],
+        textual_hdrs = included,
     )
 
     if mixed:

@@ -9,6 +9,7 @@ header of each pod, its prefix header, and the `Info.plist` of its framework and
 load("@bazel_tools//tools/build_defs/repo:git_worker.bzl", "git_repo")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
+load(":flags.bzl", "is_c_family")
 load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL", "pod_store")
 
 visibility(["//flutter/private/apple_model/..."])
@@ -167,6 +168,53 @@ def _pod_root(ctx, fetch):
             return "src/" + root
     return "src"
 
+# An `#include` of a source file, as `grep -E` reads it.
+_SOURCE_INCLUDE = "^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*[\"<][^\">]+\\.(c|cc|cpp|cxx|m|mm)[\">]"
+
+def included_sources(sources, includes):
+    """The sources of a pod that another file of its source includes (`#include "src/dsp/cpu.c"` in libwebp).
+
+    Xcode compiles beside all files of the pod. Bazel gives each compile the headers and its own
+    file, so what such a line names has to be said.
+
+    Args:
+        sources: The pod's sources, relative to its root.
+        includes: The `#include` lines of source files, as `grep` printed them.
+
+    Returns:
+        The sources, sorted: every one whose path ends with what a line names.
+    """
+    found = {}
+    for line in includes:
+        named = line.replace("<", "\"").replace(">", "\"").partition("\"")[2].partition("\"")[0]
+        named = "/".join([part for part in named.split("/") if part not in ("", ".", "..")])
+        if named:
+            found.update({s: True for s in sources if s == named or s.endswith("/" + named)})
+    return sorted(found)
+
+def _add_included_sources(ctx, spec):
+    """Writes `included_sources` into the pods that have some; returns whether one has."""
+    pods = {name: pod for name, pod in spec["pods"].items() if [s for s in pod["sources"] if is_c_family(s)]}
+
+    # A host without grep (Windows) analyses the targets and compiles none of them.
+    grep = ctx.which("grep")
+    if not pods or not grep:
+        return False
+    files = ["--include=*." + e for e in ("c", "cc", "cpp", "cxx", "h", "hh", "hpp", "inc", "m", "mm")]
+    done = ctx.execute([grep, "-rhoE"] + files + [_SOURCE_INCLUDE, "r/"], timeout = 600)
+
+    # 1: no line matched.
+    if done.return_code not in (0, 1):
+        fail("apple_model: reading the sources of %s failed with exit code %d:\n%s" % (", ".join(sorted(pods)), done.return_code, done.stderr))
+    includes = {line: True for line in done.stdout.split("\n") if line}.keys()
+    some = False
+    for pod in pods.values():
+        included = included_sources([s for s in pod["sources"] if is_c_family(s)], includes) if includes else []
+        if included:
+            pod["included_sources"] = included
+            some = True
+    return some
+
 def pod_source_reproducible(spec, fetch):
     """Whether a source's repository is the same wherever it is fetched.
 
@@ -210,7 +258,8 @@ def _pod_source_impl(ctx):
         for path, text in store.files.items():
             ctx.file(path, text)
 
-    ctx.file("model.bzl", "MODEL = json.decode(%s)\n" % repr(ctx.attr.spec))
+    text = json.encode(spec) if _add_included_sources(ctx, spec) else ctx.attr.spec
+    ctx.file("model.bzl", "MODEL = json.decode(%s)\n" % repr(text))
     ctx.file("BUILD.bazel", _BUILD.format(model = ctx.attr.model))
     return ctx.repo_metadata(reproducible = pod_source_reproducible(spec, fetch))
 
