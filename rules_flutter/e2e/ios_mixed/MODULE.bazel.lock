@@ -610,6 +610,11 @@
         ],
         "sdk": "^3.1.0"
       },
+      "pub.plan.v1/hosted/ffi/2.2.0/6d7fd89431262d8f3125e81b50d3847a091d846eafcd4fdb88dd06f36d705a45/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/ffi-2.2.0.tar.gz",
+        "deps": [],
+        "sdk": ">=3.7.0 <4.0.0"
+      },
       "pub.plan.v1/hosted/firebase_core/5.1.0/21551c1205441d9d155660ea0a409530b65a8d66ce88002bab3f38d94a8638fc/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/firebase_core-5.1.0.tar.gz",
         "deps": [
@@ -645,6 +650,14 @@
           "flutter"
         ],
         "sdk": "^3.10.0"
+      },
+      "pub.plan.v1/hosted/flutter_pty/0.4.2/c2f3b3160b519ac820fa3f6ef175361f2dfc52c557465643589542e9f229ad66/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/flutter_pty-0.4.2.tar.gz",
+        "deps": [
+          "ffi",
+          "flutter"
+        ],
+        "sdk": ">=3.0.0 <4.0.0"
       },
       "pub.plan.v1/hosted/google_maps/8.3.0/6811afff50dc410b860622ac89df125f5be1eada3ad69197e4c24dd18f2ef0e0/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/google_maps-8.3.0.tar.gz",

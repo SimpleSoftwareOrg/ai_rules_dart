@@ -8,9 +8,9 @@
 #   actions   the count of actions of the app's configuration, per mnemonic, is within actions_budget.txt
 #   extension the app of the flavor `dev` holds the notification service extension, the extension has the code of its
 #             pod and of its package, and no process of the app loads one class or Swift type twice
-#   device    the same for the release app of a device; the FFI plugin's pod is a framework that exports its function
+#   device    the same for the release app of a device; each FFI plugin's pod is a framework that exports its functions
 #   start     the app of the flavor `dev` starts on the simulator, its own package and pods answer, and it stays up (the registrant runs
-#             both plugins' registration first); its Dart code knows the flavor and calls the FFI plugin
+#             both plugins' registration first); its Dart code knows the flavor and reaches both FFI plugins
 set -o errexit -o nounset -o pipefail
 # Run as `bazel run //:check_app -- <check>`: the workspace is BUILD_WORKSPACE_DIRECTORY, and the nested `bazel aquery`
 # uses the output base of the bazel that runs this (the script is in its execroot; `e2e_runner` sets one of its own).
@@ -92,6 +92,8 @@ device() {
   embedded app_device
   nm -gU "$app/Frameworks/sum_ffi.framework/sum_ffi" | grep -q ' _sum_ffi_sum$' || fail "sum_ffi.framework does not export sum_ffi_sum"
   echo "sum_ffi.framework exports sum_ffi_sum"
+  nm -gU "$app/Frameworks/flutter_pty.framework/flutter_pty" | grep -q ' _pty_create$' || fail "flutter_pty.framework does not export pty_create"
+  echo "flutter_pty.framework exports pty_create"
   [ "$(plutil -extract UIRequiredDeviceCapabilities json -o - "$app/Frameworks/sum_ffi.framework/Info.plist")" = '["arm64"]' ] || fail "the Info.plist of sum_ffi.framework has no UIRequiredDeviceCapabilities [arm64], as stock's has"
   echo "sum_ffi.framework requires arm64"
   if nm "$app/app_device" 2> /dev/null | grep -q ' _sum_ffi_sum$'; then fail "the app binary has sum_ffi's code too"; fi
@@ -113,7 +115,7 @@ for plugin in json.load(open(sys.argv[1]))["plugins"]["ios"]:
 PY
   [ -s "$work/plugins.txt" ] || fail "no plugin in .flutter-plugins-dependencies: run flutter pub get"
   for plugin in $(cat "$work/plugins.txt"); do
-    case "$plugin" in firebase_core | google_maps_flutter_ios | sum_ffi) echo "plugin $plugin" ;; *) fail "plugin $plugin is not checked here" ;; esac
+    case "$plugin" in firebase_core | flutter_pty | google_maps_flutter_ios | sum_ffi) echo "plugin $plugin" ;; *) fail "plugin $plugin is not checked here" ;; esac
   done
   for class in FLTFirebaseCorePlugin FGMGoogleMapsPlugin GeneratedPluginRegistrant; do
     grep -q -x -F -- "$class" "$work/strings.txt" || fail "the binary names no $class"
@@ -184,14 +186,14 @@ start() {
   local found=1
   simctl_wait_for_log "$device" 'ios_mixed: package 3, local pod 42' "$work/own.txt" || found=0
   [ "$found" = 0 ] || simctl_wait_for_log "$device" '[FirebaseCore][I-COR000012]' "$work/log.txt" || found=0
-  # `main` prints it: the flavor, and a call into the FFI plugin.
-  [ "$found" = 0 ] || simctl_wait_for_log "$device" 'ios_mixed: flavor dev, sum 42' "$work/dart.txt" || found=0
+  # `main` prints it: the flavor, a call into one FFI plugin and a function of the other.
+  [ "$found" = 0 ] || simctl_wait_for_log "$device" 'ios_mixed: flavor dev, sum 42, pty true' "$work/dart.txt" || found=0
   [ "$found" = 0 ] || simctl_check_running "$bundle_id"
   xcrun simctl terminate "$device" "$bundle_id" || true
   # shellcheck disable=SC2154 # simctl_wait_for_log sets it
   [ "$found" = 1 ] || fail "the runner, FirebaseCore or the Dart code did not answer: $simctl_log_why"
   echo "the app's own package and local pod answered"
-  echo "the Dart code has the flavor dev and the FFI plugin's sum"
+  echo "the Dart code has the flavor dev and both FFI plugins"
   echo "started and running 10 seconds after FirebaseCore answered"
 }
 
