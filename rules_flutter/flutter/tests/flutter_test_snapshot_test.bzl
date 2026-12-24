@@ -192,7 +192,7 @@ def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_a
                 asserts.true(
                     env,
                     len([a for a in action.argv if a in scripts]) == 1,
-                    "Linux and macOS run the same %s script, one of the pinned forms: %s" % (kind, action.argv),
+                    "expected the %s script in one of the pinned forms: %s" % (kind, action.argv),
                 )
                 asserts.equals(
                     env,
@@ -290,7 +290,7 @@ _linux_default_test = _make_snapshot_test(
 )
 
 _macos_default_test = _make_snapshot_test(
-    _snapshot_enabled_impl,
+    _snapshot_core_impl,
     {
         "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
         "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
@@ -359,7 +359,7 @@ _macos_coverage_test = _make_snapshot_test(
 )
 
 _macos_compiled_coverage_test = _make_snapshot_test(
-    _snapshot_enabled_impl,
+    _snapshot_core_impl,
     {
         "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
         "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],

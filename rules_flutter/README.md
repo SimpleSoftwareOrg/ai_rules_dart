@@ -85,7 +85,7 @@ flutter_test(name = "widget_test", package_name = "my_app", main = "test/widget_
 ```sh
 bazel test //...
 ```
-On Linux and macOS, widget tests start from a framework that is compiled already. That takes 252 MB of disk and 100 to 175 MB of memory for each running test; to save it, add `build --@rules_flutter//flutter:test_snapshot_kind=core` to `.bazelrc` ([when to do that](#compiled-framework-snapshot)).
+On Linux, widget tests start from a framework that is compiled already. That takes 252 MB of disk and 100 to 175 MB of memory for each running test; to save it, add `build --@rules_flutter//flutter:test_snapshot_kind=core` to `.bazelrc` ([when to do that](#compiled-framework-snapshot)).
 
 ## New project
 
@@ -2598,7 +2598,7 @@ The Dart CPU profiler is on only with `--debug` and in `bazel coverage`. On Flut
 
 Each library in a `flutter_test` closure is compiled once into its own outline kernel (a separate, action-cached build action), and the test action links the entry module against those outlines and runs the resulting kernel under `flutter_tester`. Editing one library therefore recompiles only that library's outline plus the link — other libraries' outlines are reused. Adding a file to a library compiles no test again in most cases; in a library of fewer than 16 sources, a new file that declares a public name still compiles its dependents again.
 
-On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.dill` + `flutter_test.flutter_base.dill`) is also loaded and compiled once per configuration into a deterministic snapshot via `gen_snapshot`, so `flutter_tester` starts from the [compiled framework](#compiled-framework-snapshot) instead of concatenating, loading and JIT-compiling it on every test run. Pass `--@rules_flutter//flutter:test_snapshot=false` to disable snapshotting and fall back to concatenating the base `.dill` at test time (Windows always uses the base `.dill` fallback).
+On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.dill` + `flutter_test.flutter_base.dill`) is also loaded and compiled once per configuration into a deterministic snapshot via `gen_snapshot`, so `flutter_tester` starts from the [loaded framework, on Linux compiled too](#compiled-framework-snapshot), instead of concatenating and loading it on every test run. Pass `--@rules_flutter//flutter:test_snapshot=false` to disable snapshotting and fall back to concatenating the base `.dill` at test time (Windows always uses the base `.dill` fallback).
 
 A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_base_snapshot` directory (or base `.dill` fallback) plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
 
@@ -2606,7 +2606,7 @@ A test action re-runs only when its cache key changes. The key is the test kerne
 
 On Linux and macOS a `flutter_test` starts from a snapshot of the framework. `//flutter:test_snapshot_kind` says what it holds:
 
-- `auto`, the default: `compiled`, and `core` in `bazel coverage` and with the build feature `low_memory_tests` (`--features=low_memory_tests`), which `consumer_low_ram.bazelrc` of rules_dart turns on from 1.8.
+- `auto`, the default: `compiled` on Linux, and `core` on macOS, in `bazel coverage` and with the build feature `low_memory_tests` (`--features=low_memory_tests`), which `consumer_low_ram.bazelrc` of rules_dart turns on from 1.8.
 - `compiled`: the framework loaded and compiled (a core run of `gen_snapshot`, then an `app-jit --compile_all` run), so widget and golden tests do not JIT-compile the framework again.
 - `core`, the default until 1.8: the framework loaded, not compiled. Each running `flutter_tester` holds less memory, the snapshot action is faster and its output smaller, and widget tests start slower. To go back to it:
 
@@ -2614,6 +2614,8 @@ On Linux and macOS a `flutter_test` starts from a snapshot of the framework. `//
 # .bazelrc
 build --@rules_flutter//flutter:test_snapshot_kind=core
 ```
+
+macOS always takes `core`, from 1.9.1 on. In 1.9.0 it took `compiled`, and `flutter_tester` crashed at startup on some Macs (`exited with code -10 before connecting to the harness`, or `Snapshot is misaligned`); on 1.9.0, set `core` as above.
 
 Set it on a `build` line: `test` inherits it, so `build` and `test` share one analysis. `--config=fast_tests`, in `flutter/dev.bazelrc` and in the `.bazelrc` that [`init`](#new-project) 1.8 wrote, sets `compiled` and is needed no more.
 
@@ -2634,7 +2636,7 @@ Measured on a GitHub-hosted Linux runner (4 CPUs, 16 GB, Flutter 3.47.9) with sm
 | Snapshot action, peak memory | 190 MB | 910 MB |
 | Snapshot on disk | 72 MB | 252 MB |
 
-Whole commands, `core` against `compiled`, on three or more hosted machines for each system (Linux: 4 CPUs, 16 GB; macOS: 3 CPUs, 7 GB; medians, Flutter 3.47.9):
+Whole commands, `core` against `compiled`, on three or more hosted machines for each system (Linux: 4 CPUs, 16 GB; macOS, where only 1.9.0 has `compiled`: 3 CPUs, 7 GB; medians, Flutter 3.47.9):
 
 | | Linux | macOS |
 | --- | --- | --- |
@@ -2654,9 +2656,9 @@ Use `core`:
 
 - when you run the whole suite and the machine is short of memory (`consumer_low_ram.bazelrc` does it for you): Bazel runs about one test per CPU, and each needs 100 to 120 MB less (`--local_test_jobs=N` also runs fewer at once);
 - when most test files are plain `test()`: each tester holds over 100 MB less, for 0.07 s more;
-- on CI without a cache and with fewer than about 20 widget test files on Linux, or about 30 on macOS: the first build takes longer than the tests save. On macOS single runs differed by 10 s and more in both directions, up to 30 files; with 45 files `compiled` was about 7 s faster.
+- on CI without a cache and with fewer than about 20 widget test files: the first build takes longer than the tests save.
 
-`bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect with `--@rules_flutter//flutter:test_snapshot=false`, or on Windows, where Flutter's test engine only starts from the snapshot built into it.
+`bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect with `--@rules_flutter//flutter:test_snapshot=false`, on macOS, or on Windows, where Flutter's test engine only starts from the snapshot built into it.
 
 #### flutter_test_assets
 

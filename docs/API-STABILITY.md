@@ -101,6 +101,9 @@ turns it back.
 
 To go back, set the old value, for example `build --@rules_flutter//flutter:test_snapshot_kind=core` in `.bazelrc`.
 
+On macOS `test_snapshot_kind` is always `"core"` again from rules_flutter 1.9.1 on: with 1.9.0, tests crashed at startup
+on some Macs.
+
 ### Breaking changes
 
 A breaking change needs a major release, with an entry in the upgrade steps ([upgrading.md](upgrading.md)) and a `!`

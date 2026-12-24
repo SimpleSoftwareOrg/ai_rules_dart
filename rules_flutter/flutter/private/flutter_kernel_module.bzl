@@ -1243,7 +1243,7 @@ def flutter_test_snapshot_command(flag_form, kind = "core"):
     peak in 0.3 s and 72 MB on disk (#1358).
 
     `kind = "compiled"`, which the default of `//flutter:test_snapshot_kind`
-    takes outside `bazel coverage`, pays that cost: after the core run, a second `gen_snapshot` run loads the
+    takes on Linux outside `bazel coverage`, pays that cost: after the core run, a second `gen_snapshot` run loads the
     core snapshot and writes an app-jit snapshot with `--compile_all` into the
     two isolate files, for both flag forms. About 950 MB peak and 9 s.
 
@@ -1327,6 +1327,11 @@ def _compiled_snapshot_resources(_os, _inputs_size):
     return {"cpu": 1, "memory": 950}
 
 def _snapshot_kind(ctx):
+    # `flutter_tester` maps the code of `compiled` from a file and runs it. GitHub's hosted Macs allow that; on a Mac
+    # mini of ours it ends with SIGBUS or "Snapshot is misaligned", on every SDK line, whoever asked for `compiled`.
+    macos = getattr(ctx.attr, "_macos_constraint", None)
+    if macos != None and ctx.target_platform_has_constraint(macos[platform_common.ConstraintValueInfo]):
+        return "core"
     flag = getattr(ctx.attr, "_test_snapshot_kind", None)
     kind = flag[BuildSettingInfo].value if flag != None else "core"
     if kind != "auto":
@@ -1685,6 +1690,10 @@ def _module_aspect(extra_attrs):
                 doc = "The //flutter:test_snapshot_kind build setting: what the flutter_test framework snapshot holds.",
                 default = Label("//flutter:test_snapshot_kind"),
                 providers = [BuildSettingInfo],
+            ),
+            "_macos_constraint": attr.label(
+                doc = "macOS platform constraint value, matched against the target platform.",
+                default = "@platforms//os:macos",
             ),
             "_windows_constraint": attr.label(
                 doc = "Windows platform constraint value, matched against the target platform.",
