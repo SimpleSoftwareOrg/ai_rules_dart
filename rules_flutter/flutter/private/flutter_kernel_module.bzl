@@ -89,7 +89,7 @@ FlutterKernelModuleInfo = provider(
     fields = {
         "kernel_info": "DartKernelInfo compiled for the Flutter target and patched SDK.",
         "flutter_tracked": "Whether the closure's SDK `flutter` module compiled with `--track-widget-creation`, or None when the closure has no `flutter`.",
-        "test_snapshot": "File or None: directory holding the core snapshot of `base_dill` (with `platform_kernel_dill`), or None.",
+        "test_snapshot": "File or None: directory holding the snapshot of `base_dill` (with `platform_kernel_dill`), or None.",
         "registrant_twins": "Deprecated: always None; package:flutter now compiles once with the registrant define.",
         "recipes": "An application's debug modules only: a postorder depset of the closure's module recipes, " +
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
@@ -1224,7 +1224,7 @@ def flutter_test_snapshot_command(flag_form, kind = "core"):
     Arguments passed to the shell (`$1..$4`): `gen_snapshot`, `platform_dill`,
     `base_dill`, and the output `snapshot_dir`.
 
-    One `gen_snapshot --snapshot_kind=core` run writes the framework's core
+    `kind = "core"`: one `gen_snapshot --snapshot_kind=core` run writes the framework's core
     snapshot, which `flutter_tester` starts from (#1358). With the
     `two_files` form (Flutter 3.47 and later) its two files hold the VM and
     the isolate snapshot together, and the runner passes them for the
@@ -1235,15 +1235,15 @@ def flutter_test_snapshot_command(flag_form, kind = "core"):
     JIT-compiles every function on its first call, as from the base `.dill`.
     Compiling it ahead (an app-jit snapshot with `--compile_all`) made widget
     tests start faster (0.80 s against 1.06 s for a small `testWidgets`
-    file), but its action peaked at about 900 MB and each running widget
+    file), but its action peaks at about 900 MB and each running widget
     test's `flutter_tester` at about 290 MB instead of about 140 MB (#1356).
     No tool Flutter ships can compile only the code tests use: an app-jit
     snapshot without `--compile_all` held the core snapshot again plus 40 KB
-    of code, so by default this action writes the core snapshot alone, at about 190 MB
+    of code. `core` writes the core snapshot alone, at about 190 MB
     peak in 0.3 s and 72 MB on disk (#1358).
 
-    `kind = "compiled"` (`//flutter:test_snapshot_kind`) is the opt-in that
-    pays that cost: after the core run, a second `gen_snapshot` run loads the
+    `kind = "compiled"`, which the default of `//flutter:test_snapshot_kind`
+    takes outside `bazel coverage`, pays that cost: after the core run, a second `gen_snapshot` run loads the
     core snapshot and writes an app-jit snapshot with `--compile_all` into the
     two isolate files, for both flag forms. About 950 MB peak and 9 s.
 
@@ -1328,7 +1328,14 @@ def _compiled_snapshot_resources(_os, _inputs_size):
 
 def _snapshot_kind(ctx):
     flag = getattr(ctx.attr, "_test_snapshot_kind", None)
-    return flag[BuildSettingInfo].value if flag != None else "core"
+    kind = flag[BuildSettingInfo].value if flag != None else "core"
+    if kind != "auto":
+        return kind
+
+    # The VM reports more of the framework's own functions from `compiled`, so coverage that counts them would differ.
+    # `low_memory_tests` is a feature, not a flag, so that rules_dart's `consumer_low_ram.bazelrc`, which pure Dart
+    # projects import too, can turn it on.
+    return "core" if ctx.configuration.coverage_enabled or "low_memory_tests" in ctx.features else "compiled"
 
 def _snapshot_enabled(ctx):
     flag = getattr(ctx.attr, "_test_snapshot", None)
@@ -1347,8 +1354,10 @@ def _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill):
     if not _snapshot_enabled(ctx):
         return None
     flag_form = getattr(getattr(flutter_sdk_info, "line", None), "test_snapshot_flag_form", "two_files")
-    snapshot_dir = ctx.actions.declare_directory(target_name + ".flutter_base_snapshot")
     kind = _snapshot_kind(ctx)
+
+    # A name for each kind, so `bazel test` after `bazel coverage` finds its own snapshot again.
+    snapshot_dir = ctx.actions.declare_directory(target_name + (".compiled" if kind == "compiled" else "") + ".flutter_base_snapshot")
     ctx.actions.run_shell(
         inputs = [flutter_sdk_info.platform_kernel_dill, base_dill],
         tools = [host_gen_snapshot],

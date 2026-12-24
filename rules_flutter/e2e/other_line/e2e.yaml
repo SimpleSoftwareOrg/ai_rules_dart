@@ -12,15 +12,16 @@ commands:
   - name: test_other
     run: bazel test --target_pattern_file=other.txt --skip_incompatible_explicit_targets --test_output=errors
     min_tests_executed: 2
-  # The opt-in compiled framework snapshot on this line: widget and golden tests pass on it, a failing
-  # test names its file and line, and coverage counts the library's lines.
-  - name: compiled_snapshot
+  # The two framework snapshots on this line: widget and golden tests also pass on `core`. On the
+  # compiled one, the default of `bazel test`, a failing test names its file and line and coverage
+  # counts the library's lines.
+  - name: core_snapshot
     os: [linux]
-    run: bazel test //:widget_test //:golden_test --@rules_flutter//flutter:test_snapshot_kind=compiled --test_output=errors
+    run: bazel test //:widget_test //:golden_test --@rules_flutter//flutter:test_snapshot_kind=core --test_output=errors
     min_tests_executed: 2
   - name: compiled_snapshot_failing_test
     os: [linux]
-    run: bazel test //:failing_test --@rules_flutter//flutter:test_snapshot_kind=compiled --test_output=errors
+    run: bazel test //:failing_test --test_output=errors
     expect:
       non_zero: true
       output_contains:

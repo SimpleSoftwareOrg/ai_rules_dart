@@ -1898,6 +1898,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `analyze_size` (feature: `--features=analyze_size` turns it on, `--features=-analyze_size` off)
 - `dart_layering_check` (feature: `--features=dart_layering_check` turns it on, `--features=-dart_layering_check` off)
 - `flutter_registrant_check` (feature: `--features=flutter_registrant_check` turns it on, `--features=-flutter_registrant_check` off)
+- `low_memory_tests` (feature: `--features=low_memory_tests` turns it on, `--features=-low_memory_tests` off)
 
 ## Pending additions
 

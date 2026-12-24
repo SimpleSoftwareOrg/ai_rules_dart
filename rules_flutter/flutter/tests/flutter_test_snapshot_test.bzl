@@ -113,7 +113,7 @@ def _snapshot_command_core_kind_test_impl(ctx):
             env,
             flutter_test_snapshot_command(form),
             flutter_test_snapshot_command(form, "core"),
-            "%s: `core`, the default of //flutter:test_snapshot_kind, is the script without a kind" % form,
+            "%s: `core` is the script without a kind" % form,
         )
     return unittest.end(env)
 
@@ -170,7 +170,7 @@ def _compiled_four_files_test_impl(ctx):
 
 _compiled_four_files_test = unittest.make(_compiled_four_files_test_impl)
 
-def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_aspect_actions = True, kind = "core"):
+def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_aspect_actions = True, kind = "compiled"):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     snapshot_actions = [a for a in target[_ActionsInfo].actions if a.mnemonic == "FlutterTestSnapshot"] if check_aspect_actions else []
@@ -200,7 +200,7 @@ def _assert_snapshot_state(ctx, expect_snapshot, expect_tracked = False, check_a
                     any(["--compile_all" in a for a in action.argv]),
                     "--compile_all runs for `compiled` alone: %s" % action.argv,
                 )
-        suffix = ".app_debug.tracked.flutter_base_snapshot" if expect_tracked else ".flutter_base_snapshot"
+        suffix = (".app_debug.tracked" if expect_tracked else "fake_flutter_test_sdk") + (".compiled" if kind == "compiled" else "") + ".flutter_base_snapshot"
         asserts.true(
             env,
             any([name.endswith(suffix) for name in runfiles]),
@@ -237,8 +237,8 @@ def _snapshot_enabled_impl(ctx):
 def _snapshot_tracked_enabled_impl(ctx):
     return _assert_snapshot_state(ctx, expect_snapshot = True, expect_tracked = True, check_aspect_actions = False)
 
-def _snapshot_compiled_impl(ctx):
-    return _assert_snapshot_state(ctx, expect_snapshot = True, kind = "compiled")
+def _snapshot_core_impl(ctx):
+    return _assert_snapshot_state(ctx, expect_snapshot = True, kind = "core")
 
 def _snapshot_disabled_impl(ctx):
     return _assert_snapshot_state(ctx, expect_snapshot = False)
@@ -268,7 +268,7 @@ def _tracked_module_impl(ctx):
     asserts.true(env, snap != None, "FlutterKernelModuleInfo.test_snapshot must be set on tracked module")
     asserts.true(
         env,
-        snap.basename.endswith(".app_debug.tracked.flutter_base_snapshot"),
+        snap.basename.endswith(".app_debug.tracked.compiled.flutter_base_snapshot"),
         "tracked snapshot directory must use .app_debug.tracked stem: %s" % snap.basename,
     )
     return analysistest.end(env)
@@ -305,6 +305,15 @@ _windows_module_test = _make_snapshot_test(
     },
 )
 
+_windows_compiled_module_test = _make_snapshot_test(
+    _windows_module_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:windows_x64"))],
+        str(Label("//flutter:test_snapshot_kind")): "compiled",
+    },
+)
+
 _flag_disabled_test = _make_snapshot_test(
     _snapshot_disabled_impl,
     {
@@ -312,21 +321,87 @@ _flag_disabled_test = _make_snapshot_test(
     },
 )
 
-_linux_compiled_test = _make_snapshot_test(
-    _snapshot_compiled_impl,
+_linux_coverage_test = _make_snapshot_test(
+    _snapshot_core_impl,
     {
         "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
         "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        "//command_line_option:collect_code_coverage": True,
+    },
+)
+
+_linux_compiled_coverage_test = _make_snapshot_test(
+    _snapshot_enabled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        "//command_line_option:collect_code_coverage": True,
         str(Label("//flutter:test_snapshot_kind")): "compiled",
     },
 )
 
-_macos_compiled_test = _make_snapshot_test(
-    _snapshot_compiled_impl,
+_linux_core_test = _make_snapshot_test(
+    _snapshot_core_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        str(Label("//flutter:test_snapshot_kind")): "core",
+    },
+)
+
+_macos_coverage_test = _make_snapshot_test(
+    _snapshot_core_impl,
     {
         "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
         "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:collect_code_coverage": True,
+    },
+)
+
+_macos_compiled_coverage_test = _make_snapshot_test(
+    _snapshot_enabled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:collect_code_coverage": True,
         str(Label("//flutter:test_snapshot_kind")): "compiled",
+    },
+)
+
+_macos_core_test = _make_snapshot_test(
+    _snapshot_core_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        str(Label("//flutter:test_snapshot_kind")): "core",
+    },
+)
+
+_linux_low_memory_test = _make_snapshot_test(
+    _snapshot_core_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        "//command_line_option:features": ["low_memory_tests"],
+    },
+)
+
+_linux_compiled_low_memory_test = _make_snapshot_test(
+    _snapshot_enabled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        "//command_line_option:features": ["low_memory_tests"],
+        str(Label("//flutter:test_snapshot_kind")): "compiled",
+    },
+)
+
+_macos_low_memory_test = _make_snapshot_test(
+    _snapshot_core_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:features": ["low_memory_tests"],
     },
 )
 
@@ -408,8 +483,28 @@ def flutter_test_snapshot_test_suite(name):
         size = "small",
         target_under_test = ":_snapshot_fixture_test",
     )
+    _linux_low_memory_test(
+        name = name + "_linux_low_memory",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _linux_compiled_low_memory_test(
+        name = name + "_linux_compiled_low_memory",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _macos_low_memory_test(
+        name = name + "_macos_low_memory",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
     _windows_module_test(
         name = name + "_windows_module",
+        size = "small",
+        target_under_test = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
+    )
+    _windows_compiled_module_test(
+        name = name + "_windows_compiled_module",
         size = "small",
         target_under_test = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
     )
@@ -418,13 +513,33 @@ def flutter_test_snapshot_test_suite(name):
         size = "small",
         target_under_test = ":_snapshot_fixture_test",
     )
-    _linux_compiled_test(
-        name = name + "_linux_compiled",
+    _linux_coverage_test(
+        name = name + "_linux_coverage",
         size = "small",
         target_under_test = ":_snapshot_fixture_test",
     )
-    _macos_compiled_test(
-        name = name + "_macos_compiled",
+    _linux_compiled_coverage_test(
+        name = name + "_linux_compiled_coverage",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _linux_core_test(
+        name = name + "_linux_core",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _macos_coverage_test(
+        name = name + "_macos_coverage",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _macos_compiled_coverage_test(
+        name = name + "_macos_compiled_coverage",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _macos_core_test(
+        name = name + "_macos_core",
         size = "small",
         target_under_test = ":_snapshot_fixture_test",
     )
@@ -455,10 +570,18 @@ def flutter_test_snapshot_test_suite(name):
             ":" + unit_suite,
             ":" + name + "_linux_default",
             ":" + name + "_macos_default",
+            ":" + name + "_linux_low_memory",
+            ":" + name + "_linux_compiled_low_memory",
+            ":" + name + "_macos_low_memory",
             ":" + name + "_windows_module",
+            ":" + name + "_windows_compiled_module",
             ":" + name + "_flag_disabled",
-            ":" + name + "_linux_compiled",
-            ":" + name + "_macos_compiled",
+            ":" + name + "_linux_coverage",
+            ":" + name + "_linux_compiled_coverage",
+            ":" + name + "_linux_core",
+            ":" + name + "_macos_coverage",
+            ":" + name + "_macos_compiled_coverage",
+            ":" + name + "_macos_core",
             ":" + name + "_compiled_flag_disabled",
             ":" + name + "_linux_tracked",
             ":" + name + "_tracked_flag_disabled",

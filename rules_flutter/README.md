@@ -85,7 +85,7 @@ flutter_test(name = "widget_test", package_name = "my_app", main = "test/widget_
 ```sh
 bazel test //...
 ```
-For faster widget tests on Linux and macOS, add `build --@rules_flutter//flutter:test_snapshot_kind=compiled` to `.bazelrc`. We recommend it for projects with many test files, also on CI: with 100 files, a run after an edit of a library they share took 61 s instead of 95 s on Linux and 78 s instead of 116 s on macOS (`flutter test`: 117 s and 227 s, or 97 s and 131 s with one test per CPU), and the first build was about 30 s shorter. One test after an edit took 1.4 s instead of 2.1 s on Linux. With 1 to 15 files the first build took 2 to 8 s longer. It costs 252 MB of disk and 100 to 175 MB more memory for each running test, and has no effect on Windows ([Compiled framework snapshot](#compiled-framework-snapshot-opt-in)).
+On Linux and macOS, widget tests start from a framework that is compiled already. That takes 252 MB of disk and 100 to 175 MB of memory for each running test; to save it, add `build --@rules_flutter//flutter:test_snapshot_kind=core` to `.bazelrc` ([when to do that](#compiled-framework-snapshot)).
 
 ## New project
 
@@ -109,7 +109,7 @@ bazel test //...
 | FFI plugin | A `flutter_plugin` with a `TODO` naming its `src/` folder for the native library, and a `flutter_test` target for each test file. The example app is ignored in `.bazelignore` until [#1501](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1501). |
 | Module (add-to-app) | Nothing: refused with links to [Add-to-app iOS xcframeworks](docs/ios-add-to-app.md) and the [Android AAR section](#android-library-aar-for-a-native-host-app). |
 
-`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...` when the project has tests, otherwise `bazel build //...`. A new `.bazelrc` also has a config for faster widget tests on Linux and macOS, not switched on: `bazel test --config=fast_tests //...` ([when to use it](#compiled-framework-snapshot-opt-in)). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
+`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...` when the project has tests, otherwise `bazel build //...`. For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
 
 ## Next step
 
@@ -284,7 +284,7 @@ startup --windows_enable_symlinks
 
 Two more settings, both opt-in, shorten the wait before each build on Windows; see [what they save and what they cost](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/docs/troubleshooting.md#windows-less-waiting-before-each-build).
 
-Import `@rules_dart//dart:consumer.bazelrc` (recommended Bazel flags and conservative worker pool caps) from `.bazelrc`; on large workspaces also consider `dart/consumer_big_module.bazelrc`, or import `@rules_dart//dart:consumer_low_ram.bazelrc` on 4-8 GB hosts. See [Recommended Bazel settings](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#recommended-bazel-settings) in rules_dart's README.
+Import `@rules_dart//dart:consumer.bazelrc` (recommended Bazel flags and conservative worker pool caps) from `.bazelrc`; on large workspaces also consider `dart/consumer_big_module.bazelrc`, or import `@rules_dart//dart:consumer_low_ram.bazelrc` on 4-8 GB hosts, which from rules_dart 1.8 on also saves 100 to 175 MB for each running widget test ([Compiled framework snapshot](#compiled-framework-snapshot)). See [Recommended Bazel settings](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_dart/README.md#recommended-bazel-settings) in rules_dart's README.
 
 For iOS and macOS, a cache flag makes the first build several times faster (`e2e/hello_world`'s first iOS build: about 480 s to 133 s on 3 CPUs) at the cost of C-family `layering_check` on macOS: `common --repo_env=APPLE_SUPPORT_LAYERING_CHECK_BETA=0`. See [A faster first build without a cache](docs/ios-build-cache.md#a-faster-first-build-without-a-cache) before you add it.
 
@@ -2595,20 +2595,30 @@ The Dart CPU profiler is on only with `--debug` and in `bazel coverage`. On Flut
 
 Each library in a `flutter_test` closure is compiled once into its own outline kernel (a separate, action-cached build action), and the test action links the entry module against those outlines and runs the resulting kernel under `flutter_tester`. Editing one library therefore recompiles only that library's outline plus the link — other libraries' outlines are reused. Adding a file to a library compiles no test again in most cases; in a library of fewer than 16 sources, a new file that declares a public name still compiles its dependents again.
 
-On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.dill` + `flutter_test.flutter_base.dill`) is also loaded once per configuration into a deterministic core snapshot via `gen_snapshot`, so `flutter_tester` starts from the loaded framework instead of concatenating and loading the base `.dill` on every test run: pure-Dart tests run about 15-20 % faster than from the base `.dill`. The snapshot holds no compiled code, so functions are JIT-compiled when a test first calls them, and widget tests start at about base-dill speed. Compiling the framework ahead (an app-jit snapshot with `--compile_all`) made them start faster (0.80 s against 1.06 s for a small `testWidgets` file), but its action peaked at about 900 MB and each running widget test's `flutter_tester` at about 290 MB instead of about 140 MB (#1356). No tool Flutter ships can compile only the code tests use, so by default the snapshot action is a single core run (the compiled snapshot is [opt-in](#compiled-framework-snapshot-opt-in)): about 190 MB peak, 0.3 s and 72 MB on disk per configuration (#1358). Pass `--@rules_flutter//flutter:test_snapshot=false` to disable snapshotting and fall back to concatenating the base `.dill` at test time (Windows always uses the base `.dill` fallback).
+On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.dill` + `flutter_test.flutter_base.dill`) is also loaded and compiled once per configuration into a deterministic snapshot via `gen_snapshot`, so `flutter_tester` starts from the [compiled framework](#compiled-framework-snapshot) instead of concatenating, loading and JIT-compiling it on every test run. Pass `--@rules_flutter//flutter:test_snapshot=false` to disable snapshotting and fall back to concatenating the base `.dill` at test time (Windows always uses the base `.dill` fallback).
 
 A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_base_snapshot` directory (or base `.dill` fallback) plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
 
-#### Compiled framework snapshot (opt-in)
+#### Compiled framework snapshot
+
+On Linux and macOS a `flutter_test` starts from a snapshot of the framework. `//flutter:test_snapshot_kind` says what it holds:
+
+- `auto`, the default: `compiled`, and `core` in `bazel coverage` and with the build feature `low_memory_tests` (`--features=low_memory_tests`), which `consumer_low_ram.bazelrc` of rules_dart turns on from 1.8.
+- `compiled`: the framework loaded and compiled (a core run of `gen_snapshot`, then an `app-jit --compile_all` run), so widget and golden tests do not JIT-compile the framework again.
+- `core`, the default until 1.8: the framework loaded, not compiled. Each running `flutter_tester` holds less memory, the snapshot action is faster and its output smaller, and widget tests start slower. To go back to it:
 
 ```
 # .bazelrc
-build --@rules_flutter//flutter:test_snapshot_kind=compiled
+build --@rules_flutter//flutter:test_snapshot_kind=core
 ```
 
-The default is `core`: the framework loaded, not compiled. `compiled` adds a second `gen_snapshot` run (`app-jit --compile_all`) on Linux and macOS, so widget and golden tests no longer JIT-compile the framework, and each running `flutter_tester` holds more memory. Set it on a `build` line: `test` inherits it, so `build` and `test` share one analysis. `flutter/dev.bazelrc` and the `.bazelrc` of a project made by [`init`](#new-project) have the same line as a config, `--config=fast_tests`, for a workspace that calls the module `rules_flutter`.
+Set it on a `build` line: `test` inherits it, so `build` and `test` share one analysis. `--config=fast_tests`, in `flutter/dev.bazelrc` and in the `.bazelrc` that [`init`](#new-project) 1.8 wrote, sets `compiled` and is needed no more.
 
-Tested with Flutter 3.47.9 and 3.50.3 (Linux and macOS) and 3.44.8 (Linux). On Linux, `--debug` breakpoints in the test file and in framework files hit, and `bazel coverage` with branch coverage writes the same LCOV as with `core`.
+`compiled` makes `bazel coverage` faster too (15 test files again: 46 s to 36 s), with more memory for each running test (240 MB to 460 MB). The coverage of your own libraries is the same. Coverage of the framework itself, which only a filter such as `--instrumentation_filter=.` asks for, then lists a few more lines (0.2 %), so `auto` does not take it there.
+
+The snapshot is the same on every CPU of one architecture, so a remote cache or remote execution can share it.
+
+Tested with Flutter 3.47.9 and 3.50.3 (Linux and macOS) and 3.44.8 (Linux). On Linux, `--debug` breakpoints in the test file and in framework files hit, and `bazel coverage` with branch coverage writes the same LCOV for your own libraries as with `core`.
 
 Measured on a GitHub-hosted Linux runner (4 CPUs, 16 GB, Flutter 3.47.9) with small test files, one test at a time:
 
@@ -2621,12 +2631,12 @@ Measured on a GitHub-hosted Linux runner (4 CPUs, 16 GB, Flutter 3.47.9) with sm
 | Snapshot action, peak memory | 190 MB | 910 MB |
 | Snapshot on disk | 72 MB | 252 MB |
 
-Whole commands, `core` against `compiled`, on three hosted machines for each system (Linux: 4 CPUs, 16 GB; macOS: 3 CPUs, 7 GB; medians, Flutter 3.47.9):
+Whole commands, `core` against `compiled`, on three or more hosted machines for each system (Linux: 4 CPUs, 16 GB; macOS: 3 CPUs, 7 GB; medians, Flutter 3.47.9):
 
 | | Linux | macOS |
 | --- | --- | --- |
-| First build and run, 1 test file | 5.6 s longer | 7.6 s longer |
-| First build and run, 15 test files | 1.6 s longer | 5.6 s longer |
+| First build and run, 1 test file | 5 to 8 s longer | 8 to 10 s longer |
+| First build and run, 15 test files | 1 to 2 s longer | 6 to 10 s longer |
 | First build and run, 100 test files | about 30 s shorter | about 30 s shorter |
 | One test after an edit | 2.06 s to 1.40 s | 0.55 s shorter (slow, uneven machines) |
 | 100 test files after an edit of a library they share | 95 s to 61 s | 116 s to 78 s |
@@ -2634,13 +2644,13 @@ Whole commands, `core` against `compiled`, on three hosted machines for each sys
 | Memory for each running test, one alone | 195 MB to 369 MB | 144 MB to 247 MB |
 | Memory for each running test, whole suite | 166 MB to 283 MB | 144 MB to 243 MB |
 
-We recommend it for projects with many test files, also on CI, because there the first build itself is faster. In an earlier measurement on one Linux machine that was already so with 40 files: 23.9 s against 20.1 s with the snapshot action included. We have no numbers between 15 and 40.
+In an earlier measurement on one Linux machine the first build was already shorter with 40 files: 23.9 s against 20.1 s with the snapshot action included.
 
-Leave it off:
+Use `core`:
 
-- when you run the whole suite and the machine is short of memory: Bazel runs about one test per CPU, and each needs 100 to 120 MB more (`--local_test_jobs=N` runs fewer at once);
-- when most test files are plain `test()`: each tester holds over 100 MB more to save 0.07 s;
-- on CI without a cache and with few test files (15 or fewer in our measurements; 40 were faster): the first build takes longer than the tests save.
+- when you run the whole suite and the machine is short of memory (`consumer_low_ram.bazelrc` does it for you): Bazel runs about one test per CPU, and each needs 100 to 120 MB less (`--local_test_jobs=N` also runs fewer at once);
+- when most test files are plain `test()`: each tester holds over 100 MB less, for 0.07 s more;
+- on CI without a cache and with fewer than about 20 widget test files: the first build takes longer than the tests save.
 
 `bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect with `--@rules_flutter//flutter:test_snapshot=false`, or on Windows, where Flutter's test engine only starts from the snapshot built into it.
 

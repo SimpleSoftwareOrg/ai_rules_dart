@@ -46,7 +46,6 @@ class InitPlan {
     required this.pinCommands,
     required this.buildCommands,
     required this.hasTests,
-    required this.hasFastTestsConfig,
   });
 
   /// New files to write (never includes files that already exist).
@@ -87,18 +86,7 @@ class InitPlan {
 
   /// Whether the project has at least one `test/**/*_test.dart` file.
   final bool hasTests;
-
-  /// Whether the created `.bazelrc` has the `fast_tests` config.
-  final bool hasFastTestsConfig;
 }
-
-const _fastTestsConfig =
-    '# Faster widget tests on Linux and macOS: `bazel test --config=fast_tests //...`.\n'
-    '# With few test files the first build takes 2 to 8 s longer; with 100 it was\n'
-    '# 30 s shorter. Each running test needs 100 to 175 MB more memory.\n'
-    'build:fast_tests --@rules_flutter//flutter:test_snapshot_kind=compiled\n'
-    '# To have it always on this machine, put `build --config=fast_tests` in .bazelrc.user.\n'
-    '\n';
 
 /// Computes the [InitPlan] for [layout] without writing any files.
 InitPlan buildInitPlan(ProjectLayout layout) {
@@ -132,10 +120,6 @@ InitPlan buildInitPlan(ProjectLayout layout) {
     creates: creates,
     additions: additions,
   );
-  // The config's label resolves only in a project that calls the module
-  // `rules_flutter`.
-  final bool hasFastTestsConfig =
-      layout.bazelRcContent == null && moduleInfo.usesDefaultRepoName;
   shared.planBazelRc(
     layout.workspaceRoot,
     existing: layout.bazelRcContent,
@@ -143,7 +127,6 @@ InitPlan buildInitPlan(ProjectLayout layout) {
         '# Windows only: lets Bazel create real symlinks instead of copies.\n'
         'startup --windows_enable_symlinks\n'
         '\n'
-        '${hasFastTestsConfig ? _fastTestsConfig : ''}'
         '# Optional local overrides (ignored if missing).\n'
         'try-import %workspace%/.bazelrc.user\n',
     requiredLines: const <String>['startup --windows_enable_symlinks'],
@@ -266,7 +249,6 @@ InitPlan buildInitPlan(ProjectLayout layout) {
     pinCommands: pinCommands,
     buildCommands: buildCommands,
     hasTests: hasTests,
-    hasFastTestsConfig: hasFastTestsConfig,
   );
 }
 
@@ -1121,7 +1103,6 @@ class _ModuleInspection {
   const _ModuleInspection({
     required this.hubName,
     required this.hasRulesFlutterDep,
-    required this.usesDefaultRepoName,
     required this.hasFlutterExtension,
     required this.hasFlutterToolchains,
     required this.readyForGazelle,
@@ -1131,9 +1112,6 @@ class _ModuleInspection {
 
   final String hubName;
   final bool hasRulesFlutterDep;
-
-  /// Whether the module is called `rules_flutter` in this workspace.
-  final bool usesDefaultRepoName;
   final bool hasFlutterExtension;
   final bool hasFlutterToolchains;
   final bool readyForGazelle;
@@ -1147,7 +1125,6 @@ _ModuleInspection _inspectModuleBazel(ProjectLayout layout) {
     return const _ModuleInspection(
       hubName: 'deps',
       hasRulesFlutterDep: false,
-      usesDefaultRepoName: true,
       hasFlutterExtension: false,
       hasFlutterToolchains: false,
       readyForGazelle: false,
@@ -1313,7 +1290,6 @@ _ModuleInspection _inspectModuleBazel(ProjectLayout layout) {
   return _ModuleInspection(
     hubName: hubName,
     hasRulesFlutterDep: hasRulesFlutterDep,
-    usesDefaultRepoName: _usesDefaultRepoName(stripped),
     hasFlutterExtension: hasFlutterExt,
     hasFlutterToolchains:
         usedRepos.contains('flutter_toolchains') && hasRegisterToolchains,
@@ -1323,24 +1299,6 @@ _ModuleInspection _inspectModuleBazel(ProjectLayout layout) {
         : 'Add missing declarations (${missingLabels.join(', ')}).',
     missingSnippet: lines.join('\n'),
   );
-}
-
-bool _usesDefaultRepoName(String stripped) {
-  for (final Match match in RegExp(
-    r'\bbazel_dep\s*\(',
-  ).allMatches(stripped)) {
-    final String? body = shared.balancedParenBody(stripped, match.end - 1);
-    if (body == null) continue;
-    if (RegExp(
-          r'\bname\s*=\s*["\x27]ai_rules_flutter["\x27]',
-        ).hasMatch(body) &&
-        RegExp(
-          r'\brepo_name\s*=\s*["\x27]rules_flutter["\x27]',
-        ).hasMatch(body)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 class _FlutterPubDecl {
