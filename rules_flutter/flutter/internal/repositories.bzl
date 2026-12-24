@@ -45,7 +45,7 @@ load("//flutter/private:flutter_ios_engine_repo.bzl", "flutter_ios_engine_repos"
 load("//flutter/private:flutter_linux_deb_repo.bzl", "flutter_linux_deb_repo")
 load("//flutter/private:flutter_linux_sysroot_repo.bzl", "flutter_linux_sysroot_repo")
 load("//flutter/private:flutter_macos_engine_repo.bzl", "flutter_macos_engine_repo")
-load("//flutter/private:flutter_profile_repo.bzl", "flutter_profile_repo", "local_host_profile_downloads")
+load("//flutter/private:flutter_profile_repo.bzl", "flutter_profile_repo", "host_profile_downloads", "local_host_profile_downloads")
 load("//flutter/private:flutter_sky_engine_repo.bzl", _flutter_sky_engine_repo = "flutter_sky_engine_repo")
 load("//flutter/private:flutter_web_sdk_repo.bzl", "flutter_web_sdk_repo")
 load("//flutter/private:linux_headless_runtime_repo.bzl", "linux_headless_runtime_repo")
@@ -66,10 +66,7 @@ flutter_patched_sdk_product_repo = _flutter_patched_sdk_product_repo
 def _host_profile_repo(name, platform, flutter_version, engine_revision, checksums = None, engine_base_url = ""):
     """Declares the profile gen_snapshot and desktop engine for a host platform."""
     os_name = PLATFORM_PREFIX_TO_OS[platform.split("-")[0]]
-    engine_path = desktop_engine_artifact_path(os_name, engine_arch_for_os(os_name, platform.split("-")[1]), "profile")
-    downloads = {engine_path: "engine"}
-    if os_name == "macos":
-        downloads[host_artifacts_path(platform, mode = "profile")] = "host-tools"
+    downloads = host_profile_downloads(platform, platform)
     flutter_profile_repo(
         name = name,
         engine_revision = engine_revision,
@@ -794,11 +791,11 @@ def _register_local_host_repos(name, local_path, flutter_constraints, module_com
             **_module_compiler_pin_attrs(module_compiler_pin)
         )
 
-        host_profile_downloads, host_profile_framework_dirs, host_os_name = local_host_profile_downloads(platform)
+        profile_downloads, host_profile_framework_dirs, host_os_name = local_host_profile_downloads(platform)
         flutter_profile_repo(
             name = name + "_" + platform + "_profile",
             engine_revision = "",
-            downloads = host_profile_downloads,
+            downloads = profile_downloads,
             macos_framework_dirs = host_profile_framework_dirs,
             build_file_content = engine_filegroup_for_os(host_os_name) + """
 exports_files(["{gen_snapshot}"], visibility = ["//visibility:public"])
