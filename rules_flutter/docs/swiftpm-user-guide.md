@@ -195,7 +195,8 @@ To move an app that pins only pods today:
    `Package.resolved` files and `ios/Podfile.lock`.
 
 Later, when an update gives one more plugin a `Package.swift`: `flutter pub get`, then steps 3 and 4 again. A build
-before that stops and names the plugin. When no plugin and no line of the Podfile needs a pod any more, load
+before that stops and names the plugin; after `apple_pin` alone it says that the plugin is in neither model. Do not
+name it in `exclude_plugins` then: the app would build without its iOS code. (The build warns of such a plugin.) When no plugin and no line of the Podfile needs a pod any more, load
 `flutter_ios_app` from `@rules_flutter//flutter:ios.bzl`, and take `apple_model.pin`, `flutter_apple_pin` and
 `apple_model.json` out.
 

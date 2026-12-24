@@ -1025,6 +1025,8 @@ jobs:
           "--command=the app with both models analyses on Linux"
           "--command=the app with both models analyses on Linux for a device, in release"
           "--command=Flutter 3.50.4, the app with both models analyses on Linux"
+          "--command=a plugin in neither model fails with the pin that comes next"
+          "--command=a plugin in neither model that exclude_plugins names is warned of"
           "--command=a plugin of apple_model.json that swiftpm_model.json also holds is refused"
       # Swift packages built from `swiftpm_model.json` (docs/swiftpm-model.md): the plugin's graph
       # analyses, a target that reaches no Apple target names and fetches no Swift package, a fetch

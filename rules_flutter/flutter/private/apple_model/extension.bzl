@@ -700,6 +700,7 @@ def _apple_model_impl(mctx):
             for _ in pin.model.package.split("/") if pin.model.package else []:
                 workspace = workspace.dirname
             swiftpm_plugins = []
+            swiftpm_pin = _shown(pin.swiftpm_model.same_package_label("swiftpm_pin")) if pin.swiftpm_model else ""
             if pin.swiftpm_model:
                 swiftpm_path = mctx.path(pin.swiftpm_model)
                 mctx.watch(swiftpm_path)
@@ -707,7 +708,7 @@ def _apple_model_impl(mctx):
                 swiftpm_text = mctx.read(swiftpm_path) if swiftpm_path.exists else ""
                 swiftpm = json.decode(swiftpm_text) if swiftpm_text.strip() else {}
                 if not swiftpm:
-                    swiftpm_again = "Pin again: `bazel run %s`." % _shown(pin.swiftpm_model.same_package_label("swiftpm_pin"))
+                    swiftpm_again = "Pin again: `bazel run %s`." % swiftpm_pin
                     apple_model_hub(name = pin.name, model = shown, unusable = "%s does not exist or is empty. %s" % (swiftpm_shown, swiftpm_again))
                     continue
 
@@ -728,7 +729,7 @@ def _apple_model_impl(mctx):
                 continue
             for repository, source in plan.sources.items():
                 pod_source(name = repository, fetch = json.encode(source.fetch), model = shown, spec = json.encode(source.spec), **source.git)
-            hub = plan.hub | {"pin_command": again}
+            hub = plan.hub | {"pin_command": again, "swiftpm_pin": swiftpm_pin}
             if swiftpm_plugins:
                 # The plugins `swiftpm_model.json` holds are built from their packages, not from a pod: the pin
                 # saw them without one (CocoaPods skips a plugin with a `Package.swift`), and they are no error.
