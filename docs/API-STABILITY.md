@@ -81,6 +81,28 @@ From 1.0.0, each module follows [Semantic Versioning](https://semver.org/):
   warnings (see [Wrong results](#wrong-results)).
 - **Patch** (1.x.y): fixes only. No public name, attribute, default or flag changes.
 
+A new default of public API is a breaking change, with one exception, for a minor release.
+
+### Defaults that change no result
+
+A minor release may change the default of a flag that decides only speed, memory and disk use, never the result of a
+build or a test, when:
+
+1. the old value stays available in all of 1.x,
+2. the release notes name the new default and the way back,
+3. the table below lists the change. `docs/api_release_check.py` has the same list and accepts nothing else.
+
+| Date | Flag | Old default | New default | Why |
+| --- | --- | --- | --- | --- |
+| 2026-12-24 | `@rules_flutter//flutter:test_snapshot_kind` | `"core"` | `"auto"` | Widget tests start faster and take more memory; the same passes, failures, golden pixels and coverage |
+
+The table may name a change before a release has it. A difference in results found later is a bug of the new default and
+turns it back.
+
+To go back, set the old value, for example `build --@rules_flutter//flutter:test_snapshot_kind=core` in `.bazelrc`.
+
+### Breaking changes
+
 A breaking change needs a major release, with an entry in the upgrade steps ([upgrading.md](upgrading.md)) and a `!`
 commit. The two modules are versioned apart; each release of `rules_flutter` names the lowest `rules_dart` it needs.
 
@@ -240,6 +262,7 @@ macro a `Targets:` section in its docstring, which the test can then read.
 3. A removal or rename of a stable name follows [Deprecation](#deprecation); a breaking change also needs the `!`
    commit and the upgrade steps. The `PR commit messages` check compares each `api.txt` with the module's last
    release tag (`docs/api_release_check.py`): a line that is gone or changed (a new default too) needs a commit with
-   `!` in its title that removes it, unless the line was experimental or beta. Added lines need nothing; a stable
-   line that becomes experimental or beta needs the `!` too, since the next release may drop it. The last release
-   is the module's highest version tag reachable from the pull request's base.
+   `!` in its title that removes it, unless the line was experimental or beta or is a listed
+   [default that changes no result](#defaults-that-change-no-result), whose entry is merged before the change. Added
+   lines need nothing; a stable line that becomes experimental or beta needs the `!` too, since the next release may
+   drop it. The last release is the module's highest version tag reachable from the pull request's base.
