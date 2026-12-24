@@ -11,8 +11,9 @@ owns the package:
     reaches it, and names every library by a stable URI, so it is the same
     on every machine.
   * `DartBuildHook` runs the hook through the runner (`hook_runner build`),
-    offline, with no `HOME`, a `PATH` naming no tools, only the package's own
-    files and its declared `hook_data`, and the C toolchain Bazel resolved for
+    offline, with no `HOME`, a `PATH` naming no tools (for an Apple target
+    /usr/bin and /bin, where `xcrun` is), only the package's own files
+    and its declared `hook_data`, and the C toolchain Bazel resolved for
     the target passed in the hook input. Its output is one directory: the
     runner's own result JSON (`assets.json`) and the files the hook produced.
 
@@ -468,7 +469,7 @@ def _toolchain_tools(ctx, cc_toolchain, target):
         # with `APPLE_SDK_PLATFORM` and `APPLE_SDK_VERSION_OVERRIDE` its SDK.
         # The hook action gets the same environment (`env` below), and the
         # runner hands those two values on to the hook (`--pass-env`), whose
-        # environment is otherwise clean (`PATH=/usr/bin`). So a hook builds
+        # environment is otherwise clean (`PATH=/usr/bin:/bin`). So a hook builds
         # with the Xcode Bazel is configured for (`--xcode_version`, the
         # `xcode_config`), not the one `xcode-select` names, and the version is
         # part of the action key, as the environment of every action is: a
@@ -505,8 +506,6 @@ if [ "$1" = "--version" ]; then
   err="$TMPDIR/clang_version.$$"
   '{cc}' --version 2>"$err"
   status=$?
-  # Shell built-ins only: the hook's PATH is /usr/bin, which has neither
-  # `cat` nor `rm` on macOS (they are in /bin).
   if [ "$status" -ne 0 ] && [ -s "$err" ]; then
     while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line" >&2; done <"$err"
   fi
@@ -739,8 +738,9 @@ def _add_c_tools_args(args, target, resolved):
         if resolved.env:
             args.add_all(_XCODE_PASSED_ENV, before_each = "--pass-env")
     if target != None and target.os in APPLE_HOOK_OSES:
-        # `native_toolchain_c` finds the Apple SDK with `xcrun` itself.
-        args.add("--path", "/usr/bin")
+        # `native_toolchain_c` finds the Apple SDK with `xcrun` itself. /bin holds the other half of
+        # macOS's POSIX tools (`sh`, `expr`, `chmod`): a `./configure` stops without it.
+        args.add("--path", "/usr/bin:/bin")
 
 def add_hook_common_args(args, sdk, package, record_hooks, records):
     """Adds what every hook run of a package names: the SDK, the package, its user defines.
