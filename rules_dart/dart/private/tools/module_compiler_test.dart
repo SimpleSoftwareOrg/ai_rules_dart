@@ -5486,6 +5486,42 @@ String midWhere() => where();
 ''');
     });
 
+    // What is kept brings back what was left out, in each pass again.
+    const limit = Timeout(Duration(minutes: 2));
+    for (final (String name, Map<String, String> files) in const [
+      (
+        'fails when it and a library that compiles name each other as parts',
+        {
+          'a': "part 'b.dart';\n\nint a() => 1;\n",
+          'b': "import 'dart:js_interop';\npart 'a.dart';\n",
+        },
+      ),
+      (
+        'fails when a library that compiles names it as a part',
+        {
+          'a': "import 'dart:js_interop';\npart 'c.dart';\n",
+          'b': "import 'dart:js_interop';\nimport 'a.dart';\n\nint f() => 1;\n",
+          'c': "part 'b.dart';\n",
+        },
+      ),
+    ]) {
+      test(name, () async {
+        files.forEach((file, text) => _write('ring/lib/$file.dart', text));
+        Directory('${_ws.path}/out').createSync();
+        final Process process = await Process.start(_dartaotruntime, [
+          _tool,
+          ..._moduleArgs('ring'),
+        ], workingDirectory: _ws.path);
+        addTearDown(() => process.kill(ProcessSignal.sigkill));
+        final Future<String> stderr = process.stderr
+            .transform(utf8.decoder)
+            .join();
+        expect(await process.exitCode, 1);
+        expect(await stderr, contains('as a part, because it has no'));
+        expect(await stderr, contains('cannot be compiled for the target'));
+      }, timeout: limit);
+    }
+
     test('is left out with its importers, and the rest is as if it were '
         'never listed', () {
       _compile(_moduleArgs('leaf'));

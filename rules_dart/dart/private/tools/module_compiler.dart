@@ -2521,6 +2521,25 @@ class Compiler {
           _dropModule(moduleId!, _leftOutReason);
           return await _compile(r, digests, log);
         }
+        // A library that was left out stays out, and each pass leaves out one
+        // more at least, so there are no more passes than libraries. What is
+        // kept brings one back when it names the library's file as its part.
+        final List<Library> back = [
+          for (final Library library in own)
+            if (leftOut.containsKey(library.importUri)) library,
+        ];
+        if (back.isNotEmpty &&
+            bad.keys.every((e) => leftOut.containsKey(e.importUri))) {
+          log.write(out);
+          for (final Library library in back) {
+            log.writeln(
+              '${library.fileUri} cannot be compiled for the target, and a '
+              'library that compiles names it: '
+              '${leftOut[library.importUri]!.reason}',
+            );
+          }
+          return 1;
+        }
         if (bad.isNotEmpty) {
           for (final MapEntry<Library, String> entry in bad.entries) {
             final Library library = entry.key;
@@ -2545,7 +2564,7 @@ class Compiler {
           // Once more with exactly the libraries that are kept.
           entryPoints = [
             for (final Library library in own)
-              if (!bad.containsKey(library)) library.importUri,
+              if (!leftOut.containsKey(library.importUri)) library.importUri,
           ]..sort((a, b) => '$a'.compareTo('$b'));
           if (entryPoints.isNotEmpty) continue;
           // Nothing is kept: the module is empty.
