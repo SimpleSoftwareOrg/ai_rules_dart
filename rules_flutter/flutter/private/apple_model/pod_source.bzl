@@ -219,7 +219,26 @@ def _beside(path, name):
             parts.append(part)
     return "/".join(parts)
 
-def outside_directories(root, includes, own, exists):
+def outside_search_paths(pod, root):
+    """The header search paths of a podspec that lead out of the pod's root, relative to the repository.
+
+    Args:
+        pod: The pod's entry.
+        root: The pod's root, relative to its repository.
+
+    Returns:
+        The directories, in the podspec's order.
+    """
+    out = []
+    settings = pod["flags"]["pod"]
+    for word in settings.get("HEADER_SEARCH_PATHS", []) + settings.get("USER_HEADER_SEARCH_PATHS", []):
+        for var in ("${PODS_TARGET_SRCROOT}/", "$(PODS_TARGET_SRCROOT)/"):
+            path = _beside(root + "/", word[len(var):]) if word.startswith(var) else None
+            if path and path != root and not path.startswith(root + "/"):
+                out.append(path)
+    return out
+
+def outside_directories(root, includes, own, exists, search = []):
     """The directories beside a pod's root that its sources include files of.
 
     Flutter's template for an FFI plugin has its C code in `src/` and one file in `ios/Classes` that
@@ -234,6 +253,7 @@ def outside_directories(root, includes, own, exists):
         includes: `<file>:<line>` for each `#include` line that `grep` found.
         own: The pod's own files, as a dict for lookups.
         exists: Says whether the source has a file.
+        search: `outside_search_paths` of the pod.
 
     Returns:
         The directories, sorted, each without those below it.
@@ -257,15 +277,17 @@ def outside_directories(root, includes, own, exists):
             break
         path = todo.pop()
         for name in names[path]:
-            target = _beside(path, name)
-            if target and (target in names or exists(target)):
+            targets = [t for t in [_beside(path, name)] + [_beside(s + "/", name) for s in search] if t]
+            targets = [t for t in targets if t in names or exists(t)]
+            if targets:
+                target = targets[0]
                 directory = target.rpartition("/")[0]
 
                 # `r` itself, the source's top, holds the whole package: no pod means all of it.
                 if directory.startswith("r/") and not target.startswith(root + "/"):
                     found[directory] = True
                 reached = [target]
-            elif path in own or not target:
+            elif path in own or not _beside(path, name):
                 reached = []
             else:
                 # By a header search path.
@@ -295,12 +317,12 @@ def _add_outside_directories(ctx, grep, spec, pods):
         if root == "r":
             # The whole source is the pod's.
             continue
-        own, outside = _own_files(pod, root), []
-        lines = _grep(ctx, grep, _PARENT_INCLUDE, [root])
+        own, outside, search = _own_files(pod, root), [], outside_search_paths(pod, root)
+        lines = _grep(ctx, grep, _ANY_INCLUDE if search else _PARENT_INCLUDE, [root])
 
         # A file out there can include one of a third directory.
         for _ in range(10):
-            directories = outside_directories(root, lines, own, lambda path: ctx.path(path).exists)
+            directories = outside_directories(root, lines, own, lambda path: ctx.path(path).exists, search)
             new = [d for d in directories if d not in outside]
             outside = directories
             if not new:

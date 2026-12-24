@@ -3,7 +3,7 @@
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("@pod_source_fixture//:model.bzl", FIXTURE = "MODEL")
-load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "outside_directories", "pod_source_reproducible", "system_tar")
+load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "outside_directories", "outside_search_paths", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -239,6 +239,13 @@ def _outside_directories_test_impl(ctx):
         "r/src/deep/z.h:#include \"../../third_party/y/y.h\"",
     ])
 
+    # A search path of the podspec says where the pod's own `<api/a.h>` is; without it that names nothing.
+    lines = ["r/ios/Classes/x.c:#include <deep/z.h>"]
+    check([], lines)
+    asserts.equals(env, ["r/src/deep"], outside_directories("r/ios", lines, own, lambda path: path in files, ["r/src"]))
+    words = ["${PODS_TARGET_SRCROOT}", "${PODS_TARGET_SRCROOT}/inc", "$(PODS_TARGET_SRCROOT)/../src", "${PODS_TARGET_SRCROOT}/../../..", "${PODS_ROOT}/x"]
+    asserts.equals(env, ["r/src"], outside_search_paths({"flags": {"pod": {"HEADER_SEARCH_PATHS": words}}}, "r/ios"))
+
     # Inside the pod, the package's own top, and out of the repository.
     check([], [
         "r/ios/Classes/a/b.c:#include \"../c.h\"",
@@ -252,7 +259,7 @@ _outside_directories_test = unittest.make(_outside_directories_test_impl)
 def _fixture_test_impl(ctx):
     """What the repository rule writes for `pod_source_fixture.bzl`, whose archive names files it does not have."""
     env = unittest.begin(ctx)
-    asserts.equals(env, ["r/src", "r/third_party/y", "r/third_party/z"], FIXTURE["pods"]["ffi_fixture"].get("outside_directories"))
+    asserts.equals(env, ["r/inc/api", "r/src", "r/third_party/w", "r/third_party/y", "r/third_party/z"], FIXTURE["pods"]["ffi_fixture"].get("outside_directories"))
     return unittest.end(env)
 
 _fixture_test = unittest.make(_fixture_test_impl)

@@ -72,7 +72,8 @@ default, and one is there only with a model:
   that names a header the pod does not make public fails the build and names the pod.
 - **C code beside the pod.** An FFI plugin keeps its C files in `src/`, and one file in `ios/Classes`
   includes them (`#include "../../src/x.c"`). For a fetched plugin, the C-family files of every
-  directory that its sources include from are inputs of the compile. For a plugin of the workspace,
+  directory that its sources include from are inputs of the compile, also where they find a file by a
+  `HEADER_SEARCH_PATHS` of the podspec (`${PODS_TARGET_SRCROOT}/../inc`). For a plugin of the workspace,
   that is `src/` beside `ios/`: a file in another place is reported by the compiler as not found.
 - **CocoaPods' own linkage in debug.** A pod CocoaPods links dynamically is a framework in the
   app's `Frameworks/` (`@apple_model//:AppAuth.framework`); a pod that declares `static_framework`
