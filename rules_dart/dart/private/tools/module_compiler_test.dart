@@ -3393,6 +3393,12 @@ class Plain implements Widget {
   final Object? key;
 }
 
+class Filled extends Widget {
+  const Filled({super.key, this.child = const Box()});
+
+  final Widget child;
+}
+
 mixin Marked {}
 
 typedef BoxOf = Box;
@@ -3421,7 +3427,13 @@ void add() {
         'typedef': 'final makers = [BoxOf.new, BoxOf.other];',
         'generic': 'final makers = [Of<int>.new]; final any = Of.new;',
         'constant': 'const makers = [Box.new, Box.empty];',
-        'extension': 'final makers = [1.box, Boxes(2).box];',
+        'extension': '''
+final makers = [1.box];
+final others = [Boxes(2).box];
+void add() {
+  makers.add(({int? size}) => Box());
+}
+''',
         'subclass': '''
 class Sub extends Box {
   const Sub({super.key, super.child});
@@ -3434,6 +3446,18 @@ class Mixed = Box with Marked;
 final makers = [Mixed.new, Mixed.around];
 ''',
         'implemented': 'final makers = [Plain.new, Plain().key];',
+        'forwarded': '''
+class Fake implements Plain {
+  noSuchMethod(Invocation invocation) => null;
+}
+''',
+        'default': '''
+class SubFilled extends Filled {
+  const SubFilled({super.child});
+}
+class MixedFilled = Filled with Marked;
+final filled = [SubFilled(), MixedFilled()];
+''',
       };
       uses.forEach((name, text) {
         _write('kseq/lib/$name.dart', '''
@@ -3469,6 +3493,34 @@ int count() {
         'module-fresh',
         for (var i = 0; i < 3; i++) 'module-kept',
       ]);
+    });
+
+    // The tracker gives a class like these an interface and a field, which the
+    // type of a list of both shows.
+    test('a library with classes that ask to be tracked', () async {
+      _write('kseq/lib/tracked.dart', '''
+@pragma('track-creation-locations')
+class Left {}
+
+@pragma('track-creation-locations')
+class Right {}
+''');
+      _write('kseq/lib/app.dart', '''
+import 'tracked.dart';
+
+final both = [Left(), Right()];
+void add() {
+  both.add('neither');
+}
+
+int inApp() {
+  return 0;
+}
+''');
+      await compareEdits([
+        () => _edit('kseq/lib/app.dart', 'return 0', 'return 1'),
+        () => _edit('kseq/lib/app.dart', 'return 1', 'return 2'),
+      ], options: () => ['--track-widget-creation']);
     });
 
     // The kernel names the constructors that a file's constants called, and the
@@ -3535,6 +3587,87 @@ final used = inPiece();
           () => _edit('kseq/lib/piece.dart', 'int inPiece', 'num inPiece'),
         ]);
         expect(states, ['module-fresh', 'module-kept', 'module-kept']);
+      });
+
+      // The front end copies default values and lists members of supertypes.
+      test('an edit of a library that takes over members of another', () async {
+        _write('kseq/lib/api.dart', '''
+class Pad {
+  const Pad(this.value);
+
+  final int value;
+}
+
+class Api {
+  Api([this.pad = const Pad(1)]);
+  factory Api.other([Pad pad]) = Api;
+
+  int call({Pad pad = const Pad(2)}) => pad.value;
+  int get after => 1;
+  final Pad pad;
+  int before = 0;
+}
+
+mixin Marked {
+  final pads = [const Pad(3)];
+  Pad mark([Pad pad = const Pad(4)]) => pad;
+}
+''');
+        _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+class Fake implements Api {
+  noSuchMethod(Invocation invocation) => null;
+}
+
+class Sub extends Api with Marked {
+  Sub([super.pad]);
+}
+
+class Mixed = Api with Marked;
+typedef Alias<T> = Api;
+final makers = [Api.new, Api.other, Mixed.new, Alias<int>.other];
+
+int inUser() {
+  return 0;
+}
+''');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/user.dart', 'return 0', 'return 1'),
+          () => _edit('kseq/lib/api.dart', 'after => 1', 'after => 2'),
+          () => _edit('kseq/lib/user.dart', 'return 1', 'return 2'),
+        ]);
+        expect(states, [
+          'module-fresh',
+          for (var i = 0; i < 3; i++) 'module-kept',
+        ]);
+      });
+
+      // What the transformer for `dart:ffi` adds for a mixin's body stands in
+      // the library that mixes it in.
+      test('an edit of a library that mixes in the use of dart:ffi', () async {
+        _write('kseq/lib/native.dart', '''
+import 'dart:ffi';
+
+int answer(int x) => x;
+
+mixin Native {
+  final callback = Pointer.fromFunction<Int32 Function(Int32)>(answer, 0);
+}
+''');
+        _write('kseq/lib/user.dart', '''
+import 'native.dart';
+
+class User with Native {}
+
+int inUser() {
+  return 0;
+}
+''');
+        await compareEdits([
+          () => _edit('kseq/lib/user.dart', 'return 0', 'return 1'),
+          () => _edit('kseq/lib/user.dart', 'return 1', 'return 2'),
+        ]);
       });
 
       // Libraries that import each other are one kernel, written again with

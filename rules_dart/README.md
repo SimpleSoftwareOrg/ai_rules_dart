@@ -1584,6 +1584,8 @@ Both run as persistent workers that keep state between requests:
   those), and writes the same bytes as a compile from scratch. Every input
   but the module's own sources must be as it was (the dependency outlines,
   the SDK, the options and the list of sources), or the module starts over.
+  A module that has a mixin which uses `dart:ffi`, or a class with
+  `@pragma('track-creation-locations')`, always compiles whole.
   The worker keeps several such modules, the least recently used going first
   once their estimated cost (what the module's first compile added to the
   worker, and at least 360 KB per source) passes 768 MB; the module in use

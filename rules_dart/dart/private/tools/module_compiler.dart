@@ -679,52 +679,62 @@ mixin _ProductRecording on VmTarget {
   }
 }
 
-/// Hides from the compile of a changed library what `--track-widget-creation`
-/// did to the libraries the front end reuses.
+/// Shows the libraries the front end reuses as a compile from scratch sees
+/// them while it infers the types of the libraries that changed.
 ///
-/// The tracker adds a parameter to the constructors of each widget class, and
-/// to widget factories, after the front end has inferred the types of all of a
-/// module's libraries. A library of the last compile has them already, so a
-/// tear-off of such a constructor (`WidgetA.new`) in a library that is compiled
-/// again had another type than in a compile from scratch. The parameters are
-/// taken off for as long as types are inferred.
-mixin _CreationLocationHiding on VmTarget {
+/// Once the types of all of a module's libraries are inferred, their constants
+/// are evaluated, and `--track-widget-creation` gives the constructors of each
+/// widget class, and widget factories, one more parameter. A library of the
+/// last compile has both behind it. A tear-off of such a constructor
+/// (`WidgetA.new`) in a library that is compiled again then had another type.
+/// A default value that it takes over (`super.child`, a mixin application, a
+/// redirecting factory, a `noSuchMethod` forwarder) was the evaluated constant
+/// with the creation location of the library it came from, and was missing
+/// from the constructors its own file calls in constants.
+///
+/// What else the tracker changes stays in function bodies, which no other
+/// library reads, but for [_addsCreationLocation].
+mixin _ReusedAsWritten on VmTarget {
   /// The tracker's name for the parameter, private in the SDK's
   /// `track_widget_constructor_locations.dart`.
   static const _parameter = r'$creationLocationd_0dea112b090073317d4';
 
-  final List<void Function()> _hidden = [];
+  /// Whether the libraries of this compile are kept for the next.
+  bool keepsLibraries = false;
 
-  /// Takes the tracker's parameters off [libraries].
-  void hideCreationLocations(Iterable<Library> libraries) {
-    void hide(FunctionNode function) {
-      if (hideNamedParameter(function, _parameter) case final show?) {
-        _hidden.add(show);
-      }
-    }
+  /// What puts the default values of a function back as they were written.
+  final Expando<void Function() Function()> _written = Expando();
 
+  final List<void Function()> _undo = [];
+
+  /// Shows [libraries], which the front end may reuse, as they were written.
+  void showAsWritten(Iterable<Library> libraries) {
     for (final library in libraries) {
-      for (final Procedure procedure in library.procedures) {
-        hide(procedure.function);
-      }
-      for (final Class declared in library.classes) {
-        for (final Constructor constructor in declared.constructors) {
-          hide(constructor.function);
-        }
-        for (final Procedure procedure in declared.procedures) {
-          if (procedure.isFactory) hide(procedure.function);
+      for (final FunctionNode function in _functionsOf(library)) {
+        if (_written[function] case final show?) _undo.add(show());
+        if (hideNamedParameter(function, _parameter) case final show?) {
+          _undo.add(show);
         }
       }
     }
   }
 
-  /// Puts back what [hideCreationLocations] took off.
-  void showCreationLocations() {
-    for (final show in _hidden) {
-      show();
+  /// Undoes [showAsWritten].
+  void showAsCompiled() {
+    for (final undo in _undo) {
+      undo();
     }
-    _hidden.clear();
+    _undo.clear();
   }
+
+  static Iterable<FunctionNode> _functionsOf(Library library) => [
+    for (final Procedure procedure in library.procedures) procedure.function,
+    for (final Class declared in library.classes) ...[
+      for (final Constructor constructor in declared.constructors)
+        constructor.function,
+      for (final Procedure procedure in declared.procedures) procedure.function,
+    ],
+  ];
 
   @override
   void performPreConstantEvaluationTransformations(
@@ -735,8 +745,15 @@ mixin _CreationLocationHiding on VmTarget {
     void Function(String msg)? logger,
     ChangedStructureNotifier? changedStructureNotifier,
   }) {
-    // Types are inferred; the tracker and the constant evaluator read them.
-    showCreationLocations();
+    // Types are inferred; the tracker and the constant evaluator come next.
+    showAsCompiled();
+    if (keepsLibraries) {
+      for (final library in libraries) {
+        for (final FunctionNode function in _functionsOf(library)) {
+          _written[function] = copyDefaultValues(function);
+        }
+      }
+    }
     super.performPreConstantEvaluationTransformations(
       component,
       coreTypes,
@@ -749,13 +766,53 @@ mixin _CreationLocationHiding on VmTarget {
 }
 
 class _RecordingVmTarget extends VmTarget
-    with _ProductRecording, _CreationLocationHiding {
+    with _ProductRecording, _ReusedAsWritten {
   _RecordingVmTarget(super.flags);
 }
 
 class _RecordingFlutterTarget extends FlutterTarget
-    with _ProductRecording, _CreationLocationHiding {
+    with _ProductRecording, _ReusedAsWritten {
   _RecordingFlutterTarget(super.flags);
+}
+
+/// Whether `--track-widget-creation` made a class of [library] implement
+/// `_HasCreationLocation` and gave it the field `_location`: a class with
+/// `@pragma('track-creation-locations')`, or `Widget` itself, whose superclass
+/// is not tracked. Two such classes have that interface in common, which
+/// decides the type of `[A(), B()]`, and the front end keeps interfaces and
+/// members of a library it reuses where [_ReusedAsWritten] does not reach.
+bool _addsCreationLocation(Library library) => library.classes.any(
+  (declared) => declared.implementedTypes.any(
+    (type) => type.classNode.name == '_HasCreationLocation',
+  ),
+);
+
+/// Whether a class of [library] that others can mix in uses `dart:ffi`. The
+/// body of a mixin is copied into each class that mixes it in, and the VM's
+/// transformer for `dart:ffi` numbers what it adds by the library it stands
+/// in, and refers to private fields it adds there: a copy of the transformed
+/// body has the numbers and fields of the wrong library.
+bool _mixesInFfi(Library library) {
+  final bool any = library.languageVersion.major < 3;
+  final finder = _FfiFinder();
+  for (final Class declared in library.classes) {
+    if (any || declared.isMixinDeclaration || declared.isMixinClass) {
+      declared.accept(finder);
+      if (finder.found) return true;
+    }
+  }
+  return false;
+}
+
+class _FfiFinder extends RecursiveVisitor {
+  bool found = false;
+
+  @override
+  void defaultMemberReference(Member node) {
+    found |=
+        '${node.enclosingLibrary.importUri}' == 'dart:ffi' ||
+        node.name.text.startsWith('_#ffi');
+  }
 }
 
 bool _hasAwaitFor(Library library) {
@@ -2050,10 +2107,9 @@ class Compiler {
         if (message.severity == fe.CfeSeverity.error) errors.add(message);
       };
       final compiler = state.incrementalCompiler!;
-      final target = state.options.target! as _CreationLocationHiding;
-      if (module != null && r.trackWidgetCreation) {
-        target.hideCreationLocations(module.libraries);
-      }
+      final target = state.options.target! as _ReusedAsWritten;
+      target.keepsLibraries = moduleId != null;
+      if (module != null) target.showAsWritten(module.libraries);
       final IncrementalCompilerResult result;
       // The libraries the front end reuses read the environment in the
       // compiles that built them, which the kept module recorded.
@@ -2072,7 +2128,7 @@ class Compiler {
           trackNeededDillLibraries: true,
         );
       } finally {
-        target.showCreationLocations();
+        target.showAsCompiled();
         state.options.onDiagnostic = null;
         if (recorder != null) {
           recorder.armed = false;
@@ -2199,10 +2255,7 @@ class Compiler {
           return 1;
         }
         if (bad.isNotEmpty && moduleId != null) {
-          _unkeepable[moduleId] = moduleKey!;
-          while (_unkeepable.length > _maxDropped) {
-            _unkeepable.remove(_unkeepable.keys.first);
-          }
+          _keepNoMore(moduleId, moduleKey!);
           return await _compile(r, digests, log, mode: _Mode.shared);
         }
         if (bad.isNotEmpty) {
@@ -2430,8 +2483,15 @@ class Compiler {
         timing?.lap('write');
         return 0;
       }
-      // A mistyped import, say, is corrected: the module can be kept again.
-      if (moduleId == null) _unkeepable.remove(r.output);
+      if (moduleKey != null &&
+          (own.any(_mixesInFfi) ||
+              r.trackWidgetCreation && own.any(_addsCreationLocation))) {
+        _keepNoMore(r.output!, moduleKey);
+        moduleId = null;
+      } else if (moduleId == null) {
+        // A mistyped import, say, is corrected: it can be kept again.
+        _unkeepable.remove(r.output);
+      }
       final Map<String, _Used> used = switch (lookedUp) {
         final Set<String> names => _usedOfDigests(
           r,
@@ -3218,6 +3278,15 @@ class Compiler {
     r.envKeys,
     targetLabel: r.label.isNotEmpty ? r.label : (r.output ?? ''),
   );
+
+  /// Compiles the module [id] as every other module is until its [key]
+  /// changes, or until it turns out that it can be kept.
+  void _keepNoMore(String id, String key) {
+    _unkeepable[id] = key;
+    while (_unkeepable.length > _maxDropped) {
+      _unkeepable.remove(_unkeepable.keys.first);
+    }
+  }
 
   /// Drops the kept module [id], if the worker keeps it, and records why
   /// for the timing line of its next request.
@@ -4788,7 +4857,12 @@ Uint8List _nativeAssetsKernel(String path) {
 /// library of the closure cost each request time in proportion to the
 /// closure, not to the module.
 ///
-/// The constructors a file's constants call are sorted too: the front end lists
+/// The members the front end adds (a `noSuchMethod` forwarder, say, or the
+/// tear-offs of a typedef) are sorted too: it goes by the members of another
+/// class, and lists those of a library it reuses in another order than those of
+/// one it compiles.
+///
+/// So are the constructors a file's constants call: the front end lists
 /// them as it evaluates the constants, and a constant that another library
 /// reads is evaluated earlier when that library is compiled as well.
 void _makeStable(
@@ -4808,6 +4882,13 @@ void _makeStable(
     all[i] = sorted[j];
   }
   component.problemsAsJson?.sort();
+  // Members are named in their order, and written in it too.
+  for (final Library library in sorted) {
+    _sortAdded(library.procedures);
+    for (final Class declared in library.classes) {
+      _sortAdded(declared.procedures);
+    }
+  }
   // Every library is named before any export list is sorted: references
   // sort by name, and a barrel sorts before the files it exports.
   for (final Library library in sorted) {
@@ -4823,6 +4904,28 @@ void _makeStable(
         source!.constantCoverageConstructors = inOrder.toSet();
       }
     }
+  }
+}
+
+/// Puts those of [procedures] that the front end added in one order, in the
+/// places they have among the declared ones.
+void _sortAdded(List<Procedure> procedures) {
+  final List<int> places = [
+    for (final (int i, Procedure procedure) in procedures.indexed)
+      if (procedure.stubKind != ProcedureStubKind.Regular ||
+          procedure.name.text.startsWith('_#'))
+        i,
+  ];
+  if (places.length < 2) return;
+  String key(Procedure procedure) => [
+    procedure.name.text,
+    procedure.name.library?.importUri ?? '',
+    procedure.kind.index,
+  ].join(' ');
+  final List<Procedure> added = [for (final int i in places) procedures[i]]
+    ..sort((a, b) => key(a).compareTo(key(b)));
+  for (final (int i, int place) in places.indexed) {
+    if (!identical(procedures[place], added[i])) procedures[place] = added[i];
   }
 }
 

@@ -15,6 +15,7 @@ library;
 import 'package:_fe_analyzer_shared/src/parser/listener.dart' show Listener;
 import 'package:_fe_analyzer_shared/src/scanner/token.dart' show Token;
 import 'package:kernel/ast.dart';
+import 'package:kernel/clone.dart' show CloneVisitorNotMembers;
 import 'package:kernel/target/targets.dart';
 
 /// The flags of a target that tracks widget creation locations when
@@ -42,6 +43,35 @@ void Function()? hideNamedParameter(FunctionNode function, String name) {
       if (parameter.name != name) parameter,
   ];
   return () => function.namedParameters = all;
+}
+
+/// Copies the default values of [function]'s parameters as they are now.
+/// Returns null when all are literals; otherwise what puts the copies in the
+/// place of the values the parameters have then, and returns what undoes it.
+void Function() Function()? copyDefaultValues(FunctionNode function) {
+  final copies = <VariableDeclaration, Expression>{};
+  for (final VariableDeclaration parameter in [
+    ...function.positionalParameters,
+    ...function.namedParameters,
+  ]) {
+    final Expression? value = parameter.initializer;
+    if (value == null || value is BasicLiteral || value is ConstantExpression) {
+      continue;
+    }
+    copies[parameter] = CloneVisitorNotMembers().cloneInContext(value)
+      ..parent = parameter;
+  }
+  if (copies.isEmpty) return null;
+  return () {
+    final values = <VariableDeclaration, Expression?>{};
+    copies.forEach((parameter, copy) {
+      values[parameter] = parameter.initializer;
+      parameter.initializer = copy;
+    });
+    return () => values.forEach((parameter, value) {
+      parameter.initializer = value;
+    });
+  };
 }
 
 /// A listener told when an `import` directive ends.
