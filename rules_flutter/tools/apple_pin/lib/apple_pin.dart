@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:apple_pin/src/app.dart';
 import 'package:apple_pin/src/check.dart';
+import 'package:apple_pin/src/lock.dart';
 import 'package:apple_pin/src/run.dart';
 import 'package:args/args.dart';
 import 'package:crypto/crypto.dart';
@@ -174,47 +175,12 @@ Future<int> _pin(
   if (!Directory(p.join(app.ios, 'Runner.xcodeproj')).existsSync()) {
     app.requirePinnable();
   }
-  final RandomAccessFile held = _hold(app);
+  final RandomAccessFile? held = holdApp(app);
   try {
     return await _pinHeld(app, out, target, options, env, toolDir, stopSignals);
   } finally {
-    held.closeSync();
+    held?.closeSync();
   }
-}
-
-/// Locks [app] for this pin: two at once would change the plugin list and `ios/Podfile.lock` under
-/// each other. The system frees the lock when the process ends, however it ends; the file stays.
-RandomAccessFile _hold(App app) {
-  final file = File(p.join(app.dir, '.dart_tool', 'apple_pin.lock'))
-    ..parent.createSync(recursive: true);
-  final RandomAccessFile held = file.openSync(mode: FileMode.append);
-  try {
-    held.lockSync();
-  } on FileSystemException catch (e) {
-    held.closeSync();
-
-    // What the systems say of a lock another process holds: EAGAIN (Linux, macOS), EACCES, and
-    // ERROR_LOCK_VIOLATION.
-    if (!const {11, 35, 13, 33}.contains(e.osError?.errorCode)) {
-      throw PinException('cannot lock ${file.path}: ${e.osError ?? e.message}');
-    }
-    var holder = '';
-    try {
-      holder = file.readAsStringSync().trim();
-    } on FileSystemException {
-      // Windows does not let another process read a locked file.
-    }
-    throw PinException(
-      'another pin of ${app.dir} is running${holder.isEmpty ? '' : ' (process $holder)'}. This one '
-      'changed nothing; pin again when that one has ended',
-    );
-  }
-  held
-    ..truncateSync(0)
-    ..setPositionSync(0)
-    ..writeStringSync('$pid\n')
-    ..flushSync();
-  return held;
 }
 
 Future<int> _pinHeld(
@@ -310,11 +276,12 @@ Future<int> _pinHeld(
     if (swiftpmPlugins.isNotEmpty) pluginList = app.turnSwiftPackageManagerOn();
     pluginsRead = _textOf(app.pluginsFile);
     final newModel = File(await run.run(mode, scratch));
-    // Another pin is kept out; `flutter pub get` is not.
+    // Another pin is kept out where the file system has locks; `flutter pub get` is not.
     if (_textOf(app.pluginsFile) != pluginsRead) {
       throw PinException(
         '${app.pluginsFile}, which says what CocoaPods installs, changed while this pin ran: '
-        '`flutter pub get` of this app ran beside it. The model stays as it was; pin again',
+        '`flutter pub get` of this app, or a pin on another machine, ran beside it. The model stays as '
+        'it was; pin again',
       );
     }
     final newLock = File(p.join(p.dirname(newModel.path), 'Podfile.lock'));

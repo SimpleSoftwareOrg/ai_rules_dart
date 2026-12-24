@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:apple_pin/apple_pin.dart';
 import 'package:apple_pin/src/app.dart';
+import 'package:apple_pin/src/lock.dart';
 import 'package:apple_pin/src/run.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
@@ -113,6 +114,41 @@ class _Said implements Stdout {
   void writeln([Object? object = '']) => lines.add('$object');
 
   @override
+  void add(List<int> data) {}
+
+  @override
+  Future<void> get done => Future.value();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The lock file on a file system that answers a lock with [error].
+class _Unlockable implements File, RandomAccessFile {
+  _Unlockable(this.path, this.error);
+
+  @override
+  final String path;
+
+  final int error;
+
+  @override
+  Directory get parent => Directory(p.dirname(path));
+
+  @override
+  RandomAccessFile openSync({FileMode mode = FileMode.read}) => this;
+
+  @override
+  void lockSync([
+    FileLock mode = FileLock.exclusive,
+    int start = 0,
+    int end = -1,
+  ]) => throw FileSystemException('lock failed', path, OSError('', error));
+
+  @override
+  void closeSync() {}
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -126,7 +162,18 @@ void main() {
     _flutter = p.join(_root.path, 'flutter');
     _writeApp();
   });
-  tearDown(() => _root.deleteSync(recursive: true));
+  tearDown(() async {
+    // Windows closes the files of an ended process a moment after its exit code is there.
+    for (var tries = Platform.isWindows ? 50 : 1; ; tries--) {
+      try {
+        _root.deleteSync(recursive: true);
+        return;
+      } on FileSystemException {
+        if (tries == 1) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+  });
 
   test('the app names its Flutter SDK, pub cache and plugins', () {
     final app = App(_app);
@@ -157,9 +204,9 @@ void main() {
     expect(
       app.setUpPodfile(_flutter).map((path) => p.relative(path, from: _app)),
       [
-        'ios/Podfile',
-        'ios/Flutter/Debug.xcconfig',
-        'ios/Flutter/Release.xcconfig',
+        p.join('ios', 'Podfile'),
+        p.join('ios', 'Flutter', 'Debug.xcconfig'),
+        p.join('ios', 'Flutter', 'Release.xcconfig'),
       ],
     );
     expect(File(app.podfile).readAsStringSync(), '# the template\n');
@@ -297,7 +344,7 @@ done
       });
       // What `flutter pub get` wrote is back.
       expect(list().readAsStringSync(), before);
-    });
+    }, testOn: '!windows');
 
     File podfileLock() => File(p.join(_app, 'ios', 'Podfile.lock'));
 
@@ -336,7 +383,7 @@ done
         expect(podfileLock().readAsStringSync(), lockBefore, reason: then);
         expect(model().readAsStringSync(), modelBefore);
       }
-    });
+    }, testOn: '!windows');
 
     test('a stopped pin ends its container before it puts the files back', () async {
       final String before = writeMixedApp();
@@ -387,7 +434,7 @@ esac
       await Future<void>.delayed(const Duration(milliseconds: 1500));
       expect(list().readAsStringSync(), before);
       expect(podfileLock().readAsStringSync(), lockBefore);
-    });
+    }, testOn: '!windows');
 
     test('a closed terminal stops a pin as Ctrl-C does', () async {
       final String before = writeMixedApp();
@@ -413,6 +460,7 @@ esac
         await signals.close();
         expect(seen, {'first': before, 'last': before});
       },
+      testOn: '!windows',
     );
 
     test('a second pin of the app changes nothing and says who runs', () async {
@@ -453,7 +501,10 @@ void main() {
           stderr: () => _Said(said),
         );
         expect(code, 1);
-        expect(said.single, contains('(process ${other.pid})'));
+        expect(said.single, contains('another pin of $_app is running'));
+        if (!Platform.isWindows) {
+          expect(said.single, contains('(process ${other.pid})'));
+        }
         expect(list().readAsStringSync(), before);
         expect(podfileLock().readAsStringSync(), lockBefore);
         expect(model().readAsStringSync(), modelBefore);
@@ -463,9 +514,76 @@ void main() {
       }
 
       // The other one is gone, however it ended: its lock is too.
+      if (Platform.isWindows) return;
       await listThePodfileReads();
       expect(File(held).readAsStringSync(), '$pid\n');
     });
+
+    test('a lock file that cannot be written ends the pin with its path and the cause', () async {
+      final String before = writeMixedApp();
+      _write(p.join(_root.path, 'tool', 'pin.rb'), '');
+      final String tool = p.join(_app, '.dart_tool');
+      final String held = p.join(tool, 'apple_pin.lock');
+      Future<List<String>> pin() async {
+        final said = <String>[];
+        final int code = await IOOverrides.runZoned(
+          () => applePin(
+            ['--local', '--app', 'app'],
+            environment: {
+              ..._env,
+              'APPLE_PIN_TOOL_DIR': p.join(_root.path, 'tool'),
+            },
+          ),
+          stderr: () => _Said(said),
+        );
+        expect(code, 1);
+        expect(list().readAsStringSync(), before);
+        return said;
+      }
+
+      // A directory where the file belongs, and a file where its directory does: refused on every
+      // system and to every user, as a read-only `.dart_tool` is to most.
+      Directory(held).createSync(recursive: true);
+      expect(
+        (await pin()).single,
+        matches(
+          RegExp('cannot lock the app with ${RegExp.escape(held)}: [^.]+'),
+        ),
+      );
+      Directory(tool).deleteSync(recursive: true);
+      _write(tool, '');
+      expect((await pin()).single, contains('cannot lock the app with $held'));
+    });
+
+    test(
+      'a file system without locks pins, and says what is missing',
+      () async {
+        final String before = writeMixedApp();
+        Future<List<String>> pin(int error, {int exitCode = 0}) async {
+          final said = <String>[];
+          await IOOverrides.runZoned(
+            () => listThePodfileReads(exitCode: exitCode),
+            createFile: (path) => p.basename(path) == 'apple_pin.lock'
+                ? _Unlockable(path, error)
+                : Zone.root.run(() => File(path)),
+            stderr: () => _Said(said),
+          );
+          expect(list().readAsStringSync(), before);
+          return said.where((line) => line.contains('apple_pin.lock')).toList();
+        }
+
+        final noLocks = Platform.isMacOS ? 77 : 37;
+        expect((await pin(noLocks)).single, contains('has no locks'));
+        expect(model().readAsStringSync(), isNot(contains('url_launcher_ios')));
+
+        // EIO: something is wrong, and a pin does not go on.
+        expect(
+          (await pin(5, exitCode: 1)).single,
+          contains('cannot lock the app with'),
+        );
+      },
+      testOn: '!windows',
+    );
 
     test('a pin writes nothing when `flutter pub get` wrote the plugin list beside it', () async {
       final String before = writeMixedApp();
@@ -480,7 +598,7 @@ void main() {
       expect(model().readAsStringSync(), modelBefore);
       expect(list().readAsStringSync(), before);
       expect(podfileLock().readAsStringSync(), lockBefore);
-    });
+    }, testOn: '!windows');
 
     test('without the file, or with SwiftPM off in the pubspec, every plugin stays a pod', () async {
       const off = {'ios': false, 'macos': false};
@@ -498,7 +616,7 @@ void main() {
         (await listThePodfileReads())['swift_package_manager_enabled'],
         off,
       );
-    });
+    }, testOn: '!windows');
 
     test('the pin knows the plugins that have a Package.swift', () {
       writeMixedApp();
@@ -507,6 +625,40 @@ void main() {
         'url_launcher_ios',
       });
     });
+  });
+
+  test('the number of a lock error means what it means on that system', () {
+    const Map<String, Map<LockRefusal, List<int>>> numbers = {
+      'linux': {
+        LockRefusal.held: [11, 13],
+        LockRefusal.unsupported: [37, 95],
+        // 35 is EDEADLK here; 45, 77 and 102 are other errors.
+        LockRefusal.other: [5, 9, 28, 35, 45, 77, 102],
+      },
+      'macos': {
+        LockRefusal.held: [13, 35],
+        LockRefusal.unsupported: [45, 77, 102],
+        // 11 is EDEADLK here.
+        LockRefusal.other: [5, 9, 11, 28, 37, 95],
+      },
+      'windows': {
+        LockRefusal.held: [33],
+        LockRefusal.unsupported: [50],
+        LockRefusal.other: [5, 11, 35, 37],
+      },
+    };
+    numbers.forEach((system, refusals) {
+      refusals.forEach((refusal, errors) {
+        for (final error in errors) {
+          expect(
+            lockRefusal(error, system),
+            refusal,
+            reason: '$error on $system',
+          );
+        }
+      });
+    });
+    expect(lockRefusal(null, 'linux'), LockRefusal.other);
   });
 
   test('--check refuses a model of another schema', () async {

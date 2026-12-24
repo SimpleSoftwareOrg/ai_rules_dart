@@ -360,12 +360,31 @@ def pod_library(name, pod, model, store, visibility = None, tags = []):
             bundle_name = module,
             bundle_id = "org.cocoapods." + _bundle_id(module),
             families = ["iphone", "ipad"],
-            infoplists = ["gen/%s-Info.plist" % name],
+            infoplists = framework_infoplists(name),
             minimum_os_version = model["min_os"],
             deps = [":" + name],
             frameworks = [model["deps"][d]["label"] + ".framework" for d in pod["framework_deps"]],
             tags = ["manual"],
         )
+
+def framework_infoplists(name):
+    """The parts of the `Info.plist` of a pod's framework.
+
+    Xcode adds `UIRequiredDeviceCapabilities = [arm64]` to a framework it builds for a device, and
+    nothing for the simulator; rules_apple adds nothing. It is added in release and profile, where the
+    only pod frameworks are those of FFI plugins. A debug build is not for the App Store and stays as
+    it was.
+
+    Args:
+        name: The pod target's name in the model.
+
+    Returns:
+        The labels, a `select` over the platform and the mode.
+    """
+    return ["gen/%s-Info.plist" % name] + select({
+        Label("//flutter/private:ios_device_opt"): [Label("//flutter/private/apple_model:DeviceCapabilities.plist")],
+        "//conditions:default": [],
+    })
 
 def pod_targets(name, model):
     """Declares the targets of every pod of one source repository.

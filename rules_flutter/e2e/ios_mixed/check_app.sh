@@ -92,6 +92,8 @@ device() {
   embedded app_device
   nm -gU "$app/Frameworks/sum_ffi.framework/sum_ffi" | grep -q ' _sum_ffi_sum$' || fail "sum_ffi.framework does not export sum_ffi_sum"
   echo "sum_ffi.framework exports sum_ffi_sum"
+  [ "$(plutil -extract UIRequiredDeviceCapabilities json -o - "$app/Frameworks/sum_ffi.framework/Info.plist")" = '["arm64"]' ] || fail "the Info.plist of sum_ffi.framework has no UIRequiredDeviceCapabilities [arm64], as stock's has"
+  echo "sum_ffi.framework requires arm64"
   if nm "$app/app_device" 2> /dev/null | grep -q ' _sum_ffi_sum$'; then fail "the app binary has sum_ffi's code too"; fi
 }
 

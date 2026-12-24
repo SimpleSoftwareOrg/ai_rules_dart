@@ -13,6 +13,12 @@ exports_files(
     ],
 )
 
+# What Xcode adds to the Info.plist of a framework for a device (targets.bzl, `framework_infoplists`).
+exports_files(
+    ["DeviceCapabilities.plist"],
+    visibility = ["//visibility:public"],
+)
+
 # The setting an app with a model is built under is `//flutter/private/settings:plugins_from_model`: it is
 # a key of every plugin package's selects, and lives in the package their other keys live in.
 
