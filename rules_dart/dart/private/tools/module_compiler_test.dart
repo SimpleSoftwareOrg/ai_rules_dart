@@ -308,7 +308,14 @@ bool _rerunsAfter(
   _compile(_digestArgs(user, deps: deps, digestDeps: ['core']));
   edit();
   _compile(_digestArgs('core', out: 'edited', shards: shards));
-  final Set<String> unused = _unused(user);
+  return _usedInputChanged(_unused(user), deps);
+}
+
+/// Whether an input that [unused], the list of a compile against `out`, does
+/// not name differs in `edited`: the outlines of [deps] and each digest file
+/// of `core`. Bazel compares the inputs the last run used, so it notices a
+/// used file that is gone, and never a file that is new.
+bool _usedInputChanged(Set<String> unused, List<String> deps) {
   final changed = <String>{
     for (final String dep in deps)
       if (!_sameTree('out/$dep.koutline', 'edited/$dep.koutline'))
@@ -316,15 +323,12 @@ bool _rerunsAfter(
   };
   final Map<String, List<int>> before = _tree('out/core.klib');
   final Map<String, List<int>> after = _tree('edited/core.klib');
-  for (final String file in {...before.keys, ...after.keys}) {
-    final List<int>? a = before[file];
-    final List<int>? b = after[file];
-    if (a == null || b == null) {
-      // A new or deleted file changes the action's inputs themselves.
-      return true;
+  before.forEach((file, bytes) {
+    final List<int>? now = after[file];
+    if (now == null || !_sameBytes(bytes, now)) {
+      changed.add('out/core.klib/$file');
     }
-    if (!_sameBytes(a, b)) changed.add('out/core.klib/$file');
-  }
+  });
   return changed.difference(unused).isNotEmpty;
 }
 
@@ -4600,7 +4604,7 @@ Object useC() => makeB();
           'k\tconst\tpackage:core/a.dart\tcore/lib/core.dart',
         ]),
       );
-      expect(_text('out/core.klib/.extensions'), '');
+      expect(_text('out/core.klib/.extensions'), '.packages\tcore\n');
     });
 
     test('change for an edit to the outline of their library only', () {
@@ -4694,7 +4698,7 @@ Object useC() => makeB();
         'core/lib/c.dart',
         'core/lib/core.dart',
       });
-      expect(unused, isNot(contains('out/core.klib/.libraries')));
+      expect(unused, contains('out/core.klib/.libraries'));
       expect(unused, isNot(contains('out/core.klib/.extensions')));
       // The shards of the names it looks up are used; the others are not.
       final Set<int> looked = {
@@ -5056,6 +5060,28 @@ int useTag() => 'x'.tag();
         );
       });
 
+      test('its barrel hiding an extension it uses', () {
+        _append('core/lib/b.dart', '''
+extension Doubled on int {
+  int get doubled => this * 2;
+}
+''');
+        _write('user/lib/user.dart', '''
+import 'package:core/core.dart';
+
+int two() => 1.doubled;
+''');
+        expectRerun(
+          'user',
+          () => _edit(
+            'core/lib/core.dart',
+            "export 'b.dart';",
+            "export 'b.dart' hide Doubled;",
+          ),
+          expected: _Recompiled.fails,
+        );
+      });
+
       test('a new name in a library it re-exports', () {
         _write('user/lib/user.dart', '''
 export 'package:core/core.dart';
@@ -5068,6 +5094,439 @@ int own() => 1;
           expected: _Recompiled.changed,
         );
       });
+    });
+
+    // A source `core` gains or loses is an input Bazel adds or drops, and no
+    // dependant reads the list of them. The dependant is a library and then a
+    // program's entry, which must not leave the library out.
+    for (final entry in [false, true]) {
+      group('${entry ? 'an entry' : 'a library'}, after', () {
+        const deps = ['core', 'other'];
+
+        List<String> args(String out) => entry
+            ? [
+                ..._entryArgs('user/lib/user.dart', deps: deps, out: out),
+                '--input-library-digests',
+                '$out/core.koutline',
+                '$out/core.klib',
+              ]
+            : _digestArgs('user', deps: deps, digestDeps: ['core'], out: out);
+
+        /// Whether Bazel compiles the dependant [text] again after [edit],
+        /// which gives `core` [after] name shards in place of [before].
+        /// When it does not, a compile must give the same bytes.
+        bool reruns(
+          String text,
+          void Function() edit, {
+          int before = 64,
+          int after = 64,
+        }) {
+          _write('user/lib/user.dart', text);
+          _compile(_digestArgs('core', shards: before));
+          _compile(args('out'));
+          edit();
+          _compile(_digestArgs('core', out: 'edited', shards: after));
+          final name = entry ? 'entry' : 'user';
+          final bool rerun = _usedInputChanged(_unused(name), deps);
+          final bool same =
+              _run(args('edited')).exitCode == 0 &&
+              _sameTree('out/$name.kmod', 'edited/$name.kmod');
+          expect(rerun || same, isTrue, reason: 'Bazel would keep a stale one');
+          expect(rerun, !same, reason: 'Bazel would rerun it for nothing');
+          return rerun;
+        }
+
+        setUp(() {
+          _write('other/lib/other.dart', 'int bar() => 1;\n');
+          for (final out in ['out', 'edited']) {
+            _compile(_moduleArgs('other', out: out));
+          }
+        });
+
+        const usesA = '''
+import 'package:core/core.dart';
+import 'package:other/other.dart';
+
+void main() => print(const A().one + bar());
+''';
+
+        test('a new file', () {
+          expect(
+            reruns(
+              usesA,
+              () => _write('core/lib/new.dart', 'int addedFunction() => 2;\n'),
+            ),
+            isFalse,
+          );
+        });
+
+        test('a removed file', () {
+          _write('core/lib/new.dart', 'int addedFunction() => 2;\n');
+          expect(
+            reruns(
+              usesA,
+              () => File('${_ws.path}/core/lib/new.dart').deleteSync(),
+            ),
+            isFalse,
+          );
+        });
+
+        void export(String text) {
+          _write('core/lib/new.dart', text);
+          _append('core/lib/core.dart', "export 'new.dart';\n");
+        }
+
+        test('a new file its barrel exports', () {
+          expect(
+            reruns(usesA, () => export('int addedFunction() => 2;\n')),
+            isFalse,
+          );
+        });
+
+        test('a new file whose export makes a name ambiguous', () {
+          expect(reruns(usesA, () => export('int bar() => 2;\n')), isTrue);
+        });
+
+        // `bar` is in shard 10 of 16 and 26 of 32, and none of the names
+        // looked up in `core` changes its shard: only the number of shards
+        // in shard 10 tells that `bar` is now in another.
+        for (final (int before, int after) in [(16, 32), (32, 16), (1, 16)]) {
+          test('$before name shards became $after', () {
+            expect(
+              reruns(
+                usesA,
+                () => export('int bar() => 2;\n'),
+                before: before,
+                after: after,
+              ),
+              isTrue,
+            );
+          });
+        }
+
+        const removals = {
+          'uses': ('a.dart', 'const A().one'),
+          'imports only': ('b.dart', '1'),
+          'imports only, with no declaration': ('empty.dart', '1'),
+          'uses through a barrel': ('core.dart', 'const A().one'),
+        };
+        removals.forEach((String how, (String, String) of) {
+          final (String file, String value) = of;
+          test('the removal of a file it $how', () {
+            _write('core/lib/empty.dart', '');
+            // Nothing in `core` needs it, so that `core` itself compiles.
+            if (file != 'core.dart') {
+              File('${_ws.path}/core/lib/core.dart').deleteSync();
+              File('${_ws.path}/core/lib/c.dart').deleteSync();
+            }
+            expect(
+              reruns("import 'package:core/$file';\n\n"
+                  'void main() => print($value);\n', () {
+                if (file == 'a.dart') {
+                  File('${_ws.path}/core/lib/a_part.dart').deleteSync();
+                }
+                File('${_ws.path}/core/lib/$file').deleteSync();
+              }),
+              isTrue,
+            );
+          });
+        });
+
+        test('its barrel hides an extension it uses', () {
+          _append('core/lib/b.dart', '''
+extension Doubled on int {
+  int get doubled => this * 2;
+}
+''');
+          expect(
+            reruns(
+              '''
+import 'package:core/core.dart';
+
+void main() => print(const A().one.doubled);
+''',
+              () => _edit(
+                'core/lib/core.dart',
+                "export 'b.dart';",
+                "export 'b.dart' hide Doubled;",
+              ),
+            ),
+            isTrue,
+          );
+        });
+      });
+    }
+
+    // `low` and `high` are two libraries of one package, and `high` depends
+    // on `low`: a file both list is compiled by `low` alone, so `high` must
+    // run again when `low` gains or loses it, whatever it uses of `low`.
+    group('a library runs again when a dependency', () {
+      /// The request of `low` or `high`: the files [lib] of package `core`,
+      /// against [deps], with the digests of those in [digestDeps].
+      List<String> args(
+        String name,
+        List<String> lib,
+        String out, {
+        List<String> deps = const [],
+        List<String> digestDeps = const [],
+        List<String> extra = const [],
+      }) => [
+        ..._common('$out/$name.package_config.json', ['core', 'other']),
+        for (final String dep in deps) ...[
+          '--input-kmod',
+          '$out/$dep.koutline',
+        ],
+        for (final String file in lib) ...[
+          '--source',
+          'package:core/$file',
+          '--input-source',
+          'core/lib/$file',
+          '--library-digest',
+          'core/lib/$file',
+        ],
+        '--output',
+        '$out/$name.kmod',
+        '--output-outline',
+        '$out/$name.koutline',
+        '--output-library-digests',
+        '$out/$name.klib',
+        '--name-shards',
+        '64',
+        '--excluded-output',
+        '$out/$name.excluded',
+        '--unused-inputs-list',
+        '$out/$name.unused',
+        for (final String dep in digestDeps) ...[
+          '--input-library-digests',
+          '$out/$dep.koutline',
+          '$out/$dep.klib',
+        ],
+        ...extra,
+      ];
+
+      /// Whether an input of [name] that it does not name as unused changed:
+      /// the outlines of [deps], and the digests of [digestDeps].
+      bool reruns(String name, List<String> deps, List<String> digestDeps) {
+        final Set<String> unused = _unused(name);
+        bool changed(String input) =>
+            !unused.contains('out/$input') &&
+            !_sameTree('out/$input', 'edited/$input');
+        bool changedFile(String root) {
+          final Map<String, List<int>> after = _tree('edited/$root');
+          return _tree('out/$root').entries.any((entry) {
+            final List<int>? now = after[entry.key];
+            return !unused.contains('out/$root/${entry.key}') &&
+                (now == null || !_sameBytes(entry.value, now));
+          });
+        }
+
+        return deps.any((dep) => changed('$dep.koutline')) ||
+            digestDeps.any((dep) => changedFile('$dep.klib'));
+      }
+
+      setUp(() {
+        _write('core/lib/shared.dart', 'int inBoth() => 1;\n');
+        _write('core/lib/uses.dart', """
+import 'a.dart';
+
+int high() => const A().one;
+""");
+        _write('core/lib/alone.dart', 'int high() => 1;\n');
+      });
+
+      const some = ['a.dart', 'a_part.dart'];
+      const both = [...some, 'shared.dart'];
+      for (final digests in [true, false]) {
+        for (final (String how, String file) in [
+          ('it uses', 'uses.dart'),
+          ('it does not use', 'alone.dart'),
+        ]) {
+          for (final (String what, List<String> before, List<String> after) in [
+            ('loses', both, some),
+            ('gains', some, both),
+          ]) {
+            test('$how $what a source both list'
+                '${digests ? '' : ', with no library digests'}', () {
+              final digestDeps = [if (digests) 'low'];
+              List<String> high(String out) => args(
+                'high',
+                ['shared.dart', file],
+                out,
+                deps: ['low'],
+                digestDeps: digestDeps,
+              );
+              _compile(args('low', before, 'out'));
+              _compile(high('out'));
+              _compile(args('low', after, 'edited'));
+              expect(reruns('high', ['low'], digestDeps), isTrue);
+              _compile(high('edited'));
+              expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+            });
+          }
+        }
+      }
+
+      test('carried by the outline of another loses a source both list', () {
+        _write('other/lib/other.dart', """
+import 'package:core/a.dart';
+
+A make() => const A();
+""");
+        const closed = ['--write-closure'];
+        void compile(String out, List<String> low) {
+          _compile(args('low', low, out, extra: closed));
+          _compile(
+            _moduleArgs('other', deps: ['low'], out: out, extra: closed),
+          );
+          _compile(
+            args('high', ['shared.dart', 'alone.dart'], out, deps: ['other']),
+          );
+        }
+
+        compile('out', both);
+        compile('edited', some);
+        expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+        expect(reruns('high', ['other'], []), isTrue);
+      });
+
+      test('whose outline it carries gains a file it does not use', () {
+        // The outline of `user` holds a copy of the whole outline of `core`.
+        _write('user/lib/user.dart', """
+import 'package:core/a.dart';
+
+A make() => const A();
+""");
+        List<String> user(String out) => [
+          ..._digestArgs('user', deps: ['low'], digestDeps: ['low'], out: out),
+          '--write-closure',
+        ];
+        const closed = ['--write-closure'];
+        _compile(args('low', some, 'out', extra: closed));
+        _compile(user('out'));
+        _compile(args('low', both, 'edited', extra: closed));
+        _compile(user('edited'));
+        expect(_sameTree('out/user.koutline', 'edited/user.koutline'), isFalse);
+        expect(reruns('user', ['low'], ['low']), isTrue);
+      });
+
+      // A merged import cycle is one module of several packages.
+      group('of several packages', () {
+        List<String> ofOther(List<String> files) => [
+          for (final file in files) ...[
+            '--source',
+            'package:other/$file',
+            '--input-source',
+            'other/lib/$file',
+            '--library-digest',
+            'other/lib/$file',
+          ],
+        ];
+        List<String> two(String out, List<String> other) => [
+          ...args('low', some, out),
+          ...ofOther(other),
+        ];
+        List<String> high(String out, String user) => [
+          ...args('high', [], out, deps: ['low'], digestDeps: ['low']),
+          ...ofOther(['other.dart', user]),
+        ];
+
+        setUp(() {
+          _write('other/lib/own.dart', 'int own() => 1;\n');
+          _write('other/lib/other.dart', 'int other() => 1;\n');
+          _write('other/lib/user.dart', 'int user() => 1;\n');
+          _write('other/lib/uses.dart', """
+import 'package:core/a.dart';
+
+int uses() => const A().one;
+""");
+        });
+
+        test('gains a source both list', () {
+          _compile(two('out', ['own.dart']));
+          _compile(high('out', 'user.dart'));
+          _compile(two('edited', ['own.dart', 'other.dart']));
+          _compile(high('edited', 'user.dart'));
+          expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+          expect(reruns('high', ['low'], ['low']), isTrue);
+        });
+
+        test('it uses gains its first file of a package, which both list', () {
+          _compile(two('out', []));
+          _compile(high('out', 'uses.dart'));
+          expect(_text('out/low.klib/.extensions'), '.packages\tcore\n');
+          _compile(two('edited', ['other.dart']));
+          expect(
+            _text('edited/low.klib/.extensions'),
+            '.packages\tcore\tother\n',
+          );
+          _compile(high('edited', 'uses.dart'));
+          expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+          expect(reruns('high', ['low'], ['low']), isTrue);
+        });
+      });
+
+      // The point of the digests: another package's new file reruns nothing.
+      test('of its own package gains a file, and of another does not', () {
+        for (final name in ['low', 'user']) {
+          _write('user/lib/user.dart', """
+import 'package:core/a.dart';
+
+int one() => const A().one;
+""");
+          List<String> dependant(String out) => name == 'user'
+              ? _digestArgs(
+                  'user',
+                  deps: ['low'],
+                  digestDeps: ['low'],
+                  out: out,
+                )
+              : args(
+                  'high',
+                  ['uses.dart'],
+                  out,
+                  deps: ['low'],
+                  digestDeps: ['low'],
+                );
+          _compile(args('low', some, 'out'));
+          _compile(dependant('out'));
+          _compile(args('low', both, 'edited'));
+          expect(
+            reruns(name == 'user' ? 'user' : 'high', ['low'], ['low']),
+            name != 'user',
+          );
+        }
+      });
+    });
+
+    test('an entry whose main a library re-exports sees it move', () {
+      _write('core/lib/main1.dart', "void main() => print('one');\n");
+      _write('core/lib/main2.dart', "void main() => print('two');\n");
+      _write('core/lib/app.dart', "export 'mains.dart';\n");
+      _write('core/lib/mains.dart', "export 'main1.dart';\n");
+      List<String> args(String out) => [
+        ..._common('$out/entry.package_config.json', ['core']),
+        '--input-kmod',
+        '$out/core.koutline',
+        '--input-library-digests',
+        '$out/core.koutline',
+        '$out/core.klib',
+        '--source',
+        'package:core/app.dart',
+        '--no-drop',
+        '--output',
+        '$out/entry.kmod',
+        '--excluded-output',
+        '$out/entry.excluded',
+        '--unused-inputs-list',
+        '$out/entry.unused',
+      ];
+      _compile(_digestArgs('core'));
+      _compile(args('out'));
+      _edit('core/lib/mains.dart', 'main1', 'main2');
+      _compile(_digestArgs('core', out: 'edited'));
+      _compile(args('edited'));
+      expect(_sameTree('out/entry.kmod', 'edited/entry.kmod'), isFalse);
+      expect(_usedInputChanged(_unused('entry'), ['core']), isTrue);
     });
 
     // The edits a barrel's importer that uses `a.dart` alone need not see.
@@ -5123,6 +5582,7 @@ void main() => print(useA());
           isFalse,
         );
         final List<String> names = _text('out/core.klib/.names/0').split('\n');
+        expect(names.first, '.shards\t1');
         expect(
           names,
           contains('k\tconst\tpackage:core/a.dart\tcore/lib/a.dart'),

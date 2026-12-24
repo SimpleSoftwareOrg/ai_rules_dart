@@ -36,7 +36,8 @@ def _find_action(env, mnemonics):
     return found[0] if found else None
 
 def _input_paths(action):
-    return [f.path for f in action.inputs.to_list()] if action else []
+    """The action's inputs, without the library digests, which end in the path of the source they digest."""
+    return [f.path for f in action.inputs.to_list() if ".klib/" not in f.path] if action else []
 
 def _assert_no_path_contains(env, paths, forbidden_substrings, context):
     for sub in forbidden_substrings:

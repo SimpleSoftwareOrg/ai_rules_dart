@@ -1,0 +1,52 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+# `low`, and each library over it, list `both.dart`: a source that a library
+# and its dependency list is compiled by the dependency only. `e2e.yaml` takes
+# it from `low`, and the libraries over it must compile it then. `low` has
+# enough other sources that its exported names are in many shards, so that
+# none of them tells.
+[genrule(
+    name = "filler_%d" % i,
+    outs = ["lib/filler_%d.dart" % i],
+    cmd = "echo 'int filler%d() => %d;' > $@" % (i, i),
+) for i in range(30)]
+
+flutter_library(
+    name = "low",
+    package_name = "split",
+    srcs = [
+        "lib/both.dart",  # low
+        "lib/low.dart",
+    ] + ["lib/filler_%d.dart" % i for i in range(30)],
+    deps = ["@deps//:flutter"],
+)
+
+[flutter_library(
+    name = name,
+    package_name = "split",
+    srcs = [
+        "lib/both.dart",
+        "lib/%s.dart" % name,
+    ],
+    deps = [
+        ":low",
+        "@deps//:flutter",
+    ],
+) for name in [
+    "uses_low",
+    "uses_nothing",
+]]
+
+[flutter_test(
+    name = name + "_test",
+    package_name = "split",
+    main = "test/%s_test.dart" % name,
+    deps = [
+        ":" + name,
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+) for name in [
+    "uses_low",
+    "uses_nothing",
+]]

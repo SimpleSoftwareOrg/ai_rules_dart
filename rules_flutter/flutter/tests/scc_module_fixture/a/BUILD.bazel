@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_package_member")
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_package_member")
 
 # One member of the cycle `../BUILD.bazel` merges: its own package and `lib/` root.
 dart_package_member(
@@ -7,6 +7,16 @@ dart_package_member(
     srcs = ["lib/a.dart"],
     tags = ["manual"],
     visibility = ["//flutter/tests:__subpackages__"],
+)
+
+# A library of the member's package over the merged cycle.
+dart_library(
+    name = "over",
+    package_name = "scc_module_a",
+    srcs = ["lib/over.dart"],
+    tags = ["manual"],
+    visibility = ["//flutter/tests:__subpackages__"],
+    deps = ["//flutter/tests/scc_module_fixture:merged"],
 )
 
 exports_files(

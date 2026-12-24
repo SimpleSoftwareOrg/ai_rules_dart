@@ -72,7 +72,8 @@ def _paths(action):
     return [f.path for f in action.inputs.to_list()]
 
 def _short_paths(action):
-    return [f.short_path for f in action.inputs.to_list()]
+    """The action's inputs, without the library digests, which end in the path of the source they digest."""
+    return [f.short_path for f in action.inputs.to_list() if ".klib/" not in f.short_path]
 
 def _request_argv(actions, action):
     """The request of a module compile: its `argv`, followed by the lines of its `--closure-file`."""

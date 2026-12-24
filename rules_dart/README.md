@@ -426,6 +426,10 @@ links in only the `.kmod` kernels its imports reach, so a library no executable
 imports is never linked. Editing a leaf library recompiles that library and the
 dependents that reach its changed outline, not every test or kernel binary in the
 repository, and `package:test` is compiled once rather than once per test.
+Adding a file to a library recompiles that library only, in most cases. Its
+dependents compile again too when it has fewer than 16 sources and the file
+declares a public name, when the count of its sources passes a power of two, when
+the file's names may be ones they look up, and when they are of the same package.
 
 One source belongs to one target, with one exception for the entry point: an
 executable whose `main` a library in its own `deps` lists (a `dart_library`

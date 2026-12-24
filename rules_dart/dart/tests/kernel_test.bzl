@@ -1519,6 +1519,11 @@ def _entry_unused_inputs_test_impl(ctx):
         target.label.name + ".entry.kmod.closure" in [f.basename for f in kernel_actions[0].inputs.to_list()],
         "DartKernel entry declares .entry.kmod.closure as an input",
     )
+    asserts.true(
+        env,
+        "--input-library-digests" in kernel_actions[0].argv,
+        "DartKernel entry reads the library digests of its dependencies",
+    )
     return analysistest.end(env)
 
 # Isolated: the module action's unused-inputs list names its .closure file

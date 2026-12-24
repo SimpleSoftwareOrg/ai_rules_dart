@@ -45,7 +45,9 @@ as written, and the `package:` URI to use.
   (`base.dart`, through the constant `sub`) or to a folded constant
   (`values.dart`) must rerun it, or the program prints the old value; an
   edit to `other.dart`, which it does not use, must not change the
-  program.
+  program. A library added to `//api` must not recompile it or the
+  entry, and one the entry imports, though it uses nothing of it, must
+  fail the build when it is removed.
 
 ## Assertions (mirrored in `expected-failure` in `.github/workflows/ci.yaml`)
 

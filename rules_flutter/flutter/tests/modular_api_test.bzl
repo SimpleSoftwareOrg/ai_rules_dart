@@ -148,7 +148,7 @@ def _test_shapes_test_impl(ctx):
         asserts.equals(
             env,
             [],
-            [p for p in entry_inputs if p.endswith(".dart") and "bootstrap" not in p and "comparator" not in p],
+            [p for p in entry_inputs if p.endswith(".dart") and ".klib/" not in p and "bootstrap" not in p and "comparator" not in p],
             "the entry compile must not stage dependency sources",
         )
     if link:

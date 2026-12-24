@@ -97,7 +97,7 @@ def _source_reach_impl(ctx):
     env = analysistest.begin(ctx)
     actions = analysistest.target_under_test(env)[_ActionsInfo].actions
     modules = [a for a in actions if a.mnemonic == "DartKernel" and not _has_output(a, "_product.kmod")]
-    reading = [a for a in modules if any([p.endswith("registrant_twin_fixture/app/lib/app.dart") for p in _paths(a)])]
+    reading = [a for a in modules if any([p.endswith("registrant_twin_fixture/app/lib/app.dart") for p in _paths(a) if ".klib/" not in p])]
     names = sorted([[f.basename for f in a.outputs.to_list() if f.basename.endswith(".kmod")][0] for a in reading])
     asserts.equals(env, ["app.flutter.kmod"], names, "only the edited package's module reads its sources")
     reading_flutter = {
