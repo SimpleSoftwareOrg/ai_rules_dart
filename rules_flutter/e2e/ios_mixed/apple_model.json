@@ -86,7 +86,10 @@
         ]
       },
       "embed_frameworks": {
-        "*": []
+        "*": [
+          "${BUILT_PRODUCTS_DIR}/LocalKit/LocalKit.framework",
+          "${BUILT_PRODUCTS_DIR}/SwiftyJSON/SwiftyJSON.framework"
+        ]
       },
       "linkage": "static",
       "packaging": "framework",
@@ -99,6 +102,8 @@
           "Flutter",
           "Google-Maps-iOS-Utils",
           "GoogleMaps",
+          "LocalKit",
+          "SwiftyJSON",
           "google_maps_flutter_ios"
         ]
       },
@@ -109,13 +114,13 @@
         "*": {
           "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES": "YES",
           "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
-          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
+          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
           "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
-          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
+          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit/LocalKit.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON/SwiftyJSON.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
           "LD_RUNPATH_SEARCH_PATHS": "$(inherited) /usr/lib/swift '@executable_path/Frameworks' '@loader_path/Frameworks'",
           "LIBRARY_SEARCH_PATHS": "$(inherited) \"${TOOLCHAIN_DIR}/usr/lib/swift/${PLATFORM_NAME}\" /usr/lib/swift $(inherited) $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/ $(SDKROOT)/usr/lib/swift",
-          "OTHER_LDFLAGS": "$(inherited) -ObjC -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"GoogleMaps\" -framework \"GoogleMapsUtils\" -framework \"ImageIO\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SystemConfiguration\" -framework \"UIKit\" -framework \"google_maps_flutter_ios\"",
-          "OTHER_MODULE_VERIFIER_FLAGS": "$(inherited) \"-F${PODS_CONFIGURATION_BUILD_DIR}/Flutter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/GoogleMaps\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\"",
+          "OTHER_LDFLAGS": "$(inherited) -ObjC -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"GoogleMaps\" -framework \"GoogleMapsUtils\" -framework \"ImageIO\" -framework \"LocalKit\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SwiftyJSON\" -framework \"SystemConfiguration\" -framework \"UIKit\" -framework \"google_maps_flutter_ios\"",
+          "OTHER_MODULE_VERIFIER_FLAGS": "$(inherited) \"-F${PODS_CONFIGURATION_BUILD_DIR}/Flutter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/GoogleMaps\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\"",
           "OTHER_SWIFT_FLAGS": "$(inherited) -D COCOAPODS",
           "PODS_BUILD_DIR": "${BUILD_DIR}",
           "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
@@ -226,12 +231,12 @@
       "xcconfig": {
         "*": {
           "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
-          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
+          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
           "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
-          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
+          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit/LocalKit.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON/SwiftyJSON.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
           "LD_RUNPATH_SEARCH_PATHS": "$(inherited) /usr/lib/swift",
           "LIBRARY_SEARCH_PATHS": "$(inherited) $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/ $(SDKROOT)/usr/lib/swift",
-          "OTHER_LDFLAGS": "$(inherited) -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"ImageIO\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SystemConfiguration\" -framework \"UIKit\"",
+          "OTHER_LDFLAGS": "$(inherited) -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"ImageIO\" -framework \"LocalKit\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SwiftyJSON\" -framework \"SystemConfiguration\" -framework \"UIKit\"",
           "PODS_BUILD_DIR": "${BUILD_DIR}",
           "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
           "PODS_PODFILE_DIR_PATH": "${SRCROOT}/.",
@@ -243,7 +248,7 @@
     }
   },
   "podfile": {
-    "checksum": "3ba3a73b1b12adcf321a227a745625fe0888cc82",
+    "checksum": "5020d11a81256f137626405bf2f49484467eb7ee",
     "installation_options": {
       "clean": true,
       "deduplicate_targets": true,
@@ -261,11 +266,12 @@
       "warn_for_multiple_pod_sources": true,
       "warn_for_unused_master_specs_repo": true
     },
-    "lock_sha256": "c9cb7c79542f6329950ccb03623537d973a7ea36d1cc728bcbec4ae9d675ee1a",
+    "lock_sha256": "27acd20779e5b1cbeb1e91df341bdf5e1bc3b395bde7df448868d3140f59008e",
     "spec_repos": {
       "trunk": [
         "Google-Maps-iOS-Utils",
-        "GoogleMaps"
+        "GoogleMaps",
+        "SwiftyJSON"
       ]
     }
   },
@@ -921,6 +927,342 @@
           "PODS_DEVELOPMENT_LANGUAGE": "${DEVELOPMENT_LANGUAGE}",
           "PODS_ROOT": "${SRCROOT}",
           "PODS_TARGET_SRCROOT": "${PODS_ROOT}/GoogleMaps",
+          "PODS_XCFRAMEWORKS_BUILD_DIR": "$(PODS_CONFIGURATION_BUILD_DIR)/XCFrameworkIntermediates",
+          "PRODUCT_BUNDLE_IDENTIFIER": "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}",
+          "SKIP_INSTALL": "YES",
+          "USE_RECURSIVE_SCRIPT_INPUTS_IN_SCRIPT_PHASES": "YES"
+        }
+      }
+    },
+    "LocalKit": {
+      "build": {
+        "defines_module": true,
+        "linkage": "dynamic",
+        "module_name": "LocalKit",
+        "packaging": "framework",
+        "product_name": "LocalKit.framework",
+        "should_build": true,
+        "static_framework": false,
+        "swift_version": "5.0",
+        "swift_versions": [
+          "5.0"
+        ],
+        "uses_swift": true
+      },
+      "build_settings": {
+        "*": {
+          "CLANG_ENABLE_OBJC_WEAK": "NO",
+          "CODE_SIGN_IDENTITY[sdk=appletvos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=watchos*]": "",
+          "CURRENT_PROJECT_VERSION": "1",
+          "DEFINES_MODULE": "YES",
+          "DYLIB_COMPATIBILITY_VERSION": "1",
+          "DYLIB_CURRENT_VERSION": "1",
+          "DYLIB_INSTALL_NAME_BASE": "@rpath",
+          "ENABLE_MODULE_VERIFIER": "NO",
+          "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+          "GCC_PREFIX_HEADER": "Target Support Files/LocalKit/LocalKit-prefix.pch",
+          "GENERATE_INFOPLIST_FILE": "NO",
+          "INFOPLIST_FILE": "Target Support Files/LocalKit/LocalKit-Info.plist",
+          "INSTALL_PATH": "$(LOCAL_LIBRARY_DIR)/Frameworks",
+          "LD_RUNPATH_SEARCH_PATHS": [
+            "$(inherited)",
+            "@executable_path/Frameworks",
+            "@loader_path/Frameworks"
+          ],
+          "MODULEMAP_FILE": "Target Support Files/LocalKit/LocalKit.modulemap",
+          "PRODUCT_MODULE_NAME": "LocalKit",
+          "PRODUCT_NAME": "LocalKit",
+          "SDKROOT": "iphoneos",
+          "SKIP_INSTALL": "YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) ",
+          "SWIFT_INSTALL_OBJC_HEADER": "YES",
+          "SWIFT_VERSION": "5.0",
+          "TARGETED_DEVICE_FAMILY": "1,2",
+          "VERSIONING_SYSTEM": "apple-generic",
+          "VERSION_INFO_PREFIX": ""
+        },
+        "Debug": {
+          "ONLY_ACTIVE_ARCH": "NO"
+        },
+        "Profile": {
+          "VALIDATE_PRODUCT": "YES"
+        },
+        "Release": {
+          "VALIDATE_PRODUCT": "YES"
+        }
+      },
+      "checksum": "bd2cbadb3327f3447f62c1b84e47441c4360576b",
+      "compiler_flags": [],
+      "compiler_flags_by_file": {},
+      "dependencies": [],
+      "features": {
+        "app_specs": [],
+        "deprecated": false,
+        "info_plist": false,
+        "on_demand_resources": false,
+        "prepare_command": null,
+        "script_phases": [],
+        "subspec_count": 0,
+        "test_specs": []
+      },
+      "flags": {
+        "pod": {},
+        "target": {},
+        "user": {}
+      },
+      "frameworks": [],
+      "generated_info_plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key>\n  <string>${PODS_DEVELOPMENT_LANGUAGE}</string>\n  <key>CFBundleExecutable</key>\n  <string>${EXECUTABLE_NAME}</string>\n  <key>CFBundleIdentifier</key>\n  <string>${PRODUCT_BUNDLE_IDENTIFIER}</string>\n  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n  <key>CFBundleName</key>\n  <string>${PRODUCT_NAME}</string>\n  <key>CFBundlePackageType</key>\n  <string>FMWK</string>\n  <key>CFBundleShortVersionString</key>\n  <string>1.0.0</string>\n  <key>CFBundleSignature</key>\n  <string>????</string>\n  <key>CFBundleVersion</key>\n  <string>${CURRENT_PROJECT_VERSION}</string>\n  <key>NSPrincipalClass</key>\n  <string></string>\n</dict>\n</plist>\n",
+      "generated_module_map": "framework module LocalKit {\n  umbrella header \"LocalKit-umbrella.h\"\n\n  export *\n  module * { export * }\n}\n",
+      "generated_prefix_header": "#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#else\n#ifndef FOUNDATION_EXPORT\n#if defined(__cplusplus)\n#define FOUNDATION_EXPORT extern \"C\"\n#else\n#define FOUNDATION_EXPORT extern\n#endif\n#endif\n#endif\n\n",
+      "generated_umbrella_header": "#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#else\n#ifndef FOUNDATION_EXPORT\n#if defined(__cplusplus)\n#define FOUNDATION_EXPORT extern \"C\"\n#else\n#define FOUNDATION_EXPORT extern\n#endif\n#endif\n#endif\n\n#import \"LKTAnswer.h\"\n\nFOUNDATION_EXPORT double LocalKitVersionNumber;\nFOUNDATION_EXPORT const unsigned char LocalKitVersionString[];\n\n",
+      "headers": {
+        "all": [
+          "Sources/include/LKTAnswer.h"
+        ],
+        "mapped": {
+          "LocalKit/LKTAnswer.h": "Sources/include/LKTAnswer.h"
+        },
+        "private": [],
+        "project": [],
+        "public": {
+          "LocalKit/LKTAnswer.h": "Sources/include/LKTAnswer.h"
+        }
+      },
+      "libraries": [],
+      "non_arc_sources": [],
+      "platform": {
+        "deployment_target": "13.0",
+        "name": "ios"
+      },
+      "pod_target_xcconfig": {},
+      "privacy_manifests": [],
+      "requires_arc": [
+        true
+      ],
+      "resource_bundles": {},
+      "resources": [],
+      "source": {
+        "path": "app:ios/LocalKit"
+      },
+      "sources": [
+        "Sources/LKTAnswer.m",
+        "Sources/LocalKit.swift"
+      ],
+      "specs": [
+        "LocalKit"
+      ],
+      "subspecs": {
+        "all": [],
+        "default": []
+      },
+      "user_target_xcconfig": {},
+      "vendored": {
+        "dynamic_frameworks": [],
+        "dynamic_libraries": [],
+        "static_frameworks": [],
+        "static_libraries": [],
+        "xcframeworks": []
+      },
+      "version": "1.0.0",
+      "weak_frameworks": [],
+      "xcconfig": {
+        "*": {
+          "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
+          "CONFIGURATION_BUILD_DIR": "${PODS_CONFIGURATION_BUILD_DIR}/LocalKit",
+          "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
+          "LIBRARY_SEARCH_PATHS": "$(inherited) \"${TOOLCHAIN_DIR}/usr/lib/swift/${PLATFORM_NAME}\" /usr/lib/swift",
+          "OTHER_SWIFT_FLAGS": "$(inherited) -D COCOAPODS",
+          "PODS_BUILD_DIR": "${BUILD_DIR}",
+          "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
+          "PODS_DEVELOPMENT_LANGUAGE": "${DEVELOPMENT_LANGUAGE}",
+          "PODS_ROOT": "${SRCROOT}",
+          "PODS_TARGET_SRCROOT": "${PODS_ROOT}/../LocalKit",
+          "PODS_XCFRAMEWORKS_BUILD_DIR": "$(PODS_CONFIGURATION_BUILD_DIR)/XCFrameworkIntermediates",
+          "PRODUCT_BUNDLE_IDENTIFIER": "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}",
+          "SKIP_INSTALL": "YES",
+          "USE_RECURSIVE_SCRIPT_INPUTS_IN_SCRIPT_PHASES": "YES"
+        }
+      }
+    },
+    "SwiftyJSON": {
+      "build": {
+        "defines_module": true,
+        "linkage": "dynamic",
+        "module_name": "SwiftyJSON",
+        "packaging": "framework",
+        "product_name": "SwiftyJSON.framework",
+        "should_build": true,
+        "static_framework": false,
+        "swift_version": "5.0",
+        "swift_versions": [
+          "5.0"
+        ],
+        "uses_swift": true
+      },
+      "build_settings": {
+        "*": {
+          "CLANG_ENABLE_OBJC_WEAK": "NO",
+          "CODE_SIGN_IDENTITY[sdk=appletvos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=watchos*]": "",
+          "CURRENT_PROJECT_VERSION": "1",
+          "DEFINES_MODULE": "YES",
+          "DYLIB_COMPATIBILITY_VERSION": "1",
+          "DYLIB_CURRENT_VERSION": "1",
+          "DYLIB_INSTALL_NAME_BASE": "@rpath",
+          "ENABLE_MODULE_VERIFIER": "NO",
+          "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+          "GCC_PREFIX_HEADER": "Target Support Files/SwiftyJSON/SwiftyJSON-prefix.pch",
+          "GENERATE_INFOPLIST_FILE": "NO",
+          "INFOPLIST_FILE": "Target Support Files/SwiftyJSON/SwiftyJSON-Info.plist",
+          "INSTALL_PATH": "$(LOCAL_LIBRARY_DIR)/Frameworks",
+          "LD_RUNPATH_SEARCH_PATHS": [
+            "$(inherited)",
+            "@executable_path/Frameworks",
+            "@loader_path/Frameworks"
+          ],
+          "MODULEMAP_FILE": "Target Support Files/SwiftyJSON/SwiftyJSON.modulemap",
+          "PRODUCT_MODULE_NAME": "SwiftyJSON",
+          "PRODUCT_NAME": "SwiftyJSON",
+          "SDKROOT": "iphoneos",
+          "SKIP_INSTALL": "YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) ",
+          "SWIFT_INSTALL_OBJC_HEADER": "YES",
+          "SWIFT_VERSION": "5.0",
+          "TARGETED_DEVICE_FAMILY": "1,2",
+          "VERSIONING_SYSTEM": "apple-generic",
+          "VERSION_INFO_PREFIX": ""
+        },
+        "Debug": {
+          "ONLY_ACTIVE_ARCH": "NO"
+        },
+        "Profile": {
+          "VALIDATE_PRODUCT": "YES"
+        },
+        "Release": {
+          "VALIDATE_PRODUCT": "YES"
+        }
+      },
+      "checksum": "f5b1bf1cd8dd53cd25887ac0eabcfd92301c6a5a",
+      "compiler_flags": [],
+      "compiler_flags_by_file": {},
+      "dependencies": [],
+      "features": {
+        "app_specs": [],
+        "deprecated": false,
+        "info_plist": false,
+        "on_demand_resources": false,
+        "prepare_command": null,
+        "script_phases": [],
+        "subspec_count": 0,
+        "test_specs": []
+      },
+      "flags": {
+        "pod": {},
+        "target": {},
+        "user": {}
+      },
+      "frameworks": [],
+      "generated_info_plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key>\n  <string>${PODS_DEVELOPMENT_LANGUAGE}</string>\n  <key>CFBundleExecutable</key>\n  <string>${EXECUTABLE_NAME}</string>\n  <key>CFBundleIdentifier</key>\n  <string>${PRODUCT_BUNDLE_IDENTIFIER}</string>\n  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n  <key>CFBundleName</key>\n  <string>${PRODUCT_NAME}</string>\n  <key>CFBundlePackageType</key>\n  <string>FMWK</string>\n  <key>CFBundleShortVersionString</key>\n  <string>5.0.2</string>\n  <key>CFBundleSignature</key>\n  <string>????</string>\n  <key>CFBundleVersion</key>\n  <string>${CURRENT_PROJECT_VERSION}</string>\n  <key>NSPrincipalClass</key>\n  <string></string>\n</dict>\n</plist>\n",
+      "generated_module_map": "framework module SwiftyJSON {\n  umbrella header \"SwiftyJSON-umbrella.h\"\n\n  export *\n  module * { export * }\n}\n",
+      "generated_prefix_header": "#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#else\n#ifndef FOUNDATION_EXPORT\n#if defined(__cplusplus)\n#define FOUNDATION_EXPORT extern \"C\"\n#else\n#define FOUNDATION_EXPORT extern\n#endif\n#endif\n#endif\n\n",
+      "generated_umbrella_header": "#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#else\n#ifndef FOUNDATION_EXPORT\n#if defined(__cplusplus)\n#define FOUNDATION_EXPORT extern \"C\"\n#else\n#define FOUNDATION_EXPORT extern\n#endif\n#endif\n#endif\n\n\nFOUNDATION_EXPORT double SwiftyJSONVersionNumber;\nFOUNDATION_EXPORT const unsigned char SwiftyJSONVersionString[];\n\n",
+      "headers": {
+        "all": [],
+        "mapped": {},
+        "private": [],
+        "project": [],
+        "public": {}
+      },
+      "libraries": [],
+      "non_arc_sources": [],
+      "platform": {
+        "deployment_target": "12.0",
+        "name": "ios"
+      },
+      "pod_target_xcconfig": {},
+      "privacy_manifests": [
+        "Source/SwiftyJSON/PrivacyInfo.xcprivacy"
+      ],
+      "requires_arc": [
+        true
+      ],
+      "resource_bundles": {
+        "SwiftyJSON": {
+          "files": [
+            "Source/SwiftyJSON/PrivacyInfo.xcprivacy"
+          ],
+          "generated_info_plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key>\n  <string>${PODS_DEVELOPMENT_LANGUAGE}</string>\n  <key>CFBundleIdentifier</key>\n  <string>${PRODUCT_BUNDLE_IDENTIFIER}</string>\n  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n  <key>CFBundleName</key>\n  <string>${PRODUCT_NAME}</string>\n  <key>CFBundlePackageType</key>\n  <string>BNDL</string>\n  <key>CFBundleShortVersionString</key>\n  <string>5.0.2</string>\n  <key>CFBundleSignature</key>\n  <string>????</string>\n  <key>CFBundleVersion</key>\n  <string>1</string>\n  <key>NSPrincipalClass</key>\n  <string></string>\n</dict>\n</plist>\n",
+          "settings": {
+            "*": {
+              "CODE_SIGNING_ALLOWED": "NO",
+              "CODE_SIGNING_IDENTITY": "-",
+              "CODE_SIGNING_REQUIRED": "NO",
+              "CONFIGURATION_BUILD_DIR": "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)/SwiftyJSON",
+              "EXPANDED_CODE_SIGN_IDENTITY": "-",
+              "IBSC_MODULE": "SwiftyJSON",
+              "INFOPLIST_FILE": "Target Support Files/SwiftyJSON/ResourceBundle-SwiftyJSON-SwiftyJSON-Info.plist",
+              "PRODUCT_NAME": "SwiftyJSON",
+              "SDKROOT": "iphoneos",
+              "SKIP_INSTALL": "YES",
+              "TARGETED_DEVICE_FAMILY": "1,2",
+              "WRAPPER_EXTENSION": "bundle"
+            },
+            "Debug": {
+              "ONLY_ACTIVE_ARCH": "NO"
+            },
+            "Profile": {
+              "CLANG_ENABLE_OBJC_WEAK": "NO",
+              "VALIDATE_PRODUCT": "YES"
+            },
+            "Release": {}
+          }
+        }
+      },
+      "resources": [],
+      "source": {
+        "archive": "https://github.com/SwiftyJSON/SwiftyJSON/archive/af76cf3ef710b6ca5f8c05f3a31307d44a3c5828.tar.gz",
+        "commit": "af76cf3ef710b6ca5f8c05f3a31307d44a3c5828",
+        "git": "https://github.com/SwiftyJSON/SwiftyJSON.git",
+        "sha256": "ce375ed0780037040aee98eed50a761b383521f031b6300dba93610de6b58b7c",
+        "size": 59333,
+        "strip_prefix": "SwiftyJSON-af76cf3ef710b6ca5f8c05f3a31307d44a3c5828",
+        "tag": "5.0.2"
+      },
+      "sources": [
+        "Source/SwiftyJSON/SwiftyJSON.swift"
+      ],
+      "specs": [
+        "SwiftyJSON"
+      ],
+      "subspecs": {
+        "all": [],
+        "default": []
+      },
+      "user_target_xcconfig": {},
+      "vendored": {
+        "dynamic_frameworks": [],
+        "dynamic_libraries": [],
+        "static_frameworks": [],
+        "static_libraries": [],
+        "xcframeworks": []
+      },
+      "version": "5.0.2",
+      "weak_frameworks": [],
+      "xcconfig": {
+        "*": {
+          "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
+          "CONFIGURATION_BUILD_DIR": "${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON",
+          "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
+          "LIBRARY_SEARCH_PATHS": "$(inherited) \"${TOOLCHAIN_DIR}/usr/lib/swift/${PLATFORM_NAME}\" /usr/lib/swift",
+          "OTHER_SWIFT_FLAGS": "$(inherited) -D COCOAPODS",
+          "PODS_BUILD_DIR": "${BUILD_DIR}",
+          "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
+          "PODS_DEVELOPMENT_LANGUAGE": "${DEVELOPMENT_LANGUAGE}",
+          "PODS_ROOT": "${SRCROOT}",
+          "PODS_TARGET_SRCROOT": "${PODS_ROOT}/SwiftyJSON",
           "PODS_XCFRAMEWORKS_BUILD_DIR": "$(PODS_CONFIGURATION_BUILD_DIR)/XCFrameworkIntermediates",
           "PRODUCT_BUNDLE_IDENTIFIER": "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}",
           "SKIP_INSTALL": "YES",

@@ -1,0 +1,4 @@
+load("@apple_model//:defs.bzl", "flutter_ios_plugin_pods")
+
+# The pod the Podfile takes by `:path` from this directory.
+flutter_ios_plugin_pods()

@@ -148,7 +148,7 @@ WORKFLOWS = {
             "e2e/ios_example": "flutter-full.yaml",
             "e2e/ios_framework": "flutter-full.yaml",
             "e2e/ios_lock_refusals": "e2e-linux-small",
-            "e2e/ios_mixed": "flutter-full.yaml",
+            "e2e/ios_mixed": "e2e-linux-small",
             "e2e/ios_path_plugin": "e2e-linux-small",
             "e2e/ios_plugin_matrix": "flutter-full.yaml",
             "e2e/ios_pods": "e2e-linux-small",
