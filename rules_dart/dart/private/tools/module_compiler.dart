@@ -239,6 +239,8 @@ class Request {
           experiments.add(value(++i));
         case '--poison-state-for-test':
           poisonStateForTest = true;
+        case '--fail-kept-for-test':
+          failKeptForTest = true;
         case '--rss-mb-for-test':
           rssMbForTest = int.parse(value(++i));
         case '--check-dummy-parents-for-test':
@@ -610,6 +612,10 @@ class Request {
   /// its next use, as a state that went wrong would.
   bool poisonStateForTest = false;
 
+  /// Tests only: a compile of this request from a state the worker kept
+  /// reports an error, after it wrote its outputs.
+  bool failKeptForTest = false;
+
   /// Tests only: the memory the worker holds after this request, in
   /// megabytes, as `--max-rss-mb` sees it, in place of what it measures.
   int? rssMbForTest;
@@ -718,6 +724,10 @@ mixin _ReusedAsWritten on VmTarget {
       }
     }
   }
+
+  /// Whether [library] has a default value that is not as it was written.
+  bool hasWrittenDefaults(Library library) =>
+      _functionsOf(library).any((function) => _written[function] != null);
 
   /// Undoes [showAsWritten].
   void showAsCompiled() {
@@ -1104,6 +1114,10 @@ class Compiler {
   /// retry can say what the state had compiled before it went wrong.
   final Map<String, List<String>> _served = {};
   static const _maxServed = 200;
+
+  /// The codes of the errors that the front end reported in the last compile,
+  /// or null when that compile did not start from a state the worker kept.
+  Set<String>? _keptErrors;
 
   /// The keys of the states a test poisoned (`--poison-state-for-test`).
   final Set<String> _poisoned = {};
@@ -1632,15 +1646,24 @@ class Compiler {
       }
       _timing?.reason(reason);
     }
-    _envReads = EnvReads();
-    // The front end prints when it resets its state. In a worker, stdout
-    // is the protocol's channel, so a print goes to the log instead.
-    final int code = await runZoned(
-      () => _compile(request, digests, log),
-      zoneSpecification: ZoneSpecification(
-        print: (_, _, _, String line) => log.writeln(line),
-      ),
-    );
+    final first = StringBuffer();
+    int code;
+    try {
+      code = await _compileInZone(request, digests, first, _Mode.auto);
+    } on FormatException {
+      if (_keptErrors == null) rethrow;
+      code = 64;
+    }
+    final Set<String>? keptErrors = _keptErrors;
+    if (keptErrors != null && request.failKeptForTest) {
+      first.writeln('an error of the kept state, forced by a test');
+      code = 1;
+    }
+    if (code != 0 && keptErrors != null) {
+      code = await _compileWhole(request, digests, log, keptErrors);
+    } else {
+      log.write(first);
+    }
     if (code == 0 && request.checkEnvKeys) {
       final String? err = _checkEnvKeysError(request);
       if (err != null) {
@@ -1667,6 +1690,63 @@ class Compiler {
         );
         File(path).writeAsStringSync('${same ? fixupSame : fixupCompiled}\n');
       }
+    }
+    return code;
+  }
+
+  Future<int> _compileInZone(
+    Request request,
+    Map<String, Uint8List> digests,
+    StringBuffer log,
+    _Mode mode,
+  ) {
+    _envReads = EnvReads();
+    _keptErrors = null;
+    // The front end prints when it resets its state. In a worker, stdout
+    // is the protocol's channel, so a print goes to the log instead.
+    return runZoned(
+      () => _compile(request, digests, log, mode: mode),
+      zoneSpecification: ZoneSpecification(
+        print: (_, _, _, String line) => log.writeln(line),
+      ),
+    );
+  }
+
+  /// Compiles all of [request], whose compile from a state the worker kept
+  /// failed with the errors [codes], as a worker does that keeps none: only
+  /// this compile decides whether the request fails, and with what text.
+  ///
+  /// What the front end reuses is not what it would have compiled in every
+  /// last detail (see [_ReusedAsWritten]). Where one is overlooked, a right
+  /// program must not fail for it.
+  Future<int> _compileWhole(
+    Request request,
+    Map<String, Uint8List> digests,
+    StringBuffer log,
+    Set<String> codes,
+  ) async {
+    _modules.remove(request.output!);
+    _clearKernelDummies();
+    _timing?.lap('failed');
+    final int code = await _compileInZone(
+      request,
+      digests,
+      log,
+      // The state all modules share has the dependencies loaded. A worker for
+      // big modules has none.
+      _keepsFirst(request) ? _Mode.auto : _Mode.shared,
+    );
+    _timing
+      ?..fact('state', 'module-kept')
+      ..fact('again', 'error');
+    if (code == 0) {
+      final List<String> sorted = codes.toList()..sort();
+      stderr.writeln(
+        '$_tool: ${request.label.isEmpty ? request.output : request.label}: '
+        'the compile from the kept state failed '
+        '(${sorted.isEmpty ? 'no code' : sorted.join(', ')}), and a compile of '
+        'the whole module did not. Please report it.',
+      );
     }
     return code;
   }
@@ -2020,6 +2100,7 @@ class Compiler {
       );
       timing?.lap('seed');
     }
+    _keptErrors = module == null ? null : {};
     final sourceSet = r.sources.map(_collapseSlashes).toSet();
     final leftOut = <Uri, _LeftOut>{};
     // The libraries a seed holds come from kernels, which know nothing of
@@ -2104,7 +2185,10 @@ class Compiler {
       _keepOneOutlinePerLibrary(state, [platform, ...outlines]);
       state.options.onDiagnostic = (fe.CfeDiagnosticMessage message) {
         fe.printDiagnosticMessage(message, out.writeln);
-        if (message.severity == fe.CfeSeverity.error) errors.add(message);
+        if (message.severity == fe.CfeSeverity.error) {
+          errors.add(message);
+          _keptErrors?.add(message.codeName ?? 'no name');
+        }
       };
       final compiler = state.incrementalCompiler!;
       final target = state.options.target! as _ReusedAsWritten;
@@ -2737,6 +2821,17 @@ class Compiler {
         timing?.fact('seedskip', 'closure: over $depEditClosurePercent%');
         return null;
       }
+      // A kernel has a library as it was compiled, not as it was written.
+      final target = from.state.options.target! as _ReusedAsWritten;
+      if (r.trackWidgetCreation ||
+          from.libraries.any(
+            (library) =>
+                !closure.contains(library.importUri) &&
+                target.hasWrittenDefaults(library),
+          )) {
+        timing?.fact('seedskip', 'as-written: a kernel lacks what was written');
+        return null;
+      }
       timing?.fact('seeddecide', '${started.elapsedMilliseconds}ms');
       for (final (int i, _Kept kept) in last.groups.values.indexed) {
         final seed = Uri.parse('file:///rdf-seed/$i.dill');
@@ -2777,6 +2872,7 @@ class Compiler {
       );
       timing?.fact('seedload', '${started.elapsedMilliseconds}ms');
       affected.forEach(compiler.invalidate);
+      (state.options.target! as _ReusedAsWritten).keepsLibraries = true;
       final errors = <fe.CfeDiagnosticMessage>[];
       state.options.onDiagnostic = (fe.CfeDiagnosticMessage message) {
         if (message.severity == fe.CfeSeverity.error) errors.add(message);

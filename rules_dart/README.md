@@ -1585,7 +1585,8 @@ Both run as persistent workers that keep state between requests:
   but the module's own sources must be as it was (the dependency outlines,
   the SDK, the options and the list of sources), or the module starts over.
   A module that has a mixin which uses `dart:ffi`, or a class with
-  `@pragma('track-creation-locations')`, always compiles whole.
+  `@pragma('track-creation-locations')`, always compiles whole, and so does a
+  module whose compile of what changed reports an error (see below).
   The worker keeps several such modules, the least recently used going first
   once their estimated cost (what the module's first compile added to the
   worker, and at least 360 KB per source) passes 768 MB; the module in use
@@ -1613,12 +1614,22 @@ Both run as persistent workers that keep state between requests:
   module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
   Flutter one); from the third on it compiles only what changed. A changed
   dependency, option or list of sources starts that over; a build that compiles
-  every module once keeps nothing. No state outlives a compile error: the build
-  after one compiles the whole module again, and the next only what changed. A
-  state costs 70 MB (100 Dart files) to 230 MB (a Flutter app of 1,100
-  libraries), and a worker keeps up to 256 MB of them, but at least the last
-  two. When more modules are edited in turn than fit, those that are kept stay
-  and the others compile whole.
+  every module once keeps nothing. An error is always that of a compile of the
+  whole module: when the compile of what changed reports one, the worker compiles
+  the whole module in the same request and answers with that alone. A build with
+  an error so takes about as long as one that keeps nothing (0.3 s for 100 Dart
+  files, 0.4 to 0.6 s for a Flutter app of 300 libraries), and 0.5 s longer in an
+  app of 1,100 (1.6 to 1.9 s). The builds after it compile the whole module too,
+  up to the first without an error, and the next only what changed. A state
+  costs 70 MB (100 Dart files) to 230 MB (a Flutter app of 1,100 libraries), and a
+  worker keeps up to 256 MB of them, but at least the last two. When more modules
+  are edited in turn than fit, those that are kept stay and the others compile
+  whole.
+  Should the whole module compile without an error where what changed did not,
+  the build passes, and the worker's log has a line that names the target and
+  ends in `Please report it`. Such a line is a bug of these rules; find it with
+  `grep "Please report it" "$(bazel info output_base)"/bazel-workers/*.log` and
+  open an issue with it.
   `--worker_extra_flag=DartKernel=--keep-edited-min-sources=N` sets another
   size (`0` keeps none, as `consumer_low_ram.bazelrc` does), and
   `--worker_extra_flag=DartKernel=--module-budget-mb=N` another budget.
@@ -1730,7 +1741,8 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   its own sources changed), `module-evicted` (other kept modules came since,
   past the module budget), `max-rss`, `retry`, or `reused-wrong` (the front end
   reused a library whose source changed, and the module was compiled again from
-  scratch).
+  scratch). `again=error` says that the compile of what changed reported an
+  error, and that the whole module was compiled in the same request.
 - `kernel_link` counts the inputs its caches served (`hits`), the ones it read
   from disk (`reads`), and of those the ones whose cached copy changed
   (`stale`); `evicted` entries went to stay within the budget, and

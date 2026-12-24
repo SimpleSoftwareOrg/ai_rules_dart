@@ -2250,6 +2250,75 @@ int useInferred() => inferred.toInt();
       ]);
     });
 
+    test('a dependency edit starts over when a kernel lacks what a library '
+        'takes over from another', () async {
+      final _Worker worker = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          keep,
+          '--dep-edit-seed',
+          '--verify-dep-edit',
+          '--dep-edit-closure-percent=100',
+        ],
+      );
+      _append('kdep/lib/kdep.dart', 'int depTaken() => 1;');
+      _write('kbig/lib/src/holder.dart', '''
+
+class Pad {
+  const Pad();
+}
+
+class Holder {
+  Holder([this.pad = const Pad()]);
+
+  final Pad pad;
+}
+''');
+      _write('kbig/lib/src/sub_holder.dart', '''
+import 'package:kdep/kdep.dart';
+
+import 'holder.dart';
+
+class SubHolder extends Holder {
+  SubHolder([super.pad]);
+
+  final taken = depTaken();
+}
+''');
+      final edits = <void Function()>[
+        () {},
+        () => _edit('kdep/lib/kdep.dart', 'int depTaken', 'num depTaken'),
+        // Now the library that is taken from is compiled again too, and what
+        // the seed's compile left is what the next one reuses.
+        () => _edit('kbig/lib/src/holder.dart', '\nclass Pad', """
+import 'package:kdep/kdep.dart';
+
+final taken = depTaken();
+
+class Pad"""),
+        () => _edit('kdep/lib/kdep.dart', 'num depTaken', 'int depTaken'),
+        () => _edit('kbig/lib/src/sub_holder.dart', 'final taken', 'var taken'),
+      ];
+      for (final edit in edits) {
+        edit();
+        _compile(_digestArgs('kdep'));
+        _compile(big('cold'));
+        final ({int exitCode, String output}) result = await worker.request(
+          big('kept'),
+        );
+        expect(result.exitCode, 0, reason: result.output);
+        expect(outputDifferences(), isEmpty);
+      }
+      expect(await worker.close(), 0);
+      expect(bigLines(worker), [
+        contains(' state=module-fresh '),
+        contains(' seedskip=as-written: '),
+        contains(' state=module-kept '),
+        contains(' seed=used '),
+        contains(' state=module-kept '),
+      ]);
+    });
+
     test('a dependency edit compiled from a seed writes the kernels of a '
         'compile that starts over, for modules of import cycles', () async {
       final _Worker worker = await _Worker.start(
@@ -3302,6 +3371,7 @@ void uPrint() {
         );
         final why = 'after edit $i: ${cold.stderr}\n${kept.output}';
         expect(kept.exitCode, cold.exitCode, reason: why);
+        expect(kept.output.trim(), '${cold.stderr}'.trim(), reason: why);
         if (cold.exitCode != 0) continue;
         for (final tree in ['kseq.kmod', 'kseq.koutline', 'kseq.klib']) {
           expect(
@@ -3315,6 +3385,8 @@ void uPrint() {
         }
       }
       expect(await worker.close(), 0);
+      // Else a wrong error of the kept state would go by unseen.
+      expect(worker.log, isNot(contains('Please report it')));
       return [
         for (final RegExpMatch match in RegExp(
           r'timing kept/kseq\.kmod .* state=(\S+)',
@@ -3322,6 +3394,105 @@ void uPrint() {
           match[1]!,
       ];
     }
+
+    // What the kept state says is wrong counts only when all of the module says
+    // so too: what is overlooked in a library the front end reuses must not fail
+    // a right program.
+    group('compiles all of a module whose kept compile reports an error', () {
+      for (final (String pool, List<String> flags, int firsts) in const [
+        ('DartKernel', ['--keep-edited-min-sources=1'], 2),
+        ('DartKernelBig', ['--keep-module-min-sources=1'], 1),
+      ]) {
+        Future<_Worker> start() => _Worker.start(
+          flags: [
+            '--worker-timing',
+            if (firsts == 2) '--keep-module-min-sources=0',
+            ...flags,
+          ],
+        );
+        List<String> request(String out, [List<String> extra = const []]) => [
+          ..._digestArgs('kseq', out: out),
+          '--output-env-record',
+          '$out/kseq.env',
+          '--target-label',
+          '//kseq:kseq',
+          ...extra,
+        ];
+        void writeSources() {
+          _write('kseq/lib/api.dart', "const secret = 'my source';\n");
+          _write('kseq/lib/user.dart', """
+import 'api.dart';
+
+int user() {
+  return secret.length;
+}
+""");
+        }
+
+        test('$pool: and the module compiles', () async {
+          writeSources();
+          final _Worker worker = await start();
+          Future<void> build() async {
+            _compile(request('cold'));
+            final ({int exitCode, String output}) kept = await worker.request(
+              request('kept', ['--fail-kept-for-test']),
+            );
+            expect(kept.exitCode, 0, reason: kept.output);
+            expect(kept.output, isEmpty);
+            for (final tree in ['kseq.kmod', 'kseq.koutline', 'kseq.klib']) {
+              expect(_sameTree('cold/$tree', 'kept/$tree'), isTrue);
+            }
+            for (final file in ['kseq.env', 'kseq.excluded', 'kseq.unused']) {
+              expect(_text('kept/$file'), _text('cold/$file'));
+            }
+          }
+
+          for (var i = 0; i < firsts; i++) {
+            await build();
+          }
+          _edit('kseq/lib/user.dart', 'secret.length', 'secret.length + 1');
+          await build();
+          expect(await worker.close(), 0);
+          final List<String> lines = [
+            for (final String line in worker.log.split('\n'))
+              if (line.contains('Please report it')) line.trim(),
+          ];
+          expect(
+            lines.single,
+            'module_compiler: //kseq:kseq: the compile from the kept state '
+            'failed (no code), and a compile of the whole module did not. '
+            'Please report it.',
+          );
+          expect(' again=error '.allMatches(worker.log), hasLength(1));
+        });
+
+        test('$pool: and the module does not compile', () async {
+          writeSources();
+          final _Worker worker = await start();
+          for (var i = 0; i < firsts; i++) {
+            final ({int exitCode, String output}) result = await worker.request(
+              request('kept'),
+            );
+            expect(result.exitCode, 0, reason: result.output);
+          }
+          _edit('kseq/lib/api.dart', "'my source'", '1');
+          final ({int exitCode, String output}) kept = await worker.request(
+            request('kept'),
+          );
+          final _Worker fresh = await start();
+          final ({int exitCode, String output}) whole = await fresh.request(
+            request('kept'),
+          );
+          expect(await fresh.close(), 0);
+          expect(kept.exitCode, 1);
+          expect(kept, whole);
+          expect("The getter 'length'".allMatches(kept.output), hasLength(1));
+          expect(await worker.close(), 0);
+          expect(worker.log, contains(' again=error '));
+          expect(worker.log, isNot(contains('Please report it')));
+        });
+      }
+    });
 
     // `--track-widget-creation` gives a widget's constructors a parameter
     // after the types are inferred. A library that is compiled again must see
