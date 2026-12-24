@@ -486,6 +486,24 @@ void main() {
         if (read is String) expect(read, contains('${source.path}:'));
       }
 
+      // A source the build did not read is read, or fails the report.
+      source.writeAsStringSync('// coverage:ignore-file\n');
+      ignores.writeAsStringSync(json.encode({exec: null}));
+      final IgnoreComments unread = readIgnoreComments(
+        ignores.path,
+        (path) => path,
+      );
+      expect(
+        render(resolve: (_) => source.path, found: unread),
+        render(resolve: (_) => source.path),
+      );
+      for (final Object? missing in [
+        render(resolve: (_) => null, found: unread),
+        render(found: unread),
+      ]) {
+        expect(missing, contains('the test ran $exec from a program'));
+      }
+
       for (final broken in ['[]', '{"a": 1}', '{"a": {"1": 2}}', 'x']) {
         ignores.writeAsStringSync(broken);
         expect(

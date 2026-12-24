@@ -598,6 +598,7 @@ void _testIgnores() {
       part: {'1': '// coverage:ignore-file'},
       space: {'2': '// coverage:ignore-end'},
       base: {'1': '// coverage:ignore-file'},
+      other: null,
     });
     // Whatever was opened is an input; an edit of the rest runs nothing again.
     expect(written.unused, {other});
@@ -612,7 +613,7 @@ void _testIgnores() {
       [a],
       [kernel('t.dill', [])],
     );
-    expect(nothing.ignores, isEmpty);
+    expect(nothing.ignores, {a: null});
     expect(nothing.unused, {a});
 
     for (final ({Object? ignores, Set<String> unused}) written in [

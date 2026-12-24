@@ -1,4 +1,4 @@
-load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 
 # Incremental coverage fixture for `e2e.yaml`: exercises `DartCoverageMap`
 # `unused_inputs_list` cache hits on plain `.dart` body edits and cache misses
@@ -35,4 +35,81 @@ dart_binary(
     main = "bin/check_report.dart",
     tags = ["manual"],
     deps = ["//:lcov_check_lib"],
+)
+
+# A program that a test starts from its `data`, behind a rule that says nothing
+# of Dart. The tests have its library in `deps` and do not import it, so only the
+# program runs `spawned.dart`: its ignored lines count all the same.
+dart_binary(
+    name = "spawned_program",
+    compile_mode = "kernel",
+    main = "bin/spawned_program.dart",
+    tags = ["manual"],
+    deps = ["//incremental/spawned"],
+)
+
+genrule(
+    name = "program_copy",
+    srcs = [":spawned_program"],
+    outs = ["program_copy.dill"],
+    cmd = "cp $< $@",
+    tags = ["manual"],
+)
+
+filegroup(
+    name = "program_group",
+    srcs = [":program_copy"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "program_library",
+    package_name = "incremental_program",
+    srcs = [],
+    data = [":program_copy"],
+    tags = ["manual"],
+)
+
+[
+    dart_test(
+        name = name,
+        size = "small",
+        data = data,
+        main = "test/spawn_test.dart",
+        tags = ["manual"],
+        deps = [
+            "//incremental/spawned",
+            "@rules_dart//dart/runfiles",
+        ] + deps,
+    )
+    for name, data, deps in [
+        (
+            "spawn_genrule_test",
+            [":program_copy"],
+            [],
+        ),
+        (
+            "spawn_filegroup_test",
+            [":program_group"],
+            [],
+        ),
+        (
+            "spawn_library_data_test",
+            [],
+            [":program_library"],
+        ),
+    ]
+]
+
+# Checked-in `data` alone: an edit of a comment it does not reach runs nothing.
+dart_test(
+    name = "plain_data_test",
+    size = "small",
+    data = ["test/plain.json"],
+    main = "test/set_only_test.dart",
+    tags = ["manual"],
+    deps = [
+        "//incremental/set:set_lib",
+        "//incremental/spawned",
+    ],
 )

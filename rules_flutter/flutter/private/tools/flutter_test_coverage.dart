@@ -208,10 +208,13 @@ typedef IgnoredLineRange = ({int start, int end});
 typedef SourceFileResolver = String? Function(String scriptOrExec);
 
 /// The `// coverage:ignore-*` lines of the file at an exec path, by number from
-/// 1, and the path a message names it by; `null` when the build found none.
-typedef IgnoreComments = ({String shownPath, Map<int, String> lines})? Function(
-  String execPath,
-);
+/// 1, and the path a message names it by; `null` when the build found none. The
+/// lines are `null` when the build did not read the file, because no kernel it
+/// knows of holds it.
+typedef IgnoreComments =
+    ({String shownPath, Map<int, String>? lines})? Function(
+      String execPath,
+    );
 
 /// Outcome of coverage collection: rendered LCOV text, whether the VM
 /// reported any coverable lines before `// coverage:ignore-*` filtering, and
@@ -1177,17 +1180,25 @@ List<IgnoredLineRange>? _ignoredLinesForPath(
   SourceFileResolver? resolveSource,
   IgnoreComments? ignores,
 ) {
-  final ({String shownPath, Map<int, String> lines})? found = ignores?.call(
+  final ({String shownPath, Map<int, String>? lines})? found = ignores?.call(
     exec,
   );
-  if (found == null) {
+  final Map<int, String>? lines = found?.lines;
+  if (found == null || lines == null) {
+    if (found != null && resolveSource?.call(exec) == null) {
+      throw FormatException(
+        'the test ran $exec from a program that the build does not know, so '
+        'its coverage:ignore comments are missing; add the file to the data of '
+        'the test',
+      );
+    }
     return _readIgnoredLines(
       _resolveReadableExecPath(exec, uris, resolveSource),
     );
   }
-  final int last = found.lines.keys.reduce((a, b) => a > b ? a : b);
+  final int last = lines.keys.reduce((a, b) => a > b ? a : b);
   return parseIgnoredLines(found.shownPath, [
-    for (var line = 1; line <= last; line++) found.lines[line] ?? '',
+    for (var line = 1; line <= last; line++) lines[line] ?? '',
   ]);
 }
 
@@ -1241,8 +1252,9 @@ const String _mapName = 'RULES_DART_COVERAGE_MAP';
 const String _ignoresName = 'RULES_DART_COVERAGE_IGNORES';
 
 /// Reads the `// coverage:ignore-*` lines written by `write_coverage_files`: a
-/// JSON object of exec path to line number to line. [shownPath] is how a message
-/// names the file of an exec path.
+/// JSON object of exec path to line number to line, or to null for a source the
+/// build did not read. [shownPath] is how a message names the file of an exec
+/// path.
 ///
 /// Throws [FormatException] as [readUriMap] does.
 IgnoreComments readIgnoreComments(
@@ -1250,25 +1262,24 @@ IgnoreComments readIgnoreComments(
   String Function(String execPath) shownPath,
 ) {
   final name = '$_ignoresName $path';
-  final byPath = <String, Map<int, String>>{
+  final byPath = <String, Map<int, String>?>{
     for (final MapEntry<String, dynamic> file in _readObject(
       name,
       _readJson(path, _ignoresName),
     ).entries)
-      file.key: {
-        for (final MapEntry<String, String> line in _readStringMap(
-          name,
-          file.value,
-        ).entries)
-          int.parse(line.key): line.value,
-      },
+      file.key: file.value == null
+          ? null
+          : {
+              for (final MapEntry<String, String> line in _readStringMap(
+                name,
+                file.value,
+              ).entries)
+                int.parse(line.key): line.value,
+            },
   };
-  return (String execPath) {
-    final Map<int, String>? lines = byPath[execPath];
-    return lines == null
-        ? null
-        : (shownPath: shownPath(execPath), lines: lines);
-  };
+  return (String execPath) => byPath.containsKey(execPath)
+      ? (shownPath: shownPath(execPath), lines: byPath[execPath])
+      : null;
 }
 
 Object? _readJson(String path, String name) {

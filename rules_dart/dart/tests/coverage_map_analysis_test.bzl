@@ -255,3 +255,21 @@ coverage_map_of = rule(
         ),
     },
 )
+
+def _runfiles_symlink_impl(ctx):
+    links = {"coverage_data/link.bin": ctx.file.target}
+    runfiles = ctx.runfiles(root_symlinks = links) if ctx.attr.root else ctx.runfiles(symlinks = links)
+    return [DefaultInfo(files = depset(), runfiles = runfiles)]
+
+runfiles_symlink = rule(
+    implementation = _runfiles_symlink_impl,
+    doc = "A target whose file is in no `files`, only behind a runfiles symlink.",
+    attrs = {
+        "root": attr.bool(doc = "Whether the link is a root symlink."),
+        "target": attr.label(
+            doc = "The file.",
+            allow_single_file = True,
+            mandatory = True,
+        ),
+    },
+)

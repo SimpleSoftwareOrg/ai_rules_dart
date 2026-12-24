@@ -150,3 +150,21 @@ commands:
         - "Mapping coverage sources of //incremental:incremental_test"
   - name: check_renamed_srcs_dir_lcov
     run: bazel run //incremental:check_report -- --file=incremental/set/lib/set_c.dart --executed=5 --unexecuted=3 --absent-file=incremental/set/lib/set_b.dart
+  # A program the tests start from `data`, through a genrule, a filegroup of it
+  # and the `data` of a library: its library's ignored lines are left out, and an
+  # edit of a comment there runs these three tests and not `plain_data_test`.
+  - name: spawned_program_init
+    run: bazel coverage --disk_cache= --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:spawn_genrule_test //incremental:spawn_filegroup_test //incremental:spawn_library_data_test //incremental:plain_data_test
+  - name: check_spawned_program_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/spawned/lib/spawned.dart --executed=8 --unexecuted=6 --absent-line=3
+  - name: changed_ignore_comment_of_a_spawned_program
+    run: bazel coverage --disk_cache= --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:spawn_genrule_test //incremental:spawn_filegroup_test //incremental:spawn_library_data_test //incremental:plain_data_test
+    replace_in_files:
+      incremental/spawned/lib/spawned.dart:
+        - find: "coverage:ignore-none"
+          replace: "coverage:ignore-line"
+    expect:
+      output_contains:
+        - "Executed 3 out of 4 tests"
+  - name: check_changed_ignore_comment_of_a_spawned_program
+    run: bazel run //incremental:check_report -- --file=incremental/spawned/lib/spawned.dart --executed=8 --absent-line=3 --absent-line=6

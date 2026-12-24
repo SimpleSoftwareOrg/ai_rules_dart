@@ -403,10 +403,14 @@ Set<String> _writeIgnores(
       : heldSources(request.kernels, entries, scheme: request.scheme);
   final Set<String> opened = request.instrumented.toSet();
   if (held != null) opened.retainAll(held);
-  final ignores = <String, Map<String, String>>{};
-  for (final String path in opened.toList()..sort()) {
-    final Map<String, String> lines = ignoreLines(path);
-    if (lines.isNotEmpty) ignores[path] = lines;
+  // A source that is not read is there with null, so that the launcher can tell
+  // it from one without a comment.
+  final ignores = <String, Map<String, String>?>{};
+  for (final String path in request.instrumented.toSet().toList()..sort()) {
+    final Map<String, String>? lines = opened.contains(path)
+        ? ignoreLines(path)
+        : null;
+    if (lines == null || lines.isNotEmpty) ignores[path] = lines;
   }
   File(out).writeAsStringSync(jsonEncode(ignores));
   return opened;

@@ -734,6 +734,33 @@ int ignoredFn() => 1; // coverage:ignore-line
       }
     });
 
+    test('a source the build did not read is read, or fails the report', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cov_unread_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      const exec = 'pkg/lib/a.dart';
+      final source = File('${tmp.path}/a.dart')
+        ..writeAsStringSync('// coverage:ignore-file\n');
+      final file = File('${tmp.path}/ignores.json')
+        ..writeAsStringSync(jsonEncode({exec: null, 'pkg/lib/b.dart': null}));
+      final ignores = IgnoreComments.read(file.path, (path) => path);
+
+      LcovResult report(String? Function(String)? resolve) => lcovFromCoverage(
+        coverageJson: _report(['package:pkg/a.dart']),
+        uriMap: {'package:pkg/a.dart': exec},
+        resolveSource: resolve,
+        ignores: ignores,
+      );
+
+      final LcovResult read = report((_) => source.path);
+      expect(read.error, isNull);
+      expect(read.lcov, isEmpty);
+      for (final LcovResult missing in [report((_) => null), report(null)]) {
+        expect(missing.exitCode, 1);
+        expect(missing.lcov, isEmpty);
+        expect(missing.error, unreadSource(exec));
+      }
+    });
+
     test('a broken file of ignored lines fails, naming it', () {
       final Directory tmp = Directory.systemTemp.createTempSync('cov_broken_');
       addTearDown(() => tmp.deleteSync(recursive: true));

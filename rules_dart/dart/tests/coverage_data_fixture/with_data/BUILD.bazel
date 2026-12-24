@@ -1,0 +1,10 @@
+load("//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "with_data",
+    package_name = "coverage_data_with_data",
+    srcs = [],
+    data = ["//dart/tests/coverage_data_fixture:program_copy"],
+    visibility = ["//dart/tests/coverage_data_fixture:__pkg__"],
+    deps = ["//dart/tests/coverage_data_fixture:ignored"],
+)

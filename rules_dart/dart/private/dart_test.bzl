@@ -114,9 +114,18 @@ def _dart_test_impl(ctx):
     # The launcher turns this list into the package config the test runs with.
     package_roots = write_package_roots(ctx, executable_package_set(own))
     env["RULES_DART_PACKAGE_ROOTS"] = runfiles_path(package_roots, workspace_name)
+
+    # Whatever the test can open that is not the rules' own.
+    data = ctx.runfiles(
+        files = ctx.files.data,
+        transitive_files = depset(transitive = [
+            collect_transitive_resources(ctx.attr.deps),
+            collect_transitive_package_files(ctx.attr.deps),
+        ]),
+    ).merge_all([target[DefaultInfo].default_runfiles for target in ctx.attr.data])
     coverage_files = []
     if ctx.configuration.coverage_enabled:
-        coverage = _coverage_files(ctx, executable_packages(own), kernel)
+        coverage = _coverage_files(ctx, executable_packages(own), kernel, data)
         coverage_files = [coverage.map, coverage.ignores]
         env["RULES_DART_COVERAGE_MAP"] = runfiles_path(coverage.map, workspace_name)
         env["RULES_DART_COVERAGE_IGNORES"] = runfiles_path(coverage.ignores, workspace_name)
@@ -174,19 +183,10 @@ def _dart_test_impl(ctx):
     runfiles = ctx.runfiles(
         files = (
             [dill, generated_list, package_roots] + coverage_files + kernel.runtime_libs +
-            runner_files + ctx.files.data + ctx.files.pubspec + quiet_vm_files
+            runner_files + ctx.files.pubspec + quiet_vm_files
         ),
-        transitive_files = depset(
-            transitive = [
-                dart_sdk_info.runtime_files,
-                collect_transitive_resources(ctx.attr.deps),
-                collect_transitive_package_files(ctx.attr.deps),
-            ],
-        ),
-    )
-    runfiles = runfiles.merge(tool_runfiles)
-    for data_dep in ctx.attr.data:
-        runfiles = runfiles.merge(data_dep[DefaultInfo].default_runfiles)
+        transitive_files = dart_sdk_info.runtime_files,
+    ).merge_all([tool_runfiles, data])
 
     suite_info = []
     if runner:
@@ -238,7 +238,7 @@ _SHARED_LAUNCHER_ENV = [
     "RULES_DART_EXCLUDE_TAGS",
 ]
 
-def _coverage_files(ctx, packages, kernel):
+def _coverage_files(ctx, packages, kernel, data):
     """Writes the map from the source URIs the VM reports to exec paths.
 
     Only `bazel coverage` needs it, so a test built without coverage has none.
@@ -262,6 +262,7 @@ def _coverage_files(ctx, packages, kernel):
       ctx: The `dart_test` rule context.
       packages: The `DartPackageInfo` records the compile resolves against.
       kernel: The struct `_compile_test_kernel` returned.
+      data: The runfiles that the test's `data` and its dependencies bring.
 
     Returns:
       The struct `write_coverage_files` returns.
@@ -273,7 +274,7 @@ def _coverage_files(ctx, packages, kernel):
         [ctx.file.main] + ctx.files.srcs,
         packages,
         [kernel.dill] + ([kernel.base_dill] if kernel.base_dill != None else []),
-        data = ctx.attr.data,
+        data = data,
     )
 
 def _usable_suite_host(ctx, suite_host, native_assets):

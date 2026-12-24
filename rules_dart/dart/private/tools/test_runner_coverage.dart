@@ -143,8 +143,8 @@ class CoverageConfig {
 class IgnoreComments {
   IgnoreComments(this._lines, this._shownPath);
 
-  /// Reads the JSON object at [path]: exec path to line number to line.
-  /// [shownPath] is how a message names the file of an exec path.
+  /// Reads the JSON object at [path]: exec path to line number to line, or to
+  /// null for a source the build did not read. [shownPath] is how a message names the file of an exec path.
   factory IgnoreComments.read(
     String path,
     String Function(String execPath) shownPath,
@@ -153,17 +153,24 @@ class IgnoreComments {
       path,
       'coverage ignores',
     ).entries)
-      e.key: {
-        for (final MapEntry<String, dynamic> line
-            in (e.value as Map<String, dynamic>).entries)
-          int.parse(line.key): line.value as String,
+      e.key: switch (e.value) {
+        final Map<String, dynamic> lines => {
+          for (final MapEntry<String, dynamic> line in lines.entries)
+            int.parse(line.key): line.value as String,
+        },
+        _ => null,
       },
   }, shownPath);
 
-  final Map<String, Map<int, String>> _lines;
+  final Map<String, Map<int, String>?> _lines;
   final String Function(String execPath) _shownPath;
 
-  bool contains(String execPath) => _lines.containsKey(execPath);
+  bool contains(String execPath) => _lines[execPath] != null;
+
+  /// Whether the build did not read the file at [execPath], because no kernel it
+  /// knows of holds it: nothing is known of its comments then.
+  bool isUnread(String execPath) =>
+      _lines.containsKey(execPath) && !contains(execPath);
 
   /// The ranges `package:coverage` finds in the file at [execPath], or null when
   /// the whole file is ignored. An unbalanced block is a [FormatException].
@@ -175,6 +182,12 @@ class IgnoreComments {
     ]);
   }
 }
+
+/// Why the report of a test that ran the source at [execPath] cannot be right.
+String unreadSource(String execPath) =>
+    'the test ran $execPath from a program that the build does not know, so '
+    'its coverage:ignore comments are missing; add the file to the data of '
+    'the test';
 
 /// The outcome of [lcovFromCoverage]: the LCOV text, a process exit code and
 /// the message to print when that code is not zero.
@@ -247,8 +260,9 @@ LcovResult lcovFromCoverage({
 /// files excluded by `// coverage:ignore-line`, `// coverage:ignore-start`/`end`,
 /// and `// coverage:ignore-file` are omitted when [ignores] lists the file, or
 /// when it is readable via [resolveSource], the exec path on disk, or a `file:`
-/// URI in [hits]; an unreadable file falls back to keeping all hits, and an
-/// unbalanced ignore directive fails the report. Every entry of [partial] names an isolate that did
+/// URI in [hits]; an unreadable file falls back to keeping all hits. An
+/// unbalanced ignore directive fails the report, and so does a file that
+/// [ignores] lists as not read and [resolveSource] does not find. Every entry of [partial] names an isolate that did
 /// not report before the collection: any entry makes the result a failure with
 /// no LCOV, since a truncated report must never pass for a complete one. A
 /// collection with no isolate coverage at all is a failure too, unless it was
@@ -303,8 +317,13 @@ LcovResult lcovFromHitMaps({
   final Map<String, HitMap> filtered;
   try {
     if (ignores != null) {
-      for (final String path in byPath.keys.where(ignores.contains)) {
-        cache.putIfAbsent(path, () => ignores.rangesOf(path));
+      for (final String path in byPath.keys) {
+        if (ignores.contains(path)) {
+          cache.putIfAbsent(path, () => ignores.rangesOf(path));
+        } else if (ignores.isUnread(path) &&
+            resolveSource?.call(path) == null) {
+          throw FormatException(unreadSource(path));
+        }
       }
     }
     filtered = _filterIgnoredHitMaps(

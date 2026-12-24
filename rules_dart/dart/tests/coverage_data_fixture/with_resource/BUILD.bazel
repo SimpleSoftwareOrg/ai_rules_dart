@@ -1,0 +1,16 @@
+load("//dart:defs.bzl", "dart_library")
+
+genrule(
+    name = "resource",
+    outs = ["lib/resource.bin"],
+    cmd = "echo program > $@",
+)
+
+dart_library(
+    name = "with_resource",
+    package_name = "coverage_data_with_resource",
+    srcs = [],
+    resources = [":resource"],
+    visibility = ["//dart/tests/coverage_data_fixture:__pkg__"],
+    deps = ["//dart/tests/coverage_data_fixture:ignored"],
+)

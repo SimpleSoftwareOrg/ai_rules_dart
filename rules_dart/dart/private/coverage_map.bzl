@@ -153,7 +153,14 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages, scheme = _DEFAULT_SCH
     """
     return write_coverage_files(ctx, ctx.attr.deps, dep_srcs, own_files, packages, None, scheme = scheme).map
 
-def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, data = [], scheme = _DEFAULT_SCHEME):
+def _generated_data(f):
+    # A build can put a program under any name, and no provider has to say so.
+    return None if f.is_source else "--every-source"
+
+def _generated_symlink(entry):
+    return _generated_data(entry.target_file)
+
+def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, data = None, scheme = _DEFAULT_SCHEME):
     """Writes `<name>.coverage_map.json` and `<name>.coverage_ignores.json` with one action.
 
     The sources reach the action as lazily expanded records of a params file, so
@@ -175,9 +182,11 @@ def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, d
       own_files: The test's own source Files.
       packages: The `DartPackageInfo` records the compile resolves against.
       kernels: The kernel Files the test runs from, or None to write the map alone.
-      data: The test's `data` targets. A test can start a program of its `data`,
-        whose kernel is not known here: with an instrumented one, every
-        instrumented source counts as held.
+      data: The runfiles that the `data` and `resources` of the test and of its
+        dependencies bring. A test can start a program among them, whose kernel
+        is not known here: with a generated file in them, every instrumented
+        source counts as held. A source that is not read is listed as such, and
+        the launcher fails when the test reports it.
       scheme: Multi-root URI scheme for files without a `package:` URI; defaults
         to `"org-dartlang-root"`.
 
@@ -207,8 +216,10 @@ def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, d
         ignores = ctx.actions.declare_file(ctx.label.name + ".coverage_ignores.json")
         args.add("--ignores-out")
         args.add(ignores.path)
-        if any([InstrumentedFilesInfo in t and t[InstrumentedFilesInfo].instrumented_files for t in data]):
-            args.add("--every-source")
+        if data != None:
+            args.add_all(data.files, map_each = _generated_data, expand_directories = False, uniquify = True)
+            for links in [data.symlinks, data.root_symlinks]:
+                args.add_all(links, map_each = _generated_symlink, expand_directories = False, uniquify = True)
         args.add_all(kernels, before_each = "--kernel")
         args.add_all(origins.sources, before_each = "--instrumented")
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]
