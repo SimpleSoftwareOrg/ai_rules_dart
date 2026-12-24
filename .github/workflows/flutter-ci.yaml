@@ -1015,8 +1015,9 @@ jobs:
           "--command=the pin tool still builds while the model is refused"
       # An app in the middle of the move from CocoaPods to SwiftPM (docs/swiftpm-user-guide.md, "Mixed
       # pods and packages"): plugins from both models, a pod of the Podfile, a pod of the app's own
-      # directory and a package of the app's own Xcode project analyse on both Flutter lines, and a
-      # plugin in both models is refused. Its builds and its start are Flutter Full's macOS leg.
+      # directory, a package of the app's own Xcode project, an extension with both and an FFI plugin
+      # analyse on both Flutter lines, and a plugin in both models is refused. Its builds and its start
+      # are Flutter Full's macOS leg.
       - name: Run e2e/ios_mixed (its Linux commands)
         timeout-minutes: 15
         if: matrix.leg == 'apple'

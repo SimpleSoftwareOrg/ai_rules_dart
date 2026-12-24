@@ -1,8 +1,10 @@
 load("@apple_model//:defs.bzl", "flutter_ios_app")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_apple//apple:ios.bzl", "ios_extension")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
-load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_swiftpm_pin")
+load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION", "flutter_apple_pin", "flutter_swiftpm_pin")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_swift//swift:swift.bzl", "swift_library")
 
 exports_files([
     "apple_model.json",
@@ -20,17 +22,31 @@ flutter_swiftpm_pin(
 
 flutter_apple_pin(name = "apple_pin")
 
+_DART_DEPS = [
+    "@deps//:firebase_core",
+    "@deps//:flutter",
+    "@deps//:google_maps_flutter",
+    "@deps//:sum_ffi",
+]
+
 flutter_application(
     name = "app_flutter",
     package_name = "ios_mixed",
     main = "lib/main.dart",
     pub_packages = "@deps//packages",
     tags = ["manual"],
-    deps = [
-        "@deps//:firebase_core",
-        "@deps//:flutter",
-        "@deps//:google_maps_flutter",
-    ],
+    deps = _DART_DEPS,
+)
+
+# The flavor `dev` of the Xcode project and of the Podfile.
+flutter_application(
+    name = "app_dev_flutter",
+    package_name = "ios_mixed",
+    flavor = "dev",
+    main = "lib/main.dart",
+    pub_packages = "@deps//packages",
+    tags = ["manual"],
+    deps = _DART_DEPS,
 )
 
 # firebase_core's SwiftPM packages come from swiftpm_model.json, google_maps_flutter_ios's pods from
@@ -44,7 +60,46 @@ flutter_ios_app(
     runner_deps = ["@deps//spm/swift-collections:DequeModule"],
 )
 
-# The same app for a device, unsigned: rules_apple builds no device bundle without a provisioning profile, so
+# A notification service extension with code from both models: the pods of its own target in the Podfile, and
+# the package of the Xcode project.
+swift_library(
+    name = "notification_service_lib",
+    srcs = ["ios/NotificationService/NotificationService.swift"],
+    copts = ["-application-extension"],
+    module_name = "NotificationService",
+    tags = ["manual"],
+    deps = [
+        "@apple_model//:Pods-NotificationService",
+        "@deps//spm/swift-collections:DequeModule",
+    ],
+)
+
+ios_extension(
+    name = "notification_service_dev",
+    bundle_id = "dev.rdf.iosMixed.dev.NotificationService",
+    bundle_name = "NotificationService",
+    families = [
+        "iphone",
+        "ipad",
+    ],
+    infoplists = ["ios/NotificationService/Info.plist"],
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    tags = ["manual"],
+    version = ":app_dev_version",
+    deps = [":notification_service_lib"],
+)
+
+# The app of the flavor `dev`, with the extension.
+flutter_ios_app(
+    name = "app_dev",
+    application = ":app_dev_flutter",
+    bundle_id = "dev.rdf.iosMixed.dev",
+    extensions = [":notification_service_dev"],
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+    runner_deps = ["@deps//spm/swift-collections:DequeModule"],
+)
+
+# The same app for a device, with the extension, unsigned: rules_apple builds no device bundle without a provisioning profile, so
 # an empty stand-in is given and `disable_legacy_signing` leaves every binary unsigned.
 write_file(
     name = "placeholder_profile",
@@ -52,17 +107,35 @@ write_file(
     content = [],
 )
 
+ios_extension(
+    name = "notification_service_device",
+    bundle_id = "dev.rdf.iosMixed.NotificationService",
+    bundle_name = "NotificationService",
+    families = [
+        "iphone",
+        "ipad",
+    ],
+    features = ["disable_legacy_signing"],
+    infoplists = ["ios/NotificationService/Info.plist"],
+    minimum_os_version = IOS_MINIMUM_OS_VERSION,
+    provisioning_profile = ":placeholder.mobileprovision",
+    tags = ["manual"],
+    version = ":app_device_version",
+    deps = [":notification_service_lib"],
+)
+
 flutter_ios_app(
     name = "app_device",
     application = ":app_flutter",
     bundle_id = "dev.rdf.iosMixed",
+    extensions = [":notification_service_device"],
     features = ["disable_legacy_signing"],
     provisioning_profile = ":placeholder.mobileprovision",
     resources = ["ios/Flutter/AppFrameworkInfo.plist"],
     runner_deps = ["@deps//spm/swift-collections:DequeModule"],
 )
 
-# The checks of the built app (`bazel run //:check_app -- symbols|closure|actions|start`), run by e2e.yaml.
+# The checks of the built app (`bazel run //:check_app -- symbols|closure|actions|extension|device|start`), run by e2e.yaml.
 sh_binary(
     name = "check_app",
     srcs = ["check_app.sh"],

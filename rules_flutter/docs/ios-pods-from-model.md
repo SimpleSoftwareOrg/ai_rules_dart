@@ -172,12 +172,14 @@ inside `target 'Runner' do` creates `@apple_model//:Pods-Runner-ShareExtension`;
 `target 'ShareExtension' do` block creates `@apple_model//:Pods-ShareExtension`. Individual pods are
 also exposed as `@apple_model//:<PodName>`.
 
-> Validation note: aggregate target generation and deployment-target validation are unit-tested on Linux
-> (`//flutter/private/apple_model/tests:plan_test`); the `Podfile` + `BUILD.bazel` snippet below has
-> **not** been run on a macOS runner or iOS simulator yet (`#677`).
+`e2e/ios_mixed` has a notification service extension with a pod and a Swift package. Its nightly job
+builds it for the simulator and, in release and unsigned, for a device, checks that no class or Swift
+type is in two images of one process, and installs and starts the app. The extension itself is not
+started. The nested form below, with `inherit! :search_paths`, is unit-tested only
+(`//flutter/private/apple_model/tests:plan_test`).
 
 ```ruby
-# ios/Podfile (not run on macOS)
+# ios/Podfile
 platform :ios, '15.0'
 
 target 'Runner' do
@@ -195,7 +197,7 @@ Run `bazel run //:apple_pin` so `apple_model.json` records `Pods-Runner-ShareExt
 aggregate target into the extension's Swift library:
 
 ```python
-# BUILD.bazel (not run on macOS)
+# BUILD.bazel
 load("@apple_model//:defs.bzl", "flutter_ios_app")
 load("@rules_apple//apple:ios.bzl", "ios_extension")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
@@ -400,8 +402,7 @@ reason; pod-target refusals carry the tag `rdf-unsupported` and
 `apple_model`):
 
 - Podspec `app_specs` (CocoaPods aggregate targets for app extensions link via
-  `@apple_model//:Pods-<Podfile target>`, see [Extensions](#extensions); simulator execution and symbol
-  verification for extension pods remain pending in CI, `#677`),
+  `@apple_model//:Pods-<Podfile target>`, see [Extensions](#extensions)),
   private spec repositories (no credentials in the pin container), `use_modular_headers!`, and CocoaPods
   plugins (`plugin 'cocoapods-…'`).
 
