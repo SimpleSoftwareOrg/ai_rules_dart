@@ -3814,10 +3814,10 @@ int inUser() {
         ]);
       });
 
-      // What the transformer for `dart:ffi` adds for a mixin's body stands in
-      // the library that mixes it in.
-      test('an edit of a library that mixes in the use of dart:ffi', () async {
-        _write('kseq/lib/native.dart', '''
+      // The target's transformations change the bodies of a mixin, and are not
+      // to be repeated in the class that has a copy of them.
+      test('an edit of a library that mixes in what is lowered', () async {
+        _write('kseq/lib/mixins.dart', '''
 import 'dart:ffi';
 
 int answer(int x) => x;
@@ -3825,19 +3825,63 @@ int answer(int x) => x;
 mixin Native {
   final callback = Pointer.fromFunction<Int32 Function(Int32)>(answer, 0);
 }
+
+class Fenced implements Finalizable {}
+
+mixin Fences {
+  int fence(Fenced fenced) => answer(1);
+}
+
+mixin Lowered<T> {
+  int late1() {
+    late final value = answer(1);
+    return value;
+  }
+
+  T cast(T? value) => value as T;
+  final first = (answer(1) as int?) as int;
+}
+
+mixin class Applied = Object with Lowered<int>;
 ''');
-        _write('kseq/lib/user.dart', '''
-import 'native.dart';
-
-class User with Native {}
-
-int inUser() {
-  return 0;
+        _write('kseq/lib/old.dart', '''
+// @dart=2.19
+class Old {
+  int cast(int? value) => value as int;
 }
 ''');
-        await compareEdits([
-          () => _edit('kseq/lib/user.dart', 'return 0', 'return 1'),
-          () => _edit('kseq/lib/user.dart', 'return 1', 'return 2'),
+        const users = {
+          'native': 'class User with Native {}',
+          'fences': 'class User with Fences {}',
+          'lowered': 'class User with Lowered<String> {}',
+          'applied': 'class User with Applied {}',
+        };
+        void writeUser(String name, String text) => _write(
+          'kseq/lib/$name.dart',
+          '$text\n\nint inUser() {\n  return 0;\n}\n',
+        );
+        users.forEach((name, text) {
+          writeUser(name, "import 'mixins.dart';\n\n$text");
+        });
+        writeUser(
+          'old_user',
+          "// @dart=2.19\nimport 'old.dart';\n\nclass User with Old {}",
+        );
+        void editUsers(String from, String to) {
+          for (final String name in [...users.keys, 'old_user']) {
+            _edit('kseq/lib/$name.dart', from, to);
+          }
+        }
+
+        final List<String> states = await compareEdits([
+          () => editUsers('return 0', 'return 1'),
+          () => editUsers('return 1', 'return 2'),
+          () => _edit('kseq/lib/mixins.dart', 'answer(1)', 'answer(2)'),
+          () => editUsers('return 2', 'return 3'),
+        ]);
+        expect(states, [
+          'module-fresh',
+          for (var i = 0; i < 4; i++) 'module-kept',
         ]);
       });
 

@@ -123,6 +123,7 @@ import 'package:front_end/src/api_unstable/bazel_worker.dart' as fe;
 import 'package:kernel/ast.dart';
 import 'package:kernel/binary/ast_to_binary.dart';
 import 'package:kernel/class_hierarchy.dart' show ClassHierarchy;
+import 'package:kernel/clone.dart' show CloneVisitorNotMembers;
 import 'package:kernel/core_types.dart' show CoreTypes;
 import 'package:kernel/reference_from_index.dart' show ReferenceFromIndex;
 import 'package:kernel/target/changed_structure_notifier.dart'
@@ -130,6 +131,8 @@ import 'package:kernel/target/changed_structure_notifier.dart'
 import 'package:kernel/target/targets.dart';
 import 'package:vm/modular/target/flutter.dart';
 import 'package:vm/modular/target/vm.dart';
+import 'package:vm/modular/transformations/mixin_full_resolution.dart'
+    show transformLibraries;
 import 'package:vm/native_assets/json_to_kernel_constant.dart';
 import 'package:yaml/yaml.dart' show loadYaml;
 
@@ -686,20 +689,16 @@ mixin _ProductRecording on VmTarget {
 }
 
 /// Shows the libraries the front end reuses as a compile from scratch sees
-/// them while it infers the types of the libraries that changed.
+/// them, while a library that changed takes something over from them (see
+/// [_ModuleState] for all that differs).
 ///
-/// Once the types of all of a module's libraries are inferred, their constants
-/// are evaluated, and `--track-widget-creation` gives the constructors of each
-/// widget class, and widget factories, one more parameter. A library of the
-/// last compile has both behind it. A tear-off of such a constructor
-/// (`WidgetA.new`) in a library that is compiled again then had another type.
-/// A default value that it takes over (`super.child`, a mixin application, a
-/// redirecting factory, a `noSuchMethod` forwarder) was the evaluated constant
-/// with the creation location of the library it came from, and was missing
-/// from the constructors its own file calls in constants.
-///
-/// What else the tracker changes stays in function bodies, which no other
-/// library reads, but for [_addsCreationLocation].
+/// Until the types are inferred, the parameters that `--track-widget-creation`
+/// added are hidden, and default values are those that were written: a tear-off
+/// of a widget's constructor (`WidgetA.new`) would else have another type, and
+/// a default value that is taken over (`super.child`, a mixin application, a
+/// redirecting factory, a `noSuchMethod` forwarder) be an evaluated constant.
+/// While mixins are copied into the classes that apply them, their members have
+/// the bodies they had before the VM's target lowered them.
 mixin _ReusedAsWritten on VmTarget {
   /// The tracker's name for the parameter, private in the SDK's
   /// `track_widget_constructor_locations.dart`.
@@ -711,10 +710,17 @@ mixin _ReusedAsWritten on VmTarget {
   /// What puts the default values of a function back as they were written.
   final Expando<void Function() Function()> _written = Expando();
 
+  /// What gives the members of a class that can be mixed in the bodies they
+  /// had before the target's transformations.
+  final Expando<void Function() Function()> _unlowered = Expando();
+
+  List<Library> _reused = const [];
+
   final List<void Function()> _undo = [];
 
   /// Shows [libraries], which the front end may reuse, as they were written.
   void showAsWritten(Iterable<Library> libraries) {
+    _reused = libraries.toList();
     for (final library in libraries) {
       for (final FunctionNode function in _functionsOf(library)) {
         if (_written[function] case final show?) _undo.add(show());
@@ -729,7 +735,7 @@ mixin _ReusedAsWritten on VmTarget {
   bool hasWrittenDefaults(Library library) =>
       _functionsOf(library).any((function) => _written[function] != null);
 
-  /// Undoes [showAsWritten].
+  /// Undoes [showAsWritten], but for the bodies of mixins.
   void showAsCompiled() {
     for (final undo in _undo) {
       undo();
@@ -773,6 +779,90 @@ mixin _ReusedAsWritten on VmTarget {
       changedStructureNotifier: changedStructureNotifier,
     );
   }
+
+  @override
+  void performModularTransformationsOnLibraries(
+    Component component,
+    CoreTypes coreTypes,
+    ClassHierarchy hierarchy,
+    List<Library> libraries,
+    Map<String, String>? environmentDefines,
+    DiagnosticReporter diagnosticReporter,
+    ReferenceFromIndex? referenceFromIndex, {
+    void Function(String msg)? logger,
+    ChangedStructureNotifier? changedStructureNotifier,
+  }) {
+    if (keepsLibraries) {
+      final undo = <void Function()>[
+        for (final Library library in _reused)
+          for (final Class declared in library.classes)
+            if (_unlowered[declared] case final show?) show(),
+      ];
+      // The first transformation of the target, by itself: it leaves nothing
+      // for the target to copy.
+      transformLibraries(
+        this,
+        coreTypes,
+        hierarchy,
+        libraries,
+        referenceFromIndex,
+      );
+      for (final hide in undo) {
+        hide();
+      }
+      for (final library in libraries) {
+        for (final Class declared in library.classes) {
+          if (canBeMixedIn(declared)) _unlowered[declared] = _bodies(declared);
+        }
+      }
+    }
+    _reused = const [];
+    super.performModularTransformationsOnLibraries(
+      component,
+      coreTypes,
+      hierarchy,
+      libraries,
+      environmentDefines,
+      diagnosticReporter,
+      referenceFromIndex,
+      logger: logger,
+      changedStructureNotifier: changedStructureNotifier,
+    );
+  }
+
+  /// Copies the bodies of the members of [declared] that a mixin application
+  /// copies. Returns what puts the copies in the place of the bodies there are
+  /// then, and returns what undoes it.
+  static void Function() Function() _bodies(Class declared) {
+    final functions = <Procedure, FunctionNode>{
+      for (final Procedure procedure in declared.procedures)
+        if (!procedure.isStatic && procedure.function.body != null)
+          procedure: CloneVisitorNotMembers().cloneInContext(procedure.function)
+            ..parent = procedure,
+    };
+    final values = <Field, Expression>{
+      for (final Field field in declared.fields)
+        if (field.initializer case final value? when !field.isStatic)
+          field: CloneVisitorNotMembers().cloneInContext(value)..parent = field,
+    };
+    void swap() {
+      for (final Procedure procedure in functions.keys) {
+        final FunctionNode now = procedure.function;
+        procedure.function = functions[procedure]!;
+        functions[procedure] = now;
+      }
+      for (final Field field in values.keys) {
+        final Expression now = field.initializer!;
+        field.initializer = values[field];
+        values[field] = now;
+      }
+    }
+
+    return () {
+      swap();
+      return swap;
+    };
+  }
 }
 
 class _RecordingVmTarget extends VmTarget
@@ -796,34 +886,6 @@ bool _addsCreationLocation(Library library) => library.classes.any(
     (type) => type.classNode.name == '_HasCreationLocation',
   ),
 );
-
-/// Whether a class of [library] that others can mix in uses `dart:ffi`. The
-/// body of a mixin is copied into each class that mixes it in, and the VM's
-/// transformer for `dart:ffi` numbers what it adds by the library it stands
-/// in, and refers to private fields it adds there: a copy of the transformed
-/// body has the numbers and fields of the wrong library.
-bool _mixesInFfi(Library library) {
-  final bool any = library.languageVersion.major < 3;
-  final finder = _FfiFinder();
-  for (final Class declared in library.classes) {
-    if (any || declared.isMixinDeclaration || declared.isMixinClass) {
-      declared.accept(finder);
-      if (finder.found) return true;
-    }
-  }
-  return false;
-}
-
-class _FfiFinder extends RecursiveVisitor {
-  bool found = false;
-
-  @override
-  void defaultMemberReference(Member node) {
-    found |=
-        '${node.enclosingLibrary.importUri}' == 'dart:ffi' ||
-        node.name.text.startsWith('_#ffi');
-  }
-}
 
 bool _hasAwaitFor(Library library) {
   final finder = _AwaitForFinder();
@@ -2568,8 +2630,8 @@ class Compiler {
         return 0;
       }
       if (moduleKey != null &&
-          (own.any(_mixesInFfi) ||
-              r.trackWidgetCreation && own.any(_addsCreationLocation))) {
+          r.trackWidgetCreation &&
+          own.any(_addsCreationLocation)) {
         _keepNoMore(r.output!, moduleKey);
         moduleId = null;
       } else if (moduleId == null) {
@@ -5627,6 +5689,36 @@ enum _Mode { auto, shared }
 /// end reused a library whose source changed. A module that leaves a
 /// library out (it compiles twice) is compiled on the shared state while its
 /// key holds.
+///
+/// The compile that made a library also wrote into it, after its types were
+/// inferred, and the next compile takes the library as it then is. This is all
+/// that a compile writes there, with why it does not change what the libraries
+/// compiled again become. Check it against the front end and the VM's target
+/// (`package:vm/modular/target/vm.dart`) of a new SDK version.
+///
+/// - `--track-widget-creation` gives constructors, factories and widget
+///   factories a parameter: hidden ([_ReusedAsWritten]).
+/// - It gives a class that is tracked while its superclass is not an interface
+///   and a field: such a module is not kept ([_addsCreationLocation]).
+/// - Constants are evaluated: they have the same values. A default value is
+///   copied, so it is shown as it was written ([_ReusedAsWritten]).
+/// - A file lists the constructors its constants called, and a class the
+///   members the front end added, in an order that depends on what else is
+///   compiled: sorted ([_makeStable]).
+/// - Mixins are copied into the classes that apply them: the class is then what
+///   it is in a compile from scratch. What `dart:ffi` calls become, the fences
+///   of `Finalizable` variables, and the lowering of `late` variables and casts
+///   are not to be copied: a mixin's bodies are shown as they were before
+///   ([_ReusedAsWritten]).
+/// - The lowering of `for`-`in` loops, collection factories, tear-offs and the
+///   numbers of closures: doing it once more changes nothing.
+/// - What the target notes of calls is beside the tree: carried over
+///   ([_carryMetadata]).
+/// - `Endian.host` is set in the platform, by every compile.
+/// - Deeply immutable classes are checked, not changed.
+///
+/// What this list lacks can fail no program that is right: an error counts only
+/// when a compile of the whole module reports it too ([Compiler._compileWhole]).
 ///
 /// The worker keeps several modules, beside its shared states, the least
 /// recently used going first once their estimated cost passes
