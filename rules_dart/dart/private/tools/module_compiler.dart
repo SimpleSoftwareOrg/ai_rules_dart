@@ -5403,7 +5403,7 @@ void _makeStable(
   for (final Library library in sorted) {
     _sortAdded(library.procedures);
     for (final Class declared in library.classes) {
-      _sortAdded(declared.procedures);
+      _sortAdded(declared.procedures, all: declared.isEliminatedMixin);
     }
   }
   // Every library is named before any export list is sorted: references
@@ -5425,11 +5425,14 @@ void _makeStable(
 }
 
 /// Puts those of [procedures] that the front end added in one order, in the
-/// places they have among the declared ones.
-void _sortAdded(List<Procedure> procedures) {
+/// places they have among the declared ones. In a class that applies a mixin
+/// that is [all]: the copies take the places of stubs, and those are in the
+/// order in which the package first asked for the members.
+void _sortAdded(List<Procedure> procedures, {bool all = false}) {
   final List<int> places = [
     for (final (int i, Procedure procedure) in procedures.indexed)
-      if (procedure.stubKind != ProcedureStubKind.Regular ||
+      if (all ||
+          procedure.stubKind != ProcedureStubKind.Regular ||
           procedure.name.text.startsWith('_#'))
         i,
   ];
