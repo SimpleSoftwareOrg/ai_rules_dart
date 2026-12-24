@@ -461,6 +461,7 @@ jobs:
               .
             targets: >-
               //dart/private/tools:analysis_session_test
+              //dart/private/tools:letting_go_test
               //dart/private/tools:analysis_cache_test
           - os: ubuntu-latest
             shard: 12
@@ -486,6 +487,7 @@ jobs:
             targets: &root-tools >-
               //dart/private/tools/...
               -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:letting_go_test
               -//dart/private/tools:analysis_cache_test
               -//dart/private/tools:app_jit_snapshot_test
               -//dart/private/tools:analyzer_summary_excludes_test
@@ -1421,6 +1423,7 @@ jobs:
             targets: >-
               //dart/private/tools/...
               -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:letting_go_test
               -//dart/private/tools:analysis_cache_test
               -//dart/private/tools:app_jit_snapshot_test
               -//dart/private/tools:analyzer_summary_excludes_test
@@ -1619,6 +1622,7 @@ jobs:
             # //dart/tests/cc_fixture only builds here, and `bazel test` fails on patterns without a test.
             targets: >-
               //dart/private/tools:analysis_cache_test
+              //dart/private/tools:letting_go_test
               //dart/tests/cc_fixture/...
     steps: *test-steps
   # Parts of `test-windows-main` that the merge queue also runs, when a changed file is one where Windows differs
@@ -3459,6 +3463,7 @@ jobs:
           - part: 2
             targets: >-
               //dart/private/tools:analysis_session_test
+              //dart/private/tools:letting_go_test
               //dart/private/tools:analysis_cache_test
               //dart/tests:all
               -//dart/tests/import_check_export/...
