@@ -25,6 +25,7 @@ flutter_apple_pin(name = "apple_pin")
 _DART_DEPS = [
     "@deps//:firebase_core",
     "@deps//:flutter",
+    "@deps//:flutter_pty",
     "@deps//:google_maps_flutter",
     "@deps//:sum_ffi",
 ]

@@ -14,6 +14,7 @@ models on one hub, as stock Flutter builds this app (`../../docs/swiftpm-model.m
   from the project's package. `//:app_dev` (flavor `dev`, a scheme of the Xcode project) and `//:app_device` have it.
 - `plugins/sum_ffi` is an FFI plugin of the workspace as Flutter's template makes it: its C code is in `src/`, beside
   the pod, and Dart opens `sum_ffi.framework`, so the pod stays a framework in release.
+  `flutter_pty` 0.4.2 is one from pub.dev with the same layout.
 - `line_3_50/pubspec.lock` is the lock of Flutter 3.50.4: a leg on that line points `flutter.pub` there.
 - `pubspec.yaml` sets no `enable-swift-package-manager: false`: this is stock's SwiftPM mode. Run
   `flutter pub get`, then `bazel run //:swiftpm_pin` and `bazel run //:apple_pin` (the latter needs

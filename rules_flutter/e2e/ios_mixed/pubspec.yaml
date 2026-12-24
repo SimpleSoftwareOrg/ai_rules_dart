@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   firebase_core: 5.1.0
+  flutter_pty: 0.4.2
   google_maps_flutter: 2.14.0
   sum_ffi:
     path: plugins/sum_ffi

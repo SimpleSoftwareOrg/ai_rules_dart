@@ -219,6 +219,7 @@
         "*": [
           "${BUILT_PRODUCTS_DIR}/LocalKit/LocalKit.framework",
           "${BUILT_PRODUCTS_DIR}/SwiftyJSON/SwiftyJSON.framework",
+          "${BUILT_PRODUCTS_DIR}/flutter_pty/flutter_pty.framework",
           "${BUILT_PRODUCTS_DIR}/sum_ffi/sum_ffi.framework"
         ]
       },
@@ -235,6 +236,7 @@
           "GoogleMaps",
           "LocalKit",
           "SwiftyJSON",
+          "flutter_pty",
           "google_maps_flutter_ios",
           "sum_ffi"
         ]
@@ -246,13 +248,13 @@
         "*": {
           "ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES": "YES",
           "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
-          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
+          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"${PODS_CONFIGURATION_BUILD_DIR}/flutter_pty\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
           "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
-          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit/LocalKit.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON/SwiftyJSON.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi/sum_ffi.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
+          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit/LocalKit.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON/SwiftyJSON.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/flutter_pty/flutter_pty.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi/sum_ffi.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
           "LD_RUNPATH_SEARCH_PATHS": "$(inherited) /usr/lib/swift '@executable_path/Frameworks' '@loader_path/Frameworks'",
           "LIBRARY_SEARCH_PATHS": "$(inherited) \"${TOOLCHAIN_DIR}/usr/lib/swift/${PLATFORM_NAME}\" /usr/lib/swift $(inherited) $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/ $(SDKROOT)/usr/lib/swift",
-          "OTHER_LDFLAGS": "$(inherited) -ObjC -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"GoogleMaps\" -framework \"GoogleMapsUtils\" -framework \"ImageIO\" -framework \"LocalKit\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SwiftyJSON\" -framework \"SystemConfiguration\" -framework \"UIKit\" -framework \"google_maps_flutter_ios\" -framework \"sum_ffi\"",
-          "OTHER_MODULE_VERIFIER_FLAGS": "$(inherited) \"-F${PODS_CONFIGURATION_BUILD_DIR}/Flutter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/GoogleMaps\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi\"",
+          "OTHER_LDFLAGS": "$(inherited) -ObjC -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"GoogleMaps\" -framework \"GoogleMapsUtils\" -framework \"ImageIO\" -framework \"LocalKit\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SwiftyJSON\" -framework \"SystemConfiguration\" -framework \"UIKit\" -framework \"flutter_pty\" -framework \"google_maps_flutter_ios\" -framework \"sum_ffi\"",
+          "OTHER_MODULE_VERIFIER_FLAGS": "$(inherited) \"-F${PODS_CONFIGURATION_BUILD_DIR}/Flutter\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/GoogleMaps\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/flutter_pty\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"-F${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi\"",
           "OTHER_SWIFT_FLAGS": "$(inherited) -D COCOAPODS",
           "PODS_BUILD_DIR": "${BUILD_DIR}",
           "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
@@ -396,12 +398,12 @@
       "xcconfig": {
         "*": {
           "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
-          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
+          "FRAMEWORK_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON\" \"${PODS_CONFIGURATION_BUILD_DIR}/flutter_pty\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi\" \"${PODS_ROOT}/GoogleMaps/Maps/Frameworks\" \"${PODS_XCFRAMEWORKS_BUILD_DIR}/GoogleMaps/Maps\"",
           "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
-          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit/LocalKit.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON/SwiftyJSON.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi/sum_ffi.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
+          "HEADER_SEARCH_PATHS": "$(inherited) \"${PODS_CONFIGURATION_BUILD_DIR}/Google-Maps-iOS-Utils/GoogleMapsUtils.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/LocalKit/LocalKit.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/SwiftyJSON/SwiftyJSON.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/flutter_pty/flutter_pty.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/google_maps_flutter_ios/google_maps_flutter_ios.framework/Headers\" \"${PODS_CONFIGURATION_BUILD_DIR}/sum_ffi/sum_ffi.framework/Headers\" \"${PODS_ROOT}/Headers/Public\" \"${PODS_ROOT}/Headers/Public/GoogleMaps\"",
           "LD_RUNPATH_SEARCH_PATHS": "$(inherited) /usr/lib/swift",
           "LIBRARY_SEARCH_PATHS": "$(inherited) $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)/ $(SDKROOT)/usr/lib/swift",
-          "OTHER_LDFLAGS": "$(inherited) -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"ImageIO\" -framework \"LocalKit\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SwiftyJSON\" -framework \"SystemConfiguration\" -framework \"UIKit\" -framework \"sum_ffi\"",
+          "OTHER_LDFLAGS": "$(inherited) -l\"c++\" -l\"z\" -framework \"Accelerate\" -framework \"Contacts\" -framework \"CoreData\" -framework \"CoreGraphics\" -framework \"CoreImage\" -framework \"CoreLocation\" -framework \"CoreTelephony\" -framework \"CoreText\" -framework \"GLKit\" -framework \"ImageIO\" -framework \"LocalKit\" -framework \"Metal\" -framework \"OpenGLES\" -framework \"QuartzCore\" -framework \"Security\" -framework \"SwiftyJSON\" -framework \"SystemConfiguration\" -framework \"UIKit\" -framework \"flutter_pty\" -framework \"sum_ffi\"",
           "PODS_BUILD_DIR": "${BUILD_DIR}",
           "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
           "PODS_PODFILE_DIR_PATH": "${SRCROOT}/.",
@@ -431,7 +433,7 @@
       "warn_for_multiple_pod_sources": true,
       "warn_for_unused_master_specs_repo": true
     },
-    "lock_sha256": "94e0cf44edbb6cca49226e26760b1da723a54b7dcae132b121a41fa572bfdc7b",
+    "lock_sha256": "2836b0fd571eeea204c37abe8a857b97cf49d37c2dd5c68445458ff341e3c086",
     "spec_repos": {
       "trunk": [
         "Google-Maps-iOS-Utils",
@@ -1505,6 +1507,227 @@
         }
       }
     },
+    "flutter_pty": {
+      "build": {
+        "defines_module": true,
+        "linkage": "dynamic",
+        "module_name": "flutter_pty",
+        "packaging": "framework",
+        "product_name": "flutter_pty.framework",
+        "should_build": true,
+        "static_framework": false,
+        "swift_versions": [
+          "5.0"
+        ],
+        "uses_swift": false
+      },
+      "build_settings": {
+        "*": {
+          "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
+          "CODE_SIGN_IDENTITY[sdk=appletvos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=iphoneos*]": "",
+          "CODE_SIGN_IDENTITY[sdk=watchos*]": "",
+          "CURRENT_PROJECT_VERSION": "1",
+          "DYLIB_COMPATIBILITY_VERSION": "1",
+          "DYLIB_CURRENT_VERSION": "1",
+          "DYLIB_INSTALL_NAME_BASE": "@rpath",
+          "ENABLE_BITCODE": "NO",
+          "ENABLE_MODULE_VERIFIER": "NO",
+          "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
+          "EXCLUDED_ARCHS[sdk=iphoneos*]": "$(inherited) armv7",
+          "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "$(inherited) i386",
+          "GCC_PREFIX_HEADER": "Target Support Files/flutter_pty/flutter_pty-prefix.pch",
+          "GENERATE_INFOPLIST_FILE": "NO",
+          "INFOPLIST_FILE": "Target Support Files/flutter_pty/flutter_pty-Info.plist",
+          "INSTALL_PATH": "$(LOCAL_LIBRARY_DIR)/Frameworks",
+          "LD_RUNPATH_SEARCH_PATHS": [
+            "$(inherited)",
+            "@executable_path/Frameworks",
+            "@loader_path/Frameworks"
+          ],
+          "MODULEMAP_FILE": "Target Support Files/flutter_pty/flutter_pty.modulemap",
+          "OTHER_LDFLAGS": [
+            "$(inherited)",
+            "-framework",
+            "Flutter"
+          ],
+          "PRODUCT_MODULE_NAME": "flutter_pty",
+          "PRODUCT_NAME": "flutter_pty",
+          "SDKROOT": "iphoneos",
+          "SKIP_INSTALL": "YES",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) ",
+          "SWIFT_INSTALL_OBJC_HEADER": "YES",
+          "SWIFT_VERSION": "5.0",
+          "TARGETED_DEVICE_FAMILY": "1,2",
+          "VALID_ARCHS[sdk=iphonesimulator*]": "$(ARCHS_STANDARD)",
+          "VERSIONING_SYSTEM": "apple-generic",
+          "VERSION_INFO_PREFIX": ""
+        },
+        "Debug": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "ONLY_ACTIVE_ARCH": "NO"
+        },
+        "Debug-dev": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "ONLY_ACTIVE_ARCH": "NO"
+        },
+        "Profile": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "VALIDATE_PRODUCT": "YES"
+        },
+        "Profile-dev": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "VALIDATE_PRODUCT": "YES"
+        },
+        "Release": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "VALIDATE_PRODUCT": "YES"
+        },
+        "Release-dev": {
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64\"",
+            "$(inherited)"
+          ],
+          "FRAMEWORK_SEARCH_PATHS[sdk=iphonesimulator*]": [
+            "\"${RDF_ROOT:flutter}/bin/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64_x86_64-simulator\"",
+            "$(inherited)"
+          ],
+          "VALIDATE_PRODUCT": "YES"
+        }
+      },
+      "checksum": "206742da6092b413cb683de17436c16d1f3c7997",
+      "compiler_flags": [],
+      "compiler_flags_by_file": {},
+      "dependencies": [
+        "Flutter"
+      ],
+      "features": {
+        "app_specs": [],
+        "deprecated": false,
+        "info_plist": false,
+        "on_demand_resources": false,
+        "prepare_command": null,
+        "script_phases": [],
+        "subspec_count": 0,
+        "test_specs": []
+      },
+      "flags": {
+        "pod": {
+          "DEFINES_MODULE": [
+            "YES"
+          ],
+          "EXCLUDED_ARCHS[sdk=iphonesimulator*]": [
+            "i386"
+          ]
+        },
+        "target": {},
+        "user": {}
+      },
+      "frameworks": [],
+      "generated_info_plist": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleDevelopmentRegion</key>\n  <string>${PODS_DEVELOPMENT_LANGUAGE}</string>\n  <key>CFBundleExecutable</key>\n  <string>${EXECUTABLE_NAME}</string>\n  <key>CFBundleIdentifier</key>\n  <string>${PRODUCT_BUNDLE_IDENTIFIER}</string>\n  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n  <key>CFBundleName</key>\n  <string>${PRODUCT_NAME}</string>\n  <key>CFBundlePackageType</key>\n  <string>FMWK</string>\n  <key>CFBundleShortVersionString</key>\n  <string>0.0.1</string>\n  <key>CFBundleSignature</key>\n  <string>????</string>\n  <key>CFBundleVersion</key>\n  <string>${CURRENT_PROJECT_VERSION}</string>\n  <key>NSPrincipalClass</key>\n  <string></string>\n</dict>\n</plist>\n",
+      "generated_module_map": "framework module flutter_pty {\n  umbrella header \"flutter_pty-umbrella.h\"\n\n  export *\n  module * { export * }\n}\n",
+      "generated_prefix_header": "#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#else\n#ifndef FOUNDATION_EXPORT\n#if defined(__cplusplus)\n#define FOUNDATION_EXPORT extern \"C\"\n#else\n#define FOUNDATION_EXPORT extern\n#endif\n#endif\n#endif\n\n",
+      "generated_umbrella_header": "#ifdef __OBJC__\n#import <UIKit/UIKit.h>\n#else\n#ifndef FOUNDATION_EXPORT\n#if defined(__cplusplus)\n#define FOUNDATION_EXPORT extern \"C\"\n#else\n#define FOUNDATION_EXPORT extern\n#endif\n#endif\n#endif\n\n\nFOUNDATION_EXPORT double flutter_ptyVersionNumber;\nFOUNDATION_EXPORT const unsigned char flutter_ptyVersionString[];\n\n",
+      "headers": {
+        "all": [],
+        "mapped": {},
+        "private": [],
+        "project": [],
+        "public": {}
+      },
+      "libraries": [],
+      "non_arc_sources": [],
+      "platform": {
+        "deployment_target": "9.0",
+        "name": "ios"
+      },
+      "pod_target_xcconfig": {
+        "DEFINES_MODULE": "YES",
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "i386"
+      },
+      "privacy_manifests": [],
+      "requires_arc": [
+        true
+      ],
+      "resource_bundles": {},
+      "resources": [],
+      "source": {
+        "path": "pub:hosted/pub.dev/flutter_pty-0.4.2/ios"
+      },
+      "sources": [
+        "Classes/flutter_pty.c"
+      ],
+      "specs": [
+        "flutter_pty"
+      ],
+      "subspecs": {
+        "all": [],
+        "default": []
+      },
+      "user_target_xcconfig": {},
+      "vendored": {
+        "dynamic_frameworks": [],
+        "dynamic_libraries": [],
+        "static_frameworks": [],
+        "static_libraries": [],
+        "xcframeworks": []
+      },
+      "version": "0.0.1",
+      "weak_frameworks": [],
+      "xcconfig": {
+        "*": {
+          "CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER": "NO",
+          "CONFIGURATION_BUILD_DIR": "${PODS_CONFIGURATION_BUILD_DIR}/flutter_pty",
+          "DEFINES_MODULE": "YES",
+          "EXCLUDED_ARCHS[sdk=iphonesimulator*]": "i386",
+          "GCC_PREPROCESSOR_DEFINITIONS": "$(inherited) COCOAPODS=1",
+          "PODS_BUILD_DIR": "${BUILD_DIR}",
+          "PODS_CONFIGURATION_BUILD_DIR": "${PODS_BUILD_DIR}/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)",
+          "PODS_DEVELOPMENT_LANGUAGE": "${DEVELOPMENT_LANGUAGE}",
+          "PODS_ROOT": "${SRCROOT}",
+          "PODS_TARGET_SRCROOT": "${PODS_ROOT}/../.symlinks/plugins/flutter_pty/ios",
+          "PODS_XCFRAMEWORKS_BUILD_DIR": "$(PODS_CONFIGURATION_BUILD_DIR)/XCFrameworkIntermediates",
+          "PRODUCT_BUNDLE_IDENTIFIER": "org.cocoapods.${PRODUCT_NAME:rfc1034identifier}",
+          "SKIP_INSTALL": "YES",
+          "USE_RECURSIVE_SCRIPT_INPUTS_IN_SCRIPT_PHASES": "YES"
+        }
+      }
+    },
     "google_maps_flutter_ios": {
       "build": {
         "defines_module": true,
@@ -2242,6 +2465,14 @@
       "sha256": "21551c1205441d9d155660ea0a409530b65a8d66ce88002bab3f38d94a8638fc",
       "source": "hosted",
       "version": "5.1.0"
+    },
+    "flutter_pty": {
+      "archive": "https://pub.dev/api/archives/flutter_pty-0.4.2.tar.gz",
+      "dir": "pub:hosted/pub.dev/flutter_pty-0.4.2",
+      "ffi": true,
+      "sha256": "c2f3b3160b519ac820fa3f6ef175361f2dfc52c557465643589542e9f229ad66",
+      "source": "hosted",
+      "version": "0.4.2"
     },
     "google_maps_flutter_ios": {
       "archive": "https://pub.dev/api/archives/google_maps_flutter_ios-2.18.7.tar.gz",

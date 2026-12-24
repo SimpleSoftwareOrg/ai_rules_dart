@@ -1,3 +1,5 @@
+import 'dart:ffi';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -13,7 +15,10 @@ Future<void> _unused() async {
 }
 
 void main() {
-  debugPrint('ios_mixed: flavor $appFlavor, sum ${sum(40, 2)}');
+  // As `flutter_pty` opens it; a call would start a process.
+  final bool pty = DynamicLibrary.open('flutter_pty.framework/flutter_pty')
+      .providesSymbol('pty_create');
+  debugPrint('ios_mixed: flavor $appFlavor, sum ${sum(40, 2)}, pty $pty');
   runApp(
     const Directionality(
       textDirection: TextDirection.ltr,

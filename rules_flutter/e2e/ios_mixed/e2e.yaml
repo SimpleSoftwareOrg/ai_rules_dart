@@ -53,7 +53,7 @@ commands:
       exit_code: 0
       output_contains:
         - "the app's own package and local pod answered"
-        - "the Dart code has the flavor dev and the FFI plugin's sum"
+        - "the Dart code has the flavor dev and both FFI plugins"
         - 'started and running'
   - name: no action belongs to a target outside the closure of firebase_core
     os: [macos]
@@ -72,7 +72,7 @@ commands:
     run: bazel build //:app_device -c opt --ios_multi_cpus=arm64
     expect:
       exit_code: 0
-  - name: the device app holds its extension, links nothing twice, and keeps the FFI plugin's framework
+  - name: the device app holds its extension, links nothing twice, and keeps the FFI plugins' frameworks
     os: [macos]
     run: bazel run //:check_app -- device
     expect:
@@ -80,6 +80,7 @@ commands:
       output_contains:
         - 'none twice'
         - 'sum_ffi.framework exports sum_ffi_sum'
+        - 'flutter_pty.framework exports pty_create'
         - 'sum_ffi.framework requires arm64'
   - name: Flutter 3.50.4, the app with both models analyses on Linux
     os: [linux]
