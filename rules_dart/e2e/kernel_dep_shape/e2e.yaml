@@ -70,9 +70,10 @@ commands:
         - "api 43 10"
   # A library `//api` gains reruns no dependant that looks none of its names
   # up; one that imports it must notice when it goes, though it uses nothing
-  # of it.
+  # of it. The step keeps the disk cache of the build before: with another one
+  # Bazel runs actions again whose inputs are the same.
   - name: a library nothing imports recompiles no dependant
-    run: bazel build --disk_cache= --subcommands //pkg:api_app
+    run: bazel build --subcommands //pkg:api_app
     write_files:
       api/lib/fresh.dart: |
         library;
