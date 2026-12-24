@@ -168,3 +168,12 @@ commands:
         - "Executed 3 out of 4 tests"
   - name: check_changed_ignore_comment_of_a_spawned_program
     run: bazel run //incremental:check_report -- --file=incremental/spawned/lib/spawned.dart --executed=8 --absent-line=3 --absent-line=6
+  # The same program as a checked-in file: only its name tells what it is.
+  - name: build_program_to_check_in
+    run: bazel build //incremental:spawned_program
+  - name: check_program_in
+    run: bash -c 'cp bazel-bin/incremental/spawned_program.dill incremental/test/checked_in.dill'
+  - name: checked_in_program
+    run: bazel coverage --disk_cache= --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:spawn_checked_in_test
+  - name: check_checked_in_program_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/spawned/lib/spawned.dart --executed=8 --absent-line=3 --absent-line=6

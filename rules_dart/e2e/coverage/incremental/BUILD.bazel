@@ -75,6 +75,7 @@ dart_library(
         name = name,
         size = "small",
         data = data,
+        env = {"PROGRAM": program},
         main = "test/spawn_test.dart",
         tags = ["manual"],
         deps = [
@@ -82,21 +83,34 @@ dart_library(
             "@rules_dart//dart/runfiles",
         ] + deps,
     )
-    for name, data, deps in [
+    for name, program, data, deps in [
         (
             "spawn_genrule_test",
+            "program_copy.dill",
             [":program_copy"],
             [],
         ),
         (
             "spawn_filegroup_test",
+            "program_copy.dill",
             [":program_group"],
             [],
         ),
         (
             "spawn_library_data_test",
+            "program_copy.dill",
             [],
             [":program_library"],
+        ),
+        # `e2e.yaml` puts the kernel there, as if it were checked in.
+        (
+            "spawn_checked_in_test",
+            "test/checked_in.dill",
+            glob(
+                ["test/*.dill"],
+                allow_empty = True,
+            ),
+            [],
         ),
     ]
 ]

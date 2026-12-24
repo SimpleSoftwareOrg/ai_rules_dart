@@ -3,8 +3,9 @@ load("//dart/tests:coverage_map_analysis_test.bzl", "coverage_map_of", "runfiles
 
 # A test can start a program that lies in its runfiles, and the build cannot tell
 # a program from another generated file. So the ignored lines of every source are
-# read as soon as `data` holds a generated file, however it gets there, and only
-# those of the test's own kernel otherwise. No subject imports `ignored.dart`.
+# read as soon as `data` holds a generated file, however it gets there, or a
+# checked-in one named like a program, and only those of the test's own kernel
+# otherwise. No subject imports `ignored.dart`.
 
 genrule(
     name = "program_copy",
@@ -43,6 +44,9 @@ _DATA = {
     "root_link": [":program_root_link"],
     "library_data": [],
     "library_resource": [],
+    "checked_in_dill": ["program.dill"],
+    "checked_in_jit": ["program.jit"],
+    "checked_in_snapshot": ["program.SNAPSHOT"],
     # What most tests have.
     "checked_in": ["plain.json"],
 }

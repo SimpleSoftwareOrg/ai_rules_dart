@@ -192,6 +192,11 @@ that cover a file whose ignored lines changed. The build hands a test the ignore
 lines of its sources, in `<name>.coverage_ignores.json`, and not the sources: code
 under test that opens a `.dart` file needs it in `data`, as under `bazel test`.
 
+A test can run a program from its `data` with `Isolate.spawnUri`. A checked-in
+program is known by its name: `.dill`, `.jit` or `.snapshot`. One with another
+name fails the coverage run when it covers a library in `deps` that the test does
+not import; rename it, or add that library's `.dart` files to `data`.
+
 A generated `.dart` file gets into the report when it is in `srcs` (or `main`)
 of a `dart_library`, `dart_source_set` or `dart_test` that the filter selects.
 The `dart_test` writes the selected generated files' exec paths, one per line,

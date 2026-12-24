@@ -153,12 +153,19 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages, scheme = _DEFAULT_SCH
     """
     return write_coverage_files(ctx, ctx.attr.deps, dep_srcs, own_files, packages, None, scheme = scheme).map
 
-def _generated_data(f):
-    # A build can put a program under any name, and no provider has to say so.
-    return None if f.is_source else "--every-source"
+# What `Isolate.spawnUri` runs in the JIT VM of a test beside a `.dart` file: a
+# kernel and a JIT snapshot. That VM refuses AOT snapshots and executables.
+_PROGRAM_EXTENSIONS = ["dill", "jit", "snapshot"]
 
-def _generated_symlink(entry):
-    return _generated_data(entry.target_file)
+def _maybe_program(f):
+    # A build can put a program under any name, and no provider has to say so. Of
+    # a checked-in file only the name is known here.
+    if f.is_source and f.extension.lower() not in _PROGRAM_EXTENSIONS:
+        return None
+    return "--every-source"
+
+def _maybe_program_symlink(entry):
+    return _maybe_program(entry.target_file)
 
 def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, data = None, scheme = _DEFAULT_SCHEME):
     """Writes `<name>.coverage_map.json` and `<name>.coverage_ignores.json` with one action.
@@ -184,9 +191,9 @@ def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, d
       kernels: The kernel Files the test runs from, or None to write the map alone.
       data: The runfiles that the `data` and `resources` of the test and of its
         dependencies bring. A test can start a program among them, whose kernel
-        is not known here: with a generated file in them, every instrumented
-        source counts as held. A source that is not read is listed as such, and
-        the launcher fails when the test reports it.
+        is not known here: with a generated file in them, or one named like a
+        program, every instrumented source counts as held. A source that is not
+        read is listed as such, and the launcher fails when the test reports it.
       scheme: Multi-root URI scheme for files without a `package:` URI; defaults
         to `"org-dartlang-root"`.
 
@@ -217,9 +224,9 @@ def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, d
         args.add("--ignores-out")
         args.add(ignores.path)
         if data != None:
-            args.add_all(data.files, map_each = _generated_data, expand_directories = False, uniquify = True)
+            args.add_all(data.files, map_each = _maybe_program, expand_directories = False, uniquify = True)
             for links in [data.symlinks, data.root_symlinks]:
-                args.add_all(links, map_each = _generated_symlink, expand_directories = False, uniquify = True)
+                args.add_all(links, map_each = _maybe_program_symlink, expand_directories = False, uniquify = True)
         args.add_all(kernels, before_each = "--kernel")
         args.add_all(origins.sources, before_each = "--instrumented")
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]

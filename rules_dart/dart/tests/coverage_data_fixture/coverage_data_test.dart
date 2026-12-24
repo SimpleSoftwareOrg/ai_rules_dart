@@ -19,7 +19,7 @@ void main() {
   final List<String> subjects = Platform.environment['SUBJECTS']!.split(',');
 
   for (final String subject in subjects.where((name) => name != 'checked_in')) {
-    test('every source is read with a generated file in $subject', () {
+    test('every source is read with a possible program: $subject', () {
       final Map<String, dynamic> ignores = _ignores(subject);
       expect(ignores[_source], {
         '2': 'int ignored() => 1; // coverage:ignore-line',
@@ -28,9 +28,12 @@ void main() {
     });
   }
 
-  test('with checked-in data only the sources of the kernel are read', () {
-    expect(subjects, contains('checked_in'));
-    final Map<String, dynamic> ignores = _ignores('checked_in');
-    expect(ignores, containsPair(_source, null));
-  });
+  test(
+    'with other checked-in data only the sources of the kernel are read',
+    () {
+      expect(subjects, contains('checked_in'));
+      final Map<String, dynamic> ignores = _ignores('checked_in');
+      expect(ignores, containsPair(_source, null));
+    },
+  );
 }
