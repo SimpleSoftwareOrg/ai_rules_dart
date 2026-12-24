@@ -11,8 +11,9 @@ owns the package:
     reaches it, and names every library by a stable URI, so it is the same
     on every machine.
   * `DartBuildHook` runs the hook through the runner (`hook_runner build`),
-    offline, with no `HOME`, a `PATH` naming no tools, only the package's own
-    files and its declared `hook_data`, and the C toolchain Bazel resolved for
+    offline, with no `HOME`, a `PATH` naming no tools (for an Apple target
+    /usr/bin and /bin, where `xcrun` is), only the package's own files
+    and its declared `hook_data`, and the C toolchain Bazel resolved for
     the target passed in the hook input. Its output is one directory: the
     runner's own result JSON (`assets.json`) and the files the hook produced.
 
@@ -468,7 +469,7 @@ def _toolchain_tools(ctx, cc_toolchain, target):
         # with `APPLE_SDK_PLATFORM` and `APPLE_SDK_VERSION_OVERRIDE` its SDK.
         # The hook action gets the same environment (`env` below), and the
         # runner hands those two values on to the hook (`--pass-env`), whose
-        # environment is otherwise clean (`PATH=/usr/bin`). So a hook builds
+        # environment is otherwise clean (`PATH=/usr/bin:/bin`). So a hook builds
         # with the Xcode Bazel is configured for (`--xcode_version`, the
         # `xcode_config`), not the one `xcode-select` names, and the version is
         # part of the action key, as the environment of every action is: a
@@ -493,11 +494,22 @@ export DEVELOPER_DIR SDKROOT
             exports += 'export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"\n'
             exports += 'export SDKROOT="${SDKROOT:-$(/usr/bin/xcrun --sdk %s --show-sdk-path)}"\n' % sdk
 
-    # The toolchain's flags name exec-root-relative paths, and the hook runs in
-    # its package root, so each tool runs from the exec root; every path a hook
-    # passes is absolute.
-    clang = _wrapper(ctx, "clang", exports + """\
-cd "$BAZEL_EXECROOT" || exit 1
+    # apple_support's archiver is `libtool`, which does not take the arguments
+    # of `ar` (`rc <library> <objects>`) every caller of an archiver passes.
+    # /usr/bin/ar runs the `ar` of the Xcode in DEVELOPER_DIR.
+    if apple and ar.endswith("libtool"):
+        ar = "/usr/bin/ar"
+
+    # Flags of the toolchain that name exec-root-relative paths, and the hook
+    # runs in its package root, so each tool runs from the exec root; the
+    # paths `native_toolchain_c` passes are absolute. Those a `./configure` or
+    # `make` passes are not: an Apple toolchain whose flags name no such path
+    # (apple_support's) runs where the hook called it.
+    at_root = "cd \"$BAZEL_EXECROOT\" || exit 1\n"
+    if apple and not [f for f in compile_flags + link_flags if "external/" in f or "bazel-out/" in f]:
+        at_root = ""
+        cc, ar, ld = [t if t.startswith("/") else "'\"$BAZEL_EXECROOT\"'/" + t for t in (cc, ar, ld)]
+    clang = _wrapper(ctx, "clang", exports + at_root + """\
 # native_toolchain_c probes `clang --version` and wants exit 0; some
 # toolchains' drivers (zig cc) print the version and exit 1. When the driver
 # fails and says why, say it on stderr: the probe's answer is its stdout.
@@ -505,8 +517,6 @@ if [ "$1" = "--version" ]; then
   err="$TMPDIR/clang_version.$$"
   '{cc}' --version 2>"$err"
   status=$?
-  # Shell built-ins only: the hook's PATH is /usr/bin, which has neither
-  # `cat` nor `rm` on macOS (they are in /bin).
   if [ "$status" -ne 0 ] && [ -s "$err" ]; then
     while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line" >&2; done <"$err"
   fi
@@ -537,14 +547,14 @@ done
         # Apple's linker has no such option.
         undefined_version = "" if apple else " -Wl,--undefined-version",
     ))
-    ar_tool = _wrapper(ctx, "ar", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ar)
+    ar_tool = _wrapper(ctx, "ar", exports + at_root + "exec '%s' \"$@\"\n" % ar)
     if apple:
-        ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\n" + _APPLE_INSTALL_NAME + """\
+        ld_tool = _wrapper(ctx, "ld", exports + at_root + _APPLE_INSTALL_NAME + """\
 case " $* " in *" -shared "* | *" -dynamiclib "* | *" -dylib "*) ;; *) name="" ;; esac
 exec '%s' "$@"%s
 """ % (ld, _APPLE_INSTALL_NAME_FLAG))
     else:
-        ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ld)
+        ld_tool = _wrapper(ctx, "ld", exports + at_root + "exec '%s' \"$@\"\n" % ld)
     return struct(cc = clang.path, ar = ar_tool.path, ld = ld_tool.path, files = [clang, ar_tool, ld_tool], developer_prompt = None, env = action_env)
 
 def _record_arg(pkg):
@@ -739,8 +749,9 @@ def _add_c_tools_args(args, target, resolved):
         if resolved.env:
             args.add_all(_XCODE_PASSED_ENV, before_each = "--pass-env")
     if target != None and target.os in APPLE_HOOK_OSES:
-        # `native_toolchain_c` finds the Apple SDK with `xcrun` itself.
-        args.add("--path", "/usr/bin")
+        # `native_toolchain_c` finds the Apple SDK with `xcrun` itself. /bin holds the other half of
+        # macOS's POSIX tools (`sh`, `expr`, `chmod`): a `./configure` stops without it.
+        args.add("--path", "/usr/bin:/bin")
 
 def add_hook_common_args(args, sdk, package, record_hooks, records):
     """Adds what every hook run of a package names: the SDK, the package, its user defines.

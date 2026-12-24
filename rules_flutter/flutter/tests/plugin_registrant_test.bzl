@@ -325,6 +325,13 @@ def _ios_swift_several_plugins_test_impl(ctx):
             '%s.register(with: registry.registrar(forPlugin: "%s")!)' % (p.plugin_class, p.plugin_class) in result,
             result,
         )
+
+    # The entry point belongs to no actor and the calls to the main actor (a plugin's
+    # `register(with:)` may be `@MainActor`); e2e/integration_ios runs both.
+    entry, _, calls = result.partition("    @MainActor private static func registerPlugins(")
+    asserts.true(env, "\n    @objc static func register(with registry: FlutterPluginRegistry) {\n" in entry, result)
+    asserts.true(env, "unsafeBitCast(onMainActor, to: ((FlutterPluginRegistry) -> Void).self)(registry)" in entry, result)
+    asserts.equals(env, len(_IOS_GOLDEN_PLUGINS), calls.count(".register(with: registry.registrar("), result)
     return unittest.end(env)
 
 def _ios_swift_exclusion_test_impl(ctx):

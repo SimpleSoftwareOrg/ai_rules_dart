@@ -414,6 +414,16 @@ def make_ios_registrant_content(plugins):
     swift_library targets default to a module name matching the package
     name (lowercased) unless overridden via `apple_module_name`.
 
+    A plugin may declare its `register(with:)` `@MainActor`, and apps call
+    the registrant from functions of no actor too (what
+    `setPluginRegistrantCallback` of a background plugin takes). The flutter
+    tool's registrant is Objective-C, where no compiler checks that. This one
+    stays Swift, as the runners and the users' own `swift_library` targets
+    compile it: `register(with:)` belongs to no actor, `registerPlugins`
+    holds the calls and belongs to the main actor, and the cast of the
+    function between them takes the actor out of its type. Nothing is
+    checked at run time, as in Objective-C.
+
     Args:
         plugins: List of plugin structs (from _collect_native_plugins).
 
@@ -431,9 +441,16 @@ def make_ios_registrant_content(plugins):
         if module_name not in seen_modules:
             seen_modules[module_name] = True
             lines.append("import %s" % module_name)
-    lines.append("")
-    lines.append("@objc class GeneratedPluginRegistrant: NSObject {")
-    lines.append("    @objc static func register(with registry: FlutterPluginRegistry) {")
+    lines.extend([
+        "",
+        "@objc class GeneratedPluginRegistrant: NSObject {",
+        "    @objc static func register(with registry: FlutterPluginRegistry) {",
+        "        let onMainActor: @MainActor (FlutterPluginRegistry) -> Void = registerPlugins",
+        "        unsafeBitCast(onMainActor, to: ((FlutterPluginRegistry) -> Void).self)(registry)",
+        "    }",
+        "",
+        "    @MainActor private static func registerPlugins(_ registry: FlutterPluginRegistry) {",
+    ])
     for p in native_plugins:
         lines.append('        %s.register(with: registry.registrar(forPlugin: "%s")!)' % (p.plugin_class, p.plugin_class))
     lines.append("    }")
