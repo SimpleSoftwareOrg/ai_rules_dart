@@ -4152,6 +4152,186 @@ import 'api""");
           expect(states, [fresh, kept, kept, kept]);
         });
 
+        // Its library goes from the module to the dependency and back.
+        test('that a dependency starts and stops to define', () async {
+          const file = 'kdep/lib/both.dart';
+          _write(file, "String both() {\n  return 'a';\n}\n");
+          _edit('kseq/lib/user.dart', "import 'api", """
+import 'package:kdep/both.dart';
+import 'api""");
+          _edit('kseq/lib/user.dart', 'api(1)', 'api(both().length)');
+          void define(bool defined) {
+            final String text = _text(file);
+            if (!defined) delete(file);
+            _compile(_digestArgs('kdep'));
+            _write(file, text);
+          }
+
+          define(false);
+          final List<String> states = await compareEdits(
+            [
+              () => _edit(file, "'a'", "'b'"),
+              () => define(true),
+              () => _edit(file, "'b'", "'c'"),
+              () => define(false),
+              () => _edit(file, "'c'", "'d'"),
+            ],
+            deps: ['kdep'],
+            options: () => [
+              '--source',
+              'package:kdep/both.dart',
+              '--input-source',
+              file,
+              '--library-digest',
+              file,
+            ],
+          );
+          expect(states, [fresh, kept, fresh, fresh, fresh, kept]);
+        });
+
+        // Two targets may list the same file: the module takes the library of
+        // its dependency, and never reads the file.
+        group('that a dependency lists too', () {
+          setUp(() {
+            _write('kdep/lib/m.dart', '''
+part 'm_p.dart';
+
+class K {
+  final int a;
+  final List<int> l;
+  const K([this.a = 5]) : l = const [1];
+}
+
+const k = K(7);
+
+int size() {
+  return 1;
+}
+''');
+            _write('kdep/lib/m_p.dart', """
+part of 'm.dart';
+
+int inPart() {
+  return 1;
+}
+""");
+            _compile(_digestArgs('kdep'));
+            _write('kseq/lib/user.dart', '''
+import 'package:kdep/m.dart';
+
+const u = [K(), k];
+
+enum E {
+  x(K(2));
+
+  const E(this.k);
+  final K k;
+}
+
+int user() {
+  return 1;
+}
+''');
+          });
+
+          var listed = <String>[];
+          List<String> list() => [
+            for (final file in listed) ...[
+              '--source',
+              'package:kdep/$file',
+              '--input-source',
+              'kdep/lib/$file',
+              '--library-digest',
+              'kdep/lib/$file',
+            ],
+          ];
+
+          for (final (String name, List<String> before) in const [
+            ('added', <String>[]),
+            ('and its part added', ['m.dart']),
+            ('part alone added', <String>[]),
+          ]) {
+            test(name, () async {
+              listed = before;
+              final List<String> states = await compareEdits(
+                [
+                  () => _edit('kseq/lib/user.dart', 'return 1', 'return 2'),
+                  () => listed = switch (name) {
+                    'added' => ['m.dart'],
+                    'part alone added' => ['m_p.dart'],
+                    _ => ['m.dart', 'm_p.dart'],
+                  },
+                  () => _edit('kseq/lib/user.dart', 'return 2', 'return 3'),
+                  () => _edit('kseq/lib/user.dart', 'return 3', 'return 4'),
+                ],
+                deps: ['kdep'],
+                options: list,
+              );
+              expect(states.first, fresh);
+              if (name == 'added') {
+                expect(states, [fresh, kept, fresh, kept, kept]);
+              }
+            });
+          }
+
+          // An outline has no bodies, so the key of the module stays.
+          for (final (String file, List<String> all) in const [
+            ('m.dart', ['m.dart']),
+            ('m_p.dart', ['m.dart', 'm_p.dart']),
+          ]) {
+            test('and a body in $file edited', () async {
+              listed = all;
+              await compareEdits(
+                [
+                  () {
+                    _edit('kdep/lib/$file', 'return 1', 'return 2');
+                    _compile(_digestArgs('kdep'));
+                  },
+                  () => _edit('kseq/lib/user.dart', 'return 1', 'return 2'),
+                  () {
+                    _edit('kdep/lib/$file', 'return 2', 'return 3');
+                    _edit('kseq/lib/user.dart', 'return 2', 'return 3');
+                    _compile(_digestArgs('kdep'));
+                  },
+                ],
+                deps: ['kdep'],
+                options: list,
+              );
+            });
+          }
+        });
+
+        // A module without a state of its own shares one with the others.
+        test('that is a part of what a dependency defines, in a state that '
+            'modules share', () async {
+          _write('kdep/lib/m.dart', "part 'm_p.dart';\n");
+          _write('kdep/lib/m_p.dart', "part of 'm.dart';\n");
+          _compile(_digestArgs('kdep'));
+          _edit('kseq/lib/user.dart', "import 'api", """
+import 'package:kdep/m.dart';
+import 'api""");
+          await compareEdits(
+            [
+              for (var i = 1; i < 3; i++)
+                () => _edit('kseq/lib/user.dart', 'api($i)', 'api(${i + 1})'),
+            ],
+            deps: ['kdep'],
+            options: () => const [
+              '--source',
+              'package:kdep/m_p.dart',
+              '--input-source',
+              'kdep/lib/m_p.dart',
+              '--library-digest',
+              'kdep/lib/m_p.dart',
+            ],
+            flags: const [
+              '--keep-module-min-sources=0',
+              '--keep-edited-min-sources=0',
+            ],
+          );
+          expect(_text('kept/kseq.excluded'), contains('m_p.dart'));
+        });
+
         // The packages of its sources say which dependencies may define one:
         // an unused one is an input then.
         test('of the package of a dependency', () async {
@@ -4459,7 +4639,10 @@ final used = api();
         'out/kdep.koutline',
         for (final file in sorted) ...[
           '--source',
-          'package:kedit/${file.split('kedit/lib/').last}',
+          file.replaceFirstMapped(
+            RegExp('.*(kedit|kdep)/lib/'),
+            (match) => 'package:${match[1]}/',
+          ),
           '--input-source',
           file,
         ],
@@ -4646,11 +4829,12 @@ final used = api();
           final directory = Directory('${_ws.path}/$out');
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
+        final listed = [...files.keys, ...series.shared];
         final ProcessResult cold = _run(
-          versioned(request('cold', files.keys, flag: series.flag), versions),
+          versioned(request('cold', listed, flag: series.flag), versions),
         );
         final ({int exitCode, String output}) kept = await worker.request(
-          versioned(request('kept', files.keys, flag: series.flag), versions),
+          versioned(request('kept', listed, flag: series.flag), versions),
         );
         expect(
           cold.exitCode,

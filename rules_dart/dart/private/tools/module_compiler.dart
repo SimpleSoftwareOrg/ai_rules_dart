@@ -2120,7 +2120,6 @@ class Compiler {
           await addChangedLibraryUris(previous, seedChanged);
         }
       } else if (previous != null) {
-        module = previous;
         // A new source is one that changed: the state may know another file by
         // its URI, of another root.
         for (final MapEntry(key: String path, value: String digest)
@@ -2130,6 +2129,12 @@ class Compiler {
           addChangedPath(path, changed);
         }
         await addChangedLibraryUris(previous, changed);
+        if (await _dependencyHasOneOf(changed, previous.state, outlines)) {
+          why = _dependencySourceReason;
+          moduleBytes = 0;
+        } else {
+          module = previous;
+        }
       }
       if (timing != null) {
         timing.fact('state', module != null ? 'module-kept' : 'module-fresh');
@@ -2245,6 +2250,17 @@ class Compiler {
           RecordingDefines(r.defines),
           trackNeededDillLibraries: true,
         );
+      }
+      if (moduleId == null &&
+          leftOut.isEmpty &&
+          kept != null &&
+          _takesPartOfDependency(entryPoints, state, outlines)) {
+        _drop(
+          stateKey,
+          'dependency-part: a source is a part of a library that a dependency '
+          'defines',
+        );
+        return await _compile(r, digests, log, mode: mode);
       }
       if (moduleId == null) {
         _states[stateKey] = state;
@@ -3511,6 +3527,58 @@ class Compiler {
   static const _inputsReason =
       "module-inputs: an input other than the module's own sources changed (a "
       'dependency, the SDK, an option) or one of its sources is gone';
+
+  static const _dependencySourceReason =
+      'dependency-source: a file that changed or is new is one of a library '
+      'that a dependency defines';
+
+  /// Whether one of [files] belongs to a library that one of [outlines]
+  /// defines.
+  ///
+  /// Two targets may list the same file. A module takes the library of its
+  /// dependency then, and never reads the file. The front end does read it once
+  /// it is told that the file changed, and compiles the library again.
+  Future<bool> _dependencyHasOneOf(
+    Set<Uri> files,
+    fe.InitializedCompilerState state,
+    List<Uri> outlines,
+  ) async {
+    if (files.isEmpty) return false;
+    final Uri Function(Uri) fileOf = await _fileOf(state);
+    return outlines.any(
+      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
+        (Library library) =>
+            files.contains(_collapseSlashes(library.importUri)) ||
+            _filesOf(
+              library,
+              fileOf,
+            ).any((Uri uri) => files.contains(_collapseSlashes(uri))),
+      ),
+    );
+  }
+
+  /// Whether one of [entryPoints] is a part of a library that one of
+  /// [outlines] defines.
+  ///
+  /// The front end finds a part without its library there, which the module
+  /// leaves out. Once it has compiled against the dependency it takes the
+  /// library in its place, and says nothing.
+  static bool _takesPartOfDependency(
+    List<Uri> entryPoints,
+    fe.InitializedCompilerState state,
+    List<Uri> outlines,
+  ) {
+    final Set<Uri> entries = entryPoints.toSet();
+    return outlines.any(
+      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
+        (Library library) => library.parts.any(
+          (LibraryPart part) =>
+              entries.contains(library.importUri.resolve(part.partUri)) ||
+              entries.contains(library.fileUri.resolve(part.partUri)),
+        ),
+      ),
+    );
+  }
 
   String get _evictedReason =>
       'module-evicted: other kept modules came since and the worker keeps up '
