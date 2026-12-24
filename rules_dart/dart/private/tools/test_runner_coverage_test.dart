@@ -676,15 +676,17 @@ int ignoredFn() => 1; // coverage:ignore-line
     test('the lines dart_test found count as the source would', () {
       final Directory tmp = Directory.systemTemp.createTempSync('cov_lines_');
       addTearDown(() => tmp.deleteSync(recursive: true));
+      // Both name the same path in a message, on Windows too.
+      final String dir = tmp.path.replaceAll(r'\', '/');
       const exec = 'pkg/lib/a.dart';
       const key = '_main/pkg/t.coverage_map.json';
 
       LcovResult report(List<String> source, {required bool fromBuild}) {
-        final root = '${tmp.path}/_main';
+        final root = '$dir/_main';
         File('$root/$exec')
           ..parent.createSync(recursive: true)
           ..writeAsStringSync(source.join('\n'));
-        File('${tmp.path}/$key').writeAsStringSync('{}');
+        File('$dir/$key').writeAsStringSync('{}');
         final Map<String, String> lines = {
           for (final (i, line) in source.indexed)
             if (line.contains('coverage:ignore-')) '${i + 1}': line,
@@ -698,8 +700,8 @@ int ignoredFn() => 1; // coverage:ignore-line
             'RULES_DART_COVERAGE_MAP': key,
             if (fromBuild) 'RULES_DART_COVERAGE_IGNORES': '_main/ignores.json',
           },
-          locate: (key) => '${tmp.path}/$key',
-          tryLocate: (key) => '${tmp.path}/$key',
+          locate: (key) => '$dir/$key',
+          tryLocate: (key) => '$dir/$key',
         )!;
         if (fromBuild) File('$root/$exec').deleteSync();
         return lcovFromCoverage(
@@ -729,7 +731,7 @@ int ignoredFn() => 1; // coverage:ignore-line
         final LcovResult built = report(source, fromBuild: true);
         expect(built, read, reason: '$source');
         if (read.error != null) {
-          expect(read.error, contains('${tmp.path}/_main/$exec:'));
+          expect(read.error, contains('$dir/_main/$exec:'));
         }
       }
     });
@@ -782,14 +784,15 @@ int ignoredFn() => 1; // coverage:ignore-line
     });
 
     test('a message names the exec root where the runfiles are a manifest', () {
+      final work = Platform.isWindows ? 'C:/work' : '/work';
       expect(
         runfilePath(
           'pkg/lib/a.dart',
           '_main',
           '_main/pkg/t.json',
-          '/work/_main/bazel-out/k8-fastbuild/bin/pkg/t.json',
+          '$work/_main/bazel-out/k8-fastbuild/bin/pkg/t.json',
         ),
-        '/work/_main/pkg/lib/a.dart',
+        '$work/_main/pkg/lib/a.dart',
       );
     });
 

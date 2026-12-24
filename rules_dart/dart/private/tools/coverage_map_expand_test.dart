@@ -516,8 +516,9 @@ void _testScheme() {
 }
 
 void _testIgnores() {
+  /// The path of a new source, with `/` as Bazel writes it on Windows too.
   String source(String name, String text) {
-    final path = '${tmp.path}/$name';
+    final String path = '${tmp.path}/$name'.replaceAll(r'\', '/');
     File(path).writeAsStringSync(text);
     return path;
   }
