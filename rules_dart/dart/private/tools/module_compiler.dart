@@ -2204,6 +2204,20 @@ class Compiler {
       }
     }
     timing?.lap('read');
+    if (moduleId != null &&
+        module == null &&
+        seedFrom == null &&
+        (_served[stateKey]?.contains(r.output) ?? false) &&
+        _isLarge(r, groupFromBytes)) {
+      // The shared state holds the module too: when that is much, it goes
+      // before the module is compiled into a state of its own, not after.
+      _drop(
+        stateKey,
+        'module-edited: it held a module that now has a state of its own',
+      );
+      compactHeap();
+      timing?.lap('drop');
+    }
     if (moduleId == null) {
       if (_states.containsKey(stateKey)) {
         if (_poisoned.contains(stateKey)) {

@@ -3353,6 +3353,9 @@ void uPrint() {
     /// why the module was compiled whole after all, or null.
     late List<({int groups, int last, String? whole})> grouped;
 
+    /// Whether each of the compiles of `kseq` began when a state had gone.
+    late List<bool> dropsFirst;
+
     /// Compiles `kseq`, every file below `kseq/lib`, against [deps], and again
     /// after each of [edits]: in a worker that keeps it from the first compile,
     /// and from scratch. Expects the same outputs, or that both fail, and
@@ -3429,6 +3432,12 @@ void uPrint() {
             last: int.parse(match[2]!),
             whole: RegExp('groups: ([^;]*)').firstMatch(match[3]!)?[1],
           ),
+      ];
+      dropsFirst = [
+        for (final RegExpMatch match in RegExp(
+          r'timing kept/kseq\.kmod (.*?) compile=',
+        ).allMatches(worker.log))
+          match[1]!.contains(' drop='),
       ];
       // Else a wrong error of the kept state would go by unseen.
       expect(worker.log, isNot(contains('Please report it')));
@@ -3946,6 +3955,26 @@ int pong(int n, [List<int>? seen]) {
           for (var i = 0; i < 3; i++) 'module-kept',
         ]);
         expect(grouped, [(groups: 5, last: 0, whole: null)]);
+      });
+
+      test('and lets the shared state go before the first edit', () async {
+        for (final (String size, Matcher drops) in [
+          ('0.000001', contains(true)),
+          ('50', isNot(contains(true))),
+        ]) {
+          await compareEdits(
+            [
+              () => _edit('kseq/lib/base.dart', 'size * 2', 'size * 3'),
+              () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 2'),
+            ],
+            flags: [
+              '--group-from-mb=$size',
+              fresh,
+              '--keep-edited-min-sources=1',
+            ],
+          );
+          expect(dropsFirst, drops, reason: size);
+        }
       });
 
       test('when an edit takes it over the limit, and whole when one takes it '
