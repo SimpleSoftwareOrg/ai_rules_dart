@@ -153,6 +153,17 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# A release or profile build for an iOS device.
+config_setting(
+    name = "ios_device_opt",
+    constraint_values = [
+        "@platforms//os:ios",
+        "@apple_support//constraints:device",
+    ],
+    values = {"compilation_mode": "opt"},
+    visibility = ["//visibility:public"],
+)
+
 config_setting(
     name = "android",
     constraint_values = ["@platforms//os:android"],

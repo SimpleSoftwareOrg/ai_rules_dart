@@ -1,0 +1,3 @@
+load(":test.bzl", "pod_source_fixture_test_suite")
+
+pod_source_fixture_test_suite(name = "pod_source_fixture_test")

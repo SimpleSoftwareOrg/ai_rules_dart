@@ -185,6 +185,11 @@ def path_pod_targets(name, spec, pin_command, visibility = None):
             files = layout.files,
             outs = outs,
         )
+
+        # An FFI plugin of Flutter's template includes its C code from `src/`, beside `ios/`.
+        # Nothing reads the files here, so that directory is taken by its name.
+        if root:
+            pod = pod | {"outside_directories": [in_root(root.rpartition("/")[0], "src")]}
         cannot = path_pod_refusals(pod) + disk_check(pod, root, pin_command)
         pod_library(pod_name, pod, spec, _path_store(pod_name, pod, spec, outs, cannot), visibility = visibility)
     native.filegroup(name = name, srcs = [":" + pod_name for pod_name in sorted(spec["pods"])], tags = ["manual"])

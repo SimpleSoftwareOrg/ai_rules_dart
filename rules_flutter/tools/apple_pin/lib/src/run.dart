@@ -3,6 +3,7 @@
 /// model (docs/apple-model.md, "Who writes it").
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -72,6 +73,20 @@ class PinRun {
 
   /// The tool's environment; every process the pin starts gets it, with what the pin sets.
   final Map<String, String> environment;
+
+  /// Why the run was stopped, once it was.
+  String? _stopped;
+
+  /// Ends the process that runs now, if one does.
+  Future<void> Function()? _end;
+
+  /// Ends the run because of [why]: CocoaPods is ended, in its container too, and [run] throws once
+  /// it has.
+  void stop(String why) {
+    if (_stopped != null) return;
+    _stopped = why;
+    unawaited(_end?.call());
+  }
 
   List<String> _pinArgs(String out, String pinCache) => [
     '--ios',
@@ -144,24 +159,36 @@ class PinRun {
       for (final String dir in engineDirs)
         '${_engine(dir, scratch)}:${_engineIn(dir)}:ro',
     ];
-    await _stream('docker', [
-      'run',
-      '--rm',
-      ...await _user(),
-      for (final mount in mounts) ...['-v', mount],
-      '-e',
-      'HOME=$_cacheInContainer/home',
-      '-e',
-      'CP_HOME_DIR=$_cacheInContainer/cocoapods',
-      '-e',
-      'CP_CACHE_DIR=$_cacheInContainer/cocoapods-cache',
-      '-w',
-      app.ios,
-      tag,
-      'ruby',
-      '/apple_pin_tool/pin.rb',
-      ..._pinArgs('$out/apple_model.json', '$_cacheInContainer/pin'),
-    ], 'CocoaPods in the container $tag');
+    final String appHash = sha256
+        .convert(utf8.encode(app.dir))
+        .toString()
+        .substring(0, 8);
+    final container = 'apple_pin.$pid.$appHash';
+    await _stream(
+      'docker',
+      [
+        'run',
+        '--rm',
+        '--name',
+        container,
+        ...await _user(),
+        for (final mount in mounts) ...['-v', mount],
+        '-e',
+        'HOME=$_cacheInContainer/home',
+        '-e',
+        'CP_HOME_DIR=$_cacheInContainer/cocoapods',
+        '-e',
+        'CP_CACHE_DIR=$_cacheInContainer/cocoapods-cache',
+        '-w',
+        app.ios,
+        tag,
+        'ruby',
+        '/apple_pin_tool/pin.rb',
+        ..._pinArgs('$out/apple_model.json', '$_cacheInContainer/pin'),
+      ],
+      'CocoaPods in the container $tag',
+      container: container,
+    );
     return p.join(scratch, 'apple_model.json');
   }
 
@@ -273,7 +300,9 @@ class PinRun {
     List<String> args,
     String what, {
     Map<String, String>? environment,
+    String? container,
   }) async {
+    if (_stopped case final String why) throw PinException('stopped by $why');
     final Process process = await Process.start(
       executable,
       args,
@@ -282,17 +311,52 @@ class PinRun {
       workingDirectory: app.ios,
     );
     // The pin's own output is for the user; it goes to stderr so that stdout stays the verdict.
-    await Future.wait([
+    final Future<void> output = Future.wait([
       process.stdout.listen(stderr.add).asFuture<void>(),
       process.stderr.listen(stderr.add).asFuture<void>(),
     ]);
+    _end = () => _endProcess(process, container);
+    if (_stopped != null) unawaited(_end!());
     final int code = await process.exitCode;
+    _end = null;
+
+    // Not after its output: a process CocoaPods started may hold that open for longer.
+    if (_stopped case final String why) {
+      // The signal may have ended the client alone. This returns once the container is gone.
+      if (container != null) await _dockerQuiet(['rm', '--force', container]);
+      throw PinException('stopped by $why');
+    }
+    await output;
     if (code != 0) {
       throw PinException(
         '$what failed (exit $code); the model was not changed',
       );
     }
   }
+
+  /// Ends [process] and, for a `docker run`, its [container], which outlives the client: asks for ten
+  /// seconds, then kills. A container that Docker is still creating is asked again.
+  Future<void> _endProcess(Process process, String? container) async {
+    var ended = false;
+    unawaited(process.exitCode.then((_) => ended = true));
+    for (var tries = 0; tries < 50 && !ended; tries++) {
+      if (container != null) {
+        await _dockerQuiet(['kill', container]);
+      } else if (tries == 0) {
+        process.kill();
+      }
+      if (!ended) await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (!ended) process.kill(ProcessSignal.sigkill);
+  }
+
+  /// Runs `docker` with [args]; that there is no such container is no error here.
+  Future<void> _dockerQuiet(List<String> args) => Process.run(
+    'docker',
+    args,
+    environment: environment,
+    includeParentEnvironment: false,
+  );
 }
 
 /// Picks the mode: [requested] when given, else the container when Docker answers, else Bundler.

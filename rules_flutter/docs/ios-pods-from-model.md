@@ -11,7 +11,7 @@ This is opt-in. An app that declares no model builds its plugins' Apple code as 
 
 This page is the build side. How the model is written (the pin step, a `flutter_apple_pin` target
 beside the app), checked and what it holds is in [apple-model.md](apple-model.md). To choose between
-`apple_model.pin` (CocoaPods), `swiftpm_model` (SwiftPM), or both in mixed mode (beta), see
+`apple_model.pin` (CocoaPods), `swiftpm_model` (SwiftPM), or both in mixed mode, see
 [the iOS table in the README](../README.md#ios).
 
 ## Declaring the model
@@ -70,6 +70,11 @@ default, and one is there only with a model:
   the framework's `Headers`: the build puts the map beside the pod's public headers without the word
   `framework`, as CocoaPods writes it for a library, so those headers are found the same way. A map
   that names a header the pod does not make public fails the build and names the pod.
+- **C code beside the pod.** An FFI plugin keeps its C files in `src/`, and one file in `ios/Classes`
+  includes them (`#include "../../src/x.c"`). For a fetched plugin, the C-family files of every
+  directory that its sources include from are inputs of the compile, also where they find a file by a
+  `HEADER_SEARCH_PATHS` of the podspec (`${PODS_TARGET_SRCROOT}/../inc`). For a plugin of the workspace,
+  that is `src/` beside `ios/`: a file in another place is reported by the compiler as not found.
 - **CocoaPods' own linkage in debug.** A pod CocoaPods links dynamically is a framework in the
   app's `Frameworks/` (`@apple_model//:AppAuth.framework`); a pod that declares `static_framework`
   (most plugins) is in the app binary. Profile and release link every pod into the app binary (see
@@ -101,6 +106,7 @@ What is linked how:
 | | Debug | Profile and release |
 |---|---|---|
 | A pod CocoaPods links dynamically | its own framework in `Frameworks/` | in the app binary |
+| The pod of an FFI plugin (`ffiPlugin: true`) | its own framework in `Frameworks/` | its own framework too: Dart opens it by name. For a device it has `UIRequiredDeviceCapabilities = [arm64]`, as stock's |
 | A pod that declares `static_framework` | in the app binary | in the app binary |
 | A vendored dynamic framework or XCFramework | embedded | embedded (it cannot be linked statically) |
 | A vendored static framework (`GoogleMaps`) | in the binary of whoever depends on it | in the app binary |
@@ -141,7 +147,7 @@ gives a debug build the static shape too; it is there for tests (`//:app_static`
 launches there.
 
 Proven in CI (Xcode 26.6, Flutter 3.47.7): `//:app_device` builds and links in release and in
-profile. Its bundle embeds no pod framework, and each pod's code is in exactly one image. The
+profile. Its bundle embeds no pod framework (this app has no FFI plugin), and each pod's code is in exactly one image. The
 classes the registrant names are in the app binary. Every Mach-O is arm64. Against stock's
 `--no-codesign` bundle, the bundle has the same privacy manifests and is 5 to 6% smaller.
 `//:app_static` launches on the simulator and its plugins answer as stock's do. Besides the pod
@@ -167,12 +173,14 @@ inside `target 'Runner' do` creates `@apple_model//:Pods-Runner-ShareExtension`;
 `target 'ShareExtension' do` block creates `@apple_model//:Pods-ShareExtension`. Individual pods are
 also exposed as `@apple_model//:<PodName>`.
 
-> Validation note: aggregate target generation and deployment-target validation are unit-tested on Linux
-> (`//flutter/private/apple_model/tests:plan_test`); the `Podfile` + `BUILD.bazel` snippet below has
-> **not** been run on a macOS runner or iOS simulator yet (`#677`).
+`e2e/ios_mixed` has a notification service extension with a pod and a Swift package. Its nightly job
+builds it for the simulator and, in release and unsigned, for a device, checks that no class or Swift
+type is in two images of one process, and installs and starts the app. The extension itself is not
+started. The nested form below, with `inherit! :search_paths`, is unit-tested only
+(`//flutter/private/apple_model/tests:plan_test`).
 
 ```ruby
-# ios/Podfile (not run on macOS)
+# ios/Podfile
 platform :ios, '15.0'
 
 target 'Runner' do
@@ -190,7 +198,7 @@ Run `bazel run //:apple_pin` so `apple_model.json` records `Pods-Runner-ShareExt
 aggregate target into the extension's Swift library:
 
 ```python
-# BUILD.bazel (not run on macOS)
+# BUILD.bazel
 load("@apple_model//:defs.bzl", "flutter_ios_app")
 load("@rules_apple//apple:ios.bzl", "ios_extension")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
@@ -353,7 +361,7 @@ Three ways to build such a plugin instead:
 
 `apple_model` is **iOS only** — **macOS hybrid is unsupported** (`macos/Podfile` is not supported). See
 [the iOS table in the README](../README.md#ios)
-to choose between `apple_model.pin`, `swiftpm_model`, or both in mixed mode (beta).
+to choose between `apple_model.pin`, `swiftpm_model`, or both in mixed mode.
 
 The CocoaPods Specs Registry takes no new versions since 2026-12-02: existing versions still resolve, and a
 new version of a pod may come only from git.
@@ -395,8 +403,7 @@ reason; pod-target refusals carry the tag `rdf-unsupported` and
 `apple_model`):
 
 - Podspec `app_specs` (CocoaPods aggregate targets for app extensions link via
-  `@apple_model//:Pods-<Podfile target>`, see [Extensions](#extensions); simulator execution and symbol
-  verification for extension pods remain pending in CI, `#677`),
+  `@apple_model//:Pods-<Podfile target>`, see [Extensions](#extensions)),
   private spec repositories (no credentials in the pin container), `use_modular_headers!`, and CocoaPods
   plugins (`plugin 'cocoapods-…'`).
 

@@ -10,7 +10,7 @@ rules, and nothing of CocoaPods runs in a build.
 This page is about writing the model (the pin step) and about the file itself. The targets built from it
 are the `apple_model` extension's: [ios-pods-from-model.md](ios-pods-from-model.md) says how an app declares
 the model and what the build makes of it. To choose between `apple_model.pin` (CocoaPods), `swiftpm_model`
-(SwiftPM), or both in mixed mode (beta), see [the iOS table in the README](../README.md#ios). `apple_model` is
+(SwiftPM), or both in mixed mode, see [the iOS table in the README](../README.md#ios). `apple_model` is
 iOS only (macOS hybrid is unsupported); for supported plugin sources and the full list of refused Podfile
 and pod features, see [Limits in `ios-pods-from-model.md`](ios-pods-from-model.md#limits).
 
@@ -107,6 +107,11 @@ places of the app, the pub cache and the SDK do not matter either.
 
 If neither Docker nor `bundle` is there, the pin says so and stops.
 
+One pin of an app runs at a time (it holds `.dart_tool/apple_pin.lock`): a second one names the process
+that runs, changes nothing and fails. A pin that is stopped (Ctrl-C, `SIGTERM`, a closed terminal) ends
+CocoaPods or its container first, then puts `ios/Podfile.lock` and the plugin list back. On a file system
+without locks (some network folders) a pin says so and runs without one: run one at a time there.
+
 The image's Debian packages (`git`, `curl`, `ca-certificates`, `unzip`, `xz-utils`, `bzip2`, `rsync`,
 `file`, `build-essential`) are what Debian 12's archive serves when the image is built, not pinned one
 by one: the archive keeps only the newest build of each package, so a pinned version would stop the image
@@ -187,7 +192,7 @@ Conventions every field follows:
 | `podfile.lock_sha256` | sha256 of that `Podfile.lock` | diagnostics only; it moves with the `json` gem (see "Staleness") |
 | `podfile.installation_options` | the Podfile's `install!` options, as CocoaPods evaluated them | diagnostics |
 | `podfile.spec_repos` | `SPEC REPOS` of the lock: which pods come from which spec repository | diagnostics |
-| `pub_packages.<plugin>` | `.flutter-plugins-dependencies` (`plugins.ios`) and `pubspec.lock`: `version`, `source`, `dir` (the plugin's directory, `pub:`), for a hosted package `sha256` and `archive` (its pub.dev URL), and for a git package `url`, `resolved-ref`, and `path` (when present) | the targets (a plugin's pod is fetched as its pub archive or git commit); `--check` (`version`, `resolved-ref`) |
+| `pub_packages.<plugin>` | `.flutter-plugins-dependencies` (`plugins.ios`) and `pubspec.lock`: `version`, `source`, `dir` (the plugin's directory, `pub:`), for a hosted package `sha256` and `archive` (its pub.dev URL), for a git package `url`, `resolved-ref`, and `path` (when present), and `ffi` when the plugin's pubspec says `ffiPlugin: true` for iOS | the targets (a plugin's pod is fetched as its pub archive or git commit); `--check` (`version`, `resolved-ref`) |
 | `pods.<pod target>` | one entry per `Pod::PodTarget` CocoaPods installs (below) | the targets; `--check` (`specs`, `version`) |
 | `aggregate_targets.<name>` | one entry per `Pod::AggregateTarget` (`Pods-Runner`, below) | the targets |
 | `pods_project.build_settings` | what the Pods project sets for every target in it, per configuration (`POD_CONFIGURATION_DEBUG=1`, the default C and C++ standards); Xcode adds these to each pod's own settings | the targets |

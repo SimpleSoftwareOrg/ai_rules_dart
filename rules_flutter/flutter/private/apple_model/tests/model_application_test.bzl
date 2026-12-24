@@ -65,8 +65,9 @@ def _in_neither_model_test_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "in neither model: image_picker_ios.")
 
-    # Nothing after the command: no advice to leave the plugin out.
+    # The command comes first; `exclude_plugins` is for the plugin that neither pin can take.
     asserts.expect_failure(env, "Next, on a Mac: `bazel run //app:swiftpm_pin`. (https://")
+    asserts.expect_failure(env, "Only a plugin with neither a podspec nor a `Package.swift`")
     return analysistest.end(env)
 
 _in_neither_model_test = analysistest.make(_in_neither_model_test_impl, expect_failure = True)

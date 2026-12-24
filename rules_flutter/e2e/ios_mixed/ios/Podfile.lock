@@ -10,12 +10,15 @@ PODS:
     - GoogleMaps/Maps (= 9.4.0)
   - GoogleMaps/Maps (9.4.0)
   - LocalKit (1.0.0)
+  - sum_ffi (0.0.1):
+    - Flutter
   - SwiftyJSON (5.0.2)
 
 DEPENDENCIES:
   - Flutter (from `Flutter`)
   - google_maps_flutter_ios (from `.symlinks/plugins/google_maps_flutter_ios/ios`)
   - LocalKit (from `LocalKit`)
+  - sum_ffi (from `.symlinks/plugins/sum_ffi/ios`)
   - SwiftyJSON (= 5.0.2)
 
 SPEC REPOS:
@@ -31,6 +34,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/google_maps_flutter_ios/ios"
   LocalKit:
     :path: LocalKit
+  sum_ffi:
+    :path: ".symlinks/plugins/sum_ffi/ios"
 
 SPEC CHECKSUMS:
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
@@ -38,8 +43,9 @@ SPEC CHECKSUMS:
   google_maps_flutter_ios: 17552876e72723da1d41accc22f03b5f7afbde69
   GoogleMaps: 0608099d4870cac8754bdba9b6953db543432438
   LocalKit: bd2cbadb3327f3447f62c1b84e47441c4360576b
+  sum_ffi: 02841bdc6d141ce31001081f43d18ef561d2437f
   SwiftyJSON: f5b1bf1cd8dd53cd25887ac0eabcfd92301c6a5a
 
-PODFILE CHECKSUM: 5020d11a81256f137626405bf2f49484467eb7ee
+PODFILE CHECKSUM: 33c2579b6d5ae1e342a4196f42827b978928cdcd
 
-COCOAPODS: 1.17.0
+COCOAPODS: 1.16.2

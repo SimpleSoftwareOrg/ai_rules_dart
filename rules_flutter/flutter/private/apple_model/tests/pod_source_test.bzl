@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "pod_source_reproducible", "system_tar")
+load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "outside_directories", "outside_search_paths", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -204,6 +204,57 @@ def _included_sources_test_impl(ctx):
 
 _included_sources_test = unittest.make(_included_sources_test_impl)
 
+def _outside_directories_test_impl(ctx):
+    """Flutter's FFI template: `ios/Classes/x.c` includes `../../src/x.c`."""
+    env = unittest.begin(ctx)
+    files = {f: True for f in ["r/src/x.c", "r/src/deep/z.h", "r/third_party/y/y.h", "r/x.h", "r/ios/Classes/c.h"]}
+    own = {"r/ios/Classes/x.c": True, "r/ios/Classes/a/b.c": True}
+
+    def check(expected, includes):
+        asserts.equals(env, expected, outside_directories("r/ios", includes, own, lambda path: path in files))
+
+    forwarder = "r/ios/Classes/x.c:#include \"../../src/x.c\""
+    check(["r/src"], [forwarder])
+
+    # A directory below another adds nothing; a third one that `src` includes from is its own.
+    check(["r/src", "r/third_party/y"], [
+        forwarder,
+        "r/ios/Classes/x.c:  #  include \"../../src/deep/z.h\"",
+        "r/src/x.c:#include \"../third_party/y/y.h\"",
+    ])
+
+    # A file beside the pod's own, such as a test of the plugin, names nothing.
+    check([], ["r/ios/Tests/t.c:#include \"../../src/x.c\""])
+
+    # Nor does a file of `src/` that nothing of the pod includes, or a file the source does not have.
+    check(["r/src"], [forwarder, "r/src/vendored/t.c:#include \"../../third_party/y/y.h\""])
+    check(["r/src"], [forwarder, "r/ios/Classes/x.c:#include \"../../windows/w.h\""])
+
+    # Two files that include each other, and a header found by a search path.
+    check(["r/src", "r/third_party/y"], [
+        forwarder,
+        "r/src/x.c:#include <deep/z.h>",
+        "r/src/deep/z.h:#include \"../x.c\"",
+        "r/src/deep/z.h:#include \"../../third_party/y/y.h\"",
+    ])
+
+    # A search path of the podspec says where the pod's own `<api/a.h>` is; without it that names nothing.
+    lines = ["r/ios/Classes/x.c:#include <deep/z.h>"]
+    check([], lines)
+    asserts.equals(env, ["r/src/deep"], outside_directories("r/ios", lines, own, lambda path: path in files, ["r/src"]))
+    words = ["${PODS_TARGET_SRCROOT}", "${PODS_TARGET_SRCROOT}/inc", "$(PODS_TARGET_SRCROOT)/../src", "${PODS_TARGET_SRCROOT}/../../..", "${PODS_ROOT}/x"]
+    asserts.equals(env, ["r/src"], outside_search_paths({"flags": {"pod": {"HEADER_SEARCH_PATHS": words}}}, "r/ios"))
+
+    # Inside the pod, the package's own top, and out of the repository.
+    check([], [
+        "r/ios/Classes/a/b.c:#include \"../c.h\"",
+        "r/ios/Classes/x.c:#include \"../../x.h\"",
+        "r/ios/Classes/x.c:#include \"../../../../../x.h\"",
+    ])
+    return unittest.end(env)
+
+_outside_directories_test = unittest.make(_outside_directories_test_impl)
+
 def pod_source_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -219,5 +270,6 @@ def pod_source_test_suite(name):
             _pub_git_fetch_test,
             _reproducible_test,
             _included_sources_test,
+            _outside_directories_test,
         ]]
     )

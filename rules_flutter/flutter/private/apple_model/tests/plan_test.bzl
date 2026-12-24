@@ -116,6 +116,15 @@ def _hub_test_impl(ctx):
     asserts.equals(env, ["LibA", "LibB", "Lonely"], runner["frameworks"]["Profile"])
     asserts.equals(env, "15.0", runner["min_os"])
 
+    # The pod of an FFI plugin stays a framework in every mode, and so do the frameworks under it.
+    asserts.equals(env, {"Debug": [], "Profile": [], "Release": []}, runner["kept_frameworks"])
+    ffi_model = _model({"*": _ALL})
+    ffi_model["pub_packages"]["my_plugin"]["ffi"] = True
+    ffi_model["pods"]["my_plugin"]["build"]["linkage"] = "dynamic"
+    kept = plan_pin("pin", "//:apple_model.json", ffi_model).hub["aggregates"]["Pods-Runner"]["kept_frameworks"]
+    asserts.true(env, "my_plugin" in kept["Release"] and "LibA" in kept["Release"] and "Lonely" not in kept["Release"], str(kept))
+    asserts.equals(env, kept["Release"], kept["Profile"])
+
     # What a pod tells its user to define is the aggregate's.
     asserts.equals(env, ["B=1"], runner["defines"])
     asserts.equals(env, [], hub["aggregates"]["Pods-RunnerTests"]["defines"])

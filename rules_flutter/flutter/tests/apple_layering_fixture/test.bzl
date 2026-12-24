@@ -194,8 +194,9 @@ _pod_layering_check_test = unittest.make(
 )
 
 def _pod_included_sources_test_impl(ctx):
-    """A source that another source includes is an input of every compile of the pod, as a header is."""
+    """A source that another source includes, from the pod or beside it, is an input of every compile of the pod."""
     env = unittest.begin(ctx)
+    asserts.true(env, any([f.endswith("outside/src.h") for f in ctx.attr.textual_hdrs]), "textual_hdrs: %s" % ctx.attr.textual_hdrs)
     asserts.equals(env, 1, len([f for f in ctx.attr.textual_hdrs if f.endswith("Pure.m")]), "textual_hdrs: %s" % ctx.attr.textual_hdrs)
     return unittest.end(env)
 
@@ -267,7 +268,7 @@ def apple_layering_fixture_tests(name):
     )
     pod_library(
         "including_pod",
-        _fixture_pod(["Pure.m"], "IncludingPod", headers = ["Pure.h"]) | {"included_sources": ["Pure.m"]},
+        _fixture_pod(["Pure.m"], "IncludingPod", headers = ["Pure.h"]) | {"included_sources": ["Pure.m"], "outside_directories": ["outside"]},
         _fixture_model("including_pod"),
         _fixture_store(),
         tags = ["manual"],

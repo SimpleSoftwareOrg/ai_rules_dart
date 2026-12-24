@@ -5,8 +5,8 @@ build the same plugins without running SwiftPM at build time: `bazel run //:swif
 evaluate the packages once and writes the result to `swiftpm_model.json`, which you check in, and a build
 reads that file. The design is [swiftpm-model.md](swiftpm-model.md) and
 [ADR 0008](adr/0008-swiftpm-model-from-pin.md). This page is the way through, for an app that has plugins. See [the iOS table in the README](../README.md#ios)
-to choose between `swiftpm_model`, `apple_model.pin` (CocoaPods), or both in mixed mode; each model on its own is
-stable and supported on iOS for all of 1.x, while using both together (hybrid iOS / mixed mode) is **beta**.
+to choose between `swiftpm_model`, `apple_model.pin` (CocoaPods), or both in mixed mode; each model on its own, and
+both together, are stable and supported on iOS for all of 1.x.
 Every command below was run, on macOS with Xcode 27.2 and Flutter 3.47.7, on `e2e/ios_spm_model`
 (`firebase_core` and `firebase_messaging`); the outputs quoted are what it printed.
 
@@ -162,7 +162,7 @@ known products.
 ## Mixed pods and packages
 
 A plugin with a `Package.swift` for iOS goes to `swiftpm_model.json`; one that has only a podspec goes to
-`apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files (**beta**), as a
+`apple_model.json` ([ios-pods-from-model.md](ios-pods-from-model.md)); an app can have both files, as a
 stock app can have both. Give the same `swiftpm_model` to `flutter.pub(...)` and to `apple_model.pin(...)`:
 a plugin in the wrong file, or one native library reached through both, then fails the build, through the
 pods extension, with the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
@@ -203,7 +203,8 @@ and take `apple_model.pin`, `flutter_apple_pin` and `apple_model.json` out.
 
 To go back, or to stay on pods until a plugin is ready, set `enable-swift-package-manager: false` under
 `flutter: config:`, take `swiftpm_model` out of both calls, delete `swiftpm_model.json`, and run `flutter pub get` and
-`bazel run //:apple_pin`. A plugin that has only a `Package.swift` cannot go back; stock refuses that as well.
+`bazel run //:apple_pin`. With that file go the Swift packages of the app's own Xcode project (`extra_products`): bring
+those in another way, for example as pods. A plugin that has only a `Package.swift` cannot go back; stock refuses that as well.
 
 ### One SDK, one model
 

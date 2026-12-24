@@ -36,6 +36,7 @@
 /tools/doc_check/ export-ignore
 /tools/e2e_runner/ export-ignore
 /tools/module_pack/ export-ignore
+/tools/pod_source_fixture/ export-ignore
 /tools/ios_bundle/ export-ignore
 /tools/real_apps/ export-ignore
 /tools/repo_contents_cache/ export-ignore
