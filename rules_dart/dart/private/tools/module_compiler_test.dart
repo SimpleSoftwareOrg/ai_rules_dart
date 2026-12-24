@@ -6816,12 +6816,15 @@ int own() => 1;
           void Function() edit, {
           int before = 64,
           int after = 64,
+          List<String> coreDeps = const [],
         }) {
           _write('user/lib/user.dart', text);
-          _compile(_digestArgs('core', shards: before));
+          _compile(_digestArgs('core', deps: coreDeps, shards: before));
           _compile(args('out'));
           edit();
-          _compile(_digestArgs('core', out: 'edited', shards: after));
+          _compile(
+            _digestArgs('core', deps: coreDeps, out: 'edited', shards: after),
+          );
           final name = entry ? 'entry' : 'user';
           final bool rerun = _usedInputChanged(_unused(name), deps);
           final bool same =
@@ -6927,6 +6930,55 @@ void main() => print(const A().one + bar());
             );
           });
         });
+
+        // `Outer`, of a module between, implements `Inner`, which nothing the
+        // dependant uses names.
+        for (final (String what, String value) in [
+          ('it converts by', 'convert()'),
+          (
+            'it infers a type by',
+            "[outer, '2' as Comparable<String>].runtimeType",
+          ),
+          (
+            'it infers the type of a constant by',
+            "const [folded, '2'].runtimeType",
+          ),
+        ]) {
+          test('an extension type of a further module $what', () {
+            void inner(String text) => _write(
+              'other/lib/inner.dart',
+              'extension type const Inner(Comparable<String> it) $text {}\n',
+            );
+            inner('implements Comparable<String>');
+            _write('core/lib/outer.dart', """
+import 'package:other/inner.dart';
+
+extension type const Outer(Inner it) implements Inner {}
+
+final Outer outer = Outer(Inner('1'));
+
+const Outer folded = Outer(Inner('1'));
+""");
+            _compile(_moduleArgs('other'));
+            expect(
+              reruns(
+                """
+import 'package:core/outer.dart';
+
+Comparable<String> convert() => ${value == 'convert()' ? 'outer' : "'1'"};
+
+void main() => print($value);
+""",
+                () {
+                  inner('');
+                  _compile(_moduleArgs('other', out: 'edited'));
+                },
+                coreDeps: ['other'],
+              ),
+              isTrue,
+            );
+          });
+        }
 
         test('its barrel hides an extension it uses', () {
           _append('core/lib/b.dart', '''

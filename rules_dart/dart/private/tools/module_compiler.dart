@@ -2660,7 +2660,10 @@ class Compiler {
       Set<String>? lookedUp;
       final exportsFrom = <String>{};
       final onlyImported = <Library>{};
-      if (leftOut.isEmpty && listed.isNotEmpty) {
+      final declaring = <Uri>{};
+      if (leftOut.isEmpty &&
+          (listed.isNotEmpty ||
+              depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
         final dirOf = <Uri, String>{
           for (final MapEntry(key: String dir, value: Uri dill)
               in outlineOf.entries)
@@ -2668,6 +2671,7 @@ class Compiler {
         };
         // The program's `main`, which the linked library may re-export.
         final names = <String>{if (linkedMain != null) 'main'};
+        final imported = <Library>{};
         var complete = true;
         for (final Library library in own) {
           final _LibraryUses? uses = usesIn(library);
@@ -2686,14 +2690,15 @@ class Compiler {
             ..names = found;
           if (found == null) {
             complete = false;
-            break;
+          } else {
+            names.addAll(found);
           }
-          names.addAll(found);
           // A library that re-exports a dependency's library exports each
           // name it gains: the whole of that module's names counts.
           for (final LibraryDependency dependency in library.dependencies) {
             final Library target = dependency.targetLibrary;
             if (dirOf[fromDill[target.importUri]] case final String dir) {
+              imported.add(target);
               if (dependency.isExport) exportsFrom.add(dir);
               if (listed.containsKey(dir)) onlyImported.add(target);
             }
@@ -2702,13 +2707,42 @@ class Compiler {
         // A name looked up that the library exports is in a shard the module
         // reads, which changes when the library goes. When there is none,
         // only the library's digest tells whether the import still resolves.
-        onlyImported.removeWhere(
-          (library) =>
-              exportedNames(library).any((entry) => names.contains(entry.name)),
-        );
+        for (final Library library in imported) {
+          for (final ExportedName entry in exportedNames(library)) {
+            if (complete && !names.contains(entry.name)) continue;
+            onlyImported.remove(library);
+            declaring.add(entry.declaring);
+          }
+        }
         // A source with no text (none should be) leaves every dependency's
         // outline governing.
-        if (complete) lookedUp = names;
+        if (complete && listed.isNotEmpty) lookedUp = names;
+      }
+      // The front end records the classes a compile asked about, each with all
+      // its super types, and no extension type. So a module is needed too when
+      // the outlines of what this one uses lead to a library of it that
+      // declares an extension type. A constant of a dependency is folded and
+      // names nothing: what declares a name looked up here counts as used.
+      if (leftOut.isEmpty &&
+          depModules.dirs.any((dir) => !needed.contains(outlineOf[dir]))) {
+        final Library? Function(Uri) libraryOf = _outlineLibraries(
+          fromDill,
+          state,
+        );
+        final Set<Library>? reached = _outlineClosure({
+          ...named,
+          ...constantClasses,
+          for (final Uri uri in declaring) ?libraryOf(uri),
+        }, libraryOf);
+        needed.addAll(
+          reached == null
+              ? outlineOf.values
+              : [
+                  for (final Library library in reached)
+                    if (library.extensionTypeDeclarations.isNotEmpty)
+                      fromDill[library.importUri],
+                ],
+        );
       }
 
       final dirOfDill = <Uri, String>{
@@ -3982,17 +4016,6 @@ class Compiler {
           in outlineOf.entries)
         dill: dir,
     };
-    Library? libraryOf(Uri uri) {
-      final Uri? dill = fromDill[uri];
-      if (dill == null) return null;
-      final Component? component = state.workerInputCache?[dill]?.component;
-      if (component == null) return null;
-      return (_byImportUri[component] ??= {
-        for (final Library library in component.libraries)
-          library.importUri: library,
-      })[uri];
-    }
-
     final resolved = <Library>{...uses};
     for (final String dir in listed.keys) {
       final Component? component =
@@ -4004,7 +4027,10 @@ class Compiler {
         resolved.addAll(byName[name] ?? const []);
       }
     }
-    final Set<Library>? reached = _outlineClosure(resolved, libraryOf);
+    final Set<Library>? reached = _outlineClosure(
+      resolved,
+      _outlineLibraries(fromDill, state),
+    );
     final out = <String, _Used>{
       for (final MapEntry(key: String dir, value: _Listed list)
           in listed.entries)
@@ -4032,6 +4058,21 @@ class Compiler {
     }
     return out;
   }
+
+  /// Finds a library by its URI in the outlines of a compile.
+  Library? Function(Uri) _outlineLibraries(
+    Map<Uri, Uri> fromDill,
+    fe.InitializedCompilerState state,
+  ) => (Uri uri) {
+    final Uri? dill = fromDill[uri];
+    if (dill == null) return null;
+    final Component? component = state.workerInputCache?[dill]?.component;
+    if (component == null) return null;
+    return (_byImportUri[component] ??= {
+      for (final Library library in component.libraries)
+        library.importUri: library,
+    })[uri];
+  };
 
   /// Each name a library of [component] declares at its top level, with
   /// the libraries that declare it.
