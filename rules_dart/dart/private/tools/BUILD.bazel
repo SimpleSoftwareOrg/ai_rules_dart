@@ -933,6 +933,7 @@ filegroup(
         "module_closure.dart",
         "module_compiler.dart",
         "module_env.dart",
+        "module_groups.dart",
         "module_lru.dart",
         "module_outline.dart",
         "module_prebuilt.dart",
