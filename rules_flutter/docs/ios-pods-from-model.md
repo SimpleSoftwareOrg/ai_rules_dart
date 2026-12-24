@@ -106,7 +106,7 @@ What is linked how:
 | | Debug | Profile and release |
 |---|---|---|
 | A pod CocoaPods links dynamically | its own framework in `Frameworks/` | in the app binary |
-| The pod of an FFI plugin (`ffiPlugin: true`) | its own framework in `Frameworks/` | its own framework too: Dart opens it by name |
+| The pod of an FFI plugin (`ffiPlugin: true`) | its own framework in `Frameworks/` | its own framework too: Dart opens it by name. For a device it has `UIRequiredDeviceCapabilities = [arm64]`, as stock's |
 | A pod that declares `static_framework` | in the app binary | in the app binary |
 | A vendored dynamic framework or XCFramework | embedded | embedded (it cannot be linked statically) |
 | A vendored static framework (`GoogleMaps`) | in the binary of whoever depends on it | in the app binary |

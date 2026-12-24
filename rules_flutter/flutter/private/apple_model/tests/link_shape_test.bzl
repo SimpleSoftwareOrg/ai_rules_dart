@@ -3,6 +3,7 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter/private:ios_app.bzl", "flutter_ios_app_for_model", "flutter_ios_app_hidden_attr_error")
 load("//flutter/private/apple_model:hub.bzl", "app_frameworks")
+load("//flutter/private/apple_model:targets.bzl", "framework_infoplists")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -20,9 +21,9 @@ def _frameworks_impl(ctx):
     return [_FrameworksInfo(names = [f.label.name for f in ctx.attr.frameworks])]
 
 _frameworks = rule(
-    doc = "Stands for `ios_application`: takes the frameworks `app_frameworks` selects.",
+    doc = "Stands for `ios_application`: takes the frameworks `app_frameworks` selects, or the plists of one.",
     implementation = _frameworks_impl,
-    attrs = {"frameworks": attr.label_list(doc = "The pods' frameworks.")},
+    attrs = {"frameworks": attr.label_list(allow_files = True, doc = "The pods' frameworks.")},
 )
 
 def _embedded_test(expected):
@@ -47,6 +48,21 @@ _ffi_profile_test = analysistest.make(_embedded_test(["B.framework"]), config_se
 
 # A Podfile without dynamic pods: nothing to embed in debug either.
 _nothing_dynamic_test = analysistest.make(_embedded_test([]), config_settings = _mode("dbg", False))
+
+def _on(platform, compilation_mode, profile = False):
+    return _mode(compilation_mode, profile) | {"//command_line_option:platforms": [str(Label(platform))]}
+
+_DEVICE = "@apple_support//platforms:ios_arm64"
+_SIMULATOR = "@apple_support//platforms:ios_sim_arm64"
+_OWN_PLIST = ["gen/A-Info.plist"]
+_DEVICE_PLISTS = _OWN_PLIST + ["DeviceCapabilities.plist"]
+
+# Stock's framework for a device has `UIRequiredDeviceCapabilities`, for the simulator it does not. In
+# debug, apps without an FFI plugin have pod frameworks too: they stay as they were.
+_plists_release_device_test = analysistest.make(_embedded_test(_DEVICE_PLISTS), config_settings = _on(_DEVICE, "opt"))
+_plists_profile_device_test = analysistest.make(_embedded_test(_DEVICE_PLISTS), config_settings = _on(_DEVICE, "opt", True))
+_plists_release_simulator_test = analysistest.make(_embedded_test(_OWN_PLIST), config_settings = _on(_SIMULATOR, "opt"))
+_plists_debug_device_test = analysistest.make(_embedded_test(_OWN_PLIST), config_settings = _on(_DEVICE, "dbg"))
 
 def _refused_test(message):
     def _impl(ctx):
@@ -80,6 +96,8 @@ def link_shape_test_suite(name):
     """
     for pod in ("A", "B"):
         native.filegroup(name = pod + ".framework", tags = ["manual"])
+    native.filegroup(name = "gen/A-Info.plist", tags = ["manual"])
+    _frameworks(name = name + "_plists", frameworks = framework_infoplists("A"), tags = ["manual"])
     _frameworks(
         name = name + "_app",
         frameworks = app_frameworks(_PACKAGE, {"Debug": ["A", "B"], "Profile": ["A", "B"], "Release": ["A", "B"]}),
@@ -107,6 +125,10 @@ def link_shape_test_suite(name):
         "profile": (_profile_test, name + "_app"),
         "ffi_release": (_ffi_release_test, name + "_ffi_app"),
         "ffi_profile": (_ffi_profile_test, name + "_ffi_app"),
+        "plists_release_device": (_plists_release_device_test, name + "_plists"),
+        "plists_profile_device": (_plists_profile_device_test, name + "_plists"),
+        "plists_release_simulator": (_plists_release_simulator_test, name + "_plists"),
+        "plists_debug_device": (_plists_debug_device_test, name + "_plists"),
         "nothing_dynamic": (_nothing_dynamic_test, name + "_static_podfile"),
     }
     for test_name, (test, target) in tests.items():

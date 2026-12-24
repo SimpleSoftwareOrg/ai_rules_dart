@@ -80,6 +80,7 @@ commands:
       output_contains:
         - 'none twice'
         - 'sum_ffi.framework exports sum_ffi_sum'
+        - 'sum_ffi.framework requires arm64'
   - name: Flutter 3.50.4, the app with both models analyses on Linux
     os: [linux]
     replace_in_files:
