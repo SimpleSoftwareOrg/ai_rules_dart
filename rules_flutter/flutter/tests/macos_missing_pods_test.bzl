@@ -25,8 +25,8 @@ def _imported_pods_test_impl(ctx):
 
     def check(expected, pods, text, others = {}):
         sources = dict(others)
-        sources["macos/Classes/Plugin.src"] = text
-        asserts.equals(env, expected, macos_imported_pods(pods, sources), text)
+        sources["macos/Classes/Plugin." + ("m" if "#import" in text or "@import" in text else "swift")] = text
+        asserts.equals(env, expected, macos_imported_pods("hotkey", pods, sources), text)
 
     # The forms of an import, of published plugins.
     check(["HotKey"], ["HotKey"], "import Cocoa\nimport HotKey\n")
@@ -40,8 +40,23 @@ def _imported_pods_test_impl(ctx):
     check([], ["ObjectBox"], "import Cocoa\nimport FlutterMacOS\n")
     check([], ["HotKey"], "// import HotKey\n/*\nimport HotKey\n*/\nlet important = 1\n")
 
-    # The macOS SDK has the module too, or the plugin ships the header.
-    check([], ["sqlite3"], "import SQLite3\n")
+    # Text that is no code: a comment that opens after code, Swift's nested ones, strings.
+    check([], ["HotKey"], "let a = 1 /* the old way:\nimport HotKey\n*/\n")
+    check([], ["HotKey"], "/* off\n/* why */\nimport HotKey\n*/\n")
+    check([], ["HotKey"], "/* a */ /* b\nimport HotKey\n*/ /* c\nimport HotKey\n*/\n")
+    check([], ["HotKey"], "let s = \"\"\"\nimport HotKey\n \\\"\"\"\nimport HotKey\n\"\"\"\n")
+    check([], ["HotKey"], "let s = #\"\"\"\n\"\"\"\nimport HotKey\n\"\"\"#\n")
+    check([], ["HotKey"], "// \\\n#import <HotKey/HotKey.h>\n")
+    check([], ["HotKey"], "#import <x.h> /* off\r\n#import <HotKey/HotKey.h>\r\n*/\r\n")
+
+    # Code beside such text.
+    check(["HotKey"], ["HotKey"], "/* a /* b */ c */ import HotKey // d\n")
+    check(["HotKey"], ["HotKey"], "let s = \"/*\" + \"\\\"/*\"\nlet t = \"\"\"\n/*\n\"\"\"\nimport HotKey\n")
+    check(["HotKey"], ["HotKey"], "/* /* */\n#define Q '\"'\n#define R '\\\"' /* \" */\n#import \"HotKey/HotKey.h\"\n")
+
+    # The macOS SDK has the module too, the plugin ships the header, or it is the plugin's own.
+    check([], ["sqlite3", "sqlite3/fts5"], "import SQLite3\n")
+    check([], ["HotKey"], "#import <hotkey/hotkey-Swift.h>\n")
     check([], ["FMDB"], "#import <FMDB/FMDB.h>\n", {"macos/Classes/FMDB/FMDB.h": ""})
 
     # The branch macOS compiles.
@@ -149,6 +164,13 @@ let package = Package(
     check_builds(
         _spoke_content(dict(files, **{"macos/Classes/Plugin.swift": "import Cocoa\n"})),
         "no source imports the pod",
+    )
+    check_builds(
+        _spoke_content(dict(files, **{
+            "macos/Classes/Plugin.swift": "import Cocoa\n",
+            "macos/Classes/tool.c": "#include <HotKey/HotKey.h>\n",
+        })),
+        "the library does not compile the file",
     )
     check_builds(
         _spoke_content({

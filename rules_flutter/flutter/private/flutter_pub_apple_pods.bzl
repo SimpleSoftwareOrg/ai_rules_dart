@@ -12,7 +12,8 @@ compiler.
 
 visibility(["//flutter/..."])
 
-_CODE_EXTENSIONS = (".swift", ".h", ".hh", ".hpp", ".m", ".mm", ".c", ".cc", ".cpp")
+# What the plugin's macOS library takes (`_APPLE_SRC_EXTENSIONS` of flutter_pub_apple.bzl).
+_CODE_EXTENSIONS = (".swift", ".h", ".m", ".mm")
 
 _IMPORT_KINDS = ("class", "enum", "func", "let", "protocol", "struct", "typealias", "var")
 
@@ -69,7 +70,7 @@ def _imported_name(line):
 
 def _macos_condition(condition, modules):
     """Whether a preprocessor condition holds in a macOS compile without the pods; None when unsure."""
-    condition = condition.partition("//")[0].partition("/*")[0].replace(" ", "").replace("\t", "")
+    condition = condition.replace(" ", "").replace("\t", "")
     if condition.startswith("!"):
         held = _macos_condition_term(condition[1:], modules)
         return None if held == None else not held
@@ -85,21 +86,92 @@ def _macos_condition_term(term, modules):
                 return False
     return None
 
-def _macos_imports(text, modules):
+def _string_end(text):
+    """The index after the string literal that `text` starts with, or -1 when it does not end there."""
+    escaped = False
+    for i in range(1, len(text)):
+        if escaped:
+            escaped = False
+        elif text[i] == "\\":
+            escaped = True
+        elif text[i] == '"':
+            return i + 1
+    return -1
+
+def _code_lines(text, swift):
+    """The lines of `text` without its comments and multi-line strings.
+
+    They end where the scan loses track (a raw string, a quote that does not close on its line): what
+    follows may be text, and only a line that is code for certain can stop a build.
+    """
+    text = text.replace("\r\n", "\n")
+    if not swift:
+        text = text.replace("\\\n", " ")
+    lines = []
+
+    # Swift's comments nest, those of C do not.
+    comments = 0
+    in_string = False
+    for rest in text.split("\n"):
+        code = ""
+        for _ in range(len(rest) + 1):
+            if not rest:
+                break
+            if comments:
+                close = rest.find("*/")
+                nested = rest.find("/*") if swift else -1
+                if nested >= 0 and (close < 0 or nested < close):
+                    comments += 1
+                    rest = rest[nested + 2:]
+                elif close >= 0:
+                    comments -= 1
+                    rest = rest[close + 2:]
+                else:
+                    rest = ""
+                continue
+            if in_string:
+                inside, end, rest = rest.partition('"""')
+                in_string = not end or inside.endswith("\\")
+                continue
+            starts = [i for i in [rest.find(token) for token in ("//", "/*", '"')] if i >= 0]
+            if not starts:
+                code += rest
+                break
+            code += rest[:min(starts)]
+            rest = rest[min(starts):]
+            if rest.startswith("//"):
+                break
+            if rest.startswith("/*"):
+                comments = 1
+                rest = rest[2:]
+            elif not swift and code.endswith(("'", "'\\")):
+                # The character '"'.
+                code += rest[0]
+                rest = rest[1:]
+            elif swift and code.endswith("#"):
+                return lines
+            elif swift and rest.startswith('"""'):
+                in_string = True
+                rest = rest[3:]
+            else:
+                end = _string_end(rest)
+                if end < 0:
+                    return lines
+                code += rest[:end]
+                rest = rest[end:]
+        lines.append(code)
+    return lines
+
+def _macos_imports(text, modules, swift):
     """The names `text` imports on lines that a macOS compile without the pods is sure to reach."""
+    if "import" not in text and "include" not in text:
+        return []
     imports = []
 
     # One entry per open `#if`: whether this branch is compiled, and whether an earlier one was.
     branches = []
-    in_comment = False
-    for raw in text.split("\n"):
-        line = raw.strip()
-        if in_comment:
-            in_comment = "*/" not in line
-            continue
-        if line.startswith("/*"):
-            in_comment = "*/" not in line
-            continue
+    for code in _code_lines(text, swift):
+        line = code.strip()
         if line.startswith("#"):
             directive = line[1:].strip()
             if directive.startswith("if"):
@@ -127,10 +199,11 @@ def _macos_imports(text, modules):
             imports.append(name)
     return imports
 
-def macos_imported_pods(pods, sources):
+def macos_imported_pods(plugin, pods, sources):
     """The pods the macOS sources of a plugin import.
 
     Args:
+        plugin: The pub plugin name, which is the plugin's own module.
         pods: The pods the podspec depends on, a subspec as `Pod/Subspec`.
         sources: Dict of source path to its text.
 
@@ -143,8 +216,11 @@ def macos_imported_pods(pods, sources):
             modules[_normalized(name)] = True
     imported = {}
     for path in sources:
-        for name in _macos_imports(sources[path], modules):
+        for name in _macos_imports(sources[path], modules, path.endswith(".swift")):
             head, slash, _ = name.partition("/")
+            if head == plugin:
+                # Its own generated header, `<hotkey/hotkey-Swift.h>`.
+                continue
             if slash and [p for p in sources if p.endswith("/" + name)]:
                 # The plugin ships the header itself.
                 continue
@@ -153,7 +229,7 @@ def macos_imported_pods(pods, sources):
     return [
         pod
         for pod in pods
-        if pod.lower() not in _SDK_PODS and
+        if pod.partition("/")[0].lower() not in _SDK_PODS and
            (_normalized(pod) in imported or _normalized(pod.partition("/")[0]) in imported)
     ]
 
@@ -198,6 +274,6 @@ def missing_macos_pods(ctx, plugin, apple):
             return []
     pubspec = ctx.read("pubspec.yaml") if ctx.path("pubspec.yaml").exists else ""
     pods = [pod for pod in pods if "\n  %s:" % pod not in pubspec]
-    if not macos_imported_pods(pods, _macos_sources(ctx, apple.macos_srcs)):
+    if not macos_imported_pods(plugin, pods, _macos_sources(ctx, apple.macos_srcs)):
         return []
     return pods
