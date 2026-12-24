@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   firebase_core: 5.1.0
   google_maps_flutter: 2.14.0
+  sum_ffi:
+    path: plugins/sum_ffi
 
 flutter:
   uses-material-design: true
