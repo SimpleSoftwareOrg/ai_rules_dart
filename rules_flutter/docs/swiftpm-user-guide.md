@@ -342,5 +342,6 @@ How macOS differs from iOS:
   for `macosx`, and land under `Contents/Resources` of the `.app`; generated `Bundle.module` (Swift
   package targets) and `SWIFTPM_MODULE_BUNDLE` (Clang targets) accessors search
   `Bundle.main.resourceURL`, bundle-for-class resources, and next-to-binary fallbacks.
-- **Current refusals on macOS:** plugins without a `Package.swift` that declare external CocoaPods
-  dependencies remain out of scope (`#693`).
+- **Current refusals on macOS:** a plugin without a `Package.swift` whose sources import a CocoaPods
+  pod stops the app's build, which names the plugin, the pod and the ways to supply it. The rules build no
+  pods for macOS (`#693`); see [plugin-support.md](plugin-support.md#macos).

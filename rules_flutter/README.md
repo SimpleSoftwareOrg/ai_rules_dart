@@ -1019,8 +1019,9 @@ manifests. A package pinned at the same version in both `swiftpm_model` and `swi
 is fetched once; binary targets select `macos-arm64_x86_64` and dynamic frameworks are embedded
 under `Contents/Frameworks` with version links and signatures. SwiftPM package and plugin (`own`) resource
 bundles use macOS layout (`Contents/Info.plist`, `Contents/Resources/`) and land under
-`Contents/Resources` of the `.app`, while podspec-only plugins with external `s.dependency` pods remain
-out of scope until `#693`. See [docs/swiftpm-user-guide.md](docs/swiftpm-user-guide.md#macos-plugins).
+`Contents/Resources` of the `.app`, while the app's build stops at a podspec-only plugin that imports another
+pod, unless you supply it (`#693`, [plugin support](docs/plugin-support.md#macos)).
+See [docs/swiftpm-user-guide.md](docs/swiftpm-user-guide.md#macos-plugins).
 
 ### iOS
 
