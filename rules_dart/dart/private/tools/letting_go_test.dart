@@ -287,7 +287,7 @@ void main() {
                 'b$i.dart': "import 'a$i.dart';\n$_constantUser",
               },
             });
-          final disk = _diskTier(
+          final DiskTier disk = _diskTier(
             p.join(tmp.path, '${name}_disk'),
             maxBytes: 256 << 20,
           );
