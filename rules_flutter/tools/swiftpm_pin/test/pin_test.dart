@@ -459,6 +459,44 @@ void main() {
   );
 
   test(
+    'a plugin that was a pod until now is pinned, and the pods are to be pinned again',
+    () async {
+      Map<String, Object?> pod(
+        Map<String, Object?> source,
+        List<String> deps,
+      ) => {'source': source, 'dependencies': deps};
+      final Map<String, Object?> pods = {
+        'LibA': pod({'git': 'https://github.com/example/LibA'}, []),
+        'fake_plugin': pod({'path': 'pub:fake_plugin/ios'}, ['LibA']),
+        'pod_plugin': pod({'path': 'pub:pod_plugin/ios'}, []),
+      };
+      void write() => File(p.join(f.app, 'apple_model.json')).writeAsStringSync(
+        jsonEncode({
+          'schema': 1,
+          'pub_packages': {
+            'fake_plugin': <String, Object?>{},
+            'pod_plugin': <String, Object?>{},
+          },
+          'pods': pods,
+        }),
+      );
+      write();
+      final RunResult moved = await f.run([]);
+      expect(moved.code, 0, reason: moved.err);
+      expect(moved.err, contains('still has pods of fake_plugin'));
+      expect(moved.err, contains('bazel run //:apple_pin'));
+
+      // Another plugin that needs the same SDK as a pod is still refused, by its name.
+      pods['pod_plugin'] = pod({'path': 'pub:pod_plugin/ios'}, ['LibA']);
+      write();
+      final RunResult twice = await f.run([]);
+      expect(twice.code, 1);
+      expect(twice.err, contains('needed by `pod_plugin`.'));
+      expect(twice.err, contains('enable-swift-package-manager: false'));
+    },
+  );
+
+  test(
     'adjacent apple_model.json with matching git source fails early',
     () async {
       File(p.join(f.app, 'apple_model.json')).writeAsStringSync(

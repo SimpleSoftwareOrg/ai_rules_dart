@@ -394,11 +394,24 @@ class Pin {
       if (decoded is! Map<String, Object?>) {
         throw PinException('$appleModelPath is not a JSON object');
       }
+      // A plugin that has a `Package.swift` now and a pod in the model of before: the pods are pinned
+      // again after this pin, so its pods are no overlap.
+      final Object? pods = decoded['pods'];
+      final List<String> moved = [
+        for (final name in pluginNames)
+          if (pods is Map && pods.containsKey(name)) name,
+      ];
+      if (moved.isNotEmpty) {
+        log(
+          '${p.basename(appleModelPath!)} still has pods of ${moved.join(', ')}, which SwiftPM '
+          'builds now. Pin the pods again next: `bazel run //:apple_pin`',
+        );
+      }
       final ({List<String> errors, List<String> unchecked}) overlaps =
           findOverlaps(
             packages: assembled.packages,
             sdkAliases: sdkAliases,
-            appleModel: decoded,
+            appleModel: withoutPluginPods(decoded, moved),
             appleFile: p.basename(appleModelPath!),
           );
       if (overlaps.errors.isNotEmpty) {

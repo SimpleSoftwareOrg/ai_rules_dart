@@ -98,6 +98,66 @@ String _stripTrailingSlashes(String value) {
   return value.substring(0, end);
 }
 
+List<String> _dependencies(Object? pod) {
+  final Object? dependencies = pod is Map ? pod['dependencies'] : null;
+  return [
+    if (dependencies is List) ...dependencies.whereType<String>(),
+  ];
+}
+
+/// The pods [names] and every pod under them in the dependency graph.
+Set<String> _reached(Map<String, Object?> pods, Iterable<String> names) {
+  final seen = <String>{};
+  final todo = <String>[...names];
+  while (todo.isNotEmpty) {
+    final String name = todo.removeLast();
+    if (!pods.containsKey(name) || !seen.add(name)) continue;
+    todo.addAll(_dependencies(pods[name]));
+  }
+  return seen;
+}
+
+Map<String, Object?> _podsOf(Map<String, Object?> appleModel) =>
+    switch (appleModel['pods']) {
+      final Map<String, Object?> pods => pods,
+      _ => const {},
+    };
+
+/// [appleModel] without the pods that are there only for [plugins]. Mirrors `without_plugin_pods` in
+/// `overlap.bzl`.
+Map<String, Object?> withoutPluginPods(
+  Map<String, Object?> appleModel,
+  Iterable<String> plugins,
+) {
+  final Map<String, Object?> pods = _podsOf(appleModel);
+  final Set<String> dropped = _reached(pods, plugins);
+  if (dropped.isEmpty) return appleModel;
+  final Set<String> kept = _reached(
+    pods,
+    pods.keys.where((name) => !dropped.contains(name)),
+  );
+  return {
+    ...appleModel,
+    'pods': {
+      for (final MapEntry<String, Object?> e in pods.entries)
+        if (kept.contains(e.key)) e.key: e.value,
+    },
+  };
+}
+
+/// What needs [pod]: the plugins of [appleModel] that reach it, or the app's Podfile.
+String _neededBy(Map<String, Object?> appleModel, String pod) {
+  final Map<String, Object?> pods = _podsOf(appleModel);
+  final Object? packages = appleModel['pub_packages'];
+  final List<String> plugins = [
+    if (packages is Map)
+      for (final String name in packages.keys.whereType<String>())
+        if (pods.containsKey(name) && _reached(pods, [name]).contains(pod))
+          '`$name`',
+  ]..sort();
+  return plugins.isEmpty ? "the app's Podfile" : plugins.join(', ');
+}
+
 /// Finds duplicate SDKs across SwiftPM [packages] (with [sdkAliases]) and [appleModel]'s `pods`.
 ///
 /// Returns `errors` (one message per overlap, naming both entries, their files, the key/alias and
@@ -127,10 +187,7 @@ String _stripTrailingSlashes(String value) {
     }
   }
 
-  final Object? rawPods = appleModel['pods'];
-  final Map<String, Object?> pods = rawPods is Map<String, Object?>
-      ? rawPods
-      : const <String, Object?>{};
+  final Map<String, Object?> pods = _podsOf(appleModel);
   final List<String> podNames = pods.keys.toList()..sort();
 
   final errors = <String>[];
@@ -165,8 +222,12 @@ String _stripTrailingSlashes(String value) {
       errors.add(
         'one SDK is linked through both models: pod `$podName` of $appleFile and package '
         '`$identity` of $swiftpmFile ($how). Two copies of it would be linked into the app. '
-        'Fix: take it from one model: remove the plugin that needs the pod, or the package, and '
-        'pin again (`bazel run //:apple_pin` or `bazel run //:swiftpm_pin`).',
+        'The pod is needed by ${_neededBy(appleModel, podName)}. '
+        'Fix, one of: move what needs the pod to a version that has a `Package.swift`, then '
+        '`bazel run //:apple_pin` and `bazel run //:swiftpm_pin`; or take every plugin from '
+        'CocoaPods until there is one: set `enable-swift-package-manager: false` under '
+        '`flutter: config:` in pubspec.yaml, take `swiftpm_model` out of `flutter.pub` and '
+        '`apple_model.pin`, delete $swiftpmFile, run `flutter pub get` and `bazel run //:apple_pin`.',
       );
     }
   }
