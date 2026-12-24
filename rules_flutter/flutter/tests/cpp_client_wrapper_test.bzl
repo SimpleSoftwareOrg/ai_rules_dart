@@ -8,6 +8,7 @@ load(
     "cpp_client_wrapper_missing_error",
     "cpp_client_wrapper_sha_error",
 )
+load("//flutter/private:flutter_profile_repo.bzl", "host_profile_downloads", "local_host_profile_downloads")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -96,5 +97,20 @@ _t2_test = unittest.make(_sha_error_non_windows_test_impl)
 _t3_test = unittest.make(_missing_error_test_impl)
 _t4_test = unittest.make(_wrapper_files_shape_test_impl)
 
+def _profile_downloads_test_impl(ctx):
+    """A Windows profile build fetches the wrapper, and no other host does."""
+    env = unittest.begin(ctx)
+    windows = {
+        "windows-x64-profile/windows-x64-flutter.zip": "engine",
+        "windows-x64/flutter-cpp-client-wrapper.zip": "cpp-client-wrapper",
+    }
+    asserts.equals(env, windows, host_profile_downloads("windows-x64", "windows-x64"))
+    asserts.equals(env, windows, local_host_profile_downloads("windows-x64")[0])
+    for host in ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"]:
+        asserts.false(env, "cpp-client-wrapper" in host_profile_downloads(host, host).values(), host)
+    return unittest.end(env)
+
+_t5_test = unittest.make(_profile_downloads_test_impl)
+
 def cpp_client_wrapper_test_suite(name):
-    small_unittest_suite(name, _t0_test, _t1_test, _t2_test, _t3_test, _t4_test)
+    small_unittest_suite(name, _t0_test, _t1_test, _t2_test, _t3_test, _t4_test, _t5_test)

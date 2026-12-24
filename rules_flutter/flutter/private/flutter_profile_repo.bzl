@@ -11,10 +11,30 @@ its repo.
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
 load(":artifact_urls.bzl", "desktop_engine_artifact_path", "engine_artifact_url", "host_artifacts_path", "require_sha256")
 load(":download.bzl", "pinned_download_and_extract")
-load(":engine_helpers.bzl", "PLATFORM_PREFIX_TO_OS", "engine_arch_for_os", "extract_macos_inner_framework", "gen_snapshot_binary_name")
+load(":engine_helpers.bzl", "PLATFORM_PREFIX_TO_OS", "cpp_client_wrapper_artifact_path", "engine_arch_for_os", "extract_macos_inner_framework", "gen_snapshot_binary_name")
 load(":local_sdk.bzl", "engine_cache_dir", "host_engine_cache_dir", "link_local_dir", "link_local_file", "macos_framework_cache_path", "resolve_local_sdk_root")
 
 visibility(["//flutter/..."])
+
+def host_profile_downloads(platform, tools_platform):
+    """The archives a profile build for the host itself takes, and where each goes.
+
+    Args:
+        platform: The host platform key, e.g. `windows-x64`.
+        tools_platform: The platform whose profile host tools serve a macOS host.
+
+    Returns:
+        A dict of artifact path to output directory.
+    """
+    os_name = PLATFORM_PREFIX_TO_OS[platform.split("-")[0]]
+    engine_arch = engine_arch_for_os(os_name, platform.split("-")[1])
+    downloads = {desktop_engine_artifact_path(os_name, engine_arch, "profile"): "engine"}
+    if os_name == "macos":
+        downloads[host_artifacts_path(tools_platform, mode = "profile")] = "host-tools"
+    elif os_name == "windows":
+        # The runner's C++ wrapper: one archive for every mode, as in flutter_tools.
+        downloads[cpp_client_wrapper_artifact_path(engine_arch)] = "cpp-client-wrapper"
+    return downloads
 
 def local_host_profile_downloads(platform):
     """The profile downloads dict for one host platform in local mode.
@@ -33,14 +53,8 @@ def local_host_profile_downloads(platform):
         the host OS name.
     """
     host_os_name = PLATFORM_PREFIX_TO_OS[platform.split("-")[0]]
-    host_engine_arch = engine_arch_for_os(host_os_name, platform.split("-")[1])
-    downloads = {
-        desktop_engine_artifact_path(host_os_name, host_engine_arch, "profile"): "engine",
-    }
-    framework_dirs = []
-    if host_os_name == "macos":
-        downloads[host_artifacts_path(host_engine_cache_dir(platform), mode = "profile")] = "host-tools"
-        framework_dirs = ["engine"]
+    downloads = host_profile_downloads(platform, host_engine_cache_dir(platform))
+    framework_dirs = ["engine"] if host_os_name == "macos" else []
     return downloads, framework_dirs, host_os_name
 
 def _link_profile_artifact(repository_ctx, sdk_root, artifact_path, output):
@@ -72,6 +86,16 @@ def _link_profile_artifact(repository_ctx, sdk_root, artifact_path, output):
             "bin/cache/artifacts/engine/" + macos_framework_cache_path(engine_cache_dir(artifact_path)),
             output + "/FlutterMacOS.framework",
             "the profile FlutterMacOS framework",
+        )
+        return
+    if base == "flutter-cpp-client-wrapper.zip":
+        # Its cache directory is the debug engine's, so only the wrapper is linked out of it.
+        link_local_dir(
+            repository_ctx,
+            sdk_root,
+            sdk_dir_rel + "/cpp_client_wrapper",
+            output + "/cpp_client_wrapper",
+            "the Windows C++ client wrapper",
         )
         return
     if output == "":

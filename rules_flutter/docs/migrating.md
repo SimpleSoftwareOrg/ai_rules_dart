@@ -144,7 +144,7 @@ bazel test //:widget_test
 ### Windows
 
 1. Keep `startup --windows_enable_symlinks` in `.bazelrc`, run `flutter create --platforms=windows .` (optional), and add `flutter_windows_app(name = "my_app_windows", application = ":my_app")` from `@rules_flutter//flutter:windows.bzl`. Usual error: symlink errors on Windows without `--windows_enable_symlinks`. ([Windows](../README.md#windows))
-2. Build: `bazel build //:my_app_windows` (from Linux/macOS: `bazel build //:my_app_windows -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64`). Usual error: desktop AOT cross-compilation fails without `-c dbg`. ([Cross-compiling](../README.md#cross-compiling))
+2. Build on a Windows host: `bazel build //:my_app_windows`. Usual error: `No matching toolchains found` for the C++ toolchain on Linux and macOS, which build only the app's Dart side (`bazel build //:my_app -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64`). ([Cross-compiling](../README.md#cross-compiling))
 
 ### Web
 

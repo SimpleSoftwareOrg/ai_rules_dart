@@ -2088,6 +2088,25 @@ jobs:
             "${run[@]}" analyze no_such_directory || rc=$?
             [ "$rc" = 64 ] || { echo "::error::analyze of a missing directory exits $rc with $tree, not 64"; exit 1; }
           done
+      # `bazel test //...` above builds the release app and starts none: a profile app did not compile from
+      # 1.0.0 to 1.7.0, and nothing said so. Each app must show a window (e2e/_windows_test).
+      - name: The debug, release and profile apps start (e2e/windows_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: |
+          check="$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")"
+          failed=""
+          for mode in "-c fastbuild" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
+            echo "::group::$mode"
+            # shellcheck disable=SC2086 # $mode is one or two flags
+            { ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build $mode //:app &&
+              bin="$(bazel --output_user_root=C:/b info $mode bazel-bin)" &&
+              bazel --output_user_root=C:/b run @rules_flutter//dart -- "$check" "${bin%$'\r'}/app/app" hello_world; } || failed="$failed [$mode]"
+            echo "::endgroup::"
+          done
+          [ -z "$failed" ] || { echo "::error::the app does not build or start with:$failed"; exit 1; }
       - name: bazel test //:windows_bundle_build_test (e2e/plugin_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/plugin_example

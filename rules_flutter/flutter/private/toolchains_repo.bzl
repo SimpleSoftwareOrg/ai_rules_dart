@@ -107,7 +107,7 @@ DESKTOP_CROSS_PAIRS = {
     "darwin-x64": ["linux-x64", "windows-x64"],
     "linux-x64": ["darwin-arm64", "darwin-x64", "windows-x64"],
     "linux-arm64": ["darwin-arm64", "darwin-x64", "windows-x64"],
-    "windows-x64": ["darwin-x64", "linux-x64"],
+    "windows-x64": ["darwin-arm64", "darwin-x64", "linux-x64"],
 }
 
 # Which (host, target) cross-compilation pairs are supported.
