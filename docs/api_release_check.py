@@ -12,6 +12,9 @@ per item. This compares the file at HEAD with the file at the module's last rele
 - A line that was experimental or beta at the release needs nothing (docs/API-STABILITY.md), and neither does an
   added line or a stable line that becomes `[deprecated]`. A stable line that becomes experimental or beta is a
   change: otherwise it could go in the next release without a mark.
+- A flag's new default needs no mark when CHANGED_DEFAULTS lists the exact old line with the exact new one
+  (docs/API-STABILITY.md, "Defaults that change no result"). The list is part of this file, so CI, which runs the
+  base commit's copy, accepts an entry only after the pull request that adds it is merged.
 - It passes without comparing only when no release tag of the module has the file; it checks every tag. No tag
   at all, or a shallow clone, fails: the history to compare with is missing (it fetches the tags once first).
 
@@ -31,6 +34,7 @@ import re
 import subprocess
 import sys
 import unittest
+import unittest.mock
 
 # The working directory: CI runs the base commit's copy of this file from outside the checkout.
 ROOT = os.getcwd()
@@ -40,6 +44,20 @@ API_TEXT = "%s/docs/api.txt"
 BREAKING = re.compile(r"^[a-z]+(\([^)]+\))?!: \S")
 STATUS = re.compile(r" \[(experimental|beta|deprecated)\]$")
 EXEMPT = ("experimental", "beta")
+
+# Flags that decide speed, memory and disk use only, never the result of a build or a test, and whose default changed
+# in a minor release: (date, module, old line, new line, reason). The table in PAGE has the same rows (unit test).
+PAGE = "docs/API-STABILITY.md"
+CHANGED_DEFAULTS = (
+    (
+        "2026-12-24",
+        "rules_flutter",
+        'flag @rules_flutter//flutter:test_snapshot_kind string_flag default="core"',
+        'flag @rules_flutter//flutter:test_snapshot_kind string_flag default="auto"',
+        "Widget tests start faster and take more memory; the same passes, failures, golden pixels and coverage",
+    ),
+)
+FLAG = re.compile(r"^flag (\S+) (\S+) default=(.+)$")
 
 
 def api_lines(text):
@@ -62,10 +80,29 @@ def removed_lines(diff):
     return out
 
 
-def unmarked_removals(old_text, new_text, commits):
+def table_rows(entries):
+    """The table rows of PAGE for these entries; fails for an entry that is more than one flag's new default."""
+    rows = []
+    for date, module, old, new, reason in entries:
+        a, b = FLAG.match(old), FLAG.match(new)
+        if not a or not b or a.groups()[:2] != b.groups()[:2] or a[3] == b[3] or not a[1].startswith("@%s//" % module):
+            raise ValueError("not the new default of one flag of %s: %s -> %s" % (module, old, new))
+        rows.append("| %s | `%s` | `%s` | `%s` | %s |" % (date, a[1], a[3], b[3], reason))
+    return rows
+
+
+def table_differs(page, entries):
+    """Whether the table under "Defaults that change no result" in the page has other rows than these entries."""
+    part = page.partition("\n### Defaults that change no result\n")[2]
+    part = re.split(r"\n##+ ", part)[0]
+    return [line for line in part.splitlines() if line.startswith("| 2")] != table_rows(entries)
+
+
+def unmarked_removals(old_text, new_text, commits, defaults=()):
     """The lines of old_text gone from new_text that no breaking commit removes, sorted.
 
     commits: (title, diff of the api.txt) of each commit since the release.
+    defaults: the (old line, new line) pairs of CHANGED_DEFAULTS for this module.
     """
     old, new = api_lines(old_text), api_lines(new_text)
     # Gone, or stable at the release and experimental or beta now: the next release could drop it unmarked.
@@ -78,6 +115,8 @@ def unmarked_removals(old_text, new_text, commits):
     for title, diff in commits:
         if BREAKING.match(title):
             marked |= removed_lines(diff)
+    # Only while the listed new line is there, and stable.
+    marked |= {was for was, now in defaults if now in new and new[now] not in EXEMPT}
     return sorted(line for line in gone if line not in marked)
 
 
@@ -157,9 +196,10 @@ def check(base, head):
             failed = True
             lines.append("%s: gone at %s, but %s has it. Write it again with python3 -I docs/public_api_test.py --update." % (path, head, tag))
             continue
-        bad = unmarked_removals(old, new, commits_since(tag, head, path))
+        defaults = [(was, now) for _, m, was, now, _ in CHANGED_DEFAULTS if m == module]
+        bad = unmarked_removals(old, new, commits_since(tag, head, path), defaults)
         if not bad:
-            lines.append("%s: every line of %s that is gone is experimental, beta or removed by a breaking commit." % (path, tag))
+            lines.append("%s: every line of %s that is gone is experimental, beta, a listed default or removed by a breaking commit." % (path, tag))
             continue
         failed = True
         lines.append(
@@ -205,6 +245,60 @@ class UnmarkedRemovalsTest(unittest.TestCase):
     def test_new_default_is_a_change(self):
         new = self.OLD.replace("LABEL_LIST default=[]", "LABEL_LIST default=[\"a\"]")
         self.assertEqual(1, len(unmarked_removals(self.OLD, new, [])))
+
+    OFF = "flag @rules_x//x:on bool_flag default=False"
+    ON = "flag @rules_x//x:on bool_flag default=True"
+
+    def test_listed_default_needs_no_mark(self):
+        new = self.OLD.replace(self.OFF, self.ON)
+        self.assertEqual([self.OFF], unmarked_removals(self.OLD, new, []))
+        self.assertEqual([], unmarked_removals(self.OLD, new, [], [(self.OFF, self.ON)]))
+        # An entry may be merged before the change it is for, and stays after the release that has it.
+        self.assertEqual([], unmarked_removals(self.OLD, self.OLD, [], [(self.OFF, self.ON)]))
+        self.assertEqual([], unmarked_removals(new, new, [], [(self.OFF, self.ON)]))
+        # It is no way back: from the new default to the old one is a change again.
+        self.assertEqual([self.ON], unmarked_removals(new, self.OLD, [], [(self.OFF, self.ON)]))
+
+    def test_listed_default_covers_nothing_else(self):
+        listed = [(self.OFF, self.ON)]
+        for now in (
+            self.OFF.replace("False", "None"),  # a third value
+            self.ON.replace("bool_flag", "string_flag"),  # another type
+            self.ON.replace("x:on", "x:off"),  # another flag, and the listed one is gone
+            self.ON + " [experimental]",
+            "",  # the flag is gone: the listed new line is not there
+        ):
+            self.assertEqual([self.OFF], unmarked_removals(self.OLD, self.OLD.replace(self.OFF, now), [], listed), now)
+        # Another flag's default changes, and so does an attribute's.
+        old = self.OLD + "flag @rules_x//x:other bool_flag default=False\n"
+        new = old.replace(self.OFF, self.ON).replace("other bool_flag default=False", "other bool_flag default=True")
+        self.assertEqual(["flag @rules_x//x:other bool_flag default=False"], unmarked_removals(old, new, [], listed))
+        new = self.OLD.replace(self.OFF, self.ON).replace("LABEL_LIST default=[]", 'LABEL_LIST default=["a"]')
+        self.assertEqual(1, len(unmarked_removals(self.OLD, new, [], listed)))
+
+    def test_entry_is_the_new_default_of_one_flag(self):
+        self.assertEqual(
+            ["| 2026-01-02 | `@rules_x//x:on` | `False` | `True` | why |"],
+            table_rows([("2026-01-02", "rules_x", self.OFF, self.ON, "why")]),
+        )
+        for module, old, new in (
+            ("rules_x", self.OFF, self.OFF),
+            ("rules_x", self.OFF, self.ON.replace("bool_flag", "string_flag")),
+            ("rules_x", self.OFF, self.ON.replace("x:on", "x:off")),
+            ("rules_y", self.OFF, self.ON),
+            ("rules_x", "@rules_x//x:defs.bzl lib attr a INT default=1", "@rules_x//x:defs.bzl lib attr a INT default=2"),
+        ):
+            with self.assertRaises(ValueError):
+                table_rows([("2026-01-02", module, old, new, "why")])
+
+    def test_page_lists_the_same_defaults(self):
+        with open(os.path.join(ROOT, PAGE), encoding="utf-8") as f:
+            page = f.read()
+        self.assertFalse(table_differs(page, CHANGED_DEFAULTS), "\n".join(table_rows(CHANGED_DEFAULTS)))
+        self.assertTrue(table_differs(page, ()))
+        self.assertTrue(table_differs(page, CHANGED_DEFAULTS + CHANGED_DEFAULTS))
+        self.assertTrue(table_differs(page.replace("| `\"auto\"` |", "| `\"other\"` |"), CHANGED_DEFAULTS))
+        self.assertTrue(table_differs("", CHANGED_DEFAULTS))
 
     def test_move_to_internal_folder_is_a_removal(self):
         new = self.OLD.replace("@rules_x//x:defs.bzl lib rule", "@rules_x//x/internal:defs.bzl lib rule")
@@ -286,6 +380,20 @@ class CheckInRepositoryTest(unittest.TestCase):
                 failed, lines = check("main", "pr")
                 self.assertTrue(failed)
                 self.assertIn("  - @r//x:defs.bzl a param old default=1", lines)
+                # A listed default: accepted from the first commit on, and only for its exact new value.
+                run("checkout", "-q", "main")
+                flag = "flag @rules_dart//x:kind string_flag default=%s\n"
+                write(flag % '"a"')
+                run("commit", "-qm", "feat!: only a flag")
+                run("tag", "rules_dart-v3.0.0")
+                entry = ("2026-01-02", "rules_dart", (flag % '"a"').strip(), (flag % '"b"').strip(), "why")
+                with unittest.mock.patch.object(sys.modules[__name__], "CHANGED_DEFAULTS", (entry,)):
+                    self.assertFalse(check("main", "main")[0])
+                    for value, refused in (('"b"', False), ('"c"', True)):
+                        write(flag % value)
+                        run("commit", "-qm", "feat: new default")
+                        failed, lines = check("main", "main")
+                        self.assertEqual(refused, failed, lines)
             finally:
                 set_root(old_root)
 

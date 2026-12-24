@@ -95,7 +95,7 @@ repos:
         name: API release check unit tests
         entry: python3 -I docs/api_release_check.py
         language: system
-        files: ^docs/api_release_check\.py$
+        files: ^docs/(api_release_check\.py|API-STABILITY\.md)$
         pass_filenames: false
   # The memory report script: a fake cgroup directory, no network, a second.
   - repo: local
