@@ -3694,6 +3694,35 @@ int inApp() {
       ], options: () => ['--track-widget-creation']);
     });
 
+    // The target adds a static member for each, and the class that has a copy
+    // calls its own.
+    test('a library with a mixin that has native members', () async {
+      _write('kseq/lib/native.dart', '''
+import 'dart:ffi';
+
+base mixin Sized {
+  @Native<Int32 Function(Handle)>(symbol: 'size')
+  external int size();
+}
+''');
+      _write('kseq/lib/app.dart', '''
+import 'native.dart';
+
+base class User with Sized {}
+
+int inApp() {
+  return 0;
+}
+''');
+      final List<String> states = await compareEdits([
+        () => _edit('kseq/lib/app.dart', 'return 0', 'return 1'),
+        () => _edit('kseq/lib/app.dart', 'return 1', 'return 2'),
+        () => _edit('kseq/lib/app.dart', 'return 2', 'return 3'),
+      ]);
+      expect(states, isNot(contains('module-kept')));
+      expect(_tree('cold/kseq.kmod'), isNotEmpty, reason: 'it compiles');
+    });
+
     // The kernel names the constructors that a file's constants called, and the
     // front end lists them in the order it evaluated them.
     test('a library whose constants another library reads', () async {

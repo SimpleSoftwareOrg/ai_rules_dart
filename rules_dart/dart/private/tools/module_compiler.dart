@@ -714,6 +714,10 @@ mixin _ReusedAsWritten on VmTarget {
   /// had before the target's transformations.
   final Expando<void Function() Function()> _unlowered = Expando();
 
+  /// The libraries with an external instance member in a class that can be
+  /// mixed in, noted before the target gives the member a body.
+  final Expando<bool> _externalInMixin = Expando();
+
   List<Library> _reused = const [];
 
   final List<void Function()> _undo = [];
@@ -730,6 +734,13 @@ mixin _ReusedAsWritten on VmTarget {
       }
     }
   }
+
+  /// Whether [library] had an external instance member (`@Native`) in a class
+  /// that can be mixed in. The target gives the member a body, takes its
+  /// annotation away and adds a static one that the body calls: a class that
+  /// mixes it in later would call the static member of the mixin, not its own.
+  bool hasExternalInMixin(Library library) =>
+      _externalInMixin[library] ?? false;
 
   /// Whether [library] has a default value that is not as it was written.
   bool hasWrittenDefaults(Library library) =>
@@ -792,23 +803,37 @@ mixin _ReusedAsWritten on VmTarget {
     void Function(String msg)? logger,
     ChangedStructureNotifier? changedStructureNotifier,
   }) {
+    for (final library in libraries) {
+      if (library.classes.any(
+        (declared) =>
+            canBeMixedIn(declared) &&
+            declared.procedures.any(
+              (member) => member.isExternal && !member.isStatic,
+            ),
+      )) {
+        _externalInMixin[library] = true;
+      }
+    }
     if (keepsLibraries) {
       final undo = <void Function()>[
         for (final Library library in _reused)
           for (final Class declared in library.classes)
             if (_unlowered[declared] case final show?) show(),
       ];
-      // The first transformation of the target, by itself: it leaves nothing
-      // for the target to copy.
-      transformLibraries(
-        this,
-        coreTypes,
-        hierarchy,
-        libraries,
-        referenceFromIndex,
-      );
-      for (final hide in undo) {
-        hide();
+      try {
+        // The first transformation of the target, by itself: it leaves nothing
+        // for the target to copy.
+        transformLibraries(
+          this,
+          coreTypes,
+          hierarchy,
+          libraries,
+          referenceFromIndex,
+        );
+      } finally {
+        for (final hide in undo) {
+          hide();
+        }
       }
       for (final library in libraries) {
         for (final Class declared in library.classes) {
@@ -2630,8 +2655,10 @@ class Compiler {
         return 0;
       }
       if (moduleKey != null &&
-          r.trackWidgetCreation &&
-          own.any(_addsCreationLocation)) {
+          (own.any(
+                (state.options.target! as _ReusedAsWritten).hasExternalInMixin,
+              ) ||
+              r.trackWidgetCreation && own.any(_addsCreationLocation))) {
         _keepNoMore(r.output!, moduleKey);
         moduleId = null;
       } else if (moduleId == null) {
@@ -5710,6 +5737,9 @@ enum _Mode { auto, shared }
 ///   of `Finalizable` variables, and the lowering of `late` variables and casts
 ///   are not to be copied: a mixin's bodies are shown as they were before
 ///   ([_ReusedAsWritten]).
+/// - An external instance member (`@Native`) becomes one with a body that calls
+///   a static member added beside it: a module with one in a class that can be
+///   mixed in is not kept ([_ReusedAsWritten.hasExternalInMixin]).
 /// - The lowering of `for`-`in` loops, collection factories, tear-offs and the
 ///   numbers of closures: doing it once more changes nothing.
 /// - What the target notes of calls is beside the tree: carried over
