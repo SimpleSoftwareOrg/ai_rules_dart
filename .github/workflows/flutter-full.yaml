@@ -210,6 +210,7 @@ jobs:
           {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_spm_model, a device in release and Flutter 3.50.1 (e2e_nightly.yaml)","named":" ios_spm_model_nightly ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_mixed, Flutter 3.47.7 (pods and SwiftPM in one app)","flutter":"3.47.7","named":" ios_mixed ","generic":"","timeout":75},
+          {"tier":"nightly","name":"ios_mixed, Flutter 3.50.4 (pods and SwiftPM in one app)","flutter":"3.50.4","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","generic":"drive_ios:all ios_example:all","timeout":150},
@@ -714,6 +715,10 @@ jobs:
       - name: Run e2e/ios_mixed
         if: ${{ !cancelled() && contains(matrix.named, ' ios_mixed ') }}
         run: |
+          if [ "${{ matrix.flutter }}" = 3.50.4 ]; then
+            sed -i '' -e 's/flutter_version = "3.47.7"/flutter_version = "3.50.4"/' -e 's|lock = "//:pubspec.lock"|lock = "//line_3_50:pubspec.lock"|' e2e/ios_mixed/MODULE.bazel
+            cp e2e/ios_mixed/line_3_50/pubspec.lock e2e/ios_mixed/pubspec.lock
+          fi
           (cd e2e/ios_mixed && flutter pub get)
           .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_mixed --bazel=bazel
       # The pin (e2e/apple_pin): on a Mac without Docker `bazel run //:apple_pin` runs CocoaPods

@@ -467,9 +467,18 @@ and so it is here:
   prints a `WARNING:` at load time naming any pods `find_overlaps` left unchecked.
 - **A plugin in the wrong model** (its `Package.swift` exists but `apple_model.json` holds it, or the
   reverse): an error from the extension naming the plugin, the model file that holds it, the model that
-  should and the fix (`bazel run //:swiftpm_pin` or `//:apple_pin`). Limit: a plugin counts as "in pods"
+  should and the fix (`bazel run //:swiftpm_pin` or `//:apple_pin`). For a plugin that moved to SwiftPM since the
+  pods were pinned, that is the one error: the SDKs only its pods need are not reported as linked twice, and
+  `swiftpm_pin` runs on such an app and says to pin the pods next. Limit: a plugin counts as "in pods"
   when a pod of its own name exists (`pub_packages` also lists the plugins CocoaPods skips); a plugin whose
   pod has another name is not caught.
+- **The pods are pinned on Linux too.** `flutter pub get` writes `swift_package_manager_enabled.ios: false` on
+  every host without Xcode, and `podhelper.rb` would then install a pod for each plugin. With a
+  `swiftpm_model.json` that has plugins, and Swift Package Manager not turned off in the pubspec, `apple_pin` lets
+  `podhelper.rb` see it as on while it runs, and puts the file back.
+- **The app's own packages:** `extra_products` names a package of the app's `Package.resolved`. The pin resolves it
+  with a manifest it writes in its cache, which depends on Flutter's generated package and on the exact versions of
+  `Package.resolved`, as Xcode's project does.
 - **Without `swiftpm_model` on `apple_model.pin`** nothing is compared: a hub with one model derives
   nothing from the other, as before.
 

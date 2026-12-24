@@ -176,6 +176,52 @@ class App {
     };
   }
 
+  /// The plugins the app builds from `swiftpm_model.json`, the file `bazel run //:swiftpm_pin` writes
+  /// beside [appleModel] or in the app's directory: an app in the middle of the move from CocoaPods
+  /// has both files. Empty without the file, and for an app that turns Swift Package Manager off.
+  Set<String> swiftpmPlugins(String appleModel) {
+    if (swiftPackageManagerOff()) return const {};
+    for (final String place in [p.dirname(appleModel), dir]) {
+      final file = File(p.join(place, 'swiftpm_model.json'));
+      if (!file.existsSync()) continue;
+      final Object? model = tryJson(file.readAsStringSync());
+      final Object? plugins = model is Map ? model['plugins'] : null;
+      return plugins is Map ? {...plugins.keys.whereType<String>()} : const {};
+    }
+    return const {};
+  }
+
+  /// The iOS plugins that have a `Package.swift`: with Swift Package Manager on, Flutter's
+  /// `podhelper.rb` installs no pod for them.
+  List<String> pluginsWithPackageSwift() => [
+    for (final ({String name, String path}) plugin in iosPlugins())
+      if (['ios', 'darwin'].any(
+        (folder) => File(
+          p.join(plugin.path, folder, plugin.name, 'Package.swift'),
+        ).existsSync(),
+      ))
+        plugin.name,
+  ];
+
+  /// Makes the plugin list say that Swift Package Manager is on for iOS, which `podhelper.rb` reads:
+  /// `flutter pub get` writes that it is off on every host without Xcode, and a pin on Linux would
+  /// install a pod for each plugin SwiftPM builds. Returns the file's text to put back, or `null`
+  /// when the list said so already.
+  String? turnSwiftPackageManagerOn() {
+    final file = File(pluginsFile);
+    final String text = file.readAsStringSync();
+    final Object? list = tryJson(text);
+    if (list is! Map<String, Object?>) return null;
+    final Object? enabled = list['swift_package_manager_enabled'];
+    if (enabled is Map && enabled['ios'] == true) return null;
+    list['swift_package_manager_enabled'] = {
+      if (enabled is Map) ...enabled,
+      'ios': true,
+    };
+    file.writeAsStringSync(jsonEncode(list));
+    return text;
+  }
+
   /// The app's state for the staleness check.
   AppState state() {
     final List<String> names = iosPlugins()

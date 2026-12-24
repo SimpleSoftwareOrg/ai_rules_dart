@@ -42,7 +42,8 @@
 #     spec. `smoke`: smoke, dual_hub, pub_first_lock, pubspec_assets, custom_release (a pull request skips it when inert for it). `apple`: the Apple model's Linux half:
 #     e2e/ios_pods analysed (debug, and the device apps in release and profile) and its Dart
 #     program compiled, on both Flutter lines, and e2e/ios_path_plugin's (a plugin of the
-#     workspace: its analyses on both lines and its refusals). `apple_pin`: e2e/apple_pin's pin in
+#     workspace: its analyses on both lines and its refusals) and e2e/ios_mixed's (pods and
+#     Swift packages in one app, on both lines). `apple_pin`: e2e/apple_pin's pin in
 #     its container. `refusals`: e2e/ios_lock_refusals' Linux commands (apps beside refused
 #     plugins), build_runner
 #   e2e-linux-examples:  linux_example, cross_compile_example, pub_scc
@@ -1012,6 +1013,20 @@ jobs:
           "--command=a plugin outside the workspace is refused"
           "--command=a pod whose own module map names a header it does not have is refused"
           "--command=the pin tool still builds while the model is refused"
+      # An app in the middle of the move from CocoaPods to SwiftPM (docs/swiftpm-user-guide.md, "Mixed
+      # pods and packages"): plugins from both models, a pod of the Podfile, a pod of the app's own
+      # directory and a package of the app's own Xcode project analyse on both Flutter lines, and a
+      # plugin in both models is refused. Its builds and its start are Flutter Full's macOS leg.
+      - name: Run e2e/ios_mixed (its Linux commands)
+        timeout-minutes: 15
+        if: matrix.leg == 'apple'
+        run: >
+          .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_mixed --bazel=bazel
+          "--command=the app with both models analyses on Linux"
+          "--command=the app with both models analyses on Linux for a device, in release"
+          "--command=Flutter 3.50.4, the app with both models analyses on Linux"
+          "--command=a plugin in neither model fails with the pin that comes next"
+          "--command=a plugin of apple_model.json that swiftpm_model.json also holds is refused"
       # Swift packages built from `swiftpm_model.json` (docs/swiftpm-model.md): the plugin's graph
       # analyses, a target that reaches no Apple target names and fetches no Swift package, a fetch
       # runs no `swift`, and two workspaces download an archive once. The build is Flutter Full's.

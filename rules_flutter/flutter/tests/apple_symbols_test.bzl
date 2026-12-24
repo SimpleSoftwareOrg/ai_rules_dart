@@ -419,6 +419,7 @@ def apple_symbols_test_suite(name):
             pin_command = "bazel run //:apple_pin",
             plugins = [],
             plugins_without_pod = [],
+            swiftpm_pin = "",
         ),
         tags = ["manual"],
     )

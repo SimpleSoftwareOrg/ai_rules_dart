@@ -695,6 +695,7 @@ def _ios_model_application(name, application, apple_model, exclude_plugins, inte
         pin_command = apple_model.pin_command,
         plugins = apple_model.plugins,
         plugins_without_pod = apple_model.plugins_without_pod,
+        swiftpm_pin = apple_model.swiftpm_pin,
         tags = internal_tags,
         visibility = ["//visibility:private"],
     )

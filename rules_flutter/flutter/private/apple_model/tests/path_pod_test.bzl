@@ -3,6 +3,7 @@
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter/private/apple_model:extension.bzl", "plan_pin")
+load("//flutter/private/apple_model:flags.bzl", "pod_flags")
 load("//flutter/private/apple_model:hub.bzl", "apple_model_error")
 load("//flutter/private/apple_model:path_pod.bzl", "disk_check", "path_pod_refusals")
 load("//flutter/private/apple_model:store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL")
@@ -109,6 +110,51 @@ def _refusals_test_impl(ctx):
 
 _refusals_test = unittest.make(_refusals_test_impl)
 
+def _app_pod_model(path):
+    """A model whose Podfile has `pod 'Native', :path => '<path>'` beside the plugin's pod."""
+    model = _model()
+    pod = _pod({"path": path}, dependencies = ["LibA"])
+    pod["flags"] = {
+        "pod": {"HEADER_SEARCH_PATHS": ["${PODS_TARGET_SRCROOT}/Private", "${PODS_TARGET_SRCROOT}"]},
+        "target": {},
+        "user": {"HEADER_SEARCH_PATHS": ["${PODS_ROOT}/Native/Public"]},
+    }
+    model["pods"]["Native"] = pod
+    model["aggregate_targets"]["Pods-Runner"]["pods"]["*"].append("Native")
+    return model
+
+def _app_pod_test_impl(ctx):
+    env = unittest.begin(ctx)
+    app = struct(repo = "", package = "apps/shop", workspace = "/ws")
+    plan = plan_pin("pin", "//apps/shop:apple_model.json", _app_pod_model("app:ios/Native"), app)
+    asserts.equals(env, None, plan.unusable)
+
+    # The pod's directory is its package; it is no plugin of the app.
+    asserts.equals(env, "@@//apps/shop/ios/Native:Native", plan.hub["labels"]["Native"])
+    asserts.equals(env, ["apps/shop/ios/Native", "apps/shop/plugins/local_plugin"], sorted(plan.packages))
+    asserts.equals(env, ["local_plugin"], plan.hub["plugins"])
+    asserts.true(env, "Native" in plan.hub["aggregates"]["Pods-Runner"]["pods"]["Debug"])
+    spec = plan.packages["apps/shop/ios/Native"]
+    asserts.equals(env, "", spec["deps"]["Native"]["root"])
+    asserts.equals(env, "r", spec["deps"]["LibA"]["root"])
+
+    # Its flags name its files without the directory a plugin's pod has in its package.
+    flags = pod_flags("Native", spec["pods"]["Native"], spec, workspace_root = lambda label: "HERE" if label.endswith(":Native") else "OTHER")
+    asserts.equals(env, [], flags.cannot)
+    asserts.true(env, "-IHERE/Private" in flags.clang, "%s" % flags.clang)
+    asserts.true(env, "-IHERE/" in flags.clang, "%s" % flags.clang)
+    asserts.true(env, "Public" in flags.includes, "%s" % flags.includes)
+
+    # Outside the app's directory, and in a directory that holds the app's own files.
+    for path in ("abs:/ws/shared/Native", "app:../shared/Native"):
+        plan = plan_pin("pin", "//apps/shop:apple_model.json", _app_pod_model(path), app)
+        asserts.true(env, "the pod Native of the Podfile comes from" in plan.unusable and "for example to ios/Native" in plan.unusable, plan.unusable)
+    plan = plan_pin("pin", "//apps/shop:apple_model.json", _app_pod_model("app:ios"), app)
+    asserts.true(env, "the podspec of the pod Native is in ios, which holds the app's own files too" in plan.unusable, plan.unusable)
+    return unittest.end(env)
+
+_app_pod_test = unittest.make(_app_pod_test_impl)
+
 def _info_plist_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, [], pod_refusals(_pod({"path": "app:x"})))
@@ -154,6 +200,15 @@ def _disk_check_matches_test_impl(ctx):
 
 _disk_check_matches_test = analysistest.make(_disk_check_matches_test_impl)
 
+def _disk_check_app_pod_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.equals(env, [
+        "the model lists files of it that are not on disk: Gone.m. " + _PIN_COMMAND,
+    ], analysistest.target_under_test(env)[_LinesInfo].lines)
+    return analysistest.end(env)
+
+_disk_check_app_pod_test = analysistest.make(_disk_check_app_pod_test_impl)
+
 def _script_phases_target_test_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "apple_model: pod ScriptedPod of //:apple_model.json cannot be built by these rules:")
@@ -183,6 +238,7 @@ def path_pod_test_suite(name):
         *[partial.make(test, size = "small") for test in [
             _plan_test,
             _refusals_test,
+            _app_pod_test,
             _info_plist_test,
         ]]
     )
@@ -194,6 +250,10 @@ def path_pod_test_suite(name):
     _disk_check_test(name = name + "_disk_check", size = "small", target_under_test = ":" + name + "_disk_fixture")
     _lines(name = name + "_disk_fixture_matches", lines = disk_check(listed | {"sources": ["Classes/Listed.m", "Classes/Added.m"]}, "fixture_plugin/ios", _PIN_COMMAND), tags = ["manual"])
     _disk_check_matches_test(name = name + "_disk_check_matches", size = "small", target_under_test = ":" + name + "_disk_fixture_matches")
+
+    # A pod whose directory is the package: the paths have no directory in front.
+    _lines(name = name + "_disk_fixture_app_pod", lines = disk_check(listed | {"headers": {"all": [], "mapped": {}, "private": [], "project": [], "public": {}}, "sources": ["path_pod_test.bzl", "Gone.m"]}, "", _PIN_COMMAND), tags = ["manual"])
+    _disk_check_app_pod_test(name = name + "_disk_check_app_pod", size = "small", target_under_test = ":" + name + "_disk_fixture_app_pod")
 
     scripted_pod = _pod({"path": "app:x"}, sources = ["Classes/Listed.m"], features = {"script_phases": [{"name": "Run script"}]})
     apple_model_error(

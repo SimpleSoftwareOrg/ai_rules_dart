@@ -30,6 +30,10 @@ flutter_ios_podfile_setup
 target 'Runner' do
   use_frameworks!
 
+  # Pods of the app's own code: one from the spec repository, one from a directory of the app.
+  pod 'SwiftyJSON', '5.0.2'
+  pod 'LocalKit', :path => 'LocalKit'
+
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
   target 'RunnerTests' do
     inherit! :search_paths

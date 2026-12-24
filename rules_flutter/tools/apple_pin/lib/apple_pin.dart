@@ -170,7 +170,23 @@ Future<int> _pin(
       'check it in',
     );
   }
-  if (!app.swiftPackageManagerOff()) {
+  final Set<String> swiftpmPlugins = app.swiftpmPlugins(out);
+  if (swiftpmPlugins.isNotEmpty) {
+    stderr.writeln(
+      'apple_pin: swiftpm_model.json is there: the plugins with a Package.swift come from SwiftPM '
+      '(${app.pluginsWithPackageSwift().join(', ')}), and CocoaPods installs the others',
+    );
+    final List<String> unpinned = [
+      for (final String name in app.pluginsWithPackageSwift())
+        if (!swiftpmPlugins.contains(name)) name,
+    ];
+    if (unpinned.isNotEmpty) {
+      stderr.writeln(
+        'apple_pin: warning: swiftpm_model.json does not have ${unpinned.join(', ')} yet: run the '
+        'SwiftPM pin after this one (`bazel run //:swiftpm_pin`)',
+      );
+    }
+  } else if (!app.swiftPackageManagerOff()) {
     stderr.writeln(
       'apple_pin: warning: pubspec.yaml does not set '
       '`flutter: config: enable-swift-package-manager: false`. On a Mac, Flutter then builds the '
@@ -211,6 +227,9 @@ Future<int> _pin(
   final scratch = Directory(p.join(tempRoot(env), 'apple_pin.$pid'));
   if (scratch.existsSync()) scratch.deleteSync(recursive: true);
   scratch.createSync(recursive: true);
+  final String? pluginList = swiftpmPlugins.isEmpty
+      ? null
+      : app.turnSwiftPackageManagerOn();
   try {
     final newModel = File(await run.run(mode, scratch));
     final newLock = File(p.join(p.dirname(newModel.path), 'Podfile.lock'));
@@ -306,6 +325,9 @@ Future<int> _pin(
     }
     return 0;
   } finally {
+    if (pluginList != null) {
+      File(app.pluginsFile).writeAsStringSync(pluginList);
+    }
     scratch.deleteSync(recursive: true);
   }
 }

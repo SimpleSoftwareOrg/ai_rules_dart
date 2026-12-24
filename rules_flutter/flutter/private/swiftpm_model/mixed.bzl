@@ -3,7 +3,7 @@
 Reads the two decoded models and nothing else, so it fetches no package and no pod.
 """
 
-load(":overlap.bzl", "find_overlaps")
+load(":overlap.bzl", "find_overlaps", "without_plugin_pods")
 load(":split.bzl", "check_split", "pinned_flutter_versions")
 
 visibility(["//flutter/...", "//tests/swiftpm_model/..."])
@@ -34,7 +34,11 @@ def mixed_model_check(swiftpm_model, apple_model, swiftpm_file, apple_file):
     plugins = {}
     for name in list(in_swiftpm.keys()) + list(in_pods.keys()):
         plugins[name] = struct(package_swift = name in in_swiftpm, podspec = name in in_pods)
-    overlaps = find_overlaps(swiftpm_model, apple_model, swiftpm_file, apple_file)
+
+    # A plugin in both models brings its SDKs in both: one error for the plugin, not one more per pod.
+    # A plugin moved to a version with a `Package.swift` looks like this until the pods are pinned again.
+    both = [name for name in in_pods if name in in_swiftpm]
+    overlaps = find_overlaps(swiftpm_model, without_plugin_pods(apple_model, both), swiftpm_file, apple_file)
     errors = list(overlaps.errors)
     errors.extend(check_split(pinned_flutter_versions()[0], plugins, swiftpm_model, {"pub_packages": in_pods}, swiftpm_file, apple_file))
     return struct(errors = errors, unchecked = overlaps.unchecked)

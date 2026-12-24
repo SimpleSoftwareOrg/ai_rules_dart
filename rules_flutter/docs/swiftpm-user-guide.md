@@ -126,6 +126,27 @@ flutter_swiftpm_pin(
 )
 ```
 
+`extra_products` also takes a package of the app's own Xcode project (File > Add Package Dependencies), which no plugin
+brings in: Xcode lists it in the app's `Package.resolved`, and the pin takes the version from there. Give the product's
+label to `runner_deps` of `flutter_ios_app` when the runner's code imports it:
+
+```starlark
+flutter_swiftpm_pin(
+    name = "swiftpm_pin",
+    extra_products = {"swift-collections": ["DequeModule"]},
+)
+
+flutter_ios_app(
+    name = "app",
+    runner_deps = ["@deps//spm/swift-collections:DequeModule"],
+    # ...
+)
+```
+
+An app that turns Swift Package Manager off for its plugins can have such a package too: the pin then holds only the
+packages of `extra_products`. A package from a local directory (`Add Local...`) is not in `Package.resolved`; write a
+`swift_library` for it.
+
 Then re-run `bazel run //:swiftpm_pin`. `bazel run //:swiftpm_pin -- --check` reports staleness when
 `extra_products` changes, and requesting an unknown product name fails with the package's list of
 known products.
@@ -146,6 +167,46 @@ stock app can have both. Give the same `swiftpm_model` to `flutter.pub(...)` and
 a plugin in the wrong file, or one native library reached through both, then fails the build, through the
 pods extension, with the plugin and the fix: [swiftpm-model.md, "Mixed mode"](swiftpm-model.md#mixed-mode-both-models-in-one-app).
 
+### An app in the middle of the move
+
+Flutter splits the plugins itself, and has no choice per plugin: with Swift Package Manager on (the default
+since 3.44) a plugin that has a `Package.swift` is a package, also when it has a podspec, and every other one is
+a pod. The rules follow that split. What such an app has besides its plugins:
+
+| What the app has | What to write |
+|---|---|
+| Plugins of both kinds | both files, as above |
+| A pod of its own in `ios/Podfile` (`pod 'SwiftyJSON'`) | nothing: `Pods-Runner` holds it, and the runner's code imports it |
+| A pod of a directory of the app (`pod 'LocalKit', :path => 'LocalKit'`) | a `BUILD.bazel` beside its podspec: [apple-model.md](apple-model.md#a-pod-of-the-apps-own-directory) |
+| A Swift package of its own Xcode project (File > Add Package Dependencies) | its products in `extra_products`, and their labels in `runner_deps`: [below](#app-extensions-and-extra_products) |
+| A plugin with both forms that has to stay a pod | stock has no switch for one plugin. Either every plugin stays a pod (`enable-swift-package-manager: false`), or the app takes a copy of the plugin without its `Package.swift` by `path:` |
+| A podspec plugin on an SDK that another plugin brings as a package | refused, since the SDK would be linked twice: see the rule below |
+
+To move an app that pins only pods today:
+
+1. Take `enable-swift-package-manager: false` out of `pubspec.yaml`, run `flutter pub get`, and build once with
+   stock Flutter (`flutter build ios --simulator --debug`): it adds the generated package to the Xcode project, and
+   Xcode writes `Package.resolved`.
+2. Call `flutter_swiftpm_pin(name = "swiftpm_pin")`, and give `swiftpm_model = "//:swiftpm_model.json"` to
+   `flutter.pub(...)` and to `apple_model.pin(...)`.
+3. On a Mac, `bazel run //:swiftpm_pin`. It takes the plugins that have a `Package.swift`, and names those that still
+   have pods in `apple_model.json`.
+4. `bazel run //:apple_pin`, on a Mac or on Linux: it now leaves those plugins out. Commit both files, both
+   `Package.resolved` files and `ios/Podfile.lock`.
+
+Later, when an update gives one more plugin a `Package.swift`: `flutter pub get`, one stock build
+(`flutter build ios --simulator --debug`), in which Xcode adds the packages the plugin brings to `Package.resolved`, then
+steps 3 and 4 again. A build with the rules before that stops and names the plugin; after `apple_pin` alone it says that
+the plugin is in neither model. Do not name it in `exclude_plugins` then: the app would build without its iOS code. When
+no plugin and no line of the Podfile needs a pod any more, load `flutter_ios_app` from `@rules_flutter//flutter:ios.bzl`,
+and take `apple_model.pin`, `flutter_apple_pin` and `apple_model.json` out.
+
+To go back, or to stay on pods until a plugin is ready, set `enable-swift-package-manager: false` under
+`flutter: config:`, take `swiftpm_model` out of both calls, delete `swiftpm_model.json`, and run `flutter pub get` and
+`bazel run //:apple_pin`. A plugin that has only a `Package.swift` cannot go back; stock refuses that as well.
+
+### One SDK, one model
+
 **Rule: an SDK comes from exactly one model.** No link-time duplicate-symbol check exists, so hybrid
 overlap detection is **best-effort** over the pinned models:
 
@@ -161,8 +222,9 @@ overlap detection is **best-effort** over the pinned models:
   `overlap_unchecked`, and both `swiftpm_pin` and `apple_model.pin` print a `WARNING:` naming them so
   you can verify they are not also linked from SwiftPM.
 
-`e2e/ios_mixed` builds such an app (`firebase_core` from packages, `google_maps_flutter_ios` from pods), starts it
-on the simulator and refuses a plugin put in the wrong file. A plugin whose pod has another name than the
+`e2e/ios_mixed` builds such an app on Flutter 3.47 and 3.50 (`firebase_core` from packages, `google_maps_flutter_ios` from
+pods, a pod of the Podfile, a pod of the app's directory and a package of the app's Xcode project), for the simulator
+and in release for a device, starts it on the simulator and refuses a plugin put in the wrong file. A plugin whose pod has another name than the
 plugin is not caught by that comparison.
 
 ## What is built

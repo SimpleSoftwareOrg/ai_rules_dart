@@ -50,11 +50,26 @@ _stale_test = analysistest.make(_stale_test_impl, expect_failure = True)
 
 def _without_pod_test_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "image_picker_ios of the pinned model //:apple_model.json ship no podspec")
-    asserts.expect_failure(env, "Name them in `exclude_plugins`.")
+    asserts.expect_failure(env, "no pod in the pinned model //:apple_model.json: image_picker_ios.")
+
+    # The app may have its first plugin with a `Package.swift`: the way there, the way back, and the plugin of neither.
+    asserts.expect_failure(env, "give `swiftpm_model` to `flutter.pub` and to `apple_model.pin`, and run `bazel run //:swiftpm_pin`")
+    asserts.expect_failure(env, "enable-swift-package-manager: false")
+    asserts.expect_failure(env, "belongs in `exclude_plugins`")
     return analysistest.end(env)
 
 _without_pod_test = analysistest.make(_without_pod_test_impl, expect_failure = True)
+
+def _in_neither_model_test_impl(ctx):
+    """An app that has both models: the plugin left the pods, and the SwiftPM pin did not run yet."""
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "in neither model: image_picker_ios.")
+
+    # Nothing after the command: no advice to leave the plugin out.
+    asserts.expect_failure(env, "Next, on a Mac: `bazel run //app:swiftpm_pin`. (https://")
+    return analysistest.end(env)
+
+_in_neither_model_test = analysistest.make(_in_neither_model_test_impl, expect_failure = True)
 
 def model_application_test_suite(name):
     """Declares the fixtures and the tests of `flutter_ios_model_application`.
@@ -66,6 +81,7 @@ def model_application_test_suite(name):
     fixtures = {
         "excluded": (_passes_test, dict(plugins = ["url_launcher_ios"], exclude_plugins = ["image_picker_ios"])),
         "known": (_passes_test, dict(plugins = ["image_picker_ios", "url_launcher_ios", "one_more"])),
+        "in_neither_model": (_in_neither_model_test, dict(plugins = ["url_launcher_ios"], plugins_without_pod = ["image_picker_ios"], swiftpm_pin = "//app:swiftpm_pin")),
         "stale": (_stale_test, dict(plugins = ["url_launcher_ios"])),
         "without_pod": (_without_pod_test, dict(plugins = ["url_launcher_ios"], plugins_without_pod = ["image_picker_ios"])),
     }

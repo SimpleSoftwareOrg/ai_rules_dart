@@ -145,7 +145,9 @@ def _module_files(name, pod, framework_headers, model):
     has_swift = len([s for s in pod["sources"] if s.endswith(".swift")]) > 0
     if not module_map or not pod.get("generated_umbrella_header") or has_swift or pod.get("module_map"):
         return files
-    if not module_map.startswith("framework module %s {" % module) or ('umbrella header "%s"' % umbrella) not in module_map:
+
+    # Without `use_frameworks!` in the Podfile the pod is a library, whose map has no `framework`.
+    if not module_map.removeprefix("framework ").startswith("module %s {" % module) or ('umbrella header "%s"' % umbrella) not in module_map:
         fail("apple_model: the module map CocoaPods generated for pod %s (%s) is not the one these rules know. It is:\n%s" % (name, model, module_map))
     files[framework_headers + "/module.modulemap"] = module_map.removeprefix("framework ")
     files[framework_headers + "/" + umbrella] = pod["generated_umbrella_header"]

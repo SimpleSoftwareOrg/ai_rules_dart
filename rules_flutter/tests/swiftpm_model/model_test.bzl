@@ -355,6 +355,40 @@ def _mixed_impl(ctx):
 
 _mixed_test = unittest.make(_mixed_impl)
 
+def _moved_plugin_impl(ctx):
+    """A plugin moved to SwiftPM while the pods are of the time before: one error, which says to pin the pods again."""
+    env = unittest.begin(ctx)
+    swiftpm = _firebase()
+    swiftpm["packages"]["googleutilities"]["source"]["url"] = "https://github.com/google/GoogleUtilities.git"
+    swiftpm_file = "//:swiftpm_model.json"
+    apple_file = "//:apple_model.json"
+    utilities = _pod_git("https://github.com/google/GoogleUtilities")
+    apple = {
+        "pods": {
+            "FirebaseCore": _pod_git("https://github.com/firebase/firebase-ios-sdk.git") | {"dependencies": ["GoogleUtilities"]},
+            "GoogleUtilities": utilities,
+            "firebase_core": {"dependencies": ["FirebaseCore"], "source": {"path": "pub:firebase_core/ios"}},
+            "other": {"dependencies": [], "source": {"path": "pub:other/ios"}},
+        },
+        "pub_packages": {"firebase_core": {}, "other": {}},
+        "schema": 1,
+    }
+    error = _only(env, mixed_model_errors(swiftpm, apple, swiftpm_file, apple_file))
+    _has(env, error, "plugin `firebase_core`", "`bazel run //:apple_pin` drops its pod", "enable-swift-package-manager: false")
+
+    # A pod that another plugin needs too stays an overlap, with that plugin's name and the ways out.
+    apple["pods"]["other"]["dependencies"].append("GoogleUtilities")
+    errors = mixed_model_errors(swiftpm, apple, swiftpm_file, apple_file)
+    asserts.equals(env, 2, len(errors), "%s" % errors)
+    _has(env, errors[0], "pod `GoogleUtilities`", "needed by `other`.", "enable-swift-package-manager: false")
+
+    # A pod the app's own Podfile names.
+    own = {"pods": {"GoogleUtilities": utilities}, "pub_packages": {}, "schema": 1}
+    _has(env, _only(env, mixed_model_errors(swiftpm, own, swiftpm_file, apple_file)), "needed by the app's Podfile.")
+    return unittest.end(env)
+
+_moved_plugin_test = unittest.make(_moved_plugin_impl)
+
 def _mixed_check_impl(ctx):
     env = unittest.begin(ctx)
     swiftpm = _firebase()
@@ -583,6 +617,7 @@ def swiftpm_model_test_suite(name):
             _source_key_test,
             _split_test,
             _mixed_test,
+            _moved_plugin_test,
             _mixed_check_test,
             _performance_test,
             _plugin_versions_test,

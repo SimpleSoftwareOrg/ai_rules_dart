@@ -59,8 +59,9 @@ def flutter_swiftpm_pin(name = "swiftpm_pin", out = "swiftpm_model.json", host_i
       resolved: the app's `Package.resolved`, relative to this package; by default the one Xcode writes
         under `<platform>/Runner.xcworkspace`.
       platform: Apple platform to pin (`"ios"` default, or `"macos"`).
-      extra_products: extra SwiftPM products to resolve from packages that a plugin already brings in,
-        as `{<package identity>: [<product>, ...]}`. Each product becomes `@<hub>//spm/<identity>:<product>`.
+      extra_products: extra SwiftPM products to resolve, as `{<package identity>: [<product>, ...]}`: from
+        packages that a plugin brings in, or from packages of the app's own Xcode project, which its
+        `Package.resolved` lists. Each product becomes `@<hub>//spm/<identity>:<product>`.
       **kwargs: common attributes (`tags`, `visibility`).
     """
     if platform not in ("ios", "macos"):

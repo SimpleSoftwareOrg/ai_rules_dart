@@ -60,14 +60,15 @@ def _canonical(spec):
     return spec | {{"deps": {{pod: dep | {{"label": str(Label(dep["label"]))}} for pod, dep in spec["deps"].items()}}}}
 
 def flutter_ios_plugin_pods(name = "ios_pods"):
-    \"\"\"The pods of a plugin of the workspace, which the app takes by `path:`, built from this pin.
+    \"\"\"The pods of a directory of the workspace the app takes by path, built from this pin.
 
-    Called by the plugin's own `BUILD.bazel`, in the plugin's directory (where its `pubspec.yaml`
-    is). Declares one library per pod, named as the pod, over the plugin's files, with the targets
-    every pod of the pin has; the pin's aggregate targets depend on them.
+    Called by the `BUILD.bazel` of a plugin's directory (where its `pubspec.yaml` is), or of the
+    directory of a pod the Podfile takes by `:path` (where its podspec is). Declares one library per
+    pod, named as the pod, over the directory's files, with the targets every pod of the pin has; the
+    pin's aggregate targets depend on them.
 
     Args:
-        name: A target that builds every pod of the plugin.
+        name: A target that builds every pod of the directory.
     \"\"\"
     spec = PACKAGES.get(native.package_name())
     path_pod_targets(name, _canonical(spec) if spec else None, HUB["pin_command"], visibility = ["//visibility:public"])
@@ -167,6 +168,20 @@ def _workspace_plugin(shown, package, name, pub, source, app):
         package = "/".join([part for part in [app.package, directory] if part]),
         root = source["path"][len(pub["dir"]):].removeprefix("/"),
     )
+
+def _app_pod(shown, name, source, app):
+    """Where a pod of the app's own directory (`pod '<name>', :path => '<dir>'` in the Podfile) is built.
+
+    The pod's directory, where its podspec is, is the package, as the plugin's directory is for a
+    plugin taken by `path:`.
+    """
+    path = source["path"]
+    if not path.startswith("app:") or ".." in path[len("app:"):].split("/"):
+        return struct(error = "%s: the pod %s of the Podfile comes from %s, outside the app's directory. These rules build a pod the Podfile takes by `:path` from inside the app's directory (the one of pubspec.yaml): move it there, for example to ios/%s, change its `:path`, and pin again." % (shown, name, path.removeprefix("abs:"), name))
+    package = "/".join([part for part in [app.package, path[len("app:"):].strip("/")] if part])
+    if package in (app.package, "/".join([part for part in [app.package, "ios"] if part])):
+        return struct(error = "%s: the podspec of the pod %s is in %s, which holds the app's own files too. A pod of the app is a Bazel package of its own here: move the podspec and its files into a directory, for example ios/%s, change its `:path`, and pin again." % (shown, name, path[len("app:"):] or "the app's directory", name))
+    return struct(key = None, error = None, package = package, root = "")
 
 def _sdk_plugin(shown, package, name, pod, pub, source):
     """Where the pod of a plugin of the Flutter SDK (`integration_test`, `sdk: flutter`) comes from.
@@ -293,7 +308,8 @@ def _fetch_of(shown, model, name, pod, app):
         (for the repository rule), `root` (the pod's root inside the repository) and `git`
         (attributes of a git fetch). For a pod of a plugin the app takes by `path:` from the
         workspace, `key` is None, and `package` is the plugin's package and `root` the pod's root
-        in it. A plugin these rules do not build gives a struct with `error` only.
+        in it; a pod the Podfile takes by `:path` from the app's directory is the same, with its own
+        directory as the package. A plugin these rules do not build gives a struct with `error` only.
     """
     source = pod["source"]
     if "path" in source:
@@ -315,7 +331,7 @@ def _fetch_of(shown, model, name, pod, app):
                 root = "r" + source["path"][len(pub["dir"]):],
                 git = {},
             )
-        fail("apple_model: %s: the pod %s comes from the path %s, which is no plugin of the app's pubspec.lock. These rules build pods from CocoaPods' sources, from hosted and git plugins and from plugins taken by `path:`; a pod of the app's own directory is not built from the model yet." % (shown, name, source["path"]))
+        return _app_pod(shown, name, source, app)
     if "http" in source:
         return struct(
             key = source["http"],
@@ -659,7 +675,7 @@ def _without_build(workspace, name, packages, hub):
         if "BUILD.bazel" in names or "BUILD" in names:
             continue
         for pod in spec["pods"]:
-            message = "apple_model: the pod %s is of the plugin in %s, which the app takes by `path:`, and is built in that package, which has no BUILD file. Write %s/BUILD.bazel with:\n  load(\"@%s//:defs.bzl\", \"flutter_ios_plugin_pods\")\n  flutter_ios_plugin_pods()" % (pod, package, package, name)
+            message = "apple_model: the pod %s is of %s, which the app takes by path, and is built in that package, which has no BUILD file. Write %s/BUILD.bazel with:\n  load(\"@%s//:defs.bzl\", \"flutter_ios_plugin_pods\")\n  flutter_ios_plugin_pods()" % (pod, package, package, name)
             hub["labels"][pod] = "@%s//:%s.no_build" % (name, pod)
             no_build[pod + ".no_build"] = message
             no_build[pod + ".no_build.framework"] = message
@@ -684,6 +700,7 @@ def _apple_model_impl(mctx):
             for _ in pin.model.package.split("/") if pin.model.package else []:
                 workspace = workspace.dirname
             swiftpm_plugins = []
+            swiftpm_pin = _shown(pin.swiftpm_model.same_package_label("swiftpm_pin")) if pin.swiftpm_model else ""
             if pin.swiftpm_model:
                 swiftpm_path = mctx.path(pin.swiftpm_model)
                 mctx.watch(swiftpm_path)
@@ -691,7 +708,7 @@ def _apple_model_impl(mctx):
                 swiftpm_text = mctx.read(swiftpm_path) if swiftpm_path.exists else ""
                 swiftpm = json.decode(swiftpm_text) if swiftpm_text.strip() else {}
                 if not swiftpm:
-                    swiftpm_again = "Pin again: `bazel run %s`." % _shown(pin.swiftpm_model.same_package_label("swiftpm_pin"))
+                    swiftpm_again = "Pin again: `bazel run %s`." % swiftpm_pin
                     apple_model_hub(name = pin.name, model = shown, unusable = "%s does not exist or is empty. %s" % (swiftpm_shown, swiftpm_again))
                     continue
 
@@ -712,7 +729,7 @@ def _apple_model_impl(mctx):
                 continue
             for repository, source in plan.sources.items():
                 pod_source(name = repository, fetch = json.encode(source.fetch), model = shown, spec = json.encode(source.spec), **source.git)
-            hub = plan.hub | {"pin_command": again}
+            hub = plan.hub | {"pin_command": again, "swiftpm_pin": swiftpm_pin}
             if swiftpm_plugins:
                 # The plugins `swiftpm_model.json` holds are built from their packages, not from a pod: the pin
                 # saw them without one (CocoaPods skips a plugin with a `Package.swift`), and they are no error.

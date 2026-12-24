@@ -459,6 +459,44 @@ void main() {
   );
 
   test(
+    'a plugin that was a pod until now is pinned, and the pods are to be pinned again',
+    () async {
+      Map<String, Object?> pod(
+        Map<String, Object?> source,
+        List<String> deps,
+      ) => {'source': source, 'dependencies': deps};
+      final Map<String, Object?> pods = {
+        'LibA': pod({'git': 'https://github.com/example/LibA'}, []),
+        'fake_plugin': pod({'path': 'pub:fake_plugin/ios'}, ['LibA']),
+        'pod_plugin': pod({'path': 'pub:pod_plugin/ios'}, []),
+      };
+      void write() => File(p.join(f.app, 'apple_model.json')).writeAsStringSync(
+        jsonEncode({
+          'schema': 1,
+          'pub_packages': {
+            'fake_plugin': <String, Object?>{},
+            'pod_plugin': <String, Object?>{},
+          },
+          'pods': pods,
+        }),
+      );
+      write();
+      final RunResult moved = await f.run([]);
+      expect(moved.code, 0, reason: moved.err);
+      expect(moved.err, contains('still has pods of fake_plugin'));
+      expect(moved.err, contains('bazel run //:apple_pin'));
+
+      // Another plugin that needs the same SDK as a pod is still refused, by its name.
+      pods['pod_plugin'] = pod({'path': 'pub:pod_plugin/ios'}, ['LibA']);
+      write();
+      final RunResult twice = await f.run([]);
+      expect(twice.code, 1);
+      expect(twice.err, contains('needed by `pod_plugin`.'));
+      expect(twice.err, contains('enable-swift-package-manager: false'));
+    },
+  );
+
+  test(
     'adjacent apple_model.json with matching git source fails early',
     () async {
       File(p.join(f.app, 'apple_model.json')).writeAsStringSync(
@@ -919,6 +957,125 @@ packages:
       );
     },
   );
+
+  group("packages of the app's own Xcode project", () {
+    late String data;
+
+    /// The app's project has the package LibC, which no plugin brings in.
+    void addAppPackage({required bool plugins}) {
+      data = p.join(f.root.path, 'data');
+      Directory(data).createSync();
+      for (final File e in Directory(testdata()).listSync().whereType<File>()) {
+        e.copySync(p.join(data, p.basename(e.path)));
+      }
+      for (final kind in ['describe', 'dump']) {
+        final String text = File(
+          p.join(data, 'libb.$kind.json'),
+        ).readAsStringSync();
+        File(p.join(data, 'libc.$kind.json')).writeAsStringSync(
+          text.replaceAll('LibB', 'LibC').replaceAll('libb', 'libc'),
+        );
+      }
+      File(p.join(f.checkouts, 'LibC', 'Package.swift'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('// LibC\n');
+      final resolved = jsonDecode(
+        File(f.resolved).readAsStringSync(),
+      ) as Map<String, Object?>;
+      (resolved['pins']! as List<Object?>).add({
+        'identity': 'libc',
+        'kind': 'remoteSourceControl',
+        'location': 'https://github.com/example/LibC.git',
+        'state': {'revision': 'c' * 40, 'version': '2.0.0'},
+      });
+      File(f.resolved).writeAsStringSync(jsonEncode(resolved));
+      final tree = jsonDecode(
+        File(p.join(data, 'deps.json')).readAsStringSync(),
+      ) as Map<String, Object?>;
+      File(p.join(data, 'app_deps.json')).writeAsStringSync(
+        jsonEncode({
+          'identity': 'app_packages',
+          'path': '/app_packages',
+          'dependencies': [
+            if (plugins) tree,
+            {
+              'identity': 'libc',
+              'name': 'LibC',
+              'url': 'https://github.com/example/LibC.git',
+              'version': '2.0.0',
+              'path': '@SCRATCH@/checkouts/LibC',
+              'traits': ['default'],
+              'dependencies': <Object?>[],
+            },
+          ],
+        }),
+      );
+    }
+
+    Future<Map<String, Object?>> pin() async {
+      final RunResult r = await f.run(
+        ['--extra-product', 'libc:LibC'],
+        env: {'STUB_DATA': data},
+      );
+      expect(r.code, 0, reason: r.err);
+      return jsonDecode(File(f.model).readAsStringSync())
+          as Map<String, Object?>;
+    }
+
+    String manifest() =>
+        File(p.join(f.cache, 'app_packages', 'Package.swift'))
+            .readAsStringSync();
+
+    test(
+      "--extra-product takes a package of the app's Package.resolved",
+      () async {
+        addAppPackage(plugins: true);
+        final Map<String, Object?> model = await pin();
+        final packages = model['packages']! as Map<String, Object?>;
+        expect(packages.keys, ['liba', 'libb', 'libc']);
+        final source =
+            (packages['libc']! as Map<String, Object?>)['source']!
+                as Map<String, Object?>;
+        expect(source['version'], '2.0.0');
+        expect(source['revision'], 'c' * 40);
+        expect((model['plugins']! as Map).keys, ['fake_plugin']);
+        expect(manifest(), contains('FlutterGeneratedPluginSwiftPackage'));
+        expect(
+          manifest(),
+          contains(
+            '.package(url: "https://github.com/example/LibC.git", exact: "2.0.0")',
+          ),
+        );
+      },
+    );
+
+    test('with SwiftPM off the plugins are pods and only the app packages are pinned', () async {
+      addAppPackage(plugins: false);
+      File(p.join(f.app, 'pubspec.yaml')).writeAsStringSync(
+        'name: app\nflutter:\n  config:\n    enable-swift-package-manager: false\n',
+      );
+      final Map<String, Object?> model = await pin();
+      expect((model['packages']! as Map).keys, ['libc']);
+      expect(model['plugins'], isEmpty);
+      expect(manifest(), isNot(contains('FlutterGenerated')));
+
+      final RunResult check = await f.run([
+        '--check',
+        '--extra-product',
+        'libc:LibC',
+      ], swift: false);
+      expect(check.code, 0, reason: check.err);
+      // With SwiftPM on again the plugin belongs in the model.
+      File(p.join(f.app, 'pubspec.yaml')).writeAsStringSync('name: app\n');
+      final RunResult stale = await f.run([
+        '--check',
+        '--extra-product',
+        'libc:LibC',
+      ], swift: false);
+      expect(stale.code, 1);
+      expect(stale.err, contains('plugin fake_plugin has a Package.swift'));
+    });
+  });
 
   test(
     '--extra-product fails with known products or packages when unknown, or on bad syntax',

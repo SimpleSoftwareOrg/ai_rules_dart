@@ -1,0 +1,4 @@
+# The lock `flutter pub get` of Flutter 3.50.4 writes for this app: the packages the SDK pins differ
+# from 3.47.7's (`listen` is new); the plugins are the same, and so are `apple_model.json` and
+# `swiftpm_model.json`. A leg on the 3.50 line points `flutter.pub` and `apple_model.pin` here.
+exports_files(["pubspec.lock"])

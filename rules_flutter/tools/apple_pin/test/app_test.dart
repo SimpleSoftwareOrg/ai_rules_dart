@@ -190,6 +190,122 @@ void main() {
     expect(await applePin(args, environment: _env), 1);
   });
 
+  group('an app with a swiftpm_model.json (pods and packages)', () {
+    /// The app on a host without Xcode: `flutter pub get` wrote that Swift Package Manager is off.
+    String writeMixedApp({String config = ''}) {
+      _write(p.join(_app, 'pubspec.yaml'), 'name: app\n$config');
+      final String plugin = p.join(
+        _pubCache,
+        'hosted',
+        'pub.dev',
+        'url_launcher_ios-6.4.2',
+      );
+      _write(
+        p.join(plugin, 'ios', 'url_launcher_ios', 'Package.swift'),
+        '// swift-tools-version: 5.9\n',
+      );
+      _write(
+        p.join(_app, 'swiftpm_model.json'),
+        jsonEncode({
+          'schema': 2,
+          'plugins': {
+            'url_launcher_ios': {'products': <Object?>[]},
+          },
+        }),
+      );
+      final String list = jsonEncode({
+        'plugins': {
+          'ios': [
+            {'name': 'url_launcher_ios', 'path': '$plugin/'},
+          ],
+        },
+        'swift_package_manager_enabled': {'ios': false, 'macos': false},
+      });
+      _write(p.join(_app, '.flutter-plugins-dependencies'), list);
+      return list;
+    }
+
+    /// Pins with a `bundle` that keeps the plugin list CocoaPods would read.
+    Future<Map<String, Object?>> listThePodfileReads() async {
+      for (final dir in ['ios', 'ios-release']) {
+        Directory(
+          p.join(
+            _flutter,
+            'bin',
+            'cache',
+            'artifacts',
+            'engine',
+            dir,
+            'Flutter.xcframework',
+          ),
+        ).createSync(recursive: true);
+      }
+      final String seen = p.join(_root.path, 'seen.json');
+      final String bundle = p.join(_root.path, 'bin', 'bundle');
+      _write(bundle, '''
+#!/bin/bash
+[ "\$1" = exec ] || exit 0
+cp "$_app/.flutter-plugins-dependencies" "$seen"
+while [ \$# -gt 0 ]; do
+  case "\$1" in --out | --lock-out) echo '{}' > "\$2" ;; esac
+  shift
+done
+''');
+      Process.runSync('chmod', ['+x', bundle]);
+      _write(p.join(_root.path, 'tool', 'pin.rb'), '');
+      final int code = await applePin(
+        ['--local', '--app', 'app'],
+        environment: {
+          ..._env,
+          'APPLE_PIN_TOOL_DIR': p.join(_root.path, 'tool'),
+          'PATH':
+              '${p.dirname(bundle)}:${Platform.environment['PATH'] ?? '/usr/bin:/bin'}',
+          'TMPDIR': _root.path,
+        },
+      );
+      expect(code, 0);
+      return jsonDecode(File(seen).readAsStringSync()) as Map<String, Object?>;
+    }
+
+    File list() => File(p.join(_app, '.flutter-plugins-dependencies'));
+
+    test('the pin leaves the plugins with a Package.swift to SwiftPM on every host', () async {
+      final String before = writeMixedApp();
+      expect((await listThePodfileReads())['swift_package_manager_enabled'], {
+        'ios': true,
+        'macos': false,
+      });
+      // What `flutter pub get` wrote is back.
+      expect(list().readAsStringSync(), before);
+    });
+
+    test('without the file, or with SwiftPM off in the pubspec, every plugin stays a pod', () async {
+      const off = {'ios': false, 'macos': false};
+      writeMixedApp(
+        config:
+            'flutter:\n  config:\n    enable-swift-package-manager: false\n',
+      );
+      expect(
+        (await listThePodfileReads())['swift_package_manager_enabled'],
+        off,
+      );
+      writeMixedApp();
+      File(p.join(_app, 'swiftpm_model.json')).deleteSync();
+      expect(
+        (await listThePodfileReads())['swift_package_manager_enabled'],
+        off,
+      );
+    });
+
+    test('the pin knows the plugins that have a Package.swift', () {
+      writeMixedApp();
+      expect(App(_app).pluginsWithPackageSwift(), ['url_launcher_ios']);
+      expect(App(_app).swiftpmPlugins(p.join(_app, 'apple_model.json')), {
+        'url_launcher_ios',
+      });
+    });
+  });
+
   test('--check refuses a model of another schema', () async {
     _write(p.join(_app, 'apple_model.json'), jsonEncode({'schema': 2}));
     expect(await applePin(['--check', '--app', 'app'], environment: _env), 1);

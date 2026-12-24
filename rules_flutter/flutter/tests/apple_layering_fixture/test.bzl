@@ -1,4 +1,4 @@
-"""Tests proving package(features = ["layering_check"]) still checks user cc_library targets while our ObjC plugin targets opt out."""
+"""Tests proving package(features = ["layering_check"]) still checks user cc_library targets while our ObjC plugin targets opt out, and what `pod_library` hands to its targets."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
@@ -193,6 +193,17 @@ _pod_layering_check_test = unittest.make(
     },
 )
 
+def _pod_included_sources_test_impl(ctx):
+    """A source that another source includes is an input of every compile of the pod, as a header is."""
+    env = unittest.begin(ctx)
+    asserts.equals(env, 1, len([f for f in ctx.attr.textual_hdrs if f.endswith("Pure.m")]), "textual_hdrs: %s" % ctx.attr.textual_hdrs)
+    return unittest.end(env)
+
+_pod_included_sources_test = unittest.make(
+    _pod_included_sources_test_impl,
+    attrs = {"textual_hdrs": attr.string_list(mandatory = True)},
+)
+
 def apple_layering_fixture_tests(name):
     """Declares fixture targets under package(features = ['layering_check']) and their tests.
 
@@ -254,6 +265,13 @@ def apple_layering_fixture_tests(name):
         _fixture_store(),
         tags = ["manual"],
     )
+    pod_library(
+        "including_pod",
+        _fixture_pod(["Pure.m"], "IncludingPod", headers = ["Pure.h"]) | {"included_sources": ["Pure.m"]},
+        _fixture_model("including_pod"),
+        _fixture_store(),
+        tags = ["manual"],
+    )
     rules = native.existing_rules()
     _probe(name = "probe_user_cc", tags = ["manual"], target = ":user_cc")
 
@@ -281,10 +299,16 @@ def apple_layering_fixture_tests(name):
         objc_pod_features = [str(f) for f in rules["objc_pod"].get("features") or []],
         swift_pod_features = [str(f) for f in rules["swift_pod"].get("features") or []],
     )
+    _pod_included_sources_test(
+        name = "pod_included_sources_test",
+        size = "small",
+        textual_hdrs = [str(f) for f in rules["including_pod"].get("textual_hdrs") or []],
+    )
     native.test_suite(
         name = name,
         tests = [
             ":plugin_objc_optout_test",
+            ":pod_included_sources_test",
             ":pod_layering_check_test",
             ":user_cc_keeps_layering_check_test",
         ],

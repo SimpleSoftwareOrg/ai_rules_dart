@@ -4,9 +4,22 @@ schema: mivr-e2e-spec/1
 # See README.md for what each command shows.
 # Run `flutter pub get` in this directory first: the runner starts only bazel, and `bazel run //:check_app -- symbols`
 # reads the gitignored `.flutter-plugins-dependencies` that it writes.
+#
+# Linux analyses the graph on both Flutter lines (`--config=linux_analysis`, job `E2E Linux small (apple)`); its
+# last command switches the line, so the macOS commands stand before it.
 commands:
+  - name: the app with both models analyses on Linux
+    os: [linux]
+    run: bazel build --nobuild --config=linux_analysis -c dbg //:app
+  - name: the app with both models analyses on Linux for a device, in release
+    os: [linux]
+    run: bazel build --nobuild --config=linux_analysis --ios_multi_cpus=arm64 -c opt //:app_device
   - name: swiftpm_pin --check passes on the committed model (no Swift needed)
     run: bazel run //:swiftpm_pin -- --check
+    expect:
+      exit_code: 0
+  - name: apple_pin --check passes on the committed model
+    run: bazel run //:apple_pin -- --check
     expect:
       exit_code: 0
   - name: the app builds for the simulator, both models on one hub
@@ -29,7 +42,9 @@ commands:
     run: bazel run //:check_app -- start
     expect:
       exit_code: 0
-      output_contains: 'started and running'
+      output_contains:
+        - "the app's own package and local pod answered"
+        - 'started and running'
   - name: no action belongs to a target outside the closure of firebase_core
     os: [macos]
     run: bazel run //:check_app -- closure
@@ -42,6 +57,34 @@ commands:
     expect:
       exit_code: 0
       output_contains: 'within actions_budget.txt'
+  - name: the device app builds in release, unsigned
+    os: [macos]
+    run: bazel build //:app_device -c opt --ios_multi_cpus=arm64
+    expect:
+      exit_code: 0
+  - name: Flutter 3.50.4, the app with both models analyses on Linux
+    os: [linux]
+    replace_in_files:
+      - path: MODULE.bazel
+        from: 'flutter.toolchain(flutter_version = "3.47.7")'
+        to: 'flutter.toolchain(flutter_version = "3.50.4")'
+      - path: MODULE.bazel
+        from: 'lock = "//:pubspec.lock",'
+        to: 'lock = "//line_3_50:pubspec.lock",'
+    run: bazel build --nobuild --config=linux_analysis -c dbg //:app
+  # The move of a plugin, half done: `apple_pin` left it out, and `swiftpm_pin` did not run yet.
+  - name: a plugin in neither model fails with the pin that comes next
+    os: [linux]
+    replace_in_files:
+      - path: swiftpm_model.json
+        from: '  "firebase_core": {'
+        to: '  "another_plugin": {'
+    run: bazel build --nobuild --config=linux_analysis -c dbg //:app
+    expect:
+      non_zero: true
+      output_contains:
+        - 'in neither model: firebase_core.'
+        - 'Next, on a Mac: `bazel run //:swiftpm_pin`.'
   # A plugin in the wrong model fails through the extension: the plugin, the file, the fix.
   - name: a plugin of apple_model.json that swiftpm_model.json also holds is refused
     replace_in_files:
@@ -53,4 +96,5 @@ commands:
       non_zero: true
       output_contains:
         - 'plugin `google_maps_flutter_ios`'
-        - 'bazel run //:swiftpm_pin'
+        - 'bazel run //:apple_pin'
+        - 'enable-swift-package-manager: false'

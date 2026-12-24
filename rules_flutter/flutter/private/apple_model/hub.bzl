@@ -125,7 +125,8 @@ def apple_model_app_settings(hub, repository, aggregate):
         ones in debug, none in profile and release, see `app_frameworks`),
         `minimum_os_version` (the deployment target the pods are built for), `plugins` and
         `plugins_without_pod` (the app's iOS plugins as the pin saw them), and for messages `model`
-        (the pin file) and `pin_command` (how it is written again).
+        (the pin file), `pin_command` (how it is written again) and `swiftpm_pin` (the target that
+        writes the app's `swiftpm_model.json`; empty for an app without one).
     """
     target = hub["aggregates"].get(aggregate)
     if target == None:
@@ -138,4 +139,5 @@ def apple_model_app_settings(hub, repository, aggregate):
         pin_command = hub["pin_command"],
         plugins = hub["plugins"],
         plugins_without_pod = hub["plugins_without_pod"],
+        swiftpm_pin = hub.get("swiftpm_pin", ""),
     )

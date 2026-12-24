@@ -88,5 +88,9 @@ def check_split(flutter_version, plugins, swiftpm_model, apple_model, swiftpm_fi
         if want == "pods" and name in in_swiftpm:
             errors.append("plugin `%s` is in %s, but it has no `Package.swift`: it belongs in %s. Fix: `bazel run //:apple_pin`, and `bazel run //:swiftpm_pin` to drop it from %s." % (name, swiftpm_file, apple_file, swiftpm_file))
         elif want == "swiftpm" and name in in_pods:
-            errors.append("plugin `%s` is in %s, but it has a `Package.swift`: it belongs in %s. Fix: `bazel run //:swiftpm_pin`, and `bazel run //:apple_pin` to drop it from %s." % (name, apple_file, swiftpm_file, apple_file))
+            errors.append(("plugin `%s` is in %s, but it has a `Package.swift`: with Swift Package Manager on, Flutter installs " +
+                           "no pod for it, and it belongs in %s. Fix: `bazel run //:apple_pin` drops its pod from %s; then " +
+                           "`bazel run //:swiftpm_pin`, if the plugin changed. To keep every plugin on CocoaPods for now, set " +
+                           "`enable-swift-package-manager: false` under `flutter: config:` in pubspec.yaml and use no `swiftpm_model`.") %
+                          (name, apple_file, swiftpm_file, apple_file))
     return errors

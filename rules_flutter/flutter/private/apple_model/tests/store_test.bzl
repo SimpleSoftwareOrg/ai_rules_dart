@@ -90,6 +90,21 @@ def _own_map_left_test_impl(ctx):
 
 _own_map_left_test = unittest.make(_own_map_left_test_impl)
 
+def _library_module_test_impl(ctx):
+    """The generated module of a pod is the same with `use_frameworks!` in the Podfile and without it."""
+    env = unittest.begin(ctx)
+    umbrella = "#import \"FilePickerPlugin.h\"\n"
+    own = {"generated_umbrella_header": umbrella, "module_map": None}
+    module_dir = "hdr/file_picker/public/file_picker"
+    library_map = _FILE_PICKER_MAP.removeprefix("framework ")
+    for generated in (_FILE_PICKER_MAP, library_map):
+        store = pod_store("file_picker", _file_picker(module_map = generated) | own, "//:m")
+        asserts.equals(env, library_map, store.files.get(module_dir + "/module.modulemap"))
+        asserts.equals(env, umbrella, store.files.get(module_dir + "/file_picker-umbrella.h"))
+    return unittest.end(env)
+
+_library_module_test = unittest.make(_library_module_test_impl)
+
 def store_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -103,5 +118,6 @@ def store_test_suite(name):
             _module_map_headers_test,
             _own_framework_module_test,
             _own_map_left_test,
+            _library_module_test,
         ]]
     )

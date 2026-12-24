@@ -961,6 +961,40 @@ _plugins_from_model_transition = transition(
     outputs = [_PLUGINS_FROM_MODEL],
 )
 
+_MOVE_DOC_URL = "https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/swiftpm-user-guide.md#an-app-in-the-middle-of-the-move"
+
+def without_pod_error(app, model, plugins, swiftpm_pin):
+    """The failure of an app with plugins that have an iOS class, no pod in the pinned model and no package.
+
+    CocoaPods installs no pod for a plugin with a `Package.swift`. So in an app that moves to SwiftPM the plugin
+    is on its way from one model to the other, and leaving it out would hide that.
+
+    Args:
+        app: The app, for the message.
+        model: The CocoaPods pin file, for the message.
+        plugins: The plugins' names.
+        swiftpm_pin: The target that writes the app's `swiftpm_model.json`; empty for an app without one.
+
+    Returns:
+        The message.
+    """
+    names = ", ".join(plugins)
+    if swiftpm_pin:
+        return ("flutter_ios_app: %s: in neither model: %s. CocoaPods installed no pod (%s), as for every plugin with a " +
+                "`Package.swift`, and swiftpm_model.json does not have it yet. Next, on a Mac: `bazel run %s`. (%s)") % (
+            app,
+            names,
+            model,
+            swiftpm_pin,
+            _MOVE_DOC_URL,
+        )
+    return ("flutter_ios_app: %s: no pod in the pinned model %s: %s. A plugin with a `Package.swift` is no pod any more, " +
+            "also when it has a podspec. Is this the app's first such plugin? Then declare `flutter_swiftpm_pin`, give " +
+            "`swiftpm_model` to `flutter.pub` and to `apple_model.pin`, and run `bazel run //:swiftpm_pin` on a Mac (%s). " +
+            "Or keep every plugin a pod: set `flutter: config: enable-swift-package-manager: false` in pubspec.yaml, and " +
+            "pin again. Only a plugin with neither a podspec nor a `Package.swift`, which a stock build does not register " +
+            "either, belongs in `exclude_plugins`.") % (app, model, names, _MOVE_DOC_URL)
+
 def _flutter_ios_model_application_impl(ctx):
     """Passes an application on, built so that its plugins bring no Apple library of their own.
 
@@ -991,12 +1025,7 @@ def _flutter_ios_model_application_impl(ctx):
         ))
     without_pod = sorted([name for name in native if name in ctx.attr.plugins_without_pod])
     if without_pod:
-        fail(("flutter_ios_app: %s: %s of the pinned model %s ship no podspec, so CocoaPods installed no pod " +
-              "for them and a stock build registers none of their classes. Name them in `exclude_plugins`.") % (
-            app,
-            ", ".join(without_pod),
-            ctx.attr.model,
-        ))
+        fail(without_pod_error(app, ctx.attr.model, without_pod, ctx.attr.swiftpm_pin))
     return [DefaultInfo(files = application[DefaultInfo].files), app_info]
 
 flutter_ios_model_application = rule(
@@ -1012,7 +1041,8 @@ flutter_ios_model_application = rule(
         "model": attr.string(doc = "The pin file, for messages.", mandatory = True),
         "pin_command": attr.string(doc = "How the model is pinned again, for messages."),
         "plugins": attr.string_list(doc = "The app's iOS plugins that have a pod in the model."),
-        "plugins_without_pod": attr.string_list(doc = "The app's iOS plugins the pin saw without a podspec."),
+        "plugins_without_pod": attr.string_list(doc = "The app's iOS plugins that have neither a pod nor, with `swiftpm_pin`, a package."),
+        "swiftpm_pin": attr.string(doc = "The target that writes the app's `swiftpm_model.json`, for messages; empty for an app without one."),
     },
     doc = "A flutter_application for an iOS app whose CocoaPods plugins are built from a pinned model (`apple_model.json`).",
 )

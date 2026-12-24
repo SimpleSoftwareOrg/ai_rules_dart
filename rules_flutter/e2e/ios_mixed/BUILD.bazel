@@ -1,4 +1,5 @@
 load("@apple_model//:defs.bzl", "flutter_ios_app")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_swiftpm_pin")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
@@ -11,7 +12,11 @@ exports_files([
 
 # `bazel run //:swiftpm_pin` writes swiftpm_model.json (the plugins with a Package.swift);
 # `bazel run //:apple_pin` writes apple_model.json (the others); `-- --check` says whether each is stale.
-flutter_swiftpm_pin(name = "swiftpm_pin")
+flutter_swiftpm_pin(
+    name = "swiftpm_pin",
+    # A package of the app's own Xcode project, which no plugin brings in.
+    extra_products = {"swift-collections": ["DequeModule"]},
+)
 
 flutter_apple_pin(name = "apple_pin")
 
@@ -35,6 +40,26 @@ flutter_ios_app(
     application = ":app_flutter",
     bundle_id = "dev.rdf.iosMixed",
     resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+    # The app's own pods need no line here: the runner has every pod of the Podfile's `Runner` target.
+    runner_deps = ["@deps//spm/swift-collections:DequeModule"],
+)
+
+# The same app for a device, unsigned: rules_apple builds no device bundle without a provisioning profile, so
+# an empty stand-in is given and `disable_legacy_signing` leaves every binary unsigned.
+write_file(
+    name = "placeholder_profile",
+    out = "placeholder.mobileprovision",
+    content = [],
+)
+
+flutter_ios_app(
+    name = "app_device",
+    application = ":app_flutter",
+    bundle_id = "dev.rdf.iosMixed",
+    features = ["disable_legacy_signing"],
+    provisioning_profile = ":placeholder.mobileprovision",
+    resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+    runner_deps = ["@deps//spm/swift-collections:DequeModule"],
 )
 
 # The checks of the built app (`bazel run //:check_app -- symbols|closure|actions|start`), run by e2e.yaml.

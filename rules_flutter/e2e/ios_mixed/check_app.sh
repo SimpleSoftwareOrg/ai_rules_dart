@@ -5,7 +5,8 @@
 #             (the list is `.flutter-plugins-dependencies`)
 #   closure   every compile action of a SwiftPM package belongs to a target firebase_core reaches
 #   actions   the count of actions of the app's configuration, per mnemonic, is within actions_budget.txt
-#   start     the app starts on the simulator and stays up (the registrant runs both plugins' registration first)
+#   start     the app starts on the simulator, its own package and pods answer, and it stays up (the registrant runs
+#             both plugins' registration first)
 set -o errexit -o nounset -o pipefail
 # Run as `bazel run //:check_app -- <check>`: the workspace is BUILD_WORKSPACE_DIRECTORY, and the nested `bazel aquery`
 # uses the output base of the bazel that runs this (the script is in its execroot; `e2e_runner` sets one of its own).
@@ -123,12 +124,15 @@ start() {
   simctl_launch "$device" "$bundle_id" "$work/launch.txt"
   # The registration of FirebaseCore's plugin makes it write this line, as the app has no GoogleService-Info.plist
   # (see `start` of ../ios_spm_model/check_app.sh). The app is up from then on, however slow the host is.
+  # The runner's own line comes before it: a package of the app's Xcode project and a pod of its directory answered.
   local found=1
-  simctl_wait_for_log "$device" '[FirebaseCore][I-COR000012]' "$work/log.txt" || found=0
+  simctl_wait_for_log "$device" 'ios_mixed: package 3, local pod 42' "$work/own.txt" || found=0
+  [ "$found" = 0 ] || simctl_wait_for_log "$device" '[FirebaseCore][I-COR000012]' "$work/log.txt" || found=0
   [ "$found" = 0 ] || simctl_check_running "$bundle_id"
   xcrun simctl terminate "$device" "$bundle_id" || true
   # shellcheck disable=SC2154 # simctl_wait_for_log sets it
-  [ "$found" = 1 ] || fail "FirebaseCore did not answer: $simctl_log_why"
+  [ "$found" = 1 ] || fail "the runner or FirebaseCore did not answer: $simctl_log_why"
+  echo "the app's own package and local pod answered"
   echo "started and running 10 seconds after FirebaseCore answered"
 }
 

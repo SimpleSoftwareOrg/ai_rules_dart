@@ -153,6 +153,18 @@ def by_configuration(values):
         "//conditions:default": values["Debug"],
     })
 
+def in_root(root, path):
+    """`path` of a pod, relative to its package.
+
+    Args:
+        root: The pod's directory in the package; empty for a pod whose directory is the package.
+        path: A path in the pod.
+
+    Returns:
+        The path.
+    """
+    return root + "/" + path if root else path
+
 def _workspace_root(label):
     return native.package_relative_label(label).workspace_root
 
@@ -163,8 +175,11 @@ def _search_path(word, model, name, cannot, workspace_root):
         # (FirebaseAuth). The Swift half of a mixed pod hands that header to its other half here.
         return None
     own = model["deps"][name]
+    here = workspace_root(own["label"]) + "/"
     for var in ("${PODS_TARGET_SRCROOT}", "$(PODS_TARGET_SRCROOT)"):
-        word = word.replace(var, workspace_root(own["label"]) + "/" + own["root"])
+        if not own["root"]:
+            word = word.replace(var + "/", here)
+        word = word.replace(var, here + own["root"])
     for var in ("${PODS_ROOT}/", "$(PODS_ROOT)/"):
         if word.startswith(var):
             pod, _, rest = word[len(var):].partition("/")
@@ -221,7 +236,7 @@ def _user_settings(name, pod, root, out):
             for word in words:
                 prefix = "${PODS_ROOT}/%s/" % name
                 if word.startswith(prefix):
-                    out.includes.append(root + "/" + word[len(prefix):])
+                    out.includes.append(in_root(root, word[len(prefix):]))
                 else:
                     out.cannot.append("the search path %s it gives its users (user_target_xcconfig) is outside the pod" % word)
         elif key not in _NO_EFFECT:

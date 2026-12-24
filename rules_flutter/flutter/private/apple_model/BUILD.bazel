@@ -47,6 +47,7 @@ bzl_library(
     srcs = ["path_pod.bzl"],
     visibility = ["//flutter:__subpackages__"],
     deps = [
+        ":flags",
         ":hub",
         ":store",
         ":targets",
@@ -75,6 +76,7 @@ bzl_library(
     srcs = ["pod_source.bzl"],
     visibility = ["//flutter:__subpackages__"],
     deps = [
+        ":flags",
         ":store",
         "//flutter/private:download",
         "//flutter/private:flutter_pub_git",

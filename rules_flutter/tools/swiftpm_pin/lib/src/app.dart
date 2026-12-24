@@ -66,6 +66,22 @@ class App {
   /// `pubspec.lock` of the app.
   String get lockFile => p.join(dir, 'pubspec.lock');
 
+  /// Whether the pubspec turns Flutter's Swift Package Manager off
+  /// (`flutter: config: enable-swift-package-manager: false`): every plugin is a pod then.
+  bool swiftPackageManagerOff() {
+    final file = File(p.join(dir, 'pubspec.yaml'));
+    if (!file.existsSync()) return false;
+    final Object? doc;
+    try {
+      doc = loadYaml(file.readAsStringSync());
+    } on YamlException {
+      return false;
+    }
+    final Object? flutter = doc is Map ? doc['flutter'] : null;
+    final Object? config = flutter is Map ? flutter['config'] : null;
+    return config is Map && config['enable-swift-package-manager'] == false;
+  }
+
   /// The version each package of `pubspec.lock` has, for the packages the build can compare: the locked
   /// `version` of a `hosted` package and the `resolved-ref` of a `git` one. A `path` or `sdk` package
   /// has none (`--check` hashes its manifest instead).
