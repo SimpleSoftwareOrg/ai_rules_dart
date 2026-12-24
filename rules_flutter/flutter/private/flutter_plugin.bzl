@@ -31,6 +31,7 @@ load("//flutter/private:flutter_desktop_plugin_info.bzl", "FlutterLinuxPluginInf
 load("//flutter/private:flutter_info.bzl", "LINK_HOOK_ATTR", "flutter_asset_channels", "flutter_info", "flutter_info_forward_aspect", "flutter_native_channels", "flutter_plugin_libraries")
 load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "FlutterIosSwiftpmNoticeInfo")
 load("//flutter/private:flutter_library.bzl", "SKY_ENGINE_ATTR", "flutter_analyzable_info")
+load("//flutter/private:flutter_macos_missing_pods.bzl", "FlutterMacosMissingPodsInfo")
 load("//flutter/private:flutter_pubspec.bzl", "FLUTTER_PLUGIN_PLATFORMS")
 
 visibility(["//flutter/..."])
@@ -266,6 +267,7 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
             resource_info = lib[AppleResourceInfo] if AppleResourceInfo in lib else None,
             framework_import_info = lib[AppleFrameworkImportInfo] if AppleFrameworkImportInfo in lib else None,
             swiftpm_notice = notice,
+            missing_pods = lib[FlutterMacosMissingPodsInfo] if FlutterMacosMissingPodsInfo in lib else None,
             package = package_name,
         ))
     return entries

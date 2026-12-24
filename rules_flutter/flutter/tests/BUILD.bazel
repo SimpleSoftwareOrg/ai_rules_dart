@@ -108,6 +108,7 @@ load(":linux_runner_defines_test.bzl", "linux_runner_defines_test_suite")
 load(":linux_sysroot_link_test.bzl", "linux_sysroot_link_test_suite")
 load(":local_sdk_test.bzl", "local_sdk_test_suite")
 load(":macos_cpus_test.bzl", "macos_cpus_test_suite")
+load(":macos_missing_pods_test.bzl", "macos_missing_pods_test_suite")
 load(":macos_notarize_test.bzl", "macos_notarize_test_suite")
 load(":macos_swiftpm_resources_test.bzl", "macos_swiftpm_resources_test_suite")
 load(":macos_test.bzl", "macos_apple_plugin_test_suite", "macos_test_suite")
@@ -615,6 +616,8 @@ swiftpm_resolved_test_suite(name = "swiftpm_resolved_test")
 podspec_read_test_suite(name = "podspec_read_test")
 
 ios_model_diagnostics_test_suite(name = "ios_model_diagnostics_test")
+
+macos_missing_pods_test_suite(name = "macos_missing_pods_test")
 
 podspec_xcconfig_defines_test_suite(name = "podspec_xcconfig_defines_test")
 

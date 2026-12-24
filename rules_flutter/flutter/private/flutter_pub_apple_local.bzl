@@ -36,6 +36,7 @@ load(
     _render_local_target_blocks = "render_local_target_blocks",
     _with_apple_local_targets = "with_apple_local_targets",
 )
+load(":flutter_pub_apple_pods.bzl", "missing_macos_pods")
 load(":flutter_pub_apple_unbuildable.bzl", "tool_configuration_public", "unbuildable_apple_bzl")
 load(":flutter_pub_swiftpm_own.bzl", "swiftpm_own_binary_plan")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_bound_error")
@@ -929,6 +930,44 @@ flutter_ios_swiftpm_notice(
         )
     return content
 
+def _with_macos_missing_pods(content, plugin, pods):
+    """Wire a `flutter_macos_missing_pods` target into the spoke's `flutter_plugin` `macos_libs`.
+
+    The app's aggregator fails with it, and only for a plugin it links: a
+    failing dependency of the plugin's library would also stop an app that
+    names the plugin in `exclude_plugins` or `runner_provided_plugins`.
+    """
+    for target_name in (plugin, "_flutter_info"):
+        marker = 'flutter_plugin(\n    name = "{name}",\n'.format(name = target_name)
+        head, sep, tail = content.partition(marker)
+        if not sep:
+            continue
+        if _has_flutter_plugin_attr(tail, "macos_libs"):
+            return content
+        attr = """    macos_libs = select({{
+        "@platforms//os:macos": [":_{name}__macos_missing_pods"],
+        "//conditions:default": [],
+    }}),
+""".format(name = plugin)
+        target = """
+flutter_macos_missing_pods(
+    name = "_{name}__macos_missing_pods",
+    plugin = {plugin},
+    pods = [{pods}],
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+""".format(
+            name = plugin,
+            plugin = starlark_string_literal(plugin),
+            pods = ", ".join([starlark_string_literal(pod) for pod in pods]),
+        )
+        return (
+            'load("@rules_flutter//flutter/private:flutter_macos_missing_pods.bzl", "flutter_macos_missing_pods")\n' +
+            head + sep + attr + tail + target
+        )
+    return content
+
 def apply_apple_native_deps(ctx, plugin, apple, content, own = None):
     """Wire a plugin's podspec link settings, SwiftPM products and local targets into its BUILD.
 
@@ -1013,6 +1052,9 @@ def apply_apple_native_deps(ctx, plugin, apple, content, own = None):
         has_ios_manifest
     ):
         content = _with_ios_swiftpm_notice(content, plugin, getattr(ctx.attr, "hub_name", ""))
+    missing_pods = missing_macos_pods(ctx, plugin, apple) if "macos" not in errors else []
+    if missing_pods:
+        content = _with_macos_missing_pods(content, plugin, missing_pods)
     return content
 
 def with_apple_local_targets(content, plugin, platform, rendered):
