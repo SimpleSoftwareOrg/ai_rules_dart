@@ -50,6 +50,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
+import java.util.stream.Stream;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -180,6 +181,15 @@ public final class ToolsTest {
       check(!java.util.Arrays.equals(first, second), "the base file's resources are not replaced by the overlay file");
       check(new String(first, StandardCharsets.ISO_8859_1).contains("LaunchTheme"), "the base file still has LaunchTheme");
     }
+
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    // `aapt2 compile --legacy -o dir files...`, with the length a Windows command line can have.
+    Path aapt2 = script(tmp, "aapt2_short", "[ $(echo \"$0 $*\" | wc -c) -lt 32767 ] || { echo 'too long'; exit 1; }\n"
+        + "dir=$4; shift 4; for f; do : > \"$dir/drawable_${f##*/}.flat\"; done");
+    List<String> many = new ArrayList<>(List.of("--out", out.toString(), "--aapt2", aapt2.toString()));
+    for (int i = 0; i < 600; i++) many.add(tmp.resolve("rc/main/res/drawable/" + "image_".repeat(12) + i + ".png").toString());
+    code = Resources.rescompile(many, new PrintStream(err));
+    check(code == 0 && names(out).size() == 600, "a library with many images is compiled in several short commands: " + err);
   }
 
   private static Path script(Path tmp, String name, String body) throws Exception {
@@ -200,6 +210,9 @@ public final class ToolsTest {
     Path out = tmp.resolve("ok.so");
     Apk.stripLibrary(works.toString(), lib, out, new PrintStream(err));
     check(Files.readString(out).equals("library!") && err.size() == 0, "a library the tool strips is the tool's output, with no warning");
+    Path sealed = tmp.resolve("sealed.so");
+    Apk.stripLibrary(script(tmp, "strip_sealed", "cp \"$4\" \"$3\"; chmod 444 \"$3\"").toString(), lib, sealed, new PrintStream(err));
+    check(Files.isWritable(sealed), "Windows can delete the stripped copy of a read-only library");
     Path outBad = tmp.resolve("bad.so");
     Apk.stripLibrary(fails.toString(), lib, outBad, new PrintStream(err));
     String warning = err.toString(StandardCharsets.UTF_8);
@@ -681,7 +694,10 @@ public final class ToolsTest {
     check(minBytes1.length > 8 && minBytes1[0] == 'd' && minBytes1[1] == 'e' && minBytes1[2] == 'x' && minBytes1[3] == '\n',
         "globals-dex output is not a valid dex file");
     check(Arrays.equals(minBytes1, minBytes2), "globals-dex output is not deterministic");
-    List<String> leftovers = Files.list(minOut1.getParent()).map(p -> p.getFileName().toString()).sorted().toList();
+    List<String> leftovers;
+    try (Stream<Path> s = Files.list(minOut1.getParent())) {
+      leftovers = s.map(p -> p.getFileName().toString()).sorted().toList();
+    }
     check(leftovers.equals(List.of("g1.dex", "g2.dex")), "globals-dex left temp files: " + leftovers);
     List<String> minClasses = dexClasses(minBytes1);
     check(minClasses.contains("Lcom/android/tools/r8/RecordTag;"), "RecordTag missing from globals-dex: " + minClasses);
@@ -701,7 +717,10 @@ public final class ToolsTest {
       byte[] realBytes1 = Files.readAllBytes(realOut1);
       byte[] realBytes2 = Files.readAllBytes(realOut2);
       check(Arrays.equals(realBytes1, realBytes2), "globals-dex against android.jar is not deterministic");
-      List<String> realLeftovers = Files.list(realOut1.getParent()).map(p -> p.getFileName().toString()).sorted().toList();
+      List<String> realLeftovers;
+      try (Stream<Path> s = Files.list(realOut1.getParent())) {
+        realLeftovers = s.map(p -> p.getFileName().toString()).sorted().toList();
+      }
       check(realLeftovers.equals(List.of("r1.dex", "r2.dex")), "globals-dex against android.jar left temp files: " + realLeftovers);
       List<String> realClasses = dexClasses(realBytes1);
       check(new TreeSet<>(realClasses).size() == realClasses.size(), "globals-dex defines duplicate classes");
@@ -1852,6 +1871,28 @@ public final class ToolsTest {
         "baseline.profm missing magic header: len=" + profmBytes.length);
   }
 
+  /**
+   * No tool left a file under `dir` open. Windows does not delete or replace an open file, so there the tool
+   * itself or a later build fails; Linux lists the open files, so the fault shows on every pull request.
+   */
+  private static void closed(String after, Path dir) throws Exception {
+    Path fds = Path.of("/proc/self/fd");
+    if (!Files.isDirectory(fds)) return;
+    List<Path> links;
+    try (Stream<Path> s = Files.list(fds)) {
+      links = s.toList();
+    }
+    for (Path link : links) {
+      String file;
+      try {
+        file = Files.readSymbolicLink(link).toString();
+      } catch (java.nio.file.NoSuchFileException e) {
+        continue; // The listing's own.
+      }
+      check(!file.startsWith(dir.toString()), "open after " + after + ": " + file);
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     String verbose = null;
     String androidJar = null;
@@ -1862,23 +1903,38 @@ public final class ToolsTest {
     Path tmp = Files.createTempDirectory("tools-test");
     optionalSetters(verbose);
     resourceParser(tmp);
+    closed("resourceParser", tmp);
     packagingPatterns();
     javaResources(tmp);
+    closed("javaResources", tmp);
     resourceDirectories(tmp);
+    closed("resourceDirectories", tmp);
     dexing(tmp, androidJar);
+    closed("dexing", tmp);
     artProfile(tmp);
+    closed("artProfile", tmp);
     strip(tmp);
+    closed("strip", tmp);
     packagingSettings(tmp);
+    closed("packagingSettings", tmp);
     nativeDirAndJniPickFirsts(tmp);
+    closed("nativeDirAndJniPickFirsts", tmp);
     nativeDirKeepDebugSymbolsAndPickFirsts(tmp);
+    closed("nativeDirKeepDebugSymbolsAndPickFirsts", tmp);
     nativeAssets(tmp);
+    closed("nativeAssets", tmp);
     storedPayload(tmp);
+    closed("storedPayload", tmp);
     bundleDeflate(tmp);
     apkSignInPlace(tmp);
     bundleStreamSign(tmp);
+    closed("bundleStreamSign", tmp);
     multiplexWorkerAndCaches(tmp);
+    closed("multiplexWorkerAndCaches", tmp);
     l8SplitAndParity(tmp);
+    closed("l8SplitAndParity", tmp);
     bundleWorkerAndTempCleanup(tmp);
+    closed("bundleWorkerAndTempCleanup", tmp);
     if (!failures.isEmpty()) {
       for (String f : failures) System.err.println("FAIL: " + f);
       System.exit(1);

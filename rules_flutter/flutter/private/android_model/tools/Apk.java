@@ -241,10 +241,22 @@ final class Apk {
     Process p = new ProcessBuilder(strip, "--strip-unneeded", "-o", out.toString(), in.toString()).redirectErrorStream(true).start();
     String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
     int code = p.waitFor();
-    if (code == 0) return;
+    if (code == 0) {
+      allowDelete(out);
+      return;
+    }
     err.println("warning: Unable to strip library '" + in + "' due to error " + code + " returned from '" + strip + "', packaging it as is.");
     if (!output.isBlank()) err.println(output.stripTrailing());
     Files.copy(in, out, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+    allowDelete(out);
+  }
+
+  /**
+   * llvm-strip and llvm-objcopy give their output the mode of the library they read, and an output of
+   * another action is read-only. Windows does not delete or replace a read-only file.
+   */
+  private static void allowDelete(Path file) {
+    file.toFile().setWritable(true);
   }
 
   /**
@@ -370,6 +382,7 @@ final class Apk {
       z.add(entry, Files.readAllBytes(out), DEFLATE_DEFAULT, 1);
       return true;
     } finally {
+      allowDelete(out);
       Files.deleteIfExists(out);
     }
   }

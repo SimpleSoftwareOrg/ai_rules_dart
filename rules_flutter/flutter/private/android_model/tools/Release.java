@@ -19,6 +19,7 @@ package rules_flutter.android;
 
 import com.android.tools.r8.AndroidResourceInput;
 import com.android.tools.r8.AndroidResourceProvider;
+import com.android.tools.r8.ArchiveClassFileProvider;
 import com.android.tools.r8.ArchiveProgramResourceProvider;
 import com.android.tools.r8.ArchiveProtoAndroidResourceConsumer;
 import com.android.tools.r8.ArchiveProtoAndroidResourceProvider;
@@ -643,12 +644,7 @@ final class Release {
           rawKeep.append(string);
         }
       };
-      TraceReferences.run(TraceReferencesCommand.builder(new Dexing.Quiet(err))
-          .setConsumer(TraceReferencesKeepRules.builder().setAllowObfuscation(false).setOutputConsumer(keepConsumer).build())
-          .addLibraryFiles(boot)
-          .addTargetFiles(desugaredJar)
-          .addSourceFiles(dexFiles)
-          .build());
+      traceReferences(boot, List.of(desugaredJar), dexFiles, keepConsumer, err);
       Files.writeString(keepRulesOut, canonicalizeKeepRules(rawKeep.toString()), StandardCharsets.UTF_8);
 
       String id = mapping != null && Files.exists(mapping) ? mapId(mapping) : null;
@@ -708,12 +704,7 @@ final class Release {
     Path dexDir = Files.createDirectories(work.resolve("appdex"));
     List<Path> dexFiles = extractAppDex(appDex, dexDir);
     Path keep = work.resolve("keep_rules.txt");
-    TraceReferences.run(TraceReferencesCommand.builder(new Dexing.Quiet(err))
-        .setConsumer(TraceReferencesKeepRules.builder().setAllowObfuscation(false).setOutputConsumer(new StringConsumer.FileConsumer(keep)).build())
-        .addLibraryFiles(boot)
-        .addTargetFiles(desugared)
-        .addSourceFiles(dexFiles)
-        .build());
+    traceReferences(boot, desugared, dexFiles, new StringConsumer.FileConsumer(keep), err);
     Path expanded = null;
     if (profileIn != null && Files.size(profileIn) > 0) {
       expanded = work.resolve("l8-baseline-prof.txt");
@@ -725,6 +716,36 @@ final class Release {
         expanded, expanded != null ? profileOut : null, mapping, mappingOut, err);
     if (mappingOut != null && !Files.exists(mappingOut)) Files.copy(mapping, mappingOut);
     if (profileOut != null && !Files.exists(profileOut)) Files.write(profileOut, new byte[0]);
+  }
+
+  /**
+   * Traces the references of `dexFiles` into `desugared` to keep rules. TraceReferences opens the
+   * archives of `boot` and `desugared` and never closes them, and Windows neither deletes nor
+   * replaces an open file, so they are closed here. R8 has no public way to do it: the archives are
+   * found by type in the command, whose own names differ in each R8.
+   */
+  private static void traceReferences(List<Path> boot, List<Path> desugared, List<Path> dexFiles, StringConsumer keep, PrintStream err) throws Exception {
+    for (Path jar : desugared) {
+      if (!Files.exists(jar)) throw new java.nio.file.NoSuchFileException(jar.toString());
+    }
+    TraceReferencesCommand command = TraceReferencesCommand.builder(new Dexing.Quiet(err))
+        .setConsumer(TraceReferencesKeepRules.builder().setAllowObfuscation(false).setOutputConsumer(keep).build())
+        .addLibraryFiles(boot)
+        .addTargetFiles(desugared)
+        .addSourceFiles(dexFiles)
+        .build();
+    try {
+      TraceReferences.run(command);
+    } finally {
+      for (java.lang.reflect.Field field : TraceReferencesCommand.class.getDeclaredFields()) {
+        field.setAccessible(true);
+        Object value = field.get(command);
+        if (!(value instanceof Collection)) continue;
+        for (Object provider : (Collection<?>) value) {
+          if (provider instanceof ArchiveClassFileProvider) ((ArchiveClassFileProvider) provider).close();
+        }
+      }
+    }
   }
 
   private static List<Path> extractAppDex(List<Path> appDex, Path dexDir) throws IOException {

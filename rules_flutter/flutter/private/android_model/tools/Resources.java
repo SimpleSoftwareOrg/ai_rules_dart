@@ -173,6 +173,12 @@ final class Resources {
     }
   }
 
+  /**
+   * The longest command line given to `aapt2 compile`. Windows allows 32767 characters, and the
+   * images of one library (appcompat) can need more.
+   */
+  private static final int MAX_COMMAND_LINE = 32000;
+
   /** The files of one resource directory, compiled into `dir`: 0, or 1 with aapt2's output in `err`. */
   private static int compileDirectory(List<String> files, Path dir, boolean crunch, String aapt2, PrintStream err) throws Exception {
     ResourceCompilerOptions d = new ResourceCompilerOptions();
@@ -192,17 +198,23 @@ final class Resources {
         native_.add(HostPaths.forHost(f));
       }
     }
-    if (native_.isEmpty()) return 0;
-    List<String> cmd = new ArrayList<>(List.of(aapt2, "compile", "--legacy"));
-    if (!crunch) cmd.add("--no-crunch");
-    cmd.add("-o");
-    cmd.add(dir.toString());
-    cmd.addAll(native_);
-    Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    if (p.waitFor() != 0) {
-      err.print(output);
-      return 1;
+    for (int from = 0, to; from < native_.size(); from = to) {
+      List<String> cmd = new ArrayList<>(List.of(aapt2, "compile", "--legacy"));
+      if (!crunch) cmd.add("--no-crunch");
+      cmd.add("-o");
+      cmd.add(dir.toString());
+      int length = String.join(" ", cmd).length();
+      for (to = from; to < native_.size(); to++) {
+        length += native_.get(to).length() + 3; // A space, and quotes around a path with spaces.
+        if (length > MAX_COMMAND_LINE && to > from) break;
+        cmd.add(native_.get(to));
+      }
+      Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+      String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      if (p.waitFor() != 0) {
+        err.print(output);
+        return 1;
+      }
     }
     return 0;
   }
