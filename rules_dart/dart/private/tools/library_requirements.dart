@@ -17,12 +17,19 @@ import 'package:analyzer/src/dart/analysis/library_graph.dart'
 import 'package:analyzer/src/dart/analysis/session.dart'
     show AnalysisSessionImpl;
 import 'package:analyzer/src/dart/element/element.dart'
-    show InternalExecutableElement;
+    show InternalExecutableElement, LibraryElementImpl;
 import 'package:analyzer/src/dart/element/inheritance_manager3.dart'
     show InheritanceManager3, Interface, Name;
+import 'package:analyzer/src/fine/library_manifest.dart'
+    show LibraryManifestHandle;
 import 'package:analyzer/src/fine/manifest_id.dart' show ManifestItemId;
+import 'package:analyzer/src/fine/requirement_failure.dart'
+    show RequirementFailureKindId;
 import 'package:analyzer/src/fine/requirements.dart'
-    show RequirementsManifest, RequirementsManifestDigest;
+    show
+        RequirementsManifest,
+        RequirementsManifestDigest,
+        globalResultRequirements;
 import 'package:analyzer/src/summary/api_signature.dart' show Hash;
 import 'package:analyzer/src/summary2/linked_element_factory.dart'
     show LinkedElementFactory;
@@ -150,6 +157,7 @@ final class LibraryRequirements {
     } finally {
       session.inheritanceManager = shared;
     }
+    _forgetReading(driver.libraryContext.elementFactory);
     final _Digest? digest = _diagnostics;
     if (digest != null && digest.holds(driver.libraryContext.elementFactory)) {
       _ofDiagnostics[path] = digest;
@@ -159,8 +167,67 @@ final class LibraryRequirements {
     return result;
   }
 
-  /// Keeps the manifest hashes of the source libraries, all of which
-  /// [driver] has loaded.
+  /// Stores the digest of what was just asked for again, when it says that the
+  /// analyzer must look each time only because it read something back.
+  ///
+  /// The analyzer reads a constant or an annotation that names an import
+  /// prefix by way of the files of its library, and notes that as a use of
+  /// them nothing can tell the state of. Nothing else asks another library for
+  /// its files while one is checked. The other requirements are complete, the
+  /// constant among them, but for one: nothing says that an import was
+  /// deferred, and with it a constant no constant. So what uses a library with
+  /// a deferred import is looked at each time.
+  void _forgetReading(LinkedElementFactory factory) {
+    final _Digest? digest = _diagnostics;
+    if (digest == null) return;
+    final Uint8List? digestBytes = _store.getChosen(digest.key);
+    if (digestBytes == null) return;
+    final RequirementsManifestDigest now = RequirementsManifestDigest.fromBytes(
+      digestBytes,
+    );
+    if (!now.hasOpaqueApiUses) return;
+    final Uint8List? entryBytes = _store.getChosen(digest.entryKey);
+    if (entryBytes == null) return;
+    final _Entry entry = _readDiagnostics(entryBytes);
+    final bool onlyRead = RequirementsManifest.fromBytes(entry.requirements)
+        .opaqueApiUses
+        .every(
+          (use) =>
+              use.kindId == RequirementFailureKindId.opaqueFragments &&
+              use.targetRuntimeType == 'LibraryElementImpl' &&
+              use.methodName == 'fragments',
+        );
+    if (now.bundleId != entry.id || !onlyRead) return;
+    if (now.libraryHashes.keys.any((uri) => _importsDeferred(factory, uri))) {
+      return;
+    }
+    // Tells [sawEntry].
+    _store.putGet(
+      digest.key,
+      RequirementsManifestDigest(
+        bundleId: now.bundleId,
+        hasOpaqueApiUses: false,
+        libraryHashes: now.libraryHashes,
+      ).toBytes(),
+    );
+  }
+
+  static bool _importsDeferred(LinkedElementFactory factory, Uri uri) =>
+      factory
+          .libraryOfUri(uri)
+          ?.internal
+          .fragments
+          .any(
+            (fragment) => fragment.libraryImports.any(
+              (import) => import.prefix?.isDeferred ?? false,
+            ),
+          ) ??
+      false;
+
+  /// Keeps the manifest hashes of the source libraries that [driver] has
+  /// loaded, beside those of others kept before: when it lets go of some while
+  /// it loads the rest, this is called each time. [reachedBy] takes a library
+  /// whose hash is not known for one that changed.
   void keepHashes(AnalysisDriver driver) {
     final LinkedElementFactory factory = driver.libraryContext.elementFactory;
     for (final LibraryFileKind library in _librariesOf(driver)) {
@@ -343,6 +410,66 @@ final class LibraryRequirements {
     for (final file in driver.fsState.knownFiles)
       if (file.kind case final LibraryFileKind library) library,
   ];
+}
+
+/// Notes the same requirements for a library whatever was asked before.
+///
+/// The analyzer computes the interface of a class once, and notes for the
+/// library that asks first that it uses every member of the class and of its
+/// supertypes. Usually that is done as the libraries are linked, but not for
+/// those read back from what was linked: then an edit of one member would
+/// reach many libraries that do not use it.
+///
+/// What is asked of the class is noted still. The classes of a library that is
+/// linked are the exception: of these nothing is noted, so what their
+/// interfaces are made of must be. Those of one that is checked are computed
+/// by [_InterfacesOfChecked].
+final class SameRequirements extends InheritanceManager3 {
+  SameRequirements(this._factory);
+
+  final LinkedElementFactory _factory;
+
+  @override
+  Interface getInterface(InterfaceElement element) {
+    _compute(element);
+    return super.getInterface(element);
+  }
+
+  @override
+  InternalExecutableElement? getMember(
+    InterfaceElement element,
+    Name name, {
+    bool concrete = false,
+    int forMixinIndex = -1,
+    bool forSuper = false,
+  }) {
+    _compute(element);
+    return super.getMember(
+      element,
+      name,
+      concrete: concrete,
+      forMixinIndex: forMixinIndex,
+      forSuper: forSuper,
+    );
+  }
+
+  void _compute(InterfaceElement element) {
+    final RequirementsManifest? recording = globalResultRequirements;
+    if (recording == null) return;
+    final library = element.library as LibraryElementImpl;
+    // The factory gets the manifest of one that is linked at the end.
+    final LibraryManifestHandle? manifest = library.manifest;
+    if (manifest == null ||
+        !identical(manifest, _factory.libraryManifests[library.uri])) {
+      return;
+    }
+    globalResultRequirements = null;
+    try {
+      super.getInterface(element);
+    } finally {
+      globalResultRequirements = recording;
+    }
+  }
 }
 
 /// Computes the interfaces of the classes of the library that is checked as it
