@@ -100,13 +100,7 @@ Iterable<String> declaredNames(Library library) sync* {
 /// it applies to or what it declares does: its type parameters, its `on`
 /// type, and the name, kind and type of each member.
 Iterable<String> exportedExtensions(Library library) sync* {
-  final extensions = <Extension>[
-    for (final Extension node in library.extensions)
-      if (!node.isUnnamedExtension && _public(node.name)) node,
-    for (final Reference reference in library.additionalExports)
-      if (reference.node case final Extension node) node,
-  ];
-  for (final Extension node in extensions) {
+  for (final Extension node in _extensionsOf(library)) {
     yield [
       node.name,
       '${node.enclosingLibrary.importUri}',
@@ -120,7 +114,34 @@ Iterable<String> exportedExtensions(Library library) sync* {
   }
 }
 
-/// The names [files], the sources of one library, look up in the library's
+List<Extension> _extensionsOf(Library library) => [
+  for (final Extension node in library.extensions)
+    if (!node.isUnnamedExtension && _public(node.name)) node,
+  for (final Reference reference in library.additionalExports)
+    if (reference.node case final Extension node) node,
+];
+
+/// Each extension [library] exports that code with the [identifiers] may
+/// call a member of: one with a member of such a name, or with one that is
+/// used without its name. Every one when [identifiers] is null.
+Iterable<Extension> extensionsTried(
+  Library library,
+  Set<String>? identifiers,
+) => _extensionsOf(library).where(
+  (node) =>
+      identifiers == null ||
+      node.memberDescriptors.any(
+        (member) =>
+            identifiers.contains(member.name.text) ||
+            isImplicitMember(member.name.text),
+      ),
+);
+
+/// What the sources of one library look up: the names in the library's scope,
+/// and every identifier, a member's name too.
+typedef LookedUp = ({Set<String> inScope, Set<String> identifiers});
+
+/// What [files], the sources of one library, look up. In the library's
 /// scope: every identifier that is not a member access, except the names
 /// the library declares at its top level (they shadow every import, getter
 /// and setter alike), and every identifier after an import prefix, which
@@ -129,7 +150,7 @@ Iterable<String> exportedExtensions(Library library) sync* {
 /// The names are a superset: an identifier that names a local variable or a
 /// parameter counts too, so a dependant may rerun when it need not, never
 /// the other way round.
-Set<String>? lookedUpNames(
+LookedUp? lookedUpNames(
   Library library,
   List<Uri> files,
   Uint8List? Function(Uri file) sourceOf,
@@ -140,6 +161,7 @@ Set<String>? lookedUpNames(
       if (dependency.name case final String prefix) prefix,
   };
   final names = <String>{};
+  final identifiers = <String>{};
   for (final Uri file in files) {
     final Uint8List? source = sourceOf(file);
     if (source == null) return null;
@@ -148,6 +170,7 @@ Set<String>? lookedUpNames(
     for (Token token = scan(source).tokens; !token.isEof; token = token.next!) {
       if (token.isIdentifier) {
         final String name = token.lexeme;
+        identifiers.add(name);
         if (before == null || !_memberAccess.contains(before.type)) {
           if (!own.contains(name)) names.add(name);
         } else if (before2 != null &&
@@ -160,7 +183,7 @@ Set<String>? lookedUpNames(
       before = token;
     }
   }
-  return names;
+  return (inScope: names, identifiers: identifiers);
 }
 
 /// The text of each top-level declaration of [library], by a key made of
@@ -400,7 +423,7 @@ String? _nameOf(Reference? reference, String kind) {
 /// the code that uses it: an operator, `call`, what a `for` loop or a string
 /// interpolation asks of an object.
 bool isImplicitMember(String name) =>
-    !RegExp(r'^[A-Za-z_$]').hasMatch(name) ||
+    !RegExp(r'^[A-Za-z_$][A-Za-z0-9_$]*$').hasMatch(name) ||
     const {
       'call',
       'noSuchMethod',
