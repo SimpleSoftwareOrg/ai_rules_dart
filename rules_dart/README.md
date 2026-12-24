@@ -1679,22 +1679,14 @@ Both run as persistent workers that keep state between requests:
   `bazel clean --expunge`) — and `--analysis-cache-dir-mb=N` (4096 by default,
   trimmed to 80%) it also keeps its entries on disk, so a new worker, after
   `bazel shutdown` or a changed flag, starts from them.
-  When a lint makes the worker grow by 1,500 MB, it lets go of the libraries it
-  loaded, between two files, and reads back those it still needs from that
-  store (`--analysis-let-go-mb=N`, `0` never does; experimental). A package of
-  106 MB of source is linted in 2.4 GB instead of 4.1 GB, in 5 to 6 % more time;
-  `aws_client`, 130 MB of generated code, in 2.1 GB instead of 4.3 GB, in 8 to
-  17 % more time. Four lints of the latter at once take 8.3 GB together; without
-  it a machine of 16 GB runs out of memory. Its worker also ends below its
-  limit and keeps its session: the second edit of `aws_client` is linted in
-  0.02 s instead of 44 to 51 s. An edit checks the same files either way. A
-  package of less than about 45 MB, or 20 MB of dense generated code, does not
-  get that far. `700` saves more, for 9 to 14 % more time at 53 MB. It saves
-  little in a package that loads many files it does not check, as those are not
-  counted: 3.8 GB instead of 4.1 GB where 7,500 of 8,600 files are excluded in
-  the options. It stops when the store lost much of what was linked: give the
-  worker `--analysis-cache-dir` for a package of this size. A summary is
-  written from all libraries of the package at once, so it does not let go.
+  A lint that makes the worker grow by 1,500 MB, which takes a package of about
+  45 MB of source, lets go of the libraries it loaded and reads back from that
+  store what it still needs (`--analysis-let-go-mb=N`, `0` never does;
+  experimental). A package of 106 MB is linted in 2.4 GB instead of 4.1 GB, in
+  3 to 13 % more time; `aws_client`, 130 MB, in 2.1 GB instead of 4.3 GB, in 3
+  to 18 % more time. It saves little where the options exclude most files of a
+  package. Give the worker `--analysis-cache-dir` for a package of this size. A
+  summary does not let go.
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
   `--worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies` turns on the
