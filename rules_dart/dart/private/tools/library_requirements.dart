@@ -5,6 +5,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:analyzer/dart/element/element.dart' show InterfaceElement;
 import 'package:analyzer/src/binary/binary_reader.dart' show BinaryReader;
 import 'package:analyzer/src/dart/analysis/driver.dart' show AnalysisDriver;
 import 'package:analyzer/src/dart/analysis/file_state.dart'
@@ -13,6 +14,12 @@ import 'package:analyzer/src/dart/analysis/library_diagnostics.dart'
     show LibraryDiagnosticsBundle;
 import 'package:analyzer/src/dart/analysis/library_graph.dart'
     show LibraryCycle;
+import 'package:analyzer/src/dart/analysis/session.dart'
+    show AnalysisSessionImpl;
+import 'package:analyzer/src/dart/element/element.dart'
+    show InternalExecutableElement;
+import 'package:analyzer/src/dart/element/inheritance_manager3.dart'
+    show InheritanceManager3, Interface, Name;
 import 'package:analyzer/src/fine/manifest_id.dart' show ManifestItemId;
 import 'package:analyzer/src/fine/requirements.dart'
     show RequirementsManifest, RequirementsManifestDigest;
@@ -23,7 +30,7 @@ import 'package:analyzer/src/util/performance/operation_performance.dart'
     show OperationPerformanceImpl;
 
 import 'analysis_cache.dart' show SaltedByteStore, StoredEntry;
-import 'library_loading.dart' show loadLibrary;
+import 'library_loading.dart' show libraryOfFile, loadLibrary;
 
 /// What the linked cycles and the diagnostics of a session's libraries
 /// require of other libraries.
@@ -126,7 +133,19 @@ final class LibraryRequirements {
     Future<T> Function() ask,
   ) async {
     _diagnostics = null;
-    final T result = await ask();
+    final AnalysisSessionImpl session =
+        driver.libraryContext.elementFactory.analysisSession;
+    final InheritanceManager3 shared = session.inheritanceManager;
+    session.inheritanceManager = _InterfacesOfChecked(
+      shared,
+      libraryOfFile(driver, path).file.uri,
+    );
+    final T result;
+    try {
+      result = await ask();
+    } finally {
+      session.inheritanceManager = shared;
+    }
     final _Digest? digest = _diagnostics;
     if (digest != null && digest.holds(driver.libraryContext.elementFactory)) {
       _ofDiagnostics[path] = digest;
@@ -320,6 +339,57 @@ final class LibraryRequirements {
     for (final file in driver.fsState.knownFiles)
       if (file.kind case final LibraryFileKind library) library,
   ];
+}
+
+/// Computes the interfaces of the classes of the library that is checked as it
+/// is checked, and takes all others from what the session keeps.
+///
+/// The analyzer notes that the diagnostics of a class depend on the interfaces
+/// of its supertypes only as it computes that of the class. Usually it did
+/// that before, as it linked the library or checked another: then the finding
+/// that two supertypes do not agree on a member would outlive the edit that
+/// makes them agree.
+final class _InterfacesOfChecked extends InheritanceManager3 {
+  _InterfacesOfChecked(this._shared, this._checked);
+
+  final InheritanceManager3 _shared;
+  final Uri _checked;
+
+  bool _isOwn(InterfaceElement element) => element.library.uri == _checked;
+
+  @override
+  Interface getInterface(InterfaceElement element) => _isOwn(element)
+      ? super.getInterface(element)
+      : _shared.getInterface(element);
+
+  @override
+  InternalExecutableElement? getMember(
+    InterfaceElement element,
+    Name name, {
+    bool concrete = false,
+    int forMixinIndex = -1,
+    bool forSuper = false,
+  }) => _isOwn(element)
+      ? super.getMember(
+          element,
+          name,
+          concrete: concrete,
+          forMixinIndex: forMixinIndex,
+          forSuper: forSuper,
+        )
+      : _shared.getMember(
+          element,
+          name,
+          concrete: concrete,
+          forMixinIndex: forMixinIndex,
+          forSuper: forSuper,
+        );
+
+  @override
+  void removeOfLibraries(Set<Uri> uriSet) {
+    super.removeOfLibraries(uriSet);
+    _shared.removeOfLibraries(uriSet);
+  }
 }
 
 /// What was stored with its requirements, by the ID its digest names, and
