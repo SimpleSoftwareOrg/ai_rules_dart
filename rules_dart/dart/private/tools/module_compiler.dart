@@ -1033,8 +1033,14 @@ class _NotingEntity implements FileSystemEntity {
   Future<String> readAsString() async => utf8.decode(await readAsBytes());
 }
 
-/// A library the module leaves out, with every source file it is made of.
-typedef _LeftOut = ({String reason, List<Uri> files, List<Uri> sources});
+/// A library the module leaves out, with every source file it is made of, and
+/// the `names` of the libraries that its directives name.
+typedef _LeftOut = ({
+  String reason,
+  List<Uri> files,
+  List<Uri> sources,
+  Set<Uri> names,
+});
 
 class Compiler {
   Compiler({
@@ -1231,10 +1237,9 @@ class Compiler {
   /// Why a kept module was dropped, for the timing line of its next request.
   final Map<String, String> _droppedModules = {};
 
-  /// The modules that left a library out, by `--output`, with the
-  /// [_moduleKey] and the [_ownKey] they did it under: they are compiled on
-  /// the shared state while both hold. The first alone does not tell that a
-  /// file they import has come.
+  /// The modules that cannot be kept (see [_ModuleState]), by `--output`, with
+  /// the [_moduleKey] they were compiled under: they are compiled on the shared
+  /// state while it holds, or until one compiles that can be.
   final Map<String, String> _unkeepable = {};
 
   void _drop(String key, String reason) {
@@ -2053,9 +2058,7 @@ class Compiler {
       final List<int> packagesDigest = _digest(r.packages!, digests);
       moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
-      // A module that leaves a library out compiles twice, which a kept
-      // state does not do: it is compiled as every other module is.
-      if (_unkeepable[moduleId] == '$moduleKey $ownKey' ||
+      if (_unkeepable[moduleId] == moduleKey ||
           !_worthKeeping(moduleId, moduleKey, r)) {
         moduleId = null;
       }
@@ -2103,13 +2106,20 @@ class Compiler {
       rssBefore = ProcessInfo.currentRss;
       String? why = _droppedModules.remove(moduleId);
       final Set<Uri> uris = r.sources.toSet();
+      final bool sameLeftOut =
+          previous == null ||
+          _leavesOutTheSame(previous, uris, sourceDigests, addChangedPath);
       if (previous != null &&
           (previous.key != moduleKey ||
+              !sameLeftOut ||
               !previous.continuesWith(uris, sourceDigests))) {
-        why = _inputsReason;
+        why = sameLeftOut ? _inputsReason : _leftOutReason;
         moduleBytes = 0;
         if (depEditSeed && previous.ownKey != ownKey) {
           timing?.fact('seedskip', 'own-key: the module itself changed');
+        } else if (depEditSeed && previous.leftOut.isNotEmpty) {
+          // The dependency may have what a library was left out for.
+          timing?.fact('seedskip', 'left-out: the module leaves libraries out');
         } else if (depEditSeed) {
           seedFrom = previous;
           for (final MapEntry(key: String path, value: String digest)
@@ -2129,7 +2139,11 @@ class Compiler {
           addChangedPath(path, changed);
         }
         await addChangedLibraryUris(previous, changed);
-        if (await _dependencyHasOneOf(changed, previous.state, outlines)) {
+        if ((await _ofDependencies(
+          changed,
+          previous.state,
+          outlines,
+        )).isNotEmpty) {
           why = _dependencySourceReason;
           moduleBytes = 0;
         } else {
@@ -2201,7 +2215,7 @@ class Compiler {
     }
     _keptErrors = module == null ? null : {};
     final sourceSet = r.sources.map(_collapseSlashes).toSet();
-    final leftOut = <Uri, _LeftOut>{};
+    final leftOut = <Uri, _LeftOut>{...?module?.leftOut};
     // The libraries a seed holds come from kernels, which know nothing of
     // their parts: a part is no entry point of them, the library is.
     var entryPoints = r.entry
@@ -2210,12 +2224,31 @@ class Compiler {
         ? ([for (final Library library in module.libraries) library.importUri]
             ..sort((a, b) => '$a'.compareTo('$b')))
         : (r.sources.toList()..sort((a, b) => '$a'.compareTo('$b')));
+    // The files of what the module leaves out, but for those that a library it
+    // keeps has too: `web.dart` can say `part 'other.dart'` of a library.
+    final gone = <Uri>{
+      for (final _LeftOut library in leftOut.values)
+        ...library.files.map(_collapseSlashes),
+    };
+    if (module != null && gone.isNotEmpty) {
+      final Uri Function(Uri) fileOf = await _fileOf(module.state);
+      for (final Library library in module.libraries) {
+        gone.removeAll(_filesOf(library, fileOf).map(_collapseSlashes));
+      }
+      entryPoints = [
+        for (final Uri uri in entryPoints)
+          if (!gone.contains(_collapseSlashes(fileOf(uri)))) uri,
+      ];
+      timing?.fact('left', leftOut.length);
+    }
+    // The state of a module that starts over, for its second pass.
+    fe.InitializedCompilerState? started;
 
     while (true) {
       final out = StringBuffer();
       final errors = <fe.CfeDiagnosticMessage>[];
       final fe.InitializedCompilerState? kept = moduleId != null
-          ? module?.state
+          ? module?.state ?? started
           : _states.remove(stateKey);
       // What the front end had loaded of each input, to count what it loads.
       final List<Object?>? before = timing == null
@@ -2233,8 +2266,7 @@ class Compiler {
         timing?.fact('changed', changedSources);
       } else {
         state = await fe.initializeIncrementalCompiler(
-          // A kept module starts over from a state of its own.
-          moduleId != null ? null : kept,
+          kept,
           {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
           platform,
           packages,
@@ -2262,7 +2294,9 @@ class Compiler {
         );
         return await _compile(r, digests, log, mode: mode);
       }
-      if (moduleId == null) {
+      if (moduleId != null) {
+        started = state;
+      } else {
         _states[stateKey] = state;
         while (_states.length > _maxStates) {
           _drop(
@@ -2377,6 +2411,21 @@ class Compiler {
             return await _compile(r, digests, log);
           }
         }
+        // Each source is in a library, is left out or is a dependency's; and what
+        // is left out is in no library, as one that takes it up (an import of
+        // it, or a part that had no library) may have made it fit.
+        final placed = <Uri>{
+          for (final Library library in own)
+            ..._filesOf(library, fileOf).map(_collapseSlashes),
+        };
+        final Set<Uri> lost = {
+          for (final Uri uri in r.sources) _collapseSlashes(fileOf(uri)),
+        }.difference(placed).difference(gone);
+        lost.removeAll(await _ofDependencies(lost, state, outlines));
+        if (gone.any(placed.contains) || lost.isNotEmpty) {
+          _dropModule(moduleId!, _leftOutReason);
+          return await _compile(r, digests, log);
+        }
         // A file that is a part of two libraries is an error, which the front end
         // does not find when it reused one of them.
         final parts = <Uri>{};
@@ -2423,7 +2472,7 @@ class Compiler {
         _reportUndeclared(r, undeclared, depLeftOut).forEach(log.writeln);
         return 1;
       }
-      if (r.checkImports && leftOut.isEmpty) {
+      if (r.checkImports && (module != null || leftOut.isEmpty)) {
         final List<String> violations = await _layering(r, own, fileSystem);
         if (violations.isNotEmpty) {
           violations.forEach(log.writeln);
@@ -2449,6 +2498,12 @@ class Compiler {
           kept,
           fileOf,
         );
+        if (bad == null && module != null) {
+          // The error is in a file that no library has, as when a file becomes a
+          // part of a library that is left out.
+          _dropModule(moduleId!, _leftOutReason);
+          return await _compile(r, digests, log);
+        }
         if (bad == null) {
           log.write(out);
           return 1;
@@ -2462,9 +2517,9 @@ class Compiler {
           }
           return 1;
         }
-        if (bad.isNotEmpty && moduleId != null) {
-          _keepNoMore(moduleId, '$moduleKey $ownKey');
-          return await _compile(r, digests, log, mode: _Mode.shared);
+        if (bad.isNotEmpty && module != null) {
+          _dropModule(moduleId!, _leftOutReason);
+          return await _compile(r, digests, log);
         }
         if (bad.isNotEmpty) {
           for (final MapEntry<Library, String> entry in bad.entries) {
@@ -2477,6 +2532,14 @@ class Compiler {
                 for (final LibraryPart part in library.parts)
                   library.importUri.resolve(part.partUri),
               ],
+              names: {
+                for (final LibraryDependency dependency in library.dependencies)
+                  for (final uri in [
+                    dependency.targetLibrary.importUri,
+                    dependency.targetLibrary.fileUri,
+                  ])
+                    _collapseSlashes(uri),
+              },
             );
           }
           // Once more with exactly the libraries that are kept.
@@ -2692,91 +2755,88 @@ class Compiler {
           closure: closure,
         );
       });
-      // What was left out was decided on everything the first attempt read,
-      // which the kept compile no longer shows: every input then counts as
-      // used.
-      if (leftOut.isNotEmpty) {
-        _writeUnused(r, const []);
-        timing?.lap('write');
-        return 0;
-      }
       if (moduleKey != null &&
           (own.any(
                 (state.options.target! as _ReusedAsWritten).hasExternalInMixin,
               ) ||
               r.trackWidgetCreation && own.any(_addsCreationLocation))) {
-        _keepNoMore(r.output!, '$moduleKey $ownKey');
+        _keepNoMore(r.output!, moduleKey);
         moduleId = null;
       } else if (moduleId == null) {
-        // A mistyped import, say, is corrected: it can be kept again.
         _unkeepable.remove(r.output);
       }
-      final Map<String, _Used> used = switch (lookedUp) {
-        final Set<String> names => _usedOfDigests(
-          r,
-          {...named, ...constantClasses, if (linkedMain != null) linkedMain},
-          names,
-          exportsFrom,
-          onlyImported,
-          listed,
-          fromDill,
-          outlineOf,
-          state,
-        ),
-        null => const {},
-      };
-      // A declared directory also stands for the modules it carries and the
-      // compile read: it is used when one of them is, and then what its own
-      // library digests say of its own libraries is not the whole of it.
-      // The same holds of one that may take a source of this module over.
-      final bool Function(String dir) sharesSources = _sharesSources(
-        r,
-        own,
-        {
-          for (final package in translator.packages.packages)
-            package.name: package.root,
-        },
-        (Uri file) => translator.packages.packageOf(file)?.name,
-        (String dir) => (
-          component: listed[dir] == null && outlineOf[dir] != null
-              ? state.workerInputCache![outlineOf[dir]]!.component
-              : null,
-          keys:
-              listed[dir]?.kinds.keys ??
-              (parsedIndexes[dir]!['excluded'] as List).cast<String>(),
-        ),
-      );
-      final Set<String> copied = closure?.carried ?? const {};
-      final wholeUsed = {
-        ...copied,
-        ...depModules.carriersOf(
-          (String dir) =>
-              needed.contains(outlineOf[dir]) ||
-              copied.contains(dir) ||
-              sharesSources(dir),
-        ),
-      };
-      // The file also holds the defines: a compile that read nothing of its
-      // environment is the same bytes under any other.
-      final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
-      _writeUnused(r, [
-        if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
-        for (final String dir in r.inputModules)
-          ..._unusedOfModule(
-            dir,
-            r.inputLibraryDigests[dir],
-            listed[dir],
-            needed: needed.contains(outlineOf[dir]) || wholeUsed.contains(dir),
-            readStaged: (stagedOf[dir] ?? const []).any(files.read.contains),
-            used: wholeUsed.contains(dir) ? null : used[dir],
-            shares: () => sharesSources(dir),
+      // What was left out was decided on everything the first pass read, which
+      // the last one does not show: every input then counts as used.
+      if (leftOut.isNotEmpty) _writeUnused(r, const []);
+      if (leftOut.isEmpty) {
+        final Map<String, _Used> used = switch (lookedUp) {
+          final Set<String> names => _usedOfDigests(
+            r,
+            {...named, ...constantClasses, if (linkedMain != null) linkedMain},
+            names,
+            exportsFrom,
+            onlyImported,
+            listed,
+            fromDill,
+            outlineOf,
+            state,
           ),
-        if (r.entry)
-          for (final String path in r.inputSources.toSet())
-            if (!r.ownSourceFiles.contains(path) &&
-                !files.read.contains(_collapseSlashes(_fileUri(path, base))))
-              path,
-      ]);
+          null => const {},
+        };
+        // A declared directory also stands for the modules it carries and the
+        // compile read: it is used when one of them is, and then what its own
+        // library digests say of its own libraries is not the whole of it.
+        // The same holds of one that may take a source of this module over.
+        final bool Function(String dir) sharesSources = _sharesSources(
+          r,
+          own,
+          {
+            for (final package in translator.packages.packages)
+              package.name: package.root,
+          },
+          (Uri file) => translator.packages.packageOf(file)?.name,
+          (String dir) => (
+            component: listed[dir] == null && outlineOf[dir] != null
+                ? state.workerInputCache![outlineOf[dir]]!.component
+                : null,
+            keys:
+                listed[dir]?.kinds.keys ??
+                (parsedIndexes[dir]!['excluded'] as List).cast<String>(),
+          ),
+        );
+        final Set<String> copied = closure?.carried ?? const {};
+        final wholeUsed = {
+          ...copied,
+          ...depModules.carriersOf(
+            (String dir) =>
+                needed.contains(outlineOf[dir]) ||
+                copied.contains(dir) ||
+                sharesSources(dir),
+          ),
+        };
+        // The file also holds the defines: a compile that read nothing of its
+        // environment is the same bytes under any other.
+        final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
+        _writeUnused(r, [
+          if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
+          for (final String dir in r.inputModules)
+            ..._unusedOfModule(
+              dir,
+              r.inputLibraryDigests[dir],
+              listed[dir],
+              needed:
+                  needed.contains(outlineOf[dir]) || wholeUsed.contains(dir),
+              readStaged: (stagedOf[dir] ?? const []).any(files.read.contains),
+              used: wholeUsed.contains(dir) ? null : used[dir],
+              shares: () => sharesSources(dir),
+            ),
+          if (r.entry)
+            for (final String path in r.inputSources.toSet())
+              if (!r.ownSourceFiles.contains(path) &&
+                  !files.read.contains(_collapseSlashes(_fileUri(path, base))))
+                path,
+        ]);
+      }
       if (r.checkEnvKeys) {
         final String? err = _checkEnvKeysError(r);
         if (err != null) {
@@ -2812,6 +2872,7 @@ class Compiler {
             usesOf ?? const {},
             EnvReads()..add(_envReads),
             ownKey: ownKey ?? '',
+            leftOut: leftOut,
             seeded: module?.seeded ?? false,
             inputs: {
               for (final Uri dill in outlines) dill: inputDigests[dill]!,
@@ -3532,29 +3593,28 @@ class Compiler {
       'dependency-source: a file that changed or is new is one of a library '
       'that a dependency defines';
 
-  /// Whether one of [files] belongs to a library that one of [outlines]
-  /// defines.
+  /// Those of [files] that belong to a library that one of [outlines] defines.
   ///
   /// Two targets may list the same file. A module takes the library of its
   /// dependency then, and never reads the file. The front end does read it once
   /// it is told that the file changed, and compiles the library again.
-  Future<bool> _dependencyHasOneOf(
+  Future<Set<Uri>> _ofDependencies(
     Set<Uri> files,
     fe.InitializedCompilerState state,
     List<Uri> outlines,
   ) async {
-    if (files.isEmpty) return false;
+    if (files.isEmpty) return const {};
     final Uri Function(Uri) fileOf = await _fileOf(state);
-    return outlines.any(
-      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
-        (Library library) =>
-            files.contains(_collapseSlashes(library.importUri)) ||
-            _filesOf(
-              library,
-              fileOf,
-            ).any((Uri uri) => files.contains(_collapseSlashes(uri))),
-      ),
-    );
+    return {
+      for (final Uri dill in outlines)
+        for (final Library library
+            in state.workerInputCache![dill]!.component.libraries)
+          for (final Uri uri in [
+            library.importUri,
+            ..._filesOf(library, fileOf),
+          ])
+            if (files.contains(_collapseSlashes(uri))) _collapseSlashes(uri),
+    };
   }
 
   /// Whether one of [entryPoints] is a part of a library that one of
@@ -3577,6 +3637,45 @@ class Compiler {
               entries.contains(library.fileUri.resolve(part.partUri)),
         ),
       ),
+    );
+  }
+
+  static const _leftOutReason =
+      'left-out: what the module leaves out, or a file it lacks, changed';
+
+  /// Whether the module of [previous] still leaves out what it left out, now
+  /// that its sources are [uris], in files with [digests]; [addPath] adds each
+  /// URI of a path to a set.
+  ///
+  /// What a library is left out for is in its own directives: a `dart:` library
+  /// the target lacks, a file that is not there, a library that is left out, or
+  /// the lack of a library that has it as a part. So it stays out until one of
+  /// its own files changes or a file that it names is there. What else can
+  /// change this shows in the compile: a library that is kept and imports it, or
+  /// takes it as a part, compiles it.
+  static bool _leavesOutTheSame(
+    _ModuleState previous,
+    Set<Uri> uris,
+    Map<String, String> digests,
+    void Function(String path, Set<Uri> into) addPath,
+  ) {
+    if (previous.leftOut.isEmpty) return true;
+    final edited = <Uri>{};
+    final Set<Uri> added = uris
+        .difference(previous.uris)
+        .map(_collapseSlashes)
+        .toSet();
+    for (final MapEntry(key: String path, value: String digest)
+        in digests.entries) {
+      final String? before = previous.sources[path];
+      if (before == digest) continue;
+      addPath(path, edited);
+      if (before == null) addPath(path, added);
+    }
+    return !previous.leftOut.values.any(
+      (library) =>
+          library.names.any(added.contains) ||
+          library.files.any((file) => edited.contains(_collapseSlashes(file))),
     );
   }
 
@@ -4576,7 +4675,9 @@ class Compiler {
               whole,
               ownFiles,
               embedSources: r.embedSources,
-              before: before,
+              // Which imports a closed outline keeps, and so each digest,
+              // follows from what all of the module's libraries name.
+              before: closure == null ? before : null,
               reused: reused,
               written: written,
               timing: _timing,
@@ -5944,16 +6045,19 @@ enum _Mode { auto, shared }
 /// config and each dependency outline, and each dependency's index. When any
 /// of those changes, the module starts over from a fresh state; so it does
 /// when one of its sources is gone ([continuesWith]), when the previous request
-/// failed, threw or left a library out, and when the front end reused a library
-/// whose source changed. A module that leaves a library out (it compiles twice)
-/// is compiled on the shared state until it leaves none out.
+/// failed or threw, and when the front end reused a library whose source changed.
+///
+/// A module that leaves libraries out compiles twice: all of it, and then
+/// without them. The state is that of the second pass, and the next request
+/// compiles without them at once. It starts over when one of them may be fit
+/// now ([Compiler._leavesOutTheSame]), and when a library that was fit is not.
 ///
 /// A new source is one that changed. No library the state has can depend on a
 /// file that was not there, as one that names a missing file is an error or is
-/// left out, and neither leaves a state. What else a compile takes from the
-/// list of sources (the entry points, the files it may read, the digests and
-/// name shards it writes, which dependency may have a source of it) it reads
-/// from the request, never from the state.
+/// left out. What else a compile takes from the list of sources (the entry
+/// points, the files it may read, the digests and name shards it writes, which
+/// dependency may have a source of it) it reads from the request, never from the
+/// state.
 ///
 /// The compile that made a library also wrote into it, after its types were
 /// inferred, and the next compile takes the library as it then is. This is all
@@ -6007,6 +6111,7 @@ class _ModuleState {
     this.uses,
     this.env, {
     this.ownKey = '',
+    this.leftOut = const {},
     this.seeded = false,
     this.inputs = const {},
   });
@@ -6030,6 +6135,9 @@ class _ModuleState {
 
   /// The URI of each of the module's sources.
   final Set<Uri> uris;
+
+  /// What the module leaves out, which the state has no library of.
+  final Map<Uri, _LeftOut> leftOut;
 
   final fe.InitializedCompilerState state;
 
