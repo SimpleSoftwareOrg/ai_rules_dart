@@ -17,6 +17,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc/common:objc_info.bzl", "ObjcInfo", "new_objc_provider")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo", "swift_clang_module_aspect")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo")
+load("//flutter/private:flutter_macos_missing_pods.bzl", "macos_missing_pods_error")
 load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 
 visibility(["//flutter/..."])
@@ -191,6 +192,14 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
         if notice:
             # buildifier: disable=print
             print(notice)
+    else:
+        error = macos_missing_pods_error([
+            entry.missing_pods
+            for entry in entries
+            if entry.platform == target_platform and getattr(entry, "missing_pods", None) != None
+        ])
+        if error:
+            fail(error)
     collected = _collect_apple_plugin_inputs(entries, target_platform)
 
     # The resource bundles of the plugin libraries (a SwiftPM model target's `<Package>_<Target>.bundle`):
