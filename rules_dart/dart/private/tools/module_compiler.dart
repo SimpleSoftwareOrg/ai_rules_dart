@@ -4661,7 +4661,9 @@ class Compiler {
               whole,
               ownFiles,
               embedSources: r.embedSources,
-              before: before,
+              // Which imports a closed outline keeps, and so each digest,
+              // follows from what all of the module's libraries name.
+              before: closure == null ? before : null,
               reused: reused,
               written: written,
               timing: _timing,

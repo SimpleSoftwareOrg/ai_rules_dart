@@ -4556,6 +4556,39 @@ import 'api""");
         expect(_text('kept/kseq.env'), contains('FLAG'));
       });
 
+      test('a dependency that only a new signature names, with a closed '
+          'outline', () async {
+        const closed = ['--write-closure'];
+        _write('kdep/lib/kdep.dart', 'class Dep {}\n');
+        _compile([..._digestArgs('kdep'), ...closed]);
+        _write('kseq/lib/user.dart', """
+import 'package:kdep/kdep.dart';
+
+int user() => Dep().hashCode;
+""");
+        _write('kseq/lib/api.dart', 'void api() {}\n');
+        final List<String> states = await compareEdits(
+          [
+            () => _write('kseq/lib/api.dart', """
+import 'package:kdep/kdep.dart';
+
+void api([Dep? dep]) {}
+"""),
+            () => _write('kseq/lib/api.dart', 'void api() {}\n'),
+            () => _write(
+              'kseq/lib/api.dart',
+              "export 'package:kdep/kdep.dart';\n",
+            ),
+          ],
+          deps: ['kdep'],
+          options: () => closed,
+        );
+        expect(states, [
+          'module-fresh',
+          for (var i = 0; i < 3; i++) 'module-kept',
+        ]);
+      });
+
       test('an import of a library the target does not have', () async {
         _write('kseq/lib/api.dart', 'int api() => 0;\n');
         _write('kseq/lib/user.dart', '''
