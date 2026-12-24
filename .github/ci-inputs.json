@@ -105,6 +105,7 @@
     ["rules_flutter/flutter/private/runners/macos/**", "flutter:apple"],
     ["rules_flutter/tools/e2e_runner/**", "flutter:core"],
     ["rules_flutter/tools/tool_deps/**", "flutter:core"],
+    ["rules_flutter/tools/pod_source_fixture/**", "flutter:core"],
     ["rules_flutter/tools/*/**", "flutter:tools"],
     ["rules_flutter/**", "flutter:core"]
   ],

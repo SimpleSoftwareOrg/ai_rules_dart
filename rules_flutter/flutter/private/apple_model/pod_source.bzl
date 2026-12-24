@@ -12,7 +12,7 @@ load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
 load(":flags.bzl", "C_FAMILY_EXTENSIONS", "in_root", "is_c_family")
 load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL", "pod_store")
 
-visibility(["//flutter/private/apple_model/..."])
+visibility(["//flutter/private/apple_model/...", "//tools/pod_source_fixture/..."])
 
 _BUILD_FILES = ["BUILD", "BUILD.bazel", "WORKSPACE", "WORKSPACE.bazel", "MODULE.bazel", "REPO.bazel"]
 

@@ -287,9 +287,9 @@ flutter_dev.pub(
     plan = "//tools/tool_deps:pub_plan.json",
 )
 
-# A repository of the `pod_source` rule for `//flutter/private/apple_model/tests:pod_source_test`.
+# A repository of the `pod_source` rule for `//tools/pod_source_fixture:pod_source_fixture_test`.
 pod_source_fixture = use_extension(
-    "//flutter/private/apple_model/tests:pod_source_fixture.bzl",
+    "//tools/pod_source_fixture:extension.bzl",
     "pod_source_fixture",
     dev_dependency = True,
 )

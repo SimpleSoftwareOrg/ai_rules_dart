@@ -2,7 +2,6 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("@pod_source_fixture//:model.bzl", FIXTURE = "MODEL")
 load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "outside_directories", "outside_search_paths", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
@@ -256,14 +255,6 @@ def _outside_directories_test_impl(ctx):
 
 _outside_directories_test = unittest.make(_outside_directories_test_impl)
 
-def _fixture_test_impl(ctx):
-    """What the repository rule writes for `pod_source_fixture.bzl`, whose archive names files it does not have."""
-    env = unittest.begin(ctx)
-    asserts.equals(env, ["r/inc/api", "r/src", "r/third_party/w", "r/third_party/y", "r/third_party/z"], FIXTURE["pods"]["ffi_fixture"].get("outside_directories"))
-    return unittest.end(env)
-
-_fixture_test = unittest.make(_fixture_test_impl)
-
 def pod_source_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -280,6 +271,5 @@ def pod_source_test_suite(name):
             _reproducible_test,
             _included_sources_test,
             _outside_directories_test,
-            _fixture_test,
         ]]
     )
