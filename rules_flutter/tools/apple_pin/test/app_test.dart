@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -100,6 +101,19 @@ PODFILE CHECKSUM: ${sha1.convert(utf8.encode(_podfile))}
       },
     }),
   );
+}
+
+/// Keeps the lines written to `stderr`.
+class _Said implements Stdout {
+  _Said(this.lines);
+
+  final List<String> lines;
+
+  @override
+  void writeln([Object? object = '']) => lines.add('$object');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Map<String, String> get _env => {'BUILD_WORKSPACE_DIRECTORY': _root.path};
@@ -285,50 +299,187 @@ done
       expect(list().readAsStringSync(), before);
     });
 
-    test('a pin that is stopped puts the plugin list back', () async {
-      final String before = writeMixedApp();
-      final String model = File(
-        p.join(_app, 'apple_model.json'),
-      ).readAsStringSync();
-      final seen = File(p.join(_root.path, 'seen.json'));
-      Future<ProcessSignal> stopWhenCocoaPodsRuns() async {
-        while (!seen.existsSync()) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-        return ProcessSignal.sigterm;
-      }
+    File podfileLock() => File(p.join(_app, 'ios', 'Podfile.lock'));
 
-      await listThePodfileReads(
-        then: 'sleep 2',
-        exitCode: 1,
-        stopSignals: [Stream.fromFuture(stopWhenCocoaPodsRuns())],
-      );
-      expect(list().readAsStringSync(), before);
-      expect(
-        File(p.join(_app, 'apple_model.json')).readAsStringSync(),
-        model,
-      );
+    File model() => File(p.join(_app, 'apple_model.json'));
+
+    /// Waits until the `bundle` or `docker` of the test runs, and gives it time for its `trap`.
+    Future<ProcessSignal> whenCocoaPodsRuns() async {
+      final seen = File(p.join(_root.path, 'seen.json'));
+      while (!seen.existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return ProcessSignal.sigterm;
+    }
+
+    test('a stopped pin ends CocoaPods before it puts the files back', () async {
+      final String before = writeMixedApp();
+      final String modelBefore = model().readAsStringSync();
+      final String lockBefore = podfileLock().readAsStringSync();
+      final lock = "'${podfileLock().path}'";
+      for (final then in [
+        // Left alone, it goes on and writes for the list it finds then.
+        'sleep 1; echo orphan > $lock',
+        // Asked to end, it still writes.
+        "trap 'sleep 0.5; echo late > $_app/ios/Podfile.lock; exit 1' TERM; sleep 5 & wait",
+      ]) {
+        final seen = File(p.join(_root.path, 'seen.json'));
+        if (seen.existsSync()) seen.deleteSync();
+        await listThePodfileReads(
+          then: then,
+          exitCode: 1,
+          stopSignals: [Stream.fromFuture(whenCocoaPodsRuns())],
+        );
+        expect(list().readAsStringSync(), before);
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        expect(podfileLock().readAsStringSync(), lockBefore, reason: then);
+        expect(model().readAsStringSync(), modelBefore);
+      }
     });
 
-    test('a pin writes nothing when another one changed the plugin list beside it', () async {
+    test('a stopped pin ends its container before it puts the files back', () async {
       final String before = writeMixedApp();
-      final String model = File(
-        p.join(_app, 'apple_model.json'),
-      ).readAsStringSync();
+      final String lockBefore = podfileLock().readAsStringSync();
+      final String docker = p.join(_root.path, 'bin', 'docker');
+      final String killed = p.join(_root.path, 'killed');
+      _write(docker, """
+#!/bin/bash
+case "\$1" in
+  kill) echo "\$2" > '$killed' ;;
+  rm) echo "\$3" > '$killed.removed' ;;
+  run)
+    [ "\$3" = --name ] || exit 3
+    touch '${_root.path}/seen.json'
+    trap '' TERM
+    for i in \$(seq 50); do
+      if [ -f '$killed' ] && [ "\$(cat '$killed')" = "\$4" ]; then
+        sleep 0.5
+        echo late > '${podfileLock().path}'
+        # The client is gone, the container is not.
+        (sleep 1; [ -f '$killed.removed' ] || echo orphan > '${podfileLock().path}') > /dev/null 2>&1 &
+        exit 137
+      fi
+      sleep 0.1
+    done
+    ;;
+esac
+""");
+      Process.runSync('chmod', ['+x', docker]);
+      for (final String file in ['pin.rb', ...imageFiles]) {
+        _write(p.join(_root.path, 'tool', file), '');
+      }
+      expect(
+        await applePin(
+          ['--docker', '--app', 'app'],
+          stopSignals: [Stream.fromFuture(whenCocoaPodsRuns())],
+          environment: {
+            ..._env,
+            'APPLE_PIN_TOOL_DIR': p.join(_root.path, 'tool'),
+            'PATH':
+                '${p.dirname(docker)}:${Platform.environment['PATH'] ?? '/usr/bin:/bin'}',
+            'TMPDIR': _root.path,
+          },
+        ),
+        1,
+      );
+      expect(File(killed).existsSync(), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(list().readAsStringSync(), before);
+      expect(podfileLock().readAsStringSync(), lockBefore);
+    });
+
+    test('a closed terminal stops a pin as Ctrl-C does', () async {
+      final String before = writeMixedApp();
+      unawaited(
+        whenCocoaPodsRuns().then(
+          (_) => Process.killPid(pid, ProcessSignal.sighup),
+        ),
+      );
+      await listThePodfileReads(then: 'sleep 5', exitCode: 1);
+      expect(list().readAsStringSync(), before);
+    }, testOn: '!windows');
+
+    test(
+      'signals are caught before the plugin list changes and until it is back',
+      () async {
+        final String before = writeMixedApp();
+        final seen = <String, String>{};
+        final signals = StreamController<ProcessSignal>(
+          onListen: () => seen['first'] = list().readAsStringSync(),
+          onCancel: () => seen['last'] = list().readAsStringSync(),
+        );
+        await listThePodfileReads(stopSignals: [signals.stream]);
+        await signals.close();
+        expect(seen, {'first': before, 'last': before});
+      },
+    );
+
+    test('a second pin of the app changes nothing and says who runs', () async {
+      final String before = writeMixedApp();
+      final String modelBefore = model().readAsStringSync();
+      final String lockBefore = podfileLock().readAsStringSync();
+      final String held = p.join(_app, '.dart_tool', 'apple_pin.lock');
+      _write(held, 'left by a pin that is gone\n');
+
+      // Another process: a file lock is the process's, not the handle's.
+      final String holder = p.join(_root.path, 'holder.dart');
+      _write(holder, """
+import 'dart:io';
+void main() {
+  File(r'$held').openSync(mode: FileMode.append)
+    ..lockSync()
+    ..truncateSync(0)
+    ..setPositionSync(0)
+    ..writeStringSync('\$pid');
+  print('held');
+  sleep(const Duration(seconds: 60));
+}
+""");
+      final Process other = await Process.start(Platform.resolvedExecutable, [
+        holder,
+      ]);
+      try {
+        await other.stdout.first;
+        final args = <String>['--local', '--app', 'app'];
+        _write(p.join(_root.path, 'tool', 'pin.rb'), '');
+        final Map<String, String> env = {
+          ..._env,
+          'APPLE_PIN_TOOL_DIR': p.join(_root.path, 'tool'),
+        };
+        final said = <String>[];
+        final int code = await IOOverrides.runZoned(
+          () => applePin(args, environment: env),
+          stderr: () => _Said(said),
+        );
+        expect(code, 1);
+        expect(said.single, contains('(process ${other.pid})'));
+        expect(list().readAsStringSync(), before);
+        expect(podfileLock().readAsStringSync(), lockBefore);
+        expect(model().readAsStringSync(), modelBefore);
+      } finally {
+        other.kill(ProcessSignal.sigkill);
+        await other.exitCode;
+      }
+
+      // The other one is gone, however it ended: its lock is too.
+      await listThePodfileReads();
+      expect(File(held).readAsStringSync(), '$pid\n');
+    });
+
+    test('a pin writes nothing when `flutter pub get` wrote the plugin list beside it', () async {
+      final String before = writeMixedApp();
+      final String modelBefore = model().readAsStringSync();
+      final String lockBefore = podfileLock().readAsStringSync();
       _write(p.join(_root.path, 'other.json'), before);
-      final lock = File(p.join(_app, 'ios', 'Podfile.lock'));
-      final String lockBefore = lock.readAsStringSync();
       await listThePodfileReads(
         then:
-            'cp "${p.join(_root.path, 'other.json')}" "$_app/.flutter-plugins-dependencies"; echo other > "$_app/ios/Podfile.lock"',
+            'cp "${p.join(_root.path, 'other.json')}" "$_app/.flutter-plugins-dependencies"; echo wrong > "$_app/ios/Podfile.lock"',
         exitCode: 1,
       );
-      expect(
-        File(p.join(_app, 'apple_model.json')).readAsStringSync(),
-        model,
-      );
+      expect(model().readAsStringSync(), modelBefore);
       expect(list().readAsStringSync(), before);
-      expect(lock.readAsStringSync(), lockBefore);
+      expect(podfileLock().readAsStringSync(), lockBefore);
     });
 
     test('without the file, or with SwiftPM off in the pubspec, every plugin stays a pod', () async {

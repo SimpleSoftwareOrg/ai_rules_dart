@@ -111,6 +111,7 @@ Future<int> applePin(
             if (!Platform.isWindows) ...[
               ProcessSignal.sigint.watch(),
               ProcessSignal.sigterm.watch(),
+              ProcessSignal.sighup.watch(),
             ],
           ],
     );
@@ -160,7 +161,6 @@ Future<int> _pin(
   Map<String, String> env,
   List<Stream<ProcessSignal>> stopSignals,
 ) async {
-  final String name = p.basename(out);
   final String? toolDirEnv = env['APPLE_PIN_TOOL_DIR'];
   if (toolDirEnv == null) {
     throw PinException(
@@ -174,6 +174,59 @@ Future<int> _pin(
   if (!Directory(p.join(app.ios, 'Runner.xcodeproj')).existsSync()) {
     app.requirePinnable();
   }
+  final RandomAccessFile held = _hold(app);
+  try {
+    return await _pinHeld(app, out, target, options, env, toolDir, stopSignals);
+  } finally {
+    held.closeSync();
+  }
+}
+
+/// Locks [app] for this pin: two at once would change the plugin list and `ios/Podfile.lock` under
+/// each other. The system frees the lock when the process ends, however it ends; the file stays.
+RandomAccessFile _hold(App app) {
+  final file = File(p.join(app.dir, '.dart_tool', 'apple_pin.lock'))
+    ..parent.createSync(recursive: true);
+  final RandomAccessFile held = file.openSync(mode: FileMode.append);
+  try {
+    held.lockSync();
+  } on FileSystemException catch (e) {
+    held.closeSync();
+
+    // What the systems say of a lock another process holds: EAGAIN (Linux, macOS), EACCES, and
+    // ERROR_LOCK_VIOLATION.
+    if (!const {11, 35, 13, 33}.contains(e.osError?.errorCode)) {
+      throw PinException('cannot lock ${file.path}: ${e.osError ?? e.message}');
+    }
+    var holder = '';
+    try {
+      holder = file.readAsStringSync().trim();
+    } on FileSystemException {
+      // Windows does not let another process read a locked file.
+    }
+    throw PinException(
+      'another pin of ${app.dir} is running${holder.isEmpty ? '' : ' (process $holder)'}. This one '
+      'changed nothing; pin again when that one has ended',
+    );
+  }
+  held
+    ..truncateSync(0)
+    ..setPositionSync(0)
+    ..writeStringSync('$pid\n')
+    ..flushSync();
+  return held;
+}
+
+Future<int> _pinHeld(
+  App app,
+  String out,
+  String target,
+  ArgResults options,
+  Map<String, String> env,
+  String toolDir,
+  List<Stream<ProcessSignal>> stopSignals,
+) async {
+  final String name = p.basename(out);
   if (!File(app.pluginsFile).existsSync() ||
       !File(app.generatedXcconfig).existsSync()) {
     await _runPubGetForPin(app.dir, env);
@@ -243,28 +296,25 @@ Future<int> _pin(
   final scratch = Directory(p.join(tempRoot(env), 'apple_pin.$pid'));
   if (scratch.existsSync()) scratch.deleteSync(recursive: true);
   scratch.createSync(recursive: true);
-  final String? pluginList = swiftpmPlugins.isEmpty
-      ? null
-      : app.turnSwiftPackageManagerOn();
-  final String? pluginsRead = _textOf(app.pluginsFile);
-  final stopped = Completer<String>();
+  // From here until the app's files are back, a signal ends CocoaPods and not this process. When it
+  // is a closed terminal, what is still written there fails, and that must not end it either.
+  stderr.done.ignore();
+  stdout.done.ignore();
   final signals = <StreamSubscription<ProcessSignal>>[
     for (final Stream<ProcessSignal> signals in stopSignals)
-      signals.listen((signal) {
-        if (!stopped.isCompleted) {
-          stopped.completeError(PinException('stopped by $signal'));
-        }
-      }),
+      signals.listen((signal) => run.stop('$signal')),
   ];
+  String? pluginList;
+  String? pluginsRead;
   try {
-    // A signal ends the wait, and the plugin list below is put back before the tool exits.
-    final newModel = File(
-      await Future.any([run.run(mode, scratch), stopped.future]),
-    );
+    if (swiftpmPlugins.isNotEmpty) pluginList = app.turnSwiftPackageManagerOn();
+    pluginsRead = _textOf(app.pluginsFile);
+    final newModel = File(await run.run(mode, scratch));
+    // Another pin is kept out; `flutter pub get` is not.
     if (_textOf(app.pluginsFile) != pluginsRead) {
       throw PinException(
-        '${app.pluginsFile}, which says what CocoaPods installs, changed while this pin ran: another '
-        'pin or `flutter pub get` of this app ran beside it. The model stays as it was; pin again',
+        '${app.pluginsFile}, which says what CocoaPods installs, changed while this pin ran: '
+        '`flutter pub get` of this app ran beside it. The model stays as it was; pin again',
       );
     }
     final newLock = File(p.join(p.dirname(newModel.path), 'Podfile.lock'));
@@ -359,19 +409,20 @@ Future<int> _pin(
       );
     }
     return 0;
-  } on PinException {
-    // `pod install` may have rewritten it, for a model that is not kept.
+  } on Object {
+    // `pod install` may have rewritten it, for a model that is not kept. It has ended, and no other pin
+    // ran beside this one.
     if (lockBefore != null) lock.writeAsBytesSync(lockBefore);
     rethrow;
   } finally {
-    for (final signal in signals) {
-      unawaited(signal.cancel());
-    }
     // Not over what somebody else wrote meanwhile.
     if (pluginList != null && _textOf(app.pluginsFile) == pluginsRead) {
       File(app.pluginsFile).writeAsStringSync(pluginList);
     }
     scratch.deleteSync(recursive: true);
+    for (final signal in signals) {
+      unawaited(signal.cancel());
+    }
   }
 }
 

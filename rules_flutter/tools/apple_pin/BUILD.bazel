@@ -46,7 +46,7 @@ dart_binary(
 
 [dart_test(
     name = name,
-    size = "small",
+    size = "medium",
     main = "test/%s.dart" % name,
     deps = [
         ":lib",

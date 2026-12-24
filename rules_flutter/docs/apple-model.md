@@ -107,6 +107,10 @@ places of the app, the pub cache and the SDK do not matter either.
 
 If neither Docker nor `bundle` is there, the pin says so and stops.
 
+One pin of an app runs at a time (it holds `.dart_tool/apple_pin.lock`): a second one names the process
+that runs, changes nothing and fails. A pin that is stopped (Ctrl-C, `SIGTERM`, a closed terminal) ends
+CocoaPods or its container first, then puts `ios/Podfile.lock` and the plugin list back.
+
 The image's Debian packages (`git`, `curl`, `ca-certificates`, `unzip`, `xz-utils`, `bzip2`, `rsync`,
 `file`, `build-essential`) are what Debian 12's archive serves when the image is built, not pinned one
 by one: the archive keeps only the newest build of each package, so a pinned version would stop the image
