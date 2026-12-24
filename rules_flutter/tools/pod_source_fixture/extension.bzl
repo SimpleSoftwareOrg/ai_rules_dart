@@ -1,6 +1,6 @@
 """The repository of a small FFI plugin's source, laid out by the `pod_source` rule itself.
 
-`pod_source_fixture.tar.gz` holds the plugin (`tar xzf` shows it): `ios/Classes/x.c` includes `../../src/x.c`
+`fixture.tar.gz` holds the plugin (`tar xzf` shows it): `ios/Classes/x.c` includes `../../src/x.c`
 and, for Windows, a file the archive does not have. By the podspec's search path it includes `inc/api/a.h`, which
 includes a file of `third_party/w`. `src/x.c` includes a file of `third_party/y`, one that is
 missing beside it, and by a search path a header that includes one of `third_party/z`. Nothing reaches the
@@ -24,7 +24,7 @@ _POD = {
 }
 
 def _pod_source_fixture_impl(mctx):
-    archive = mctx.path(Label("//flutter/private/apple_model/tests:pod_source_fixture.tar.gz"))
+    archive = mctx.path(Label("//tools/pod_source_fixture:fixture.tar.gz"))
     pod_source(
         name = "pod_source_fixture",
         fetch = json.encode({"kind": "archive", "sha256": _SHA256, "type": "tar.gz", "url": "file://" + str(archive)}),
@@ -39,6 +39,6 @@ def _pod_source_fixture_impl(mctx):
     return mctx.extension_metadata(reproducible = True)
 
 pod_source_fixture = module_extension(
-    doc = "Declares `@pod_source_fixture` for `pod_source_test`.",
+    doc = "Declares `@pod_source_fixture` for `:pod_source_fixture_test`.",
     implementation = _pod_source_fixture_impl,
 )
