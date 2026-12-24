@@ -2100,7 +2100,10 @@ class Compiler {
       moduleBytes = taken?.bytes ?? 0;
       rssBefore = ProcessInfo.currentRss;
       String? why = _droppedModules.remove(moduleId);
-      if (previous != null && previous.key != moduleKey) {
+      final Set<Uri> uris = r.sources.toSet();
+      if (previous != null &&
+          (previous.key != moduleKey ||
+              !previous.continuesWith(uris, sourceDigests))) {
         why = _inputsReason;
         moduleBytes = 0;
         if (depEditSeed && previous.ownKey != ownKey) {
@@ -2116,6 +2119,8 @@ class Compiler {
         }
       } else if (previous != null) {
         module = previous;
+        // A new source is one that changed: the state may know another file by
+        // its URI, of another root.
         for (final MapEntry(key: String path, value: String digest)
             in sourceDigests.entries) {
           if (previous.sources[path] == digest) continue;
@@ -2780,6 +2785,7 @@ class Compiler {
           _ModuleState(
             moduleKey!,
             state,
+            r.sources.toSet(),
             sourceDigests!,
             Set.identity()..addAll(own),
             needed,
@@ -3113,6 +3119,7 @@ class Compiler {
       return _ModuleState(
         moduleKey,
         state,
+        r.sources.toSet(),
         sourceDigests,
         Set.identity()..addAll(own),
         needed,
@@ -3501,7 +3508,7 @@ class Compiler {
 
   static const _inputsReason =
       "module-inputs: an input other than the module's own sources changed (a "
-      'dependency, the SDK, an option or the list of sources)';
+      'dependency, the SDK, an option) or one of its sources is gone';
 
   String get _evictedReason =>
       'module-evicted: other kept modules came since and the worker keeps up '
@@ -5862,14 +5869,21 @@ enum _Mode { auto, shared }
 /// one the last compile made, so the module, outline and digests it writes
 /// are byte-identical to a compile from a fresh state.
 ///
-/// The state is kept by [key]: every argument of the request, the sources
-/// and their files, the digests of the platform, the package config and
-/// each dependency outline, and each dependency's index. When any of those
-/// changes, the module starts over from a fresh state; so it does when the
-/// previous request failed, threw or left a library out, and when the front
-/// end reused a library whose source changed. A module that leaves a
-/// library out (it compiles twice) is compiled on the shared state while its
-/// key holds.
+/// The state is kept by [key]: every argument of the request but those that
+/// list the module's own sources, the digests of the platform, the package
+/// config and each dependency outline, and each dependency's index. When any
+/// of those changes, the module starts over from a fresh state; so it does
+/// when one of its sources is gone ([continuesWith]), when the previous request
+/// failed, threw or left a library out, and when the front end reused a library
+/// whose source changed. A module that leaves a library out (it compiles twice)
+/// is compiled on the shared state until it leaves none out.
+///
+/// A new source is one that changed. No library the state has can depend on a
+/// file that was not there, as one that names a missing file is an error or is
+/// left out, and neither leaves a state. What else a compile takes from the
+/// list of sources (the entry points, the files it may read, the digests and
+/// name shards it writes, which dependency may have a source of it) it reads
+/// from the request, never from the state.
 ///
 /// The compile that made a library also wrote into it, after its types were
 /// inferred, and the next compile takes the library as it then is. This is all
@@ -5914,6 +5928,7 @@ class _ModuleState {
   _ModuleState(
     this.key,
     this.state,
+    this.uris,
     this.sources,
     this.libraries,
     this.needed,
@@ -5935,11 +5950,16 @@ class _ModuleState {
   /// by each source.
   final bool seeded;
 
-  /// What the module's compile depends on but its own sources.
+  /// What the module's compile depends on but its own sources, and which they
+  /// are.
   final String key;
 
-  /// [key] without the dependency outlines (see [_ownKey]).
+  /// [key] without the dependency outlines, with the list of sources (see
+  /// [_ownKey]).
   final String ownKey;
+
+  /// The URI of each of the module's sources.
+  final Set<Uri> uris;
 
   final fe.InitializedCompilerState state;
 
@@ -5953,6 +5973,16 @@ class _ModuleState {
   /// The dependency outlines the module's compiles needed, as the
   /// unused-inputs list counts them.
   final Set<Uri?> needed;
+
+  /// Whether the state can compile the module of the sources [uris], in the
+  /// files [digests] names. It can with a source more, which is one that
+  /// changed. It cannot with one less: the front end still has the library, and
+  /// whoever imports it compiles. Nor, if [seeded], with another list, as its
+  /// entry points are the libraries it had.
+  bool continuesWith(Set<Uri> uris, Map<String, String> digests) =>
+      uris.containsAll(this.uris) &&
+      sources.keys.every(digests.containsKey) &&
+      (!seeded || uris.length == this.uris.length);
 
   /// The metadata the last compile wrote its libraries with (see
   /// [_carryMetadata]).
@@ -6048,6 +6078,16 @@ void _carryMetadata(
 /// [path] with forward slashes, as a key the same on every host.
 String _posix(String path) => path.replaceAll(r'\', '/');
 
+/// The arguments that say which the module's sources are, and what is written
+/// of each. Each takes a value.
+const _sourceListOptions = {
+  '--source',
+  '--input-source',
+  '--own-source-file',
+  '--library-digest',
+  '--name-shards',
+};
+
 /// The key of a kept module (see [_ModuleState.key]).
 String _moduleKey(
   Request r,
@@ -6061,16 +6101,13 @@ String _moduleKey(
     ..write('\u0000');
   // What a test says of the worker's memory is not an input of the compile.
   for (var i = 0; i < r.arguments.length; i++) {
-    if (r.arguments[i] == '--rss-mb-for-test') {
+    if (r.arguments[i] == '--rss-mb-for-test' ||
+        _sourceListOptions.contains(r.arguments[i])) {
       i++;
       continue;
     }
     add(_posix(r.arguments[i]));
   }
-  add('sources');
-  r.sources.forEach(add);
-  add('files');
-  r.inputSources.map(_posix).forEach(add);
   add('state');
   add(r.stateKey);
   add('digests');
