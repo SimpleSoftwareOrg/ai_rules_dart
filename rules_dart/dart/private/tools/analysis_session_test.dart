@@ -997,6 +997,99 @@ void main() {
     });
   }
 
+  // What the check of a class finds of its supertypes, which it does not ask
+  // for by name: where they are, and how they get to it.
+  for (final fine in [false, true]) {
+    for (final fromDep in [false, true]) {
+      test(
+        'finds what an edit of a supertype means for the classes below it '
+        '(fine-grained dependencies: $fine, in a dependency: $fromDep)',
+        timeout: const Timeout(Duration(minutes: 3)),
+        () async {
+          final cache = AnalysisCache(
+            maxBytes: 256 << 20,
+            sessionMinFiles: 1,
+            storeMinInputs: 0,
+            fineDependencies: fine,
+          );
+          addTearDown(cache.clear);
+          final dep = Directory(p.join(tmp.path, 'super$fine$fromDep'))
+            ..createSync(recursive: true);
+          final q = "import '${fromDep ? 'package:dep/' : ''}q.dart';\n";
+          const own = 'mixin P {\n  int m() => 1;\n}\n';
+          final _Target t = target('super_user$fine$fromDep')
+            ..options =
+                'linter:\n  rules:\n    - annotate_overrides\n'
+                '    - avoid_renaming_method_parameters\n'
+                '    - unnecessary_overrides\n'
+            ..files.addAll({
+              for (final (int i, String shape) in _shapesBelow.indexed)
+                'shape$i.dart': '$q$own$shape\n',
+              'mid.dart': '${q}abstract class Mid implements Q {}\n',
+              'mid_conflict.dart':
+                  '$q${own}abstract class Conflict implements P, Q {}\n',
+              'below_mid.dart':
+                  "import 'mid.dart';\nimport 'mid_conflict.dart';\n$own"
+                  'abstract class A implements P, Mid {}\n'
+                  'class B extends Mid {}\nabstract class C extends Conflict {}\n'
+                  'abstract class D implements Conflict {}\n',
+              // Asks for a class elsewhere that is made of one of its own.
+              'ring1.dart':
+                  "import 'ring2.dart';\n$q"
+                  'void f(Below b, Lowest l) {\n  b.k();\n  l.k();\n}\n'
+                  '${own}abstract class A implements P, Q {}\n'
+                  'class C implements Below {\n  @override\n'
+                  '  int k() => 1;\n}\n'
+                  'abstract class Again extends Between {}\n',
+              'ring2.dart':
+                  "import 'ring1.dart';\nabstract class Below extends A {\n"
+                  '  int k() => 1;\n}\n'
+                  'abstract class Between extends A {}\n'
+                  'abstract class Lowest extends Again {\n'
+                  '  int k() => 1;\n}\n',
+              'loop1.dart':
+                  "import 'loop2.dart';\n${q}class A extends B implements Q {}\n",
+              'loop2.dart': "import 'loop1.dart';\nclass B extends A {\n  int m() => 1;\n}\n",
+              'whole.dart': "${q}part 'part.dart';\n$own",
+              'part.dart':
+                  "part of 'whole.dart';\n\nabstract class A implements P, Q {}\n"
+                  'class B implements Q {}\n',
+            });
+          if (fromDep) {
+            t
+              ..summaries.add(p.join(dep.path, 'dep.sum'))
+              ..digests.add(p.join(dep.path, 'dep.digest'));
+          }
+          for (final (int step, String member) in const [
+            '',
+            "String m() => '';",
+            'int m() => 1;',
+            'int m();',
+            '',
+            'int get m => 1;',
+            'int m() => 1;',
+            'int m([int? more]) => 1;',
+            'num m() => 1;',
+            "String m() => '';",
+            '',
+          ].indexed) {
+            printOnFailure('step $step: $member');
+            final text = 'abstract mixin class Q {\n  $member\n}\n';
+            if (fromDep) {
+              await summarizeLibraries(dep, {'q.dart': text});
+            } else {
+              t.files['q.dart'] = text;
+            }
+            final _Run r = await runBoth(t, cache);
+            if (step > 0 && fine) {
+              expect(r.timing, matches('session=(hit|swapped)'));
+            }
+          }
+        },
+      );
+    }
+  }
+
   test('a session checks a changed file against the guard again, and keeps '
       'failing until it is fixed', () async {
     final AnalysisCache cache = newCache();
@@ -2441,6 +2534,51 @@ final class _Fake implements AnalysisSession {
   @override
   Future<void> dispose() async => disposed = true;
 }
+
+/// Classes whose findings depend on a member `m` of `Q`, or on there being none;
+/// `P` has one that gives an int.
+const _shapesBelow = [
+  'abstract class A implements P, Q {}',
+  'abstract class A extends Object with P implements Q {}',
+  'class A extends Object with P implements Q {}',
+  'class A with P, Q {}',
+  'class A implements Q {}',
+  'abstract class X implements Q {}\nclass A extends X {}',
+  'class A with Q {}',
+  'class A extends Object with Q {\n  int m() => 1;\n}',
+  'class A implements Q {\n  int m() => 1;\n}',
+  'class A extends Object with Q {\n  @override\n  int m() => 1;\n}',
+  'class A extends Object with Q {\n  @override\n  int m() => super.m();\n}',
+  'class A extends Object with Q {\n  int m = 1;\n}',
+  'class A extends Object with Q {\n  int f() => super.m();\n}',
+  'class A extends Object with Q {\n  int f() => m();\n}',
+  'abstract class A extends Object with Q {}\nint f(A a) => a.m();',
+  'abstract class A implements P, Q {\n  m();\n}',
+  'enum A with Q { x }',
+  'enum A with P implements Q { x }',
+  '''
+class R implements Q {
+  int m() => 1;
+}
+extension type A(R r) implements Q {}''',
+  'extension type A(Never r) implements P, Q {}',
+  'mixin A on P, Q {}',
+  'mixin A on Q {\n  int f() => super.m();\n}',
+  '''
+class N {
+  @override
+  dynamic noSuchMethod(Invocation i) => 1;
+}
+class A extends N implements Q {}''',
+  '''
+abstract class X implements Q {}
+abstract class A extends X implements P {}''',
+  '''
+abstract class A implements P, Q {}
+abstract class A2 extends A {
+  int k() => 1;
+}''',
+];
 
 /// The number after `[name]=` in a worker timing [line].
 int _count(String line, String name) =>
