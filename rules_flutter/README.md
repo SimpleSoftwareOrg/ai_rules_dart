@@ -2636,7 +2636,8 @@ Whole commands, `core` against `compiled`, on three or more hosted machines for 
 | | Linux | macOS |
 | --- | --- | --- |
 | First build and run, 1 test file | 5 to 8 s longer | 8 to 10 s longer |
-| First build and run, 15 test files | 1 to 2 s longer | 6 to 10 s longer |
+| First build and run, 15 test files | 1 to 2 s longer | 3 to 10 s longer |
+| First build and run, 30 test files | 1 to 6 s shorter | no clear difference |
 | First build and run, 100 test files | about 30 s shorter | about 30 s shorter |
 | One test after an edit | 2.06 s to 1.40 s | 0.55 s shorter (slow, uneven machines) |
 | 100 test files after an edit of a library they share | 95 s to 61 s | 116 s to 78 s |
@@ -2650,7 +2651,7 @@ Use `core`:
 
 - when you run the whole suite and the machine is short of memory (`consumer_low_ram.bazelrc` does it for you): Bazel runs about one test per CPU, and each needs 100 to 120 MB less (`--local_test_jobs=N` also runs fewer at once);
 - when most test files are plain `test()`: each tester holds over 100 MB less, for 0.07 s more;
-- on CI without a cache and with fewer than about 20 widget test files: the first build takes longer than the tests save.
+- on CI without a cache and with fewer than about 20 widget test files on Linux, or about 30 on macOS: the first build takes longer than the tests save. On macOS single runs differed by 10 s and more in both directions, up to 30 files; with 45 files `compiled` was about 7 s faster.
 
 `bazel build //...`, and a lint that builds everything, build the snapshot too: 252 MB, and a second one for tests that track widget creation. The setting has no effect with `--@rules_flutter//flutter:test_snapshot=false`, or on Windows, where Flutter's test engine only starts from the snapshot built into it.
 
