@@ -118,10 +118,20 @@ Future<void> main() async {
       return result;
     }
 
-    final vm = await call('getVM');
-    final isolates = (vm['isolates'] as List?) ?? const [];
-    if (isolates.isEmpty) fail('getVM listed no isolates');
-    final isolateId = (isolates.first as Map)['id'] as String;
+    // The service answers before the engine starts the app's isolate, so ask
+    // until it is listed, the app dies, or the deadline passes.
+    var isolates = const <Object?>[];
+    while (isolates.isEmpty) {
+      if (exitCode != null) {
+        fail('the app exited with code $exitCode before it had an isolate');
+      }
+      if (DateTime.now().isAfter(deadline)) {
+        fail('getVM listed no isolates for ${_overall.inSeconds}s');
+      }
+      final vm = await call('getVM');
+      isolates = (vm['isolates'] as List?) ?? const [];
+    }
+    final isolateId = (isolates.first! as Map)['id'] as String;
 
     // The service is up before the framework registers its extensions, so ask
     // until the profile one appears, the app dies, or the deadline passes.
