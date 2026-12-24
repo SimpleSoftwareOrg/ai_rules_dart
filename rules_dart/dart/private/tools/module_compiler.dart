@@ -671,11 +671,82 @@ mixin _ProductRecording on VmTarget {
   }
 }
 
-class _RecordingVmTarget extends VmTarget with _ProductRecording {
+/// Hides from the compile of a changed library what `--track-widget-creation`
+/// did to the libraries the front end reuses.
+///
+/// The tracker adds a parameter to the constructors of each widget class, and
+/// to widget factories, after the front end has inferred the types of all of a
+/// module's libraries. A library of the last compile has them already, so a
+/// tear-off of such a constructor (`WidgetA.new`) in a library that is compiled
+/// again had another type than in a compile from scratch. The parameters are
+/// taken off for as long as types are inferred.
+mixin _CreationLocationHiding on VmTarget {
+  /// The tracker's name for the parameter, private in the SDK's
+  /// `track_widget_constructor_locations.dart`.
+  static const _parameter = r'$creationLocationd_0dea112b090073317d4';
+
+  final List<void Function()> _hidden = [];
+
+  /// Takes the tracker's parameters off [libraries].
+  void hideCreationLocations(Iterable<Library> libraries) {
+    void hide(FunctionNode function) {
+      if (hideNamedParameter(function, _parameter) case final show?) {
+        _hidden.add(show);
+      }
+    }
+
+    for (final library in libraries) {
+      for (final Procedure procedure in library.procedures) {
+        hide(procedure.function);
+      }
+      for (final Class declared in library.classes) {
+        for (final Constructor constructor in declared.constructors) {
+          hide(constructor.function);
+        }
+        for (final Procedure procedure in declared.procedures) {
+          if (procedure.isFactory) hide(procedure.function);
+        }
+      }
+    }
+  }
+
+  /// Puts back what [hideCreationLocations] took off.
+  void showCreationLocations() {
+    for (final show in _hidden) {
+      show();
+    }
+    _hidden.clear();
+  }
+
+  @override
+  void performPreConstantEvaluationTransformations(
+    Component component,
+    CoreTypes coreTypes,
+    List<Library> libraries,
+    DiagnosticReporter diagnosticReporter, {
+    void Function(String msg)? logger,
+    ChangedStructureNotifier? changedStructureNotifier,
+  }) {
+    // Types are inferred; the tracker and the constant evaluator read them.
+    showCreationLocations();
+    super.performPreConstantEvaluationTransformations(
+      component,
+      coreTypes,
+      libraries,
+      diagnosticReporter,
+      logger: logger,
+      changedStructureNotifier: changedStructureNotifier,
+    );
+  }
+}
+
+class _RecordingVmTarget extends VmTarget
+    with _ProductRecording, _CreationLocationHiding {
   _RecordingVmTarget(super.flags);
 }
 
-class _RecordingFlutterTarget extends FlutterTarget with _ProductRecording {
+class _RecordingFlutterTarget extends FlutterTarget
+    with _ProductRecording, _CreationLocationHiding {
   _RecordingFlutterTarget(super.flags);
 }
 
@@ -1588,7 +1659,11 @@ class Compiler {
   }) async {
     final Uri base = Uri.base;
     final Uri platform = _fileUri(r.platform!, base);
-    final Uri packages = _fileUri(r.packages!, base);
+    // Not [_fileUri]: the front end reads the package config again only when
+    // it is given another `Uri` object. With the one of the last request, a
+    // module compiled twice in a row got the language versions and roots its
+    // packages had the first time.
+    final Uri packages = base.resolveUri(Uri.file(r.packages!));
     final declared = <Uri>{
       platform,
       packages,
@@ -1864,7 +1939,6 @@ class Compiler {
       if (module != null) {
         state = _reuseModule(
           module.state,
-          packages,
           fileSystem,
           newTarget(),
           outlines,
@@ -1927,6 +2001,10 @@ class Compiler {
         if (message.severity == fe.CfeSeverity.error) errors.add(message);
       };
       final compiler = state.incrementalCompiler!;
+      final target = state.options.target! as _CreationLocationHiding;
+      if (module != null && r.trackWidgetCreation) {
+        target.hideCreationLocations(module.libraries);
+      }
       final IncrementalCompilerResult result;
       // The libraries the front end reuses read the environment in the
       // compiles that built them, which the kept module recorded.
@@ -1945,6 +2023,7 @@ class Compiler {
           trackNeededDillLibraries: true,
         );
       } finally {
+        target.showCreationLocations();
         state.options.onDiagnostic = null;
         if (recorder != null) {
           recorder.armed = false;
@@ -2275,7 +2354,7 @@ class Compiler {
           : null;
       _Written? written;
       await compiler.context.runInContext((_) async {
-        _makeStable(component, compiled);
+        _makeStable(component, compiled, fileOf);
         if (!r.entry) component.setMainMethodAndMode(null, true);
         if (linkedMainProcedure != null) {
           component.setMainMethodAndMode(linkedMainProcedure.reference, true);
@@ -3000,11 +3079,10 @@ class Compiler {
   /// source the state compiled, and hands the front end its dependency
   /// outlines to load once more, which invalidates every library it
   /// compiled before too (`_invalidateNotKeptUserBuilders`). The outlines
-  /// are those it loaded, so it keeps them; the caller invalidates the
-  /// sources that changed.
+  /// are those it loaded, so it keeps them, and the package config it read;
+  /// the caller invalidates the sources that changed.
   fe.InitializedCompilerState _reuseModule(
     fe.InitializedCompilerState state,
-    Uri packages,
     FileSystem fileSystem,
     Target target,
     List<Uri> outlines,
@@ -3013,9 +3091,7 @@ class Compiler {
     for (final WorkerInputComponent input in cache.values) {
       input.component.adoptChildren();
     }
-    state.options
-      ..packagesFileUri = packages
-      ..fileSystem = fileSystem;
+    state.options.fileSystem = fileSystem;
     state.processedOpts.clearFileSystemCache();
     adoptModularCompatibility(state.options.target!, target);
     final fromDill = <Uri, Uri>{};
@@ -4629,7 +4705,15 @@ Uint8List _nativeAssetsKernel(String path) {
 /// outline's, were named when they were read, and sorting and naming every
 /// library of the closure cost each request time in proportion to the
 /// closure, not to the module.
-void _makeStable(Component component, List<Library> compiled) {
+///
+/// The constructors a file's constants call are sorted too: the front end lists
+/// them as it evaluates the constants, and a constant that another library
+/// reads is evaluated earlier when that library is compiled as well.
+void _makeStable(
+  Component component,
+  List<Library> compiled,
+  Uri Function(Uri) fileOf,
+) {
   final Set<Library> mine = compiled.toSet();
   final List<Library> all = component.libraries;
   final List<int> slots = [
@@ -4650,6 +4734,13 @@ void _makeStable(Component component, List<Library> compiled) {
   for (final Library library in sorted) {
     library.additionalExports.sort();
     library.problemsAsJson?.sort();
+    for (final Uri file in Compiler._filesOf(library, fileOf)) {
+      final Source? source = component.uriToSource[file];
+      if (source?.constantCoverageConstructors case final constructors?) {
+        final List<Reference> inOrder = constructors.toList()..sort();
+        source!.constantCoverageConstructors = inOrder.toSet();
+      }
+    }
   }
 }
 
