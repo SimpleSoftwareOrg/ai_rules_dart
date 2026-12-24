@@ -71,7 +71,7 @@
 #     the repo contents cache)
 #   e2e-windows:         (main and dispatches only, never on pull requests) hello_world (including its Android
 #     targets without `no-windows-ci` and its lockfile check), windows_example, and plugin_example's
-#     windows_bundle_build_test (Windows), and other_line's and oldest_line's widget tests and web builds
+#     windows_bundle_build_test (Windows), codegen's l10n_test, and other_line's and oldest_line's widget tests and web builds
 #     (their Android targets stay on Linux in e2e-linux-android)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
@@ -1848,7 +1848,7 @@ jobs:
           while IFS= read -r f; do
             case "$f" in
               # Shared e2e helpers and the workspaces the Windows job builds.
-              rules_flutter/e2e/_*|rules_flutter/e2e/hello_world/*|rules_flutter/e2e/windows_example/*|rules_flutter/e2e/plugin_example/*|rules_flutter/e2e/other_line/*|rules_flutter/e2e/oldest_line/*)
+              rules_flutter/e2e/_*|rules_flutter/e2e/hello_world/*|rules_flutter/e2e/windows_example/*|rules_flutter/e2e/plugin_example/*|rules_flutter/e2e/codegen/*|rules_flutter/e2e/other_line/*|rules_flutter/e2e/oldest_line/*)
                 echo "windows-relevant: $f"; relevant=true ;;
               # Docs, agent notes, the other module's e2e workspaces and tests that run on
               # no Windows job, the other workflows, and this module's other e2e workspaces.
@@ -2113,6 +2113,13 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:windows_bundle_build_test --test_output=errors
+      # gen-l10n from an l10n.yaml, compiled into a test: the tool names what it wrote with backslashes (#1626).
+      - name: bazel test //:l10n_test (e2e/codegen)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/codegen
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:l10n_test --test_output=errors
       # The listed line that is not the default (Flutter 3.50.1, Dart 3.14.0;
       # the default is 3.47.7): its Windows archives are fetched only here. The widget test and the release web
       # build run; its Android targets (a debug and a release APK) and the Linux

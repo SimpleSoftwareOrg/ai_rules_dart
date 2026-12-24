@@ -1176,17 +1176,19 @@ Future<void> _genL10n(Environment environment, ArgResults args) async {
         .childFile('gen_l10n_inputs_and_outputs.json')
         .readAsStringSync(),
   ) as Map<String, Object?>;
+  // With slashes on Windows too, as the build names them.
+  String slashes(String path) => fs.path.split(path).join('/');
   final Set<String> written = <String>{
     for (final String output
         in (record['outputs']! as List<Object?>).cast<String>())
-      fs.path.relative(output, from: project),
+      slashes(fs.path.relative(output, from: project)),
   };
   final List<String> expected = args.multiOption('output');
   // The record lists the untranslated messages file only when there are no
   // untranslated messages; the file is written either way.
   if (untranslated != null &&
       fs.isFileSync(fs.path.join(project, untranslated))) {
-    written.add(fs.path.normalize(untranslated));
+    written.add(slashes(fs.path.normalize(untranslated)));
   }
   final List<String> missing = <String>[
     for (final rel in expected)
