@@ -15,6 +15,7 @@ void main() {
     expect(lru.put('b', 'B', 100 * mb), isEmpty);
     expect(lru.put('c', 'C', 100 * mb), isEmpty);
     expect(lru.keys, ['a', 'b', 'c']);
+    expect(lru.entries.last, (value: 'C', bytes: 100 * mb));
     expect(lru.totalBytes, 300 * mb);
   });
 

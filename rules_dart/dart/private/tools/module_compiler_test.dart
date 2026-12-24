@@ -4177,6 +4177,8 @@ final used = api();
           '--keep-module-min-sources=0',
           '--keep-edited-min-sources=1',
           '--evict-others-above-mb=100',
+          // Too little for the budget to grow.
+          '--machine-mb-for-test=800',
         ],
       );
       for (final (String out, String rss) in const [
@@ -4207,6 +4209,144 @@ final used = api();
         'module-kept',
         'fresh',
       ]);
+    });
+
+    group('with a memory budget', () {
+      late Map<String, String> files;
+
+      setUp(() {
+        final series = EditSeries(1, 5);
+        writeAll(series.dependency());
+        _compile(_digestArgs('kdep'));
+        files = series.sources();
+        writeAll(files);
+      });
+
+      String machine(int megabytes) => '--machine-mb-for-test=$megabytes';
+      String each(int megabytes) =>
+          '--module-kb-per-source=${(megabytes << 10) ~/ files.length + 1}';
+
+      Future<_Worker> start(List<String> flags) => _Worker.start(
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=1',
+          '--evict-others-above-mb=1000',
+          '--max-rss-mb=1100',
+          machine(80000),
+          each(250),
+          ...flags,
+        ],
+      );
+
+      Future<void> send(_Worker worker, List<String> args, int rss) async {
+        final ({int exitCode, String output}) result = await worker.request([
+          ...args,
+          '--rss-mb-for-test',
+          '$rss',
+        ]);
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      // Edits of two modules that take turns, as an edit of an app's library
+      // compiles both.
+      Future<void> turns(_Worker worker, int rss) async {
+        for (var i = 0; i < 4; i++) {
+          await send(
+            worker,
+            request(i.isEven ? 'one' : 'two', files.keys),
+            rss,
+          );
+        }
+      }
+
+      /// Whether both stay kept in a process that holds [rss] megabytes, and
+      /// for how many the worker says that it had room.
+      Future<(bool, String?)> after(int rss, List<String> flags) async {
+        final _Worker worker = await start(flags);
+        await turns(worker, 50);
+        await turns(worker, rss);
+        expect(await worker.close(), 0);
+        return (
+          states(worker).sublist(4).every((state) => state == 'module-kept'),
+          RegExp(r'and (\d+) MB for the modules').firstMatch(worker.log)?[1],
+        );
+      }
+
+      test('it grows by what the kept modules cost', () async {
+        expect(await after(1450, []), (true, null));
+        expect(await after(1550, []), (false, '500'));
+      });
+
+      test('by the size of two apps at most', () async {
+        expect(await after(1700, [each(600)]), (true, null));
+        expect(await after(1800, [each(600)]), (false, '768'));
+      });
+
+      test('to an eighth of the memory of the machine at most', () async {
+        expect(await after(1250, [machine(10400)]), (true, null));
+        expect(await after(1350, [machine(10400)]), (false, '300'));
+        expect(await after(1050, [machine(8000)]), (false, null));
+      });
+
+      test('not when the user set one', () async {
+        expect(await after(1050, ['--max-rss-mb=1100']), (false, null));
+        expect(await after(1050, ['--evict-others-above-mb=1000']), (
+          false,
+          null,
+        ));
+      });
+
+      test('not in a worker for big modules', () async {
+        expect(
+          await after(1050, [
+            '--keep-module-min-sources=1',
+            '--module-budget-mb=2000',
+          ]),
+          (false, null),
+        );
+      });
+
+      test('not for a module that costs as much by itself', () async {
+        expect(await after(1050, [each(1000)]), (false, null));
+      });
+
+      // The compile of a module may add less to the process than it holds.
+      test('by 1.5 MB for each source at least', () async {
+        files = EditSeries(1, 90).sources();
+        writeAll(files);
+        final (bool _, String? room) = await after(1800, [
+          '--module-kb-per-source=1',
+        ]);
+        expect(int.parse(room!), greaterThanOrEqualTo(files.length * 3));
+      });
+
+      test('and what it grew by goes before a huge module compiles', () async {
+        _write('kseq/lib/small.dart', 'int small() => 0;\n');
+        _write('kdep/lib/more.dart', '// ${'x' * 11000000}\n');
+        for (final (String between, int rss, bool dropped) in const [
+          ('kseq', 1450, false),
+          ('kdep', 950, false),
+          ('kdep', 1450, true),
+        ]) {
+          final _Worker worker = await start([]);
+          await turns(worker, 50);
+          await send(worker, _digestArgs(between, out: 'cold'), rss);
+          await turns(worker, 50);
+          expect(await worker.close(), 0);
+          final why = '$between at $rss MB: ${worker.log}';
+          expect(
+            states(worker)[4],
+            dropped ? isNot('module-kept') : 'module-kept',
+            reason: why,
+          );
+          expect(
+            worker.log,
+            contains(dropped ? ' MB, over 1000, before a ' : ''),
+            reason: why,
+          );
+        }
+      });
     });
 
     test('writes what a compile from scratch writes, over a random series of '

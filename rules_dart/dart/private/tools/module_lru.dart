@@ -32,6 +32,9 @@ class ModuleLru<V> {
   /// The ids kept, least recently used first.
   Iterable<String> get keys => _entries.keys;
 
+  /// The modules kept with what each costs, least recently used first.
+  Iterable<LruEntry<V>> get entries => _entries.values;
+
   bool get isEmpty => _entries.isEmpty;
 
   int get length => _entries.length;

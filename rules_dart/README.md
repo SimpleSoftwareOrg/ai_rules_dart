@@ -1574,12 +1574,25 @@ Both run as persistent workers that keep state between requests:
 
 - The module compiler keeps the front end's state for the last two targets and
   environments (target platform, widget-creation tracking, experiments,
-  defines) with the outlines it loaded. Over 2048 MB after a request it drops
-  the states of the other targets and environments, never the one it is
-  using. Set another threshold with
+  defines) with the outlines it loaded. Over 1,024 MB after a request
+  (`DartKernelBig`: 2,048 MB) it drops the states of the other targets and
+  environments, never the one it is using. Set another threshold with
   `--worker_extra_flag=DartKernel=--evict-others-above-mb=N`, or none with
-  `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
-  it the worker drops the state in use too, so the next request starts over.
+  `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget (1,536
+  MB, `DartKernelBig`: 3,072 MB): over it the worker drops the state in use
+  too, so the next request starts over.
+- While a `DartKernel` worker keeps modules you edit (below), both budgets grow
+  by what those modules cost: by 768 MB at most, which is what an app of 260
+  libraries needs, and the first to an eighth of the machine's memory at most.
+  An app's library is compiled twice when the app has a version, and with a fixed
+  budget each edit dropped the state that the next one needed (Zulip's debug
+  APK: 2.4 to 2.9 s after an edit, and 1.4 to 1.7 s now). With 8 GB of memory
+  nothing grows; with 16 GB or more the two workers of `consumer.bazelrc` hold at
+  most 4.6 GB after their requests, in place of 3 GB. A container's memory limit
+  counts as the machine's. Nothing grows for a module that may need 1 GB by
+  itself (683 sources, or 10 MB of text), and what other modules got is freed
+  before such a module compiles; nor for `DartKernelBig`, for a budget you set
+  yourself, and so not with `consumer_low_ram.bazelrc`.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that

@@ -255,6 +255,15 @@ dart_test(
     deps = ["@ext_pub_deps//:test"],
 )
 
+# The memory of the machine, which bounds how much a worker keeps.
+dart_test(
+    name = "machine_memory_test",
+    size = "small",
+    srcs = ["machine_memory.dart"],
+    main = "machine_memory_test.dart",
+    deps = ["@ext_pub_deps//:test"],
+)
+
 # The worker loop the module compiler serves with: concurrent requests keep
 # their own ids, and a cancelled request is answered as cancelled.
 dart_test(
@@ -921,6 +930,7 @@ filegroup(
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
         "library_names.dart",
+        "machine_memory.dart",
         "module_closure.dart",
         "module_compiler.dart",
         "module_env.dart",

@@ -73,7 +73,9 @@
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
-// For each flag the last one given wins, and 0 sets no budget.
+// For each flag the last one given wins, and 0 sets no budget. In a worker that
+// keeps only modules that are being edited, both budgets grow by what those
+// cost, where the machine has the memory (see [Compiler._roomForKeptMb]).
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
@@ -140,6 +142,7 @@ import 'lib/layering_message.dart';
 import 'lib/worker_protocol.dart';
 import 'lib/worker_timing.dart';
 import 'library_names.dart';
+import 'machine_memory.dart';
 import 'module_closure.dart';
 import 'module_env.dart';
 import 'module_lru.dart';
@@ -1042,6 +1045,8 @@ class Compiler {
     this.startFlags = const [],
     this.maxRssMb,
     this.evictOthersAboveMb,
+    this.ownBudgets = false,
+    this.machineMbForTest,
     this.timing = false,
     this.depEditSeed = false,
     this.verifyDepEdit = false,
@@ -1139,6 +1144,96 @@ class Compiler {
   /// Over this many megabytes after a request, the states of other targets
   /// and environments and idle kept modules are dropped, never the one in use.
   final int? evictOthersAboveMb;
+
+  /// Whether the user set one of the two budgets, in place of the rules'. Then
+  /// neither grows.
+  final bool ownBudgets;
+
+  /// The machine's memory in megabytes, in place of what the system says
+  /// (`--machine-mb-for-test=N`).
+  final int? machineMbForTest;
+
+  late final int? _machineMb =
+      machineMbForTest ??
+      switch (machineMemoryBytes()) {
+        final int bytes => bytes >> 20,
+        null => null,
+      };
+
+  /// How many megabytes more than its two budgets a worker may hold for the
+  /// modules it keeps while they are being edited.
+  ///
+  /// The budgets are for the shared states, which grow with a build. An edit of
+  /// an app's library compiles it twice (see [defaultEditedBudgetMb]), and in an
+  /// app of 260 libraries both states and the shared one took 1,320 MB: over the
+  /// budget each request dropped the state the next one needed, which cost 1 s
+  /// of 2.5 for each edit. So the budgets grow by what the kept modules cost
+  /// ([_costKb]). A build that compiles each module once keeps none, and holds
+  /// what it held.
+  ///
+  /// They grow by [_mostRoomMb] at most, and [evictOthersAboveMb] to an eighth
+  /// of the machine's memory: with 8 GB nothing grows. Nor does it for a module
+  /// that costs as much as the budget by itself, and all of it goes before such
+  /// a module compiles ([_makeRoomFor]): what a huge module takes is not added
+  /// to what the worker holds for others.
+  int _roomForKeptMb() {
+    final int? budget = _growingBudgetMb;
+    if (budget == null || _modules.isEmpty) return 0;
+    var cost = 0;
+    for (final LruEntry<_ModuleState> kept in _modules.entries) {
+      final int kb = max(kept.bytes >> 10, kept.value.costKb);
+      if (kb >> 10 >= budget) return 0;
+      cost += kb;
+    }
+    final int most = min((_machineMb ?? 0) ~/ 8 - budget, _mostRoomMb);
+    return max(0, min(cost >> 10, most));
+  }
+
+  /// The budget that grows, or null in a worker where none does.
+  int? get _growingBudgetMb => ownBudgets || keepModuleMinSources > 0
+      ? null
+      : evictOthersAboveMb ?? maxRssMb;
+
+  /// What the two states of an app of 260 libraries need: 620 to 780 MB with a
+  /// part of their garbage.
+  static const _mostRoomMb = 768;
+
+  /// What a state of [r]'s own costs at least, in kilobytes, by the number of
+  /// its sources and by their text (3.5 MB and up to 390 MB in that app).
+  ///
+  /// What its first compile added to the process is too low when that had room
+  /// left from a build just before, and leaves out the garbage between two
+  /// collections.
+  int _costKb(Request r) {
+    var text = 0;
+    for (final String path in r.inputSources) {
+      text += max(0, FileStat.statSync(path).size);
+    }
+    return max(r.inputSources.length * 1536, text ~/ 10);
+  }
+
+  /// Drops every other state before [r]'s module compiles, if the process holds
+  /// more than its budget and the module may cost as much by itself.
+  void _makeRoomFor(Request r) {
+    final int? budget = _growingBudgetMb;
+    if (budget == null || _modules.isEmpty) return;
+    final int held = r.rssMbForTest ?? ProcessInfo.currentRss >> 20;
+    if (held <= budget || _costKb(r) >> 10 < budget) return;
+    final reason =
+        'max-rss: the worker held $held MB, over $budget, before a compile that '
+        'needs as much';
+    for (final String key in _modules.keys.toList()) {
+      if (key == r.output) continue;
+      _edits.evicted(key);
+      _dropModule(key, reason);
+    }
+    for (final String key in _states.keys.toList()) {
+      if (key != r.stateKey) _drop(key, reason);
+    }
+    _clearKernelDummies();
+    compactHeap();
+    _timing?.fact('dropped', 'before');
+  }
 
   /// Whether each request writes its timing line to stderr.
   final bool timing;
@@ -1307,8 +1402,9 @@ class Compiler {
   /// [evictOthersAboveMb], the states of other targets and environments and
   /// idle kept modules are dropped, and the one in use stays. Over [maxRssMb]
   /// they are dropped too, and the request's own when it is the only one kept:
-  /// a worker over that budget with one state starts over. With [timing] the
-  /// request's timing line goes to stderr.
+  /// a worker over that budget with one state starts over. Both budgets grow
+  /// by [_roomForKeptMb]. With [timing] the request's timing line goes to
+  /// stderr.
   Future<int> compile(
     List<String> rawArgs,
     Map<String, Uint8List> digests,
@@ -1331,16 +1427,21 @@ class Compiler {
           : hard != null || soft != null || timing != null
           ? ProcessInfo.currentRss
           : 0;
+      final int room =
+          hard != null && rss > hard << 20 || soft != null && rss > soft << 20
+          ? _roomForKeptMb()
+          : 0;
       final ({String flag, int megabytes, bool inUse})? over =
-          hard != null && rss > hard << 20
+          hard != null && rss > (hard + room) << 20
           ? (flag: '--max-rss-mb', megabytes: hard, inUse: true)
-          : soft != null && rss > soft << 20
+          : soft != null && rss > (soft + room) << 20
           ? (flag: '--evict-others-above-mb', megabytes: soft, inUse: false)
           : null;
       if (over != null) {
         final reason =
             'max-rss: the worker held ${rss >> 20} MB after a request, over '
-            '${over.flag}=${over.megabytes}';
+            '${over.flag}=${over.megabytes}'
+            '${room > 0 ? ' and $room MB for the modules it keeps' : ''}';
         // A request on a kept module uses no shared state. Both `--max-rss-mb`
         // and `--evict-others-above-mb` drop idle shared states and idle kept
         // modules; only `--max-rss-mb` drops the state or kept module in use
@@ -1460,6 +1561,7 @@ class Compiler {
           : '${request.output}';
       final String key = _stateKey = request.stateKey;
       _rssMbForTest = request.rssMbForTest;
+      _makeRoomFor(request);
       final List<String> served = [...?_served[key]];
       final first = StringBuffer();
       final Object error;
@@ -2774,6 +2876,7 @@ class Compiler {
             usesOf ?? const {},
             EnvReads()..add(_envReads),
             ownKey: ownKey ?? '',
+            costKb: _growingBudgetMb == null ? 0 : _costKb(r),
             seeded: module?.seeded ?? false,
             inputs: {
               for (final Uri dill in outlines) dill: inputDigests[dill]!,
@@ -5696,6 +5799,8 @@ int? _moduleBudgetFromEnvironment() {
 Future<void> main(List<String> argv) async {
   int? maxRssMb;
   int? evictOthersAboveMb;
+  int? machineMbForTest;
+  final budgetsGiven = <String>[];
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
   int? moduleBudgetMb = _moduleBudgetFromEnvironment();
@@ -5724,10 +5829,14 @@ Future<void> main(List<String> argv) async {
     } else if (arg.startsWith('--dep-edit-rule=')) {
       depEditRule = arg.substring('--dep-edit-rule='.length);
     } else if (arg.startsWith('--max-rss-mb=')) {
+      budgetsGiven.add('--max-rss-mb');
       maxRssMb = _megabytes(arg);
     } else if (arg.startsWith('--evict-others-above-mb=')) {
       // The last one wins: a `--worker_extra_flag` comes after the rules'.
+      budgetsGiven.add('--evict-others-above-mb');
       evictOthersAboveMb = _megabytes(arg);
+    } else if (arg.startsWith('--machine-mb-for-test=')) {
+      machineMbForTest = _megabytes(arg);
     } else if (arg.startsWith('--keep-module-min-sources=')) {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-edited-min-sources=')) {
@@ -5767,6 +5876,9 @@ Future<void> main(List<String> argv) async {
     startFlags: args,
     maxRssMb: maxRssMb,
     evictOthersAboveMb: evictOthersAboveMb,
+    // The rules give each once, so a second is a `--worker_extra_flag`.
+    ownBudgets: budgetsGiven.toSet().length < budgetsGiven.length,
+    machineMbForTest: machineMbForTest,
     timing: timing,
     depEditSeed: depEditSeed,
     verifyDepEdit: verifyDepEdit,
@@ -5908,6 +6020,7 @@ class _ModuleState {
     this.uses,
     this.env, {
     this.ownKey = '',
+    this.costKb = 0,
     this.seeded = false,
     this.inputs = const {},
   });
@@ -5920,6 +6033,9 @@ class _ModuleState {
   /// libraries it holds from kernels are entry points by their library, not
   /// by each source.
   final bool seeded;
+
+  /// What the state costs at least (see [Compiler._costKb]).
+  final int costKb;
 
   /// What the module's compile depends on but its own sources.
   final String key;
