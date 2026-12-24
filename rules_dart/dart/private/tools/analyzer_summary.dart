@@ -2996,8 +2996,9 @@ String _analyzeSalt(
     summaryDigests: summaryDigests,
   );
   // Entries written with fine-grained dependencies carry the requirements
-  // they were checked against; kept apart.
-  return '$base/analyze${fine ? '/fine' : ''}';
+  // they were checked against; kept apart. The 2: entries of earlier versions
+  // do not say all they depend on (see `_InterfacesOfChecked`).
+  return '$base/analyze${fine ? '/fine2' : ''}';
 }
 
 /// What an analyze request opened, for a session to keep.
