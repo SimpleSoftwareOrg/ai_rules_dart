@@ -94,12 +94,15 @@ build or a test, when:
 
 | Date | Flag | Old default | New default | Why |
 | --- | --- | --- | --- | --- |
-| 2026-12-24 | `@rules_flutter//flutter:test_snapshot_kind` | `"core"` | `"auto"` | Widget tests start faster and take more memory; the same passes, failures, golden pixels and coverage. On macOS `"auto"` is `"core"` again from 1.9.1 on: tests crashed at startup on some Macs |
+| 2026-12-24 | `@rules_flutter//flutter:test_snapshot_kind` | `"core"` | `"auto"` | Widget tests start faster and take more memory; the same passes, failures, golden pixels and coverage |
 
 The table may name a change before a release has it. A difference in results found later is a bug of the new default and
 turns it back.
 
 To go back, set the old value, for example `build --@rules_flutter//flutter:test_snapshot_kind=core` in `.bazelrc`.
+
+On macOS `test_snapshot_kind` is always `"core"` again from rules_flutter 1.9.1 on: with 1.9.0, tests crashed at startup
+on some Macs.
 
 ### Breaking changes
 
