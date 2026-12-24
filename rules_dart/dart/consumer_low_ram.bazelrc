@@ -9,12 +9,6 @@
 # mnemonic to 1 instance (2 for the small analyzer pool), and tightens
 # worker-internal caches and session pools.
 #
-# Flutter projects add this line to their own `.bazelrc`, which saves 100 to
-# 175 MB for each running widget test. It is not set here, because the label
-# resolves only in a workspace that calls the module `rules_flutter`:
-#
-#   build --@rules_flutter//flutter:test_snapshot_kind=core
-#
 # No setting here relaxes a gate, a lockfile mode, sandboxing, hermeticity or
 # a checksum.
 
@@ -31,6 +25,13 @@ startup --host_jvm_args=-Xmx1536m
 # each small command regrows the heap (12.8k files, #1412).
 startup --host_jvm_args=-XX:MaxHeapFreeRatio=20
 startup --host_jvm_args=-XX:MinHeapFreeRatio=5
+
+# Start each `flutter_test` from the framework loaded, not compiled: 100 to
+# 175 MB less for each running widget test, which starts slower. rules_flutter
+# reads this feature; pure Dart projects have nothing that does. An explicit
+# `--@rules_flutter//flutter:test_snapshot_kind` wins, and
+# `--features=-low_memory_tests` turns it off.
+common --features=low_memory_tests
 
 # Evict idle workers and shrink busy pools above 3,072 MB total worker RSS.
 common --experimental_total_worker_memory_limit_mb=3072

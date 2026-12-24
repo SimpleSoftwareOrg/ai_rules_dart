@@ -377,6 +377,34 @@ _macos_core_test = _make_snapshot_test(
     },
 )
 
+_linux_low_memory_test = _make_snapshot_test(
+    _snapshot_core_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        "//command_line_option:features": ["low_memory_tests"],
+    },
+)
+
+_linux_compiled_low_memory_test = _make_snapshot_test(
+    _snapshot_enabled_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        "//command_line_option:features": ["low_memory_tests"],
+        str(Label("//flutter:test_snapshot_kind")): "compiled",
+    },
+)
+
+_macos_low_memory_test = _make_snapshot_test(
+    _snapshot_core_impl,
+    {
+        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:macos_arm64"))],
+        "//command_line_option:features": ["low_memory_tests"],
+    },
+)
+
 _compiled_flag_disabled_test = _make_snapshot_test(
     _snapshot_disabled_impl,
     {
@@ -455,6 +483,21 @@ def flutter_test_snapshot_test_suite(name):
         size = "small",
         target_under_test = ":_snapshot_fixture_test",
     )
+    _linux_low_memory_test(
+        name = name + "_linux_low_memory",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _linux_compiled_low_memory_test(
+        name = name + "_linux_compiled_low_memory",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
+    _macos_low_memory_test(
+        name = name + "_macos_low_memory",
+        size = "small",
+        target_under_test = ":_snapshot_fixture_test",
+    )
     _windows_module_test(
         name = name + "_windows_module",
         size = "small",
@@ -527,6 +570,9 @@ def flutter_test_snapshot_test_suite(name):
             ":" + unit_suite,
             ":" + name + "_linux_default",
             ":" + name + "_macos_default",
+            ":" + name + "_linux_low_memory",
+            ":" + name + "_linux_compiled_low_memory",
+            ":" + name + "_macos_low_memory",
             ":" + name + "_windows_module",
             ":" + name + "_windows_compiled_module",
             ":" + name + "_flag_disabled",

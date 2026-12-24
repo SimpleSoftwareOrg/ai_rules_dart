@@ -24,8 +24,8 @@ that test until the list says the same. The rule it applies:
   `bazel run @rules_flutter//tools/update_goldens`, `bazel run @rules_dart//dart/pub/plan`), `bzl_library` targets
   and exported files.
 - **Build features**: the features a rule reads, which you turn on or off with `--features` or
-  `package(features = ...)`, such as `dart_layering_check`, `dart_hook_minimum_os_check`, `analyze_size` and
-  `flutter_registrant_check`.
+  `package(features = ...)`, such as `dart_layering_check`, `dart_hook_minimum_os_check`, `analyze_size`,
+  `flutter_registrant_check` and `low_memory_tests`.
 - **Gazelle**: the directives of the Dart Gazelle plugin, and the plugin's label `@rules_dart//gazelle/dart`, which
   stays in `rules_dart` for all of 1.x (`rules_dart/docs/adr/0007-gazelle-plugin-in-the-core-module.md`).
 - **Made when a repository is fetched**, so not in the list but public all the same: the macros of a pin's repository

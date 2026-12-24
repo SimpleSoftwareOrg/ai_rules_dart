@@ -1333,7 +1333,9 @@ def _snapshot_kind(ctx):
         return kind
 
     # The VM reports more of the framework's own functions from `compiled`, so coverage that counts them would differ.
-    return "core" if ctx.configuration.coverage_enabled else "compiled"
+    # `low_memory_tests` is a feature, not a flag, so that rules_dart's `consumer_low_ram.bazelrc`, which pure Dart
+    # projects import too, can turn it on.
+    return "core" if ctx.configuration.coverage_enabled or "low_memory_tests" in ctx.features else "compiled"
 
 def _snapshot_enabled(ctx):
     flag = getattr(ctx.attr, "_test_snapshot", None)

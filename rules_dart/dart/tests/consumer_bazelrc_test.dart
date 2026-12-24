@@ -129,6 +129,7 @@ void main(List<String> args) {
         'startup --host_jvm_args=-Xmx1536m',
         'startup --host_jvm_args=-XX:MaxHeapFreeRatio=20',
         'startup --host_jvm_args=-XX:MinHeapFreeRatio=5',
+        'common --features=low_memory_tests',
         'common --experimental_total_worker_memory_limit_mb=3072',
         'common --experimental_shrink_worker_pool',
         'common --experimental_worker_metrics_poll_interval=2s',
