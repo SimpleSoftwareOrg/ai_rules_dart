@@ -203,7 +203,8 @@ and take `apple_model.pin`, `flutter_apple_pin` and `apple_model.json` out.
 
 To go back, or to stay on pods until a plugin is ready, set `enable-swift-package-manager: false` under
 `flutter: config:`, take `swiftpm_model` out of both calls, delete `swiftpm_model.json`, and run `flutter pub get` and
-`bazel run //:apple_pin`. A plugin that has only a `Package.swift` cannot go back; stock refuses that as well.
+`bazel run //:apple_pin`. With that file go the Swift packages of the app's own Xcode project (`extra_products`): bring
+those in another way, for example as pods. A plugin that has only a `Package.swift` cannot go back; stock refuses that as well.
 
 ### One SDK, one model
 

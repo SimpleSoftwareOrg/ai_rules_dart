@@ -981,7 +981,8 @@ def without_pod_error(app, model, plugins, swiftpm_pin):
     names = ", ".join(plugins)
     if swiftpm_pin:
         return ("flutter_ios_app: %s: in neither model: %s. CocoaPods installed no pod (%s), as for every plugin with a " +
-                "`Package.swift`, and swiftpm_model.json does not have it yet. Next, on a Mac: `bazel run %s`. (%s)") % (
+                "`Package.swift`, and swiftpm_model.json does not have it yet. Next, on a Mac: `bazel run %s`. (%s) Only a plugin with neither a " +
+                "podspec nor a `Package.swift`, which a stock build does not register either, belongs in `exclude_plugins`.") % (
             app,
             names,
             model,
