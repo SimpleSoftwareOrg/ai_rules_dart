@@ -87,13 +87,14 @@ def apple_model_hub_targets(name, hub):
             deps = by_configuration({c: [hub["labels"][p] for p in pods] for c, pods in target["pods"].items()}),
         )
 
-def app_frameworks(repository, frameworks):
+def app_frameworks(repository, frameworks, kept = {}):
     """The pods' frameworks an app embeds, by the build's mode.
 
     Debug keeps CocoaPods' own linkage: a pod CocoaPods links dynamically is a framework of the
     bundle. Profile and Release link every pod statically into the app's binary, as CocoaPods does
     with `use_frameworks! :linkage => :static`: no pod framework is embedded, and a pod's resource
-    bundles land at the root of the app, where code linked into the app binary finds them.
+    bundles land at the root of the app, where code linked into the app binary finds them. The pods
+    of FFI plugins stay frameworks there too: their Dart code opens them by name.
     Vendored dynamic frameworks are not pod frameworks: they travel as dependencies of their pod's
     library and are embedded in every mode.
 
@@ -101,14 +102,15 @@ def app_frameworks(repository, frameworks):
         repository: The hub repository, as the start of a label (`@@name//:`).
         frameworks: A dict of CocoaPods' configurations (`Debug`, `Profile`, `Release`) to the
             pods it links as dynamic frameworks in each.
+        kept: A dict of the configurations to those of them that are frameworks in every mode.
 
     Returns:
         The labels of the frameworks; a `select` over the mode when the debug list is not empty.
     """
     return by_configuration({
         "Debug": [repository + pod + ".framework" for pod in frameworks["Debug"]],
-        "Profile": [],
-        "Release": [],
+        "Profile": [repository + pod + ".framework" for pod in kept.get("Profile", [])],
+        "Release": [repository + pod + ".framework" for pod in kept.get("Release", [])],
     })
 
 def apple_model_app_settings(hub, repository, aggregate):
@@ -122,7 +124,8 @@ def apple_model_app_settings(hub, repository, aggregate):
     Returns:
         The struct `flutter_ios_app` takes as `apple_model`: `aggregate` (the library of the
         aggregate target), `frameworks` (the pods' frameworks the app embeds: CocoaPods' dynamic
-        ones in debug, none in profile and release, see `app_frameworks`),
+        ones in debug, those of FFI plugins in profile and release, see `app_frameworks`),
+        `kept_frameworks` (those of FFI plugins, in every mode),
         `minimum_os_version` (the deployment target the pods are built for), `plugins` and
         `plugins_without_pod` (the app's iOS plugins as the pin saw them), and for messages `model`
         (the pin file), `pin_command` (how it is written again) and `swiftpm_pin` (the target that
@@ -133,7 +136,8 @@ def apple_model_app_settings(hub, repository, aggregate):
         fail("apple_model: %s has no aggregate target %s; it has %s." % (hub["model"], aggregate, ", ".join(sorted(hub["aggregates"])) or "none"))
     return struct(
         aggregate = repository + aggregate,
-        frameworks = app_frameworks(repository, target["frameworks"]),
+        frameworks = app_frameworks(repository, target["frameworks"], target["kept_frameworks"]),
+        kept_frameworks = app_frameworks(repository, target["kept_frameworks"], target["kept_frameworks"]),
         minimum_os_version = target["min_os"],
         model = hub["model"],
         pin_command = hub["pin_command"],

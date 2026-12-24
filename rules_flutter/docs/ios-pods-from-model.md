@@ -70,6 +70,10 @@ default, and one is there only with a model:
   the framework's `Headers`: the build puts the map beside the pod's public headers without the word
   `framework`, as CocoaPods writes it for a library, so those headers are found the same way. A map
   that names a header the pod does not make public fails the build and names the pod.
+- **C code beside the pod.** An FFI plugin keeps its C files in `src/`, and one file in `ios/Classes`
+  includes them (`#include "../../src/x.c"`). For a fetched plugin, the C-family files of every
+  directory that its sources include from are inputs of the compile. For a plugin of the workspace,
+  that is `src/` beside `ios/`: a file in another place is reported by the compiler as not found.
 - **CocoaPods' own linkage in debug.** A pod CocoaPods links dynamically is a framework in the
   app's `Frameworks/` (`@apple_model//:AppAuth.framework`); a pod that declares `static_framework`
   (most plugins) is in the app binary. Profile and release link every pod into the app binary (see
@@ -101,6 +105,7 @@ What is linked how:
 | | Debug | Profile and release |
 |---|---|---|
 | A pod CocoaPods links dynamically | its own framework in `Frameworks/` | in the app binary |
+| The pod of an FFI plugin (`ffiPlugin: true`) | its own framework in `Frameworks/` | its own framework too: Dart opens it by name |
 | A pod that declares `static_framework` | in the app binary | in the app binary |
 | A vendored dynamic framework or XCFramework | embedded | embedded (it cannot be linked statically) |
 | A vendored static framework (`GoogleMaps`) | in the binary of whoever depends on it | in the app binary |
@@ -141,7 +146,7 @@ gives a debug build the static shape too; it is there for tests (`//:app_static`
 launches there.
 
 Proven in CI (Xcode 26.6, Flutter 3.47.7): `//:app_device` builds and links in release and in
-profile. Its bundle embeds no pod framework, and each pod's code is in exactly one image. The
+profile. Its bundle embeds no pod framework (this app has no FFI plugin), and each pod's code is in exactly one image. The
 classes the registrant names are in the app binary. Every Mach-O is arm64. Against stock's
 `--no-codesign` bundle, the bundle has the same privacy manifests and is 5 to 6% smaller.
 `//:app_static` launches on the simulator and its plugins answer as stock's do. Besides the pod

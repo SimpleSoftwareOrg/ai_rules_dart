@@ -19,7 +19,7 @@ load("@rules_cc//cc:objc_import.bzl", "objc_import")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_swift//mixed_language:mixed_language_library.bzl", "mixed_language_library")
 load("@rules_swift//swift:swift.bzl", "swift_interop_hint", "swift_library")
-load(":flags.bzl", "by_configuration", "cc_words", "extension_of", "in_root", "is_c_family", "make_word", "pod_flags")
+load(":flags.bzl", "C_FAMILY_EXTENSIONS", "by_configuration", "cc_words", "extension_of", "in_root", "is_c_family", "make_word", "pod_flags")
 load(":hub.bzl", "apple_model_error")
 load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL")
 
@@ -272,7 +272,11 @@ def pod_library(name, pod, model, store, visibility = None, tags = []):
     swift_features = ["swift.propagate_generated_module_map"]
 
     # Sources that others include (`pod_source.bzl`): inputs of their compiles, as headers are.
+    # So is what a pod includes from beside its root, the `src/` of an FFI plugin.
     included = [in_root(root, s) for s in pod.get("included_sources", [])]
+    outside = [d + "/**/*." + e for d in pod.get("outside_directories", []) for e in C_FAMILY_EXTENSIONS]
+    if outside:
+        included.extend([f for f in native.glob(outside, allow_empty = True) if f not in included])
     link = dict(
         sdk_frameworks = pod["frameworks"],
         weak_sdk_frameworks = pod["weak_frameworks"],

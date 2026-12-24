@@ -153,6 +153,9 @@ def by_configuration(values):
         "//conditions:default": values["Debug"],
     })
 
+# What `#include` can name, as extensions.
+C_FAMILY_EXTENSIONS = ["c", "cc", "cpp", "cxx", "h", "hh", "hpp", "inc", "m", "mm"]
+
 def in_root(root, path):
     """`path` of a pod, relative to its package.
 

@@ -536,6 +536,14 @@ def plan_pin(name, shown, model, app = struct(repo = "", package = "", workspace
     for package in list(plugins.keys()):
         plugins[package] = sorted(plugins[package])
 
+    # The Dart code of an FFI plugin opens `<pod>.framework/<pod>`, and nothing in the app names its C
+    # functions, so a release link would drop them: such a pod stays the framework CocoaPods makes of
+    # it, and so do the frameworks under it.
+    kept = {}
+    for package, of in plugins.items():
+        if model["pub_packages"][package].get("ffi"):
+            kept.update({p: True for pod_name in of if framework[pod_name] for p in [pod_name] + [d for d in under[pod_name] if framework[d]]})
+
     aggregates = {}
     for aggregate, target in targets.items():
         by_configuration = _per_configuration(shown, "the pods of %s" % aggregate, target["pods"])
@@ -549,6 +557,7 @@ def plan_pin(name, shown, model, app = struct(repo = "", package = "", workspace
         aggregates[aggregate] = {
             "defines": defines,
             "frameworks": {c: [p for p in pod_names if framework[p]] for c, pod_names in by_configuration.items()},
+            "kept_frameworks": {c: [p for p in pod_names if p in kept] for c, pod_names in by_configuration.items()},
             "min_os": target["platform"]["deployment_target"],
             "pods": by_configuration,
         }

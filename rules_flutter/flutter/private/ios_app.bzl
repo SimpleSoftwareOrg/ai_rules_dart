@@ -1153,11 +1153,12 @@ def flutter_ios_app_for_model(
     if apple_model:
         # The pods are the plugins' native side: the runner sees the aggregate target of the
         # Podfile; in debug what CocoaPods links dynamically is embedded as frameworks, in profile
-        # and release (and with `pod_linkage = "static"`) every pod is in the app binary.
+        # and release (and with `pod_linkage = "static"`) every pod is in the app binary but those of
+        # FFI plugins.
         application = _ios_model_application(name, application, apple_model, exclude_plugins, meta.internal_tags)
         runner_deps = runner_deps + [apple_model.aggregate]
-        if pod_linkage != "static":
-            kwargs["frameworks"] = kwargs.get("frameworks", []) + apple_model.frameworks
+        pod_frameworks = apple_model.kept_frameworks if pod_linkage == "static" else apple_model.frameworks
+        kwargs["frameworks"] = kwargs.get("frameworks", []) + pod_frameworks
 
     module_name = runner_module_name("flutter_ios_app", name)
 

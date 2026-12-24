@@ -336,10 +336,21 @@ end
 pub_lock = YAML.safe_load((app_dir + 'pubspec.lock').read)['packages']
 plugins_file = app_dir + '.flutter-plugins-dependencies'
 plugins = plugins_file.exist? ? JSON.parse(plugins_file.read).dig('plugins', 'ios') || [] : []
+# Whether the plugin's Dart code opens its native code by name (`ffiPlugin: true` for iOS).
+def ffi_plugin?(directory)
+  pubspec = Pathname(directory) + 'pubspec.yaml'
+  return false unless pubspec.exist?
+
+  ios = YAML.safe_load(pubspec.read)
+  %w[flutter plugin platforms ios].each { |key| ios = ios.is_a?(Hash) ? ios[key] : nil }
+  ios.is_a?(Hash) && ios['ffiPlugin'] == true
+end
+
 pub_packages = plugins.to_h do |plugin|
   locked = pub_lock.fetch(plugin['name'])
   description = locked['description']
   entry = { 'version' => locked['version'], 'source' => locked['source'], 'dir' => rooted(plugin['path']) }
+  entry['ffi'] = true if ffi_plugin?(plugin['path'])
   if locked['source'] == 'hosted'
     entry['sha256'] = description['sha256']
     entry['archive'] = "#{description['url']}/api/archives/#{description['name']}-#{locked['version']}.tar.gz"
