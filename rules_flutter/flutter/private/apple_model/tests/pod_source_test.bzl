@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "pod_source_reproducible", "system_tar")
+load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "outside_directories", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -204,6 +204,33 @@ def _included_sources_test_impl(ctx):
 
 _included_sources_test = unittest.make(_included_sources_test_impl)
 
+def _outside_directories_test_impl(ctx):
+    """Flutter's FFI template: `ios/Classes/x.c` includes `../../src/x.c`."""
+    env = unittest.begin(ctx)
+    forwarder = "r/ios/Classes/x.c:#include \"../../src/x.c\""
+    asserts.equals(env, ["r/src"], outside_directories("r/ios", [forwarder]))
+
+    # A directory below another adds nothing; a third one that `src` includes from is its own.
+    asserts.equals(env, ["r/src", "r/third_party/y"], outside_directories("r/ios", [
+        forwarder,
+        "r/ios/Classes/x.c:  #  include \"../../src/deep/z.h\"",
+        "r/src/x.c:#include \"../third_party/y/y.h\"",
+    ]))
+
+    # A file beside the pod's own, such as a test of the plugin, names nothing.
+    asserts.equals(env, [], outside_directories("r/ios", ["r/ios/Tests/t.c:#include \"../../src/x.c\""], {"r/ios/Classes/x.c": True}))
+    asserts.equals(env, ["r/src"], outside_directories("r/ios", [forwarder], {"r/ios/Classes/x.c": True}))
+
+    # Inside the pod, the package's own top, and out of the repository.
+    asserts.equals(env, [], outside_directories("r/ios", [
+        "r/ios/Classes/a/b.c:#include \"../c.h\"",
+        "r/ios/Classes/x.c:#include \"../../x.h\"",
+        "r/ios/Classes/x.c:#include \"../../../../../x.h\"",
+    ]))
+    return unittest.end(env)
+
+_outside_directories_test = unittest.make(_outside_directories_test_impl)
+
 def pod_source_test_suite(name):
     """Declares the suite: one `small` test target per test.
 
@@ -219,5 +246,6 @@ def pod_source_test_suite(name):
             _pub_git_fetch_test,
             _reproducible_test,
             _included_sources_test,
+            _outside_directories_test,
         ]]
     )

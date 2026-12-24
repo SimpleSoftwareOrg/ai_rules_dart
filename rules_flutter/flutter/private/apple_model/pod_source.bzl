@@ -9,7 +9,7 @@ header of each pod, its prefix header, and the `Info.plist` of its framework and
 load("@bazel_tools//tools/build_defs/repo:git_worker.bzl", "git_repo")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git_package")
-load(":flags.bzl", "in_root", "is_c_family")
+load(":flags.bzl", "C_FAMILY_EXTENSIONS", "in_root", "is_c_family")
 load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL", "pod_store")
 
 visibility(["//flutter/private/apple_model/..."])
@@ -171,6 +171,10 @@ def _pod_root(ctx, fetch):
 # An `#include` of a source file, as `grep -E` reads it.
 _SOURCE_INCLUDE = "^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*[\"<][^\">]+\\.(c|cc|cpp|cxx|m|mm)[\">]"
 
+def _own_files(pod, root):
+    """The files of a pod in its repository, as a dict for lookups."""
+    return {in_root(root, f): True for f in pod["sources"] + pod["headers"]["all"]}
+
 def included_sources(pod, root, includes):
     """The sources of a pod that another file of the pod includes (`#include "src/dsp/cpu.c"` in libwebp).
 
@@ -187,7 +191,7 @@ def included_sources(pod, root, includes):
         The sources, sorted: every one whose path ends with what a line names.
     """
     sources = [s for s in pod["sources"] if is_c_family(s)]
-    own = {in_root(root, f): True for f in pod["sources"] + pod["headers"]["all"]}
+    own = _own_files(pod, root)
     found = {}
     for entry in includes:
         path, _, line = entry.partition(":")
@@ -199,15 +203,76 @@ def included_sources(pod, root, includes):
             found.update({s: True for s in sources if s == named or s.endswith("/" + named)})
     return sorted(found)
 
+# An `#include` by a path that starts with `..`, as `grep -E` reads it.
+_PARENT_INCLUDE = "^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*\"\\.\\./[^\"]+\""
+
+def outside_directories(root, includes, own = None):
+    """The directories beside a pod's root that its sources include files of.
+
+    Flutter's template for an FFI plugin has its C code in `src/` and one file in `ios/Classes` that
+    says `#include "../../src/<plugin>.c"`: a podspec cannot name files outside its directory.
+
+    Args:
+        root: The pod's root, relative to its repository.
+        includes: `<file>:<line>` for each line of the pod that includes a path starting with `..`,
+            as `grep` printed them.
+        own: The files whose lines count, as a dict; None for all.
+
+    Returns:
+        The directories, sorted, each without those below it.
+    """
+    found = {}
+    for entry in includes:
+        path, _, line = entry.partition(":")
+        if own != None and path not in own:
+            continue
+        parts = path.split("/")[:-1]
+        for part in line.partition("\"")[2].partition("\"")[0].split("/"):
+            if part == "..":
+                if not parts:
+                    break
+                parts.pop()
+            elif part not in ("", "."):
+                parts.append(part)
+        directory = "/".join(parts[:-1])
+
+        # `r` itself, the source's top, holds the whole package: no pod means all of it.
+        if directory.startswith("r/") and not (directory + "/").startswith(root + "/"):
+            found[directory] = True
+    return [d for d in sorted(found) if not [o for o in found if d.startswith(o + "/")]]
+
+def _add_outside_directories(ctx, grep, files, spec, pods):
+    """Writes `outside_directories` into the pods that have some; returns whether one has."""
+    some = False
+    for name, pod in pods.items():
+        root = spec["deps"][name]["root"]
+        todo, outside, own = [root], [], _own_files(pod, root)
+
+        # The pod's own files name the first ones; a file out there can include one of a third directory.
+        for _ in range(10):
+            done = ctx.execute([grep, "-rHoE"] + files + [_PARENT_INCLUDE] + [d + "/" for d in todo], timeout = 600)
+            if done.return_code not in (0, 1):
+                fail("apple_model: reading the sources of %s failed with exit code %d:\n%s" % (name, done.return_code, done.stderr))
+            lines = [line.replace("//", "/", 1) for line in done.stdout.split("\n") if line]
+            todo = [d for d in outside_directories(root, lines, own) if d not in outside]
+            own = None
+            if not todo:
+                break
+            outside.extend(todo)
+        if outside:
+            pod["outside_directories"] = sorted(outside)
+            some = True
+    return some
+
 def _add_included_sources(ctx, spec):
-    """Writes `included_sources` into the pods that have some; returns whether one has."""
+    """Writes `included_sources` and `outside_directories` into the pods that have some; returns whether one has."""
     pods = {name: pod for name, pod in spec["pods"].items() if [s for s in pod["sources"] if is_c_family(s)]}
 
     # A host without grep (Windows) analyses the targets and compiles none of them.
     grep = ctx.which("grep")
     if not pods or not grep:
         return False
-    files = ["--include=*." + e for e in ("c", "cc", "cpp", "cxx", "h", "hh", "hpp", "inc", "m", "mm")]
+    files = ["--include=*." + e for e in C_FAMILY_EXTENSIONS]
     done = ctx.execute([grep, "-rHoE"] + files + [_SOURCE_INCLUDE, "r/"], timeout = 600)
 
     # 1: no line matched.
@@ -220,7 +285,7 @@ def _add_included_sources(ctx, spec):
         if included:
             pod["included_sources"] = included
             some = True
-    return some
+    return _add_outside_directories(ctx, grep, files, spec, pods) or some
 
 def pod_source_reproducible(spec, fetch):
     """Whether a source's repository is the same wherever it is fetched.

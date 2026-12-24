@@ -41,6 +41,10 @@ _fastbuild_test = analysistest.make(_embedded_test(["A.framework", "B.framework"
 _release_test = analysistest.make(_embedded_test([]), config_settings = _mode("opt", False))
 _profile_test = analysistest.make(_embedded_test([]), config_settings = _mode("opt", True))
 
+# The pod of an FFI plugin is a framework there too: its Dart code opens it by name.
+_ffi_release_test = analysistest.make(_embedded_test(["B.framework"]), config_settings = _mode("opt", False))
+_ffi_profile_test = analysistest.make(_embedded_test(["B.framework"]), config_settings = _mode("opt", True))
+
 # A Podfile without dynamic pods: nothing to embed in debug either.
 _nothing_dynamic_test = analysistest.make(_embedded_test([]), config_settings = _mode("dbg", False))
 
@@ -82,6 +86,11 @@ def link_shape_test_suite(name):
         tags = ["manual"],
     )
     _frameworks(
+        name = name + "_ffi_app",
+        frameworks = app_frameworks(_PACKAGE, {"Debug": ["A", "B"], "Profile": ["A", "B"], "Release": ["A", "B"]}, {"Debug": ["B"], "Profile": ["B"], "Release": ["B"]}),
+        tags = ["manual"],
+    )
+    _frameworks(
         name = name + "_static_podfile",
         frameworks = app_frameworks(_PACKAGE, {"Debug": [], "Profile": [], "Release": []}),
         tags = ["manual"],
@@ -96,6 +105,8 @@ def link_shape_test_suite(name):
         "fastbuild": (_fastbuild_test, name + "_app"),
         "release": (_release_test, name + "_app"),
         "profile": (_profile_test, name + "_app"),
+        "ffi_release": (_ffi_release_test, name + "_ffi_app"),
+        "ffi_profile": (_ffi_profile_test, name + "_ffi_app"),
         "nothing_dynamic": (_nothing_dynamic_test, name + "_static_podfile"),
     }
     for test_name, (test, target) in tests.items():

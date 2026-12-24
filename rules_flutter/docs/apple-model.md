@@ -187,7 +187,7 @@ Conventions every field follows:
 | `podfile.lock_sha256` | sha256 of that `Podfile.lock` | diagnostics only; it moves with the `json` gem (see "Staleness") |
 | `podfile.installation_options` | the Podfile's `install!` options, as CocoaPods evaluated them | diagnostics |
 | `podfile.spec_repos` | `SPEC REPOS` of the lock: which pods come from which spec repository | diagnostics |
-| `pub_packages.<plugin>` | `.flutter-plugins-dependencies` (`plugins.ios`) and `pubspec.lock`: `version`, `source`, `dir` (the plugin's directory, `pub:`), for a hosted package `sha256` and `archive` (its pub.dev URL), and for a git package `url`, `resolved-ref`, and `path` (when present) | the targets (a plugin's pod is fetched as its pub archive or git commit); `--check` (`version`, `resolved-ref`) |
+| `pub_packages.<plugin>` | `.flutter-plugins-dependencies` (`plugins.ios`) and `pubspec.lock`: `version`, `source`, `dir` (the plugin's directory, `pub:`), for a hosted package `sha256` and `archive` (its pub.dev URL), for a git package `url`, `resolved-ref`, and `path` (when present), and `ffi` when the plugin's pubspec says `ffiPlugin: true` for iOS | the targets (a plugin's pod is fetched as its pub archive or git commit); `--check` (`version`, `resolved-ref`) |
 | `pods.<pod target>` | one entry per `Pod::PodTarget` CocoaPods installs (below) | the targets; `--check` (`specs`, `version`) |
 | `aggregate_targets.<name>` | one entry per `Pod::AggregateTarget` (`Pods-Runner`, below) | the targets |
 | `pods_project.build_settings` | what the Pods project sets for every target in it, per configuration (`POD_CONFIGURATION_DEBUG=1`, the default C and C++ standards); Xcode adds these to each pod's own settings | the targets |
