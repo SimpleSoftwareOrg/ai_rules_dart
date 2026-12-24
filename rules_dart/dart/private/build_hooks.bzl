@@ -494,6 +494,12 @@ export DEVELOPER_DIR SDKROOT
             exports += 'export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"\n'
             exports += 'export SDKROOT="${SDKROOT:-$(/usr/bin/xcrun --sdk %s --show-sdk-path)}"\n' % sdk
 
+    # apple_support's archiver is `libtool`, which does not take the arguments
+    # of `ar` (`rc <library> <objects>`) every caller of an archiver passes.
+    # /usr/bin/ar runs the `ar` of the Xcode in DEVELOPER_DIR.
+    if apple and ar.endswith("libtool"):
+        ar = "/usr/bin/ar"
+
     # Flags of the toolchain that name exec-root-relative paths, and the hook
     # runs in its package root, so each tool runs from the exec root; the
     # paths `native_toolchain_c` passes are absolute. Those a `./configure` or

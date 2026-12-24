@@ -25,7 +25,7 @@ Future<void> main(List<String> args) async {
 
 /// What the `./configure` and `make` of a package run (libsodium's in
 /// package:sodium): programs of /bin (`expr`) and /usr/bin (`sed`), and the
-/// compiler on files of the directory it is in.
+/// compiler and the archiver on files of the directory they are in.
 Future<void> _toolsOfConfigureAndMake(BuildInput input) async {
   final dir = Directory.fromUri(input.outputDirectory.resolve('configure/'))
     ..createSync(recursive: true);
@@ -35,11 +35,12 @@ Future<void> _toolsOfConfigureAndMake(BuildInput input) async {
     ('expr', ['1', '+', '1']),
     ('sed', ['-n', 'p', 'one.c']),
     (tools.compiler.toFilePath(), ['-c', 'one.c', '-o', 'one.o']),
+    (tools.archiver.toFilePath(), ['rc', 'one.a', 'one.o']),
   ]) {
     final run = await Process.run(tool, args, workingDirectory: dir.path);
     if (run.exitCode != 0) throw Exception('$tool $args: ${run.stderr}');
   }
-  if (!File.fromUri(dir.uri.resolve('one.o')).existsSync()) {
-    throw Exception('${tools.compiler} made no one.o in ${dir.path}');
+  if (!File.fromUri(dir.uri.resolve('one.a')).existsSync()) {
+    throw Exception('${tools.archiver} made no one.a in ${dir.path}');
   }
 }
