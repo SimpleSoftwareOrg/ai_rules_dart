@@ -494,11 +494,16 @@ export DEVELOPER_DIR SDKROOT
             exports += 'export DEVELOPER_DIR="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"\n'
             exports += 'export SDKROOT="${SDKROOT:-$(/usr/bin/xcrun --sdk %s --show-sdk-path)}"\n' % sdk
 
-    # The toolchain's flags name exec-root-relative paths, and the hook runs in
-    # its package root, so each tool runs from the exec root; every path a hook
-    # passes is absolute.
-    clang = _wrapper(ctx, "clang", exports + """\
-cd "$BAZEL_EXECROOT" || exit 1
+    # Flags of the toolchain that name exec-root-relative paths, and the hook
+    # runs in its package root, so each tool runs from the exec root; the
+    # paths `native_toolchain_c` passes are absolute. Those a `./configure` or
+    # `make` passes are not: an Apple toolchain whose flags name no such path
+    # (apple_support's) runs where the hook called it.
+    at_root = "cd \"$BAZEL_EXECROOT\" || exit 1\n"
+    if apple and not [f for f in compile_flags + link_flags if "external/" in f or "bazel-out/" in f]:
+        at_root = ""
+        cc, ar, ld = [t if t.startswith("/") else "'\"$BAZEL_EXECROOT\"'/" + t for t in (cc, ar, ld)]
+    clang = _wrapper(ctx, "clang", exports + at_root + """\
 # native_toolchain_c probes `clang --version` and wants exit 0; some
 # toolchains' drivers (zig cc) print the version and exit 1. When the driver
 # fails and says why, say it on stderr: the probe's answer is its stdout.
@@ -536,14 +541,14 @@ done
         # Apple's linker has no such option.
         undefined_version = "" if apple else " -Wl,--undefined-version",
     ))
-    ar_tool = _wrapper(ctx, "ar", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ar)
+    ar_tool = _wrapper(ctx, "ar", exports + at_root + "exec '%s' \"$@\"\n" % ar)
     if apple:
-        ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\n" + _APPLE_INSTALL_NAME + """\
+        ld_tool = _wrapper(ctx, "ld", exports + at_root + _APPLE_INSTALL_NAME + """\
 case " $* " in *" -shared "* | *" -dynamiclib "* | *" -dylib "*) ;; *) name="" ;; esac
 exec '%s' "$@"%s
 """ % (ld, _APPLE_INSTALL_NAME_FLAG))
     else:
-        ld_tool = _wrapper(ctx, "ld", exports + "cd \"$BAZEL_EXECROOT\" || exit 1\nexec '%s' \"$@\"\n" % ld)
+        ld_tool = _wrapper(ctx, "ld", exports + at_root + "exec '%s' \"$@\"\n" % ld)
     return struct(cc = clang.path, ar = ar_tool.path, ld = ld_tool.path, files = [clang, ar_tool, ld_tool], developer_prompt = None, env = action_env)
 
 def _record_arg(pkg):
