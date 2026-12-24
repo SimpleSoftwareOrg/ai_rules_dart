@@ -127,9 +127,15 @@ List<String> staleness(
   final pinnedRoots = <String>{
     if (roots is Map<String, Object?>) ...roots.keys,
   };
+  // With SwiftPM off every plugin is a pod, and the model holds the app's own packages only.
+  final bool pluginsArePods =
+      pinnedRoots.isEmpty &&
+      extraProducts.isNotEmpty &&
+      app.swiftPackageManagerOff();
   final nowRoots = <String>{
     for (final MapEntry<String, String> e in plugins.entries)
-      if (App.packageDirOf(e.value, e.key, platform: app.platform) != null)
+      if (!pluginsArePods &&
+          App.packageDirOf(e.value, e.key, platform: app.platform) != null)
         '$pubRootPrefix${e.key}',
   };
   for (final String root in nowRoots.difference(pinnedRoots).toList()..sort()) {

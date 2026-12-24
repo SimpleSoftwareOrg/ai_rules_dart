@@ -929,7 +929,8 @@ Assembled assemble(
     if (e == null) {
       final List<String> known = byIdentity.keys.toList()..sort();
       throw PinException(
-        'extra_products names package `$id`, which no plugin of this app brings in '
+        'extra_products names package `$id`, which no plugin of this app brings in and which is not '
+        "in the app's Package.resolved "
         '(known packages: ${known.isEmpty ? '(none)' : known.join(', ')})',
       );
     }

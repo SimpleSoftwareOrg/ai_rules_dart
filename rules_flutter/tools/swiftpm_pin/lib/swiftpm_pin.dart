@@ -66,8 +66,9 @@ final ArgParser _parser = ArgParser()
   ..addMultiOption(
     'extra-product',
     help:
-        'Extra SwiftPM product to resolve from a package a plugin already '
-        'brings in, as <package-identity>:<product>.',
+        'Extra SwiftPM product to resolve, from a package a plugin brings in or '
+        "from one of the app's own Xcode project (its Package.resolved), as "
+        '<package-identity>:<product>.',
   )
   ..addFlag(
     'check',

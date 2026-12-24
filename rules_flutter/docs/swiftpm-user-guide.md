@@ -126,6 +126,27 @@ flutter_swiftpm_pin(
 )
 ```
 
+`extra_products` also takes a package of the app's own Xcode project (File > Add Package Dependencies), which no plugin
+brings in: Xcode lists it in the app's `Package.resolved`, and the pin takes the version from there. Give the product's
+label to `runner_deps` of `flutter_ios_app` when the runner's code imports it:
+
+```starlark
+flutter_swiftpm_pin(
+    name = "swiftpm_pin",
+    extra_products = {"swift-collections": ["DequeModule"]},
+)
+
+flutter_ios_app(
+    name = "app",
+    runner_deps = ["@deps//spm/swift-collections:DequeModule"],
+    # ...
+)
+```
+
+An app that turns Swift Package Manager off for its plugins can have such a package too: the pin then holds only the
+packages of `extra_products`. A package from a local directory (`Add Local...`) is not in `Package.resolved`; write a
+`swift_library` for it.
+
 Then re-run `bazel run //:swiftpm_pin`. `bazel run //:swiftpm_pin -- --check` reports staleness when
 `extra_products` changes, and requesting an unknown product name fails with the package's list of
 known products.

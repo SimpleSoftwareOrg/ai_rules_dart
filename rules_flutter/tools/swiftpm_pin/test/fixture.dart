@@ -52,7 +52,9 @@ case "$sub" in
     [ -d "$scratch/checkouts" ] || cp -R "$STUB_CHECKOUTS" "$scratch/checkouts"
     ;;
   show-dependencies)
-    sed -e "s#@SCRATCH@#$scratch#g" -e "s#@APP@#$STUB_APP#g" "$STUB_DATA/deps.json"
+    deps=deps.json
+    [ "$(basename "$dir")" = app_packages ] && deps=app_deps.json
+    sed -e "s#@SCRATCH@#$scratch#g" -e "s#@APP@#$STUB_APP#g" "$STUB_DATA/$deps"
     ;;
   dump-package|describe)
     name=$(basename "$dir" | tr 'A-Z' 'a-z')

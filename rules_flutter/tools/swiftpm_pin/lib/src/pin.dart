@@ -66,7 +66,8 @@ class Pin {
   /// The environment variable names the pin records as host inputs.
   final List<String> hostEnv;
 
-  /// Extra products to resolve from packages that a plugin already brings in.
+  /// Extra products to resolve: from packages a plugin brings in, or from packages of the app's own
+  /// Xcode project (its `Package.resolved`).
   final Map<String, List<String>> extraProducts;
 
   /// Where progress goes.
@@ -93,16 +94,58 @@ class Pin {
     return sha256.convert(utf8.encode(parts.join('\n'))).toString();
   }
 
+  /// A package that depends on [plugins] (Flutter's generated package, when the app has one) and on
+  /// [packages], the app's own of its `Package.resolved`. Returns its directory.
+  ///
+  /// The packages Xcode resolves for the app's own project are in no manifest SwiftPM can read, so
+  /// this one stands for the project; the versions are those `Package.resolved` has.
+  String _appPackage(
+    String? plugins,
+    Map<String, Map<String, Object?>> packages,
+  ) {
+    String literal(Object? value) =>
+        jsonEncode('$value').replaceAll(r'$', r'\$');
+    final dependencies = <String>[
+      if (plugins != null) '.package(path: ${literal(plugins)})',
+      for (final Map<String, Object?> pin in packages.values)
+        if (pin['version'] == null)
+          '.package(url: ${literal(pin['url'])}, revision: ${literal(pin['revision'])})'
+        else
+          '.package(url: ${literal(pin['url'])}, exact: ${literal(pin['version'])})',
+    ];
+    final dir = Directory(p.join(cacheDir, 'app_packages'))
+      ..createSync(recursive: true);
+    File(p.join(dir.path, 'Package.swift')).writeAsStringSync(
+      '// swift-tools-version: 5.9\n'
+      'import PackageDescription\n\n'
+      'let package = Package(\n'
+      '    name: "AppPackages",\n'
+      '    dependencies: [\n'
+      '${dependencies.map((d) => '        $d,\n').join()}'
+      '    ]\n'
+      ')\n',
+    );
+    return dir.path;
+  }
+
   /// Pins and returns the model; writes nothing but the cache.
   Future<PinResult> run() async {
+    final Map<String, List<String>> extra = normalizeExtraProducts(
+      extraProducts,
+    );
+    // With SwiftPM off Flutter takes every plugin from CocoaPods, and only the app's own packages
+    // are left for this model.
+    final bool pluginsArePods =
+        extra.isNotEmpty && app.swiftPackageManagerOff();
     final Map<String, String> pluginDirs = app.platformPlugins();
     final plugins = <String, String>{
-      for (final MapEntry<String, String> e in pluginDirs.entries)
-        if (App.packageDirOf(e.value, e.key, platform: app.platform)
-            case final String dir)
-          e.key: dir,
+      if (!pluginsArePods)
+        for (final MapEntry<String, String> e in pluginDirs.entries)
+          if (App.packageDirOf(e.value, e.key, platform: app.platform)
+              case final String dir)
+            e.key: dir,
     };
-    if (plugins.isEmpty) {
+    if (plugins.isEmpty && extra.isEmpty) {
       if (app.platform == 'macos') {
         throw PinException(
           'no plugin of ${app.pluginsFile} has a Package.swift for macOS; there is nothing to pin',
@@ -117,7 +160,12 @@ class Pin {
       for (final String name in pluginDirs.keys)
         if (!plugins.containsKey(name)) name,
     ]..sort();
-    if (skipped.isNotEmpty) {
+    if (pluginsArePods) {
+      log(
+        'pubspec.yaml turns Swift Package Manager off: every plugin is a pod, and only the packages '
+        'of `extra_products` are pinned',
+      );
+    } else if (skipped.isNotEmpty) {
       if (app.platform == 'macos') {
         log(
           'skipped macOS plugins without Package.swift: ${skipped.join(', ')}.',
@@ -131,7 +179,8 @@ class Pin {
       }
     }
     final String generated = app.generatedPackage;
-    if (!File(p.join(generated, 'Package.swift')).existsSync()) {
+    if (plugins.isNotEmpty &&
+        !File(p.join(generated, 'Package.swift')).existsSync()) {
       throw PinException(
         '$generated/Package.swift does not exist. Flutter writes it for the plugins that have a '
         'Package.swift: enable Swift Package Manager (`flutter config --enable-swift-package-manager`) '
@@ -152,35 +201,57 @@ class Pin {
     final String scratch = p.join(cacheDir, 'scratch');
     Directory(scratch).createSync(recursive: true);
 
-    // The root: the generated package, resolved with the app's Package.resolved when present.
-    final String rootResolved = p.join(generated, 'Package.resolved');
-    if (resolvedHash != null) {
-      if (fileSha(rootResolved) != resolvedHash) {
-        File(app.resolved).copySync(rootResolved);
+    final Map<String, Map<String, Object?>> pins = resolvedHash == null
+        ? const {}
+        : _readResolved(app.resolved);
+
+    /// The remote packages of the root package in [root], resolved with the app's Package.resolved
+    /// when there is one.
+    Future<Map<String, Map<String, Object?>>> resolve(String root) async {
+      final String rootResolved = p.join(root, 'Package.resolved');
+      if (resolvedHash != null) {
+        if (fileSha(rootResolved) != resolvedHash) {
+          File(app.resolved).copySync(rootResolved);
+        }
+      } else if (File(rootResolved).existsSync()) {
+        File(rootResolved).deleteSync();
       }
-    } else if (File(rootResolved).existsSync()) {
-      File(rootResolved).deleteSync();
+      await swift.package(root, scratch, ['resolve']);
+      final Object? tree = jsonDecode(
+        await swift.package(root, scratch, [
+          'show-dependencies',
+          '--format',
+          'json',
+        ]),
+      );
+      final result = <String, Map<String, Object?>>{};
+      _flatten(tree! as Map<String, Object?>, scratch, result, isRoot: true);
+      return result;
     }
-    log('resolving the packages of the plugins (swift package resolve)');
-    await swift.package(generated, scratch, ['resolve']);
-    final Object? tree = jsonDecode(
-      await swift.package(generated, scratch, [
-        'show-dependencies',
-        '--format',
-        'json',
-      ]),
-    );
-    final remote = <String, Map<String, Object?>>{};
-    _flatten(tree! as Map<String, Object?>, scratch, remote, isRoot: true);
+
+    var remote = <String, Map<String, Object?>>{};
+    if (plugins.isNotEmpty) {
+      log('resolving the packages of the plugins (swift package resolve)');
+      remote = await resolve(generated);
+    }
+    final appPackages = <String, Map<String, Object?>>{
+      for (final String id in extra.keys.map((id) => id.toLowerCase()))
+        if (!remote.containsKey(id)) id: ?pins[id],
+    };
+    if (appPackages.isNotEmpty) {
+      log(
+        "resolving the app's own packages ${appPackages.keys.join(', ')} (swift package resolve)",
+      );
+      remote = await resolve(
+        _appPackage(plugins.isEmpty ? null : generated, appPackages),
+      );
+    }
     if (remote.isNotEmpty && resolvedHash == null) {
       throw PinException(
         '${app.resolved} does not exist. Xcode writes it when it resolves the packages; open the '
         "app's workspace once, or run `xcodebuild -resolvePackageDependencies`, and commit it",
       );
     }
-    final Map<String, Map<String, Object?>> pins = resolvedHash == null
-        ? const {}
-        : _readResolved(app.resolved);
 
     var evaluatedCount = 0;
     var cachedCount = 0;
@@ -358,9 +429,6 @@ class Pin {
       ];
     }
 
-    final Map<String, List<String>> extra = normalizeExtraProducts(
-      extraProducts,
-    );
     final Assembled assembled = assemble(
       results.values.toList(),
       wanted,

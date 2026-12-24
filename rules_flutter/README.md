@@ -1620,7 +1620,7 @@ load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION", "flutter_ios_a
 load("@rules_swift//swift:swift.bzl", "swift_library")
 
 # If no Flutter plugin already uses FirebaseMessaging, request it via extra_products
-# on flutter_swiftpm_pin (for packages a plugin already brings in, e.g. firebase_core):
+# on flutter_swiftpm_pin (a package that a plugin brings in, or one of the app's own Package.resolved):
 flutter_swiftpm_pin(
     name = "swiftpm_pin",
     extra_products = {"firebase-ios-sdk": ["FirebaseMessaging"]},

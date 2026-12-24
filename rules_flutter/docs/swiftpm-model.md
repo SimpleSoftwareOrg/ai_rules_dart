@@ -476,6 +476,9 @@ and so it is here:
   every host without Xcode, and `podhelper.rb` would then install a pod for each plugin. With a
   `swiftpm_model.json` that has plugins, and Swift Package Manager not turned off in the pubspec, `apple_pin` lets
   `podhelper.rb` see it as on while it runs, and puts the file back.
+- **The app's own packages:** `extra_products` names a package of the app's `Package.resolved`. The pin resolves it
+  with a manifest it writes in its cache, which depends on Flutter's generated package and on the exact versions of
+  `Package.resolved`, as Xcode's project does.
 - **Without `swiftpm_model` on `apple_model.pin`** nothing is compared: a hub with one model derives
   nothing from the other, as before.
 
