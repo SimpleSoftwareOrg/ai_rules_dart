@@ -174,12 +174,32 @@ _reproducible_test = unittest.make(_reproducible_test_impl)
 def _included_sources_test_impl(ctx):
     """libwebp compiles `sharpyuv/sharpyuv_cpu.c`, which includes `src/dsp/cpu.c`."""
     env = unittest.begin(ctx)
-    sources = ["sharpyuv/sharpyuv_cpu.c", "src/dsp/cpu.c", "src/dsp/yuv.c", "Classes/A.mm"]
-    asserts.equals(env, ["src/dsp/cpu.c"], included_sources(sources, ["#include \"src/dsp/cpu.c\""]))
-    asserts.equals(env, ["Classes/A.mm", "src/dsp/yuv.c"], included_sources(sources, ["#  include \"../yuv.c\"", "#import <./A.mm>"]))
+    pod = {
+        "headers": {"all": ["src/dsp/lossless.h"]},
+        "sources": ["sharpyuv/sharpyuv_cpu.c", "src/dsp/cpu.c", "src/dsp/yuv.c", "Classes/A.mm"],
+    }
+    asserts.equals(env, ["src/dsp/cpu.c"], included_sources(pod, "r", ["r/sharpyuv/sharpyuv_cpu.c:#include \"src/dsp/cpu.c\""]))
+
+    # Also from a header, and from a source that is included itself.
+    asserts.equals(env, ["Classes/A.mm", "src/dsp/yuv.c"], included_sources(pod, "r", [
+        "r/src/dsp/lossless.h:#  include \"../yuv.c\"",
+        "r/src/dsp/yuv.c:#import <./A.mm>",
+    ]))
+
+    # A pod in a directory of its archive.
+    asserts.equals(env, ["src/dsp/cpu.c"], included_sources(pod, "r/ios", ["r/ios/Classes/A.mm:#include \"cpu.c\""]))
+    asserts.equals(env, [], included_sources(pod, "r/ios", ["r/Classes/A.mm:#include \"cpu.c\""]))
 
     # A file of no pod, and a name that is only the end of another.
-    asserts.equals(env, [], included_sources(sources, ["#include \"sqlite3.c\"", "#include \"pu.c\""]))
+    asserts.equals(env, [], included_sources(pod, "r", ["r/Classes/A.mm:#include \"sqlite3.c\"", "r/Classes/A.mm:#include \"pu.c\""]))
+
+    # nanopb: only the unit tests in its archive include its sources.
+    nanopb = {"headers": {"all": ["pb.h", "pb_common.h"]}, "sources": ["pb_common.c", "pb_decode.c", "pb_encode.c"]}
+    asserts.equals(env, [], included_sources(nanopb, "r", [
+        "r/tests/common_unittests/common_unittests.c:#include \"pb_common.c\"",
+        "r/tests/decode_unittests/decode_unittests.c:#include \"pb_decode.c\"",
+        "r/tests/encode_unittests/encode_unittests.c:#include \"pb_encode.c\"",
+    ]))
     return unittest.end(env)
 
 _included_sources_test = unittest.make(_included_sources_test_impl)
