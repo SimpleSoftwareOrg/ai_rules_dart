@@ -94,7 +94,7 @@ build or a test, when:
 
 | Date | Flag | Old default | New default | Why |
 | --- | --- | --- | --- | --- |
-| 2026-12-24 | `@rules_flutter//flutter:test_snapshot_kind` | `"core"` | `"auto"` | Widget tests start faster and take more memory; the same passes, failures, golden pixels and coverage |
+| 2026-12-24 | `@rules_flutter//flutter:test_snapshot_kind` | `"core"` | `"auto"` | Widget tests start faster and take more memory; the same passes, failures, golden pixels and coverage. On macOS `"auto"` is `"core"` again from 1.9.1 on: tests crashed at startup on some Macs |
 
 The table may name a change before a release has it. A difference in results found later is a bug of the new default and
 turns it back.

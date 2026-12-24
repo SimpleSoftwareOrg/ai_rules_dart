@@ -164,10 +164,11 @@ bool_flag(
 # What the snapshot of `:test_snapshot` holds. `compiled` is the framework with
 # its compiled code, so widget tests start faster. `core` is the framework
 # loaded, not compiled: less memory per running test and a faster, smaller
-# snapshot action. `auto` (the default) is `compiled`, and `core` in `bazel
+# snapshot action. `auto` (the default) is `compiled` on Linux, and `core` in `bazel
 # coverage`, where `compiled` lists more lines of the framework, and with
 # `--features=low_memory_tests` (README, "Compiled framework snapshot"). No
-# effect with `:test_snapshot=false` or on Windows.
+# effect with `:test_snapshot=false`, on Windows, or on macOS, which always
+# takes `core`: `flutter_tester` can crash there on `compiled`.
 #
 #   build --@rules_flutter//flutter:test_snapshot_kind=core
 #

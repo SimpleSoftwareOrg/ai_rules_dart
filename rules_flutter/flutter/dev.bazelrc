@@ -26,7 +26,8 @@
 # Clear the cache with `bazel clean` if a stale module ever causes errors.
 build:dev --strategy=ObjcCompile=local
 
-# Needed no more: tests start from the compiled framework by default. It stays so
+# Needed no more: on Linux tests start from the compiled framework by default, and
+# macOS never does. It stays so
 # that commands and `.bazelrc` files that use it keep working, and still makes
 # `bazel coverage` faster (README, "Compiled framework snapshot"). Drop it when
 # you set `build --@rules_flutter//flutter:test_snapshot_kind=core`, which saves
