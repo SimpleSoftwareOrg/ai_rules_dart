@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:coverage/coverage.dart';
+// `coverage.dart` does not export the one parser of `// coverage:ignore-*`.
+import 'package:coverage/src/util.dart' show getIgnoredLines;
 
 /// LCOV collection for `bazel coverage`, used by the `dart_test` launcher.
 ///
@@ -21,8 +23,9 @@ import 'package:coverage/coverage.dart';
 /// reports to workspace-relative paths (written by `dart_test` as
 /// `RULES_DART_COVERAGE_MAP`), and the manifest. `// coverage:ignore-line`,
 /// `// coverage:ignore-start`/`// coverage:ignore-end`, and
-/// `// coverage:ignore-file` comments are honoured by default when the source
-/// file can be read (matching `package:coverage`).
+/// `// coverage:ignore-file` comments are honoured by default, as in
+/// `package:coverage`. `dart_test` writes them to `RULES_DART_COVERAGE_IGNORES`;
+/// a file that is not in there is read, where it can be.
 
 /// How long the VM may take to publish its service URI.
 const _serviceUriTimeout = Duration(seconds: 60);
@@ -46,6 +49,7 @@ class CoverageConfig {
     required this.generatedPath,
     required this.serviceInfoPath,
     this.resolveSource,
+    this.ignores,
   });
 
   /// The configuration for a run, or `null` when Bazel did not ask for
@@ -54,9 +58,8 @@ class CoverageConfig {
   /// [locate] resolves a runfiles path to a file on disk. The map is
   /// mandatory under coverage: without it no `SF:` could be made workspace
   /// relative, so its absence is a [CoverageFailure], not an empty report.
-  /// When [tryLocate] is given, instrumented source files (including generated
-  /// ones) are resolved through runfiles so `// coverage:ignore-*` comments
-  /// work inside a sandboxed run.
+  /// When [tryLocate] is given, a source file that `RULES_DART_COVERAGE_IGNORES`
+  /// does not list is looked for in the runfiles, where a test's `data` can be.
   static CoverageConfig? fromEnvironment(
     Map<String, String> env, {
     required String Function(String) locate,
@@ -74,9 +77,11 @@ class CoverageConfig {
     final String? manifest = env['COVERAGE_MANIFEST'];
     final String? generatedKey = env['RULES_DART_COVERAGE_GENERATED'];
     final String? workspace = _workspaceName(env, mapKey);
+    final String uriMapPath = locate(mapKey);
+    final String? ignoresKey = env['RULES_DART_COVERAGE_IGNORES'];
     return CoverageConfig(
       output: output,
-      uriMapPath: locate(mapKey),
+      uriMapPath: uriMapPath,
       manifestPath: manifest == null || manifest.isEmpty ? null : manifest,
       generatedPath: generatedKey == null || generatedKey.isEmpty
           ? null
@@ -88,6 +93,12 @@ class CoverageConfig {
       resolveSource: tryLocate == null
           ? null
           : (String exec) => _locateExecSource(exec, workspace, tryLocate),
+      ignores: ignoresKey == null || ignoresKey.isEmpty
+          ? null
+          : IgnoreComments.read(
+              locate(ignoresKey),
+              (String exec) => runfilePath(exec, workspace, mapKey, uriMapPath),
+            ),
     );
   }
 
@@ -103,6 +114,9 @@ class CoverageConfig {
   /// Resolves a workspace-relative or `bazel-out/...` exec path to a readable
   /// source file path on disk (for `// coverage:ignore-*` comments), or `null`.
   final String? Function(String execPath)? resolveSource;
+
+  /// The `// coverage:ignore-*` lines `dart_test` found in the sources, if any.
+  final IgnoreComments? ignores;
 
   /// The VM flags that make the VM collectable: it serves on a free port
   /// directly from the VM without DDS or the external VM service isolate
@@ -124,6 +138,44 @@ class CoverageConfig {
   ];
 }
 
+/// The `// coverage:ignore-*` lines of the sources a test runs, which
+/// `dart_test` wrote so that the test needs none of the sources.
+class IgnoreComments {
+  IgnoreComments(this._lines, this._shownPath);
+
+  /// Reads the JSON object at [path]: exec path to line number to line.
+  /// [shownPath] is how a message names the file of an exec path.
+  factory IgnoreComments.read(
+    String path,
+    String Function(String execPath) shownPath,
+  ) => IgnoreComments({
+    for (final MapEntry<String, dynamic> e in _readJsonObject(
+      path,
+      'coverage ignores',
+    ).entries)
+      e.key: {
+        for (final MapEntry<String, dynamic> line
+            in (e.value as Map<String, dynamic>).entries)
+          int.parse(line.key): line.value as String,
+      },
+  }, shownPath);
+
+  final Map<String, Map<int, String>> _lines;
+  final String Function(String execPath) _shownPath;
+
+  bool contains(String execPath) => _lines.containsKey(execPath);
+
+  /// The ranges `package:coverage` finds in the file at [execPath], or null when
+  /// the whole file is ignored. An unbalanced block is a [FormatException].
+  List<List<int>>? rangesOf(String execPath) {
+    final Map<int, String> found = _lines[execPath]!;
+    final int last = found.keys.reduce((a, b) => a > b ? a : b);
+    return getIgnoredLines(_shownPath(execPath), [
+      for (var line = 1; line <= last; line++) found[line] ?? '',
+    ]);
+  }
+}
+
 /// The outcome of [lcovFromCoverage]: the LCOV text, a process exit code and
 /// the message to print when that code is not zero.
 typedef LcovResult = ({String lcov, int exitCode, String? error});
@@ -142,6 +194,7 @@ LcovResult lcovFromCoverage({
   bool scoped = false,
   bool checkIgnoredLines = true,
   String? Function(String execPath)? resolveSource,
+  IgnoreComments? ignores,
   Map<String, List<List<int>>?>? ignoredLinesInFilesCache,
 }) {
   if (partial.isNotEmpty) {
@@ -176,6 +229,7 @@ LcovResult lcovFromCoverage({
     isolatesCollected: raw.isEmpty ? 0 : 1,
     checkIgnoredLines: checkIgnoredLines,
     resolveSource: resolveSource,
+    ignores: ignores,
     ignoredLinesInFilesCache: ignoredLinesInFilesCache,
   );
 }
@@ -191,10 +245,10 @@ LcovResult lcovFromCoverage({
 /// the execroot it sits in need not be known. A non-null [manifest] keeps only
 /// the files it lists. When [checkIgnoredLines] is true (the default), lines and
 /// files excluded by `// coverage:ignore-line`, `// coverage:ignore-start`/`end`,
-/// and `// coverage:ignore-file` are omitted when the source file is readable via
-/// [resolveSource], the exec path on disk, or a `file:` URI in [hits]; an
-/// unreadable file falls back to keeping all hits, and an unbalanced ignore
-/// directive fails the report. Every entry of [partial] names an isolate that did
+/// and `// coverage:ignore-file` are omitted when [ignores] lists the file, or
+/// when it is readable via [resolveSource], the exec path on disk, or a `file:`
+/// URI in [hits]; an unreadable file falls back to keeping all hits, and an
+/// unbalanced ignore directive fails the report. Every entry of [partial] names an isolate that did
 /// not report before the collection: any entry makes the result a failure with
 /// no LCOV, since a truncated report must never pass for a complete one. A
 /// collection with no isolate coverage at all is a failure too, unless it was
@@ -212,6 +266,7 @@ LcovResult lcovFromHitMaps({
   int? isolatesCollected,
   bool checkIgnoredLines = true,
   String? Function(String execPath)? resolveSource,
+  IgnoreComments? ignores,
   Map<String, List<List<int>>?>? ignoredLinesInFilesCache,
 }) {
   if (partial.isNotEmpty) {
@@ -247,6 +302,11 @@ LcovResult lcovFromHitMaps({
       ignoredLinesInFilesCache ?? <String, List<List<int>>?>{};
   final Map<String, HitMap> filtered;
   try {
+    if (ignores != null) {
+      for (final String path in byPath.keys.where(ignores.contains)) {
+        cache.putIfAbsent(path, () => ignores.rangesOf(path));
+      }
+    }
     filtered = _filterIgnoredHitMaps(
       byPath,
       cache: cache,
@@ -464,19 +524,24 @@ String execPath(String path) {
 }
 
 /// Reads the coverage map `dart_test` wrote: a JSON object of URI to path.
-Map<String, String> readUriMap(String path) {
+Map<String, String> readUriMap(String path) => {
+  for (final e in _readJsonObject(path, 'coverage map').entries)
+    e.key: e.value as String,
+};
+
+Map<String, dynamic> _readJsonObject(String path, String what) {
   final Object? decoded;
   try {
     decoded = jsonDecode(File(path).readAsStringSync());
   } on FileSystemException catch (e) {
-    throw CoverageFailure('cannot read the coverage map $path: ${e.message}');
+    throw CoverageFailure('cannot read the $what $path: ${e.message}');
   } on FormatException catch (e) {
-    throw CoverageFailure('the coverage map $path is not JSON: ${e.message}');
+    throw CoverageFailure('the $what $path is not JSON: ${e.message}');
   }
   if (decoded is! Map<String, dynamic>) {
-    throw CoverageFailure('the coverage map $path is not a JSON object');
+    throw CoverageFailure('the $what $path is not a JSON object');
   }
-  return {for (final e in decoded.entries) e.key: e.value as String};
+  return decoded;
 }
 
 final RegExp _generatedExecPrefix = RegExp(
@@ -499,6 +564,24 @@ String? execPathToRunfilesKey(String exec, String? workspace) {
   }
   if (workspace == null || workspace.isEmpty) return null;
   return '$workspace/$rel';
+}
+
+/// Where the file at [exec] is, or would be if the test had it, for a message:
+/// beside the runfile [knownKey], which is at [knownPath]. With a runfiles
+/// manifest that is a path under the exec root, and so is this.
+String runfilePath(
+  String exec,
+  String? workspace,
+  String knownKey,
+  String knownPath,
+) {
+  final String known = File(knownPath).absolute.path.replaceAll(r'\', '/');
+  final String? key = execPathToRunfilesKey(exec, workspace);
+  if (key != null && known.endsWith('/$knownKey')) {
+    return '${known.substring(0, known.length - knownKey.length)}$key';
+  }
+  final int execRoot = known.lastIndexOf('/bazel-out/');
+  return execRoot < 0 ? exec : '${known.substring(0, execRoot)}/$exec';
 }
 
 String? _locateExecSource(

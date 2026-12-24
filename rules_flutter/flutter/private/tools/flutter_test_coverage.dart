@@ -162,9 +162,9 @@ final class _OpenFailure extends _OpenOutcome {
 ///
 /// When [checkIgnoredLines] is true (the default), lines and files excluded by
 /// `// coverage:ignore-line`, `// coverage:ignore-start`/`// coverage:ignore-end`,
-/// and `// coverage:ignore-file` are omitted when the source file can be read
-/// via [resolveSource] or a `file:` URI; an unreadable file falls back to
-/// keeping all hits, and an unbalanced ignore directive throws
+/// and `// coverage:ignore-file` are omitted when [ignores] has the file, or when
+/// it can be read via [resolveSource] or a `file:` URI; an unreadable file falls
+/// back to keeping all hits, and an unbalanced ignore directive throws
 /// [FormatException].
 ///
 /// When [connection] is provided, waits for its early connect and warm-up
@@ -184,6 +184,7 @@ Future<String> collectCoverage(
   CoverageConnection? connection,
   bool checkIgnoredLines = true,
   SourceFileResolver? resolveSource,
+  IgnoreComments? ignores,
   Map<String, String>? uriMap,
   Set<String>? manifest,
   bool branchCoverage = false,
@@ -193,6 +194,7 @@ Future<String> collectCoverage(
   connection: connection,
   checkIgnoredLines: checkIgnoredLines,
   resolveSource: resolveSource,
+  ignores: ignores,
   uriMap: uriMap,
   manifest: manifest,
   branchCoverage: branchCoverage,
@@ -204,6 +206,12 @@ typedef IgnoredLineRange = ({int start, int end});
 /// Resolves a VM script URI or exec path to a readable source file path on disk,
 /// or `null`.
 typedef SourceFileResolver = String? Function(String scriptOrExec);
+
+/// The `// coverage:ignore-*` lines of the file at an exec path, by number from
+/// 1, and the path a message names it by; `null` when the build found none.
+typedef IgnoreComments = ({String shownPath, Map<int, String> lines})? Function(
+  String execPath,
+);
 
 /// Outcome of coverage collection: rendered LCOV text, whether the VM
 /// reported any coverable lines before `// coverage:ignore-*` filtering, and
@@ -228,6 +236,7 @@ Future<CoverageResult> collectCoverageResult(
   CoverageConnection? connection,
   bool checkIgnoredLines = true,
   SourceFileResolver? resolveSource,
+  IgnoreComments? ignores,
   Map<String, String>? uriMap,
   Set<String>? manifest,
   bool branchCoverage = false,
@@ -244,6 +253,7 @@ Future<CoverageResult> collectCoverageResult(
         libraries,
         checkIgnoredLines: checkIgnoredLines,
         resolveSource: resolveSource,
+        ignores: ignores,
         uriMap: uriMap,
         manifest: manifest,
         branchCoverage: branchCoverage,
@@ -260,6 +270,7 @@ Future<CoverageResult> collectCoverageResult(
       libraries,
       checkIgnoredLines: checkIgnoredLines,
       resolveSource: resolveSource,
+      ignores: ignores,
       uriMap: uriMap,
       manifest: manifest,
       branchCoverage: branchCoverage,
@@ -276,6 +287,7 @@ Future<CoverageResult> _collectWithRpc(
   List<String> libraries, {
   required bool checkIgnoredLines,
   required SourceFileResolver? resolveSource,
+  required IgnoreComments? ignores,
   Map<String, String>? uriMap,
   Set<String>? manifest,
   bool branchCoverage = false,
@@ -325,6 +337,7 @@ Future<CoverageResult> _collectWithRpc(
     resolved.urisByPath,
     checkIgnoredLines: checkIgnoredLines,
     resolveSource: resolveSource,
+    ignores: ignores,
     ignoredLinesCache: ignoredCache,
   );
   if (rendered.hadRecords) return rendered;
@@ -795,6 +808,7 @@ CoverageResult _renderCoverageFiles(
   Map<String, Set<String>> urisByPath, {
   required bool checkIgnoredLines,
   required SourceFileResolver? resolveSource,
+  required IgnoreComments? ignores,
   Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
 }) {
   final Map<String, List<IgnoredLineRange>?> cache =
@@ -814,6 +828,7 @@ CoverageResult _renderCoverageFiles(
           path,
           urisByPath[path] ?? const <String>{},
           resolveSource,
+          ignores,
         );
         cache[path] = ignored;
       }
@@ -979,6 +994,7 @@ CoverageResult formatSourceReportLcov(
   Map<String, dynamic> report, {
   bool checkIgnoredLines = true,
   SourceFileResolver? resolveSource,
+  IgnoreComments? ignores,
   Map<String, List<IgnoredLineRange>?>? ignoredLinesCache,
   Map<String, String>? uriMap,
   Set<String>? manifest,
@@ -1003,6 +1019,7 @@ CoverageResult formatSourceReportLcov(
     resolved.urisByPath,
     checkIgnoredLines: checkIgnoredLines,
     resolveSource: resolveSource,
+    ignores: ignores,
     ignoredLinesCache: ignoredLinesCache,
   );
 }
@@ -1158,7 +1175,21 @@ List<IgnoredLineRange>? _ignoredLinesForPath(
   String exec,
   Set<String> uris,
   SourceFileResolver? resolveSource,
-) => _readIgnoredLines(_resolveReadableExecPath(exec, uris, resolveSource));
+  IgnoreComments? ignores,
+) {
+  final ({String shownPath, Map<int, String> lines})? found = ignores?.call(
+    exec,
+  );
+  if (found == null) {
+    return _readIgnoredLines(
+      _resolveReadableExecPath(exec, uris, resolveSource),
+    );
+  }
+  final int last = found.lines.keys.reduce((a, b) => a > b ? a : b);
+  return parseIgnoredLines(found.shownPath, [
+    for (var line = 1; line <= last; line++) found.lines[line] ?? '',
+  ]);
+}
 
 List<IgnoredLineRange>? _readIgnoredLines(String? path) {
   if (path == null) return const <IgnoredLineRange>[];
@@ -1199,38 +1230,71 @@ String? _existingFileUriPath(Uri uri) {
   return null;
 }
 
-/// Reads the JSON coverage map written by `write_coverage_map`.
+/// Reads the JSON coverage map written by `write_coverage_files`.
 ///
 /// Throws [FormatException] when the file cannot be read or is not a JSON
 /// string-to-string object.
-Map<String, String> readUriMap(String path) {
-  final Object? decoded;
-  try {
-    decoded = json.decode(File(path).readAsStringSync());
-  } on FileSystemException catch (e) {
-    throw FormatException(
-      'cannot read RULES_DART_COVERAGE_MAP $path: ${e.message}',
-    );
-  } on FormatException catch (e) {
-    throw FormatException(
-      'RULES_DART_COVERAGE_MAP $path is not JSON: ${e.message}',
-    );
-  }
-  if (decoded is! Map<String, dynamic>) {
-    throw FormatException('RULES_DART_COVERAGE_MAP $path is not a JSON object');
-  }
-  final result = <String, String>{};
-  for (final MapEntry<String, dynamic> entry in decoded.entries) {
-    final Object? value = entry.value;
-    if (value is! String) {
-      throw FormatException(
-        'RULES_DART_COVERAGE_MAP $path has non-string value for ${entry.key}',
-      );
-    }
-    result[entry.key] = value;
-  }
-  return result;
+Map<String, String> readUriMap(String path) =>
+    _readStringMap('$_mapName $path', _readJson(path, _mapName));
+
+const String _mapName = 'RULES_DART_COVERAGE_MAP';
+const String _ignoresName = 'RULES_DART_COVERAGE_IGNORES';
+
+/// Reads the `// coverage:ignore-*` lines written by `write_coverage_files`: a
+/// JSON object of exec path to line number to line. [shownPath] is how a message
+/// names the file of an exec path.
+///
+/// Throws [FormatException] as [readUriMap] does.
+IgnoreComments readIgnoreComments(
+  String path,
+  String Function(String execPath) shownPath,
+) {
+  final name = '$_ignoresName $path';
+  final byPath = <String, Map<int, String>>{
+    for (final MapEntry<String, dynamic> file in _readObject(
+      name,
+      _readJson(path, _ignoresName),
+    ).entries)
+      file.key: {
+        for (final MapEntry<String, String> line in _readStringMap(
+          name,
+          file.value,
+        ).entries)
+          int.parse(line.key): line.value,
+      },
+  };
+  return (String execPath) {
+    final Map<int, String>? lines = byPath[execPath];
+    return lines == null
+        ? null
+        : (shownPath: shownPath(execPath), lines: lines);
+  };
 }
+
+Object? _readJson(String path, String name) {
+  try {
+    return json.decode(File(path).readAsStringSync());
+  } on FileSystemException catch (e) {
+    throw FormatException('cannot read $name $path: ${e.message}');
+  } on FormatException catch (e) {
+    throw FormatException('$name $path is not JSON: ${e.message}');
+  }
+}
+
+Map<String, dynamic> _readObject(String name, Object? decoded) =>
+    decoded is Map<String, dynamic>
+    ? decoded
+    : throw FormatException('$name is not a JSON object');
+
+Map<String, String> _readStringMap(String name, Object? decoded) => {
+  for (final MapEntry<String, dynamic> entry in _readObject(
+    name,
+    decoded,
+  ).entries)
+    entry.key: entry.value is String
+        ? entry.value as String
+        : throw FormatException('$name has non-string value for ${entry.key}'),
+};
 
 final RegExp _generatedExecPrefix = RegExp(
   '^bazel-out/[^/]+/(?:bin|genfiles)/',
@@ -1245,6 +1309,24 @@ String? execPathToRunfilesKey(String exec, String? workspace) {
   }
   if (workspace == null || workspace.isEmpty) return null;
   return '$workspace/$rel';
+}
+
+/// Where the file at [exec] is, or would be if the test had it, for a message:
+/// beside the runfile [knownKey], which is at [knownPath]. With a runfiles
+/// manifest that is a path under the exec root, and so is this.
+String runfilePath(
+  String exec,
+  String? workspace,
+  String knownKey,
+  String knownPath,
+) {
+  final String known = File(knownPath).absolute.path.replaceAll(r'\', '/');
+  final String? key = execPathToRunfilesKey(exec, workspace);
+  if (key != null && known.endsWith('/$knownKey')) {
+    return '${known.substring(0, known.length - knownKey.length)}$key';
+  }
+  final int execRoot = known.lastIndexOf('/bazel-out/');
+  return execRoot < 0 ? exec : '${known.substring(0, execRoot)}/$exec';
 }
 
 typedef _CollectionScope = ({List<String> filters, bool needsUnfiltered});

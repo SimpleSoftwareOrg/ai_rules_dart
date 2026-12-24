@@ -676,7 +676,9 @@ dart_binary(
     srcs = [
         "bundle_binary.dart",
         "coverage_map_expand.dart",
+        "dill_reader.dart",
         "test_runner_workspace.dart",
+        "//dart/guard:lib/directive_guard.dart",
     ],
     code_assets_from_deps = False,
     compile_mode = "aot-snapshot",
@@ -713,7 +715,9 @@ dart_test(
         "bundle_binary.dart",
         "copy_tree.dart",
         "coverage_map_expand.dart",
+        "dill_reader.dart",
         "test_runner_workspace.dart",
+        "//dart/guard:lib/directive_guard.dart",
     ],
     main = "copy_tree_test.dart",
     deps = ["@ext_pub_deps//:test"],
@@ -731,7 +735,12 @@ dart_test(
 dart_test(
     name = "coverage_map_expand_test",
     size = "small",
-    srcs = ["coverage_map_expand.dart"],
+    srcs = [
+        "coverage_map_expand.dart",
+        "dill_reader.dart",
+        "dill_test_writer.dart",
+        "//dart/guard:lib/directive_guard.dart",
+    ],
     main = "coverage_map_expand_test.dart",
     deps = ["@ext_pub_deps//:test"],
 )

@@ -14,6 +14,7 @@ visibility(["//dart/..."])
 
 _MAP_SUFFIX = ".coverage_map.json"
 _UNUSED_SUFFIX = ".coverage_map.unused_inputs"
+_IGNORES_SUFFIX = ".coverage_ignores.json"
 
 def _map_outputs(target):
     """The coverage-map Files among the outputs of the actions of `target`."""
@@ -21,7 +22,7 @@ def _map_outputs(target):
         f
         for action in target.actions
         for f in action.outputs.to_list()
-        if f.basename.endswith(_MAP_SUFFIX) or f.basename.endswith(_UNUSED_SUFFIX)
+        if f.basename.endswith((_MAP_SUFFIX, _UNUSED_SUFFIX, _IGNORES_SUFFIX))
     ]
 
 def _coverage_off_test_impl(ctx):
@@ -31,12 +32,13 @@ def _coverage_off_test_impl(ctx):
     asserts.false(env, "DartCoverageMap" in mnemonics, "a coverage-map action is registered: %s" % mnemonics)
     asserts.equals(env, [], _map_outputs(struct(actions = analysistest.target_actions(env))))
     runfiles = [f.short_path for f in target[DefaultInfo].default_runfiles.files.to_list()]
-    asserts.equals(env, [], [p for p in runfiles if p.endswith(_MAP_SUFFIX) or p.endswith(_UNUSED_SUFFIX)])
-    asserts.false(
-        env,
-        "RULES_DART_COVERAGE_MAP" in target[RunEnvironmentInfo].environment,
-        "the launcher is told of a coverage map",
-    )
+    asserts.equals(env, [], [p for p in runfiles if p.endswith((_MAP_SUFFIX, _UNUSED_SUFFIX, _IGNORES_SUFFIX))])
+    for key in ["RULES_DART_COVERAGE_MAP", "RULES_DART_COVERAGE_IGNORES"]:
+        asserts.false(
+            env,
+            key in target[RunEnvironmentInfo].environment,
+            "the launcher is told of a coverage file: %s" % key,
+        )
     return analysistest.end(env)
 
 coverage_off_test = analysistest.make(
@@ -55,10 +57,17 @@ def _coverage_on_test_impl(ctx):
     for want in ctx.attr.expected_inputs:
         asserts.true(env, want in inputs, "%s is not an input of the map action: %s" % (want, inputs))
     outputs = sorted([f.basename for f in actions[0].outputs.to_list()])
-    asserts.equals(env, sorted([ctx.attr.expected_output, ctx.attr.expected_unused_inputs]), outputs)
+    ignores = ctx.attr.expected_output.replace(_MAP_SUFFIX, _IGNORES_SUFFIX)
+    asserts.equals(env, sorted([ctx.attr.expected_output, ctx.attr.expected_unused_inputs, ignores]), outputs)
     runfiles = [f.basename for f in target[DefaultInfo].default_runfiles.files.to_list()]
+    asserts.true(env, ignores in runfiles, "the ignored lines are not in the runfiles")
+    asserts.true(env, target[RunEnvironmentInfo].environment["RULES_DART_COVERAGE_IGNORES"].endswith("/" + ignores))
     asserts.true(env, ctx.attr.expected_output in runfiles, "the map is not in the runfiles")
     asserts.false(env, ctx.attr.expected_unused_inputs in runfiles, "the unused_inputs list must not be in runfiles")
+
+    # An edit of a library's source must not change the inputs of a test that does not reach it.
+    for source in ctx.attr.expected_inputs:
+        asserts.false(env, "/lib/" in source and source.split("/")[-1] in runfiles, "%s is in the runfiles" % source)
     return analysistest.end(env)
 
 coverage_on_test = analysistest.make(
@@ -80,7 +89,7 @@ coverage_on_test = analysistest.make(
             mandatory = True,
         ),
     },
-    doc = "A `dart_test` built with coverage maps every source of its closure in one action.",
+    doc = "A `dart_test` built with coverage maps every source of its closure in one action, and ships none of them.",
 )
 
 def _coverage_map_unused_inputs_wiring_test_impl(ctx):
@@ -227,14 +236,14 @@ _coverage_transition = transition(
 
 def _coverage_map_of_impl(ctx):
     runfiles = ctx.attr.test[0][DefaultInfo].default_runfiles.files.to_list()
-    maps = [f for f in runfiles if f.basename.endswith(_MAP_SUFFIX)]
-    if len(maps) != 1:
-        fail("%s: expected one coverage map in the runfiles of %s, got %s" % (ctx.label, ctx.attr.test[0].label, maps))
+    maps = [f for f in runfiles if f.basename.endswith((_MAP_SUFFIX, _IGNORES_SUFFIX))]
+    if len(maps) != 2:
+        fail("%s: expected one coverage map and its ignored lines in the runfiles of %s, got %s" % (ctx.label, ctx.attr.test[0].label, maps))
     return [DefaultInfo(files = depset(maps), runfiles = ctx.runfiles(files = maps))]
 
 coverage_map_of = rule(
     implementation = _coverage_map_of_impl,
-    doc = "The coverage map of a `dart_test` built with coverage on.",
+    doc = "The coverage map and the ignored lines of a `dart_test` built with coverage on.",
     attrs = {
         "test": attr.label(
             doc = "The `dart_test`.",

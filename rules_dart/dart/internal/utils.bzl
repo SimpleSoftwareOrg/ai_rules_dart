@@ -53,6 +53,7 @@ load(
     _COVERAGE_MAP_TOOLCHAINS = "COVERAGE_MAP_TOOLCHAINS",
     _CoverageOriginInfo = "CoverageOriginInfo",
     _forward_origins = "forward_origins",
+    _write_coverage_files = "write_coverage_files",
     _write_coverage_map = "write_coverage_map",
     _write_generated_list = "write_generated_list",
 )
@@ -288,5 +289,6 @@ hook_errors = _hook_errors
 COVERAGE_MAP_TOOLCHAINS = _COVERAGE_MAP_TOOLCHAINS
 CoverageOriginInfo = _CoverageOriginInfo
 forward_origins = _forward_origins
+write_coverage_files = _write_coverage_files
 write_coverage_map = _write_coverage_map
 write_generated_list = _write_generated_list

@@ -187,6 +187,11 @@ targets whose Dart sources are measured and which generated files count.
 An unbalanced ignore directive fails the report, as does a collection that
 reports none of the files it was asked to measure.
 
+After an edit, `bazel coverage` runs the tests that `bazel test` would, and those
+that cover a file whose ignored lines changed. The build hands a test the ignored
+lines of its sources, in `<name>.coverage_ignores.json`, and not the sources: code
+under test that opens a `.dart` file needs it in `data`, as under `bazel test`.
+
 A generated `.dart` file gets into the report when it is in `srcs` (or `main`)
 of a `dart_library`, `dart_source_set` or `dart_test` that the filter selects.
 The `dart_test` writes the selected generated files' exec paths, one per line,

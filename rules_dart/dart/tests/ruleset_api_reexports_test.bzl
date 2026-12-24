@@ -96,6 +96,7 @@ load(
     _int_native_defines_reset = "native_defines_reset",
     _int_pinned_download = "pinned_download",
     _int_pinned_download_and_extract = "pinned_download_and_extract",
+    _int_write_coverage_files = "write_coverage_files",
     _int_write_coverage_map = "write_coverage_map",
     _int_write_generated_list = "write_generated_list",
 )
@@ -104,6 +105,7 @@ load(
     _priv_COVERAGE_MAP_TOOLCHAINS = "COVERAGE_MAP_TOOLCHAINS",
     _priv_CoverageOriginInfo = "CoverageOriginInfo",
     _priv_forward_origins = "forward_origins",
+    _priv_write_coverage_files = "write_coverage_files",
     _priv_write_coverage_map = "write_coverage_map",
     _priv_write_generated_list = "write_generated_list",
 )
@@ -241,6 +243,7 @@ def _utils_test_impl(ctx):
     asserts.equals(env, _int_COVERAGE_MAP_TOOLCHAINS, _priv_COVERAGE_MAP_TOOLCHAINS)
     asserts.equals(env, _int_CoverageOriginInfo, _priv_CoverageOriginInfo)
     asserts.equals(env, _int_forward_origins, _priv_forward_origins)
+    asserts.equals(env, _int_write_coverage_files, _priv_write_coverage_files)
     asserts.equals(env, _int_write_coverage_map, _priv_write_coverage_map)
     asserts.equals(env, _int_write_generated_list, _priv_write_generated_list)
     return unittest.end(env)

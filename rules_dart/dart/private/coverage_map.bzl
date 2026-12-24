@@ -11,6 +11,11 @@ execution knows, so its entries come from that action too. The
 the exec path of the input it was copied from (`CoverageOriginInfo`), and the map
 names that input, the file `COVERAGE_MANIFEST` lists.
 
+The same action writes `<name>.coverage_ignores.json`: the `// coverage:ignore-*`
+lines of the instrumented sources that the test's kernel holds. The launcher
+reads it in place of the sources, so an edit runs only the tests whose kernel or
+whose ignored lines it changes, as under `bazel test`.
+
 This module loads only `dart_info.bzl` from the rest of `dart/private`:
 `source_set.bzl` returns `CoverageOriginInfo`, so it must be loadable from there.
 """
@@ -66,8 +71,8 @@ def instrumented_sources(files):
     """The Dart files among `files` (both source and generated).
 
     A rule calls this for its own sources when the instrumentation filter selects
-    it (`ctx.coverage_instrumented()`), and passes nothing otherwise, so `dart_test`
-    can stage them in runfiles under `bazel coverage` for `// coverage:ignore-*` lookup.
+    it (`ctx.coverage_instrumented()`), and passes nothing otherwise, so that
+    `write_coverage_files` can look for `// coverage:ignore-*` comments in them.
 
     Args:
       files: Files a rule owns.
@@ -132,32 +137,58 @@ def _package_record(pkg):
     return ["--package", pkg.package_name, package_lib_prefix(pkg.lib_root), pkg.lib_root]
 
 def write_coverage_map(ctx, dep_srcs, own_files, packages, scheme = _DEFAULT_SCHEME):
-    """Writes `<name>.coverage_map.json` with an action.
+    """Writes `<name>.coverage_map.json` alone, for a rule set that stages the sources in the runfiles.
 
-    The sources reach the action as lazily expanded records of a params file, so
-    analysis never flattens the closure. The action maps each Dart file to its
-    multi-root (`scheme`, default `org-dartlang-root`) and `package:` URIs, and
-    a directory source to its files.
-    It also writes `<name>.coverage_map.unused_inputs` listing the non-directory
-    source inputs: the action reads only their paths from the params file and
-    never opens them, so body edits to plain `.dart` files do not rerun it,
-    while added, removed, or renamed plain sources change the params file and
-    directory sources (`srcs_dir`) stay ordinary used inputs.
+    rules_flutter 1.8.0 and older call this.
 
     Args:
       ctx: The test rule context, with the copy toolchain.
       dep_srcs: Depset of the Files of the test's dependencies' transitive sources.
       own_files: The test's own source Files.
       packages: The `DartPackageInfo` records the compile resolves against.
-      scheme: Multi-root URI scheme for files without a `package:` URI; defaults
-        to `"org-dartlang-root"`.
+      scheme: Multi-root URI scheme for files without a `package:` URI.
 
     Returns:
       The `<name>.coverage_map.json` File.
     """
+    return write_coverage_files(ctx, ctx.attr.deps, dep_srcs, own_files, packages, None, scheme = scheme).map
+
+def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, data = [], scheme = _DEFAULT_SCHEME):
+    """Writes `<name>.coverage_map.json` and `<name>.coverage_ignores.json` with one action.
+
+    The sources reach the action as lazily expanded records of a params file, so
+    analysis never flattens the closure. The action maps each Dart file to its
+    multi-root (`scheme`, default `org-dartlang-root`) and `package:` URIs, and
+    a directory source to its files.
+
+    It opens only the instrumented sources that one of `kernels` holds, for their
+    `// coverage:ignore-*` lines. `<name>.coverage_map.unused_inputs` lists the
+    other plain sources, so an edit of one of those does not rerun it, while
+    added, removed, or renamed plain sources change the params file, a source
+    that a kernel now reaches changes that kernel, and directory sources
+    (`srcs_dir`) stay ordinary used inputs.
+
+    Args:
+      ctx: The test rule context, with the copy toolchain.
+      targets: The test's dependencies, whose origin maps and instrumented sources count.
+      dep_srcs: Depset of the Files of the test's dependencies' transitive sources.
+      own_files: The test's own source Files.
+      packages: The `DartPackageInfo` records the compile resolves against.
+      kernels: The kernel Files the test runs from, or None to write the map alone.
+      data: The test's `data` targets. A test can start a program of its `data`,
+        whose kernel is not known here: with an instrumented one, every
+        instrumented source counts as held.
+      scheme: Multi-root URI scheme for files without a `package:` URI; defaults
+        to `"org-dartlang-root"`.
+
+    Returns:
+      `struct(map, ignores)`: the two JSON Files; `ignores` is None without `kernels`.
+    """
     out = ctx.actions.declare_file(ctx.label.name + ".coverage_map.json")
     unused_inputs = ctx.actions.declare_file(ctx.label.name + ".coverage_map.unused_inputs")
-    maps = forward_origins(ctx.attr.deps).maps
+    ignores = None
+    origins = forward_origins(targets, [], own_files if kernels != None and ctx.coverage_instrumented() else [])
+    maps = origins.maps
     args = ctx.actions.args()
     args.use_param_file("@%s", use_always = True)
     args.set_param_file_format("multiline")
@@ -172,22 +203,30 @@ def write_coverage_map(ctx, dep_srcs, own_files, packages, scheme = _DEFAULT_SCH
     for srcs in [dep_srcs, own_files]:
         args.add_all(srcs, map_each = _dir_record, expand_directories = False)
         args.add_all(srcs, map_each = _file_record, expand_directories = True)
+    if kernels != None:
+        ignores = ctx.actions.declare_file(ctx.label.name + ".coverage_ignores.json")
+        args.add("--ignores-out")
+        args.add(ignores.path)
+        if any([InstrumentedFilesInfo in t and t[InstrumentedFilesInfo].instrumented_files for t in data]):
+            args.add("--every-source")
+        args.add_all(kernels, before_each = "--kernel")
+        args.add_all(origins.sources, before_each = "--instrumented")
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]
     ctx.actions.run(
         executable = copy_tc.launch.executable,
         arguments = copy_tc.launch.prefix + [args],
         inputs = depset(
-            direct = copy_tc.launch.inputs + own_files,
-            transitive = [copy_tc.launch.sdk_inputs, maps, dep_srcs],
+            direct = copy_tc.launch.inputs + own_files + (kernels or []),
+            transitive = [copy_tc.launch.sdk_inputs, maps, dep_srcs] + ([origins.sources] if kernels != None else []),
         ),
         tools = depset(
             direct = copy_tc.launch.inputs,
             transitive = [copy_tc.launch.runtime_files],
         ),
-        outputs = [out, unused_inputs],
+        outputs = [out, unused_inputs] + ([ignores] if ignores != None else []),
         unused_inputs_list = unused_inputs,
         mnemonic = "DartCoverageMap",
         progress_message = "Mapping coverage sources of %{label}",
         toolchain = _COPY_TOOLCHAIN_TYPE,
     )
-    return out
+    return struct(map = out, ignores = ignores)

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'coverage_map_expand.dart';
+import 'dill_test_writer.dart';
 
 /// Unit tests for the step that completes a `dart_test`'s coverage map with the
 /// files of its directory sources.
@@ -32,6 +33,7 @@ void main() {
   _testPlainEntries();
   _testPathNormalization();
   _testScheme();
+  _testIgnores();
 }
 
 void _testExpandDirectories() {
@@ -510,5 +512,150 @@ void _testScheme() {
         reason: bad,
       );
     }
+  });
+}
+
+void _testIgnores() {
+  String source(String name, String text) {
+    final path = '${tmp.path}/$name';
+    File(path).writeAsStringSync(text);
+    return path;
+  }
+
+  String kernel(String name, List<String> uris) {
+    final path = '${tmp.path}/$name';
+    File(path).writeAsBytesSync(
+      buildLibraryTableDill(
+        formatVersion: 138,
+        sources: [for (final uri in uris) (uri, '')],
+        libraries: const [],
+      ),
+    );
+    return path;
+  }
+
+  /// Writes the map for [sources], all instrumented, and returns the ignores
+  /// file and the unused inputs.
+  ({Object? ignores, Set<String> unused}) run(
+    List<String> sources,
+    List<String> kernels, {
+    bool everySource = false,
+  }) {
+    final base = '${tmp.path}/out';
+    writeCoverageMap([
+      '$base.json',
+      '--unused-inputs-out',
+      '$base.unused',
+      for (final path in sources) ...[
+        '--file',
+        path,
+        'p/lib/${path.split('/').last}',
+      ],
+      '--ignores-out',
+      '$base.ignores',
+      if (everySource) '--every-source',
+      for (final path in kernels) ...['--kernel', path],
+      for (final path in sources) ...['--instrumented', path],
+    ]);
+    return (
+      ignores: jsonDecode(File('$base.ignores').readAsStringSync()),
+      unused: File('$base.unused').readAsLinesSync().toSet(),
+    );
+  }
+
+  const root = 'org-dartlang-root:///p/lib';
+
+  test('the ignored lines of the sources a kernel holds, part files too', () {
+    final String a = source(
+      'a.dart',
+      'int a() => 1; // coverage:ignore-line\r\n\r\n// coverage:ignore-start\r\n',
+    );
+    final String part = source('part.dart', '// coverage:ignore-file\n');
+    final String none = source('none.dart', '// no comment that counts\n');
+    final String space = source('a b.dart', '\n// coverage:ignore-end\n');
+    final String base = source('base.dart', '// coverage:ignore-file\n');
+    final String other = source('other.dart', '// coverage:ignore-file\n');
+    final String linked = kernel('t.dill', [
+      '$root/a.dart',
+      '$root/part.dart',
+      '$root/none.dart',
+      '$root/a%20b.dart',
+      'dart:core',
+      '',
+    ]);
+    final ({Object? ignores, Set<String> unused}) written = run(
+      [a, part, none, space, base, other],
+      [
+        linked,
+        kernel('base.dill', ['$root/base.dart']),
+      ],
+    );
+    expect(written.ignores, {
+      a: {
+        '1': 'int a() => 1; // coverage:ignore-line',
+        '3': '// coverage:ignore-start',
+      },
+      part: {'1': '// coverage:ignore-file'},
+      space: {'2': '// coverage:ignore-end'},
+      base: {'1': '// coverage:ignore-file'},
+    });
+    // Whatever was opened is an input; an edit of the rest runs nothing again.
+    expect(written.unused, {other});
+  });
+
+  test('every source is read when a kernel does not tell which it holds', () {
+    final String a = source('a.dart', '// coverage:ignore-file\n');
+    final Map<String, Object> all = {
+      a: {'1': '// coverage:ignore-file'},
+    };
+    final ({Object? ignores, Set<String> unused}) nothing = run(
+      [a],
+      [kernel('t.dill', [])],
+    );
+    expect(nothing.ignores, isEmpty);
+    expect(nothing.unused, {a});
+
+    for (final ({Object? ignores, Set<String> unused}) written in [
+      run([a], [kernel('t.dill', [])], everySource: true),
+      run([a], [source('bad.dill', 'not a kernel')]),
+      run(
+        [a],
+        [
+          kernel('host.dill', ['file:///p/lib/a.dart']),
+        ],
+      ),
+    ]) {
+      expect(written.ignores, all);
+      expect(written.unused, isEmpty);
+    }
+  });
+
+  test('a source of a directory is found by the file it was staged from', () {
+    final String input = source('in_set.dart', '// coverage:ignore-file\n');
+    final out = '${tmp.path}/set.json';
+    writeCoverageMap([
+      out,
+      '--package',
+      'pkg',
+      'p/set/lib/',
+      _dir.shortPath,
+      '--origin-map',
+      write('origins.json', {'${_dir.path}/lib/in_set.dart': input}),
+      '--dir',
+      _dir.path,
+      _dir.shortPath,
+      '--file',
+      '${_dir.path}/lib/in_set.dart',
+      'p/set/lib/in_set.dart',
+      '--ignores-out',
+      '$out.ignores',
+      '--kernel',
+      kernel('set.dill', ['org-dartlang-root:///p/set/lib/in_set.dart']),
+      '--instrumented',
+      input,
+    ]);
+    expect(jsonDecode(File('$out.ignores').readAsStringSync()), {
+      input: {'1': '// coverage:ignore-file'},
+    });
   });
 }

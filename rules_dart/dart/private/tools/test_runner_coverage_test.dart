@@ -673,6 +673,99 @@ int ignoredFn() => 1; // coverage:ignore-line
       expect(result.error, contains('coverage:ignore-start'));
     });
 
+    test('the lines dart_test found count as the source would', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cov_lines_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      const exec = 'pkg/lib/a.dart';
+      const key = '_main/pkg/t.coverage_map.json';
+
+      LcovResult report(List<String> source, {required bool fromBuild}) {
+        final root = '${tmp.path}/_main';
+        File('$root/$exec')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync(source.join('\n'));
+        File('${tmp.path}/$key').writeAsStringSync('{}');
+        final Map<String, String> lines = {
+          for (final (i, line) in source.indexed)
+            if (line.contains('coverage:ignore-')) '${i + 1}': line,
+        };
+        File('$root/ignores.json')
+            .writeAsStringSync(jsonEncode({if (lines.isNotEmpty) exec: lines}));
+        final CoverageConfig config = CoverageConfig.fromEnvironment(
+          {
+            'COVERAGE_OUTPUT_FILE': '/out.dat',
+            'TEST_WORKSPACE': '_main',
+            'RULES_DART_COVERAGE_MAP': key,
+            if (fromBuild) 'RULES_DART_COVERAGE_IGNORES': '_main/ignores.json',
+          },
+          locate: (key) => '${tmp.path}/$key',
+          tryLocate: (key) => '${tmp.path}/$key',
+        )!;
+        if (fromBuild) File('$root/$exec').deleteSync();
+        return lcovFromCoverage(
+          coverageJson: _report(['package:pkg/a.dart']),
+          uriMap: {'package:pkg/a.dart': exec},
+          resolveSource: config.resolveSource,
+          ignores: config.ignores,
+        );
+      }
+
+      const line = '// coverage:ignore-line';
+      const start = '// coverage:ignore-start';
+      const end = '// coverage:ignore-end';
+      for (final source in [
+        ['', '', '', ''],
+        ['', '', '', 'f(); $line'],
+        ['', '', start, '', end],
+        ['$line  ', '', '', '$line too', '//coverage:ignore-line'],
+        ['', '// coverage:ignore-file'],
+        [start, '', '// coverage:ignore-file'],
+        [start, '', ''],
+        ['', '', end],
+        [start, '', start, end],
+        ['', '// coverage:ignore-lines, not a directive.', ''],
+      ]) {
+        final LcovResult read = report(source, fromBuild: false);
+        final LcovResult built = report(source, fromBuild: true);
+        expect(built, read, reason: '$source');
+        if (read.error != null) {
+          expect(read.error, contains('${tmp.path}/_main/$exec:'));
+        }
+      }
+    });
+
+    test('a broken file of ignored lines fails, naming it', () {
+      final Directory tmp = Directory.systemTemp.createTempSync('cov_broken_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      File('${tmp.path}/ignores.json').writeAsStringSync('[]');
+      expect(
+        () => CoverageConfig.fromEnvironment({
+          'COVERAGE_OUTPUT_FILE': '/out.dat',
+          'RULES_DART_COVERAGE_MAP': '_main/map.json',
+          'RULES_DART_COVERAGE_IGNORES': 'ignores.json',
+        }, locate: (key) => '${tmp.path}/$key'),
+        throwsA(
+          isA<CoverageFailure>().having(
+            (e) => e.message,
+            'message',
+            contains('${tmp.path}/ignores.json is not a JSON object'),
+          ),
+        ),
+      );
+    });
+
+    test('a message names the exec root where the runfiles are a manifest', () {
+      expect(
+        runfilePath(
+          'pkg/lib/a.dart',
+          '_main',
+          '_main/pkg/t.json',
+          '/work/_main/bazel-out/k8-fastbuild/bin/pkg/t.json',
+        ),
+        '/work/_main/pkg/lib/a.dart',
+      );
+    });
+
     test('honours checkIgnoredLines: false when explicitly disabled', () {
       final Directory tmp = Directory.systemTemp.createTempSync('cov_off_');
       addTearDown(() => tmp.deleteSync(recursive: true));

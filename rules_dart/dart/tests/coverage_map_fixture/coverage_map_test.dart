@@ -16,13 +16,19 @@ import 'test_runner_coverage.dart';
 /// closure under `bazel coverage`. A test built without coverage has no map, so
 /// the `coverage_map_subject` twin is built with coverage on and its map is `data`.
 Map<String, String> generatedMap() {
-  final String workspace = Platform.environment['TEST_WORKSPACE'] ?? '_main';
-  final String path = Runfiles.create().rlocation(
-    '$workspace/dart/tests/coverage_map_fixture/'
-    'coverage_map_subject.coverage_map.json',
-  );
-  final raw = jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+  final raw = jsonDecode(
+    File(subjectFile('coverage_map')).readAsStringSync(),
+  ) as Map<String, dynamic>;
   return {for (final e in raw.entries) e.key: e.value as String};
+}
+
+/// The path of the subject's `<kind>.json`.
+String subjectFile(String kind) {
+  final String workspace = Platform.environment['TEST_WORKSPACE'] ?? '_main';
+  return Runfiles.create().rlocation(
+    '$workspace/dart/tests/coverage_map_fixture/'
+    'coverage_map_subject.$kind.json',
+  );
 }
 
 final RegExp _binExecPath = RegExp('^bazel-out/[^/]+/bin/');
@@ -145,45 +151,38 @@ void main() {
     expect(result.lcov, isNot(contains('sandbox')));
   });
 
-  test(
-    'a generated source with coverage:ignore-file is excluded via runfiles',
-    () {
-      if (!Platform.environment.containsKey('COVERAGE_OUTPUT_FILE')) return;
-      final String workspace =
-          Platform.environment['TEST_WORKSPACE'] ?? '_main';
-      final r = Runfiles.create();
-      final String ignoredExec =
-          map['package:coverage_map_fixture/generated_ignored.dart']!;
-      final String plainExec = map['package:coverage_map_fixture/plain.dart']!;
-      final LcovResult result = lcovFromCoverage(
-        coverageJson: {
-          'coverage': [
-            for (final u in [
-              'package:coverage_map_fixture/generated_ignored.dart',
-              'package:coverage_map_fixture/plain.dart',
-            ])
-              {
-                'source': u,
-                'script': {
-                  'type': '@Script',
-                  'fixedId': true,
-                  'id': 'x',
-                  'uri': u,
-                },
-                'hits': [2, 1],
+  test('a generated source with coverage:ignore-file is excluded', () {
+    final String ignoredExec =
+        map['package:coverage_map_fixture/generated_ignored.dart']!;
+    final String plainExec = map['package:coverage_map_fixture/plain.dart']!;
+    final LcovResult result = lcovFromCoverage(
+      coverageJson: {
+        'coverage': [
+          for (final u in [
+            'package:coverage_map_fixture/generated_ignored.dart',
+            'package:coverage_map_fixture/plain.dart',
+          ])
+            {
+              'source': u,
+              'script': {
+                'type': '@Script',
+                'fixedId': true,
+                'id': 'x',
+                'uri': u,
               },
-          ],
-        },
-        uriMap: map,
-        manifest: parseManifest([ignoredExec, plainExec]),
-        resolveSource: (String exec) {
-          final String? key = execPathToRunfilesKey(exec, workspace);
-          return key == null ? null : r.tryRlocation(key);
-        },
-      );
-      expect(result.error, isNull);
-      expect(result.lcov, contains('SF:$plainExec\n'));
-      expect(result.lcov, isNot(contains(ignoredExec)));
-    },
-  );
+              'hits': [2, 1],
+            },
+        ],
+      },
+      uriMap: map,
+      manifest: parseManifest([ignoredExec, plainExec]),
+      ignores: IgnoreComments.read(
+        subjectFile('coverage_ignores'),
+        (exec) => exec,
+      ),
+    );
+    expect(result.error, isNull);
+    expect(result.lcov, contains('SF:$plainExec\n'));
+    expect(result.lcov, isNot(contains(ignoredExec)));
+  });
 }

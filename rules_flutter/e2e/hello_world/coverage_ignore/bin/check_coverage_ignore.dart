@@ -104,9 +104,9 @@ void main(List<String> args) {
       _checkDa(
         records,
         'coverage_ignore/lib/cov_logic.dart',
-        executed: const [18],
-        unexecuted: const [8],
-        absent: const [11, 14, 15, 22],
+        executed: const [19],
+        unexecuted: const [9],
+        absent: const [12, 15, 16, 23],
         failures: failures,
       );
       _checkDa(
@@ -115,6 +115,15 @@ void main(List<String> args) {
         executed: const [8],
         unexecuted: const [],
         absent: const [13],
+        failures: failures,
+      );
+    case 'changed-comment':
+      _checkDa(
+        records,
+        'coverage_ignore/lib/cov_logic.dart',
+        executed: const [19],
+        unexecuted: const [],
+        absent: const [9, 12, 15, 16, 23],
         failures: failures,
       );
     case 'combined':

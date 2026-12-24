@@ -2558,6 +2558,8 @@ bazel coverage --@rules_flutter//flutter:branch_coverage --combined_report=lcov 
 
 Matching `flutter test --coverage` and `package:coverage`, `// coverage:ignore-line`, `// coverage:ignore-start` / `// coverage:ignore-end`, and `// coverage:ignore-file` directives are honoured by default, and unbalanced `ignore-start` / `ignore-end` directives fail coverage collection. Because `flutter_prebuilt_test` has no `deps` or `srcs` attributes, it continues to emit the VM's script URIs rather than workspace paths.
 
+After an edit, `bazel coverage` runs the tests that `bazel test` would, and those that cover a file whose ignored lines changed. The build hands a test the ignored lines of its sources, in `<name>.coverage_ignores.json`, and not the sources: code under test that opens a `.dart` file needs it in `data`, as under `bazel test`.
+
 #### Debugging a test
 
 Start a test under `bazel run` with `--debug`. It starts `flutter_tester` with the VM service, pauses before the test runs, prints the address IDEs read, and turns off all time limits:

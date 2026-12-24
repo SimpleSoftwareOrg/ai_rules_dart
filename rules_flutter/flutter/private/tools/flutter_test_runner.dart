@@ -343,6 +343,7 @@ void main(List<String> args) async {
   final Set<String>? coverageManifest;
   final List<String> coverageLibraries;
   final coverage.SourceFileResolver? resolveCoverageSource;
+  coverage.IgnoreComments? coverageIgnores;
   if (coverageOutput != null) {
     final String? mapKey = Platform.environment['RULES_DART_COVERAGE_MAP'];
     final String? coverageWorkspace = _mainWorkspace(Platform.environment);
@@ -353,6 +354,19 @@ void main(List<String> args) async {
           Platform.environment,
           r.rlocation,
         );
+        final String? ignoresKey =
+            Platform.environment['RULES_DART_COVERAGE_IGNORES'];
+        if (ignoresKey != null && ignoresKey.isNotEmpty) {
+          coverageIgnores = coverage.readIgnoreComments(
+            r.rlocation(ignoresKey),
+            (String exec) => coverage.runfilePath(
+              exec,
+              coverageWorkspace,
+              mapKey,
+              r.rlocation(mapKey),
+            ),
+          );
+        }
       } on FormatException catch (e) {
         stderr.writeln('flutter_test runner: ${e.message}');
         exit(64);
@@ -454,6 +468,7 @@ void main(List<String> args) async {
       coverageUriMap: coverageUriMap,
       coverageManifest: coverageManifest,
       resolveCoverageSource: resolveCoverageSource,
+      coverageIgnores: coverageIgnores,
       branchCoverage: branchCoverage,
       updateGoldens: updateGoldens,
       debug: debug,
@@ -626,6 +641,7 @@ class FlutterTestRun {
     this.coverageUriMap,
     this.coverageManifest,
     this.resolveCoverageSource,
+    this.coverageIgnores,
     this.branchCoverage = false,
     this.dartTestYaml,
   });
@@ -674,6 +690,9 @@ class FlutterTestRun {
   /// Resolves VM script URIs or exec paths to source paths for
   /// `// coverage:ignore-*` lookup.
   final coverage.SourceFileResolver? resolveCoverageSource;
+
+  /// The `// coverage:ignore-*` lines the build found, or null in legacy mode.
+  final coverage.IgnoreComments? coverageIgnores;
 
   /// URI-to-exec-path map from `RULES_DART_COVERAGE_MAP`, or null in legacy
   /// mode (prebuilt tests and non-`bazel coverage` probes).
@@ -1109,6 +1128,7 @@ class _Harness {
       coverageUriMap: run.coverageUriMap,
       coverageManifest: run.coverageManifest,
       resolveCoverageSource: run.resolveCoverageSource,
+      coverageIgnores: run.coverageIgnores,
       coverageConnection: _coverageConnection,
       debug: debug,
       branchCoverage: run.branchCoverage,
@@ -1423,6 +1443,7 @@ class _Harness {
     Map<String, String>? coverageUriMap,
     Set<String>? coverageManifest,
     coverage.SourceFileResolver? resolveCoverageSource,
+    coverage.IgnoreComments? coverageIgnores,
     coverage.CoverageConnection? coverageConnection,
     bool branchCoverage = false,
   }) async {
@@ -1450,6 +1471,7 @@ class _Harness {
             coverageLibraries,
             connection: coverageConnection,
             resolveSource: resolveCoverageSource,
+            ignores: coverageIgnores,
             uriMap: coverageUriMap,
             manifest: coverageManifest,
             branchCoverage: branchCoverage,

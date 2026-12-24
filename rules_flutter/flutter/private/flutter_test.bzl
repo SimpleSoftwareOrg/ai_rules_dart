@@ -63,8 +63,7 @@ load(
     "dart_analyzable_info_with_package",
     "dart_package_identity",
     "entry_point_library",
-    "forward_origins",
-    "write_coverage_map",
+    "write_coverage_files",
     "write_generated_list",
 )
 load(
@@ -365,31 +364,27 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
     library_tags = extract_library_tags_action(ctx, ctx.file.main)
     dart_test_yaml = _dart_test_yaml_json(ctx)
 
-    # Under `bazel coverage`, build the URI-to-exec-path map and stage
-    # instrumented Dart sources into runfiles so the runner emits workspace
-    # `SF:` paths, obeys `--instrumentation_filter` / `--instrument_test_targets`,
-    # and resolves `// coverage:ignore-*` comments inside sandboxed runs.
+    # Under `bazel coverage`, build the URI-to-exec-path map and collect the
+    # `// coverage:ignore-*` lines of the sources the test's kernel holds, so
+    # that the runner emits workspace `SF:` paths, obeys
+    # `--instrumentation_filter` / `--instrument_test_targets` and leaves out the
+    # ignored lines. The sources stay out of the runfiles: an edit of one would
+    # run every test of the package again.
     # Zero coverage actions are registered when coverage is disabled.
-    coverage_map = None
+    coverage = None
     coverage_generated = None
-    coverage_transitive_files = []
     if ctx.configuration.coverage_enabled:
         own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
-        coverage_map = write_coverage_map(
+        coverage = write_coverage_files(
             ctx,
+            module_deps_of(ctx),
             collect_transitive_srcs(module_deps_of(ctx)),
             own_files,
             [p for p in sources.packages if p.package_name],
+            [artifacts.kernel_dill] + ([artifacts.base_dill] if artifacts.base_dill != None else []),
             scheme = APP_SCHEME,
         )
         coverage_generated = write_generated_list(ctx, own_files, module_deps_of(ctx))
-        coverage_transitive_files = [
-            forward_origins(
-                module_deps_of(ctx),
-                [],
-                own_files if ctx.coverage_instrumented() else [],
-            ).sources,
-        ]
 
     # The test run itself: the executable symlink, the `FLUTTER_TEST_*` env and
     # the runfiles, all from the implementation `flutter_prebuilt_test`
@@ -402,7 +397,8 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
             snapshot_dir = artifacts.snapshot_dir,
             assets_dir = artifacts.flutter_assets,
             library_tags = library_tags,
-            coverage_map = coverage_map,
+            coverage_map = coverage.map if coverage != None else None,
+            coverage_ignores = coverage.ignores if coverage != None else None,
             coverage_generated = coverage_generated,
             dart_test_yaml = dart_test_yaml,
             dart_test_yaml_mode = ctx.attr.dart_test_yaml,
@@ -427,7 +423,6 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
         # project directory the tester runs in exist in runfiles.
         # (`artifacts.flutter_assets` is already in runfiles via `flutter_test_runner`.)
         extra_files = native_assets.bundled + ([ctx.file.pubspec] if ctx.file.pubspec else []),
-        extra_transitive_files = coverage_transitive_files,
     )
     return struct(
         executable = runner.executable,
