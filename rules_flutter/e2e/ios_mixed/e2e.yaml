@@ -85,17 +85,6 @@ commands:
       output_contains:
         - 'in neither model: firebase_core.'
         - 'Next, on a Mac: `bazel run //:swiftpm_pin`.'
-  # The runner keeps the last command's edit of swiftpm_model.json.
-  - name: a plugin in neither model that exclude_plugins names is warned of
-    os: [linux]
-    replace_in_files:
-      - path: BUILD.bazel
-        from: '    name = "app",'
-        to: '    name = "app", exclude_plugins = ["firebase_core"],'
-    run: bazel build --nobuild --config=linux_analysis -c dbg //:app
-    expect:
-      exit_code: 0
-      output_contains: '`exclude_plugins` leaves out firebase_core, and no pinned model has it'
   # A plugin in the wrong model fails through the extension: the plugin, the file, the fix.
   - name: a plugin of apple_model.json that swiftpm_model.json also holds is refused
     replace_in_files:

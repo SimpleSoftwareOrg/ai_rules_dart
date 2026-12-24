@@ -995,26 +995,6 @@ def without_pod_error(app, model, plugins, swiftpm_pin):
             "pin again. Only a plugin with neither a podspec nor a `Package.swift`, which a stock build does not register " +
             "either, belongs in `exclude_plugins`.") % (app, model, names, _MOVE_DOC_URL)
 
-def left_out_warning(app, plugins, swiftpm_pin):
-    """The warning for plugins with an iOS class that `exclude_plugins` names and no model has.
-
-    Args:
-        app: The app, for the message.
-        plugins: The plugins' names.
-        swiftpm_pin: The target that writes the app's `swiftpm_model.json`; empty for an app without one.
-
-    Returns:
-        The message.
-    """
-    return ("flutter_ios_app: %s: WARNING: `exclude_plugins` leaves out %s, and no pinned model has it: the app is built " +
-            "without its iOS code, and calls to it fail when the app runs. If it has a `Package.swift`, take it out of " +
-            "`exclude_plugins` and %s. (%s)") % (
-        app,
-        ", ".join(plugins),
-        "run `bazel run %s` on a Mac" % swiftpm_pin if swiftpm_pin else "pin the app's Swift packages",
-        _MOVE_DOC_URL,
-    )
-
 def _flutter_ios_model_application_impl(ctx):
     """Passes an application on, built so that its plugins bring no Apple library of their own.
 
@@ -1027,12 +1007,11 @@ def _flutter_ios_model_application_impl(ctx):
     app = "//%s:%s" % (ctx.label.package, ctx.label.name.removeprefix("__").removesuffix("_model_application"))
     app_info = application[FlutterApplicationInfo]
     excluded = {name: True for name in ctx.attr.exclude_plugins}
-    with_class = [
+    native = [
         plugin.name
         for plugin in app_info.plugins
-        if plugin.platforms.get("ios", {}).get("pluginClass", "") not in ("", "none")
+        if plugin.platforms.get("ios", {}).get("pluginClass", "") not in ("", "none") and plugin.name not in excluded
     ]
-    native = [name for name in with_class if name not in excluded]
     known = {name: True for name in ctx.attr.plugins + ctx.attr.plugins_without_pod}
     missing = sorted([name for name in native if name not in known])
     if missing:
@@ -1047,10 +1026,6 @@ def _flutter_ios_model_application_impl(ctx):
     without_pod = sorted([name for name in native if name in ctx.attr.plugins_without_pod])
     if without_pod:
         fail(without_pod_error(app, ctx.attr.model, without_pod, ctx.attr.swiftpm_pin))
-    left_out = sorted([name for name in with_class if name in excluded and name not in ctx.attr.plugins])
-    if left_out:
-        # buildifier: disable=print
-        print(left_out_warning(app, left_out, ctx.attr.swiftpm_pin))
     return [DefaultInfo(files = application[DefaultInfo].files), app_info]
 
 flutter_ios_model_application = rule(

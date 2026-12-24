@@ -1,9 +1,9 @@
 """Analysis tests for an app whose plugins come from a pinned model: its configuration, and a stale model."""
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
-load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_model_application", "left_out_warning")
+load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_model_application")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -71,17 +71,6 @@ def _in_neither_model_test_impl(ctx):
 
 _in_neither_model_test = analysistest.make(_in_neither_model_test_impl, expect_failure = True)
 
-def _left_out_test_impl(ctx):
-    env = unittest.begin(ctx)
-    text = left_out_warning("//:app", ["image_picker_ios"], "//:swiftpm_pin")
-    asserts.true(env, "`exclude_plugins` leaves out image_picker_ios, and no pinned model has it" in text, text)
-    asserts.true(env, "take it out of `exclude_plugins` and run `bazel run //:swiftpm_pin` on a Mac" in text, text)
-    text = left_out_warning("//:app", ["image_picker_ios"], "")
-    asserts.true(env, "take it out of `exclude_plugins` and pin the app's Swift packages" in text, text)
-    return unittest.end(env)
-
-_left_out_test = unittest.make(_left_out_test_impl)
-
 def model_application_test_suite(name):
     """Declares the fixtures and the tests of `flutter_ios_model_application`.
 
@@ -110,5 +99,4 @@ def model_application_test_suite(name):
             size = "small",
             target_under_test = ":%s_%s_fixture" % (name, fixture),
         )
-    _left_out_test(name = name + "_left_out", size = "small")
-    native.test_suite(name = name, tests = [":%s_%s" % (name, fixture) for fixture in fixtures] + [":%s_left_out" % name])
+    native.test_suite(name = name, tests = [":%s_%s" % (name, fixture) for fixture in fixtures])
