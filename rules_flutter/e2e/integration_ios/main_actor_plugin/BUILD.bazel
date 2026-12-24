@@ -1,0 +1,24 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_plugin")
+load("@rules_flutter//flutter:macos.bzl", "flutter_apple_plugin_library")
+
+flutter_apple_plugin_library(
+    name = "main_actor_plugin_apple_ios",
+    srcs = ["ios/Classes/MainActorPlugin.swift"],
+    module_name = "main_actor_plugin",
+    platform = "ios",
+    visibility = ["//visibility:public"],
+)
+
+flutter_plugin(
+    name = "main_actor_plugin",
+    package_name = "main_actor_plugin",
+    srcs = ["lib/main_actor_plugin.dart"],
+    apple_libs = select({
+        "@platforms//os:ios": [":main_actor_plugin_apple_ios"],
+        "//conditions:default": [],
+    }),
+    platforms = ["ios"],
+    plugin_class = "MainActorPlugin",
+    visibility = ["//visibility:public"],
+    deps = ["@deps//:flutter"],
+)

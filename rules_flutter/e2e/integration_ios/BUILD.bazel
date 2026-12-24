@@ -298,6 +298,29 @@ flutter_integration_test(
     ],
 )
 
+# A plugin whose Swift `register(with:)` is `@MainActor` (as `app_settings` 7),
+# registered from a function of no actor, as background plugins ask of an app
+# (`setPluginRegistrantCallback`). Both must compile, and the plugin must answer.
+flutter_integration_test(
+    name = "plugin_main_actor_test",
+    package_name = "integration_ios",
+    size = "large",
+    srcs = ["integration_test/plugin_main_actor_test.dart"],
+    ios_runner_srcs = [
+        "ios/Runner/SceneDelegate.swift",
+        "main_actor_runner/AppDelegate.swift",
+    ],
+    platform = "ios",
+    pub_packages = "@deps//packages",
+    deps = [
+        "//ios_greeting_plugin",
+        "//main_actor_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)
+
 # The wrong-library probe twin of `:plugin_pod_test`: `deps_pods_wrong` maps
 # the plugin to `//:wrong_bigint_stub`, so the same test compiles and links
 # cleanly on macOS and fails the runtime 2^100 assertion.
@@ -364,6 +387,8 @@ build_test(
         ":__flavor_prod_test_bootstrap",
         ":app_dev",
         ":app_prod",
+        ":__plugin_main_actor_test_app",
+        ":__plugin_main_actor_test_bootstrap",
         ":__plugin_pod_test_app",
         ":__plugin_pod_test_bootstrap",
         ":__plugin_pod_wrong_test_app",
@@ -483,6 +508,20 @@ flutter_library(
     ],
 )
 
+# Host-side lint twin of `:plugin_main_actor_test`.
+flutter_library(
+    name = "plugin_main_actor_lint",
+    package_name = "integration_ios",
+    srcs = ["integration_test/plugin_main_actor_test.dart"],
+    deps = [
+        "//ios_greeting_plugin",
+        "//main_actor_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)
+
 # Host-side lint twin of `:plugin_spm_objc_test`: same portable split so
 # the analysis test below lints the plugin-local target fixture's Dart on
 # every OS. A plain library rather than a `manual` test: it stages the test
@@ -529,6 +568,7 @@ dart_analysis_test(
         ":app_test_lint",
         ":app_test_red_lint",
         ":flavor_lint",
+        ":plugin_main_actor_lint",
         ":plugin_pod_lint",
         ":plugin_registrant_filter_test",
         ":plugin_spm_graph_test_lint",
@@ -538,6 +578,7 @@ dart_analysis_test(
         "//dart_registration_plugin",
         "//ffi_plugin",
         "//ios_greeting_plugin",
+        "//main_actor_plugin",
     ],
 )
 
