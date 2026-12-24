@@ -454,7 +454,8 @@ def make_scc_merged_build_content(members, dep_labels, repo_name, env_keys = Fal
     dependency on the repository both resolve to the merged closure. The one
     exception is a `test` member: like its spoke, it keeps its public name
     for the `dart_test_package` carrying the runner, which is what its alias
-    points at.
+    points at. That target and the runner's lie in the member's own package
+    and depend on the merged library, which is visible to it.
 
     Args:
       members: Sorted list of member package names.
@@ -505,6 +506,7 @@ alias(
     env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
 
     package_block = "" if library_digests else _NO_LIBRARY_DIGESTS_PACKAGE
+    visibility_block = '    visibility = ["//test:__pkg__"],\n' if "test" in members else ""
 
     return (
         _LOAD + env_keys_load + "\n" +
@@ -514,6 +516,7 @@ alias(
         members_block +
         deps_block +
         env_keys_block +
+        visibility_block +
         ")\n\n" +
         "\n\n".join(aliases) + "\n"
     )

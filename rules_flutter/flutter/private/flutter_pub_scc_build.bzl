@@ -151,12 +151,15 @@ def make_scc_merged_spoke_build_content(repo_name, members, dep_labels, apple_al
     env_keys_block = "    env_keys = ENV_KEYS,\n" if env_keys else ""
     package_block = "" if library_digests else NO_LIBRARY_DIGESTS_PACKAGE
 
+    # The runner's targets lie in the member's own package and depend on the merged library.
+    visibility_block = "    visibility = [\"//test:__pkg__\"],\n" if "test" in members else ""
+
     return """load("@rules_dart//dart:defs.bzl", "dart_library")
 load("@rules_flutter//flutter/internal:utils.bzl", "flutter_pub_scc_member_target")
 {env_keys_load}
 {package_block}dart_library(
     name = "merged",
-{members}{deps}{env_keys})
+{members}{deps}{env_keys}{visibility})
 
 {targets}
 
@@ -167,6 +170,7 @@ load("@rules_flutter//flutter/internal:utils.bzl", "flutter_pub_scc_member_targe
         members = members_block,
         deps = deps_block,
         env_keys = env_keys_block,
+        visibility = visibility_block,
         targets = "\n\n".join(targets),
         aliases = "\n\n".join(alias_lines),
     )

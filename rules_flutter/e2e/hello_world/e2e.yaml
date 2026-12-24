@@ -90,3 +90,71 @@ commands:
         - 'flutter_test: dart_test.yaml skipped "slow widget test" (slow in e2e)'
         - '  SKIP  slow widget test (slow in e2e)'
         - 'flutter_test: flaky widget test: attempt 2 of 3'
+  # `package:test` depends on `node_preamble`. The lock now names a path package
+  # for it that depends on `package:test`: the runner's targets lie beside a
+  # merged library. Last: the lock stays changed.
+  - name: tests run with a package:test that is a member of a cycle
+    replace_in_files:
+      - path: pubspec.lock
+        from: |-
+          name: node_preamble
+                sha256: "6e7eac89047ab8a8d26cf16127b5ed26de65209847630400f9aefd7cd5c730db"
+                url: "https://pub.dev"
+              source: hosted
+        to: |-
+          path: test_cycle/node_preamble
+                relative: true
+              source: path
+    write_files:
+      test_cycle/node_preamble/pubspec.yaml: |
+        name: node_preamble
+        version: 2.0.2
+        environment:
+          sdk: ^3.13.0
+        dependencies:
+          test: ^1.0.0
+      test_cycle/node_preamble/lib/preamble.dart: |
+        /// What `package:test` calls for a test on Node.js.
+        String getPreamble({
+          bool minified = false,
+          List<String> additionalGlobals = const [],
+        }) => 'preamble';
+      test_cycle/node_preamble/lib/testing.dart: |
+        import 'package:node_preamble/preamble.dart';
+        import 'package:test/test.dart';
+
+        /// A test case of this package: the edge back to `package:test`.
+        void testPreamble() {
+          test('the preamble', () => expect(getPreamble(), 'preamble'));
+        }
+      test_cycle/BUILD.bazel: |
+        load("@rules_dart//dart:defs.bzl", "dart_test")
+        load("@rules_flutter//flutter:defs.bzl", "flutter_test")
+
+        dart_test(
+            name = "cycle_dart_test",
+            size = "small",
+            main = "cycle_test.dart",
+            deps = [
+                "@deps//:node_preamble",
+                "@deps//:test",
+            ],
+        )
+
+        flutter_test(
+            name = "cycle_flutter_test",
+            package_name = "test_cycle",
+            size = "medium",
+            main = "cycle_test.dart",
+            deps = [
+                "@deps//:flutter_test",
+                "@deps//:node_preamble",
+                "@deps//:test",
+            ],
+        )
+      test_cycle/cycle_test.dart: |
+        import 'package:node_preamble/testing.dart';
+
+        void main() => testPreamble();
+    run: bazel test //test_cycle:all --test_output=errors
+    min_tests_executed: 2

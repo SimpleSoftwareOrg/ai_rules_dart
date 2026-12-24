@@ -382,6 +382,9 @@ def _merged_content_test_impl(ctx):
     meta_at = content.find('"@dart_pub__meta//:meta"')
     asserts.true(env, deps_at != -1 and deps_at < meta_at)
     asserts.false(env, "_rules_dart_library_digests" in content)
+
+    # No target of a member's package depends on the merged library.
+    asserts.false(env, "__pkg__" in content, content)
     return unittest.end(env)
 
 def _merged_no_library_digests_test_impl(ctx):
@@ -412,6 +415,9 @@ def _merged_test_member_content_test_impl(ctx):
     asserts.true(env, '"//test:test_library"' in content)
     asserts.true(env, 'name = "test",\n    actual = "//test:test"' in content)
     asserts.true(env, 'name = "foo",\n    actual = ":merged"' in content)
+
+    # The runner's targets in `//test` depend on the merged library.
+    asserts.true(env, '    visibility = ["//test:__pkg__"],\n)\n\nalias(' in content, content)
     return unittest.end(env)
 
 def _plan_scope_sccs_test_impl(ctx):

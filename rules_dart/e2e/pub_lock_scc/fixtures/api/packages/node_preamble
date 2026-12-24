@@ -1,0 +1,1 @@
+{"name": "node_preamble", "versions": [{"version": "2.0.2", "archive_sha256": "c4629ec05c2c1aa5d113adc844287b87ff0c15fe6816b68cc9a9354ddf9f6fe1", "pubspec": {"name": "node_preamble", "version": "2.0.2", "environment": {"sdk": ">=3.0.0 <4.0.0"}, "dependencies": {"test": "^1.0.0"}}}]}
