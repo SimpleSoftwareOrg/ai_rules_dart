@@ -230,6 +230,7 @@ dart_test_group(
 dart_test(
     name = "leftover_test",
     size = "small",
+    srcs = ["test/end_with_zero.dart"],
     main = "test/leftover_test.dart",
     tags = ["manual"],
     deps = ["@pub_deps//:test"],
@@ -270,6 +271,7 @@ dart_test_group(
 dart_test(
     name = "silent_zero_test",
     size = "small",
+    srcs = ["test/end_with_zero.dart"],
     main = "test/silent_zero_test.dart",
     tags = ["manual"],
     deps = ["@pub_deps//:test"],
