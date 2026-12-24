@@ -419,6 +419,100 @@ void main() {
       );
     });
 
+    test('the lines flutter_test found count as the source would', () {
+      const exec = 'pkg/lib/a.dart';
+      final source = File('${tmpDir.path}/_main/$exec')
+        ..parent.createSync(recursive: true);
+      final ignores = File('${tmpDir.path}/ignores.json');
+
+      Object? render({SourceFileResolver? resolve, IgnoreComments? found}) {
+        try {
+          return formatSourceReportLcov(
+            _report(
+              scripts: ['package:pkg/a.dart'],
+              ranges: [
+                {
+                  'scriptIndex': 0,
+                  'coverage': {
+                    'hits': [1, 3],
+                    'misses': [4],
+                  },
+                },
+              ],
+            ),
+            uriMap: {'package:pkg/a.dart': exec},
+            resolveSource: resolve,
+            ignores: found,
+          );
+        } on FormatException catch (e) {
+          return e.message;
+        }
+      }
+
+      const line = '// coverage:ignore-line';
+      const start = '// coverage:ignore-start';
+      const end = '// coverage:ignore-end';
+      for (final lines in [
+        ['', '', '', ''],
+        ['', '', '', 'f(); $line'],
+        ['', '', start, '', end],
+        ['', '// coverage:ignore-file'],
+        [start, '', '// coverage:ignore-file'],
+        [start, '', ''],
+        ['', '', end],
+        [start, '', start, end],
+      ]) {
+        source.writeAsStringSync(lines.join('\n'));
+        final Object? read = render(resolve: (_) => source.path);
+        final Map<String, String> found = {
+          for (final (i, text) in lines.indexed)
+            if (text.contains('coverage:ignore-')) '${i + 1}': text,
+        };
+        ignores.writeAsStringSync(
+          json.encode({if (found.isNotEmpty) exec: found}),
+        );
+        final Object? built = render(
+          found: readIgnoreComments(
+            ignores.path,
+            (path) => runfilePath(
+              path,
+              '_main',
+              '_main/map.json',
+              '${tmpDir.path}/_main/map.json',
+            ),
+          ),
+        );
+        expect(built, read, reason: '$lines');
+        if (read is String) expect(read, contains('${source.path}:'));
+      }
+
+      // A source the build did not read is read, or fails the report.
+      source.writeAsStringSync('// coverage:ignore-file\n');
+      ignores.writeAsStringSync(json.encode({exec: null}));
+      final IgnoreComments unread = readIgnoreComments(
+        ignores.path,
+        (path) => path,
+      );
+      expect(
+        render(resolve: (_) => source.path, found: unread),
+        render(resolve: (_) => source.path),
+      );
+      for (final Object? missing in [
+        render(resolve: (_) => null, found: unread),
+        render(found: unread),
+      ]) {
+        expect(missing, contains('the test ran $exec from a program'));
+      }
+
+      for (final broken in ['[]', '{"a": 1}', '{"a": {"1": 2}}', 'x']) {
+        ignores.writeAsStringSync(broken);
+        expect(
+          () => readIgnoreComments(ignores.path, (path) => path),
+          throwsFormatException,
+        );
+      }
+    });
+
     test('keeps ignored lines and files when checkIgnoredLines is false', () {
       final file = File('${tmpDir.path}/a.dart')
         ..writeAsStringSync('// coverage:ignore-file\nint f() => 1;\n');

@@ -1,6 +1,7 @@
 schema: mivr-e2e-spec/1
 # `bazel coverage` of the fixture, then its tests, then warm incremental
-# coverage checks verifying `DartCoverageMap` `unused_inputs_list` caching.
+# coverage checks verifying `DartCoverageMap` `unused_inputs_list` caching and
+# which tests an edit runs again.
 # CI also checks the combined report with `bazel run //:lcov_check -- <copy of the report>`
 # and covers the ruleset's own `//dart/runfiles` from the root workspace.
 commands:
@@ -11,22 +12,37 @@ commands:
     run: bazel test --test_output=errors //...
     min_tests_executed: 1
   - name: incremental_init
-    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test //incremental:set_only_test
   - name: check_init_lcov
     run: bazel run //incremental:check_report -- --file=incremental/plain/lib/plain_a.dart --executed=5 --unexecuted=3
   - name: check_init_set_lcov
     run: bazel run //incremental:check_report -- --file=incremental/set/lib/set_a.dart --executed=5 --unexecuted=3
-  - name: body_edit_plain_source_skips_coverage_map
-    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
+  - name: body_edit_runs_only_the_test_that_reaches_the_file
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test //incremental:set_only_test
     replace_in_files:
       incremental/plain/lib/plain_a.dart:
         - find: "return n + 1;"
           replace: "return n + 2;"
     expect:
+      output_contains:
+        - "Executed 1 out of 2 tests"
       output_not_contains:
-        - "Mapping coverage sources of //incremental:incremental_test"
+        - "Mapping coverage sources of //incremental:set_only_test"
   - name: check_body_edit_lcov
     run: bazel run //incremental:check_report -- --file=incremental/plain/lib/plain_a.dart --executed=5 --unexecuted=3
+  # The comment keeps its length, so no kernel changes: only the file with the
+  # ignored lines tells the test that its report does.
+  - name: changed_ignore_comment_runs_the_test_that_covers_the_file
+    run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test //incremental:set_only_test
+    replace_in_files:
+      incremental/plain/lib/plain_a.dart:
+        - find: "coverage:ignore-none"
+          replace: "coverage:ignore-line"
+    expect:
+      output_contains:
+        - "Executed 1 out of 2 tests"
+  - name: check_changed_ignore_comment_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/plain/lib/plain_a.dart --executed=5 --absent-line=3
   - name: add_plain_source_reruns_coverage_map
     run: bazel coverage --disk_cache= --subcommands --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:incremental_test
     write_files:
@@ -134,3 +150,30 @@ commands:
         - "Mapping coverage sources of //incremental:incremental_test"
   - name: check_renamed_srcs_dir_lcov
     run: bazel run //incremental:check_report -- --file=incremental/set/lib/set_c.dart --executed=5 --unexecuted=3 --absent-file=incremental/set/lib/set_b.dart
+  # A program the tests start from `data`, through a genrule, a filegroup of it
+  # and the `data` of a library: its library's ignored lines are left out, and an
+  # edit of a comment there runs these three tests and not `plain_data_test`.
+  - name: spawned_program_init
+    run: bazel coverage --disk_cache= --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:spawn_genrule_test //incremental:spawn_filegroup_test //incremental:spawn_library_data_test //incremental:plain_data_test
+  - name: check_spawned_program_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/spawned/lib/spawned.dart --executed=8 --unexecuted=6 --absent-line=3
+  - name: changed_ignore_comment_of_a_spawned_program
+    run: bazel coverage --disk_cache= --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:spawn_genrule_test //incremental:spawn_filegroup_test //incremental:spawn_library_data_test //incremental:plain_data_test
+    replace_in_files:
+      incremental/spawned/lib/spawned.dart:
+        - find: "coverage:ignore-none"
+          replace: "coverage:ignore-line"
+    expect:
+      output_contains:
+        - "Executed 3 out of 4 tests"
+  - name: check_changed_ignore_comment_of_a_spawned_program
+    run: bazel run //incremental:check_report -- --file=incremental/spawned/lib/spawned.dart --executed=8 --absent-line=3 --absent-line=6
+  # The same program as a checked-in file: only its name tells what it is.
+  - name: build_program_to_check_in
+    run: bazel build //incremental:spawned_program
+  - name: check_program_in
+    run: bash -c 'cp bazel-bin/incremental/spawned_program.dill incremental/test/checked_in.dill'
+  - name: checked_in_program
+    run: bazel coverage --disk_cache= --combined_report=lcov --instrumentation_filter=^//incremental --instrument_test_targets=false //incremental:spawn_checked_in_test
+  - name: check_checked_in_program_lcov
+    run: bazel run //incremental:check_report -- --file=incremental/spawned/lib/spawned.dart --executed=8 --absent-line=3 --absent-line=6

@@ -1,0 +1,91 @@
+load("//dart:defs.bzl", "dart_library", "dart_test")
+load("//dart/tests:coverage_map_analysis_test.bzl", "coverage_map_of", "runfiles_symlink")
+
+# A test can start a program that lies in its runfiles, and the build cannot tell
+# a program from another generated file. So the ignored lines of every source are
+# read as soon as `data` holds a generated file, however it gets there, or a
+# checked-in one named like a program, and only those of the test's own kernel
+# otherwise. No subject imports `ignored.dart`.
+
+genrule(
+    name = "program_copy",
+    outs = ["program_copy.bin"],
+    cmd = "echo program > $@",
+    visibility = [":__subpackages__"],
+)
+
+filegroup(
+    name = "program_group",
+    srcs = [":program_copy"],
+)
+
+runfiles_symlink(
+    name = "program_link",
+    target = ":program_copy",
+)
+
+runfiles_symlink(
+    name = "program_root_link",
+    root = True,
+    target = ":program_copy",
+)
+
+dart_library(
+    name = "ignored",
+    package_name = "coverage_data_fixture",
+    srcs = ["lib/ignored.dart"],
+    visibility = [":__subpackages__"],
+)
+
+_DATA = {
+    "genrule": [":program_copy"],
+    "filegroup": [":program_group"],
+    "link": [":program_link"],
+    "root_link": [":program_root_link"],
+    "library_data": [],
+    "library_resource": [],
+    "checked_in_dill": ["program.dill"],
+    "checked_in_jit": ["program.jit"],
+    "checked_in_snapshot": ["program.SNAPSHOT"],
+    # What most tests have.
+    "checked_in": ["plain.json"],
+}
+
+[
+    dart_test(
+        name = name + "_subject",
+        size = "small",
+        data = data,
+        main = "subject.dart",
+        tags = ["manual"],
+        deps = [
+            {
+                "library_data": "//dart/tests/coverage_data_fixture/with_data",
+                "library_resource": "//dart/tests/coverage_data_fixture/with_resource",
+            }.get(name, ":ignored"),
+            "@ext_pub_deps//:test",
+        ],
+    )
+    for name, data in _DATA.items()
+]
+
+[
+    coverage_map_of(
+        name = name + "_map",
+        testonly = True,
+        test = ":" + name + "_subject",
+    )
+    for name in _DATA
+]
+
+dart_test(
+    name = "coverage_data_test",
+    size = "small",
+    data = [":" + name + "_map" for name in _DATA],
+    env = {"SUBJECTS": ",".join(_DATA.keys())},
+    main = "coverage_data_test.dart",
+    deps = [
+        "//dart/runfiles",
+        "@ext_pub_deps//:test",
+    ],
+)

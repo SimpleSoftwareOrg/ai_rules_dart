@@ -17,13 +17,26 @@
 //   --origin-map <file>                    a `dart_source_set` origin map, once per set
 //   --dir <path> <short_path>              a directory source (tree artifact)
 //   --file <path> <short_path>             one Dart file, outside or inside some `--dir`
+//   --ignores-out <file>                   optional; where to write the
+//                                          `// coverage:ignore-*` lines
+//   --kernel <file>                        a kernel the test runs from
+//   --instrumented <path>                  a source the instrumentation filter selects
+//   --every-source                         read the instrumented sources that no kernel holds too
 //
 // Every value of the finished map is an exec path, as `COVERAGE_MANIFEST`
 // lists it. A file a `dart_source_set` staged maps to the exec path
 // of the input it was staged from; any other file maps to its own.
+//
+// The ignores file is a JSON object of the exec path of a source to its lines
+// that hold a `coverage:ignore-` comment, by number from 1. The launcher parses
+// them as it would the source, so an unbalanced block fails the test that covers
+// the file, not this action. Only the instrumented sources that a kernel holds
+// are opened; the others are unused inputs, as no line of them can be reported.
 
 import 'dart:convert';
 import 'dart:io';
+
+import 'dill_reader.dart';
 
 /// The first line of a params file that asks for a coverage map.
 const String requestTag = '--coverage-map';
@@ -85,6 +98,10 @@ class CoverageMapRequest {
     required this.files,
     this.unusedInputsOut,
     this.scheme = defaultScheme,
+    this.ignoresOut,
+    this.kernels = const [],
+    this.instrumented = const [],
+    this.everySource = false,
   });
 
   final String out;
@@ -98,6 +115,18 @@ class CoverageMapRequest {
 
   /// The multi-root URI scheme (without trailing colon or slashes).
   final String scheme;
+
+  /// Where to write the `// coverage:ignore-*` lines, if anywhere.
+  final String? ignoresOut;
+
+  /// The kernels the test runs from.
+  final List<String> kernels;
+
+  /// The exec paths of the sources the instrumentation filter selects.
+  final List<String> instrumented;
+
+  /// Whether sources that no kernel of [kernels] holds are read too.
+  final bool everySource;
 }
 
 String _normalizeScheme(String raw) {
@@ -127,6 +156,10 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
   final originMaps = <String>[];
   final dirs = <SourceDir>[];
   final files = <MemberFile>[];
+  String? ignoresOut;
+  final kernels = <String>[];
+  final instrumented = <String>[];
+  var everySource = false;
   while (i < lines.length) {
     final String tag = next();
     switch (tag) {
@@ -152,6 +185,14 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
         );
       case '--file':
         files.add(MemberFile(path: _slash(next()), shortPath: _slash(next())));
+      case '--ignores-out':
+        ignoresOut = next();
+      case '--kernel':
+        kernels.add(next());
+      case '--instrumented':
+        instrumented.add(_slash(next()));
+      case '--every-source':
+        everySource = true;
       default:
         throw CoverageMapError('unknown record "$tag" in params file');
     }
@@ -164,6 +205,10 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
     files: files,
     unusedInputsOut: unusedInputsOut,
     scheme: scheme,
+    ignoresOut: ignoresOut,
+    kernels: kernels,
+    instrumented: instrumented,
+    everySource: everySource,
   );
 }
 
@@ -292,9 +337,10 @@ Map<String, String> _readStringMap(String path) {
 /// Runs a request: reads the maps it names and writes the finished one.
 ///
 /// When `--unused-inputs-out` is set, also writes one exec path per line for
-/// every `--file` outside every `--dir` (non-directory source inputs). Directory
-/// sources (`--dir`), files inside them, `--origin-map` files, params files,
-/// and tools are omitted so Bazel continues to track them as used inputs.
+/// every `--file` outside every `--dir` and every `--instrumented` file that was
+/// not opened. Directory sources (`--dir`), files inside them, `--origin-map`
+/// files, kernels, params files, and tools are omitted so Bazel continues to
+/// track them as used inputs.
 void writeCoverageMap(List<String> lines) {
   final CoverageMapRequest request = parseCoverageMapRequest(lines);
   final List<MemberFile> plain;
@@ -335,10 +381,80 @@ void writeCoverageMap(List<String> lines) {
     };
   }
   File(request.out).writeAsStringSync(jsonEncode(entries));
+  final Set<String> opened = _writeIgnores(request, entries);
   if (request.unusedInputsOut case final String unusedOut) {
-    final unused = <String>{for (final MemberFile file in plain) file.path};
+    final Set<String> unused = <String>{
+      for (final MemberFile file in plain) file.path,
+      ...request.instrumented,
+    }.difference(opened);
     File(unusedOut).writeAsStringSync(unused.map((String p) => '$p\n').join());
   }
+}
+
+/// Writes the ignores file, when asked, and returns the sources it opened.
+Set<String> _writeIgnores(
+  CoverageMapRequest request,
+  Map<String, String> entries,
+) {
+  final String? out = request.ignoresOut;
+  if (out == null) return const {};
+  final Set<String>? held = request.everySource
+      ? null
+      : heldSources(request.kernels, entries, scheme: request.scheme);
+  final Set<String> opened = request.instrumented.toSet();
+  if (held != null) opened.retainAll(held);
+  // A source that is not read is there with null, so that the launcher can tell
+  // it from one without a comment.
+  final ignores = <String, Map<String, String>?>{};
+  for (final String path in request.instrumented.toSet().toList()..sort()) {
+    final Map<String, String>? lines = opened.contains(path)
+        ? ignoreLines(path)
+        : null;
+    if (lines == null || lines.isNotEmpty) ignores[path] = lines;
+  }
+  File(out).writeAsStringSync(jsonEncode(ignores));
+  return opened;
+}
+
+/// The exec paths of the sources that [kernels] hold, part files included, or
+/// null when one of them cannot be read or names a source by a host path, which
+/// the launcher matches loosely: every source counts then.
+///
+/// [entries] is the finished map. The launcher reports a script only when the
+/// map names its URI, so a kernel's source without an entry is never reported.
+Set<String>? heldSources(
+  List<String> kernels,
+  Map<String, String> entries, {
+  required String scheme,
+}) {
+  final held = <String>{};
+  for (final kernel in kernels) {
+    final List<String>? uris = dillSourceUris(File(kernel).readAsBytesSync());
+    if (uris == null) return null;
+    for (final String uri in uris) {
+      if (uri.startsWith('file:')) return null;
+      // The kernel percent-encodes a path, the map does not.
+      final String? rooted = keyOfDillSourceUri(uri, '$scheme:///', (_) => '');
+      final String? path = entries[uri] ?? entries['$scheme:///$rooted'];
+      if (path != null) held.add(path);
+    }
+  }
+  return held;
+}
+
+/// The lines of the source at [path] that hold a `coverage:ignore-` comment, by
+/// number from 1. A file that cannot be read has none, as for the launcher.
+Map<String, String> ignoreLines(String path) {
+  final List<String> lines;
+  try {
+    lines = File(path).readAsLinesSync();
+  } on FileSystemException {
+    return const {};
+  }
+  return {
+    for (final (i, line) in lines.indexed)
+      if (line.contains('coverage:ignore-')) '${i + 1}': line,
+  };
 }
 
 /// [map] in key order, which is how the analysis-time `json.encode` wrote the

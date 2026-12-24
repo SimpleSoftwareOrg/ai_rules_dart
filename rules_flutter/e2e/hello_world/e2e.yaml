@@ -14,6 +14,23 @@ commands:
     expect:
       exit_code: 0
       output_contains: OK
+  # The comment keeps its length, so the test's kernel stays as it is: only the
+  # file with the ignored lines says that the report changes.
+  # CI turns cached test results off; this step has to see one.
+  - name: a changed ignore comment runs the test that covers the file again
+    replace_in_files:
+      - path: coverage_ignore/lib/cov_logic.dart
+        from: // coverage:ignore-none
+        to: // coverage:ignore-line
+    run: bazel coverage //:hello_coverage_scope_test //coverage_ignore:coverage_ignore_test --combined_report=lcov --instrument_test_targets=true --cache_test_results=auto --test_output=errors
+    expect:
+      exit_code: 0
+      output_contains: Executed 1 out of 2 tests
+  - name: check that the changed ignore comment is in the report
+    run: bazel run //coverage_ignore:check_coverage_ignore -- --mode=changed-comment
+    expect:
+      exit_code: 0
+      output_contains: OK
   - name: collect combined dart_test and flutter_test coverage
     run: bazel coverage //coverage_ignore:mixed_dart_cov_test //coverage_ignore:mixed_flutter_cov_test --combined_report=lcov --instrumentation_filter='^//(mixed_|coverage_ignore)' --instrument_test_targets=false --nocache_test_results --test_output=errors
     expect:

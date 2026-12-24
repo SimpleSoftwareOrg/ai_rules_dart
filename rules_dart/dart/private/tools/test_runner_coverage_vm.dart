@@ -96,6 +96,7 @@ class CoverageSession {
       scoped: collectionScope(inputs).isNotEmpty,
       isolatesCollected: collected.isolatesCollected,
       resolveSource: _config.resolveSource,
+      ignores: _config.ignores,
     );
     final String? error = result.error;
     if (error != null) return _failed(vmCode, error);
