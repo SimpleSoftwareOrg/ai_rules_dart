@@ -124,7 +124,7 @@ Future<void> _endWithZero() async {
   await ready.first;
 }
 
-final class _Kept implements Finalizable {}
+final class _Kept implements Finalizable;
 
 final List<Object> _kept = [];
 
