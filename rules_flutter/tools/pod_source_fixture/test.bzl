@@ -1,7 +1,7 @@
 """What the `pod_source` rule writes for the archive of `extension.bzl`, which names files it does not have.
 
 Not beside the rule's other tests: `@pod_source_fixture` is a dev dependency, and a load of it in
-`//flutter/...` would break that pattern for every consumer.
+`//flutter/...` would break that pattern for every consumer. The release leaves this folder out (`.gitattributes`).
 """
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
