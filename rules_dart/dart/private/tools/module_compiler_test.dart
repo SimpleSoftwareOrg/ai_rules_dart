@@ -4323,7 +4323,7 @@ Object useC() => makeB();
           'k\tconst\tpackage:core/a.dart\tcore/lib/core.dart',
         ]),
       );
-      expect(_text('out/core.klib/.extensions'), '');
+      expect(_text('out/core.klib/.extensions'), '.packages\tcore\n');
     });
 
     test('change for an edit to the outline of their library only', () {
@@ -5129,38 +5129,59 @@ A make() => const A();
       });
 
       // A merged import cycle is one module of several packages.
-      test('of several packages gains a source both list', () {
+      group('of several packages', () {
+        List<String> ofOther(List<String> files) => [
+          for (final file in files) ...[
+            '--source',
+            'package:other/$file',
+            '--input-source',
+            'other/lib/$file',
+            '--library-digest',
+            'other/lib/$file',
+          ],
+        ];
         List<String> two(String out, List<String> other) => [
           ...args('low', some, out),
-          for (final String file in other) ...[
-            '--source',
-            'package:other/$file',
-            '--input-source',
-            'other/lib/$file',
-            '--library-digest',
-            'other/lib/$file',
-          ],
+          ...ofOther(other),
         ];
-        _write('other/lib/own.dart', 'int own() => 1;\n');
-        _write('other/lib/other.dart', 'int other() => 1;\n');
-        _write('other/lib/user.dart', 'int user() => 1;\n');
-        List<String> high(String out) => [
+        List<String> high(String out, String user) => [
           ...args('high', [], out, deps: ['low'], digestDeps: ['low']),
-          for (final file in ['other.dart', 'user.dart']) ...[
-            '--source',
-            'package:other/$file',
-            '--input-source',
-            'other/lib/$file',
-            '--library-digest',
-            'other/lib/$file',
-          ],
+          ...ofOther(['other.dart', user]),
         ];
-        _compile(two('out', ['own.dart']));
-        _compile(high('out'));
-        _compile(two('edited', ['own.dart', 'other.dart']));
-        _compile(high('edited'));
-        expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
-        expect(reruns('high', ['low'], ['low']), isTrue);
+
+        setUp(() {
+          _write('other/lib/own.dart', 'int own() => 1;\n');
+          _write('other/lib/other.dart', 'int other() => 1;\n');
+          _write('other/lib/user.dart', 'int user() => 1;\n');
+          _write('other/lib/uses.dart', """
+import 'package:core/a.dart';
+
+int uses() => const A().one;
+""");
+        });
+
+        test('gains a source both list', () {
+          _compile(two('out', ['own.dart']));
+          _compile(high('out', 'user.dart'));
+          _compile(two('edited', ['own.dart', 'other.dart']));
+          _compile(high('edited', 'user.dart'));
+          expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+          expect(reruns('high', ['low'], ['low']), isTrue);
+        });
+
+        test('it uses gains its first file of a package, which both list', () {
+          _compile(two('out', []));
+          _compile(high('out', 'uses.dart'));
+          expect(_text('out/low.klib/.extensions'), '.packages\tcore\n');
+          _compile(two('edited', ['other.dart']));
+          expect(
+            _text('edited/low.klib/.extensions'),
+            '.packages\tcore\tother\n',
+          );
+          _compile(high('edited', 'uses.dart'));
+          expect(_sameTree('out/high.kmod', 'edited/high.kmod'), isFalse);
+          expect(reruns('high', ['low'], ['low']), isTrue);
+        });
       });
 
       // The point of the digests: another package's new file reruns nothing.

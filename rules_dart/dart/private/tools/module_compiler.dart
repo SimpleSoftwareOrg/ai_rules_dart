@@ -3180,8 +3180,12 @@ class Compiler {
   /// (`duplicated_source` in `dart_kernel.bzl` allows the overlap), so which
   /// it compiles depends on what each dependency defines, whether it uses the
   /// dependency or not. It skips a source by its library URI, which names the
-  /// package, so only a dependency with a file of one of the packages this
-  /// compile takes sources of can have, gain or lose one.
+  /// package, so a dependency with no file of the packages this compile takes
+  /// sources of has none, and can come to have one only with its first file
+  /// of such a package. The answer is no then, and something else tells: the
+  /// packages in its `.extensions`, which a compile that uses the dependency
+  /// reads, or for one that uses nothing of it, the arguments, when the rule
+  /// names there what each direct dependency owns of the compile's packages.
   ///
   /// An entry shares no source of its own with a dependency (analysis refuses
   /// it, and decides who owns `main`), so only the libraries it compiles for
@@ -3259,11 +3263,12 @@ class Compiler {
   ///    not name, and every name shard it does not name: Bazel then reruns
   ///    the compile only when the outline of a library it used changes, a
   ///    name it looks up is added or removed, or an extension the module
-  ///    exports changes (`.extensions`). `.libraries`, which changes with
-  ///    every source the module gains or loses, is named too, unless the
-  ///    module [shares] sources: the compile takes from it which of its own
-  ///    sources the module defines. The number of shards, the other thing it
-  ///    tells, is the first line of each shard;
+  ///    exports or a package it has sources of changes (`.extensions`).
+  ///    `.libraries`, which changes with every source the module gains or
+  ///    loses, is named too, unless the module [shares] sources: the compile
+  ///    takes from it which of its own sources the module defines. The
+  ///    number of shards, the other thing it tells, is the first line of
+  ///    each shard;
   ///  * the library digests and name shards only, when [used] is not known,
   ///    or names a library with no digest of its own, or the compile read a
   ///    staged source: the module itself then stands for all of them;
@@ -4212,7 +4217,9 @@ Map<Library, String> _digestsOf(
 /// first line of each shard is the number of shards: with another number, a
 /// name may be in another shard. Each extension the module exports is in
 /// `.extensions`, with each library that exports it, which every dependant
-/// reads: an extension applies to code that does not name it.
+/// reads: an extension applies to code that does not name it. Its first line
+/// names the packages the module has sources of, for the dependant that has
+/// one of the same package (see [Compiler._sharesSources]).
 Future<void> _writeLibraryDigests(
   Request r,
   List<Library> own,
@@ -4266,7 +4273,10 @@ Future<void> _writeLibraryDigests(
   for (var i = 0; i < r.nameShards; i++) {
     files['$root/$_namesDir/$i'] = '$count${_lines(shards[i])}';
   }
-  files['$root/$_extensionsFile'] = _lines(extensions);
+  final packages = {for (final Uri uri in r.sources) ?packageOfUri('$uri')};
+  files['$root/$_extensionsFile'] =
+      '${[_packagesLine, ...packages.toList()..sort()].join('\t')}\n'
+      '${_lines(extensions)}';
   await _writeFiles(files);
 }
 
@@ -4328,6 +4338,10 @@ const _shardsLine = '.shards';
 
 /// Where a module's name shards are, below its digests.
 const _namesDir = '.names';
+
+/// The first line of a module's `.extensions`: the packages it has sources
+/// of.
+const _packagesLine = '.packages';
 
 /// The extensions a module exports, below its digests.
 const _extensionsFile = '.extensions';

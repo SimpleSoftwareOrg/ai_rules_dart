@@ -862,6 +862,23 @@ def _direct_package_records(rule_deps):
             transitive.append(dep[DartInfo].transitive_packages)
     return depset(direct = direct, transitive = transitive)
 
+def _shared_package_records(own_records, rule_deps):
+    """The records of the target's own packages that its direct dependencies own too.
+
+    A compile does not take a source of its own that a dependency defines, and
+    an input a compile named unused does not run it again: with these records
+    among its arguments (a config keeps the first of a name), it runs again
+    when a dependency it uses nothing of gets sources of one of its packages.
+    """
+    own = {record.package_name: True for record in own_records}
+    return [
+        record
+        for dep in rule_deps
+        if type(dep) == "Target" and DartInfo in dep and dep[DefaultInfo].files
+        for record in owned_package_records(dep[DartInfo])
+        if record.package_name in own
+    ]
+
 def _modular_consistency(label, own_records, rule_deps):
     """The package records, and why the direct edge cannot share one package config (None when it can).
 
@@ -1559,7 +1576,10 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     # compile can import only its own and direct dependencies' packages, so its
     # package config needs only those records instead of the whole closure.
     check_imports = "dart_layering_check" not in ctx.disabled_features and not ctx.label.workspace_name
-    records = (own_records, _direct_package_records(rule_deps)) if check_imports and not cross_pkg_srcs else dep.records
+    records = (
+        own_records + _shared_package_records(own_records, rule_deps),
+        _direct_package_records(rule_deps) if check_imports and not cross_pkg_srcs else dep.records[1],
+    )
     base_dill, base_keys, base_kmods = _find_dep_base_dill(dep.dep_kernels)
     closed = _closed_outlines(ctx)
 

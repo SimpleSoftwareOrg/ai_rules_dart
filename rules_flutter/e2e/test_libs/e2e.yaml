@@ -52,3 +52,16 @@ commands:
       - path: split/BUILD.bazel
         from: '        "lib/both.dart",  # low'
         to: ""
+  # Listed again, `low` defines it, so they must run again and leave it out. A
+  # program links it once either way, so the step looks for the compiles.
+  - name: the lower library lists it again
+    run: bazel test //split:all --subcommands --test_output=errors
+    replace_in_files:
+      - path: split/BUILD.bazel
+        from: '        "lib/low.dart",'
+        to: '        "lib/both.dart", "lib/low.dart",'
+    expect:
+      exit_code: 0
+      output_contains:
+        - Compiling Dart kernel module split/uses_low.flutter.kmod
+        - Compiling Dart kernel module split/uses_nothing.flutter.kmod

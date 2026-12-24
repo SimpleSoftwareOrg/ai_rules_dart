@@ -3,7 +3,8 @@
 The merged `dart_library` (`members`) compiles into one module that owns every
 member's sources and carries every member's package record; each member's
 public target (`flutter_pub_scc_member_target`) is that module and compiles
-none of its own. Every source has one owner, the merged library.
+none of its own. Every source has one owner, the merged library. The arguments of
+a library over the merged one tell which of the library's own packages it owns.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -90,6 +91,18 @@ def _member_impl(ctx):
 
 _member_test = analysistest.make(_member_impl, config_settings = _DBG, extra_target_under_test_aspects = [_inspect_aspect])
 
+def _over_impl(ctx):
+    """A dependency's record of the library's own package is among the arguments, and that of another is not."""
+    env = analysistest.begin(ctx)
+    compiles = _compiles(env)
+    asserts.equals(env, 1, len(compiles), "the library compiles one module")
+    if compiles:
+        records = [r.split("|")[0] for r in _flag_values(compiles[0].argv, "--record")]
+        asserts.equals(env, ["scc_module_a", "scc_module_a"], records, "the library's own record, then the merged cycle's: %s" % records)
+    return analysistest.end(env)
+
+_over_test = analysistest.make(_over_impl, config_settings = _DBG, extra_target_under_test_aspects = [_inspect_aspect])
+
 def scc_module_test_suite(name):
     """Declares the merged-cycle module tests.
 
@@ -97,7 +110,8 @@ def scc_module_test_suite(name):
         name: The test_suite name.
     """
     _merged_test(name = name + "_merged", target_under_test = _FIXTURE + ":merged")
-    tests = [name + "_merged"]
+    _over_test(name = name + "_over", target_under_test = _FIXTURE + "/a:over")
+    tests = [name + "_merged", name + "_over"]
     for m in ["a", "b"]:
         _member_test(name = "%s_member_%s" % (name, m), target_under_test = "%s:member_%s" % (_FIXTURE, m))
         tests.append("%s_member_%s" % (name, m))

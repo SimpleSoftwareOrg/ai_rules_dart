@@ -944,9 +944,10 @@ def declare_library_digests(ctx, name, koutline, srcs):
     its outline does, and only then: a dependant that writes an unused-inputs
     list reruns only when a library it uses changes. Beside them, the names
     the module's libraries export, in `<name>.klib/.names/<i>` by a hash of
-    the name, and the extensions they export, `<name>.klib/.extensions`: a
-    name added to a library a dependant does not use reruns the dependant only
-    when it looks a name of that shard up.
+    the name, and the extensions they export, `<name>.klib/.extensions`, after
+    the packages the module has sources of: a name added to a library a
+    dependant does not use reruns the dependant only when it looks a name of
+    that shard up.
 
     Args:
       ctx: The rule context.
