@@ -4086,7 +4086,7 @@ import 'api""");
           ]);
           // The last but one leaves the users of the old name out.
           expect(states, [
-            fresh, kept, kept, kept, kept, fresh, fresh, 'fresh', fresh, //
+            fresh, kept, kept, kept, kept, fresh, fresh, fresh, fresh, //
           ]);
         });
 
@@ -4100,9 +4100,8 @@ import 'api"""),
             () => _edit('kseq/lib/api.dart', 'x + 1', 'x + 2'),
             () => _edit('kseq/lib/api.dart', 'x + 2', 'x + 3'),
           ]);
-          // It leaves the library out on the shared state while it lasts.
-          expect(states, [fresh, 'fresh', 'kept', fresh, kept, kept]);
-          expect(passes, [1, 3, 2, 1, 1, 1]);
+          expect(states, [fresh, fresh, kept, fresh, kept, kept]);
+          expect(passes, [1, 3, 1, 1, 1, 1]);
           expect(_text('kept/kseq.excluded'), startsWith('# 3 of 3'));
         });
 
@@ -4117,8 +4116,8 @@ import 'api""");
             () => _write('kseq/lib/late.dart', 'int late() => 0;\n'),
             () => _edit('kseq/lib/api.dart', 'x + 1', 'x + 2'),
           ]);
-          expect(states, [fresh, 'fresh', 'kept', fresh, kept]);
-          expect(passes, [1, 3, 2, 1, 1]);
+          expect(states, [fresh, fresh, kept, fresh, kept]);
+          expect(passes, [1, 2, 1, 1, 1]);
           expect(_text('kept/kseq.excluded'), startsWith('# 3 of 3'));
         });
 
@@ -4575,15 +4574,246 @@ final used = api();
           () => _edit('kseq/lib/api.dart', '=> 1', '=> 2'),
           () => _edit('kseq/lib/api.dart', '=> 2', '=> 3'),
         ]);
-        // It is compiled as every other module is until it leaves nothing out.
         expect(states, [
           'module-fresh',
-          'fresh',
-          'kept',
-          'kept',
           'module-fresh',
           'module-kept',
+          'module-fresh',
+          'module-kept',
+          'module-kept',
         ]);
+      });
+
+      group('an edit of a module that leaves libraries out', () {
+        const kept = 'module-kept';
+        const fresh = 'module-fresh';
+
+        setUp(() {
+          _write('kseq/lib/api.dart', 'int api() {\n  return 0;\n}\n');
+          _write('kseq/lib/stub.dart', 'int where() => 0;\n');
+          // The target takes the first.
+          _write('kseq/lib/user.dart', """
+import 'api.dart';
+import 'stub.dart' if (dart.library.js_interop) 'web.dart';
+
+int user() => api() + where();
+""");
+          // What it lacks, with a mistake that does not count.
+          _write('kseq/lib/web.dart', """
+import 'dart:js_interop';
+import 'api.dart';
+
+part 'web_part.dart';
+
+const read = bool.fromEnvironment('WEB');
+int where() => api() + nowhere;
+""");
+          _write('kseq/lib/web_part.dart', "part of 'web.dart';\n");
+          _write('kseq/lib/uses_web.dart', "export 'web.dart';\n");
+          _write('kseq/lib/lacks.dart', "import 'late.dart';\n");
+          _write('kseq/lib/halves.dart', "part 'late_part.dart';\n");
+          _write('kseq/lib/orphan.dart', "part of 'owner.dart';\n");
+          _write('kseq/lib/stray.dart', "part of 'other.dart';\n");
+          _write('kseq/lib/owner.dart', 'int owner() => 0;\n');
+        });
+
+        var bodies = 0;
+        void body() => _edit(
+          'kseq/lib/api.dart',
+          RegExp(r'return (\d+);').firstMatch(_text('kseq/lib/api.dart'))![0]!,
+          'return ${_text('kseq/lib/api.dart').length + ++bodies};',
+        );
+
+        /// The states and passes of [edits], each with an edit of a body after
+        /// it.
+        Future<List<String>> between(
+          List<void Function()> edits, {
+          List<String> deps = const [],
+          List<String> flags = const ['--keep-module-min-sources=1'],
+        }) async {
+          final List<String> states = await compareEdits(
+            [
+              body,
+              for (final edit in edits) ...[edit, body],
+            ],
+            deps: deps,
+            options: () => ['-DWEB=true'],
+            flags: flags,
+          );
+          return [
+            for (final (int i, String state) in states.indexed)
+              '$state ${passes[i]}',
+          ];
+        }
+
+        test('compiles them once', () async {
+          final List<String> states = await between([
+            () =>
+                _edit('kseq/lib/api.dart', 'int api', 'num more = 1;\nint api'),
+            () => _write('kseq/lib/new.dart', "import 'api.dart';\n"),
+          ]);
+          expect(states, ['$fresh 2', for (var i = 0; i < 5; i++) '$kept 1']);
+          expect(_text('kept/kseq.excluded'), startsWith('# 5 of 11'));
+          expect(_text('kept/kseq.env'), contains('WEB'));
+        });
+
+        test('in a worker that keeps what is edited', () async {
+          final List<String> states = await between(
+            [body],
+            flags: const [
+              '--keep-module-min-sources=0',
+              '--keep-edited-min-sources=1',
+            ],
+          );
+          expect(states, ['fresh 2', '$fresh 2', '$kept 1', '$kept 1']);
+        });
+
+        for (final (String what, void Function() edit, int passes) in [
+          (
+            'a file of one',
+            () => _edit('kseq/lib/web.dart', 'nowhere', 'elsewhere'),
+            2,
+          ),
+          (
+            'a part of one',
+            () => _write(
+              'kseq/lib/web_part.dart',
+              "part of 'web.dart';\n\nint more = 0;\n",
+            ),
+            2,
+          ),
+          (
+            'the import that the target lacks',
+            () => _write('kseq/lib/web.dart', """
+import 'api.dart';
+
+part 'web_part.dart';
+
+int where() => api();
+"""),
+            2,
+          ),
+          (
+            'the file that one lacks',
+            () => _write('kseq/lib/late.dart', 'int late = 0;\n'),
+            2,
+          ),
+          (
+            'the part that one lacks',
+            () => _write('kseq/lib/late_part.dart', "part of 'halves.dart';\n"),
+            2,
+          ),
+          (
+            'the library of a part that had none',
+            () => _write('kseq/lib/owner.dart', "part 'orphan.dart';\n"),
+            3,
+          ),
+          (
+            'a new library of a part that had none',
+            () => _write('kseq/lib/other.dart', "part 'stray.dart';\n"),
+            3,
+          ),
+          (
+            'a library that imports one now',
+            () => _write('kseq/lib/owner.dart', "import 'uses_web.dart';\n"),
+            3,
+          ),
+          (
+            'a library that imports what the target lacks now',
+            () => _write('kseq/lib/owner.dart', "import 'dart:ui';\n"),
+            3,
+          ),
+        ]) {
+          test('starts over after an edit of $what', () async {
+            expect(await between([edit]), [
+              '$fresh 2',
+              '$kept 1',
+              '$fresh $passes',
+              '$kept 1',
+            ]);
+          });
+        }
+
+        test('starts over when a dependency has what one lacks', () async {
+          _write(
+            'kseq/lib/lacks.dart',
+            "import 'package:kdep/kdep.dart';\nimport 'package:kdep/more.dart';\n",
+          );
+          final List<String> states = await between(
+            [
+              () {
+                _write('kdep/lib/more.dart', 'int more = 0;\n');
+                _compile(_digestArgs('kdep'));
+              },
+            ],
+            deps: ['kdep'],
+            flags: const [
+              '--keep-module-min-sources=1',
+              '--dep-edit-seed',
+              '--verify-dep-edit',
+              '--dep-edit-closure-percent=100',
+            ],
+          );
+          expect(states, ['$fresh 2', '$kept 1', '$fresh 2', '$kept 1']);
+          expect(_text('kept/kseq.excluded'), isNot(contains('lacks.dart')));
+        });
+
+        test('all of them', () async {
+          for (final name in ['api', 'stub', 'user', 'owner']) {
+            File('${_ws.path}/kseq/lib/$name.dart').deleteSync();
+          }
+          final List<String> states = await compareEdits([
+            () => _write('kseq/lib/late.dart', "import 'dart:ui';\n"),
+            () => _write('kseq/lib/late.dart', 'int late = 0;\n'),
+            () => _write('kseq/lib/late.dart', 'int late = 1;\n'),
+          ]);
+          expect(states, [fresh, fresh, fresh, kept]);
+        });
+
+        // Such a module is not kept.
+        test('with a mixin that has native members', () async {
+          _write('kseq/lib/native.dart', '''
+import 'dart:ffi';
+
+base mixin Sized {
+  @Native<Int32 Function(Handle)>(symbol: 'size')
+  external int size();
+}
+''');
+          _write('kseq/lib/owner.dart', '''
+import 'native.dart';
+
+base class User with Sized {}
+''');
+          expect(await between([]), ['$fresh 2', 'fresh 2']);
+        });
+
+        // Of all, what fails is said as a compile from scratch says it.
+        test('that fails, and its correction', () async {
+          final List<String> states = await between([
+            () => _write('kseq/lib/owner.dart', "int owner() => 'no';\n"),
+            () => _write('kseq/lib/owner.dart', 'int owner() => 1;\n'),
+          ]);
+          expect(states.last, '$kept 1');
+        });
+
+        test('that imports a package it does not list', () async {
+          final states = <String>[];
+          states.addAll(
+            await compareEdits(
+              [
+                body,
+                () => _write(
+                  'kseq/lib/owner.dart',
+                  "import 'package:kdep/kdep.dart';\n",
+                ),
+              ],
+              deps: ['kdep'],
+              options: () => ['--check-imports', '--own-package', 'kseq'],
+            ),
+          );
+          expect(states.take(2), [fresh, kept]);
+        });
       });
     });
 
@@ -4765,11 +4995,10 @@ final used = api();
       ]);
     });
 
-    test('writes what a compile from scratch writes, over a random series of '
-        'edits (RDF_EDIT_SEED, RDF_EDIT_STEPS, RDF_EDIT_LIBS)', () async {
-      int setting(String name, int otherwise) =>
-          int.tryParse(Platform.environment[name] ?? '') ?? otherwise;
-      final int seed = setting('RDF_EDIT_SEED', 1);
+    int setting(String name, int otherwise) =>
+        int.tryParse(Platform.environment[name] ?? '') ?? otherwise;
+
+    Future<void> compareSeries(int seed) async {
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(seed, setting('RDF_EDIT_LIBS', 60));
       final _Worker worker = await _Worker.start(
@@ -4869,7 +5098,17 @@ final used = api();
         '${all.where((state) => state == 'module-kept').length}',
       );
       expect(all, contains('module-kept'));
-    });
+    }
+
+    final int only = setting('RDF_EDIT_SEED', 0);
+    for (final seed in only > 0 ? [only] : const [1, 4]) {
+      test(
+        'writes what a compile from scratch writes, over a random series of '
+        'edits, seed $seed (RDF_EDIT_SEED, RDF_EDIT_STEPS, '
+        'RDF_EDIT_LIBS)',
+        () => compareSeries(seed),
+      );
+    }
   });
 
   group('a module of many kernels', () {
