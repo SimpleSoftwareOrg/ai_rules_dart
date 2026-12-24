@@ -2748,11 +2748,12 @@ def android_model_app(
         **t
     )
 
-    # The marker file AGP puts in every APK.
+    # The marker file AGP puts in every APK, with the same line ends on every host.
     write_file(
         name = name + "_app_metadata",
         out = name + "_gen/app-metadata.properties",
         content = ["appMetadataVersion=1.1", "androidGradlePluginVersion=" + model["tools"]["agp"], ""],
+        newline = "unix",
         **t
     )
 

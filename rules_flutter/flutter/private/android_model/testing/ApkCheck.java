@@ -166,6 +166,7 @@ public final class ApkCheck {
           ZipEntry entry = e.nextElement();
           entries.put(entry.getName(), entry);
           pageSize(z, entry, path);
+          appMetadata(z, entry, path);
           if (entry.getName().matches("classes\\d*\\.dex")) {
             try (InputStream in = z.getInputStream(entry)) {
               classes.addAll(dexClasses(in.readAllBytes()));
@@ -193,6 +194,14 @@ public final class ApkCheck {
     }
     List<String> problems = PageSize.problems(ByteBuffer.wrap(content));
     check(problems.isEmpty(), entry.getName() + " in " + path + " is not ready for 16 KB memory pages: " + String.join("; ", problems));
+  }
+
+  /** AGP ends the lines of its marker file with a line feed on every host. */
+  private static void appMetadata(ZipFile z, ZipEntry entry, String path) throws Exception {
+    if (!entry.getName().endsWith("/app-metadata.properties")) return;
+    try (InputStream in = z.getInputStream(entry)) {
+      check(new String(in.readAllBytes(), StandardCharsets.UTF_8).indexOf('\r') < 0, entry.getName() + " in " + path + " has a carriage return");
+    }
   }
 
   private static boolean synthetic(String cls) {
@@ -336,6 +345,7 @@ public final class ApkCheck {
         ZipEntry entry = e.nextElement();
         entries.add(entry.getName());
         pageSize(z, entry, path);
+        appMetadata(z, entry, path);
       }
     }
     for (String e : List.of("BundleConfig.pb", "base/manifest/AndroidManifest.xml", "base/resources.pb", "base/dex/classes.dex")) {
