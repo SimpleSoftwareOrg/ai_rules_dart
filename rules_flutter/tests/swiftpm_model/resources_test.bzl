@@ -3,7 +3,7 @@
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private:flutter_pub_apple_swiftpm.bzl", "swiftpm_model_own_build", "swiftpm_model_package_build")
-load("//flutter/private:swiftpm_resources.bzl", "swiftpm_bundle_name", "swiftpm_resource_plan")
+load("//flutter/private:swiftpm_resources.bzl", "swiftpm_bundle_name", "swiftpm_list_resource_files", "swiftpm_resource_plan")
 
 _SHA = "a" * 64
 
@@ -497,12 +497,91 @@ def _macos_resources_allowed_impl(ctx):
 
 _macos_resources_allowed_test = unittest.make(_macos_resources_allowed_impl)
 
+def _disk(files):
+    """A repository context whose directory holds `files`: `path()` with `exists`, `is_dir` and `readdir()`, as Bazel's."""
+
+    def path(name):
+        # The operating system resolves `..`, and a path above the directory is another place.
+        parts = []
+        for part in name.split("/"):
+            if part == "..":
+                if not parts:
+                    return struct(exists = True, is_dir = False, basename = "outside", readdir = lambda: [])
+                parts.pop()
+            elif part != ".":
+                parts.append(part)
+        prefix = "/".join(parts + [""])
+        below = {f[len(prefix):].split("/")[0]: f[len(prefix):].count("/") > 0 for f in files if f.startswith(prefix)}
+        return struct(
+            exists = "/".join(parts) in files or bool(below),
+            is_dir = bool(below),
+            basename = parts[-1] if parts else "",
+            readdir = lambda: [struct(basename = child, is_dir = below[child]) for child in below],
+        )
+
+    return struct(path = path)
+
+def _planned(files, resources, root = "SDWebImage", package_dir = ""):
+    """The plan of `resources` of the target in `root` of a package that holds `files`, as a repository rule makes it."""
+    listing = swiftpm_list_resource_files(_disk(files), root, {"resources": resources}, package_dir = package_dir)
+    return swiftpm_resource_plan("Pkg", "T", root, resources, listing, package_dir = package_dir)
+
+def _outside_target_impl(ctx):
+    """SDWebImage 5.21.7: `.copy("../WebImage/PrivacyInfo.xcprivacy")` of the target in `SDWebImage/` (#1628)."""
+    env = unittest.begin(ctx)
+    files = ["Assets/Images/en.lproj/a.txt", "Assets/Images/b.txt", "SDWebImage/In/c.txt", "WebImage/PrivacyInfo.xcprivacy"]
+
+    # A file and a directory, `copy` and `process`: the places in the bundle are those of a resource inside the target.
+    for path in ["../WebImage/PrivacyInfo.xcprivacy", "./In/../../WebImage/PrivacyInfo.xcprivacy"]:
+        for rule in ["copy", "process"]:
+            plan = _planned(files, [{"path": path, "rule": rule}])
+            asserts.true(env, plan.ok, plan.error)
+            asserts.equals(env, {"WebImage/PrivacyInfo.xcprivacy": "PrivacyInfo.xcprivacy"}, _dests(plan))
+    for path in ["../Assets/Images", "../Assets/Images/"]:
+        asserts.equals(env, {
+            "Assets/Images/b.txt": "Images/b.txt",
+            "Assets/Images/en.lproj/a.txt": "Images/en.lproj/a.txt",
+        }, _dests(_planned(files, [{"path": path, "rule": "copy"}])))
+        asserts.equals(env, {
+            "Assets/Images/b.txt": "b.txt",
+            "Assets/Images/en.lproj/a.txt": "en.lproj/a.txt",
+        }, _dests(_planned(files, [{"path": path, "rule": "process"}])))
+
+    # Out of the target and back into it, and a target two directories down.
+    asserts.equals(env, {"SDWebImage/In/c.txt": "c.txt"}, _dests(_planned(files, [{"path": "../SDWebImage/In/c.txt", "rule": "copy"}])))
+    asserts.equals(env, {"Assets/Images/b.txt": "b.txt"}, _dests(_planned(files, [{"path": "../../Assets/Images/b.txt", "rule": "copy"}], root = "Sources/T")))
+    return unittest.end(env)
+
+_outside_target_test = unittest.make(_outside_target_impl)
+
+def _outside_package_impl(ctx):
+    """A resource outside the package is refused, and says so; so is one that is not there."""
+    env = unittest.begin(ctx)
+    files = ["SDWebImage/a.txt", "ios/plugin/Sources/plugin/b.txt", "ios/plugin/c.txt", "ios/other/d.txt"]
+    for path in ["../../PrivacyInfo.xcprivacy", "..//../x/../y", "/etc/hosts"]:
+        plan = _planned(files, [{"path": path, "rule": "copy"}])
+        asserts.false(env, plan.ok, path)
+        asserts.true(env, "resource \"%s\" is outside the package" % path in plan.error, plan.error)
+    missing = _planned(files, [{"path": "../gone", "rule": "copy"}])
+    asserts.true(env, "resource \"../gone\" does not exist or is empty" in missing.error, missing.error)
+
+    # The package of a plugin is a directory of the plugin: what lies beside it is outside the package.
+    own = "ios/plugin/Sources/plugin"
+    asserts.equals(env, {"ios/plugin/c.txt": "c.txt"}, _dests(_planned(files, [{"path": "../../c.txt", "rule": "copy"}], root = own, package_dir = "ios/plugin")))
+    beside = _planned(files, [{"path": "../../../other/d.txt", "rule": "copy"}], root = own, package_dir = "ios/plugin")
+    asserts.true(env, "is outside the package" in beside.error, beside.error)
+    return unittest.end(env)
+
+_outside_package_test = unittest.make(_outside_package_impl)
+
 def swiftpm_resources_test_suite(name):
     unittest.suite(
         name,
         partial.make(_name_and_files_test, size = "small"),
         partial.make(_info_test, size = "small"),
         partial.make(_refusals_test, size = "small"),
+        partial.make(_outside_target_test, size = "small"),
+        partial.make(_outside_package_test, size = "small"),
         partial.make(_refused_kind_test, size = "small"),
         partial.make(_metal_header_test, size = "small"),
         partial.make(_swift_build_test, size = "small"),

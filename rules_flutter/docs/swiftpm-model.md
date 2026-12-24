@@ -265,7 +265,7 @@ The example above is not exhaustive. Slice 1 settled the rest (validated by
 - **Conditions** (`settings[]` and `deps[]`): an optional `when`, `{"platforms": [...], "traits": [...]}`,
   each a non-empty list; absent means always.
 - **`deps[]`:** `{"target": "<name in this package>"}` or `{"product": "<name>", "package": "<identity>"}`.
-- **`resources[]`:** `path` (relative to the target `path`), `rule` (`process`, `copy` or `embed_in_code`)
+- **`resources[]`:** `path` (relative to the target `path`; it starts with `..` for one outside the target), `rule` (`process`, `copy` or `embed_in_code`)
   and, for `process`, the `localization` SwiftPM resolved for the file (`de`, `Base`), when it has one. It is
   `describe`'s resolved list, not the manifest's: it holds the files SwiftPM finds by itself (a
   `.lproj` directory, a privacy manifest), a `process` directory as its files, nothing `exclude` names.
@@ -349,7 +349,8 @@ A target with a `process`ed `.xcassets`, `.storyboard`, `.xib`, `.xcstrings`, Co
 if it also has a `copy` resource, a `.h` resource or a localized file outside an `<lang>.lproj` directory; the message says
 why. A target without such a file keeps `swiftpm_resource_bundle` and its actions.
 
-Refused (the target fails at analysis, naming the file): a resource that does not exist; two resources that go to the same place; an
+Refused (the target fails at analysis, naming the file): a resource that does not exist; one outside the package
+(outside its target is fine, as in SDWebImage); two resources that go to the same place; an
 `.intentdefinition` or `.mlpackage`, which that bundle has no action for. The files SwiftPM
 finds without a `resources:` entry are in the model, because the pin writes `describe`'s list.
 

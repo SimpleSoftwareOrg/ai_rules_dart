@@ -435,7 +435,7 @@ def swiftpm_model_package_build(identity, package, dep_repos, private_headers, r
         text = _UNSUPPORTED_LOAD + "\n" + text
     return struct(ok = True, error = "", text = text, files = generated)
 
-def swiftpm_model_own_build(plugin, own, resource_files = {}, target_suffix = "", platform = "auto"):
+def swiftpm_model_own_build(plugin, own, resource_files = {}, target_suffix = "", platform = "auto", package_dir = ""):
     """The BUILD text of a plugin's own resource bundles (schema 2, `plugins.<name>.own`).
 
     The plugin's code stays on the Apple (pods) model, so only what a target's resources add is built:
@@ -454,6 +454,7 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}, target_suffix = ""
         target_suffix: Optional suffix appended to generated Bazel target names
             (e.g., `"_macos"` so macOS and iOS own targets do not collide in one spoke).
         platform: Layout platform (`"auto"`, `"ios"`, or `"macos"`).
+        package_dir: The directory of the plugin's `Package.swift`, relative to the spoke's root.
 
     Returns:
         `struct(ok, error, text, bundles, accessors, files)`: `bundles` is a dict of target name to the
@@ -473,7 +474,7 @@ def swiftpm_model_own_build(plugin, own, resource_files = {}, target_suffix = ""
         if not target.get("resources"):
             continue
         root = swiftpm_normalize_relative_path(target["path"]).path
-        plan = swiftpm_resource_plan(own["name"], name, root, target["resources"], resource_files.get(name, {}), own.get("default_localization", ""))
+        plan = swiftpm_resource_plan(own["name"], name, root, target["resources"], resource_files.get(name, {}), own.get("default_localization", ""), package_dir)
         if not plan.ok:
             return _own_refusal("plugin {plugin}: target {name} has {error}".format(plugin = repr(plugin), name = repr(name), error = plan.error))
         if plan.embeds:
