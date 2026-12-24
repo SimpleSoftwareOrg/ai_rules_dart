@@ -175,6 +175,7 @@ def _cross_compilation_pairs_valid_test_impl(ctx):
             "darwin-x64" in DESKTOP_CROSS_PAIRS[linux_host],
             "{} must support darwin-x64 debug/JIT in DESKTOP_CROSS_PAIRS".format(linux_host),
         )
+    asserts.equals(env, DESKTOP_CROSS_PAIRS["linux-x64"][:2], DESKTOP_CROSS_PAIRS["windows-x64"][:2])
     return unittest.end(env)
 
 def _apple_aot_matrix_by_host_target_mode_test_impl(ctx):
