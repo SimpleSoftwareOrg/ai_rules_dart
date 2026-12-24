@@ -6756,6 +6756,46 @@ int useTag() => 'x'.tag();
         );
       });
 
+      // The type of `tagged` is in the module's outline, which its own
+      // dependants read.
+      test('a new super class that makes an extension apply, which a public '
+          'variable takes its type from', () {
+        _append('core/lib/a.dart', '''
+extension OnFunction on Function {
+  int tag() => 1;
+}
+''');
+        _append('core/lib/c.dart', '''
+class Sub {}
+''');
+        _append('core/lib/b.dart', """
+extension OnSub on void Function(Sub) {
+  String tag() => '2';
+}
+""");
+        _write(
+          'core/lib/b.dart',
+          "import 'c.dart';\n\n${_text('core/lib/b.dart')}",
+        );
+        _write('user/lib/user.dart', """
+import 'package:core/a.dart';
+import 'package:core/b.dart';
+
+final void Function(A) function = (_) {};
+
+final tagged = function.tag();
+""");
+        _edit('core/lib/c.dart', "import 'b.dart';", """
+import 'a.dart';
+import 'b.dart';""");
+        expectRerun(
+          'user',
+          () => _edit('core/lib/c.dart', 'class Sub', 'class Sub extends A'),
+          expected: _Recompiled.changed,
+        );
+        expect(_sameTree('out/user.koutline', 'edited/user.koutline'), isFalse);
+      });
+
       test('its barrel hiding an extension it uses', () {
         _append('core/lib/b.dart', '''
 extension Doubled on int {
@@ -6979,6 +7019,261 @@ void main() => print($value);
             );
           });
         }
+
+        // `sub.dart`'s `Sub` becomes a subclass of `Base`, and the function
+        // `f` then has the type `OnSub` applies to. Nothing the dependant
+        // names leads to `Sub`. Digits stand for the value of a member.
+        group('a class becomes a subclass, and an extension', () {
+          const onFunction = 'void Function(Sub)';
+
+          void become() =>
+              _edit('core/lib/sub.dart', 'Sub', 'Sub extends Base');
+
+          void write(
+            String member, {
+            String on = onFunction,
+            String bounds = '',
+          }) {
+            _write('core/lib/base.dart', 'class Base {}\n');
+            _write('core/lib/sub.dart', "import 'base.dart';\nclass Sub {}\n");
+            _write('core/lib/on_any.dart', '''
+extension OnAny on Object {
+  $member
+}
+''');
+            _write('core/lib/on_sub.dart', """
+import 'sub.dart';
+
+extension OnSub$bounds on $on {
+  ${member.replaceAll('1', '2')}
+}
+""");
+          }
+
+          String using(
+            String value, {
+            String imports = """
+import 'package:core/on_any.dart';
+import 'package:core/on_sub.dart';
+""",
+            String declarations = '',
+          }) =>
+              """
+import 'package:core/base.dart';
+$imports
+typedef Fn = void Function(Base);
+final Fn f = (_) {};
+$declarations
+void main() => print($value);
+""";
+
+          const members = {
+            'a method': ('int tag() => 1;', 'f.tag()'),
+            'a getter an object pattern reads': (
+              'int get tag => 1;',
+              'switch (f) { Fn(:final tag) => tag }',
+            ),
+            'an operator': ('int operator [](int i) => 1;', 'f[0]'),
+            'an operator of a compound assignment': (
+              'int operator [](int i) => 1;\n'
+                  '  void operator []=(int i, int value) {}',
+              'f[0] += 3',
+            ),
+            'the unary minus': ('int operator -() => 1;', '-f'),
+            'an operator of a pattern': (
+              'bool operator >(int i) => i < 1;',
+              'switch (f) { > 1 => 3, _ => 4 }',
+            ),
+          };
+          members.forEach((String what, (String, String) of) {
+            test('applies: $what', () {
+              write(of.$1);
+              expect(reruns(using(of.$2), become), isTrue);
+            });
+          });
+
+          test('applies: an implicit call', () {
+            write('int call() => 1;', on: 'List<$onFunction>');
+            expect(reruns(using('[f]()'), become), isTrue);
+          });
+
+          test('applies: by the bound of its type variable', () {
+            write(
+              'int tag() => 1;',
+              bounds: '<T extends $onFunction>',
+              on: 'List<T>',
+            );
+            expect(reruns(using('[f].tag()'), become), isTrue);
+          });
+
+          test('applies: by the argument of a supertype', () {
+            write('int tag() => 1;', on: 'void Function(ListOfSub)');
+            _write('core/lib/list.dart', """
+import 'sub.dart';
+
+abstract class ListOfSub implements List<Sub> {}
+""");
+            _edit(
+              'core/lib/on_sub.dart',
+              "import 'sub.dart';",
+              "import 'list.dart';",
+            );
+            expect(
+              reruns(
+                using(
+                  'g.tag()',
+                  declarations: 'final void Function(List<Base>) g = (_) {};',
+                ),
+                become,
+              ),
+              isTrue,
+            );
+          });
+
+          test('applies: through an import prefix and a barrel', () {
+            write('int tag() => 1;');
+            _write(
+              'core/lib/barrel.dart',
+              "export 'on_any.dart';\nexport 'on_sub.dart' show OnSub;\n",
+            );
+            expect(
+              reruns(
+                using(
+                  'f.tag()',
+                  imports: "import 'package:core/barrel.dart' as p;",
+                ),
+                become,
+              ),
+              isTrue,
+            );
+          });
+
+          test('applies: the dependant declares the name of its member', () {
+            write('int tag() => 1;');
+            expect(
+              reruns(
+                using('f.tag() + tag()', declarations: 'int tag() => 3;'),
+                become,
+              ),
+              isTrue,
+            );
+          });
+
+          test('applies: the class is in a module nothing else needs', () {
+            void sub(String text) => _write('other/lib/sub.dart', '$text {}\n');
+            sub('abstract class Sub');
+            write('int tag() => 1;');
+            _edit('core/lib/on_sub.dart', 'sub.dart', 'package:other/sub.dart');
+            _compile(_moduleArgs('other'));
+            expect(
+              reruns(
+                using(
+                  'g.tag()',
+                  declarations:
+                      'final void Function(Comparable<int>) g = (_) {};',
+                ),
+                () {
+                  sub('abstract class Sub implements Comparable<int>');
+                  _compile(_moduleArgs('other', out: 'edited'));
+                },
+                coreDeps: ['other'],
+              ),
+              isTrue,
+            );
+          });
+
+          test('applies: an extension type of a further module', () {
+            void inner(String text) => _write(
+              'other/lib/inner.dart',
+              'extension type Inner(Comparable<int> it) $text {}\n',
+            );
+            inner('');
+            write('int tag() => 1;', on: 'void Function(Inner)');
+            _edit(
+              'core/lib/on_sub.dart',
+              'sub.dart',
+              'package:other/inner.dart',
+            );
+            _compile(_moduleArgs('other'));
+            expect(
+              reruns(
+                using(
+                  'g.tag()',
+                  declarations:
+                      'final void Function(Comparable<int>) g = (_) {};',
+                ),
+                () {
+                  inner('implements Comparable<int>');
+                  _compile(_moduleArgs('other', out: 'edited'));
+                },
+                coreDeps: ['other'],
+              ),
+              isTrue,
+            );
+          });
+
+          test('applies as well, which makes the call ambiguous', () {
+            write('int tag() => 1;');
+            _write('core/lib/on_any.dart', """
+import 'third.dart';
+
+extension OnThird on void Function(Third) {
+  int tag() => 3;
+}
+""");
+            _write(
+              'core/lib/third.dart',
+              "import 'base.dart';\nclass Third extends Base {}\n",
+            );
+            expect(reruns(using('f.tag()'), become), isTrue);
+          });
+
+          test('that applied is no more the most specific', () {
+            write('int tag() => 1;');
+            _write('core/lib/on_any.dart', """
+import 'third.dart';
+
+extension OnThird on void Function(Third) {
+  int tag() => 3;
+}
+""");
+            _write('core/lib/third.dart', """
+import 'base.dart';
+import 'sub.dart';
+
+class Third extends Sub implements Base {}
+""");
+            _write('core/lib/sub.dart', """
+import 'base.dart';
+
+class Sub extends Base {}
+""");
+            expect(
+              reruns(
+                using('f.tag()'),
+                () => _edit('core/lib/third.dart', 'extends Sub ', ''),
+              ),
+              isTrue,
+            );
+          });
+
+          test('applies no more', () {
+            write('int tag() => 1;');
+            become();
+            expect(
+              reruns(
+                using('f.tag()'),
+                () => _edit('core/lib/sub.dart', 'Sub extends Base', 'Sub'),
+              ),
+              isTrue,
+            );
+          });
+
+          test('has no member of a name it calls', () {
+            write('int tag() => 1;');
+            expect(reruns(using('f.hashCode'), become), isFalse);
+          });
+        });
 
         test('its barrel hides an extension it uses', () {
           _append('core/lib/b.dart', '''

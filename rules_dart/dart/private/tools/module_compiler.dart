@@ -2661,6 +2661,7 @@ class Compiler {
       final exportsFrom = <String>{};
       final onlyImported = <Library>{};
       final declaring = <Uri>{};
+      final onTypes = <Library>{};
       if (leftOut.isEmpty &&
           (listed.isNotEmpty ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
@@ -2671,11 +2672,12 @@ class Compiler {
         };
         // The program's `main`, which the linked library may re-export.
         final names = <String>{if (linkedMain != null) 'main'};
+        final identifiers = <String>{};
         final imported = <Library>{};
         var complete = true;
         for (final Library library in own) {
           final _LibraryUses? uses = usesIn(library);
-          final Set<String>? found = uses != null && uses.scanned
+          final LookedUp? found = uses != null && uses.scanned
               ? uses.names
               : lookedUpNames(
                   library,
@@ -2691,7 +2693,8 @@ class Compiler {
           if (found == null) {
             complete = false;
           } else {
-            names.addAll(found);
+            names.addAll(found.inScope);
+            identifiers.addAll(found.identifiers);
           }
           // A library that re-exports a dependency's library exports each
           // name it gains: the whole of that module's names counts.
@@ -2714,6 +2717,22 @@ class Compiler {
             declaring.add(entry.declaring);
           }
         }
+        // Whether an extension applies, and which of several does, depends
+        // on the types of its `on` clause and bounds, which nothing else
+        // names while it does not apply.
+        final types = _NamedLibraries();
+        for (final Library library in imported) {
+          for (final Extension extension in extensionsTried(
+            library,
+            complete ? identifiers : null,
+          )) {
+            extension.onType.accept(types);
+            for (final TypeParameter parameter in extension.typeParameters) {
+              parameter.bound.accept(types);
+            }
+          }
+        }
+        onTypes.addAll(types.libraries);
         // A source with no text (none should be) leaves every dependency's
         // outline governing.
         if (complete && listed.isNotEmpty) lookedUp = names;
@@ -2733,6 +2752,7 @@ class Compiler {
           ...named,
           ...constantClasses,
           for (final Uri uri in declaring) ?libraryOf(uri),
+          ...onTypes,
         }, libraryOf);
         needed.addAll(
           reached == null
@@ -2806,7 +2826,12 @@ class Compiler {
         final Map<String, _Used> used = switch (lookedUp) {
           final Set<String> names => _usedOfDigests(
             r,
-            {...named, ...constantClasses, if (linkedMain != null) linkedMain},
+            {
+              ...named,
+              ...constantClasses,
+              ...onTypes,
+              if (linkedMain != null) linkedMain,
+            },
             names,
             exportsFrom,
             onlyImported,
@@ -3991,7 +4016,9 @@ class Compiler {
   /// included, with the libraries of its constants' classes), when it
   /// declares a name the module looks up ([lookedUp]: a constant the module
   /// read from it is folded into the module's own, and names nothing), or
-  /// when the outline of a used library names it: a library the module used
+  /// when it declares a type that decides whether an extension the module
+  /// may call a member of applies (in [uses] too), or when the outline of a
+  /// used library names it: a library the module used
   /// names in its outline what a dependant learns of other libraries
   /// through it (a type, a super class, a redirection, a constant), and a
   /// module, compiled as one, kept each of those up to date. What a library
@@ -6226,7 +6253,7 @@ class _ModuleState {
 class _LibraryUses {
   _ConstantClasses? classes;
   bool scanned = false;
-  Set<String>? names;
+  LookedUp? names;
 }
 
 /// Adds to [component]'s metadata what [previous] holds for the nodes of
