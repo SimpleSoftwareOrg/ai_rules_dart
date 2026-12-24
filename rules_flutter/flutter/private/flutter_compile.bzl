@@ -6,7 +6,7 @@ Flutter compilation differs from vanilla Dart in that it uses:
 """
 
 load("//flutter:providers.bzl", "resolve_flutter_sdk_info")
-load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME", "app_scheme_location", "in_place_roots", "validate_filesystem_roots")
+load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME", "app_scheme_location", "unhidden_roots", "validate_filesystem_roots")
 load(
     "//flutter/private:flutter_compile_params.bzl",
     _flutter_kernel_dills = "flutter_kernel_dills",
@@ -383,16 +383,17 @@ def _add_kernel_mode_args(ctx, args, aot, defines, define_flagfiles):
     for d in defines:
         args.add("-D" + d)
 
-def _mount_kernel_sources(ctx, args, compile_sources, filesystem_roots):
+def _mount_kernel_sources(ctx, args, compile_sources, filesystem_roots, stage_dir):
     """Mounts the roots the compile reads its sources in place from.
 
     Every input is read where it is, under APP_SCHEME at its workspace path:
     the output directories that hold the generated inputs come first, so a
     generated file keeps precedence over a source at the same app path, then
     the exec root (`.`) for the sources (`in_place_roots`), then the caller's
-    `filesystem_roots`. No file is staged, so every `org-dartlang-app:///` URI
-    (package roots, the entrypoint, the registrant) names the same path it
-    always did.
+    `filesystem_roots`. Only generated files of a second configuration are
+    staged (`unhidden_roots`), at the same path under the scheme, so every
+    `org-dartlang-app:///` URI (package roots, the entrypoint, the registrant)
+    names the same path it always did.
 
     Under local and worker strategies undeclared files are visible to the
     compiler through these roots. Hermeticity rests on three layers instead
@@ -407,18 +408,21 @@ def _mount_kernel_sources(ctx, args, compile_sources, filesystem_roots):
         args: The compiler argv object to append to.
         compile_sources: The declared main and source `File`s.
         filesystem_roots: The caller's extra exec-root-relative roots.
+        stage_dir: The package-relative directory `unhidden_roots` stages in.
 
     Returns:
-        The exec-root-relative roots mounted via `--filesystem-root`.
+        struct(roots, staged): the exec-root-relative roots mounted via
+        `--filesystem-root`, and `{declared file: its symlink}`.
     """
-    mounted_roots = in_place_roots(ctx, compile_sources)
+    in_place = unhidden_roots(ctx, compile_sources, stage_dir)
+    mounted_roots = in_place.roots
     for r in filesystem_roots:
         if r != None and r != "" and r != "." and r not in mounted_roots:
             mounted_roots.append(r)
     for root in mounted_roots:
         args.add("--filesystem-root", root)
     args.add("--filesystem-scheme", APP_SCHEME)
-    return mounted_roots
+    return struct(roots = mounted_roots, staged = in_place.staged)
 
 def _add_kernel_input_args(args, inputs):
     """Appends the input argv: registrant, caller flags, manifests and entrypoint.
@@ -489,7 +493,7 @@ def _kernel_action_inputs(inputs):
         outputs.append(inputs.recorded_uses)
     return struct(direct_inputs = direct_inputs, outputs = outputs)
 
-def _write_kernel_manifest(ctx, manifest, inputs, mounted_roots):
+def _write_kernel_manifest(ctx, manifest, inputs, mounted_roots, staged = {}):
     """Writes the declared-inputs manifest `kernel_filter` guards against.
 
     Args:
@@ -499,13 +503,14 @@ def _write_kernel_manifest(ctx, manifest, inputs, mounted_roots):
             `package_config`, `platform_dill`, `from_dill`, `import_dill`,
             `native_assets_manifest` and `output`.
         mounted_roots: The `--filesystem-root` values from `_mount_kernel_sources`.
+        staged: `{declared file: its symlink}` from `_mount_kernel_sources`.
 
-    The declared sources, then an empty `# staged` section (the compile reads
-    every input in place, so no input has a second spelling), then every other
+    The declared sources, then the `# staged` section (the symlinks to
+    generated files of a second configuration; mostly empty), then every other
     file the compiler may read (the package config, the platform dill, the
     summary dills, the native-assets manifest), the mounted filesystem roots
-    the directive guard resolves through, the entrypoint's exec path the
-    report check requires the report to name, and the output dill the refusal
+    the directive guard resolves through, the entrypoint's exec path (and its
+    symlink's) the report check requires the report to name, and the output dill the refusal
     path deletes. Every entry names a Starlark-declared
     `File` (or an action-constructed root/output string): `kernel_filter`
     derives nothing from the compile argv, so a flag smuggled into
@@ -523,11 +528,12 @@ def _write_kernel_manifest(ctx, manifest, inputs, mounted_roots):
     content = ctx.actions.args()
     content.set_param_file_format("multiline")
     content.add_all([f for f in inputs.compile_sources if f != None], expand_directories = False)
-    content.add_all(["# staged", "# allowed-reads"])
+    content.add_all(["# staged"] + staged.values() + ["# allowed-reads"])
     content.add_all(allowed_reads, expand_directories = False)
     content.add("# filesystem-roots")
     content.add_all(mounted_roots)
-    content.add_all(["# entrypoint", inputs.main, "# output", inputs.output], expand_directories = False)
+    entrypoint = [inputs.main] + ([staged[inputs.main]] if inputs.main in staged else [])
+    content.add_all(["# entrypoint"] + entrypoint + ["# output", inputs.output], expand_directories = False)
     ctx.actions.write(output = manifest, content = content)
 
 # The parameter objects `flutter_kernel_compile_action` takes, re-exported
@@ -630,11 +636,12 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills, 
     )
 
     compile_sources = [sources.main] if dills.from_dill != None else [sources.main] + sources.srcs
-    mounted_roots = _mount_kernel_sources(
+    mounted = _mount_kernel_sources(
         ctx,
         args,
         compile_sources,
         sources.filesystem_roots,
+        outputs.output.basename + ".in",
     )
     inputs = struct(
         compile_sources = compile_sources,
@@ -658,12 +665,12 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills, 
     env = _kernel_action_env(output = outputs.output, dartaotruntime = tools.dartaotruntime)
 
     action_io = _kernel_action_inputs(inputs = inputs)
-    _write_kernel_manifest(ctx = ctx, manifest = manifest, inputs = inputs, mounted_roots = mounted_roots)
+    _write_kernel_manifest(ctx = ctx, manifest = manifest, inputs = inputs, mounted_roots = mounted.roots, staged = mounted.staged)
 
     _run_kernel_action(ctx = ctx, run = struct(
         args = args,
         manifest = manifest,
-        direct_inputs = action_io.direct_inputs,
+        direct_inputs = action_io.direct_inputs + mounted.staged.values(),
         outputs = action_io.outputs,
         env = env,
         dartaotruntime = tools.dartaotruntime,

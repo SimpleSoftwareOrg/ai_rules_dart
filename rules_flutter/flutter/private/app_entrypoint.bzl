@@ -139,6 +139,59 @@ def in_place_roots(ctx, files):
         roots[location.root] = True
     return roots.keys() + ["."]
 
+def unhidden_roots(ctx, files, stage_dir):
+    """`in_place_roots`, with no declared generated file behind another configuration's copy.
+
+    An app's own generated files and those of its `deps` come from two
+    configurations (`app_deps_transition`), so two output directories are
+    mounted, and a file of the later one is hidden when the earlier one holds
+    the same target built on its own. Without a sandbox (always on Windows) the
+    compile then reads that copy. The configuration with the most files is
+    mounted first, and symlinks to the generated files of the others go in
+    front of it. With one configuration nothing changes and nothing is staged.
+
+    No two symlinks share a path, and none hides a declared file of the first
+    directory: `in_place_roots` fails when two configurations declare a file at
+    one path, whichever they are.
+
+    Args:
+        ctx: Rule context.
+        files: The `File`s the compile reads. Directories and `None` are skipped.
+        stage_dir: Package-relative directory for the symlinks.
+
+    Returns:
+        struct(roots, staged): the exec-root-relative roots, and
+        `{declared file: its symlink}`.
+    """
+    roots = in_place_roots(ctx, files)
+    if len(roots) < 3:
+        return struct(roots = roots, staged = {})
+    by_configuration = {}
+    for f in files:
+        if f == None or f.is_source or f.is_directory:
+            continue
+
+        # A constant-layout debug file has a root of its own, which holds nothing else.
+        if app_scheme_location(f).root == f.root.path:
+            by_configuration.setdefault(f.root.path, []).append(f)
+    if len(by_configuration) < 2:
+        return struct(roots = roots, staged = {})
+    first = sorted(by_configuration, key = lambda root: -len(by_configuration[root]))[0]
+    staged = {}
+    stage_root = None
+    for root, generated in by_configuration.items():
+        if root == first:
+            continue
+        for f in generated:
+            if f in staged:
+                continue
+            rel = app_scheme_rel_path(f)
+            link = ctx.actions.declare_file(stage_dir + "/" + rel)
+            ctx.actions.symlink(output = link, target_file = f)
+            staged[f] = link
+            stage_root = link.path[:-len(rel) - 1]
+    return struct(roots = [stage_root, first] + [r for r in roots if r != first], staged = staged)
+
 def with_root(roots, root):
     """`roots` with `root` appended unless it is None or already there.
 
