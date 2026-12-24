@@ -11,7 +11,7 @@ This is opt-in. An app that declares no model builds its plugins' Apple code as 
 
 This page is the build side. How the model is written (the pin step, a `flutter_apple_pin` target
 beside the app), checked and what it holds is in [apple-model.md](apple-model.md). To choose between
-`apple_model.pin` (CocoaPods), `swiftpm_model` (SwiftPM), or both in mixed mode (beta), see
+`apple_model.pin` (CocoaPods), `swiftpm_model` (SwiftPM), or both in mixed mode, see
 [the iOS table in the README](../README.md#ios).
 
 ## Declaring the model
@@ -360,7 +360,7 @@ Three ways to build such a plugin instead:
 
 `apple_model` is **iOS only** — **macOS hybrid is unsupported** (`macos/Podfile` is not supported). See
 [the iOS table in the README](../README.md#ios)
-to choose between `apple_model.pin`, `swiftpm_model`, or both in mixed mode (beta).
+to choose between `apple_model.pin`, `swiftpm_model`, or both in mixed mode.
 
 The CocoaPods Specs Registry takes no new versions since 2026-12-02: existing versions still resolve, and a
 new version of a pod may come only from git.
