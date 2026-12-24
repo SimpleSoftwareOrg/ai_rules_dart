@@ -1289,6 +1289,10 @@ module, and session budgets. On a 12,810-file workspace a public-API edit took
 15.3 s with one `DartAnalyze` worker and 8.5 s with two and no store, at the
 same memory
 ([#1297](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1297)).
+In a Flutter project also set
+`build --@rules_flutter//flutter:test_snapshot_kind=core`, which saves 100 to
+175 MB for each running widget test; the file cannot set it, because the label
+resolves only where the module is called `rules_flutter`.
 You can also set a smaller worker memory limit in `.bazelrc.user` (e.g.
 800 MB on a 2 GB machine):
 

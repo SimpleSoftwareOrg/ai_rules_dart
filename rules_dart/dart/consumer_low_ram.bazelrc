@@ -9,6 +9,12 @@
 # mnemonic to 1 instance (2 for the small analyzer pool), and tightens
 # worker-internal caches and session pools.
 #
+# Flutter projects add this line to their own `.bazelrc`, which saves 100 to
+# 175 MB for each running widget test. It is not set here, because the label
+# resolves only in a workspace that calls the module `rules_flutter`:
+#
+#   build --@rules_flutter//flutter:test_snapshot_kind=core
+#
 # No setting here relaxes a gate, a lockfile mode, sandboxing, hermeticity or
 # a checksum.
 

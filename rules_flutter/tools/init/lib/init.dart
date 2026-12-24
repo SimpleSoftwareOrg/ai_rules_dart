@@ -38,13 +38,11 @@ Future<int> runInit(
   Map<String, String>? environment,
   String? fallbackCwd,
   CommandRunner? commandRunner,
-  bool? isWindows,
 }) async {
   final StringSink stdoutSink = out ?? stdout;
   final StringSink stderrSink = err ?? stderr;
   final Map<String, String> env = environment ?? Platform.environment;
   final CommandRunner runner = commandRunner ?? _defaultCommandRunner;
-  final bool onWindows = isWindows ?? Platform.isWindows;
 
   final InitOptions options;
   try {
@@ -128,7 +126,6 @@ Future<int> runInit(
       options: options,
       pubArgs: pubArgs,
       gazelleArgs: gazelleArgs,
-      onWindows: onWindows,
     );
     return 0;
   }
@@ -192,7 +189,6 @@ Future<int> runInit(
     ranGazelle: ranGazelle,
     pubArgs: pubArgs,
     gazelleArgs: gazelleArgs,
-    onWindows: onWindows,
   );
   return 0;
 }
@@ -204,7 +200,6 @@ void _printDryRun(
   required InitOptions options,
   required List<String> pubArgs,
   required List<String> gazelleArgs,
-  required bool onWindows,
 }) {
   out.writeln('Dry run in ${layout.projectDir} (no files written):');
   if (layout.isSubfolder) {
@@ -250,7 +245,6 @@ void _printDryRun(
     ranGazelle: false,
     pubArgs: pubArgs,
     gazelleArgs: gazelleArgs,
-    onWindows: onWindows,
   );
 }
 
@@ -279,7 +273,6 @@ void _printNextCommands(
   required bool ranGazelle,
   required List<String> pubArgs,
   required List<String> gazelleArgs,
-  required bool onWindows,
 }) {
   out.writeln();
   out.writeln('Next commands:');
@@ -331,12 +324,6 @@ void _printNextCommands(
       : '//...';
   if (plan.hasTests) {
     out.writeln('  ${options.bazel} test $checkTarget');
-    if (plan.hasFastTestsConfig && !onWindows) {
-      out.writeln(
-        '  ${options.bazel} test --config=fast_tests $checkTarget'
-        '  # faster widget tests after the first run',
-      );
-    }
   } else {
     out.writeln('  ${options.bazel} build $checkTarget');
   }

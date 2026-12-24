@@ -26,21 +26,12 @@
 # Clear the cache with `bazel clean` if a stale module ever causes errors.
 build:dev --strategy=ObjcCompile=local
 
-# Start widget tests from a framework that is compiled already, so a test run
-# after an edit does not compile it again. Measured with Flutter 3.47.9 on
-# hosted runners, three machines each for Linux (4 CPUs) and macOS (3 CPUs):
-#   - One widget test after an edit of the library it tests: 2.06 -> 1.40 s on
-#     Linux; 0.55 s less on macOS, on slow and uneven machines
-#   - 100 test files after an edit of a library they share: 95 -> 61 s on Linux,
-#     116 -> 78 s on macOS. `flutter test`: 117 and 227 s, and 97 and 131 s with
-#     one test per CPU (`--concurrency`)
-#   - First build, on Linux and macOS: 5.6 and 7.6 s longer with 1 test file, 1.6
-#     and 5.6 s longer with 15, about 30 s shorter with 100
-# It costs 252 MB on disk instead of 72 MB, and 100 to 175 MB more memory for each
-# running test: when a whole suite does not fit in memory, run fewer tests at once
-# with `--local_test_jobs=N`. No effect on Windows.
+# Needed no more: tests start from the compiled framework by default. It stays so
+# that commands and `.bazelrc` files that use it keep working, and still makes
+# `bazel coverage` faster (README, "Compiled framework snapshot"). Drop it when
+# you set `build --@rules_flutter//flutter:test_snapshot_kind=core`, which saves
+# memory for each running test: the later of the two counts.
 #
 # Not in `dev`: the label needs `bazel_dep(name = "ai_rules_flutter",
 # repo_name = "rules_flutter")`, and with another name the config fails.
-# To have it always, put `build --config=fast_tests` in `.bazelrc.user`.
 build:fast_tests --@rules_flutter//flutter:test_snapshot_kind=compiled

@@ -12,10 +12,11 @@ commands:
   - name: test_other
     run: bazel test --target_pattern_file=other.txt --skip_incompatible_explicit_targets --test_output=errors
     min_tests_executed: 2
-  # The oldest line's `gen_snapshot` takes other flags for the opt-in compiled framework snapshot.
-  - name: compiled_snapshot
+  # The oldest line's `gen_snapshot` takes other flags for the framework snapshot: `//...` ran on the
+  # compiled one, the default.
+  - name: core_snapshot
     os: [linux]
-    run: bazel test //:widget_test --@rules_flutter//flutter:test_snapshot_kind=compiled --test_output=errors
+    run: bazel test //:widget_test --@rules_flutter//flutter:test_snapshot_kind=core --test_output=errors
     min_tests_executed: 1
   - name: linux_app
     os: [linux]

@@ -1207,7 +1207,7 @@ flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True
 flag @rules_flutter//flutter:swiftpm_swift_version_check string_flag default="warn"
 flag @rules_flutter//flutter:test_assets label_flag default="//flutter/private:no_test_assets"
 flag @rules_flutter//flutter:test_snapshot bool_flag default=True
-flag @rules_flutter//flutter:test_snapshot_kind string_flag default="core"
+flag @rules_flutter//flutter:test_snapshot_kind string_flag default="auto"
 
 # Output groups (by hand): output_group <rule or macro> <group>
 output_group flutter_android_aar engine_maven

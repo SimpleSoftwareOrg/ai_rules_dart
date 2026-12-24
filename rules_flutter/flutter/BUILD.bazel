@@ -145,7 +145,7 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Start each `flutter_test` from a core snapshot of the shared framework
+# Start each `flutter_test` from a snapshot of the shared framework
 # base (`package:flutter`, `flutter_test` and their dependencies) on Linux and
 # macOS instead of concatenating and loading the framework kernel on every
 # test run. False keeps the base-dill concatenation path (for machines
@@ -161,20 +161,23 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# What the snapshot of `:test_snapshot` holds. `core` (the default) is the
-# framework loaded; `compiled` also holds its compiled code, so widget tests
-# start faster, at more memory per running test and a slower, larger snapshot
-# action (README, "Compiled framework snapshot"). No effect with
-# `:test_snapshot=false` or on Windows.
+# What the snapshot of `:test_snapshot` holds. `compiled` is the framework with
+# its compiled code, so widget tests start faster. `core` is the framework
+# loaded, not compiled: less memory per running test and a faster, smaller
+# snapshot action. `auto` (the default) is `compiled`, and `core` in `bazel
+# coverage`, where `compiled` lists more lines of the framework (README,
+# "Compiled framework snapshot"). No effect with `:test_snapshot=false` or on
+# Windows.
 #
-#   build --@rules_flutter//flutter:test_snapshot_kind=compiled
+#   build --@rules_flutter//flutter:test_snapshot_kind=core
 #
 # Not in the exec configuration (`scope`): a tool is the same tool for both values.
 string_flag(
     name = "test_snapshot_kind",
-    build_setting_default = "core",
+    build_setting_default = "auto",
     scope = "target",
     values = [
+        "auto",
         "core",
         "compiled",
     ],

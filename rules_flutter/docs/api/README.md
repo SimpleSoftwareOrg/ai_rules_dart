@@ -55,7 +55,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:swiftpm_swift_version_check` | `string_flag` | `"warn"` | stable |
 | `@rules_flutter//flutter:test_assets` | `label_flag` | `"//flutter/private:no_test_assets"` | stable |
 | `@rules_flutter//flutter:test_snapshot` | `bool_flag` | `True` | stable |
-| `@rules_flutter//flutter:test_snapshot_kind` | `string_flag` | `"core"` | stable |
+| `@rules_flutter//flutter:test_snapshot_kind` | `string_flag` | `"auto"` | stable |
 
 ## Symbols
 
