@@ -1673,6 +1673,14 @@ Both run as persistent workers that keep state between requests:
   `bazel clean --expunge`) — and `--analysis-cache-dir-mb=N` (4096 by default,
   trimmed to 80%) it also keeps its entries on disk, so a new worker, after
   `bazel shutdown` or a changed flag, starts from them.
+  When a lint makes the worker grow by 1,500 MB, it lets go of the libraries it
+  loaded, between two files, and reads back those it still needs from that
+  store (`--analysis-let-go-mb=N`, `0` never does; experimental). A package of
+  106 MB of source is linted in 2.4 GB instead of 4.0 GB, and in 107 s instead
+  of 90 s. A package of less than about 45 MB, or 20 MB of dense generated code,
+  does not get that far. It stops when the store lost much of what was linked:
+  give the worker `--analysis-cache-dir` for a package of this size. A summary
+  is written from all libraries of the package at once, so it does not let go.
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
   `--worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies` turns on the

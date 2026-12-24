@@ -61,6 +61,14 @@ const String analysisCacheMbFlag = '--analysis-cache-mb';
 /// RSS-driven eviction.
 const String analysisMaxRssMbFlag = '--analysis-max-rss-mb';
 
+/// The startup flag naming how many MB the process grows during a request
+/// before it drops the elements it loaded and reads those it still needs back
+/// from the store; `0` never does (see `LettingGo`).
+const String analysisLetGoMbFlag = '--analysis-let-go-mb';
+
+/// The default of [analysisLetGoMbFlag].
+const int defaultAnalysisLetGoMb = 1500;
+
 /// The default of [analysisMaxRssMbFlag].
 const int defaultAnalysisMaxRssMb = 1536;
 
@@ -512,6 +520,21 @@ final class SaltedByteStore implements ByteStore {
   /// Entries [putGet] stored.
   int puts = 0;
 
+  /// The keys of the cycles linked since this was set, when something wants
+  /// to know.
+  Set<String>? get linkedKeys => _linkedKeys;
+  Set<String>? _linkedKeys;
+  set linkedKeys(Set<String>? keys) {
+    _linkedKeys = keys;
+    linkedAgain = 0;
+  }
+
+  /// How many bytes of those were linked again.
+  int linkedAgain = 0;
+
+  /// Completes once every entry stored so far is on disk, if it goes there.
+  Future<void> flush() async => _cache.disk?.flush();
+
   /// The contents of every file of the library whose diagnostics the
   /// request is reading or writing, when it has more than one; see
   /// [librarySalt].
@@ -561,6 +584,10 @@ final class SaltedByteStore implements ByteStore {
   @override
   Uint8List putGet(String key, Uint8List bytes) {
     puts++;
+    if (_linkedKeys case final Set<String> linked?
+        when key.endsWith('.linked') && !linked.add(key)) {
+      linkedAgain += bytes.length;
+    }
     if (takesReplaced != null && _replaceable(key)) {
       final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
       if (was != null) {
@@ -1550,6 +1577,7 @@ final class AnalysisCache {
     int sessionFiles = defaultAnalysisSessionFiles,
     int sessionMinFiles = defaultAnalysisSessionMinFiles,
     this.storeMinInputs = defaultAnalysisStoreMinInputs,
+    this.letGoMb = defaultAnalysisLetGoMb,
     String? sessionTempDir,
     Duration sessionStaleAge = defaultSessionStaleAge,
     DiskTier? disk,
@@ -1598,6 +1626,10 @@ final class AnalysisCache {
   /// The fewest non-summary inputs for which a request uses the store; `0`
   /// disables gating.
   final int storeMinInputs;
+
+  /// How many MB the process grows during a request before it lets go of what
+  /// it loaded; `0` never does.
+  final int letGoMb;
 
   /// Drops everything kept.
   Future<void> clear() async {
@@ -1759,6 +1791,7 @@ AnalysisCache? takeAnalysisCacheFlags(
   int sessionFiles = defaultAnalysisSessionFiles;
   int sessionMinFiles = defaultAnalysisSessionMinFiles;
   int storeMinInputs = defaultAnalysisStoreMinInputs;
+  int letGoMb = defaultAnalysisLetGoMb;
   int dirMb = defaultAnalysisCacheDirMb;
   String? dir;
   var verify = false;
@@ -1801,6 +1834,14 @@ AnalysisCache? takeAnalysisCacheFlags(
         throw FormatException('bad $arg: expected a non-negative integer');
       }
       storeMinInputs = value;
+    } else if (arg.startsWith('$analysisLetGoMbFlag=')) {
+      final int? value = int.tryParse(
+        arg.substring(analysisLetGoMbFlag.length + 1),
+      );
+      if (value == null || value < 0) {
+        throw FormatException('bad $arg: expected a non-negative integer');
+      }
+      letGoMb = value;
     } else if (arg.startsWith('$analysisCacheDirFlag=')) {
       final String rawDir = arg.substring(analysisCacheDirFlag.length + 1);
       dir = rawDir.isEmpty
@@ -1833,6 +1874,7 @@ AnalysisCache? takeAnalysisCacheFlags(
     sessionFiles: sessionFiles,
     sessionMinFiles: sessionMinFiles,
     storeMinInputs: storeMinInputs,
+    letGoMb: letGoMb,
     sessionTempDir: sessionTempDir,
     disk: dir == null ? null : DiskTier(dir, maxBytes: dirMb * 1024 * 1024),
   );

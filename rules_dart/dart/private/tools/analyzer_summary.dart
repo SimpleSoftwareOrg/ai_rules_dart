@@ -176,8 +176,9 @@ const Duration defaultIdleTrimDelay = Duration(seconds: 45);
 ///
 /// [startupArgs] are the worker's own command line: `--persistent_worker`,
 /// then any `--worker_extra_flag`s, which are [workerTimingFlag],
-/// [analysisCacheMbFlag], [analysisMaxRssMbFlag], [analysisSessionFilesFlag],
-/// [analysisSessionMinFilesFlag], [analysisStoreMinInputsFlag] and
+/// [analysisCacheMbFlag], [analysisMaxRssMbFlag], [analysisLetGoMbFlag],
+/// [analysisSessionFilesFlag], [analysisSessionMinFilesFlag],
+/// [analysisStoreMinInputsFlag] and
 /// [verifyAnalysisCacheFlag]. Any other startup flag fails every request,
 /// naming it: a flag that is ignored would measure or check nothing.
 Future<void> runPersistentWorker(
@@ -2714,8 +2715,27 @@ Future<int> _analyze(
   cache.timing?.lap('open');
   var kept = false;
   var analysisComplete = false;
+  // The libraries loaded before a letting go: they were read, too.
+  final readAndGone = <String>{};
   try {
     final DriverBasedAnalysisContext context = collection.contexts.first;
+    var loading = true;
+    // The cycles that are linked: none is loaded again only for that.
+    final linked = <LibraryCycle>{};
+    final LettingGo? lettingGo = _lettingGo(cache.cache, store, () {
+      // They are all kept once loading ends, but only of what is loaded.
+      if (loading) requirements?.keepHashes(context.driver);
+      for (final DriverBasedAnalysisContext ctx in collection.contexts) {
+        final LibraryContext gone = ctx.driver.libraryContext;
+        if (loading) linked.addAll(gone.loadedBundles);
+        readAndGone.addAll([
+          for (final library in _loadedLibraries(gone.elementFactory))
+            library.uri.toString(),
+        ]);
+        _replaceLibraryContext(ctx.driver);
+      }
+      return true;
+    });
     DriverBasedAnalysisContext contextFor(String path) =>
         collection.contexts.length == 1 ? context : collection.contextFor(path);
     final files = AnalyzedFiles(project, context);
@@ -2756,9 +2776,12 @@ Future<int> _analyze(
     // more than the two apart. A session's later requests skip it, as all is
     // loaded but what an edit unloaded.
     try {
-      for (final path in analyzed) {
-        if (path.endsWith('.dart')) loadLibrary(contextFor(path).driver, path);
-      }
+      await _loadLibraries(
+        analyzed,
+        (path) => contextFor(path).driver,
+        lettingGo,
+        linked: linked,
+      );
     } on LinkFailure {
       // Thrown again, and reported, when a library that needs it is analyzed.
       readBefore?.add(_unrecorded);
@@ -2769,6 +2792,7 @@ Future<int> _analyze(
     requirements
       ?..keepHashes(context.driver)
       ..useReplaced(context.driver);
+    loading = false;
     cache.timing?.lap('load');
     final byFile = <String, List<AnalysisFinding>>{};
     final _Findings? findings = await _collectAnalyzeFindings(
@@ -2780,8 +2804,10 @@ Future<int> _analyze(
       byFile: byFile,
       store: store,
       requirements: requirements,
+      lettingGo: lettingGo,
     );
     cache.timing?.lap('analyze');
+    _reportLettingGo(lettingGo, cache.timing);
     if (store != null) {
       cache.timing
         ?..fact('mode', 'analyze')
@@ -2799,9 +2825,11 @@ Future<int> _analyze(
         analyzed,
         args.all('summary'),
         boundedProvider,
-        readBefore: store != null && store.resultHits > 0
-            ? (cache.cache!.store.disk == null ? readBefore! : {_unrecorded})
-            : const {},
+        readBefore: {
+          if (store != null && store.resultHits > 0)
+            ...cache.cache!.store.disk == null ? readBefore! : {_unrecorded},
+          ...readAndGone,
+        },
         bundles: _bundlesForRequest(collection),
       );
       File(unusedOut).writeAsStringSync(
@@ -2846,6 +2874,7 @@ Future<int> _analyze(
       if (!analysisComplete) {
         readBefore.add(_unrecorded);
       } else {
+        readBefore.addAll(readAndGone);
         for (final DriverBasedAnalysisContext ctx in collection.contexts) {
           for (final LibraryElementImpl library in _loadedLibraries(
             ctx.driver.libraryContext.elementFactory,
@@ -3300,6 +3329,7 @@ Future<int?> _analyzeInSession(
           outSink: out,
           errSink: err,
           timing: cache.timing,
+          cache: cache.cache,
           reloadAll: true,
         );
         if (code != null) return code;
@@ -3344,6 +3374,7 @@ Future<int?> _analyzeInSession(
           outSink: out,
           errSink: err,
           timing: cache.timing,
+          cache: cache.cache,
         );
         if (code != null) return code;
         out.clear();
@@ -3765,6 +3796,7 @@ Future<int?> _answerFromSession(
   required StringSink outSink,
   required StringSink errSink,
   required WorkerTiming? timing,
+  required AnalysisCache? cache,
   bool reloadAll = false,
 }) async {
   var keep = false;
@@ -3785,6 +3817,18 @@ Future<int?> _answerFromSession(
     _prepareLibraryContext(driver);
     if (driver.withFineDependencies) _ensureBundleManifests(driver);
     session.digests = digests;
+    final LettingGo? lettingGo = _lettingGo(cache, o.store, () {
+      // One the driver made since [_swapSummaries] is found below.
+      if (session.swappedInto != null &&
+          !identical(driver.libraryContext, session.swappedInto)) {
+        return false;
+      }
+      _replaceLibraryContext(driver);
+      if (session.swappedInto != null) {
+        session.swappedInto = driver.libraryContext;
+      }
+      return true;
+    });
     timing
       ?..lap('session')
       ..fact('session', reloadAll ? 'swapped' : 'hit')
@@ -3850,19 +3894,17 @@ Future<int?> _answerFromSession(
         ..fact('loaded', requirements.lastLoaded)
         ..fact('affected', session.dirty.length);
     } else if (reloadAll) {
-      for (final String path in o.analyzed) {
-        if (path.endsWith('.dart')) loadLibrary(driver, path);
-      }
+      await _loadLibraries(o.analyzed, (_) => driver, lettingGo);
       session.dirty.addAll(o.analyzed);
       timing?.lap('load');
     } else if (apiChanged) {
       session.dirty.addAll(affected);
       final Set<String> analyzed = o.analyzed.toSet();
-      for (final path in affected) {
-        if (path.endsWith('.dart') && analyzed.contains(path)) {
-          loadLibrary(driver, path);
-        }
-      }
+      await _loadLibraries(
+        affected.where(analyzed.contains),
+        (_) => driver,
+        lettingGo,
+      );
       timing
         ?..lap('load')
         ..fact('affected', affected.length);
@@ -3890,6 +3932,7 @@ Future<int?> _answerFromSession(
       byFile: o.byFile,
       store: o.store,
       requirements: o.requirements,
+      lettingGo: lettingGo,
       reuse: (String path) {
         if (session.dirty.contains(path) ||
             !path.endsWith('.dart') ||
@@ -3907,6 +3950,7 @@ Future<int?> _answerFromSession(
         return true;
       },
     );
+    _reportLettingGo(lettingGo, timing);
     beforeSwapCheckForTesting?.call(driver);
     if (session.swappedInto != null &&
         !identical(driver.libraryContext, session.swappedInto)) {
@@ -4388,6 +4432,7 @@ Future<_Findings?> _collectAnalyzeFindings({
   bool Function(String path)? reuse,
   SaltedByteStore? store,
   LibraryRequirements? requirements,
+  LettingGo? lettingGo,
 }) async {
   final findings = <AnalysisFinding>[];
   final failures = _AnalyzerFailures(project, contextFor, analyzed, errSink);
@@ -4428,6 +4473,10 @@ Future<_Findings?> _collectAnalyzeFindings({
             ]);
     }
     if (failures.reach(path)) continue;
+    if (lettingGo != null &&
+        lettingGo.due(driver.fsState.getFileForPath(path).content.length)) {
+      await lettingGo.letGo();
+    }
     final SomeErrorsResult result;
     try {
       loadLibrary(driver, path, toResolve: true);
@@ -4467,8 +4516,55 @@ Future<_Findings?> _collectAnalyzeFindings({
   return (all: findings, complete: failures.isEmpty);
 }
 
-/// Gives [driver] a new library context after the analyzer threw: the old may
-/// be in any state.
+/// What lets a request's drivers go, by [replaceContexts], of what it loaded:
+/// null when the worker does not, or has no [store] to read it back from.
+LettingGo? _lettingGo(
+  AnalysisCache? cache,
+  SaltedByteStore? store,
+  bool Function() replaceContexts,
+) => cache == null || cache.letGoMb == 0 || store == null
+    ? null
+    : LettingGo(
+        mb: cache.letGoMb,
+        store: store,
+        replaceContexts: replaceContexts,
+      );
+
+void _reportLettingGo(LettingGo? lettingGo, WorkerTiming? timing) {
+  if (lettingGo == null || lettingGo.count == 0) return;
+  timing
+    ?..fact('let_go', lettingGo.count)
+    ..fact('linked_again', '${lettingGo.store.linkedAgain >> 10}KB');
+}
+
+/// Loads the libraries of the Dart files among [paths], but the cycles in
+/// [linked], to which [lettingGo] may add.
+Future<void> _loadLibraries(
+  Iterable<String> paths,
+  AnalysisDriver Function(String path) driverOf,
+  LettingGo? lettingGo, {
+  Set<LibraryCycle> linked = const {},
+}) async {
+  for (final path in paths) {
+    if (!path.endsWith('.dart')) continue;
+    final AnalysisDriver driver = driverOf(path);
+    if (linked.isNotEmpty &&
+        linked.contains(libraryOfFile(driver, path).libraryCycle)) {
+      continue;
+    }
+    loadLibrary(driver, path);
+    if (lettingGo != null &&
+        lettingGo.due(driver.fsState.getFileForPath(path).content.length)) {
+      await lettingGo.letGo();
+    }
+  }
+  if (lettingGo != null && lettingGo.due(0, atEnd: true)) {
+    await lettingGo.letGo();
+  }
+}
+
+/// Gives [driver] a new library context: after the analyzer threw, when the
+/// old may be in any state, or to let go of what the old one holds.
 void _replaceLibraryContext(AnalysisDriver driver) {
   // What it was recording as it threw.
   globalResultRequirements = null;

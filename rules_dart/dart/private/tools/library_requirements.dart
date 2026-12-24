@@ -136,8 +136,10 @@ final class LibraryRequirements {
     return result;
   }
 
-  /// Keeps the manifest hashes of the source libraries, all of which
-  /// [driver] has loaded.
+  /// Keeps the manifest hashes of the source libraries that [driver] has
+  /// loaded, beside those of others kept before: when it lets go of some while
+  /// it loads the rest, this is called each time. [reachedBy] takes a library
+  /// whose hash is not known for one that changed.
   void keepHashes(AnalysisDriver driver) {
     final LinkedElementFactory factory = driver.libraryContext.elementFactory;
     for (final LibraryFileKind library in _librariesOf(driver)) {

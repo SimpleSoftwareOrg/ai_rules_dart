@@ -32,6 +32,7 @@ import 'analyzer_summary.dart';
 import 'api_edit_variants.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
+import 'library_loading.dart' show LettingGo, letGoForTesting;
 import 'summary_offsets.dart';
 
 final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
@@ -996,6 +997,432 @@ void main() {
       );
     });
   }
+
+  group('letting go of what was loaded', () {
+    /// Runs [t] in a worker that lets go when [now] says so, in one that never
+    /// does, and without a store. All find the same, and with [sameWork] the
+    /// first asks again for no more than the second: it may for a few, as the
+    /// analyzer notes more requirements of elements it has just read.
+    Future<_Run> runLettingGo(
+      _Target t,
+      ({AnalysisCache going, AnalysisCache staying}) caches, {
+      bool Function() now = _always,
+      bool sameWork = true,
+    }) async {
+      addTearDown(() => letGoForTesting = null);
+      letGoForTesting = now;
+      final _Run going = await run(t, cache: caches.going);
+      letGoForTesting = _never;
+      final _Run staying = await run(t, cache: caches.staying);
+      final _Run fresh = await run(t);
+      for (final other in [staying, fresh]) {
+        expect(going.code, other.code, reason: going.printed);
+        expect(going.printed, other.printed);
+        expect(going.stamp, other.stamp);
+      }
+      List<String?> facts(_Run of) => [
+        for (final RegExpMatch fact in RegExp(
+          r'\b(session|reopen|affected|loaded|reused)=\S+(?<!\dms)(?= |$)',
+        ).allMatches(of.timing))
+          fact[0],
+      ];
+      if (sameWork) {
+        expect(going.timing, isNot(contains(RegExp('linked_again=[1-9]'))));
+        expect(
+          facts(going),
+          facts(staying),
+          reason: '${going.timing}\n${staying.timing}',
+        );
+      }
+      expect(staying.timing, isNot(contains('let_go')));
+      return going;
+    }
+
+    ({AnalysisCache going, AnalysisCache staying}) newCaches({
+      required bool fine,
+      DiskTier? disk,
+      int sessionMinFiles = 1,
+    }) {
+      AnalysisCache cache(DiskTier? disk) {
+        final cache = AnalysisCache(
+          maxBytes: 256 << 20,
+          sessionMinFiles: sessionMinFiles,
+          storeMinInputs: 0,
+          fineDependencies: fine,
+          disk: disk,
+        );
+        addTearDown(cache.clear);
+        return cache;
+      }
+
+      return (going: cache(disk), staying: cache(null));
+    }
+
+    for (final fine in [false, true]) {
+      test(
+        'finds what an edit reaches (fine-grained dependencies: $fine)',
+        timeout: _long,
+        () async {
+          final dep = Directory(p.join(tmp.path, 'gdep$fine'))
+            ..createSync(recursive: true);
+          await summarizeDep(dep, 'int answer() => 42;\n');
+          final _Target t = target('going$fine')
+            ..files.addAll({
+              'a.dart': 'class A {\n  int m() => 1;\n}\n',
+              'b.dart': "import 'a.dart';\nclass B extends A {}\n",
+              'c.dart': "import 'b.dart';\nint c(B b) => b.m();\n",
+              'ring1.dart': "import 'ring2.dart';\nclass R1 {\n  R2? r;\n}\n",
+              'ring2.dart':
+                  "import 'ring1.dart';\nclass R2 {\n  int n() => 1;\n}\n"
+                  'int ring(R1 r) => r.r!.n();\n',
+              'ring_use.dart':
+                  "import 'ring1.dart';\nint ringUse(R1 r) => r.r!.n();\n",
+              'mix.dart': 'mixin Mx {\n  int x() => 1;\n}\n',
+              'mix_use.dart':
+                  "import 'mix.dart';\nclass App with Mx {}\n"
+                  'int mixUse() => App().x();\n',
+              'note.dart':
+                  'class Note {\n  const Note(this.of);\n  final int of;\n}\n',
+              'value.dart': 'const value = 1;\n',
+              'noted.dart':
+                  "import 'note.dart';\nimport 'value.dart';\n"
+                  '@Note(value)\nint noted() => 1;\n',
+              'lib.dart': "part 'part.dart';\n",
+              'part.dart': "part of 'lib.dart';\n\nint inPart() => 1;\n",
+              'part_use.dart':
+                  "import 'lib.dart';\nint partUse() => inPart();\n",
+              'dep_use.dart':
+                  "import 'package:dep/d.dart';\nint depUse() => answer();\n",
+            })
+            ..summaries.add(p.join(dep.path, 'dep.sum'));
+          final caches = newCaches(fine: fine);
+          final _Run opened = await runLettingGo(t, caches);
+          expect(opened.code, 0, reason: opened.printed);
+          // While loading, at the end of that, and while checking.
+          expect(
+            _count(opened.timing, 'let_go'),
+            greaterThan(t.files.length),
+            reason: opened.timing,
+          );
+
+          for (final (String file, String from, String to, String broken) in [
+            ('a.dart', 'int m()', 'num m()', 'c.dart'),
+            ('ring2.dart', 'int n() => 1', "String n() => ''", 'ring_use.dart'),
+            ('mix.dart', 'int x()', 'num x()', 'mix_use.dart'),
+            ('value.dart', '= 1', "= ''", 'noted.dart'),
+            ('part.dart', 'int inPart()', 'num inPart()', 'part_use.dart'),
+          ]) {
+            final String text = t.files[file]!;
+            t.files[file] = text.replaceFirst(from, to);
+            final _Run r = await runLettingGo(t, caches);
+            expect(r.printed, contains(broken), reason: file);
+            expect(r.timing, contains('session=hit'));
+            t.files[file] = text;
+            final _Run undone = await runLettingGo(t, caches);
+            expect(undone.code, 0, reason: undone.printed);
+          }
+
+          await summarizeDep(dep, "String answer() => '42';\n");
+          final _Run swapped = await runLettingGo(t, caches);
+          expect(swapped.printed, contains('dep_use.dart'));
+          // The bundles as they are now, also after letting go of them.
+          expect(swapped.timing, contains('session=swapped'));
+          expect(swapped.timing, contains('let_go'));
+          t.files['c.dart'] = '${t.files['c.dart']}int more() => 1;\n';
+          final _Run after = await runLettingGo(t, caches);
+          expect(after.printed, contains('dep_use.dart'));
+          expect(after.timing, contains('session=hit'));
+          await summarizeDep(dep, 'int answer() => 42;\n');
+          expect((await runLettingGo(t, caches)).code, 0);
+
+          // A new file gives a name a second meaning.
+          t.files['late_use.dart'] =
+              "import 'a.dart';\nimport 'late.dart';\nA? late() => null;\n";
+          expect(
+            (await runLettingGo(t, caches)).printed,
+            contains('uri_does_not_exist'),
+          );
+          t.files['late.dart'] = 'class A {}\n';
+          expect(
+            (await runLettingGo(t, caches)).printed,
+            contains('ambiguous_import'),
+          );
+        },
+      );
+    }
+
+    // Nothing keeps the project open here, so Bazel is told what was not read.
+    for (final disk in [false, true]) {
+      test(
+        'counts a dependency read before as used (on disk: $disk)',
+        () async {
+          final used = Directory(p.join(tmp.path, 'gused$disk'))
+            ..createSync(recursive: true);
+          final unused = Directory(p.join(tmp.path, 'gunused$disk'))
+            ..createSync(recursive: true);
+          await summarizeDep(used, 'int answer() => 42;\n');
+          await summarizeDep(
+            unused,
+            'int no() => 7;\n',
+            packageName: 'unused_dep',
+          );
+          final String list = p.join(tmp.path, 'gone$disk.unused');
+          final _Target t = target('gone$disk')
+            ..files.addAll({
+              'a.dart': "import 'package:dep/d.dart';\nint a() => answer();\n",
+              for (var i = 0; i < 4; i++) 'b$i.dart': 'int b$i() => $i;\n',
+            })
+            ..summaries.addAll([
+              p.join(used.path, 'dep.sum'),
+              p.join(unused.path, 'dep.sum'),
+            ])
+            ..unusedOut = list;
+          final caches = newCaches(
+            fine: false,
+            sessionMinFiles: 100,
+            disk: disk
+                ? DiskTier(p.join(tmp.path, 'gone_disk'), maxBytes: 64 << 20)
+                : null,
+          );
+          Future<List<String>> ask() async {
+            letGoForTesting = _always;
+            addTearDown(() => letGoForTesting = null);
+            final _Run r = await run(t, cache: caches.going);
+            expect(r.timing, contains('let_go'));
+            return File(list).readAsLinesSync();
+          }
+
+          expect(await ask(), isNot(contains(t.summaries.first)));
+          t.files['b1.dart'] = 'int b1() => 11;\n';
+          expect(await ask(), isNot(contains(t.summaries.first)));
+        },
+      );
+    }
+
+    for (final fine in [false, true]) {
+      test('waits until what was linked is on disk '
+          '(fine-grained dependencies: $fine)', () async {
+        final _Target t = target('gdisk$fine')..files.addAll(chain('w', 20));
+        final caches = newCaches(
+          fine: fine,
+          disk: DiskTier(
+            p.join(tmp.path, 'gdisk_store$fine'),
+            maxBytes: 64 << 20,
+          ),
+        );
+        // As when the cycles are too large for what is kept in memory.
+        final _Run r = await runLettingGo(
+          t,
+          caches,
+          now: () {
+            caches.going.store.evictCold();
+            return true;
+          },
+        );
+        expect(_count(r.timing, 'let_go'), greaterThan(20));
+        expect(_count(r.timing, 'linked_again'), 0);
+      });
+
+      test('links again what the store lost '
+          '(fine-grained dependencies: $fine)', () async {
+        final _Target t = target('glost$fine')
+          ..files.addAll({
+            ...chain('l', 6),
+            'big.dart':
+                'enum Big { ${[for (var i = 0; i < 400; i++) 'v$i'].join(', ')} }\n',
+          });
+        final caches = newCaches(fine: fine);
+        bool lose() {
+          caches.going.store.clear();
+          return true;
+        }
+
+        for (final edit in ['', 'int more() => 1;', 'int f(String s) => s;']) {
+          t.files['f0.dart'] = '${t.files['f0.dart']}\n$edit\n';
+          final _Run r = await runLettingGo(
+            t,
+            caches,
+            now: lose,
+            sameWork: false,
+          );
+          if (edit.isEmpty) {
+            expect(_count(r.timing, 'linked_again'), greaterThan(0));
+          }
+        }
+      });
+    }
+
+    test('stops when the store lost a large cycle', () {
+      final store = SaltedByteStore(AnalysisByteCache(maxBytes: 1), 'salt');
+      final letting = LettingGo(
+        mb: 1,
+        store: store,
+        replaceContexts: _always,
+        held: () => 0,
+      );
+      letGoForTesting = _always;
+      addTearDown(() => letGoForTesting = null);
+      final large = Uint8List(17 << 20);
+      store
+        ..putGet('a.linked', large)
+        ..putGet('b.linked', large)
+        ..putGet('c.linked', Uint8List(9))
+        ..putGet('c.linked', Uint8List(9));
+      expect(letting.due(1), isTrue);
+      store.putGet('a.linked', large);
+      expect(letting.due(1), isFalse);
+    });
+
+    test('measures the process only where there is much source', () async {
+      var measured = 0;
+      var held = 200 << 20;
+      var replaced = 0;
+      final letting = LettingGo(
+        mb: 700,
+        store: SaltedByteStore(AnalysisByteCache(maxBytes: 1 << 20), 'salt'),
+        replaceContexts: () {
+          replaced++;
+          return true;
+        },
+        held: () {
+          measured++;
+          return held;
+        },
+      );
+      measured = 0;
+      held = 5000 << 20;
+      for (var i = 0; i < 7; i++) {
+        expect(letting.due(1 << 20), isFalse);
+      }
+      expect(measured, 0);
+      held = 900 << 20;
+      expect(letting.due(1 << 20), isFalse);
+      held = 901 << 20;
+      expect(letting.due(1000), isFalse, reason: 'measured just now');
+      expect(measured, 1);
+      expect(letting.due(1 << 20), isTrue);
+      held = 300 << 20;
+      await letting.letGo();
+      expect((replaced, letting.count), (1, 1));
+      held = 1001 << 20;
+      expect(letting.due(7 << 20), isFalse);
+      expect(letting.due(1 << 20), isTrue);
+      held = 1000 << 20;
+      expect(letting.due(0, atEnd: true), isFalse);
+      held = 1001 << 20;
+      expect(letting.due(0, atEnd: true), isTrue);
+    });
+
+    test('does not hide a library context the driver made itself', () async {
+      final dep = Directory(p.join(tmp.path, 'gown'))
+        ..createSync(recursive: true);
+      await summarizeDep(dep, 'int answer() => 42;\n');
+      final _Target t = target('gown_user')
+        ..files.addAll({
+          ...chain('g', 3),
+          'u.dart': "import 'package:dep/d.dart';\nint u() => answer();\n",
+        })
+        ..summaries.add(p.join(dep.path, 'dep.sum'));
+      final AnalysisCache cache = newCache();
+      addTearDown(cache.clear);
+      expect((await run(t, cache: cache)).code, 0);
+      await summarizeDep(dep, "String answer() => '42';\n");
+      expect((await run(t, cache: cache)).printed, contains('u.dart'));
+
+      // The next request finds a context with the bundles of the first.
+      var made = false;
+      beforeSwapCheckForTesting = (driver) {
+        if (made) return;
+        made = true;
+        driver.clearLibraryContext();
+      };
+      addTearDown(() => beforeSwapCheckForTesting = null);
+      letGoForTesting = _always;
+      addTearDown(() => letGoForTesting = null);
+      t.files['f0.dart'] = '${t.files['f0.dart']}\nint more() => 1;\n';
+      final _Run r = await runBoth(t, cache);
+      expect(r.timing, contains('reopen=stale'));
+      expect(r.printed, contains('u.dart'));
+    });
+
+    for (final fine in [false, true]) {
+      for (final seed in [1, 2, 3]) {
+        test(
+          'finds what any edits reach (fine-grained dependencies: $fine, '
+          'seed $seed)',
+          timeout: _long,
+          () async {
+            final random = Random(seed);
+            final dep = Directory(p.join(tmp.path, 'grandom$fine$seed'))
+              ..createSync(recursive: true);
+            final Map<String, String> now = {
+              for (final MapEntry(:key, :value) in apiEditVariants.entries)
+                key: value[0],
+            };
+            await summarizeLibraries(dep, now);
+            final _Target t = target('grandom_user$fine$seed')
+              ..files.addAll({
+                for (final MapEntry(:key, :value) in userEditVariants.entries)
+                  key: value[0],
+                for (var i = 0; i < 6; i++) 'z$i.dart': 'class Z$i {}\n',
+              })
+              ..summaries.add(p.join(dep.path, 'dep.sum'))
+              ..digests.add(p.join(dep.path, 'dep.digest'));
+            final caches = newCaches(
+              fine: fine,
+              disk: seed == 3
+                  ? DiskTier(
+                      p.join(tmp.path, 'grandom_disk$fine'),
+                      maxBytes: 64 << 20,
+                    )
+                  : null,
+            );
+            // The first after every file, the others now and then.
+            bool letGo() => seed == 1 || random.nextInt(4) == 0;
+            final int steps =
+                int.tryParse(Platform.environment['RDF_EDIT_STEPS'] ?? '') ??
+                12;
+            for (var step = 0; step <= steps; step++) {
+              final edits = <String>[];
+              void edit(
+                Map<String, List<String>> variants,
+                Map<String, String> of,
+              ) {
+                final String name = variants.keys.elementAt(
+                  random.nextInt(variants.length),
+                );
+                final List<String> texts = variants[name]!;
+                of[name] = texts[random.nextInt(texts.length)];
+                edits.add('$name: ${of[name]}');
+              }
+
+              if (step > 0) {
+                switch (random.nextInt(6)) {
+                  case 0:
+                    edit(apiEditVariants, now);
+                    await summarizeLibraries(dep, now);
+                  case 1:
+                    // Another list of files, so another session.
+                    final name = 'z${random.nextInt(6)}.dart';
+                    edits.add(name);
+                    if (t.files.remove(name) == null) {
+                      t.files[name] = 'class Base {}\n';
+                    }
+                  case 2:
+                    edit(userEditVariants, t.files);
+                    edit(userEditVariants, t.files);
+                  default:
+                    edit(userEditVariants, t.files);
+                }
+              }
+              printOnFailure('step $step\n${edits.join('\n')}');
+              await runLettingGo(t, caches, now: letGo, sameWork: false);
+            }
+          },
+        );
+      }
+    }
+  });
 
   test('a session checks a changed file against the guard again, and keeps '
       'failing until it is fixed', () async {
@@ -2441,6 +2868,12 @@ final class _Fake implements AnalysisSession {
   @override
   Future<void> dispose() async => disposed = true;
 }
+
+/// For a test that compiles many times.
+const _long = Timeout(Duration(minutes: 5));
+
+bool _always() => true;
+bool _never() => false;
 
 /// The number after `[name]=` in a worker timing [line].
 int _count(String line, String name) =>

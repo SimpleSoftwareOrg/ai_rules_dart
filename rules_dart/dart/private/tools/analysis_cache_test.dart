@@ -602,6 +602,7 @@ void main() {
         '--analysis-cache-mb=12',
         '--verify-analysis-cache',
         '--analysis-store-min-inputs=7',
+        '--analysis-let-go-mb=900',
         '--x',
       ];
       final AnalysisCache? cache = takeAnalysisCacheFlags(args);
@@ -609,10 +610,19 @@ void main() {
       expect(cache!.store.maxBytes, 12 << 20);
       expect(cache.verify, isTrue);
       expect(cache.storeMinInputs, 7);
+      expect(cache.letGoMb, 900);
       expect(takeAnalysisCacheFlags(['--analysis-cache-mb=0']), isNull);
       final AnalysisCache defaults = takeAnalysisCacheFlags([])!;
       expect(defaults.store.maxBytes, defaultAnalysisCacheMb << 20);
       expect(defaults.storeMinInputs, defaultAnalysisStoreMinInputs);
+      expect(defaults.letGoMb, defaultAnalysisLetGoMb);
+      expect(takeAnalysisCacheFlags(['--analysis-let-go-mb=0'])!.letGoMb, 0);
+      for (final bad in ['x', '-1', '']) {
+        expect(
+          () => takeAnalysisCacheFlags(['--analysis-let-go-mb=$bad']),
+          throwsFormatException,
+        );
+      }
       expect(
         takeAnalysisCacheFlags(['--analysis-store-min-inputs=0'])!
             .storeMinInputs,
