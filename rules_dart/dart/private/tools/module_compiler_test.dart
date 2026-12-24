@@ -4829,7 +4829,7 @@ final used = api();
           final directory = Directory('${_ws.path}/$out');
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
-        final listed = [...files.keys, ...series.shared];
+        final List<String> listed = [...files.keys, ...series.shared];
         final ProcessResult cold = _run(
           versioned(request('cold', listed, flag: series.flag), versions),
         );
