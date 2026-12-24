@@ -112,6 +112,9 @@ For **Flutter 3.44** (`3.44.8`), iOS builds and tests are supported with the **C
 | 10 (release candidates) | not supported | the nightly runs the `rules_dart` tests on `last_rc`, never blocking |
 | 8 and older | not supported | Bazel refuses the modules |
 
+On Windows, use Bazel 9.4.0 or later: earlier versions can lose the last lines of a failed test's log. The result is
+right ([#1660](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1660)).
+
 ### Apple
 
 Checked on 2026-12-15; written again at each release.
