@@ -2139,7 +2139,11 @@ class Compiler {
           addChangedPath(path, changed);
         }
         await addChangedLibraryUris(previous, changed);
-        if (await _dependencyHasOneOf(changed, previous.state, outlines)) {
+        if ((await _ofDependencies(
+          changed,
+          previous.state,
+          outlines,
+        )).isNotEmpty) {
           why = _dependencySourceReason;
           moduleBytes = 0;
         } else {
@@ -2220,14 +2224,20 @@ class Compiler {
         ? ([for (final Library library in module.libraries) library.importUri]
             ..sort((a, b) => '$a'.compareTo('$b')))
         : (r.sources.toList()..sort((a, b) => '$a'.compareTo('$b')));
-    if (leftOut.isNotEmpty) {
-      final Set<Uri> gone = {
-        for (final _LeftOut library in leftOut.values)
-          ...library.sources.map(_collapseSlashes),
-      };
+    // The files of what the module leaves out, but for those that a library it
+    // keeps has too: `web.dart` can say `part 'other.dart'` of a library.
+    final gone = <Uri>{
+      for (final _LeftOut library in leftOut.values)
+        ...library.files.map(_collapseSlashes),
+    };
+    if (module != null && gone.isNotEmpty) {
+      final Uri Function(Uri) fileOf = await _fileOf(module.state);
+      for (final Library library in module.libraries) {
+        gone.removeAll(_filesOf(library, fileOf).map(_collapseSlashes));
+      }
       entryPoints = [
         for (final Uri uri in entryPoints)
-          if (!gone.contains(_collapseSlashes(uri))) uri,
+          if (!gone.contains(_collapseSlashes(fileOf(uri)))) uri,
       ];
       timing?.fact('left', leftOut.length);
     }
@@ -2401,19 +2411,18 @@ class Compiler {
             return await _compile(r, digests, log);
           }
         }
-        // A library took up what the module leaves out: an import of it, or a
-        // part that had no library.
-        final Set<Uri> left = {
-          for (final _LeftOut library in leftOut.values)
-            ...library.files.map(_collapseSlashes),
+        // Each source is in a library, is left out or is a dependency's; and what
+        // is left out is in no library, as one that takes it up (an import of
+        // it, or a part that had no library) may have made it fit.
+        final placed = <Uri>{
+          for (final Library library in own)
+            ..._filesOf(library, fileOf).map(_collapseSlashes),
         };
-        if (left.isNotEmpty &&
-            own.any(
-              (library) => _filesOf(
-                library,
-                fileOf,
-              ).any((Uri u) => left.contains(_collapseSlashes(u))),
-            )) {
+        final Set<Uri> lost = {
+          for (final Uri uri in r.sources) _collapseSlashes(fileOf(uri)),
+        }.difference(placed).difference(gone);
+        lost.removeAll(await _ofDependencies(lost, state, outlines));
+        if (gone.any(placed.contains) || lost.isNotEmpty) {
           _dropModule(moduleId!, _leftOutReason);
           return await _compile(r, digests, log);
         }
@@ -2489,6 +2498,12 @@ class Compiler {
           kept,
           fileOf,
         );
+        if (bad == null && module != null) {
+          // The error is in a file that no library has, as when a file becomes a
+          // part of a library that is left out.
+          _dropModule(moduleId!, _leftOutReason);
+          return await _compile(r, digests, log);
+        }
         if (bad == null) {
           log.write(out);
           return 1;
@@ -3578,29 +3593,28 @@ class Compiler {
       'dependency-source: a file that changed or is new is one of a library '
       'that a dependency defines';
 
-  /// Whether one of [files] belongs to a library that one of [outlines]
-  /// defines.
+  /// Those of [files] that belong to a library that one of [outlines] defines.
   ///
   /// Two targets may list the same file. A module takes the library of its
   /// dependency then, and never reads the file. The front end does read it once
   /// it is told that the file changed, and compiles the library again.
-  Future<bool> _dependencyHasOneOf(
+  Future<Set<Uri>> _ofDependencies(
     Set<Uri> files,
     fe.InitializedCompilerState state,
     List<Uri> outlines,
   ) async {
-    if (files.isEmpty) return false;
+    if (files.isEmpty) return const {};
     final Uri Function(Uri) fileOf = await _fileOf(state);
-    return outlines.any(
-      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
-        (Library library) =>
-            files.contains(_collapseSlashes(library.importUri)) ||
-            _filesOf(
-              library,
-              fileOf,
-            ).any((Uri uri) => files.contains(_collapseSlashes(uri))),
-      ),
-    );
+    return {
+      for (final Uri dill in outlines)
+        for (final Library library
+            in state.workerInputCache![dill]!.component.libraries)
+          for (final Uri uri in [
+            library.importUri,
+            ..._filesOf(library, fileOf),
+          ])
+            if (files.contains(_collapseSlashes(uri))) _collapseSlashes(uri),
+    };
   }
 
   /// Whether one of [entryPoints] is a part of a library that one of

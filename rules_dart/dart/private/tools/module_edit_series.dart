@@ -35,6 +35,9 @@ class EditSeries {
   bool _late = false;
   bool _orphan = true;
   bool _adopted = false;
+  int _splits = 0;
+  bool _split = false;
+  bool _gained = false;
   _Library? _broken;
 
   /// Whether `FLAG` is defined: a constant and a conditional import read it.
@@ -103,6 +106,9 @@ class EditSeries {
     'late',
     'orphan',
     'adopted',
+    'splits',
+    'split',
+    'gained',
   ];
   static const _inputs = [
     'depBody',
@@ -210,6 +216,12 @@ class EditSeries {
         _orphan = !_orphan;
       case 'adopted':
         _adopted = !_adopted;
+      case 'splits':
+        _splits++;
+      case 'split':
+        _split = !_split;
+      case 'gained':
+        _gained = !_gained;
       case 'depBody':
         _depBody++;
       case 'depApi':
@@ -316,6 +328,22 @@ int webUser() => webStub()${_webUsed ? ' + web()' : ''};
     if (_orphan) 'kedit/lib/src/orphan.dart': "part of 'taker.dart';\n",
     'kedit/lib/src/taker.dart':
         '${_adopted && _orphan ? "part 'orphan.dart';\n" : ''}int taker = 0;\n',
+    // Is left out, and names a library that is not.
+    'kedit/lib/src/splits.dart': const [
+      "import 'dart:js_interop';\npart 'split.dart';\n",
+      "import 'dart:js_interop';\nimport 'package:kedit//src/split.dart';\n",
+      "import 'gone.dart';\npart 'split.dart';\n",
+    ][_splits % 3],
+    'kedit/lib/src/split.dart': _split
+        ? "part of 'splits.dart';\n"
+        : 'int split = $_webBody;\n',
+    // A part that becomes a library, and back.
+    'kedit/lib/src/gained.dart': _gained
+        ? "part of 'gains.dart';\n"
+        : 'int gained = 0;\n',
+    'kedit/lib/src/gains.dart': _gained
+        ? "part 'gained.dart';\n"
+        : 'int gains = 0;\n',
   };
 
   /// The sources of `kedit`, by path.

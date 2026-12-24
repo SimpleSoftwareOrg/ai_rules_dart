@@ -4767,6 +4767,63 @@ int where() => api();
           });
         }
 
+        for (final (String what, String web) in [
+          (
+            'that names one as its part',
+            "import 'dart:js_interop';\npart 'split.dart';\n",
+          ),
+          (
+            'that lacks a file and names one as its part',
+            "import 'late.dart';\npart 'split.dart';\n",
+          ),
+          (
+            'that spells the file of one with two slashes',
+            "import 'dart:js_interop';\nimport 'package:kseq//split.dart';\n",
+          ),
+        ]) {
+          test('and keeps the others beside one $what', () async {
+            _write('kseq/lib/split.dart', 'int split() => 0;\n');
+            _write('kseq/lib/splits.dart', web);
+            expect(await between([]), ['$fresh 2', '$kept 1']);
+            expect(
+              _text('kept/kseq.klib/.libraries'),
+              contains('kseq/lib/split.dart\tlibrary'),
+            );
+          });
+        }
+
+        test('and compiles a part that becomes a library', () async {
+          _write('kseq/lib/split.dart', "part of 'owner.dart';\n");
+          _write('kseq/lib/owner.dart', "part 'split.dart';\n");
+          final List<String> states = await between([
+            () {
+              _write('kseq/lib/split.dart', 'int split() => 0;\n');
+              _write('kseq/lib/owner.dart', 'int owner() => 0;\n');
+            },
+          ]);
+          expect(states, ['$fresh 2', for (var i = 0; i < 3; i++) '$kept 1']);
+          expect(
+            _text('kept/kseq.klib/.libraries'),
+            contains('kseq/lib/split.dart\tlibrary'),
+          );
+        });
+
+        // It is an error of a file that is in no library.
+        test(
+          'and compiles one that becomes a part of what is left out',
+          () async {
+            _write('kseq/lib/split.dart', 'int split() => 0;\n');
+            _write('kseq/lib/web.dart', """
+import 'dart:js_interop';
+import 'split.dart';
+""");
+            final List<String> states = await between([
+              () => _write('kseq/lib/split.dart', "part of 'web.dart';\n"),
+            ]);
+            expect(states, ['$fresh 2', '$kept 1', '$fresh 3', '$kept 1']);
+          },
+        );
+
         test('starts over when a dependency has what one lacks', () async {
           _write(
             'kseq/lib/lacks.dart',
