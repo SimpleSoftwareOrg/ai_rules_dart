@@ -287,7 +287,7 @@ void main() {
                 'b$i.dart': "import 'a$i.dart';\n$_constantUser",
               },
             });
-          final disk = DiskTier(
+          final disk = _diskTier(
             p.join(tmp.path, '${name}_disk'),
             maxBytes: 256 << 20,
           );
@@ -446,7 +446,7 @@ const list = [shown];
                 fine: false,
                 sessionMinFiles: 100,
                 disk: disk
-                    ? DiskTier(
+                    ? _diskTier(
                         p.join(tmp.path, 'gone_disk'),
                         maxBytes: 64 << 20,
                       )
@@ -480,7 +480,7 @@ const list = [shown];
           ..files.addAll(chain('w', 20));
         final ({AnalysisCache going, AnalysisCache staying}) caches = newCaches(
           fine: fine,
-          disk: DiskTier(
+          disk: _diskTier(
             p.join(tmp.path, 'gdisk_store$fine'),
             maxBytes: 64 << 20,
           ),
@@ -661,7 +661,7 @@ const list = [shown];
                 newCaches(
                   fine: fine,
                   disk: seed == 3
-                      ? DiskTier(
+                      ? _diskTier(
                           p.join(tmp.path, 'grandom_disk$fine'),
                           maxBytes: 64 << 20,
                         )
@@ -720,6 +720,14 @@ const list = [shown];
       }
     }
   });
+}
+
+/// A [DiskTier] that has written everything before the test ends: Windows does
+/// not delete a folder in which a file is open.
+DiskTier _diskTier(String dir, {required int maxBytes}) {
+  final disk = DiskTier(dir, maxBytes: maxBytes);
+  addTearDown(disk.flush);
+  return disk;
 }
 
 bool _always() => true;
