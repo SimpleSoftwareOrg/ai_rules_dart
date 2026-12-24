@@ -1,0 +1,8 @@
+load("//dart:defs.bzl", "dart_package_member")
+
+dart_package_member(
+    name = "member",
+    package_name = "one_member",
+    srcs = ["lib/member.dart"],
+    visibility = ["//dart/tests/one_member_library_fixture:__pkg__"],
+)

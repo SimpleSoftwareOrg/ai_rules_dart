@@ -1,0 +1,25 @@
+load("//dart:defs.bzl", "dart_library", "dart_test")
+
+# A merged library of one member: its module names the member's sources by the
+# member's `package:` URIs, as one of several members does.
+dart_library(
+    name = "merged",
+    members = ["//dart/tests/one_member_library_fixture/member"],
+)
+
+dart_library(
+    name = "over",
+    package_name = "one_member_over",
+    srcs = ["lib/over.dart"],
+    deps = [":merged"],
+)
+
+dart_test(
+    name = "one_member_test",
+    size = "small",
+    main = "one_member_test.dart",
+    deps = [
+        ":merged",
+        ":over",
+    ],
+)

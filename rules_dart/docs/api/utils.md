@@ -674,7 +674,8 @@ consumer.
 
 ### Returns
 
-A `DartInfo` whose `owned_packages` are `records`.
+A `DartInfo` whose `owned_packages` are `records`. Its `package_name`
+and `lib_root` are those of a single record, and empty for several.
 
 ## `dart_info_no_package`
 

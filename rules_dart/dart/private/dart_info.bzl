@@ -291,7 +291,8 @@ def dart_info_multi(label, records, deps = [], srcs = [], resources = [], packag
         some. Empty when nothing ships data.
 
     Returns:
-      A `DartInfo` whose `owned_packages` are `records`.
+      A `DartInfo` whose `owned_packages` are `records`. Its `package_name`
+      and `lib_root` are those of a single record, and empty for several.
     """
     if not records:
         fail("%s: `dart_info_multi()` needs at least one package record. A merged library over an empty cycle is what `dart_info_no_package()` is for." % label)
@@ -307,12 +308,15 @@ def dart_info_multi(label, records, deps = [], srcs = [], resources = [], packag
             ))
         seen[record.package_name] = record.lib_root
 
+    # Of one record the target owns a single package, and says so: every reader
+    # of a single own package takes its name and root from these two fields.
+    single = records[0] if len(records) == 1 else None
     return _merged_dart_info(
         label = label,
         deps = deps,
         dep_infos = [dep[DartInfo] for dep in deps],
-        package_name = "",
-        lib_root = "",
+        package_name = single.package_name if single else "",
+        lib_root = single.lib_root if single else "",
         srcs = srcs,
         resources = resources,
         packages = list(records),
