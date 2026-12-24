@@ -1,5 +1,6 @@
 // The cache of kept modules: which module goes when another comes, what the
-// budget bounds, and that a module never answers for another.
+// budget bounds, and that a module never answers for another. And the requests
+// that say which modules are being edited, and so worth keeping.
 
 import 'package:test/test.dart';
 
@@ -78,5 +79,80 @@ void main() {
     lru.remove('a');
     expect(lru.totalBytes, 100 * mb);
     expect(lru.length, 1);
+  });
+
+  group('a module is worth keeping', () {
+    /// Sends requests for [ids] in turn, each under its key in [keys] (`k`
+    /// unless given), as the worker does: a module worth keeping is kept, at
+    /// 100 MB. Returns which were: `+` kept already, `*` from now on, `-` not.
+    String serve(
+      ModuleEdits edits,
+      ModuleLru<String> kept,
+      String ids, {
+      Map<String, String> keys = const {},
+    }) => [
+      for (final String id in ids.split(''))
+        () {
+          final bool had = kept.contains(id);
+          final bool worth = edits.request(
+            id,
+            keys[id] ?? 'k',
+            100 * mb,
+            kept,
+            [],
+          );
+          if (!worth) {
+            kept.remove(id);
+            return '-';
+          }
+          kept
+            ..take(id)
+            ..put(id, id, 100 * mb);
+          edits.setCost(id, 100 * mb);
+          return had ? '+' : '*';
+        }(),
+    ].join();
+
+    test('from its second request with nothing but its sources changed', () {
+      final edits = ModuleEdits();
+      final kept = ModuleLru<String>(300 * mb);
+      expect(serve(edits, kept, 'abcabc'), '---***');
+      expect(serve(edits, kept, 'a', keys: {'a': 'other'}), '-');
+      expect(kept.keys, ['b', 'c']);
+      expect(serve(edits, kept, 'aaa'), '-*+');
+    });
+
+    test('but not in place of one asked for since: edits that take turns '
+        'between more modules than fit leave those that fit', () {
+      final edits = ModuleEdits();
+      final kept = ModuleLru<String>(300 * mb);
+      expect(serve(edits, kept, 'abcde' * 4), '-----***--+++--+++--');
+      // Two that take turns push out what nobody asks for any more.
+      expect(serve(edits, kept, 'dede'), '**++');
+    });
+
+    test('and always when fewer than the least number are kept', () {
+      final edits = ModuleEdits();
+      final kept = ModuleLru<String>(50 * mb, atLeast: 2);
+      expect(serve(edits, kept, 'abababcab'), '--**++-++');
+      expect(serve(edits, kept, 'cc'), '-*');
+      expect(kept.keys, ['b', 'c']);
+      // One the worker had to drop has no such right.
+      kept.remove('b');
+      edits.evicted('b');
+      expect(serve(edits, kept, 'bcbc'), '-+-+');
+    });
+
+    test('and one that turned out too big only when it is asked for again '
+        'at once', () {
+      final edits = ModuleEdits();
+      final kept = ModuleLru<String>(300 * mb);
+      expect(serve(edits, kept, 'abab'), '--**');
+      kept.remove('a');
+      edits.evicted('a');
+      expect(serve(edits, kept, 'ab'), '-+');
+      expect(serve(edits, kept, 'aa'), '-*');
+      expect(kept.keys, ['a']);
+    });
   });
 }

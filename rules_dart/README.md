@@ -1588,6 +1588,10 @@ Both run as persistent workers that keep state between requests:
   those), and writes the same bytes as a compile from scratch. Every input
   but the module's own sources must be as it was (the dependency outlines,
   the SDK, the options and the list of sources), or the module starts over.
+  A module that has a class with `@pragma('track-creation-locations')`, or a
+  mixin with an `external` instance member (`@Native`), always compiles whole,
+  and so does a module whose compile of what changed reports an error (see
+  below).
   The worker keeps several such modules, the least recently used going first
   once their estimated cost (what the module's first compile added to the
   worker, and at least 360 KB per source) passes 768 MB; the module in use
@@ -1599,21 +1603,45 @@ Both run as persistent workers that keep state between requests:
   `--evict-others-above-mb` leaves them, `--max-rss-mb` drops them.
   Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
   every request for a big module to a worker that keeps big modules only. That
-  split alone takes a 20,000-file body edit from 36 s to about 15 s. A smaller
-  module runs as `DartKernel`, whose workers keep none, to save memory
-  (`--keep-module-min-sources=0`): an edit compiles the whole module again. To
-  keep modules of `N` or more sources there too, pass
-  `--worker_extra_flag=DartKernel=--keep-module-min-sources=N`; Bazel hands a
-  request to any idle worker of a mnemonic, so the next request may miss the
-  worker that keeps the module. For one worker with a 1,280 MB module budget,
-  85 KB per source, and a 2,560 MB hard RSS cap (`--max-rss-mb=2560`), import
-  `dart/consumer_big_module.bazelrc` after `consumer.bazelrc`.
+  split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
+  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc`
+  after `consumer.bazelrc`.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
   of yours needs a `DartKernelBig` twin, and the `worker_timing` config
   needs its second line (`--worker_extra_flag=DartKernelBig=--worker-timing`);
   the worker's log is `worker-<n>-DartKernelBig.log`.
+- A smaller module runs as `DartKernel`, whose workers keep a library module of
+  100 sources or more only while you edit it. A worker's first compile of the
+  module is a compile of the whole; so is the second, which also gives the
+  module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
+  Flutter one); from the third on it compiles only what changed. A changed
+  dependency, option or list of sources starts that over; a build that compiles
+  every module once keeps nothing. An error is always that of a compile of the
+  whole module: when the compile of what changed reports one, the worker compiles
+  the whole module in the same request and answers with that alone. A build with
+  an error so takes about as long as one that keeps nothing (0.3 s for 100 Dart
+  files, 0.4 to 0.6 s for a Flutter app of 300 libraries), and 0.5 s longer in an
+  app of 1,100 (1.6 to 1.9 s). The builds after it compile the whole module too,
+  up to the first without an error, and the next only what changed. A state
+  costs 70 MB (100 Dart files) to 230 MB (a Flutter app of 1,100 libraries), and a
+  worker keeps up to 256 MB of them, but at least the last two. When more modules
+  are edited in turn than fit, those that are kept stay and the others compile
+  whole.
+  Should the whole module compile without an error where what changed did not,
+  the build passes, and the worker's log has a line that names the target and
+  ends in `Please report it`. Such a line is a bug of these rules; find it with
+  `grep "Please report it" "$(bazel info output_base)"/bazel-workers/*.log` and
+  open an issue with it.
+  `--worker_extra_flag=DartKernel=--keep-edited-min-sources=N` sets another
+  size (`0` keeps none, as `consumer_low_ram.bazelrc` does), and
+  `--worker_extra_flag=DartKernel=--module-budget-mb=N` another budget.
+  `--worker_extra_flag=DartKernel=--keep-module-min-sources=N` keeps modules of
+  `N` or more sources from their first compile, which a clean build pays for.
+  A Flutter workspace compiles with the worker that its rules_flutter ships, so
+  there this begins with the first release of rules_flutter after 1.7.0.
 - `kernel_link` keeps the `index.json`, base keys and `.dill` files it read,
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
@@ -1713,10 +1741,13 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   outlines it read again, of `outlines`.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
-  `reason`: `module-new`, `module-inputs` (an input other than its own
-  sources changed), `module-evicted` (other kept modules came since, past the module budget),
-  `max-rss`, `retry`, or `reused-wrong` (the front end reused a library whose
-  source changed, and the module was compiled again from scratch).
+  `reason`: `module-new`, `module-edited` (the second request in a row for a
+  module below `BIG_MODULE_MIN_SOURCES`), `module-inputs` (an input other than
+  its own sources changed), `module-evicted` (other kept modules came since,
+  past the module budget), `max-rss`, `retry`, or `reused-wrong` (the front end
+  reused a library whose source changed, and the module was compiled again from
+  scratch). `again=error` says that the compile of what changed reported an
+  error, and that the whole module was compiled in the same request.
 - `kernel_link` counts the inputs its caches served (`hits`), the ones it read
   from disk (`reads`), and of those the ones whose cached copy changed
   (`stale`); `evicted` entries went to stay within the budget, and

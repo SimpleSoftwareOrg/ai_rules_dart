@@ -47,8 +47,12 @@ Anything the seed cannot decide starts over, and the timing line says why
 | `no-used-sets`      | a library was never scanned for the names it looks up (the request has no library digests)                            |
 | `closure: over N%`  | the importer closure of the invalidated libraries passes `--dep-edit-closure-percent` (50) of the module              |
 | `mixin-application` | an own library declares a named mixin application (`class A = B with M;`) of a mixin whose library changed or moved   |
+| `as-written`        | the request tracks widget creation, or a reused library has a default that is no literal (a kernel holds its value)   |
 | `errors`            | the seed compile failed or lost a library: the request compiles from scratch and reports as it would without the seed |
 | `failed: <type>`    | the seed threw: the request starts over                                                                               |
+
+An error of the compile that finishes on the seed counts only when a compile of
+the whole module, in the same request, reports it too.
 
 A library that declares a class that can be mixed in is always compiled again
 (its outline keeps offsets, which a kernel read back does not). A module that

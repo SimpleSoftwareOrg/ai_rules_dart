@@ -67,11 +67,19 @@
 //
 //  * over `--evict-others-above-mb=N` megabytes, the worker drops the states
 //    of the other targets and environments and idle kept modules, never the
-//    state or kept module in use.
+//    state or kept module in use. A worker that keeps only modules that are
+//    being edited drops the states first, and those modules when the next
+//    request still ends over the budget.
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
 // For each flag the last one given wins, and 0 sets no budget.
+//
+// A module of enough sources gets a state of its own, on which its next
+// request compiles only the sources that changed: from its first request with
+// `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once
+// two requests in a row differ in its own sources only, so a build that
+// compiles each module once keeps none (see `ModuleEdits`).
 //
 // A request whose compile throws (an internal error of the front end, not a
 // diagnostic) is compiled once more from a fresh state, so a build never
@@ -115,6 +123,7 @@ import 'package:front_end/src/api_unstable/bazel_worker.dart' as fe;
 import 'package:kernel/ast.dart';
 import 'package:kernel/binary/ast_to_binary.dart';
 import 'package:kernel/class_hierarchy.dart' show ClassHierarchy;
+import 'package:kernel/clone.dart' show CloneVisitorNotMembers;
 import 'package:kernel/core_types.dart' show CoreTypes;
 import 'package:kernel/reference_from_index.dart' show ReferenceFromIndex;
 import 'package:kernel/target/changed_structure_notifier.dart'
@@ -122,6 +131,8 @@ import 'package:kernel/target/changed_structure_notifier.dart'
 import 'package:kernel/target/targets.dart';
 import 'package:vm/modular/target/flutter.dart';
 import 'package:vm/modular/target/vm.dart';
+import 'package:vm/modular/transformations/mixin_full_resolution.dart'
+    show transformLibraries;
 import 'package:vm/native_assets/json_to_kernel_constant.dart';
 import 'package:yaml/yaml.dart' show loadYaml;
 
@@ -231,6 +242,8 @@ class Request {
           experiments.add(value(++i));
         case '--poison-state-for-test':
           poisonStateForTest = true;
+        case '--fail-kept-for-test':
+          failKeptForTest = true;
         case '--rss-mb-for-test':
           rssMbForTest = int.parse(value(++i));
         case '--check-dummy-parents-for-test':
@@ -602,6 +615,10 @@ class Request {
   /// its next use, as a state that went wrong would.
   bool poisonStateForTest = false;
 
+  /// Tests only: a compile of this request from a state the worker kept
+  /// reports an error, after it wrote its outputs.
+  bool failKeptForTest = false;
+
   /// Tests only: the memory the worker holds after this request, in
   /// megabytes, as `--max-rss-mb` sees it, in place of what it measures.
   int? rssMbForTest;
@@ -671,52 +688,80 @@ mixin _ProductRecording on VmTarget {
   }
 }
 
-/// Hides from the compile of a changed library what `--track-widget-creation`
-/// did to the libraries the front end reuses.
+/// Shows the libraries the front end reuses as a compile from scratch sees
+/// them, while a library that changed takes something over from them (see
+/// [_ModuleState] for all that differs).
 ///
-/// The tracker adds a parameter to the constructors of each widget class, and
-/// to widget factories, after the front end has inferred the types of all of a
-/// module's libraries. A library of the last compile has them already, so a
-/// tear-off of such a constructor (`WidgetA.new`) in a library that is compiled
-/// again had another type than in a compile from scratch. The parameters are
-/// taken off for as long as types are inferred.
-mixin _CreationLocationHiding on VmTarget {
+/// Until the types are inferred, the parameters that `--track-widget-creation`
+/// added are hidden, and default values are those that were written: a tear-off
+/// of a widget's constructor (`WidgetA.new`) would else have another type, and
+/// a default value that is taken over (`super.child`, a mixin application, a
+/// redirecting factory, a `noSuchMethod` forwarder) be an evaluated constant.
+/// While mixins are copied into the classes that apply them, their members have
+/// the bodies they had before the VM's target lowered them.
+mixin _ReusedAsWritten on VmTarget {
   /// The tracker's name for the parameter, private in the SDK's
   /// `track_widget_constructor_locations.dart`.
   static const _parameter = r'$creationLocationd_0dea112b090073317d4';
 
-  final List<void Function()> _hidden = [];
+  /// Whether the libraries of this compile are kept for the next.
+  bool keepsLibraries = false;
 
-  /// Takes the tracker's parameters off [libraries].
-  void hideCreationLocations(Iterable<Library> libraries) {
-    void hide(FunctionNode function) {
-      if (hideNamedParameter(function, _parameter) case final show?) {
-        _hidden.add(show);
-      }
-    }
+  /// What puts the default values of a function back as they were written.
+  final Expando<void Function() Function()> _written = Expando();
 
+  /// What gives the members of a class that can be mixed in the bodies they
+  /// had before the target's transformations.
+  final Expando<void Function() Function()> _unlowered = Expando();
+
+  /// The libraries with an external instance member in a class that can be
+  /// mixed in, noted before the target gives the member a body.
+  final Expando<bool> _externalInMixin = Expando();
+
+  List<Library> _reused = const [];
+
+  final List<void Function()> _undo = [];
+
+  /// Shows [libraries], which the front end may reuse, as they were written.
+  void showAsWritten(Iterable<Library> libraries) {
+    _reused = libraries.toList();
     for (final library in libraries) {
-      for (final Procedure procedure in library.procedures) {
-        hide(procedure.function);
-      }
-      for (final Class declared in library.classes) {
-        for (final Constructor constructor in declared.constructors) {
-          hide(constructor.function);
-        }
-        for (final Procedure procedure in declared.procedures) {
-          if (procedure.isFactory) hide(procedure.function);
+      for (final FunctionNode function in _functionsOf(library)) {
+        if (_written[function] case final show?) _undo.add(show());
+        if (hideNamedParameter(function, _parameter) case final show?) {
+          _undo.add(show);
         }
       }
     }
   }
 
-  /// Puts back what [hideCreationLocations] took off.
-  void showCreationLocations() {
-    for (final show in _hidden) {
-      show();
+  /// Whether [library] had an external instance member (`@Native`) in a class
+  /// that can be mixed in. The target gives the member a body, takes its
+  /// annotation away and adds a static one that the body calls: a class that
+  /// mixes it in later would call the static member of the mixin, not its own.
+  bool hasExternalInMixin(Library library) =>
+      _externalInMixin[library] ?? false;
+
+  /// Whether [library] has a default value that is not as it was written.
+  bool hasWrittenDefaults(Library library) =>
+      _functionsOf(library).any((function) => _written[function] != null);
+
+  /// Undoes [showAsWritten], but for the bodies of mixins.
+  void showAsCompiled() {
+    for (final undo in _undo) {
+      undo();
     }
-    _hidden.clear();
+    _undo.clear();
   }
+
+  static Iterable<FunctionNode> _functionsOf(Library library) => [
+    for (final Procedure procedure in library.procedures) procedure.function,
+    for (final Class declared in library.classes) ...[
+      for (final Constructor constructor in declared.constructors)
+        constructor.function,
+      for (final Procedure procedure in declared.procedures) procedure.function,
+    ],
+  ];
 
   @override
   void performPreConstantEvaluationTransformations(
@@ -727,8 +772,15 @@ mixin _CreationLocationHiding on VmTarget {
     void Function(String msg)? logger,
     ChangedStructureNotifier? changedStructureNotifier,
   }) {
-    // Types are inferred; the tracker and the constant evaluator read them.
-    showCreationLocations();
+    // Types are inferred; the tracker and the constant evaluator come next.
+    showAsCompiled();
+    if (keepsLibraries) {
+      for (final library in libraries) {
+        for (final FunctionNode function in _functionsOf(library)) {
+          _written[function] = copyDefaultValues(function);
+        }
+      }
+    }
     super.performPreConstantEvaluationTransformations(
       component,
       coreTypes,
@@ -738,17 +790,127 @@ mixin _CreationLocationHiding on VmTarget {
       changedStructureNotifier: changedStructureNotifier,
     );
   }
+
+  @override
+  void performModularTransformationsOnLibraries(
+    Component component,
+    CoreTypes coreTypes,
+    ClassHierarchy hierarchy,
+    List<Library> libraries,
+    Map<String, String>? environmentDefines,
+    DiagnosticReporter diagnosticReporter,
+    ReferenceFromIndex? referenceFromIndex, {
+    void Function(String msg)? logger,
+    ChangedStructureNotifier? changedStructureNotifier,
+  }) {
+    for (final library in libraries) {
+      if (library.classes.any(
+        (declared) =>
+            canBeMixedIn(declared) &&
+            declared.procedures.any(
+              (member) => member.isExternal && !member.isStatic,
+            ),
+      )) {
+        _externalInMixin[library] = true;
+      }
+    }
+    if (keepsLibraries) {
+      final undo = <void Function()>[
+        for (final Library library in _reused)
+          for (final Class declared in library.classes)
+            if (_unlowered[declared] case final show?) show(),
+      ];
+      try {
+        // The first transformation of the target, by itself: it leaves nothing
+        // for the target to copy.
+        transformLibraries(
+          this,
+          coreTypes,
+          hierarchy,
+          libraries,
+          referenceFromIndex,
+        );
+      } finally {
+        for (final hide in undo) {
+          hide();
+        }
+      }
+      for (final library in libraries) {
+        for (final Class declared in library.classes) {
+          if (canBeMixedIn(declared)) _unlowered[declared] = _bodies(declared);
+        }
+      }
+    }
+    _reused = const [];
+    super.performModularTransformationsOnLibraries(
+      component,
+      coreTypes,
+      hierarchy,
+      libraries,
+      environmentDefines,
+      diagnosticReporter,
+      referenceFromIndex,
+      logger: logger,
+      changedStructureNotifier: changedStructureNotifier,
+    );
+  }
+
+  /// Copies the bodies of the members of [declared] that a mixin application
+  /// copies. Returns what puts the copies in the place of the bodies there are
+  /// then, and returns what undoes it.
+  static void Function() Function() _bodies(Class declared) {
+    final functions = <Procedure, FunctionNode>{
+      for (final Procedure procedure in declared.procedures)
+        if (!procedure.isStatic && procedure.function.body != null)
+          procedure: CloneVisitorNotMembers().cloneInContext(procedure.function)
+            ..parent = procedure,
+    };
+    final values = <Field, Expression>{
+      for (final Field field in declared.fields)
+        if (field.initializer case final value? when !field.isStatic)
+          field: CloneVisitorNotMembers().cloneInContext(value)..parent = field,
+    };
+    void swap() {
+      for (final Procedure procedure in functions.keys) {
+        final FunctionNode now = procedure.function;
+        procedure.function = functions[procedure]!;
+        functions[procedure] = now;
+      }
+      for (final Field field in values.keys) {
+        final Expression now = field.initializer!;
+        field.initializer = values[field];
+        values[field] = now;
+      }
+    }
+
+    return () {
+      swap();
+      return swap;
+    };
+  }
 }
 
 class _RecordingVmTarget extends VmTarget
-    with _ProductRecording, _CreationLocationHiding {
+    with _ProductRecording, _ReusedAsWritten {
   _RecordingVmTarget(super.flags);
 }
 
 class _RecordingFlutterTarget extends FlutterTarget
-    with _ProductRecording, _CreationLocationHiding {
+    with _ProductRecording, _ReusedAsWritten {
   _RecordingFlutterTarget(super.flags);
 }
+
+/// Whether `--track-widget-creation` made a class of [library] implement
+/// `_HasCreationLocation` and gave it the field `_location`: a class with
+/// `@pragma('track-creation-locations')`, or `Widget` itself, whose superclass
+/// is not tracked. Two such classes have that interface in common, which
+/// decides the type of `[A(), B()]`, and the front end keeps interfaces and
+/// members of a library it reuses where [_ReusedAsWritten] does not reach.
+bool _addsCreationLocation(Library library) => library.classes.any(
+  (declared) => declared.implementedTypes.any(
+    (type) => type.classNode.name == '_HasCreationLocation',
+  ),
+);
 
 bool _hasAwaitFor(Library library) {
   final finder = _AwaitForFinder();
@@ -886,12 +1048,20 @@ class Compiler {
     this.depEditRule = 'used',
     this.depEditClosurePercent = 50,
     this.keepModuleMinSources = defaultKeepModuleMinSources,
-    int moduleBudgetMb = defaultModuleBudgetMb,
+    this.keepEditedMinSources = defaultKeepEditedMinSources,
+    int? moduleBudgetMb,
     int moduleKbPerSource = defaultModuleKbPerSource,
     this.bundleMinKernels = _defaultBundleMinKernels,
     this.bundleKernels = _defaultBundleKernels,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
-       _modules = ModuleLru<_ModuleState>(moduleBudgetMb << 20) {
+       _modules = ModuleLru<_ModuleState>(
+         (moduleBudgetMb ??
+                 (keepModuleMinSources > 0
+                     ? defaultModuleBudgetMb
+                     : defaultEditedBudgetMb)) <<
+             20,
+         atLeast: keepModuleMinSources > 0 ? 1 : 2,
+       ) {
     _initKernelDummies();
   }
 
@@ -906,6 +1076,16 @@ class Compiler {
   /// sets a higher budget and a lower per-source cost for the worker that
   /// compiles them (see the README).
   static const defaultModuleBudgetMb = 768;
+
+  /// The same for a worker that keeps only modules that are being edited
+  /// (`--keep-module-min-sources=0`): after edits that took turns between 20
+  /// packages of 100 files, an idle worker held 210 to 290 MB more than one
+  /// that keeps none, and 480 MB more with a budget of 512. Such a worker keeps
+  /// two modules whatever they cost, because an edit of an app's library
+  /// compiles it twice: as every target reads it, and with the app's flavour.
+  /// So packages of 300 files took 360 MB more in one worker, and 450 MB when
+  /// edits of a declaration gave two workers states of their own.
+  static const defaultEditedBudgetMb = 256;
 
   /// What a kept module costs at least, per source, in kilobytes
   /// (`--module-kb-per-source=N`): what a fresh compile adds to the process
@@ -926,6 +1106,15 @@ class Compiler {
   /// (`--keep-module-min-sources=N`; 0 keeps none). See [_ModuleState].
   final int keepModuleMinSources;
   static const defaultKeepModuleMinSources = 256;
+
+  /// The fewest sources a smaller library module has for the worker to keep it
+  /// once it is being edited (`--keep-edited-min-sources=N`; 0 keeps none):
+  /// from the second of two requests that differ in the module's own sources
+  /// alone. See [ModuleEdits]. A state of a Flutter module's own costs about
+  /// 100 MB and 0.3 to 0.4 s once, whatever its size: at 60 sources each later
+  /// edit saved 0.07 s, at 300 it saved 0.35 s.
+  final int keepEditedMinSources;
+  static const defaultKeepEditedMinSources = 100;
 
   /// Whether requests come from Bazel with a digest for each input.
   final bool persistent;
@@ -1013,6 +1202,10 @@ class Compiler {
   final Map<String, List<String>> _served = {};
   static const _maxServed = 200;
 
+  /// The codes of the errors that the front end reported in the last compile,
+  /// or null when that compile did not start from a state the worker kept.
+  Set<String>? _keptErrors;
+
   /// The keys of the states a test poisoned (`--poison-state-for-test`).
   final Set<String> _poisoned = {};
 
@@ -1024,6 +1217,9 @@ class Compiler {
   /// The modules the worker keeps, by their `--output`, least recently
   /// used first, within the module budget. See [_ModuleState].
   final ModuleLru<_ModuleState> _modules;
+
+  /// The last request of each module the worker may keep.
+  final ModuleEdits _edits = ModuleEdits();
 
   /// The module of the request being compiled, when the worker keeps it.
   String? _moduleInUse;
@@ -1155,15 +1351,22 @@ class Compiler {
           for (final String key in _states.keys)
             if (key != inUse) key,
         ];
+        // Modules kept because they are being edited outlast the shared states,
+        // which those edits do not use: they go when the next request still
+        // finds the process over the budget.
+        final bool statesOnly =
+            keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
         final List<String> otherModules = [
-          for (final String key in _modules.keys)
-            if (key != module) key,
+          if (!statesOnly)
+            for (final String key in _modules.keys)
+              if (key != module) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
           _drop(key, reason);
         }
         for (final String key in otherModules) {
+          _edits.evicted(key);
           _dropModule(key, reason);
         }
         _indexes = ModuleLru(_indexBudgetBytes);
@@ -1530,15 +1733,24 @@ class Compiler {
       }
       _timing?.reason(reason);
     }
-    _envReads = EnvReads();
-    // The front end prints when it resets its state. In a worker, stdout
-    // is the protocol's channel, so a print goes to the log instead.
-    final int code = await runZoned(
-      () => _compile(request, digests, log),
-      zoneSpecification: ZoneSpecification(
-        print: (_, _, _, String line) => log.writeln(line),
-      ),
-    );
+    final first = StringBuffer();
+    int code;
+    try {
+      code = await _compileInZone(request, digests, first, _Mode.auto);
+    } on FormatException {
+      if (_keptErrors == null) rethrow;
+      code = 64;
+    }
+    final Set<String>? keptErrors = _keptErrors;
+    if (keptErrors != null && request.failKeptForTest) {
+      first.writeln('an error of the kept state, forced by a test');
+      code = 1;
+    }
+    if (code != 0 && keptErrors != null) {
+      code = await _compileWhole(request, digests, log, keptErrors);
+    } else {
+      log.write(first);
+    }
     if (code == 0 && request.checkEnvKeys) {
       final String? err = _checkEnvKeysError(request);
       if (err != null) {
@@ -1565,6 +1777,63 @@ class Compiler {
         );
         File(path).writeAsStringSync('${same ? fixupSame : fixupCompiled}\n');
       }
+    }
+    return code;
+  }
+
+  Future<int> _compileInZone(
+    Request request,
+    Map<String, Uint8List> digests,
+    StringBuffer log,
+    _Mode mode,
+  ) {
+    _envReads = EnvReads();
+    _keptErrors = null;
+    // The front end prints when it resets its state. In a worker, stdout
+    // is the protocol's channel, so a print goes to the log instead.
+    return runZoned(
+      () => _compile(request, digests, log, mode: mode),
+      zoneSpecification: ZoneSpecification(
+        print: (_, _, _, String line) => log.writeln(line),
+      ),
+    );
+  }
+
+  /// Compiles all of [request], whose compile from a state the worker kept
+  /// failed with the errors [codes], as a worker does that keeps none: only
+  /// this compile decides whether the request fails, and with what text.
+  ///
+  /// What the front end reuses is not what it would have compiled in every
+  /// last detail (see [_ReusedAsWritten]). Where one is overlooked, a right
+  /// program must not fail for it.
+  Future<int> _compileWhole(
+    Request request,
+    Map<String, Uint8List> digests,
+    StringBuffer log,
+    Set<String> codes,
+  ) async {
+    _modules.remove(request.output!);
+    _clearKernelDummies();
+    _timing?.lap('failed');
+    final int code = await _compileInZone(
+      request,
+      digests,
+      log,
+      // The state all modules share has the dependencies loaded. A worker for
+      // big modules has none.
+      _keepsFirst(request) ? _Mode.auto : _Mode.shared,
+    );
+    _timing
+      ?..fact('state', 'module-kept')
+      ..fact('again', 'error');
+    if (code == 0) {
+      final List<String> sorted = codes.toList()..sort();
+      stderr.writeln(
+        '$_tool: ${request.label.isEmpty ? request.output : request.label}: '
+        'the compile from the kept state failed '
+        '(${sorted.isEmpty ? 'no code' : sorted.join(', ')}), and a compile of '
+        'the whole module did not. Please report it.',
+      );
     }
     return code;
   }
@@ -1784,7 +2053,10 @@ class Compiler {
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       // A module that leaves a library out compiles twice, which a kept
       // state does not do: it is compiled as every other module is.
-      if (_unkeepable[moduleId] == moduleKey) moduleId = null;
+      if (_unkeepable[moduleId] == moduleKey ||
+          !_worthKeeping(moduleId, moduleKey, r)) {
+        moduleId = null;
+      }
     }
     _moduleInUse = moduleId;
     void addChangedPath(String path, Set<Uri> target) {
@@ -1829,10 +2101,7 @@ class Compiler {
       rssBefore = ProcessInfo.currentRss;
       String? why = _droppedModules.remove(moduleId);
       if (previous != null && previous.key != moduleKey) {
-        why =
-            "module-inputs: an input other than the module's own sources "
-            'changed (a dependency, the SDK, an option or the list of '
-            'sources)';
+        why = _inputsReason;
         moduleBytes = 0;
         if (depEditSeed && previous.ownKey != ownKey) {
           timing?.fact('seedskip', 'own-key: the module itself changed');
@@ -1860,8 +2129,12 @@ class Compiler {
         if (module == null) {
           timing.reason(
             why ??
-                'module-new: the first request for this module (the worker '
-                    'keeps up to ${_modules.budgetBytes >> 20} MB of modules)',
+                (_keepsFirst(r)
+                    ? 'module-new: the first request for this module (the '
+                          'worker keeps up to ${_modules.budgetBytes >> 20} MB '
+                          'of modules)'
+                    : 'module-edited: the second request in a row that '
+                          "changes only the module's own sources"),
           );
         }
       }
@@ -1914,6 +2187,7 @@ class Compiler {
       );
       timing?.lap('seed');
     }
+    _keptErrors = module == null ? null : {};
     final sourceSet = r.sources.map(_collapseSlashes).toSet();
     final leftOut = <Uri, _LeftOut>{};
     // The libraries a seed holds come from kernels, which know nothing of
@@ -1998,13 +2272,15 @@ class Compiler {
       _keepOneOutlinePerLibrary(state, [platform, ...outlines]);
       state.options.onDiagnostic = (fe.CfeDiagnosticMessage message) {
         fe.printDiagnosticMessage(message, out.writeln);
-        if (message.severity == fe.CfeSeverity.error) errors.add(message);
+        if (message.severity == fe.CfeSeverity.error) {
+          errors.add(message);
+          _keptErrors?.add(message.codeName ?? 'no name');
+        }
       };
       final compiler = state.incrementalCompiler!;
-      final target = state.options.target! as _CreationLocationHiding;
-      if (module != null && r.trackWidgetCreation) {
-        target.hideCreationLocations(module.libraries);
-      }
+      final target = state.options.target! as _ReusedAsWritten;
+      target.keepsLibraries = moduleId != null;
+      if (module != null) target.showAsWritten(module.libraries);
       final IncrementalCompilerResult result;
       // The libraries the front end reuses read the environment in the
       // compiles that built them, which the kept module recorded.
@@ -2023,7 +2299,7 @@ class Compiler {
           trackNeededDillLibraries: true,
         );
       } finally {
-        target.showCreationLocations();
+        target.showAsCompiled();
         state.options.onDiagnostic = null;
         if (recorder != null) {
           recorder.armed = false;
@@ -2150,10 +2426,7 @@ class Compiler {
           return 1;
         }
         if (bad.isNotEmpty && moduleId != null) {
-          _unkeepable[moduleId] = moduleKey!;
-          while (_unkeepable.length > _maxDropped) {
-            _unkeepable.remove(_unkeepable.keys.first);
-          }
+          _keepNoMore(moduleId, moduleKey!);
           return await _compile(r, digests, log, mode: _Mode.shared);
         }
         if (bad.isNotEmpty) {
@@ -2390,6 +2663,17 @@ class Compiler {
         timing?.lap('write');
         return 0;
       }
+      if (moduleKey != null &&
+          (own.any(
+                (state.options.target! as _ReusedAsWritten).hasExternalInMixin,
+              ) ||
+              r.trackWidgetCreation && own.any(_addsCreationLocation))) {
+        _keepNoMore(r.output!, moduleKey);
+        moduleId = null;
+      } else if (moduleId == null) {
+        // A mistyped import, say, is corrected: it can be kept again.
+        _unkeepable.remove(r.output);
+      }
       final Map<String, _Used> used = switch (lookedUp) {
         final Set<String> names => _usedOfDigests(
           r,
@@ -2497,12 +2781,9 @@ class Compiler {
           ),
           cost,
         );
+        _edits.setCost(moduleId, cost);
         for (final String id in dropped) {
-          _dropModule(
-            id,
-            'module-evicted: other kept modules came since and the worker '
-            'keeps up to ${_modules.budgetBytes >> 20} MB of modules',
-          );
+          _dropModule(id, _evictedReason);
           timing?.count('evicted');
         }
         timing?.fact(
@@ -2664,6 +2945,17 @@ class Compiler {
         timing?.fact('seedskip', 'closure: over $depEditClosurePercent%');
         return null;
       }
+      // A kernel has a library as it was compiled, not as it was written.
+      final target = from.state.options.target! as _ReusedAsWritten;
+      if (r.trackWidgetCreation ||
+          from.libraries.any(
+            (library) =>
+                !closure.contains(library.importUri) &&
+                target.hasWrittenDefaults(library),
+          )) {
+        timing?.fact('seedskip', 'as-written: a kernel lacks what was written');
+        return null;
+      }
       timing?.fact('seeddecide', '${started.elapsedMilliseconds}ms');
       for (final (int i, _Kept kept) in last.groups.values.indexed) {
         final seed = Uri.parse('file:///rdf-seed/$i.dill');
@@ -2704,6 +2996,7 @@ class Compiler {
       );
       timing?.fact('seedload', '${started.elapsedMilliseconds}ms');
       affected.forEach(compiler.invalidate);
+      (state.options.target! as _ReusedAsWritten).keepsLibraries = true;
       final errors = <fe.CfeDiagnosticMessage>[];
       state.options.onDiagnostic = (fe.CfeDiagnosticMessage message) {
         if (message.severity == fe.CfeSeverity.error) errors.add(message);
@@ -3157,23 +3450,66 @@ class Compiler {
         _ => null,
       };
 
-  /// Whether the worker keeps [r]'s module for its next request: a library
-  /// module of at least [keepModuleMinSources] sources, in a worker.
+  /// Whether the worker may keep [r]'s module for its next request: a library
+  /// module of enough sources, in a worker.
   bool _keepsModule(Request r) =>
       persistent &&
-      keepModuleMinSources > 0 &&
       !r.entry &&
       !r.poisonStateForTest &&
-      r.sources.length >= keepModuleMinSources;
+      (_keepsFirst(r) ||
+          keepEditedMinSources > 0 && r.sources.length >= keepEditedMinSources);
 
-  /// Drops the kept module [id], if the worker keeps it, and records why
-  /// for the timing line of its next request.
+  /// Whether [r]'s module is kept from its first compile.
+  bool _keepsFirst(Request r) =>
+      keepModuleMinSources > 0 && r.sources.length >= keepModuleMinSources;
+
+  /// Whether [r]'s module, which [_keepsModule], gets or has a state of its
+  /// own: it is kept from its first compile, or it is being edited (see
+  /// [ModuleEdits]). A module that is no longer kept is dropped.
+  bool _worthKeeping(String id, String key, Request r) {
+    if (_keepsFirst(r)) return true;
+    final dropped = <String>[];
+    final bool edited = _edits.request(
+      id,
+      key,
+      r.sources.length * _moduleBytesPerSource,
+      _modules,
+      dropped,
+    );
+    for (final other in dropped) {
+      _dropModule(other, _evictedReason);
+    }
+    if (!edited && _modules.contains(id)) {
+      _dropModule(id, _inputsReason);
+    }
+    return edited;
+  }
+
+  static const _inputsReason =
+      "module-inputs: an input other than the module's own sources changed (a "
+      'dependency, the SDK, an option or the list of sources)';
+
+  String get _evictedReason =>
+      'module-evicted: other kept modules came since and the worker keeps up '
+      'to ${_modules.budgetBytes >> 20} MB of modules';
+
   String? _checkEnvKeysError(Request r) => envKeysError(
     _envReads,
     r.envKeys,
     targetLabel: r.label.isNotEmpty ? r.label : (r.output ?? ''),
   );
 
+  /// Compiles the module [id] as every other module is until its [key]
+  /// changes, or until it turns out that it can be kept.
+  void _keepNoMore(String id, String key) {
+    _unkeepable[id] = key;
+    while (_unkeepable.length > _maxDropped) {
+      _unkeepable.remove(_unkeepable.keys.first);
+    }
+  }
+
+  /// Drops the kept module [id], if the worker keeps it, and records why
+  /// for the timing line of its next request.
   void _dropModule(String id, String reason) {
     _modules.remove(id);
     _droppedModules.remove(id);
@@ -4846,7 +5182,12 @@ Uint8List _nativeAssetsKernel(String path) {
 /// library of the closure cost each request time in proportion to the
 /// closure, not to the module.
 ///
-/// The constructors a file's constants call are sorted too: the front end lists
+/// The members the front end adds (a `noSuchMethod` forwarder, say, or the
+/// tear-offs of a typedef) are sorted too: it goes by the members of another
+/// class, and lists those of a library it reuses in another order than those of
+/// one it compiles.
+///
+/// So are the constructors a file's constants call: the front end lists
 /// them as it evaluates the constants, and a constant that another library
 /// reads is evaluated earlier when that library is compiled as well.
 void _makeStable(
@@ -4866,6 +5207,13 @@ void _makeStable(
     all[i] = sorted[j];
   }
   component.problemsAsJson?.sort();
+  // Members are named in their order, and written in it too.
+  for (final Library library in sorted) {
+    _sortAdded(library.procedures);
+    for (final Class declared in library.classes) {
+      _sortAdded(declared.procedures);
+    }
+  }
   // Every library is named before any export list is sorted: references
   // sort by name, and a barrel sorts before the files it exports.
   for (final Library library in sorted) {
@@ -4881,6 +5229,28 @@ void _makeStable(
         source!.constantCoverageConstructors = inOrder.toSet();
       }
     }
+  }
+}
+
+/// Puts those of [procedures] that the front end added in one order, in the
+/// places they have among the declared ones.
+void _sortAdded(List<Procedure> procedures) {
+  final List<int> places = [
+    for (final (int i, Procedure procedure) in procedures.indexed)
+      if (procedure.stubKind != ProcedureStubKind.Regular ||
+          procedure.name.text.startsWith('_#'))
+        i,
+  ];
+  if (places.length < 2) return;
+  String key(Procedure procedure) => [
+    procedure.name.text,
+    procedure.name.library?.importUri ?? '',
+    procedure.kind.index,
+  ].join(' ');
+  final List<Procedure> added = [for (final int i in places) procedures[i]]
+    ..sort((a, b) => key(a).compareTo(key(b)));
+  for (final (int i, int place) in places.indexed) {
+    if (!identical(procedures[place], added[i])) procedures[place] = added[i];
   }
 }
 
@@ -5312,11 +5682,11 @@ int? _megabytes(String arg) {
 
 const _moduleBudgetVariable = 'RULES_DART_MODULE_BUDGET_MB';
 
-/// The module budget `RULES_DART_MODULE_BUDGET_MB` sets, for measuring; a
-/// `--module-budget-mb` flag overrides it.
-int _moduleBudgetFromEnvironment() {
+/// The module budget `RULES_DART_MODULE_BUDGET_MB` sets, for measuring, or
+/// null; a `--module-budget-mb` flag overrides it.
+int? _moduleBudgetFromEnvironment() {
   final String? text = Platform.environment[_moduleBudgetVariable];
-  if (text == null || text.isEmpty) return Compiler.defaultModuleBudgetMb;
+  if (text == null || text.isEmpty) return null;
   return int.tryParse(text) ??
       (throw FormatException(
         'RULES_DART_MODULE_BUDGET_MB is not a number of megabytes: $text',
@@ -5327,7 +5697,8 @@ Future<void> main(List<String> argv) async {
   int? maxRssMb;
   int? evictOthersAboveMb;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
-  int moduleBudgetMb = _moduleBudgetFromEnvironment();
+  int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
+  int? moduleBudgetMb = _moduleBudgetFromEnvironment();
   int moduleKbPerSource = Compiler.defaultModuleKbPerSource;
   int bundleMinKernels = _defaultBundleMinKernels;
   int bundleKernels = _defaultBundleKernels;
@@ -5359,6 +5730,8 @@ Future<void> main(List<String> argv) async {
       evictOthersAboveMb = _megabytes(arg);
     } else if (arg.startsWith('--keep-module-min-sources=')) {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
+    } else if (arg.startsWith('--keep-edited-min-sources=')) {
+      keepEditedMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--module-budget-mb=')) {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--bundle-min-kernels=')) {
@@ -5400,6 +5773,7 @@ Future<void> main(List<String> argv) async {
     depEditRule: depEditRule,
     depEditClosurePercent: depEditClosurePercent,
     keepModuleMinSources: keepModuleMinSources,
+    keepEditedMinSources: keepEditedMinSources,
     moduleBudgetMb: moduleBudgetMb,
     moduleKbPerSource: moduleKbPerSource,
     bundleMinKernels: bundleMinKernels,
@@ -5482,6 +5856,39 @@ enum _Mode { auto, shared }
 /// end reused a library whose source changed. A module that leaves a
 /// library out (it compiles twice) is compiled on the shared state while its
 /// key holds.
+///
+/// The compile that made a library also wrote into it, after its types were
+/// inferred, and the next compile takes the library as it then is. This is all
+/// that a compile writes there, with why it does not change what the libraries
+/// compiled again become. Check it against the front end and the VM's target
+/// (`package:vm/modular/target/vm.dart`) of a new SDK version.
+///
+/// - `--track-widget-creation` gives constructors, factories and widget
+///   factories a parameter: hidden ([_ReusedAsWritten]).
+/// - It gives a class that is tracked while its superclass is not an interface
+///   and a field: such a module is not kept ([_addsCreationLocation]).
+/// - Constants are evaluated: they have the same values. A default value is
+///   copied, so it is shown as it was written ([_ReusedAsWritten]).
+/// - A file lists the constructors its constants called, and a class the
+///   members the front end added, in an order that depends on what else is
+///   compiled: sorted ([_makeStable]).
+/// - Mixins are copied into the classes that apply them: the class is then what
+///   it is in a compile from scratch. What `dart:ffi` calls become, the fences
+///   of `Finalizable` variables, and the lowering of `late` variables and casts
+///   are not to be copied: a mixin's bodies are shown as they were before
+///   ([_ReusedAsWritten]).
+/// - An external instance member (`@Native`) becomes one with a body that calls
+///   a static member added beside it: a module with one in a class that can be
+///   mixed in is not kept ([_ReusedAsWritten.hasExternalInMixin]).
+/// - The lowering of `for`-`in` loops, collection factories, tear-offs and the
+///   numbers of closures: doing it once more changes nothing.
+/// - What the target notes of calls is beside the tree: carried over
+///   ([_carryMetadata]).
+/// - `Endian.host` is set in the platform, by every compile.
+/// - Deeply immutable classes are checked, not changed.
+///
+/// What this list lacks can fail no program that is right: an error counts only
+/// when a compile of the whole module reports it too ([Compiler._compileWhole]).
 ///
 /// The worker keeps several modules, beside its shared states, the least
 /// recently used going first once their estimated cost passes

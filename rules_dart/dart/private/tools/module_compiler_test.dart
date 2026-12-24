@@ -17,6 +17,7 @@ import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'lib/worker_protocol.dart' show sha256Of;
+import 'module_edit_series.dart';
 import 'module_uri_cache.dart';
 import 'worker_test_encode.dart';
 
@@ -1365,6 +1366,43 @@ String web() => '';
       expect(await worker.close(), 0);
     });
 
+    // The package's own language version is too old for its source, which
+    // fails, and is then corrected.
+    for (final (String what, List<String> flags) in const [
+      ('shared by modules', <String>[]),
+      ('of one module', ['--keep-module-min-sources=1']),
+    ]) {
+      test('compiles a module that failed under another language version, in '
+          'a state $what', () async {
+        _write('dep/lib/dep.dart', '''
+int first((int, int) pair) {
+  final (int one, _) = pair;
+  return one;
+}
+''');
+        final _Worker worker = await _Worker.start(flags: flags);
+        for (final (int i, String version) in const [
+          '2.19',
+          '3.4',
+          '2.19',
+          '2.19',
+          '3.4',
+          '3.4',
+        ].indexed) {
+          final List<String> request = [
+            for (final String arg in _moduleArgs('dep', out: 'warm'))
+              if (arg == 'dep|dep|') '$arg$version' else arg,
+          ];
+          final ({int exitCode, String output}) result = await worker.request(
+            request,
+          );
+          final why = 'request $i, $version: ${result.output}';
+          expect(result.exitCode, version == '3.4' ? 0 : 1, reason: why);
+        }
+        expect(await worker.close(), 0);
+      });
+    }
+
     // Every request reads the index of each module it depends on. A worker
     // parses one once per digest Bazel gives for it, and again when the
     // digest changes.
@@ -2213,6 +2251,75 @@ int useInferred() => inferred.toInt();
       bigLines(worker).forEach(stderr.writeln);
       expect(bigLines(worker).skip(1), [
         for (var i = 0; i < 4; i++) contains(' seed=used '),
+      ]);
+    });
+
+    test('a dependency edit starts over when a kernel lacks what a library '
+        'takes over from another', () async {
+      final _Worker worker = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          keep,
+          '--dep-edit-seed',
+          '--verify-dep-edit',
+          '--dep-edit-closure-percent=100',
+        ],
+      );
+      _append('kdep/lib/kdep.dart', 'int depTaken() => 1;');
+      _write('kbig/lib/src/holder.dart', '''
+
+class Pad {
+  const Pad();
+}
+
+class Holder {
+  Holder([this.pad = const Pad()]);
+
+  final Pad pad;
+}
+''');
+      _write('kbig/lib/src/sub_holder.dart', '''
+import 'package:kdep/kdep.dart';
+
+import 'holder.dart';
+
+class SubHolder extends Holder {
+  SubHolder([super.pad]);
+
+  final taken = depTaken();
+}
+''');
+      final edits = <void Function()>[
+        () {},
+        () => _edit('kdep/lib/kdep.dart', 'int depTaken', 'num depTaken'),
+        // Now the library that is taken from is compiled again too, and what
+        // the seed's compile left is what the next one reuses.
+        () => _edit('kbig/lib/src/holder.dart', '\nclass Pad', """
+import 'package:kdep/kdep.dart';
+
+final taken = depTaken();
+
+class Pad"""),
+        () => _edit('kdep/lib/kdep.dart', 'num depTaken', 'int depTaken'),
+        () => _edit('kbig/lib/src/sub_holder.dart', 'final taken', 'var taken'),
+      ];
+      for (final edit in edits) {
+        edit();
+        _compile(_digestArgs('kdep'));
+        _compile(big('cold'));
+        final ({int exitCode, String output}) result = await worker.request(
+          big('kept'),
+        );
+        expect(result.exitCode, 0, reason: result.output);
+        expect(outputDifferences(), isEmpty);
+      }
+      expect(await worker.close(), 0);
+      expect(bigLines(worker), [
+        contains(' state=module-fresh '),
+        contains(' seedskip=as-written: '),
+        contains(' state=module-kept '),
+        contains(' seed=used '),
+        contains(' state=module-kept '),
       ]);
     });
 
@@ -3251,6 +3358,8 @@ void uPrint() {
           out: out,
           inputs: {for (final dep in deps) dep: 'out/$dep.koutline'},
         ),
+        '--output-env-record',
+        '$out/kseq.env',
         ...options(),
       ];
       for (var i = 0; i <= edits.length; i++) {
@@ -3266,6 +3375,7 @@ void uPrint() {
         );
         final why = 'after edit $i: ${cold.stderr}\n${kept.output}';
         expect(kept.exitCode, cold.exitCode, reason: why);
+        expect(kept.output.trim(), '${cold.stderr}'.trim(), reason: why);
         if (cold.exitCode != 0) continue;
         for (final tree in ['kseq.kmod', 'kseq.koutline', 'kseq.klib']) {
           expect(
@@ -3274,8 +3384,13 @@ void uPrint() {
             reason: '$why: $tree',
           );
         }
+        for (final file in ['kseq.env', 'kseq.excluded', 'kseq.unused']) {
+          expect(_text('kept/$file'), _text('cold/$file'), reason: why);
+        }
       }
       expect(await worker.close(), 0);
+      // Else a wrong error of the kept state would go by unseen.
+      expect(worker.log, isNot(contains('Please report it')));
       return [
         for (final RegExpMatch match in RegExp(
           r'timing kept/kseq\.kmod .* state=(\S+)',
@@ -3283,6 +3398,105 @@ void uPrint() {
           match[1]!,
       ];
     }
+
+    // What the kept state says is wrong counts only when all of the module says
+    // so too: what is overlooked in a library the front end reuses must not fail
+    // a right program.
+    group('compiles all of a module whose kept compile reports an error', () {
+      for (final (String pool, List<String> flags, int firsts) in const [
+        ('DartKernel', ['--keep-edited-min-sources=1'], 2),
+        ('DartKernelBig', ['--keep-module-min-sources=1'], 1),
+      ]) {
+        Future<_Worker> start() => _Worker.start(
+          flags: [
+            '--worker-timing',
+            if (firsts == 2) '--keep-module-min-sources=0',
+            ...flags,
+          ],
+        );
+        List<String> request(String out, [List<String> extra = const []]) => [
+          ..._digestArgs('kseq', out: out),
+          '--output-env-record',
+          '$out/kseq.env',
+          '--target-label',
+          '//kseq:kseq',
+          ...extra,
+        ];
+        void writeSources() {
+          _write('kseq/lib/api.dart', "const secret = 'my source';\n");
+          _write('kseq/lib/user.dart', """
+import 'api.dart';
+
+int user() {
+  return secret.length;
+}
+""");
+        }
+
+        test('$pool: and the module compiles', () async {
+          writeSources();
+          final _Worker worker = await start();
+          Future<void> build() async {
+            _compile(request('cold'));
+            final ({int exitCode, String output}) kept = await worker.request(
+              request('kept', ['--fail-kept-for-test']),
+            );
+            expect(kept.exitCode, 0, reason: kept.output);
+            expect(kept.output, isEmpty);
+            for (final tree in ['kseq.kmod', 'kseq.koutline', 'kseq.klib']) {
+              expect(_sameTree('cold/$tree', 'kept/$tree'), isTrue);
+            }
+            for (final file in ['kseq.env', 'kseq.excluded', 'kseq.unused']) {
+              expect(_text('kept/$file'), _text('cold/$file'));
+            }
+          }
+
+          for (var i = 0; i < firsts; i++) {
+            await build();
+          }
+          _edit('kseq/lib/user.dart', 'secret.length', 'secret.length + 1');
+          await build();
+          expect(await worker.close(), 0);
+          final List<String> lines = [
+            for (final String line in worker.log.split('\n'))
+              if (line.contains('Please report it')) line.trim(),
+          ];
+          expect(
+            lines.single,
+            'module_compiler: //kseq:kseq: the compile from the kept state '
+            'failed (no code), and a compile of the whole module did not. '
+            'Please report it.',
+          );
+          expect(' again=error '.allMatches(worker.log), hasLength(1));
+        });
+
+        test('$pool: and the module does not compile', () async {
+          writeSources();
+          final _Worker worker = await start();
+          for (var i = 0; i < firsts; i++) {
+            final ({int exitCode, String output}) result = await worker.request(
+              request('kept'),
+            );
+            expect(result.exitCode, 0, reason: result.output);
+          }
+          _edit('kseq/lib/api.dart', "'my source'", '1');
+          final ({int exitCode, String output}) kept = await worker.request(
+            request('kept'),
+          );
+          final _Worker fresh = await start();
+          final ({int exitCode, String output}) whole = await fresh.request(
+            request('kept'),
+          );
+          expect(await fresh.close(), 0);
+          expect(kept.exitCode, 1);
+          expect(kept, whole);
+          expect("The getter 'length'".allMatches(kept.output), hasLength(1));
+          expect(await worker.close(), 0);
+          expect(worker.log, contains(' again=error '));
+          expect(worker.log, isNot(contains('Please report it')));
+        });
+      }
+    });
 
     // `--track-widget-creation` gives a widget's constructors a parameter
     // after the types are inferred. A library that is compiled again must see
@@ -3354,6 +3568,12 @@ class Plain implements Widget {
   final Object? key;
 }
 
+class Filled extends Widget {
+  const Filled({super.key, this.child = const Box()});
+
+  final Widget child;
+}
+
 mixin Marked {}
 
 typedef BoxOf = Box;
@@ -3382,7 +3602,13 @@ void add() {
         'typedef': 'final makers = [BoxOf.new, BoxOf.other];',
         'generic': 'final makers = [Of<int>.new]; final any = Of.new;',
         'constant': 'const makers = [Box.new, Box.empty];',
-        'extension': 'final makers = [1.box, Boxes(2).box];',
+        'extension': '''
+final makers = [1.box];
+final others = [Boxes(2).box];
+void add() {
+  makers.add(({int? size}) => Box());
+}
+''',
         'subclass': '''
 class Sub extends Box {
   const Sub({super.key, super.child});
@@ -3395,6 +3621,18 @@ class Mixed = Box with Marked;
 final makers = [Mixed.new, Mixed.around];
 ''',
         'implemented': 'final makers = [Plain.new, Plain().key];',
+        'forwarded': '''
+class Fake implements Plain {
+  noSuchMethod(Invocation invocation) => null;
+}
+''',
+        'default': '''
+class SubFilled extends Filled {
+  const SubFilled({super.child});
+}
+class MixedFilled = Filled with Marked;
+final filled = [SubFilled(), MixedFilled()];
+''',
       };
       uses.forEach((name, text) {
         _write('kseq/lib/$name.dart', '''
@@ -3430,6 +3668,63 @@ int count() {
         'module-fresh',
         for (var i = 0; i < 3; i++) 'module-kept',
       ]);
+    });
+
+    // The tracker gives a class like these an interface and a field, which the
+    // type of a list of both shows.
+    test('a library with classes that ask to be tracked', () async {
+      _write('kseq/lib/tracked.dart', '''
+@pragma('track-creation-locations')
+class Left {}
+
+@pragma('track-creation-locations')
+class Right {}
+''');
+      _write('kseq/lib/app.dart', '''
+import 'tracked.dart';
+
+final both = [Left(), Right()];
+void add() {
+  both.add('neither');
+}
+
+int inApp() {
+  return 0;
+}
+''');
+      await compareEdits([
+        () => _edit('kseq/lib/app.dart', 'return 0', 'return 1'),
+        () => _edit('kseq/lib/app.dart', 'return 1', 'return 2'),
+      ], options: () => ['--track-widget-creation']);
+    });
+
+    // The target adds a static member for each, and the class that has a copy
+    // calls its own.
+    test('a library with a mixin that has native members', () async {
+      _write('kseq/lib/native.dart', '''
+import 'dart:ffi';
+
+base mixin Sized {
+  @Native<Int32 Function(Handle)>(symbol: 'size')
+  external int size();
+}
+''');
+      _write('kseq/lib/app.dart', '''
+import 'native.dart';
+
+base class User with Sized {}
+
+int inApp() {
+  return 0;
+}
+''');
+      final List<String> states = await compareEdits([
+        () => _edit('kseq/lib/app.dart', 'return 0', 'return 1'),
+        () => _edit('kseq/lib/app.dart', 'return 1', 'return 2'),
+        () => _edit('kseq/lib/app.dart', 'return 2', 'return 3'),
+      ]);
+      expect(states, isNot(contains('module-kept')));
+      expect(_tree('cold/kseq.kmod'), isNotEmpty, reason: 'it compiles');
     });
 
     // The kernel names the constructors that a file's constants called, and the
@@ -3475,6 +3770,271 @@ int inApp() {
       expect(states, ['module-fresh', 'module-kept']);
     });
 
+    // One short sequence for each thing a kept module needs to be right.
+    group('writes what a compile from scratch writes after', () {
+      test('an edit of a part only', () async {
+        _write('kseq/lib/whole.dart', "part 'piece.dart';\n");
+        _write('kseq/lib/piece.dart', '''
+part of 'whole.dart';
+
+int inPiece() {
+  return 0;
+}
+''');
+        _write('kseq/lib/user.dart', '''
+import 'whole.dart';
+
+final used = inPiece();
+''');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/piece.dart', 'return 0', 'return 1'),
+          () => _edit('kseq/lib/piece.dart', 'int inPiece', 'num inPiece'),
+        ]);
+        expect(states, ['module-fresh', 'module-kept', 'module-kept']);
+      });
+
+      // The front end copies default values and lists members of supertypes.
+      test('an edit of a library that takes over members of another', () async {
+        _write('kseq/lib/api.dart', '''
+class Pad {
+  const Pad(this.value);
+
+  final int value;
+}
+
+class Api {
+  Api([this.pad = const Pad(1)]);
+  factory Api.other([Pad pad]) = Api;
+
+  int call({Pad pad = const Pad(2)}) => pad.value;
+  int get after => 1;
+  final Pad pad;
+  int before = 0;
+}
+
+mixin Marked {
+  final pads = [const Pad(3)];
+  Pad mark([Pad pad = const Pad(4)]) => pad;
+}
+''');
+        _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+class Fake implements Api {
+  noSuchMethod(Invocation invocation) => null;
+}
+
+class Sub extends Api with Marked {
+  Sub([super.pad]);
+}
+
+class Mixed = Api with Marked;
+typedef Alias<T> = Api;
+final makers = [Api.new, Api.other, Mixed.new, Alias<int>.other];
+
+int inUser() {
+  return 0;
+}
+''');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/user.dart', 'return 0', 'return 1'),
+          () => _edit('kseq/lib/api.dart', 'after => 1', 'after => 2'),
+          () => _edit('kseq/lib/user.dart', 'return 1', 'return 2'),
+        ]);
+        expect(states, [
+          'module-fresh',
+          for (var i = 0; i < 3; i++) 'module-kept',
+        ]);
+      });
+
+      // The target's transformations change the bodies of a mixin, and are not
+      // to be repeated in the class that has a copy of them.
+      test('an edit of a library that mixes in what is lowered', () async {
+        _write('kseq/lib/mixins.dart', '''
+import 'dart:ffi';
+
+int answer(int x) => x;
+
+mixin Native {
+  final callback = Pointer.fromFunction<Int32 Function(Int32)>(answer, 0);
+}
+
+class Fenced implements Finalizable {}
+
+mixin Fences {
+  int fence(Fenced fenced) => answer(1);
+}
+
+mixin Lowered<T> {
+  int late1() {
+    late final value = answer(1);
+    return value;
+  }
+
+  T cast(T? value) => value as T;
+  final first = (answer(1) as int?) as int;
+}
+
+mixin class Applied = Object with Lowered<int>;
+''');
+        _write('kseq/lib/old.dart', '''
+// @dart=2.19
+class Old {
+  int cast(int? value) => value as int;
+}
+''');
+        const users = {
+          'native': 'class User with Native {}',
+          'fences': 'class User with Fences {}',
+          'lowered': 'class User with Lowered<String> {}',
+          'applied': 'class User with Applied {}',
+        };
+        void writeUser(String name, String text) => _write(
+          'kseq/lib/$name.dart',
+          '$text\n\nint inUser() {\n  return 0;\n}\n',
+        );
+        users.forEach((name, text) {
+          writeUser(name, "import 'mixins.dart';\n\n$text");
+        });
+        writeUser(
+          'old_user',
+          "// @dart=2.19\nimport 'old.dart';\n\nclass User with Old {}",
+        );
+        void editUsers(String from, String to) {
+          for (final String name in [...users.keys, 'old_user']) {
+            _edit('kseq/lib/$name.dart', from, to);
+          }
+        }
+
+        final List<String> states = await compareEdits([
+          () => editUsers('return 0', 'return 1'),
+          () => editUsers('return 1', 'return 2'),
+          () => _edit('kseq/lib/mixins.dart', 'answer(1)', 'answer(2)'),
+          () => editUsers('return 2', 'return 3'),
+        ]);
+        expect(states, [
+          'module-fresh',
+          for (var i = 0; i < 4; i++) 'module-kept',
+        ]);
+      });
+
+      // Libraries that import each other are one kernel, written again with
+      // the one that was not compiled. What the target's transformations
+      // noted of its calls is not in its own tree.
+      test('an edit of one of two libraries that import each other', () async {
+        for (final (String name, String other) in const [
+          ('left', 'right'),
+          ('right', 'left'),
+        ]) {
+          _write('kseq/lib/$name.dart', '''
+import '$other.dart';
+
+void $name(List<int> list) {
+  list.add(0);
+  if (list.length < 9) $other(list);
+}
+''');
+        }
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/left.dart', 'add(0)', 'add(1)'),
+          () => _edit('kseq/lib/right.dart', 'add(0)', 'add(2)'),
+        ]);
+        expect(states, ['module-fresh', 'module-kept', 'module-kept']);
+      });
+
+      test('an error and its correction', () async {
+        _write('kseq/lib/api.dart', 'int api(int x) {\n  return x;\n}\n');
+        _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+final used = api(0);
+''');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/api.dart', 'return x', 'return nope'),
+          () => _edit('kseq/lib/api.dart', 'return nope', 'return x'),
+          () => _edit('kseq/lib/api.dart', 'int x', 'num x'),
+          () => _edit('kseq/lib/api.dart', 'num x', 'int x'),
+          () => _edit('kseq/lib/api.dart', 'return x', 'return x + 1'),
+        ]);
+        // No state is kept over an error.
+        expect(states, [
+          'module-fresh',
+          'module-kept',
+          'module-fresh',
+          'module-kept',
+          'module-fresh',
+          'module-kept',
+        ]);
+      });
+
+      test('a changed dependency, option or list of files', () async {
+        _write('kseq/lib/user.dart', '''
+import 'package:kdep/kdep.dart';
+
+const fromDep = depConst;
+const fromOption = String.fromEnvironment('NAME');
+''');
+        _write('kseq/lib/other.dart', 'int other() => 0;\n');
+        var option = 'one';
+        final List<String> states = await compareEdits(
+          [
+            () {
+              _edit('kdep/lib/kdep.dart', 'depConst = 1', 'depConst = 2');
+              _compile(_digestArgs('kdep'));
+            },
+            () => option = 'two',
+            () => _write('kseq/lib/more.dart', 'int more() => 0;\n'),
+            () => File('${_ws.path}/kseq/lib/more.dart').deleteSync(),
+          ],
+          deps: ['kdep'],
+          options: () => ['-DNAME=$option'],
+        );
+        expect(states, [for (var i = 0; i < 5; i++) 'module-fresh']);
+      });
+
+      test('an edit beside a library that reads the environment', () async {
+        _write(
+          'kseq/lib/reader.dart',
+          "const read = bool.fromEnvironment('FLAG');\n",
+        );
+        _write('kseq/lib/other.dart', 'int other() => 0;\n');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/other.dart', '0', '1'),
+        ], options: () => ['-DFLAG=true']);
+        expect(states, ['module-fresh', 'module-kept']);
+        expect(_text('kept/kseq.env'), contains('FLAG'));
+      });
+
+      test('an import of a library the target does not have', () async {
+        _write('kseq/lib/api.dart', 'int api() => 0;\n');
+        _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+final used = api();
+''');
+        const missing = "import 'dart:ui';\n";
+        final List<String> states = await compareEdits([
+          () => _write(
+            'kseq/lib/user.dart',
+            '$missing${_text('kseq/lib/user.dart')}',
+          ),
+          () => _edit('kseq/lib/api.dart', '=> 0', '=> 1'),
+          () => _edit('kseq/lib/user.dart', missing, ''),
+          () => _edit('kseq/lib/api.dart', '=> 1', '=> 2'),
+          () => _edit('kseq/lib/api.dart', '=> 2', '=> 3'),
+        ]);
+        // It is compiled as every other module is until it leaves nothing out.
+        expect(states, [
+          'module-fresh',
+          'fresh',
+          'kept',
+          'kept',
+          'module-fresh',
+          'module-kept',
+        ]);
+      });
+    });
+
     test('keeps no module with --keep-module-min-sources=0', () async {
       final _Worker worker = await _Worker.start(
         flags: ['--worker-timing', '--keep-module-min-sources=0'],
@@ -3502,6 +4062,256 @@ int inApp() {
         matches(RegExp(' state=module-kept .* kernels=0/')),
         matches(RegExp(' state=module-kept .* kernels=1/')),
       ]);
+    });
+  });
+
+  group('a worker that keeps a module once it is edited', () {
+    /// [args] with the language version of each package in [versions].
+    List<String> versioned(List<String> args, Map<String, String> versions) => [
+      for (final arg in args)
+        if (arg.split('|') case [final String name, _, ''])
+          '$arg${versions[name] ?? ''}'
+        else
+          arg,
+    ];
+
+    /// The request for `kedit` into [out], against `out`'s `kdep`.
+    List<String> request(String out, Iterable<String> files, {bool? flag}) {
+      final List<String> sorted = files.toList()..sort();
+      return [
+        ..._common('$out/kedit.package_config.json', ['kedit', 'kdep']),
+        '--multi-root',
+        EditSeries.generatedRoot,
+        if (flag ?? false) '-DFLAG=true',
+        '--input-kmod',
+        'out/kdep.koutline',
+        for (final file in sorted) ...[
+          '--source',
+          'package:kedit/${file.split('kedit/lib/').last}',
+          '--input-source',
+          file,
+        ],
+        for (final (String option, String suffix) in const [
+          ('--output', 'kmod'),
+          ('--output-outline', 'koutline'),
+          ('--excluded-output', 'excluded'),
+          ('--unused-inputs-list', 'unused'),
+          ('--output-library-digests', 'klib'),
+        ]) ...[option, '$out/kedit.$suffix'],
+        '--name-shards',
+        '8',
+        for (final file in sorted) ...['--library-digest', file],
+        '--input-library-digests',
+        'out/kdep.koutline',
+        'out/kdep.klib',
+      ];
+    }
+
+    void writeAll(Map<String, String> files) => files.forEach(_write);
+
+    /// What the timing line of each request for `kedit` says of its state.
+    List<String> states(_Worker worker) => [
+      for (final String line in const LineSplitter().convert(worker.log))
+        if (line.startsWith('module_compiler: timing ') &&
+            line.contains('/kedit.kmod '))
+          RegExp(' state=([^ ]*)').firstMatch(line)![1]!,
+    ];
+
+    test('keeps it from the second request that changes only its own '
+        'sources, and lets go when another input changes', () async {
+      final series = EditSeries(1, 90);
+      writeAll(series.dependency());
+      _compile(_digestArgs('kdep'));
+      final Map<String, String> files = series.sources();
+      writeAll(files);
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', '--keep-module-min-sources=0'],
+      );
+      final _Worker off = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=0',
+        ],
+      );
+      Future<void> step(_Worker worker, {bool flag = false}) async {
+        final ({int exitCode, String output}) result = await worker.request(
+          request('kept', files.keys, flag: flag),
+        );
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      for (var i = 0; i < 3; i++) {
+        await step(worker);
+        await step(off);
+      }
+      // Another option, and back: each a module compiled as every other is.
+      await step(worker, flag: true);
+      await step(worker);
+      await step(worker);
+      await step(worker);
+      expect(await worker.close(), 0);
+      expect(await off.close(), 0);
+      expect(states(worker), [
+        'fresh',
+        'module-fresh',
+        'module-kept',
+        'fresh',
+        'kept',
+        'module-fresh',
+        'module-kept',
+      ]);
+      expect(states(off), ['fresh', 'kept', 'kept']);
+    });
+
+    test('drops the shared states first when the process grows too big, and '
+        'the other kept modules when it still is', () async {
+      final series = EditSeries(1, 5);
+      writeAll(series.dependency());
+      _compile(_digestArgs('kdep'));
+      final Map<String, String> files = series.sources();
+      writeAll(files);
+      final _Worker worker = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=1',
+          '--evict-others-above-mb=100',
+        ],
+      );
+      for (final (String out, String rss) in const [
+        ('one', '50'),
+        ('two', '50'),
+        ('one', '50'),
+        ('two', '50'),
+        ('one', '150'),
+        ('two', '50'),
+        ('one', '150'),
+        ('two', '50'),
+      ]) {
+        final ({int exitCode, String output}) result = await worker.request([
+          ...request(out, files.keys),
+          '--rss-mb-for-test',
+          rss,
+        ]);
+        expect(result.exitCode, 0, reason: result.output);
+      }
+      expect(await worker.close(), 0);
+      expect(states(worker), [
+        'fresh',
+        'kept',
+        'module-fresh',
+        'module-fresh',
+        'module-kept',
+        'module-kept',
+        'module-kept',
+        'fresh',
+      ]);
+    });
+
+    test('writes what a compile from scratch writes, over a random series of '
+        'edits (RDF_EDIT_SEED, RDF_EDIT_STEPS, RDF_EDIT_LIBS)', () async {
+      int setting(String name, int otherwise) =>
+          int.tryParse(Platform.environment[name] ?? '') ?? otherwise;
+      final int seed = setting('RDF_EDIT_SEED', 1);
+      final int steps = setting('RDF_EDIT_STEPS', 16);
+      final series = EditSeries(seed, setting('RDF_EDIT_LIBS', 60));
+      final _Worker worker = await _Worker.start(
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=1',
+        ],
+      );
+      var before = <String, String>{};
+      var dependency = '';
+      var wasNew = false;
+      final done = <String>[];
+      for (var i = 0; i <= steps; i++) {
+        done.add(i == 0 ? 'first' : series.step());
+        final why = 'seed $seed, step $i of: ${done.join(', ')}';
+        final released = series.newDependency != wasNew;
+        wasNew = series.newDependency;
+        if ('${series.dependency()}' != dependency) {
+          dependency = '${series.dependency()}';
+          // Another release comes, goes back and comes again.
+          for (final bool newer in [
+            wasNew,
+            if (released) ...[!wasNew, wasNew],
+          ]) {
+            series.newDependency = newer;
+            writeAll(series.dependency());
+            final Map<String, String> versions = {
+              'kdep': series.dependencyVersion,
+            };
+            _compile(versioned(_digestArgs('kdep', out: 'cold'), versions));
+            final ({int exitCode, String output}) result = await worker.request(
+              versioned(_digestArgs('kdep'), versions),
+            );
+            expect(result.exitCode, 0, reason: '$why\n${result.output}');
+            for (final tree in ['kdep.kmod', 'kdep.koutline', 'kdep.klib']) {
+              expect(
+                _sameTree('cold/$tree', 'out/$tree'),
+                isTrue,
+                reason: '$why: $tree',
+              );
+            }
+          }
+        }
+        final Map<String, String> versions = {
+          'kdep': series.dependencyVersion,
+          'kedit': series.version,
+        };
+        final Map<String, String> files = series.sources();
+        for (final String gone in before.keys) {
+          if (!files.containsKey(gone)) File('${_ws.path}/$gone').deleteSync();
+        }
+        writeAll(files);
+        before = files;
+        // As Bazel does before it runs the action.
+        for (final out in ['cold', 'kept']) {
+          final directory = Directory('${_ws.path}/$out');
+          if (directory.existsSync()) directory.deleteSync(recursive: true);
+        }
+        final ProcessResult cold = _run(
+          versioned(request('cold', files.keys, flag: series.flag), versions),
+        );
+        final ({int exitCode, String output}) kept = await worker.request(
+          versioned(request('kept', files.keys, flag: series.flag), versions),
+        );
+        expect(
+          cold.exitCode,
+          series.broken ? isNot(0) : 0,
+          reason: '$why\n${cold.stderr}',
+        );
+        expect(kept.exitCode, cold.exitCode, reason: '$why\n${kept.output}');
+        if (cold.exitCode != 0) {
+          expect(kept.output, contains('nope'), reason: why);
+          continue;
+        }
+        for (final tree in ['kedit.kmod', 'kedit.koutline', 'kedit.klib']) {
+          expect(
+            _sameTree('cold/$tree', 'kept/$tree'),
+            isTrue,
+            reason: '$why: $tree',
+          );
+        }
+        for (final file in ['kedit.unused', 'kedit.excluded']) {
+          expect(
+            _text('kept/$file'),
+            _text('cold/$file'),
+            reason: '$why: $file',
+          );
+        }
+      }
+      expect(await worker.close(), 0);
+      final List<String> all = states(worker);
+      printOnFailure('$all');
+      stderr.writeln(
+        'edits seed=$seed steps=$steps compared, from a kept state: '
+        '${all.where((state) => state == 'module-kept').length}',
+      );
+      expect(all, contains('module-kept'));
     });
   });
 
