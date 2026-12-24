@@ -203,64 +203,111 @@ def included_sources(pod, root, includes):
             found.update({s: True for s in sources if s == named or s.endswith("/" + named)})
     return sorted(found)
 
-# An `#include` by a path that starts with `..`, as `grep -E` reads it.
+# An `#include` by a path that starts with `..`, and any `#include`, as `grep -E` reads them.
 _PARENT_INCLUDE = "^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*\"\\.\\./[^\"]+\""
+_ANY_INCLUDE = "^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*[\"<][^\">]+[\">]"
 
-def outside_directories(root, includes, own = None):
+def _beside(path, name):
+    """The path `name` has when the file `path` includes it, or None out of the repository."""
+    parts = path.split("/")[:-1]
+    for part in name.split("/"):
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+        elif part not in ("", "."):
+            parts.append(part)
+    return "/".join(parts)
+
+def outside_directories(root, includes, own, exists):
     """The directories beside a pod's root that its sources include files of.
 
     Flutter's template for an FFI plugin has its C code in `src/` and one file in `ios/Classes` that
     says `#include "../../src/<plugin>.c"`: a podspec cannot name files outside its directory.
 
+    The walk starts at the pod's own files and follows what each file it reaches includes. A file of
+    `src/` that nothing of the pod includes, such as the test of a vendored library, names nothing,
+    and neither does a line that names a file the source does not have (`#ifdef _WIN32`).
+
     Args:
         root: The pod's root, relative to its repository.
-        includes: `<file>:<line>` for each line of the pod that includes a path starting with `..`,
-            as `grep` printed them.
-        own: The files whose lines count, as a dict; None for all.
+        includes: `<file>:<line>` for each `#include` line that `grep` found.
+        own: The pod's own files, as a dict for lookups.
+        exists: Says whether the source has a file.
 
     Returns:
         The directories, sorted, each without those below it.
     """
-    found = {}
+    names = {}
+    by_basename = {}
     for entry in includes:
         path, _, line = entry.partition(":")
-        if own != None and path not in own:
-            continue
-        parts = path.split("/")[:-1]
-        for part in line.partition("\"")[2].partition("\"")[0].split("/"):
-            if part == "..":
-                if not parts:
-                    break
-                parts.pop()
-            elif part not in ("", "."):
-                parts.append(part)
-        directory = "/".join(parts[:-1])
+        name = line.replace("<", "\"").replace(">", "\"").partition("\"")[2].partition("\"")[0]
+        if path not in names:
+            names[path] = []
+            by_basename.setdefault(path.rpartition("/")[2], []).append(path)
+        names[path].append(name)
+    found = {}
+    todo = [path for path in names if path in own]
+    seen = {path: True for path in todo}
 
-        # `r` itself, the source's top, holds the whole package: no pod means all of it.
-        if directory.startswith("r/") and not (directory + "/").startswith(root + "/"):
-            found[directory] = True
+    # Each file enters `todo` once.
+    for _ in range(len(names) + 1):
+        if not todo:
+            break
+        path = todo.pop()
+        for name in names[path]:
+            target = _beside(path, name)
+            if target and (target in names or exists(target)):
+                directory = target.rpartition("/")[0]
+
+                # `r` itself, the source's top, holds the whole package: no pod means all of it.
+                if directory.startswith("r/") and not target.startswith(root + "/"):
+                    found[directory] = True
+                reached = [target]
+            elif path in own or not target:
+                reached = []
+            else:
+                # By a header search path.
+                reached = [f for f in by_basename.get(name.rpartition("/")[2], []) if f.endswith("/" + name)]
+            for file in reached:
+                if file in names and file not in seen:
+                    seen[file] = True
+                    todo.append(file)
     return [d for d in sorted(found) if not [o for o in found if d.startswith(o + "/")]]
 
-def _add_outside_directories(ctx, grep, files, spec, pods):
+def _grep(ctx, grep, pattern, directories):
+    """The lines of the C-family files below `directories` that match, as `<file>:<line>`.
+
+    A file that cannot be read says nothing: `grep` ends with 2 for it and prints the other lines.
+    """
+    files = ["--include=*." + e for e in C_FAMILY_EXTENSIONS]
+    done = ctx.execute([grep, "-rsHoE"] + files + [pattern] + [d + "/" for d in directories], timeout = 600)
+    if done.return_code not in (0, 1, 2):
+        fail("apple_model: reading the sources of %s failed with exit code %d:\n%s" % (ctx.name, done.return_code, done.stderr))
+    return [line.replace("//", "/", 1) for line in done.stdout.split("\n") if line]
+
+def _add_outside_directories(ctx, grep, spec, pods):
     """Writes `outside_directories` into the pods that have some; returns whether one has."""
     some = False
     for name, pod in pods.items():
         root = spec["deps"][name]["root"]
-        todo, outside, own = [root], [], _own_files(pod, root)
+        if root == "r":
+            # The whole source is the pod's.
+            continue
+        own, outside = _own_files(pod, root), []
+        lines = _grep(ctx, grep, _PARENT_INCLUDE, [root])
 
-        # The pod's own files name the first ones; a file out there can include one of a third directory.
+        # A file out there can include one of a third directory.
         for _ in range(10):
-            done = ctx.execute([grep, "-rHoE"] + files + [_PARENT_INCLUDE] + [d + "/" for d in todo], timeout = 600)
-            if done.return_code not in (0, 1):
-                fail("apple_model: reading the sources of %s failed with exit code %d:\n%s" % (name, done.return_code, done.stderr))
-            lines = [line.replace("//", "/", 1) for line in done.stdout.split("\n") if line]
-            todo = [d for d in outside_directories(root, lines, own) if d not in outside]
-            own = None
-            if not todo:
+            directories = outside_directories(root, lines, own, lambda path: ctx.path(path).exists)
+            new = [d for d in directories if d not in outside]
+            outside = directories
+            if not new:
                 break
-            outside.extend(todo)
+            lines.extend(_grep(ctx, grep, _ANY_INCLUDE, new))
         if outside:
-            pod["outside_directories"] = sorted(outside)
+            pod["outside_directories"] = outside
             some = True
     return some
 
@@ -272,20 +319,14 @@ def _add_included_sources(ctx, spec):
     grep = ctx.which("grep")
     if not pods or not grep:
         return False
-    files = ["--include=*." + e for e in C_FAMILY_EXTENSIONS]
-    done = ctx.execute([grep, "-rHoE"] + files + [_SOURCE_INCLUDE, "r/"], timeout = 600)
-
-    # 1: no line matched.
-    if done.return_code not in (0, 1):
-        fail("apple_model: reading the sources of %s failed with exit code %d:\n%s" % (", ".join(sorted(pods)), done.return_code, done.stderr))
-    includes = {line: True for line in done.stdout.split("\n") if line}.keys()
+    includes = {line: True for line in _grep(ctx, grep, _SOURCE_INCLUDE, ["r"])}.keys()
     some = False
     for name, pod in pods.items():
         included = included_sources(pod, spec["deps"][name]["root"], includes) if includes else []
         if included:
             pod["included_sources"] = included
             some = True
-    return _add_outside_directories(ctx, grep, files, spec, pods) or some
+    return _add_outside_directories(ctx, grep, spec, pods) or some
 
 def pod_source_reproducible(spec, fetch):
     """Whether a source's repository is the same wherever it is fetched.
