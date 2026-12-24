@@ -378,7 +378,11 @@ final class DiskTier {
     try {
       if (File(path).existsSync()) return;
       await tmp.parent.create(recursive: true);
-      await tmp.writeAsBytes([...sha256.convert(value).bytes, ...value]);
+      // Not a list of ints: eight times the size, for what may be 100 MB.
+      final bytes = Uint8List(32 + value.length)
+        ..setAll(0, sha256.convert(value).bytes)
+        ..setAll(32, value);
+      await tmp.writeAsBytes(bytes);
       await tmp.rename(path);
     } on FileSystemException {
       _drop(tmp);
