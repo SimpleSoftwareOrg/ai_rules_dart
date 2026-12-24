@@ -68,25 +68,66 @@ def swiftpm_bundle_name(package_name, target_name):
     """
     return "{package}_{target}.bundle".format(package = package_name, target = target_name)
 
-def swiftpm_list_resource_files(ctx, root, target):
+def _resource_path(root, path, package_dir):
+    """Where a resource is. SwiftPM takes one outside its target's directory, as long as it is in the package.
+
+    Args:
+        root: The target's directory, relative to the repository root.
+        path: The resource's path, relative to `root`, as the model has it.
+        package_dir: The package's directory, relative to the repository root.
+
+    Returns:
+        `struct(ok, path)`: `path` is relative to `root`, with `..` only at its start. `ok` is False
+        for a path outside the package.
+    """
+    ups = 0
+    parts = []
+    for part in path.split("/"):
+        if part == "..":
+            if parts:
+                parts.pop()
+            else:
+                ups += 1
+        elif part not in ("", "."):
+            parts.append(part)
+    relative = "/".join([".."] * ups + parts)
+    full = swiftpm_normalize_relative_path(swiftpm_join_path(root, relative))
+    inside = full.ok and (package_dir == "" or (full.path + "/").startswith(package_dir + "/"))
+    return struct(ok = inside and not path.startswith("/"), path = relative)
+
+def swiftpm_resource_file(root, file):
+    """The path of a file that `swiftpm_list_resource_files` listed, relative to the repository root.
+
+    Args:
+        root: The target's directory, relative to the repository root.
+        file: The file as listed.
+
+    Returns:
+        The path.
+    """
+    return swiftpm_normalize_relative_path(swiftpm_join_path(root, file)).path
+
+def swiftpm_list_resource_files(ctx, root, target, package_dir = ""):
     """Lists the files of a target's resources. For a repository rule.
 
     Args:
         ctx: The repository context, with the package extracted in its directory.
         root: The target's directory, relative to the repository root.
         target: The target's model entry.
+        package_dir: The package's directory, relative to the repository root.
 
     Returns:
-        A dict of each resource's `path` to the list of files under it (relative to `root`; the path
-        itself for a file). A resource that does not exist is absent.
+        A dict of each resource's `path` to the list of files under it (relative to `root`, with `..`
+        at the start for one outside it; the path itself for a file). A resource that does not exist
+        or is outside the package is absent.
     """
     listing = {}
     for resource in target.get("resources", []):
-        relative = swiftpm_normalize_relative_path(resource["path"])
+        relative = _resource_path(root, resource["path"], package_dir)
         if not relative.ok:
             continue
         top = relative.path
-        path = ctx.path(swiftpm_join_path(root, top) or ".")
+        path = ctx.path(swiftpm_resource_file(root, top) or ".")
         if not path.exists:
             continue
         if not path.is_dir:
@@ -98,7 +139,7 @@ def swiftpm_list_resource_files(ctx, root, target):
             if not stack:
                 break
             current = stack.pop()
-            for child in ctx.path(swiftpm_join_path(root, current)).readdir():
+            for child in ctx.path(swiftpm_resource_file(root, current) or ".").readdir():
                 full = swiftpm_join_path(current, child.basename)
                 if child.is_dir:
                     stack.append(full)
@@ -114,7 +155,7 @@ def _lproj_suffix(parts):
             return "/".join(parts[i:])
     return None
 
-def swiftpm_resource_plan(package_name, target_name, root, resources, listing, default_localization = ""):
+def swiftpm_resource_plan(package_name, target_name, root, resources, listing, default_localization = "", package_dir = ""):
     """What the bundle of one target holds.
 
     Stock SwiftPM puts a `process`ed file at the bundle's root, keeping the `<lang>.lproj` directory
@@ -129,6 +170,7 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
             pin resolved; paths relative to `root`).
         listing: What `swiftpm_list_resource_files` returned.
         default_localization: The package's `defaultLocalization`, or "".
+        package_dir: The package's directory, relative to the repository root.
 
     Returns:
         `struct(ok, error, bundle, entries, embeds, info, compiled)`. `compiled` lists the files of a bundle that rules_apple builds (the plan has a compiled kind), or is empty. `entries` is a list of
@@ -142,13 +184,16 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
     compiles = False
     plain_only = ""
     for resource in resources:
+        place = _resource_path(root, resource["path"], package_dir)
+        if not place.ok:
+            return _refuse("resource {path} is outside the package".format(path = repr(resource["path"])))
         files = listing.get(resource["path"])
         if not files:
             return _refuse("resource {path} does not exist or is empty".format(path = repr(resource["path"])))
         rule = resource["rule"]
-        top = swiftpm_normalize_relative_path(resource["path"]).path
+        top = place.path
         for file in files:
-            src = swiftpm_join_path(root, file)
+            src = swiftpm_resource_file(root, file)
             parts = file.split("/")
             unit = ""
             if rule == "embed_in_code":
@@ -187,7 +232,7 @@ def swiftpm_resource_plan(package_name, target_name, root, resources, listing, d
             owner = src
             if unit:
                 key = parts[len(unit.split("/")) - 1]
-                owner = swiftpm_join_path(root, unit)
+                owner = swiftpm_resource_file(root, unit)
             if key in dests and dests[key] != owner:
                 return _refuse("resources {a} and {b} both go to {dest} in the bundle".format(a = repr(dests[key]), b = repr(owner), dest = repr(key)))
             if src in entries:

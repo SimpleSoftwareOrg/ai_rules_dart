@@ -16,7 +16,7 @@ load(":starlark_literal.bzl", "starlark_string_literal")
 load(":swiftpm_binary.bzl", "swiftpm_own_binary_repo_name")
 load(":swiftpm_binary_repo.bzl", "swiftpm_binary_inspect_xcframework")
 load(":swiftpm_paths.bzl", "swiftpm_join_path", "swiftpm_normalize_relative_path")
-load(":swiftpm_resources.bzl", "swiftpm_list_resource_files")
+load(":swiftpm_resources.bzl", "swiftpm_list_resource_files", "swiftpm_resource_file")
 
 visibility(["//flutter/...", "//tests/..."])
 
@@ -204,12 +204,12 @@ def swiftpm_own_plan(ctx, plugin, platform = "ios"):
             target["path"] = swiftpm_join_path(root, target.get("path", ""))
         targets[name] = target
         if target.get("resources"):
-            listed[name] = swiftpm_list_resource_files(ctx, target["path"], target)
+            listed[name] = swiftpm_list_resource_files(ctx, target["path"], target, package_dir = root)
             for files in listed[name].values():
                 for file in files:
-                    owned[swiftpm_join_path(target["path"], file)] = True
+                    owned[swiftpm_resource_file(target["path"], file)] = True
     own["targets"] = targets
-    built = swiftpm_model_own_build(plugin, own, listed, target_suffix = target_suffix, platform = platform)
+    built = swiftpm_model_own_build(plugin, own, listed, target_suffix = target_suffix, platform = platform, package_dir = root)
     if not built.ok:
         fail("flutter.pub plugin {plugin}: {error}.".format(plugin = repr(plugin), error = built.error))
     version_check = spec.get("version_check", "")
