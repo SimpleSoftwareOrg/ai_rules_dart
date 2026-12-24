@@ -9,7 +9,8 @@ import 'dart:math' show Random;
 /// Library `l<i>` imports up to three before it, extends the class, reads the
 /// constant and calls the functions of one of them, and every tenth is in an
 /// import cycle with the next. Some have a part, one of every eight is
-/// generated: it is below [generatedRoot], where the build writes files.
+/// generated: it is below [generatedRoot], where the build writes files. Every
+/// fifth uses a library of `kdep` that `kedit` may list too ([shared]).
 class EditSeries {
   EditSeries(int seed, int libraries) : _random = Random(seed) {
     for (var i = 0; i < libraries; i++) {
@@ -24,6 +25,9 @@ class EditSeries {
   int _shape = 0;
   int _depApi = 0;
   int _depBody = 0;
+  int _sharedBody = 0;
+  int _sharedPart = 0;
+  int _renamed = 0;
   _Library? _broken;
 
   /// Whether `FLAG` is defined: a constant and a conditional import read it.
@@ -31,6 +35,9 @@ class EditSeries {
 
   /// Whether the package has an error, which the next [step] corrects.
   bool get broken => _broken != null;
+
+  /// The files of `kdep` that are sources of `kedit` too.
+  final Set<String> shared = {};
 
   /// The language version of `kedit`.
   String version = '3.8';
@@ -44,6 +51,7 @@ class EditSeries {
     final int i = _libraries.length;
     _libraries.add(
       _Library(
+        name: 'l${'$i'.padLeft(4, '0')}',
         imports: {
           for (var k = 0; k < 3 && i > 0; k++)
             i - 1 - _random.nextInt(i < 12 ? i : 12),
@@ -54,7 +62,8 @@ class EditSeries {
     );
   }
 
-  /// The edits, by name; the ones to the module's own sources come first.
+  /// The edits, by name; the ones to the module's own sources, and to which
+  /// they are, come first.
   static const _own = [
     'body',
     'body',
@@ -69,12 +78,20 @@ class EditSeries {
     'partBody',
     'untouched',
     'error',
-  ];
-  static const _inputs = [
+    'import',
     'part',
     'addFile',
+    'addFile',
+    'addUsedFile',
     'removeFile',
-    'import',
+    'renameFile',
+    'moveFile',
+    'share',
+    'share',
+    'sharedBody',
+    'sharedPart',
+  ];
+  static const _inputs = [
     'depBody',
     'depApi',
     'depShape',
@@ -133,9 +150,23 @@ class EditSeries {
         library.part = !library.part;
       case 'addFile':
         _add();
+      case 'addUsedFile':
+        _add();
+        library.later.add(_libraries.last);
+      case 'renameFile':
+        // Before or after the others, where the compile lists them.
+        library.name = '${_random.nextBool() ? 'a' : 'z'}${_renamed++}';
+      case 'moveFile':
+        // The same URI in another root.
+        library.generated = !library.generated;
       case 'removeFile':
         // The last library has no importer but its partner in a cycle.
-        if (_libraries.length > 2) _libraries.removeLast();
+        if (_libraries.length > 2) {
+          final _Library gone = _libraries.removeLast();
+          for (final _Library other in _libraries) {
+            other.later.remove(gone);
+          }
+        }
         if (!_libraries.contains(_broken)) _broken = null;
       case 'import':
         if (at > 0) {
@@ -144,6 +175,16 @@ class EditSeries {
             library.imports.add(other);
           }
         }
+      case 'share':
+        final String file = const [
+          _sharedFile,
+          _sharedPartFile,
+        ][_random.nextInt(2)];
+        if (!shared.remove(file)) shared.add(file);
+      case 'sharedBody':
+        _sharedBody++;
+      case 'sharedPart':
+        _sharedPart++;
       case 'depBody':
         _depBody++;
       case 'depApi':
@@ -163,8 +204,36 @@ class EditSeries {
   /// The language version of `kdep`: another release of it has another one.
   String get dependencyVersion => newDependency ? '3.8' : '3.6';
 
+  static const _sharedFile = 'kdep/lib/src/shared.dart';
+  static const _sharedPartFile = 'kdep/lib/src/shared_p.dart';
+
   /// The sources of `kdep`, by path.
   Map<String, String> dependency() => {
+    _sharedFile:
+        '''
+part 'shared_p.dart';
+
+class Shared {
+  const Shared([this.size = 5]) : list = const [1];
+
+  final int size;
+  final List<int> list;
+}
+
+const shared = Shared(7);
+
+int sharedBody() {
+  return $_sharedBody;
+}
+''',
+    _sharedPartFile:
+        '''
+part of 'shared.dart';
+
+int sharedPart() {
+  return $_sharedPart;
+}
+''',
     'kdep/lib/kdep.dart':
         '''
 export 'src/shape.dart';
@@ -190,25 +259,24 @@ class Shape {
 ''',
   };
 
-  static String _name(int i) => 'l${'$i'.padLeft(4, '0')}';
-
   /// The sources of `kedit`, by path.
   Map<String, String> sources() {
     final files = <String, String>{
       'kedit/lib/kedit.dart': [
-        for (var i = 0; i < length; i += 3) "export 'src/${_name(i)}.dart';\n",
+        for (var i = 0; i < length; i += 3)
+          "export 'src/${_libraries[i].name}.dart';\n",
       ].join(),
       'kedit/lib/src/when_a.dart': "String when() => 'a';\n",
       'kedit/lib/src/when_b.dart': "String when() => 'b';\n",
     };
     for (final (int i, _Library library) in _libraries.indexed) {
       final root = library.generated ? '$generatedRoot/' : '';
-      final path = '${root}kedit/lib/src/${_name(i)}';
-      files['$path.dart'] = library.text(i, length);
+      final path = '${root}kedit/lib/src/${library.name}';
+      files['$path.dart'] = library.text(i, _libraries);
       if (library.part) {
         files['${path}_p.dart'] =
             '''
-part of '${_name(i)}.dart';
+part of '${library.name}.dart';
 
 int inPart$i() {
   return ${library.partBody};
@@ -222,13 +290,19 @@ int inPart$i() {
 
 class _Library {
   _Library({
+    required this.name,
     required this.imports,
     required this.part,
     required this.generated,
   });
 
+  /// The name of its file.
+  String name;
   final Set<int> imports;
-  final bool generated;
+
+  /// Libraries after it which it calls too.
+  final List<_Library> later = [];
+  bool generated;
   bool part;
   int body = 0;
   int arrow = 0;
@@ -242,20 +316,25 @@ class _Library {
   bool field = false;
   bool broken = false;
 
-  String text(int i, int length) {
+  String text(int i, List<_Library> libraries) {
+    final int length = libraries.length;
     final List<int> before = [
       for (final int j in imports)
         if (j < i) j,
     ]..sort();
     // Library 3 of every ten and the next import each other.
     final int? next = i % 10 == 3 && i + 1 < length ? i + 1 : null;
-    final all = <int>{...before, ?next, if (i % 10 == 4) i - 1};
+    final calls = <int>[
+      ...before,
+      for (final _Library library in later) libraries.indexOf(library),
+    ];
+    final all = <int>{?next, if (i % 10 == 4) i - 1, ...calls};
     final int? up = before.isEmpty ? null : before.last;
     final result = signature == 1 ? 'num' : 'int';
     final more = signature == 2 ? ', [int y = 2]' : '';
     return '''
 import 'package:kdep/kdep.dart';
-${i % 9 == 2 ? "import 'when_a.dart' if (FLAG) 'when_b.dart';\n" : ''}${[for (final int j in all) "import '${j.isEven ? 'package:kedit/src/' : ''}${EditSeries._name(j)}.dart';\n"].join()}${part ? "part '${EditSeries._name(i)}_p.dart';\n" : ''}
+${i % 5 == 1 ? "import 'package:kdep/src/shared.dart';\n" : ''}${i % 9 == 2 ? "import 'when_a.dart' if (FLAG) 'when_b.dart';\n" : ''}${[for (final int j in all) "import '${j.isEven ? 'package:kedit/src/' : ''}${libraries[j].name}.dart';\n"].join()}${part ? "part '${name}_p.dart';\n" : ''}
 ${'// A comment.\n' * comments}
 class K$i extends ${up == null ? 'Shape' : 'K$up with M$up'} {
   ${up == null ? 'const K$i();' : 'K$i();'}
@@ -284,13 +363,13 @@ const bool flag$i = ${i % 7 == 1 ? "bool.fromEnvironment('FLAG')" : 'false'};
 
 $result f$i(int x$more) {
   num sum = K$i().m$i(x) + depFn(x) + depCount([x]) + $body;
-${[for (final int j in before) '  sum += f$j(x) + E$j.values.length;\n'].join()}${next == null ? '' : '  if (x < 0) sum += c$next;\n'}${part ? '  sum += inPart$i();\n' : ''}  return sum.toInt();
+${[for (final int j in calls) '  sum += f$j(x) + E$j.values.length;\n'].join()}${next == null ? '' : '  if (x < 0) sum += c$next;\n'}${part ? '  sum += inPart$i();\n' : ''}  return sum.toInt();
 }
 
 int a$i() => $arrow + c$i;
 
 var inferred$i = f$i(1);
-${up == null ? '' : 'var also$i = inferred$up;\n'}${i % 9 == 2 ? 'String when$i() => when();\n' : ''}
+${up == null ? '' : 'var also$i = inferred$up;\n'}${i % 9 == 2 ? 'String when$i() => when();\n' : ''}${i % 5 == 1 ? 'const own$i = [Shared(), shared, Shared($values)];\n' : ''}
 extension X$i on K$i {
   int ext$i() => a$i()${extension ? ' + 1' : ''};
 ${extension ? '\n  int more$i() => 2;\n' : ''}}

@@ -1591,7 +1591,8 @@ Both run as persistent workers that keep state between requests:
   that import them, directly or not (an edit inside a block body leaves even
   those), and writes the same bytes as a compile from scratch. Every input
   but the module's own sources must be as it was (the dependency outlines,
-  the SDK, the options and the list of sources), or the module starts over.
+  the SDK and the options) and none of its files may be gone or renamed, or the
+  module starts over. A new file is one that changed.
   A module that has a class with `@pragma('track-creation-locations')`, or a
   mixin with an `external` instance member (`@Native`), always compiles whole,
   and so does a module whose compile of what changed reports an error (see
@@ -1621,10 +1622,11 @@ Both run as persistent workers that keep state between requests:
   100 sources or more only while you edit it. A worker's first compile of the
   module is a compile of the whole; so is the second, which also gives the
   module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
-  Flutter one); from the third on it compiles only what changed. A changed
-  dependency, option or list of sources starts that over; a build that compiles
-  every module once keeps nothing. An error is always that of a compile of the
-  whole module: when the compile of what changed reports one, the worker compiles
+  Flutter one); from the third on it compiles only what changed, new files
+  included. A changed dependency or option, or a file that is gone or renamed,
+  starts that over; a build that compiles every module once keeps nothing.
+  An error is always that of a compile of the whole
+  module: when the compile of what changed reports one, the worker compiles
   the whole module in the same request and answers with that alone. A build with
   an error so takes about as long as one that keeps nothing (0.3 s for 100 Dart
   files, 0.4 to 0.6 s for a Flutter app of 300 libraries), and 0.5 s longer in an

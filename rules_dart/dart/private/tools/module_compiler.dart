@@ -1231,8 +1231,10 @@ class Compiler {
   /// Why a kept module was dropped, for the timing line of its next request.
   final Map<String, String> _droppedModules = {};
 
-  /// The modules that left a library out, by `--output`, with the key they
-  /// did it under: they are compiled on the shared state while it holds.
+  /// The modules that left a library out, by `--output`, with the
+  /// [_moduleKey] and the [_ownKey] they did it under: they are compiled on
+  /// the shared state while both hold. The first alone does not tell that a
+  /// file they import has come.
   final Map<String, String> _unkeepable = {};
 
   void _drop(String key, String reason) {
@@ -2053,7 +2055,7 @@ class Compiler {
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       // A module that leaves a library out compiles twice, which a kept
       // state does not do: it is compiled as every other module is.
-      if (_unkeepable[moduleId] == moduleKey ||
+      if (_unkeepable[moduleId] == '$moduleKey $ownKey' ||
           !_worthKeeping(moduleId, moduleKey, r)) {
         moduleId = null;
       }
@@ -2100,7 +2102,10 @@ class Compiler {
       moduleBytes = taken?.bytes ?? 0;
       rssBefore = ProcessInfo.currentRss;
       String? why = _droppedModules.remove(moduleId);
-      if (previous != null && previous.key != moduleKey) {
+      final Set<Uri> uris = r.sources.toSet();
+      if (previous != null &&
+          (previous.key != moduleKey ||
+              !previous.continuesWith(uris, sourceDigests))) {
         why = _inputsReason;
         moduleBytes = 0;
         if (depEditSeed && previous.ownKey != ownKey) {
@@ -2115,7 +2120,8 @@ class Compiler {
           await addChangedLibraryUris(previous, seedChanged);
         }
       } else if (previous != null) {
-        module = previous;
+        // A new source is one that changed: the state may know another file by
+        // its URI, of another root.
         for (final MapEntry(key: String path, value: String digest)
             in sourceDigests.entries) {
           if (previous.sources[path] == digest) continue;
@@ -2123,6 +2129,12 @@ class Compiler {
           addChangedPath(path, changed);
         }
         await addChangedLibraryUris(previous, changed);
+        if (await _dependencyHasOneOf(changed, previous.state, outlines)) {
+          why = _dependencySourceReason;
+          moduleBytes = 0;
+        } else {
+          module = previous;
+        }
       }
       if (timing != null) {
         timing.fact('state', module != null ? 'module-kept' : 'module-fresh');
@@ -2239,6 +2251,17 @@ class Compiler {
           trackNeededDillLibraries: true,
         );
       }
+      if (moduleId == null &&
+          leftOut.isEmpty &&
+          kept != null &&
+          _takesPartOfDependency(entryPoints, state, outlines)) {
+        _drop(
+          stateKey,
+          'dependency-part: a source is a part of a library that a dependency '
+          'defines',
+        );
+        return await _compile(r, digests, log, mode: mode);
+      }
       if (moduleId == null) {
         _states[stateKey] = state;
         while (_states.length > _maxStates) {
@@ -2354,6 +2377,20 @@ class Compiler {
             return await _compile(r, digests, log);
           }
         }
+        // A file that is a part of two libraries is an error, which the front end
+        // does not find when it reused one of them.
+        final parts = <Uri>{};
+        for (final Library library in own) {
+          for (final Uri part in _filesOf(library, fileOf).skip(1)) {
+            if (parts.add(_collapseSlashes(part))) continue;
+            _dropModule(
+              moduleId!,
+              'part-of-two: $part is a part of two libraries; compiled again '
+              'from a fresh state',
+            );
+            return await _compile(r, digests, log);
+          }
+        }
         _carryMetadata(component, module.metadata, module.libraries, reused);
         timing?.fact('reused', reused.length);
       }
@@ -2426,7 +2463,7 @@ class Compiler {
           return 1;
         }
         if (bad.isNotEmpty && moduleId != null) {
-          _keepNoMore(moduleId, moduleKey!);
+          _keepNoMore(moduleId, '$moduleKey $ownKey');
           return await _compile(r, digests, log, mode: _Mode.shared);
         }
         if (bad.isNotEmpty) {
@@ -2668,7 +2705,7 @@ class Compiler {
                 (state.options.target! as _ReusedAsWritten).hasExternalInMixin,
               ) ||
               r.trackWidgetCreation && own.any(_addsCreationLocation))) {
-        _keepNoMore(r.output!, moduleKey);
+        _keepNoMore(r.output!, '$moduleKey $ownKey');
         moduleId = null;
       } else if (moduleId == null) {
         // A mistyped import, say, is corrected: it can be kept again.
@@ -2766,6 +2803,7 @@ class Compiler {
           _ModuleState(
             moduleKey!,
             state,
+            r.sources.toSet(),
             sourceDigests!,
             Set.identity()..addAll(own),
             needed,
@@ -3099,6 +3137,7 @@ class Compiler {
       return _ModuleState(
         moduleKey,
         state,
+        r.sources.toSet(),
         sourceDigests,
         Set.identity()..addAll(own),
         needed,
@@ -3487,7 +3526,59 @@ class Compiler {
 
   static const _inputsReason =
       "module-inputs: an input other than the module's own sources changed (a "
-      'dependency, the SDK, an option or the list of sources)';
+      'dependency, the SDK, an option) or one of its sources is gone';
+
+  static const _dependencySourceReason =
+      'dependency-source: a file that changed or is new is one of a library '
+      'that a dependency defines';
+
+  /// Whether one of [files] belongs to a library that one of [outlines]
+  /// defines.
+  ///
+  /// Two targets may list the same file. A module takes the library of its
+  /// dependency then, and never reads the file. The front end does read it once
+  /// it is told that the file changed, and compiles the library again.
+  Future<bool> _dependencyHasOneOf(
+    Set<Uri> files,
+    fe.InitializedCompilerState state,
+    List<Uri> outlines,
+  ) async {
+    if (files.isEmpty) return false;
+    final Uri Function(Uri) fileOf = await _fileOf(state);
+    return outlines.any(
+      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
+        (Library library) =>
+            files.contains(_collapseSlashes(library.importUri)) ||
+            _filesOf(
+              library,
+              fileOf,
+            ).any((Uri uri) => files.contains(_collapseSlashes(uri))),
+      ),
+    );
+  }
+
+  /// Whether one of [entryPoints] is a part of a library that one of
+  /// [outlines] defines.
+  ///
+  /// The front end finds a part without its library there, which the module
+  /// leaves out. Once it has compiled against the dependency it takes the
+  /// library in its place, and says nothing.
+  static bool _takesPartOfDependency(
+    List<Uri> entryPoints,
+    fe.InitializedCompilerState state,
+    List<Uri> outlines,
+  ) {
+    final Set<Uri> entries = entryPoints.toSet();
+    return outlines.any(
+      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
+        (Library library) => library.parts.any(
+          (LibraryPart part) =>
+              entries.contains(library.importUri.resolve(part.partUri)) ||
+              entries.contains(library.fileUri.resolve(part.partUri)),
+        ),
+      ),
+    );
+  }
 
   String get _evictedReason =>
       'module-evicted: other kept modules came since and the worker keeps up '
@@ -3499,8 +3590,8 @@ class Compiler {
     targetLabel: r.label.isNotEmpty ? r.label : (r.output ?? ''),
   );
 
-  /// Compiles the module [id] as every other module is until its [key]
-  /// changes, or until it turns out that it can be kept.
+  /// Compiles the module [id] as every other module is until its [key] (see
+  /// [_unkeepable]) changes, or until it turns out that it can be kept.
   void _keepNoMore(String id, String key) {
     _unkeepable[id] = key;
     while (_unkeepable.length > _maxDropped) {
@@ -5848,14 +5939,21 @@ enum _Mode { auto, shared }
 /// one the last compile made, so the module, outline and digests it writes
 /// are byte-identical to a compile from a fresh state.
 ///
-/// The state is kept by [key]: every argument of the request, the sources
-/// and their files, the digests of the platform, the package config and
-/// each dependency outline, and each dependency's index. When any of those
-/// changes, the module starts over from a fresh state; so it does when the
-/// previous request failed, threw or left a library out, and when the front
-/// end reused a library whose source changed. A module that leaves a
-/// library out (it compiles twice) is compiled on the shared state while its
-/// key holds.
+/// The state is kept by [key]: every argument of the request but those that
+/// list the module's own sources, the digests of the platform, the package
+/// config and each dependency outline, and each dependency's index. When any
+/// of those changes, the module starts over from a fresh state; so it does
+/// when one of its sources is gone ([continuesWith]), when the previous request
+/// failed, threw or left a library out, and when the front end reused a library
+/// whose source changed. A module that leaves a library out (it compiles twice)
+/// is compiled on the shared state until it leaves none out.
+///
+/// A new source is one that changed. No library the state has can depend on a
+/// file that was not there, as one that names a missing file is an error or is
+/// left out, and neither leaves a state. What else a compile takes from the
+/// list of sources (the entry points, the files it may read, the digests and
+/// name shards it writes, which dependency may have a source of it) it reads
+/// from the request, never from the state.
 ///
 /// The compile that made a library also wrote into it, after its types were
 /// inferred, and the next compile takes the library as it then is. This is all
@@ -5900,6 +5998,7 @@ class _ModuleState {
   _ModuleState(
     this.key,
     this.state,
+    this.uris,
     this.sources,
     this.libraries,
     this.needed,
@@ -5921,11 +6020,16 @@ class _ModuleState {
   /// by each source.
   final bool seeded;
 
-  /// What the module's compile depends on but its own sources.
+  /// What the module's compile depends on but its own sources, and which they
+  /// are.
   final String key;
 
-  /// [key] without the dependency outlines (see [_ownKey]).
+  /// [key] without the dependency outlines, with the list of sources (see
+  /// [_ownKey]).
   final String ownKey;
+
+  /// The URI of each of the module's sources.
+  final Set<Uri> uris;
 
   final fe.InitializedCompilerState state;
 
@@ -5939,6 +6043,16 @@ class _ModuleState {
   /// The dependency outlines the module's compiles needed, as the
   /// unused-inputs list counts them.
   final Set<Uri?> needed;
+
+  /// Whether the state can compile the module of the sources [uris], in the
+  /// files [digests] names. It can with a source more, which is one that
+  /// changed. It cannot with one less: the front end still has the library, and
+  /// whoever imports it compiles. Nor, if [seeded], with another list, as its
+  /// entry points are the libraries it had.
+  bool continuesWith(Set<Uri> uris, Map<String, String> digests) =>
+      uris.containsAll(this.uris) &&
+      sources.keys.every(digests.containsKey) &&
+      (!seeded || uris.length == this.uris.length);
 
   /// The metadata the last compile wrote its libraries with (see
   /// [_carryMetadata]).
@@ -6034,6 +6148,16 @@ void _carryMetadata(
 /// [path] with forward slashes, as a key the same on every host.
 String _posix(String path) => path.replaceAll(r'\', '/');
 
+/// The arguments that say which the module's sources are, and what is written
+/// of each. Each takes a value.
+const _sourceListOptions = {
+  '--source',
+  '--input-source',
+  '--own-source-file',
+  '--library-digest',
+  '--name-shards',
+};
+
 /// The key of a kept module (see [_ModuleState.key]).
 String _moduleKey(
   Request r,
@@ -6047,16 +6171,13 @@ String _moduleKey(
     ..write('\u0000');
   // What a test says of the worker's memory is not an input of the compile.
   for (var i = 0; i < r.arguments.length; i++) {
-    if (r.arguments[i] == '--rss-mb-for-test') {
+    if (r.arguments[i] == '--rss-mb-for-test' ||
+        _sourceListOptions.contains(r.arguments[i])) {
       i++;
       continue;
     }
     add(_posix(r.arguments[i]));
   }
-  add('sources');
-  r.sources.forEach(add);
-  add('files');
-  r.inputSources.map(_posix).forEach(add);
   add('state');
   add(r.stateKey);
   add('digests');
