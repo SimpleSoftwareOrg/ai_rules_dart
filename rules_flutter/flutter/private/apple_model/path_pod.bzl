@@ -1,6 +1,6 @@
-"""Targets of the pods of a plugin of the workspace: a Flutter plugin the app takes by `path:`.
+"""Targets of the pods of the workspace: of a Flutter plugin the app takes by `path:`, or of a pod its Podfile does.
 
-The plugin's own `BUILD.bazel` calls `flutter_ios_plugin_pods()` of the pin's `@apple_model//:defs.bzl`,
+The `BUILD.bazel` of the plugin's or the pod's directory calls `flutter_ios_plugin_pods()` of the pin's `@apple_model//:defs.bzl`,
 which calls `path_pod_targets` here with what the pin holds for the plugin's directory. The targets are
 those of every other pod (`pod_library` of `targets.bzl`, the same flags, module maps, `Info.plist`
 files and linkage), over the plugin's own files: they are files of this package, so that an edit of
@@ -16,6 +16,7 @@ directory at every `pod install` (`Installer::PodSourceInstaller`, for a local p
 not run a script in the workspace.
 """
 
+load(":flags.bzl", "in_root")
 load(":hub.bzl", "apple_model_error")
 load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL", "pod_store")
 load(":targets.bzl", "pod_library")
@@ -96,8 +97,8 @@ def disk_check(pod, root, pin_command):
         One line per refusal, for the error of the pod's library: files the model lists that are not
         on disk, and files beside the pod's sources that it does not list.
     """
-    on_disk = native.glob([root + "/**"], allow_empty = True)
-    files = {path.removeprefix(root + "/"): True for path in on_disk}
+    on_disk = native.glob([in_root(root, "**")], allow_empty = True)
+    files = {path.removeprefix(in_root(root, "")): True for path in on_disk}
     listed = _listed(pod)
     missing = []
     for path in sorted(listed):
@@ -168,14 +169,14 @@ def path_pod_targets(name, spec, pin_command, visibility = None):
     if spec == None:
         apple_model_error(
             name = name,
-            message = "apple_model: //%s calls flutter_ios_plugin_pods(), and the pin has no pod of this directory: the plugin is not in it, or has no podspec. %s Or take the call out." % (native.package_name(), pin_command),
+            message = "apple_model: //%s calls flutter_ios_plugin_pods(), and the pin has no pod of this directory: no plugin and no pod of the Podfile is taken from it by path, or it has no podspec. %s Or take the call out." % (native.package_name(), pin_command),
             tags = ["manual"],
         )
         return
     for pod_name, pod in spec["pods"].items():
         root = spec["deps"][pod_name]["root"]
         layout = pod_store(pod_name, pod, spec["model"])
-        links = {path: root + "/" + target for path, target in layout.links.items()}
+        links = {path: in_root(root, target) for path, target in layout.links.items()}
         outs = sorted(links) + sorted(layout.files)
         path_pod_store(
             name = pod_name + ".store",

@@ -264,6 +264,21 @@ What it needs:
   file list as CocoaPods matched it; stock builds a new file only after `pod install`, and these rules
   only after a new pin.
 
+### A pod of the app's own directory
+
+A pod the Podfile takes by `:path` (`pod 'LocalKit', :path => 'LocalKit'`) is built the same way. Its package is the
+directory of its podspec, `ios/LocalKit`, with the same `BUILD.bazel`:
+
+```starlark
+load("@apple_model//:defs.bzl", "flutter_ios_plugin_pods")
+
+flutter_ios_plugin_pods()
+```
+
+The runner's code imports the module with no further line, as every pod of the Podfile's `Runner` target is linked into
+the app. The podspec needs a directory of its own under the app's directory: not `ios/` itself, which holds the
+runner's files too. After a file is added, removed or renamed, pin again. `e2e/ios_mixed` has one.
+
 What the refusals mean. Each names the plugin or pod and stops the build at analysis; a pin that holds a
 plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it again.
 
@@ -275,8 +290,10 @@ plugin it cannot build still loads, so `bazel run //:apple_pin` runs to write it
 | the plugin is a `<kind>` dependency of the app | only hosted, git, `path:` and Flutter SDK plugins are built from the model | take it from a pub server or git, or by `path:` from a checkout under the app's directory, and pin again |
 | the plugin, a plugin of the Flutter SDK, comes from `<dir>`, which is not the SDK's `packages/<name>` | the pin wrote the plugin's directory under no `flutter:` root, or with a `..` part that leads out of it | pin again with the Flutter SDK the app's `flutter pub get` ran with |
 | the pod of a plugin of the Flutter SDK has a prepare_command | its pod is built from the SDK's own files, where the rules run no script | build the app with stock tooling, or see [Pods with scripts](ios-pods-from-model.md#pods-with-scripts) |
-| the pod is of the plugin in `<dir>`, ... and is built in that package, which has no BUILD file | its targets are declared in its own package | write the `BUILD.bazel` above |
-| `//<dir>` calls `flutter_ios_plugin_pods()`, and the pin has no pod of this directory | the directory is not a plugin of the app the model holds, or has no podspec | pin again, or take the call out |
+| the pod `<name>` of the Podfile comes from `<dir>`, outside the app's directory | the pin sees only the app's directory | move it under the app's directory, change its `:path`, pin again |
+| the podspec of the pod `<name>` is in `<dir>`, which holds the app's own files too | a pod is a package of its own | move the podspec and its files into a directory of their own |
+| the pod is of `<dir>`, ... and is built in that package, which has no BUILD file | its targets are declared in its own package | write the `BUILD.bazel` above |
+| `//<dir>` calls `flutter_ios_plugin_pods()`, and the pin has no pod of this directory | the directory is neither a plugin's nor a pod's the model holds, or has no podspec | pin again, or take the call out |
 | the model lists files of it that are not on disk | a source was removed or renamed after the pin | pin again |
 | files beside its sources are not in the model, so they would not be built | a Swift, Objective-C, C or C++ file or header was added after the pin | pin again |
 | its podspec has a `prepare_command` or `script_phases` | CocoaPods runs it at `pod install` or during the build; the rules do not run it in the workspace or at compile time | see [Pods with scripts](ios-pods-from-model.md#pods-with-scripts) (do what it does or use an overlay, Bazel library, or build hook) |
@@ -308,5 +325,5 @@ Dart dependencies, so a plugin that only the integration tests import is not reg
   `ios/Flutter/Flutter.podspec`, and on the first run its build phases into `Runner.xcodeproj`.
 - **iOS only and refused features:** `apple_model` is iOS only (macOS hybrid is unsupported). For which
   plugin and pod sources build (hosted, git, `app:` `path:`, and Flutter SDK plugins yes; pods of the
-  app's own directory no) and the full list of refused Podfile and pod features, see
+  app's own directory yes) and the full list of refused Podfile and pod features, see
   [Limits in `ios-pods-from-model.md`](ios-pods-from-model.md#limits).

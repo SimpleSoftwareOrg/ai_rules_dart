@@ -19,7 +19,7 @@ load("@rules_cc//cc:objc_import.bzl", "objc_import")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_swift//mixed_language:mixed_language_library.bzl", "mixed_language_library")
 load("@rules_swift//swift:swift.bzl", "swift_interop_hint", "swift_library")
-load(":flags.bzl", "by_configuration", "cc_words", "extension_of", "is_c_family", "make_word", "pod_flags")
+load(":flags.bzl", "by_configuration", "cc_words", "extension_of", "in_root", "is_c_family", "make_word", "pod_flags")
 load(":hub.bzl", "apple_model_error")
 load(":store.bzl", "APPLE_MODEL_SCRIPTS_DOC_URL")
 
@@ -28,9 +28,9 @@ def _files(root, paths):
     out = []
     for path in paths:
         if path.endswith("/"):
-            out.extend(native.glob([root + "/" + path + "**"], allow_empty = True))
+            out.extend(native.glob([in_root(root, path + "**")], allow_empty = True))
         else:
-            out.append(root + "/" + path)
+            out.append(in_root(root, path))
     return out
 
 def _bundle_id(name):
@@ -107,19 +107,19 @@ def _vendored(name, pod, root, cannot, extra_tags = []):
         rule = apple_dynamic_xcframework_import if "dynamic" in linkages else apple_static_xcframework_import
         rule(name = target, xcframework_imports = _files(root, [xc["path"] + "/"]), tags = extra_tags)
         deps.append(":" + target)
-        module_maps.extend(native.glob([root + "/" + xc["path"] + "/*/*.framework/Modules/*.modulemap"], allow_empty = True))
+        module_maps.extend(native.glob([in_root(root, xc["path"] + "/*/*.framework/Modules/*.modulemap")], allow_empty = True))
     for kind, rule in (("static_frameworks", apple_static_framework_import), ("dynamic_frameworks", apple_dynamic_framework_import)):
         for path in vendored[kind]:
             target = "%s.framework.%s" % (name, _basename(path, ".framework"))
             rule(name = target, framework_imports = _files(root, [path + "/"]), tags = extra_tags)
             deps.append(":" + target)
-            module_maps.extend(native.glob([root + "/" + path + "/Modules/*.modulemap"], allow_empty = True))
+            module_maps.extend(native.glob([in_root(root, path + "/Modules/*.modulemap")], allow_empty = True))
     if module_maps:
         swift_interop_hint(name = name + ".modules.hint", suppressed = True, tags = extra_tags)
         objc_library(name = name + ".modules", hdrs = module_maps, aspect_hints = [":" + name + ".modules.hint"], tags = extra_tags)
         deps.append(":" + name + ".modules")
     if vendored["static_libraries"]:
-        objc_import(name = name + ".archives", archives = [root + "/" + a for a in vendored["static_libraries"]], tags = extra_tags)
+        objc_import(name = name + ".archives", archives = [in_root(root, a) for a in vendored["static_libraries"]], tags = extra_tags)
         deps.append(":" + name + ".archives")
     if vendored["dynamic_libraries"]:
         cannot.append("it ships dynamic libraries (vendored_libraries): " + ", ".join(vendored["dynamic_libraries"]))
@@ -205,10 +205,10 @@ def pod_library(name, pod, model, store, visibility = None, tags = []):
     module = build["module_name"]
 
     non_arc = {s: True for s in pod["non_arc_sources"] if extension_of(s) in ("m", "mm")}
-    swift_srcs = [root + "/" + s for s in pod["sources"] if extension_of(s) == "swift"]
-    clang_srcs = [root + "/" + s for s in pod["sources"] if is_c_family(s) and s not in non_arc]
-    non_arc_srcs = [root + "/" + s for s in pod["sources"] if s in non_arc]
-    headers = [root + "/" + h for h in pod["headers"]["all"]]
+    swift_srcs = [in_root(root, s) for s in pod["sources"] if extension_of(s) == "swift"]
+    clang_srcs = [in_root(root, s) for s in pod["sources"] if is_c_family(s) and s not in non_arc]
+    non_arc_srcs = [in_root(root, s) for s in pod["sources"] if s in non_arc]
+    headers = [in_root(root, h) for h in pod["headers"]["all"]]
     public = list(store.public)
     private = list(store.private)
 
@@ -236,7 +236,7 @@ def pod_library(name, pod, model, store, visibility = None, tags = []):
     # dependents find it on the include path.
     module_map = store.module_map[0] if store.module_map else None
     if not module_map and pod.get("module_map"):
-        module_map = root + "/" + pod["module_map"]
+        module_map = in_root(root, pod["module_map"])
 
     mixed = bool(swift_srcs) and bool(clang_srcs or non_arc_srcs or public)
     if mixed and flags.has_cxx and (flags.cxx or flags.c_std):
@@ -272,7 +272,7 @@ def pod_library(name, pod, model, store, visibility = None, tags = []):
     swift_features = ["swift.propagate_generated_module_map"]
 
     # Sources that others include (`pod_source.bzl`): inputs of their compiles, as headers are.
-    included = [root + "/" + s for s in pod.get("included_sources", [])]
+    included = [in_root(root, s) for s in pod.get("included_sources", [])]
     link = dict(
         sdk_frameworks = pod["frameworks"],
         weak_sdk_frameworks = pod["weak_frameworks"],

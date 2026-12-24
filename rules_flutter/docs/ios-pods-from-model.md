@@ -368,8 +368,9 @@ new version of a pod may come only from git.
   `prepare_command`; [details](apple-model.md#a-plugin-of-the-flutter-sdk-integration_test)): **yes**.
 - **Git plugins** (`git:` in `pubspec.lock`, including `dependency_overrides` to git; fetched once per
   `(url, resolved-ref)` commit without submodules): **yes**.
-- **Pods of the app's own directory** (local pods in `ios/Podfile` that are not a plugin of
-  `pubspec.lock`): **no** (refused).
+- **Pods of the app's own directory** (`pod 'LocalKit', :path => 'LocalKit'` in `ios/Podfile`, with
+  `flutter_ios_plugin_pods()` in the `BUILD.bazel` beside the podspec;
+  [setup](apple-model.md#a-pod-of-the-apps-own-directory)): **yes**. (Outside the app's directory: refused.)
 
 **Refused pod and Podfile features** (refused at extension load or pod-target analysis, naming the pod or
 reason; pod-target refusals carry the tag `rdf-unsupported` and
