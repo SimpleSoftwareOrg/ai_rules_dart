@@ -8,6 +8,7 @@
 /// the bytes are the committed ones.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -71,6 +72,7 @@ final ArgParser _parser = ArgParser()
 Future<int> applePin(
   List<String> args, {
   Map<String, String>? environment,
+  List<Stream<ProcessSignal>>? stopSignals,
 }) async {
   final Map<String, String> env = environment ?? Platform.environment;
   try {
@@ -98,7 +100,20 @@ Future<int> applePin(
     final String out = p.join(app.dir, options.option('out'));
     final String target = options.option('target')!;
     if (options.flag('check')) return _check(app, out, target);
-    return await _pin(app, out, target, options, env);
+    return await _pin(
+      app,
+      out,
+      target,
+      options,
+      env,
+      stopSignals ??
+          [
+            if (!Platform.isWindows) ...[
+              ProcessSignal.sigint.watch(),
+              ProcessSignal.sigterm.watch(),
+            ],
+          ],
+    );
   } on PinException catch (e) {
     stderr.writeln('apple_pin: ${e.message}');
     return 1;
@@ -143,6 +158,7 @@ Future<int> _pin(
   String target,
   ArgResults options,
   Map<String, String> env,
+  List<Stream<ProcessSignal>> stopSignals,
 ) async {
   final String name = p.basename(out);
   final String? toolDirEnv = env['APPLE_PIN_TOOL_DIR'];
@@ -230,8 +246,27 @@ Future<int> _pin(
   final String? pluginList = swiftpmPlugins.isEmpty
       ? null
       : app.turnSwiftPackageManagerOn();
+  final String? pluginsRead = _textOf(app.pluginsFile);
+  final stopped = Completer<String>();
+  final signals = <StreamSubscription<ProcessSignal>>[
+    for (final Stream<ProcessSignal> signals in stopSignals)
+      signals.listen((signal) {
+        if (!stopped.isCompleted) {
+          stopped.completeError(PinException('stopped by $signal'));
+        }
+      }),
+  ];
   try {
-    final newModel = File(await run.run(mode, scratch));
+    // A signal ends the wait, and the plugin list below is put back before the tool exits.
+    final newModel = File(
+      await Future.any([run.run(mode, scratch), stopped.future]),
+    );
+    if (_textOf(app.pluginsFile) != pluginsRead) {
+      throw PinException(
+        '${app.pluginsFile}, which says what CocoaPods installs, changed while this pin ran: another '
+        'pin or `flutter pub get` of this app ran beside it. The model stays as it was; pin again',
+      );
+    }
     final newLock = File(p.join(p.dirname(newModel.path), 'Podfile.lock'));
     // The scratch directory was empty: both files are what this run wrote.
     if (!newModel.existsSync() || !newLock.existsSync()) {
@@ -324,12 +359,25 @@ Future<int> _pin(
       );
     }
     return 0;
+  } on PinException {
+    // `pod install` may have rewritten it, for a model that is not kept.
+    if (lockBefore != null) lock.writeAsBytesSync(lockBefore);
+    rethrow;
   } finally {
-    if (pluginList != null) {
+    for (final signal in signals) {
+      unawaited(signal.cancel());
+    }
+    // Not over what somebody else wrote meanwhile.
+    if (pluginList != null && _textOf(app.pluginsFile) == pluginsRead) {
       File(app.pluginsFile).writeAsStringSync(pluginList);
     }
     scratch.deleteSync(recursive: true);
   }
+}
+
+String? _textOf(String path) {
+  final file = File(path);
+  return file.existsSync() ? file.readAsStringSync() : null;
 }
 
 String _sha(List<int>? bytes) =>

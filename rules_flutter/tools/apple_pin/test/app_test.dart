@@ -225,8 +225,12 @@ void main() {
       return list;
     }
 
-    /// Pins with a `bundle` that keeps the plugin list CocoaPods would read.
-    Future<Map<String, Object?>> listThePodfileReads() async {
+    /// Pins with a `bundle` that keeps the plugin list CocoaPods would read, then runs [then].
+    Future<Map<String, Object?>> listThePodfileReads({
+      String then = '',
+      int exitCode = 0,
+      List<Stream<ProcessSignal>>? stopSignals,
+    }) async {
       for (final dir in ['ios', 'ios-release']) {
         Directory(
           p.join(
@@ -246,6 +250,7 @@ void main() {
 #!/bin/bash
 [ "\$1" = exec ] || exit 0
 cp "$_app/.flutter-plugins-dependencies" "$seen"
+$then
 while [ \$# -gt 0 ]; do
   case "\$1" in --out | --lock-out) echo '{}' > "\$2" ;; esac
   shift
@@ -255,6 +260,7 @@ done
       _write(p.join(_root.path, 'tool', 'pin.rb'), '');
       final int code = await applePin(
         ['--local', '--app', 'app'],
+        stopSignals: stopSignals,
         environment: {
           ..._env,
           'APPLE_PIN_TOOL_DIR': p.join(_root.path, 'tool'),
@@ -263,7 +269,7 @@ done
           'TMPDIR': _root.path,
         },
       );
-      expect(code, 0);
+      expect(code, exitCode);
       return jsonDecode(File(seen).readAsStringSync()) as Map<String, Object?>;
     }
 
@@ -277,6 +283,52 @@ done
       });
       // What `flutter pub get` wrote is back.
       expect(list().readAsStringSync(), before);
+    });
+
+    test('a pin that is stopped puts the plugin list back', () async {
+      final String before = writeMixedApp();
+      final String model = File(
+        p.join(_app, 'apple_model.json'),
+      ).readAsStringSync();
+      final seen = File(p.join(_root.path, 'seen.json'));
+      Future<ProcessSignal> stopWhenCocoaPodsRuns() async {
+        while (!seen.existsSync()) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        return ProcessSignal.sigterm;
+      }
+
+      await listThePodfileReads(
+        then: 'sleep 2',
+        exitCode: 1,
+        stopSignals: [Stream.fromFuture(stopWhenCocoaPodsRuns())],
+      );
+      expect(list().readAsStringSync(), before);
+      expect(
+        File(p.join(_app, 'apple_model.json')).readAsStringSync(),
+        model,
+      );
+    });
+
+    test('a pin writes nothing when another one changed the plugin list beside it', () async {
+      final String before = writeMixedApp();
+      final String model = File(
+        p.join(_app, 'apple_model.json'),
+      ).readAsStringSync();
+      _write(p.join(_root.path, 'other.json'), before);
+      final lock = File(p.join(_app, 'ios', 'Podfile.lock'));
+      final String lockBefore = lock.readAsStringSync();
+      await listThePodfileReads(
+        then:
+            'cp "${p.join(_root.path, 'other.json')}" "$_app/.flutter-plugins-dependencies"; echo other > "$_app/ios/Podfile.lock"',
+        exitCode: 1,
+      );
+      expect(
+        File(p.join(_app, 'apple_model.json')).readAsStringSync(),
+        model,
+      );
+      expect(list().readAsStringSync(), before);
+      expect(lock.readAsStringSync(), lockBefore);
     });
 
     test('without the file, or with SwiftPM off in the pubspec, every plugin stays a pod', () async {
