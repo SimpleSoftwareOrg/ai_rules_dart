@@ -54,8 +54,8 @@ Run the compiled app directly on a Windows host with:
     bazel run //:my_windows_app -- --some-app-argument
 Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
 
-Cross-compilation (debug only): build from macOS/Linux for Windows with:
-    bazel build //target -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64
+Cross-compilation: macOS and Linux build only the `flutter_application` for Windows, in debug:
+    bazel build //:my_app -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64
 """
 
 load("//flutter/private:desktop_beta.bzl", "desktop_analysis_error")

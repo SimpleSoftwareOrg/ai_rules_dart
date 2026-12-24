@@ -177,8 +177,8 @@ bazel test //...
 | macOS | Xcode, for `rules_apple` and `rules_swift`. |
 | iOS | Xcode. The simulator needs no signing identity. A physical device does; see [Running on an iOS device](#running-on-an-ios-device). |
 | Android | The Android SDK with the packages the pin names, the NDK among them, at `ANDROID_HOME`. `ANDROID_NDK_HOME` only for native code on the Dart side (FFI, `package:jni`), through `rules_android_ndk` 0.1.5 or newer. Without the SDK, the other platforms still build. See [Android](#android). |
-| Linux | A C++ toolchain. From macOS, an LLVM cross-toolchain. |
-| Windows | MSVC for native builds. From macOS or Linux, a C++ cross-toolchain, debug builds only. |
+| Linux | A C++ toolchain. From macOS, an LLVM cross-toolchain, x64 and debug builds only. |
+| Windows | A Windows host with MSVC. From macOS or Linux, only the app's Dart side builds; see [Cross-compiling](#cross-compiling). |
 | Web | Nothing extra. Compiling Dart to WASM or JavaScript is fully hermetic. |
 
 > **Hot reload (`flutter_dev`).** `bazel build` and `bazel test` need no local Flutter installation, but the hot-reload dev loop (`@rules_flutter//tools/flutter_dev`) hands off to stock `flutter run` and `flutter attach`, so it requires a stock Flutter installation matching your pinned Flutter release (default `3.47.9`; see [The dev loop](#the-dev-loop)).
@@ -2093,24 +2093,27 @@ So a policy strict enough to be useful cannot live in the dev loop's `web/index.
 | macOS | macOS | Yes | Yes | Native build |
 | macOS | iOS | Yes | Yes | `rules_apple` handles the transition |
 | macOS | Android | Yes | Yes | The Android rules handle the transition |
-| macOS | Linux | No | Yes | Needs an LLVM cross-toolchain |
-| macOS | Windows | No | Yes | Needs a Windows cross-toolchain |
+| macOS | Linux x64 | No | Yes | Needs an LLVM cross-toolchain |
+| macOS | Windows | No | Dart side only | No C++ toolchain is known to work |
 | macOS | Web | Yes | n/a | Web uses dart2wasm or dart2js, not gen_snapshot |
 | Linux | Linux | Yes | Yes | Native build |
 | Linux | Android | Yes | Yes | The Android rules handle the transition |
 | Linux | iOS | No | Yes | Debug/JIT kernel only; AOT requires a Darwin-target `gen_snapshot` (macOS host) |
 | Linux | macOS | No | Yes | Debug/JIT kernel only; AOT requires a Darwin-target `gen_snapshot` (macOS host) |
-| Linux | Windows | No | Yes | Needs a Windows cross-toolchain |
+| Linux | Windows | No | Dart side only | No C++ toolchain is known to work |
 | Linux | Web | Yes | n/a | |
 | Windows | Windows | Yes | Yes | Native build |
 | Windows | Android | Yes | Yes | The Android rules handle the transition |
 | Windows | macOS | No | Yes | Debug/JIT kernel only; AOT requires a Darwin-target `gen_snapshot` (macOS host) |
-| Windows | Linux | No | Yes | Needs a Linux cross-toolchain |
+| Windows | Linux x64 | No | Dart side only | No C++ toolchain is known to work |
 | Windows | Web | Yes | n/a | |
 
 The gap is desktop-to-desktop and non-macOS-to-Apple AOT:
 - **Apple release and profile AOT (`ios_*`, `macos_*`) requires a macOS host (or a Darwin-target `gen_snapshot`).** Each `gen_snapshot` binary has its target OS and ABI compiled in at build time (`DART_TARGET_OS_*` in the Dart VM); `--snapshot_kind=app-aot-macho-dylib` only selects the Mach-O container format and does not change the generated machine code's target ABI. In particular, Apple arm64 reserves register `x18` for the platform and uses a different FFI argument ABI from Linux/Android arm64, and `dart:ui` calls the Flutter engine through `@Native` FFI. Because Flutter only publishes Darwin-targeted `gen_snapshot` binaries for macOS hosts, release and profile AOT builds for iOS and macOS are only registered on macOS hosts and fail at analysis on Linux and Windows. Debug/JIT (`-c dbg`) compiles platform-independent kernel `.dill` with `frontend_server` and works from Linux and Windows.
-- **Desktop to desktop:** there is no release or profile AOT cross-compile between desktop OSes (macOS, Linux, Windows), because Flutter does not publish cross-OS desktop `gen_snapshot` binaries. Build debug bundles across with `-c dbg`, or build release/profile natively on the target OS.
+- **Desktop to desktop:** there is no release or profile AOT cross-compile between desktop OSes (macOS, Linux, Windows), because Flutter does not publish cross-OS desktop `gen_snapshot` binaries. Build release and profile on the target OS.
+- **Debug bundles across desktops:** macOS to Linux x64 works, with the toolchains of the `llvm` module as in `e2e/cross_compile_example`. There is no toolchain for Linux arm64 from another host. For the other pairs the `flutter_application` builds with `-c dbg`, but the app's C++ runner does not: the runner of a Windows app gets MSVC flags (`/D_WIN32_WINNT=0x0A00`), which `clang++` takes for file names, and the Linux toolchain of `llvm` 0.8.19 does not build on Windows (`unistd.h` is missing).
+- **C build hooks:** a macOS debug kernel on a Linux or Windows host needs an Apple C++ toolchain as soon as a package of the app compiles C in a build hook. Without one the build stops with `No matching toolchains found` for `@bazel_tools//tools/cpp:toolchain_type`.
+- **Linux arm64 and macOS x64 hosts:** debug apps, web apps and tests work. Release and profile apps do not; see [Hosts](../docs/SUPPORT.md#hosts).
 - **iOS and macOS apps build on a Mac only.** `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (`-c dbg` kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
 
 ### Release builds and permissions

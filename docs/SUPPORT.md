@@ -161,9 +161,13 @@ release builds need a macOS host).
 | Linux x64 | tested | most CI jobs |
 | macOS arm64 | tested | the macOS jobs |
 | Windows x64 | tested | the `rules_dart` Windows shards and the `rules_flutter` Windows e2e legs |
-| Linux arm64 | listed, not tested | prebuilt tools are released for it |
-| macOS x64 | listed, not tested | prebuilt tools are released for it |
+| Linux arm64 | listed, not tested | prebuilt tools are released for it; Flutter release and profile apps do not build, see below |
+| macOS x64 | listed, not tested | prebuilt tools are released for it; Flutter release and profile apps do not build, see below |
 | Windows arm64 | not supported | no Dart SDK of the tables is recorded for it |
+
+On Linux arm64 and macOS x64 hosts, debug apps, web apps, `flutter_test` and `rules_dart`, cross-compiling included,
+work (tried once, on 2026-12-24). Release and profile apps stop with `frontend_server_aot.dart.snapshot is not an AOT
+snapshot`: the host tools Flutter publishes for these two hosts hold that file for the other CPU.
 
 Flutter publishes no Android release compiler (`gen_snapshot` for `android-*-release` and `android-*-profile`) for
 Linux arm64 hosts, so Android release and profile builds need another host, such as Linux x64 or macOS.
