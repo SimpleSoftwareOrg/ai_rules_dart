@@ -3942,6 +3942,50 @@ class Old {
       // Libraries that import each other are one kernel, written again with
       // the one that was not compiled. What the target's transformations
       // noted of its calls is not in its own tree.
+      test('an edit of a class that applies a mixin, whose members another '
+          'library names in another order', () async {
+        _write('kseq/lib/face.dart', '''
+abstract interface class Face<R> {
+  R first(R it);
+  R second(R it);
+  R third(R it);
+}
+''');
+        _write('kseq/lib/mix.dart', '''
+import 'face.dart';
+
+mixin Mix<R> implements Face<R> {
+  R any(R it) => it;
+  @override
+  R first(R it) => any(it);
+  @override
+  R second(R it) => any(it);
+  @override
+  R third(R it) => any(it);
+}
+''');
+        _write('kseq/lib/applied.dart', '''
+import 'mix.dart';
+
+class Applied<R> extends Object with Mix<R> {
+  int body() {
+    return 0;
+  }
+}
+''');
+        _write('kseq/lib/user.dart', '''
+import 'applied.dart';
+
+final asked = Applied<int>().third(0);
+final next = Applied<int>().second(asked);
+''');
+        final List<String> states = await compareEdits([
+          () => _edit('kseq/lib/applied.dart', 'return 0', 'return 1'),
+          () => _edit('kseq/lib/applied.dart', 'return 1', 'return 2'),
+        ]);
+        expect(states, ['module-fresh', 'module-kept', 'module-kept']);
+      });
+
       test('an edit of one of two libraries that import each other', () async {
         for (final (String name, String other) in const [
           ('left', 'right'),
