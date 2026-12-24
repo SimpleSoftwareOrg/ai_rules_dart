@@ -54,6 +54,7 @@ load(
     "AGENT_DIR",
     "APP_SCHEME",
     "app_main_location",
+    "app_main_package_uri",
     "app_scheme_location",
     "app_scheme_rel_path",
     "package_lib_prefix",
@@ -1690,6 +1691,33 @@ def _module_aspect(extra_attrs):
 flutter_kernel_module_aspect = _module_aspect({})
 flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR)
 
+def _entry_point_in_lib(sources, packages):
+    """An entry module's sources, its entry point named as the front end names it.
+
+    The front end calls a file in the `lib/` of a package it knows by its
+    `package:` URI, and the module compiler looks the entry point up by the URI
+    it was given. The entry point may lie in another package's `lib/` than the
+    program's own: an app's `main`, or a test's bootstrap in a Bazel package
+    inside a `lib/`.
+
+    Args:
+      sources: The entry module's `struct(uri, file)` list, its entry point first.
+      packages: The program's `DartPackageInfo` records.
+
+    Returns:
+      `sources`, with the first one's URI changed when its file lies in the
+      `lib/` of one of `packages`.
+    """
+    main = sources[0]
+    if main.file == None or main.uri.startswith("package:"):
+        return sources
+    name = package_of_source(main.file.short_path, packages)
+    for pkg in packages:
+        if pkg.package_name == name:
+            uri = app_main_package_uri(name, pkg.lib_root, main.file.short_path)
+            return [struct(uri = uri, file = main.file)] + sources[1:]
+    return sources
+
 def _compile_flutter_entry_module(
         ctx,
         tools,
@@ -1728,7 +1756,7 @@ def _compile_flutter_entry_module(
         ctx = ctx,
         tools = tools,
         module = struct(
-            sources = sources,
+            sources = _entry_point_in_lib(sources, packages),
             # The compiler writes the config from `--record`s, keeping the first record of each name as
             # `first_per_package` does, so no JSON is formatted here. It writes nothing for no record.
             packages = (packages, depset()) if packages else [],

@@ -243,6 +243,12 @@ def _merged_spoke_build_3cycle_test_impl(ctx):
         asserts.true(env, 'flutter_pub_scc_member_target(\n    name = "%s",' % m in root_build, root_build)
         asserts.true(env, '"//%s:_flutter_info"' % m in root_build, root_build)
 
+    asserts.false(env, "__pkg__" in root_build, root_build)
+
+    # The runner's targets in `//test` depend on the merged library.
+    with_test = make_scc_merged_spoke_build_content("hub__scc__foo__test", ["foo", "test"], [])
+    asserts.true(env, '    visibility = ["//test:__pkg__"],\n)\n\nflutter_pub_scc_member_target(' in with_test, with_test)
+
     test_member_build = make_scc_member_build_content("test", "3.4", version = "1.25.0")
     asserts.true(
         env,

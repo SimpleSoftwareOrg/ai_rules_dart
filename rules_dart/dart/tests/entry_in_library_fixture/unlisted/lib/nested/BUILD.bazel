@@ -1,0 +1,13 @@
+load("//dart:defs.bzl", "dart_test")
+
+# A Bazel package inside `lib/`: the bootstrap the runner starts from is
+# written there too, so it is the entry point that lies in the package's `lib/`.
+dart_test(
+    name = "nested_test",
+    size = "small",
+    main = "nested_test.dart",
+    deps = [
+        "//dart/tests/entry_in_library_fixture/unlisted:words",
+        "@ext_pub_deps//:test",
+    ],
+)

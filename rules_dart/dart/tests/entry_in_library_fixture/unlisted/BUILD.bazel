@@ -1,0 +1,97 @@
+load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+# A `main` in `lib/` that no library lists: the program compiles it, under its
+# `package:` URI. `main` imports `lib/src/words.dart` by a relative path.
+dart_library(
+    name = "words",
+    package_name = "unlisted_main_fixture",
+    srcs = ["lib/src/words.dart"],
+    visibility = ["//dart/tests/entry_in_library_fixture/unlisted:__subpackages__"],
+)
+
+# A library in `deps` states the package.
+dart_test(
+    name = "library_states_package_test",
+    size = "small",
+    main = "lib/main.dart",
+    deps = [":words"],
+)
+
+# The program states it, as its library does.
+dart_test(
+    name = "both_state_package_test",
+    package_name = "unlisted_main_fixture",
+    size = "small",
+    main = "lib/main.dart",
+    deps = [":words"],
+)
+
+# Only the program states it, and lists the other source as well.
+dart_test(
+    name = "program_states_package_test",
+    package_name = "unlisted_main_fixture",
+    size = "small",
+    srcs = ["lib/src/words.dart"],
+    main = "lib/main.dart",
+)
+
+# Two libraries share the package, so its records are merged for the program.
+dart_library(
+    name = "more_words",
+    package_name = "unlisted_main_fixture",
+    srcs = ["lib/src/more_words.dart"],
+)
+
+dart_test(
+    name = "split_package_test",
+    size = "small",
+    main = "lib/main.dart",
+    deps = [
+        ":more_words",
+        ":words",
+    ],
+)
+
+# Nothing states it: `main` has no `package:` URI.
+dart_test(
+    name = "no_package_test",
+    size = "small",
+    srcs = ["lib/src/words.dart"],
+    main = "lib/no_package_main.dart",
+)
+
+# The `package:test` runner's bootstrap imports `main`.
+dart_test(
+    name = "runner_test",
+    size = "small",
+    main = "lib/runner_main.dart",
+    deps = [
+        ":words",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+[dart_binary(
+    name = "app_" + mode,
+    compile_mode = mode,
+    main = "lib/main.dart",
+    deps = [":words"],
+) for mode in [
+    "exe",
+    "kernel",
+]]
+
+dart_test(
+    name = "app_run_test",
+    size = "small",
+    args = [
+        "$(rlocationpath :app_exe)",
+        "$(rlocationpath :app_kernel)",
+    ],
+    data = [
+        ":app_exe",
+        ":app_kernel",
+    ],
+    main = "app_run_test.dart",
+    deps = ["//dart/runfiles"],
+)

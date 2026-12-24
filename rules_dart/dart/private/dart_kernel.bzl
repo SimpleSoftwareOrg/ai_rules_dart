@@ -1905,6 +1905,37 @@ def _exec_entry_inputs(ctx, dep_kernels, packages, sources, closure = None, clea
     )
     return dep_closure, dep_outline_closure, cross_pkg_srcs
 
+def _entry_point_in_lib(sources, packages, clean):
+    """An entry module's sources, its entry point named as the front end names it.
+
+    The front end calls a file in the `lib/` of a package it knows by its
+    `package:` URI, however the compile was asked for it. The module compiler
+    looks the entry point up by the URI it was given, so an entry point in a
+    `lib/` has to be given by its `package:` URI. The other sources need none:
+    the program reaches them through imports.
+
+    Args:
+      sources: The entry module's `struct(uri, file)` list, its entry point first.
+      packages: The executable's `DartPackageInfo` records, or None with a clean closure.
+      clean: The clean closure with its `own_record`, or None.
+
+    Returns:
+      `sources`, with the first one's URI changed when its file lies in the
+      `lib/` of one of the program's packages.
+    """
+    main = sources[0]
+    if main.file == None or main.uri.startswith("package:"):
+        return sources
+    path = main.file.short_path
+    if clean != None:
+        packages = [clean.own_record] if getattr(clean, "own_record", None) != None else []
+        if _clean_own_in_lib([path], clean.keys):
+            # lint-allow: depset-flatten terminal executable whose own entry point lies in a closure package's `lib/`: finds that package's record
+            packages = packages + clean.records.to_list()
+    if package_of_source(path, packages or []) == None:
+        return sources
+    return [struct(uri = _owned_source_uri(path, packages), file = main.file)] + sources[1:]
+
 def modular_executable_kernel(
         ctx,
         tools,
@@ -1955,6 +1986,7 @@ def modular_executable_kernel(
     clean = getattr(tools, "clean_closure", None) if packages == None else None
     if packages == None and clean == None:
         fail("modular_executable_kernel: `packages` is None, but the tools carry no clean closure.")
+    sources = _entry_point_in_lib(sources, packages, clean)
     dep_closure, dep_outline_closure, cross_pkg_srcs = _exec_entry_inputs(
         ctx,
         dep_kernels,

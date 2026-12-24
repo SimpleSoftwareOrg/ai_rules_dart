@@ -3,3 +3,33 @@ commands:
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 3
+  # `package:test` depends on `node_preamble`. The lock now names a stand-in
+  # for it, in `fixtures/`, that depends on `package:test`: the runner's
+  # targets lie beside a merged library.
+  - name: tests run with a package:test that is a member of a cycle
+    run: bazel test --test_output=errors //:dio_test //test_cycle:preamble_test
+    replace_in_files:
+      pubspec.lock:
+        - find: "6e7eac89047ab8a8d26cf16127b5ed26de65209847630400f9aefd7cd5c730db\"\n      url: \"https://pub.dev\""
+          replace: "c4629ec05c2c1aa5d113adc844287b87ff0c15fe6816b68cc9a9354ddf9f6fe1\"\n      url: \"file://${WORKSPACE}/fixtures\""
+    write_files:
+      test_cycle/BUILD.bazel: |
+        load("@rules_dart//dart:defs.bzl", "dart_test")
+
+        dart_test(
+            name = "preamble_test",
+            size = "small",
+            main = "preamble_test.dart",
+            deps = [
+                "@pub_deps//:node_preamble",
+                "@pub_deps//:test",
+            ],
+        )
+      test_cycle/preamble_test.dart: |
+        import 'package:node_preamble/testing.dart';
+
+        void main() => testPreamble();
+    min_tests_executed: 2
+  - name: and in the suite host
+    run: bazel test --test_output=errors --@rules_dart//dart:test_suite_host //:dio_test //test_cycle:preamble_test
+    min_tests_executed: 2
