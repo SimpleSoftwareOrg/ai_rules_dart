@@ -2257,7 +2257,16 @@ void main() {
   });
 
   group('fine-grained dependencies, changes several libraries away', () {
-    const steps = ['first', 'edit', 'again', 'new worker', 'undone', 'edit2'];
+    const steps = [
+      'first',
+      'edit',
+      'again',
+      'new worker',
+      'undone',
+      'edit2',
+      'undone, new worker',
+      'edit3',
+    ];
     const useDep =
         "import 'package:dep/d.dart';\n"
         'Future<void> f() async {\n'
@@ -2282,7 +2291,7 @@ void main() {
       AnalysisCache cache = make();
       try {
         for (final step in steps) {
-          if (step == 'new worker') {
+          if (step.endsWith('new worker')) {
             await cache.store.disk?.flush();
             await cache.clear();
             cache = make();
@@ -2301,16 +2310,16 @@ void main() {
       String id, {
       required Map<String, String> before,
       required Map<String, String> change,
-      required String user,
+      required Map<String, String> users,
     }) async {
       final dep = Directory(p.join(tmp.path, 'chain_dep_$id'))
         ..createSync(recursive: true);
       final RequestTarget t = target('chain_u_$id')
-        ..files['m.dart'] = user
+        ..files.addAll(users)
         ..summaries.add(p.join(dep.path, 'dep.sum'))
         ..digests.add(p.join(dep.path, 'dep.digest'));
       await runSteps(id, (step) async {
-        final bool edited = step != 'first' && step != 'undone';
+        final bool edited = step != 'first' && !step.startsWith('undone');
         await summarizeLibraries(dep, {...before, if (edited) ...change});
         return t;
       });
@@ -2323,7 +2332,7 @@ void main() {
     }) async {
       final RequestTarget t = target('chain_o_$id');
       await runSteps(id, (step) async {
-        final bool edited = step != 'first' && step != 'undone';
+        final bool edited = step != 'first' && !step.startsWith('undone');
         t.files.addAll({...before, if (edited) ...change});
         return t;
       });
@@ -2339,7 +2348,7 @@ void main() {
           'f.dart': fut('int'),
         },
         change: {'f.dart': fut('String')},
-        user: useDep,
+        users: {'m.dart': useDep},
       );
       await checkDep(
         'desc',
@@ -2349,7 +2358,7 @@ void main() {
           'x.dart': fut('int'),
         },
         change: {'x.dart': fut('String')},
-        user: useDep.replaceAll('d.dart', 'z.dart'),
+        users: {'m.dart': useDep.replaceAll('d.dart', 'z.dart')},
       );
     });
 
@@ -2545,7 +2554,7 @@ void main() {
             name,
             before: {'a.dart': a, 'b.dart': b, 'c.dart': beforeC},
             change: {'c.dart': afterC},
-            user: user,
+            users: {'m.dart': user},
           );
         }
       },
@@ -2554,23 +2563,19 @@ void main() {
 
     test('follows an edit that closes, opens or widens a loop of '
         'inheritance', () async {
-      const imports = "import 'a.dart';\nimport 'b.dart';\nimport 'c.dart';\n";
       const member = '{\n  @override\n  int m() => 1;\n}';
-      // The declarations of three files that import each other, before and
-      // after the edit.
-      const loops = <(String, List<String>, List<String>)>[
-        (
-          'two',
+      // What three files that import each other declare, with the loop open
+      // and closed.
+      const loops = <String, (List<String>, List<String>)>{
+        'two': (
           ['class A extends B {}', 'class B {}', ''],
           ['class A extends B {}', 'class B extends A {}', ''],
         ),
-        (
-          'two_the_other_way',
+        'back': (
           ['class A {}', 'class B extends A {}', ''],
           ['class A extends B {}', 'class B extends A {}', ''],
         ),
-        (
-          'three',
+        'three': (
           ['class A extends B {}', 'class B extends C {}', 'class C {}'],
           [
             'class A extends B {}',
@@ -2578,8 +2583,7 @@ void main() {
             'class C extends A {}',
           ],
         ),
-        (
-          'three_implement',
+        'implements': (
           [
             'class A implements B $member',
             'class B implements C $member',
@@ -2591,13 +2595,11 @@ void main() {
             'class C implements A {\n  int m() => 1;\n}',
           ],
         ),
-        (
-          'mixins',
+        'mixins': (
           ['mixin A on B {}', 'mixin B on C {}', 'mixin C {}'],
           ['mixin A on B {}', 'mixin B on C {}', 'mixin C on A {}'],
         ),
-        (
-          'extension_types',
+        'extension_types': (
           [
             'extension type A(int i) implements B {}',
             'extension type B(int i) {}',
@@ -2609,13 +2611,20 @@ void main() {
             '',
           ],
         ),
-        (
-          'by_an_alias',
+        'alias': (
           ['class A extends B {}', 'typedef B = C;', 'class C {}'],
           ['class A extends B {}', 'typedef B = C;', 'class C extends A {}'],
         ),
-        (
-          'from_two_to_three',
+        'private': (
+          ['class A extends _A {}\nclass _A extends B {}', 'class B {}', ''],
+          [
+            'class A extends _A {}\nclass _A extends B {}',
+            'class B extends A {}',
+            '',
+          ],
+        ),
+        // From a loop of two to one of three.
+        'wider': (
           [
             'class A extends B {}',
             'class B extends A implements C {}',
@@ -2627,8 +2636,7 @@ void main() {
             'class C extends A {}',
           ],
         ),
-        (
-          'below_the_loop',
+        'below': (
           ['class A {}', 'class B {}', 'class C extends B $member'],
           [
             'class A extends B {}',
@@ -2636,103 +2644,94 @@ void main() {
             'class C extends B $member',
           ],
         ),
-      ];
-      Map<String, String> files(List<String> declared) => {
-        for (final (int i, String text) in declared.indexed)
-          '${'abc'[i]}.dart': '$imports$text\n',
       };
-      for (final (id, open, closed) in loops) {
-        printOnFailure('loop $id');
-        await checkOwn(
-          '${id}_closed',
-          before: files(open),
-          change: files(closed),
-        );
-        await checkOwn(
-          '${id}_opened',
-          before: files(closed),
-          change: files(open),
-        );
-      }
+      Map<String, String> files({required bool closed}) => {
+        for (final MapEntry(key: id, value: (opened, looped)) in loops.entries)
+          for (final (int i, String text) in (closed ? looped : opened).indexed)
+            '${id}_$i.dart': [
+              for (var other = 0; other < 3; other++)
+                if (other != i) "import '${id}_$other.dart';",
+              '$text\n',
+            ].join('\n'),
+      };
+      final Map<String, String> opened = files(closed: false);
+      final Map<String, String> closed = files(closed: true);
+      await checkOwn('loop_closed', before: opened, change: closed);
+      await checkOwn('loop_opened', before: closed, change: opened);
     }, timeout: longTest);
 
     test('follows an import that becomes deferred, and one that stops '
         'being', () async {
-      const plain = "import 'u.dart' as p;\n";
-      const deferred = "import 'u.dart' deferred as p;\n";
       const u =
           'const y = 1;\nclass U {\n  const U();\n  static const s = 1;\n}\n';
-      const equalKeys = "import 'c.dart';\nconst m = {v: 1, 1: 2};\n";
+      const twice = 'const m = {v: 1, v: 2};';
+      const equal = 'const m = {v: 1, 1: 2};';
       // What a library with the import declares, and a user of it.
-      const uses = <(String, String, String)>[
-        ('constant', 'const Object v = p.y;', equalKeys),
-        (
-          'of_a_constant',
+      const uses = <String, (String, String)>{
+        'constant': ('const Object v = p.y;', equal),
+        'constant_of_one': (
           'const Object w = p.y;\nconst Object v = w;',
-          equalKeys,
+          equal,
         ),
-        ('static_field', 'const Object v = p.U.s;', equalKeys),
-        (
-          'creation',
-          'const Object v = p.U();',
-          "import 'c.dart';\nconst m = {v: 1, v: 2};\n",
-        ),
-        (
-          'type_argument',
-          'const Object v = <p.U>[];',
-          "import 'c.dart';\nconst m = {v: 1, v: 2};\n",
-        ),
-        (
-          'default_value',
+        'static_field': ('const Object v = p.U.s;', equal),
+        'creation': ('const Object v = p.U();', twice),
+        'type': ('const Object v = p.U;', twice),
+        'type_argument': ('const Object v = <p.U>[];', twice),
+        'default_value': (
           'class C {\n  const C([this.o = p.y]);\n  final Object o;\n}',
-          "import 'c.dart';\nconst Object i = C();\n",
+          'const Object m = C();',
         ),
-        (
-          'constructor_initializer',
+        'super_parameter': (
+          'class C {\n  const C([this.o = p.y]);\n  final Object o;\n}',
+          'class D extends C {\n  const D([super.o]);\n}\nconst Object m = D();',
+        ),
+        'initializer': (
           'class C {\n  const C() : o = p.y;\n  final Object o;\n}',
-          "import 'c.dart';\nconst Object i = C();\n",
+          'const Object m = C();',
         ),
-        (
-          'field',
+        'field': (
           'class C {\n  const C();\n  final Object o = p.y;\n}',
-          "import 'c.dart';\nconst Object i = C();\n",
+          'const Object m = C();',
         ),
-        (
-          'static_constant',
+        'static_constant': (
           'class C {\n  static const Object v = p.y;\n}',
-          "import 'c.dart';\nconst m = {C.v: 1, 1: 2};\n",
+          'const m = {C.v: 1, 1: 2};',
         ),
-        (
-          'enum_argument',
+        'enum_argument': (
           'enum C {\n  x(p.y);\n\n  const C(this.o);\n  final Object o;\n}',
-          "import 'c.dart';\nconst Object i = C.x;\n",
+          'const Object m = C.x;',
         ),
-      ];
-      for (final (id, declared, user) in uses) {
-        printOnFailure('use $id');
-        for (final (String way, String before, String after) in [
-          ('deferred', plain, deferred),
-          ('not_deferred', deferred, plain),
-        ]) {
-          await checkOwn(
-            '${id}_$way',
-            before: {
-              'u.dart': u,
-              'c.dart': '$before$declared\n',
-              'a.dart': user,
-              // Reads what it is made from two libraries away.
-              'b.dart':
-                  "import 'a.dart';\nconst Object b = ${user.contains('m =') ? 'm' : 'i'};\n",
-            },
-            change: {'c.dart': '$after$declared\n'},
-          );
-          await checkDep(
-            '${id}_$way',
-            before: {'u.dart': u, 'c.dart': '$before$declared\n'},
-            change: {'c.dart': '$after$declared\n'},
-            user: user.replaceAll("'c.dart'", "'package:dep/c.dart'"),
-          );
-        }
+      };
+      Map<String, String> declared({required bool deferred}) => {
+        'u.dart': u,
+        for (final MapEntry(key: id, value: (text, _)) in uses.entries)
+          'c_$id.dart':
+              "import 'u.dart' ${deferred ? 'deferred ' : ''}as p;\n$text\n",
+      };
+      Map<String, String> users(String from) => {
+        for (final MapEntry(key: id, value: (_, text)) in uses.entries) ...{
+          'a_$id.dart': "import '${from}c_$id.dart';\n$text\n",
+          'b_$id.dart': "import 'a_$id.dart';\nconst Object b = m;\n",
+        },
+      };
+      for (final deferred in [true, false]) {
+        final Map<String, String> before = declared(deferred: !deferred);
+        final Map<String, String> change = declared(deferred: deferred);
+        await checkOwn(
+          'own_deferred_$deferred',
+          before: {...before, ...users('')},
+          change: change,
+        );
+        await checkDep(
+          'dep_deferred_$deferred',
+          before: before,
+          change: change,
+          // The place the analyzer gives a finding for a field read from a
+          // summary is another once it reads the finding from its store.
+          users: users('package:dep/')
+            ..remove('a_field.dart')
+            ..remove('b_field.dart'),
+        );
       }
     }, timeout: longTest);
 

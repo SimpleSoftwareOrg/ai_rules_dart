@@ -157,7 +157,7 @@ final class LibraryRequirements {
     } finally {
       session.inheritanceManager = shared;
     }
-    _forgetReading(driver.libraryContext.elementFactory);
+    _forgetReading();
     final _Digest? digest = _diagnostics;
     if (digest != null && digest.holds(driver.libraryContext.elementFactory)) {
       _ofDiagnostics[path] = digest;
@@ -174,10 +174,9 @@ final class LibraryRequirements {
   /// prefix by way of the files of its library, and notes that as a use of
   /// them nothing can tell the state of. Nothing else asks another library for
   /// its files while one is checked. The other requirements are complete, the
-  /// constant among them, but for one: nothing says that an import was
-  /// deferred, and with it a constant no constant. So what uses a library with
-  /// a deferred import is looked at each time.
-  void _forgetReading(LinkedElementFactory factory) {
+  /// constant among them: that its import is deferred, and with it a constant
+  /// no constant, is in its ID (see `bundle_manifests.dart`).
+  void _forgetReading() {
     final _Digest? digest = _diagnostics;
     if (digest == null) return;
     final Uint8List? digestBytes = _store.getChosen(digest.key);
@@ -198,9 +197,6 @@ final class LibraryRequirements {
               use.methodName == 'fragments',
         );
     if (now.bundleId != entry.id || !onlyRead) return;
-    if (now.libraryHashes.keys.any((uri) => _importsDeferred(factory, uri))) {
-      return;
-    }
     // Tells [sawEntry].
     _store.putGet(
       digest.key,
@@ -211,18 +207,6 @@ final class LibraryRequirements {
       ).toBytes(),
     );
   }
-
-  static bool _importsDeferred(LinkedElementFactory factory, Uri uri) =>
-      factory
-          .libraryOfUri(uri)
-          ?.internal
-          .fragments
-          .any(
-            (fragment) => fragment.libraryImports.any(
-              (import) => import.prefix?.isDeferred ?? false,
-            ),
-          ) ??
-      false;
 
   /// Keeps the manifest hashes of the source libraries that [driver] has
   /// loaded, beside those of others kept before: when it lets go of some while
