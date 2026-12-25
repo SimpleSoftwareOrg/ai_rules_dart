@@ -4653,6 +4653,106 @@ const fromOption = String.fromEnvironment('NAME');
         ]);
       });
 
+      group('an edit that takes the last import of a dependency away', () {
+        const kept = 'module-kept';
+
+        void api(String text) => _write('kseq/lib/api.dart', text);
+
+        Future<void> check(
+          Map<String, String> deps,
+          String first,
+          List<(void Function(), Set<String>)> edits,
+        ) async {
+          for (final MapEntry(key: name, value: text) in deps.entries) {
+            _write('$name/lib/$name.dart', text);
+            _compile(
+              _moduleArgs(
+                name,
+                deps: [
+                  for (final dep in deps.keys)
+                    if (text.contains('package:$dep/')) dep,
+                ],
+              ),
+            );
+          }
+          final unused = <Set<String>>[];
+          void note() => unused.add({
+            for (final String line in _unused('kseq', out: 'kept'))
+              if (line.endsWith('.koutline')) line.split(RegExp('[/.]'))[1],
+          });
+          for (final flags in const [
+            ['--keep-module-min-sources=1'],
+            [
+              '--keep-module-min-sources=1',
+              '--group-from-mb=0.000001',
+              '--group-kb=0',
+            ],
+          ]) {
+            unused.clear();
+            api(first);
+            _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+int user() => api();
+''');
+            final List<String> states = await compareEdits(
+              [
+                for (final (int i, (void Function() edit, _)) in edits.indexed)
+                  () {
+                    if (i > 0) note();
+                    edit();
+                  },
+              ],
+              deps: deps.keys.toList(),
+              flags: flags,
+            );
+            note();
+            expect(unused, [for (final (_, Set<String> names) in edits) names]);
+            expect(states.skip(1), everyElement(kept));
+          }
+        }
+
+        test('or of one that nothing used', () async {
+          await check(
+            const {'d1': 'int d1() => 1;', 'd2': 'int d2() => 2;'},
+            "import 'package:d1/d1.dart' as d;\n\nint api() => 1;\n",
+            [
+              (() => api('int api() => 2;\n'), {'d1', 'd2'}),
+              (
+                () => api("import 'package:d2/d2.dart';\n\nint api() => d2();"),
+                {'d1'},
+              ),
+              (() => api('int api() => 3;\n'), {'d1', 'd2'}),
+            ],
+          );
+        });
+
+        test('but for what another still leads to', () async {
+          await check(
+            const {
+              'd1': 'int d1() => 1;\n\nclass D1 {}\n',
+              'd2': "export 'package:d1/d1.dart';\n",
+              'd3': "import 'package:d1/d1.dart';\n\nclass D3 extends D1 {}\n",
+            },
+            "import 'package:d1/d1.dart';\n\nint api() => d1();\n",
+            [
+              (
+                () => api("import 'package:d2/d2.dart';\n\nint api() => d1();"),
+                {'d3'},
+              ),
+              (
+                () => api(
+                  "import 'package:d3/d3.dart';\n\n"
+                  'int api() => D3().hashCode;',
+                ),
+                {'d2'},
+              ),
+              (() => api('int api() => 3;\n'), {'d1', 'd2', 'd3'}),
+            ],
+          );
+        });
+      });
+
       // The error is of the other library, which the front end reuses.
       test('an edit that takes the part of another library too', () async {
         const one = "library names;\n\npart 'shared.dart';\n";
