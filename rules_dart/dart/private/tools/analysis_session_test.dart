@@ -1831,7 +1831,9 @@ void main() {
       final String holder = _writeLockHolder(tmp);
 
       final String liveSlot = p.join(analyzeRoot, 's.0');
-      final String deadSlot = p.join(analyzeRoot, 's.1');
+      // Not `s.1`: the first registry of a process takes the first free name,
+      // so in a random order it may take the name of the folder it cleaned.
+      final String deadSlot = p.join(analyzeRoot, 's.2');
       Directory(liveSlot).createSync(recursive: true);
       Directory(deadSlot).createSync(recursive: true);
       final DateTime oldTime = DateTime.now().subtract(
