@@ -248,7 +248,30 @@ def check_pubspec_identity_mismatch(hub_name, package_name, lock_version, pubspe
     if actual.canonical != locked.canonical:
         fail(pubspec_version_refusal(hub_name, package_name, locked.text, actual.text))
 
-def make_flutter_test_package_bzl_content(forward_flutter_providers = False, ctx = None):
+def rules_dart_supports_suite_host(ctx):
+    """Whether `@rules_dart` supports the suite host on `package:test` spokes.
+
+    Checks `@rules_dart//dart/pub/private:build_content.bzl` for the
+    `suite_host` parameter and `dart_test_suite_host`, which were added
+    together with `dart_test_package.suite_host`. Released `rules_dart`
+    versions that lack them keep the legacy `flutter_test_package` path.
+
+    Args:
+        ctx: The repository context, or None in unit tests.
+
+    Returns:
+        True when `@rules_dart` accepts `suite_host = True` and declares
+        `dart_test_suite_host`.
+    """
+    if ctx == None:
+        return False
+    path = ctx.path(Label("@rules_dart//dart/pub/private:build_content.bzl"))
+    if not path.exists:
+        return False
+    text = ctx.read(path)
+    return "suite_host = False" in text and "dart_test_suite_host" in text
+
+def make_flutter_test_package_bzl_content(forward_flutter_providers = False, ctx = None, suite_host = False):
     """Generates `flutter_test_package.bzl` content for a `package:test` spoke.
 
     Args:
@@ -259,11 +282,74 @@ def make_flutter_test_package_bzl_content(forward_flutter_providers = False, ctx
         ctx: The repository or module context. Unused now that
             `DartTestRunnerInfo` and `DartTestRunnerSnapshotInfo` are exported
             on `@rules_dart//dart:providers.bzl`.
+        suite_host: When True, forwards `DartTestRunnerInfo` from a private
+            `dart_test_package` target so the suite host (and any future
+            `DartTestRunnerInfo` field) passes through without loading
+            internal providers. Keep False for `rules_dart` versions without
+            `suite_host` support.
 
     Returns:
         The Starlark source string for `flutter_test_package.bzl`.
     """
     _ = ctx
+    if suite_host:
+        if forward_flutter_providers:
+            providers_load = (
+                'load("@rules_dart//dart:providers.bzl", "DartAnalyzableInfo", ' +
+                '"DartInfo", "DartKernelInfo", "DartTestRunnerInfo")'
+            )
+        else:
+            providers_load = (
+                'load("@rules_dart//dart:providers.bzl", "DartInfo", ' +
+                '"DartTestRunnerInfo")'
+            )
+        extra_load = (
+            '\nload("@rules_flutter//flutter:providers.bzl", "FlutterInfo")' if forward_flutter_providers else ""
+        )
+        return_block = """\
+    providers = [
+        library[DefaultInfo],
+        library[DartInfo],
+        runner_info,
+    ]
+    for p in (DartKernelInfo, DartAnalyzableInfo, FlutterInfo):
+        if p in library:
+            providers.append(library[p])
+    return providers""" if forward_flutter_providers else """\
+    return [
+        library[DefaultInfo],
+        library[DartInfo],
+        runner_info,
+    ]"""
+        return """\
+{providers_load}{extra_load}
+
+def _flutter_test_package_impl(ctx):
+    library = ctx.attr.library
+    runner_info = ctx.attr.runner[DartTestRunnerInfo]
+{return_block}
+
+flutter_test_package = rule(
+    implementation = _flutter_test_package_impl,
+    attrs = {{
+        "library": attr.label(
+            doc = "The `package:test` `dart_library`.",
+            mandatory = True,
+            providers = [DartInfo],
+        ),
+        "runner": attr.label(
+            doc = "The private `dart_test_package` carrying the runner and suite host.",
+            mandatory = True,
+            providers = [DartTestRunnerInfo],
+        ),
+    }},
+    doc = "`package:test` as a dependency, carrying the runner and suite host built from it.",
+)
+""".format(
+            providers_load = providers_load,
+            extra_load = extra_load,
+            return_block = return_block,
+        )
     if forward_flutter_providers:
         providers_load = (
             'load("@rules_dart//dart:providers.bzl", "DartAnalyzableInfo", ' +
