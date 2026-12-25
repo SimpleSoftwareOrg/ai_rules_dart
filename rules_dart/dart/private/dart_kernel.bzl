@@ -1534,9 +1534,10 @@ def kernel_link_action(
         args.add("--part-keys-out", part_keys_out)
 
         # The library itself stays, whatever its name.
-        skip_kmods = [k for k in dep_kmods.to_list() if k != part_of and _kmod_pkg_name(k) in _TEST_API_BASE_PACKAGES]
-        if skip_kmods:
-            args.add_joined("--part-skip", skip_kmods, join_with = ",", expand_directories = False)
+        def skipped(kmod):
+            return kmod.path if kmod != part_of and _kmod_pkg_name(kmod) in _TEST_API_BASE_PACKAGES else None
+
+        args.add_joined("--part-skip", dep_kmods, map_each = skipped, allow_closure = True, join_with = ",", expand_directories = False)
         args.add_all(["--seed-module", part_of], expand_directories = False)
     if part != None:
         args.add("--part", part.dill)
