@@ -11,6 +11,7 @@ import 'dart:io' show ProcessInfo;
 import 'dart:math' show max;
 
 import 'package:analyzer/dart/element/type.dart' show InvalidType;
+import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
 import 'package:analyzer/src/dart/analysis/driver.dart' show AnalysisDriver;
 import 'package:analyzer/src/dart/analysis/file_state.dart'
     show FileKind, LibraryFileKind;
@@ -34,11 +35,12 @@ import 'package:analyzer/src/fine/requirements.dart'
     show globalResultRequirements;
 import 'package:analyzer/src/summary2/linked_element_factory.dart'
     show LinkedElementFactory;
+import 'package:analyzer/src/summary2/reference.dart' show RootReference;
 import 'package:analyzer/src/util/performance/operation_performance.dart'
     show OperationPerformanceImpl;
 import 'package:rules_dart_worker/worker_protocol.dart' show compactHeap;
 
-import 'analysis_cache.dart' show SaltedByteStore;
+import 'analysis_cache.dart' show CycleLoading, SaltedByteStore;
 
 /// What the analyzer threw as it linked the libraries of [cycle].
 final class LinkFailure implements Exception {
@@ -69,6 +71,8 @@ void loadLibrary(AnalysisDriver driver, String path, {bool toResolve = false}) {
   final LibraryContext context = driver.libraryContext;
   final int before = context.loadedBundles.length;
   final performance = OperationPerformanceImpl('<root>');
+  final ByteStore store = context.byteStore;
+  if (store is SaltedByteStore) store.loading = _Loading(context);
   try {
     if (toResolve) {
       context.loadForResolution(
@@ -90,6 +94,37 @@ void loadLibrary(AnalysisDriver driver, String path, {bool toResolve = false}) {
         exception,
       ),
       stackTrace,
+    );
+  } finally {
+    if (store is SaltedByteStore) store.loading = null;
+  }
+}
+
+/// The cycle [_context] loads: the last it counts as loaded.
+final class _Loading implements CycleLoading {
+  _Loading(this._context);
+
+  final LibraryContext _context;
+
+  List<LibraryFileKind> get _libraries => _context.loadedBundles.last.libraries;
+
+  /// That a type alias refers to itself is only in the linked element. Read
+  /// back, the alias has no error, and a use of it another type.
+  @override
+  bool losesWhenStored() => _libraries.any(
+    (library) => _context.elementFactory
+        .libraryOfUri2(library.file.uri)
+        .typeAliases
+        .any((alias) => alias.firstFragment.hasSelfReference),
+  );
+
+  /// They are for a part without a library, which the analyzer loads as a
+  /// library of its own, twice over.
+  @override
+  bool hasElements() {
+    final RootReference root = _context.elementFactory.rootReference;
+    return _libraries.any(
+      (library) => root.getOrCreateLibrary(library.file.uri).element != null,
     );
   }
 }

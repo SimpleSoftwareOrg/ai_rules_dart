@@ -3090,8 +3090,9 @@ String _analyzeSalt(
   // entries may hold stale findings from single-pass manifest invalidation.
   // The 4: or from what no manifest says (see `_Unsaid`).
   // Those of versions before /analyze3 depend on the order the files were
-  // checked in (see `restoreDefaultValues`).
-  return '$base/analyze3${fine ? '/fine4' : ''}';
+  // checked in (see `restoreDefaultValues`); those before /analyze4 may be of
+  // a linked cycle that loses an error (see `CycleLoading`).
+  return '$base/analyze4${fine ? '/fine4' : ''}';
 }
 
 /// What an analyze request opened, for a session to keep.

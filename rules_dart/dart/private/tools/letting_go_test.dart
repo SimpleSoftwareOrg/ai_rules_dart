@@ -644,6 +644,54 @@ const list = [shown];
     }
 
     for (final fine in [false, true]) {
+      test('finds a type alias that refers to itself each time '
+          '(fine-grained dependencies: $fine)', () async {
+        final RequestTarget t = target('galias$fine')
+          ..files.addAll({
+            'two.dart': 'typedef A = B;\ntypedef B = A;\n',
+            'far1.dart': "import 'far2.dart';\ntypedef Far1 = Far2;\n",
+            'far2.dart':
+                "import 'far1.dart' as p;\ntypedef Far2 = List<p.Far1>;\n",
+            'bound.dart':
+                'typedef D = C;\nclass C<T extends D> {}\n'
+                'typedef E<T extends E<int>> = int;\n',
+            'lib.dart': "part 'part.dart';\n",
+            'part.dart': "part of 'lib.dart';\n\ntypedef void P(P p);\n",
+            // The analyzer loads it as a library of its own.
+            'alone.dart': "part of 'none.dart';\n\ntypedef Q = Q Function();\n",
+            'function.dart': 'typedef F = F Function();\n',
+            // It is dynamic where it is used, and no function.
+            'user.dart':
+                "import 'function.dart';\nint use(F f) => f;\n"
+                'class U<T> {\n  late F f;\n}\n',
+            'far_user.dart':
+                "import 'user.dart';\nint farUse(U<int> u) => u.f;\n",
+          });
+        final DiskTier disk = _diskTier(
+          p.join(tmp.path, 'galias_store$fine'),
+          maxBytes: 64 << 20,
+        );
+        for (final edited in ['', 'user.dart', 'function.dart', 'far1.dart']) {
+          final ({AnalysisCache going, AnalysisCache staying}) caches =
+              newCaches(fine: fine, disk: disk);
+          // A new worker, and then edits.
+          for (final comment in ['', '// One.\n', '// Two.\n']) {
+            for (final String name in t.files.keys.toList()) {
+              if (edited.isEmpty || name == edited) {
+                t.files[name] = '${t.files[name]}$comment';
+              }
+            }
+            final RequestRun r = await runLettingGo(t, caches, exact: false);
+            expect(
+              'type_alias_cannot_reference_itself'.allMatches(r.printed).length,
+              9,
+              reason: r.printed,
+            );
+            expect(r.printed, isNot(contains('user.dart')));
+          }
+        }
+      }, timeout: longTest);
+
       test('waits until what was linked is on disk '
           '(fine-grained dependencies: $fine)', () async {
         final RequestTarget t = target('gdisk$fine')

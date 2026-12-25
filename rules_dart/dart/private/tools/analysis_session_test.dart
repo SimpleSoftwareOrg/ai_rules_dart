@@ -2567,6 +2567,46 @@ void main() {
       await checkOwn('loop_opened', before: closed, change: opened);
     }, timeout: longTest);
 
+    test(
+      'follows an edit of a type alias that refers to itself, or did',
+      () async {
+        const use = "import 'a.dart';\nint use(A a) => a;\n";
+        const looped = {
+          'a.dart': "import 'b.dart';\ntypedef A = B Function();\n",
+          'b.dart': "import 'a.dart';\ntypedef B = A;\n",
+        };
+        final opened = {
+          ...looped,
+          'b.dart': "import 'a.dart';\ntypedef B = int;\n",
+        };
+        final Map<String, String> commented = {
+          for (final MapEntry(:key, :value) in looped.entries)
+            key: '// A comment.\n$value',
+        };
+        await checkOwn(
+          'alias_comment',
+          before: {...looped, 'u.dart': use},
+          change: commented,
+        );
+        await checkOwn(
+          'alias_user',
+          before: {...looped, 'u.dart': use},
+          change: {'u.dart': '// Edited.\n$use'},
+        );
+        await checkOwn(
+          'alias_closed',
+          before: {...opened, 'u.dart': use},
+          change: looped,
+        );
+        await checkOwn(
+          'alias_opened',
+          before: {...looped, 'u.dart': use},
+          change: opened,
+        );
+      },
+      timeout: longTest,
+    );
+
     test('follows an import that becomes deferred, and one that stops '
         'being', () async {
       const u =
