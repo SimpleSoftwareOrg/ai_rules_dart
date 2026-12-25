@@ -6395,6 +6395,104 @@ int twice() => broken() * 2;
     expect(result.stderr, contains("can't be returned"));
   });
 
+  // The front end throws once it has said so, when the part is a source too.
+  group('a part that does not belong to the library that lists it', () {
+    for (final (String what, Map<String, String> files, String at, String error)
+        in const [
+          (
+            'as it names another library',
+            {
+              'v': "part 'x.dart';\n\nint v() => 1;\n",
+              'w': 'int w() => 1;\n',
+              'x': "part of 'w.dart';\n\nint x() => 1;\n",
+            },
+            'v.dart:1:6',
+            "but its 'part of' declaration says 'package:halves/w.dart'.",
+          ),
+          (
+            'as it gives another name',
+            {
+              'v': "library v;\n\npart 'x.dart';\n",
+              'w': 'library w;\n',
+              'x': 'part of w;\n',
+            },
+            'v.dart:3:6',
+            "as part of 'v' but its 'part of' declaration says 'w'.",
+          ),
+          (
+            'as it gives a name and the library has none',
+            {'v': "part 'x.dart';\n", 'w': 'library w;\n', 'x': 'part of w;\n'},
+            'v.dart:1:6',
+            "but its 'part of' declaration says 'w'.",
+          ),
+          (
+            'but to a part of it',
+            {
+              'v': "part 'x.dart';\n",
+              'x': "part of 'v.dart';\npart 'y.dart';\n",
+              'y': "part of 'x.dart';\n",
+            },
+            'x.dart:2:6',
+            "A file that's a part of a library can't have parts itself.",
+          ),
+        ]) {
+      void writeFiles() =>
+          files.forEach((name, text) => _write('halves/lib/$name.dart', text));
+      void expectError(int exitCode, String output) {
+        expect(exitCode, 1, reason: output);
+        expect(output, contains('halves/lib/$at: Error: '));
+        expect(output, contains(error));
+        expect('Error: '.allMatches(output), hasLength(1), reason: output);
+        expect(output, isNot(contains('Crash')));
+        expect(output, isNot(contains('Please report it')));
+      }
+
+      test('$what, fails with the file and the line', () {
+        writeFiles();
+        final ProcessResult result = _run(_moduleArgs('halves'));
+        expectError(result.exitCode, '${result.stderr}');
+      });
+
+      for (final flags in const [
+        ['--keep-module-min-sources=0', '--keep-edited-min-sources=0'],
+        ['--keep-module-min-sources=1'],
+        [
+          '--keep-module-min-sources=0',
+          '--group-from-mb=0.000001',
+          '--group-kb=0',
+        ],
+      ]) {
+        test('$what, fails in a worker with ${flags.join(' ')}, which compiles '
+            'the package once it is right', () async {
+          final _Worker worker = await _Worker.start(flags: flags);
+          Future<({int exitCode, String output})> build() =>
+              worker.request(_moduleArgs('halves', out: 'kept'));
+          void right() {
+            for (final String name in files.keys) {
+              _write('halves/lib/$name.dart', 'int $name() => 2;\n');
+            }
+          }
+
+          for (var i = 0; i < 2; i++) {
+            right();
+            final ({int exitCode, String output}) before = await build();
+            expect(before.exitCode, 0, reason: before.output);
+            writeFiles();
+            final ({int exitCode, String output}) wrong = await build();
+            expectError(wrong.exitCode, wrong.output);
+          }
+          right();
+          final ({int exitCode, String output}) after = await build();
+          expect(after.exitCode, 0, reason: after.output);
+          _compile(_moduleArgs('halves', out: 'cold'));
+          expect(_sameTree('cold/halves.kmod', 'kept/halves.kmod'), isTrue);
+          expect(await worker.close(), 0);
+          expect(worker.log, isNot(contains('Please report it')));
+        });
+      }
+    }
+  });
+
   group('an import of a file the request does not declare', () {
     test('leaves the library out of a library module, naming the import, '
         'and fails an entry that reaches it', () {
