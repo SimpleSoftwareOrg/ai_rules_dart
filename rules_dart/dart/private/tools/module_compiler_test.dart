@@ -6328,7 +6328,7 @@ int twice() => broken() * 2;
         expectError(result.exitCode, '${result.stderr}');
       });
 
-      for (final List<String> flags in const [
+      for (final flags in const [
         ['--keep-module-min-sources=0', '--keep-edited-min-sources=0'],
         ['--keep-module-min-sources=1'],
         [

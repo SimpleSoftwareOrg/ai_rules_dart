@@ -2433,6 +2433,16 @@ class Compiler {
       final IncrementalCompilerResult result;
       try {
         result = await _computeDelta(state, entryPoints);
+      } on Object {
+        // The front end reports a part that its library cannot take, and throws
+        // when that part is an entry point too, as each source is. A state that
+        // threw never answers again.
+        if (!errors.any((e) => _refusedPartCodes.contains(e.codeName))) rethrow;
+        if (moduleId == null) {
+          _drop(stateKey, 'refused-part: the front end threw at a part');
+        }
+        log.write(out);
+        return 1;
       } finally {
         state.options.onDiagnostic = null;
       }
@@ -3198,10 +3208,13 @@ class Compiler {
         ..addAll(group)
         ..sort((a, b) => '$a'.compareTo('$b'));
       target.showAsWritten(libraries);
-      final IncrementalCompilerResult result = await _computeDelta(
-        state,
-        entryPoints,
-      );
+      final IncrementalCompilerResult result;
+      try {
+        result = await _computeDelta(state, entryPoints);
+      } on Object {
+        if (errors.isEmpty) rethrow;
+        throw _NotInGroups('an error (${errors.first.codeName})');
+      }
       final Component component = result.component;
       final Set<Library> reused = Set.identity();
       final done = <Library>[];
@@ -4657,6 +4670,15 @@ class Compiler {
     'UnavailableDartLibrary',
     'DeprecatedJsInteropLibraryImport',
     'PartOrphan',
+  };
+
+  /// The codes of the front end's errors for a part that the library that lists
+  /// it cannot take: its `part of` names another library, or a part lists it.
+  static const _refusedPartCodes = {
+    'PartInPart',
+    'PartOfLibraryNameMismatch',
+    'PartOfUriMismatch',
+    'PartOfUseUri',
   };
 
   /// The strict-layering violations of [own]: a `package:` import whose
