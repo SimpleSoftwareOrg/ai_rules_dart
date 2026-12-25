@@ -108,6 +108,12 @@ def _output_groups_test_impl(ctx):
         groups.test_base_kernel.to_list(),
         "expected an empty test_base_kernel without a base dill",
     )
+    asserts.equals(
+        env,
+        [],
+        groups.test_part.to_list(),
+        "expected an empty test_part without a shared part",
+    )
 
     assets = groups.test_assets.to_list()
     asserts.equals(env, 1, len(assets), "expected one test_assets tree")
@@ -166,9 +172,21 @@ def _bootstrap_pipeline_test_impl(ctx):
         )
     return analysistest.end(env)
 
+def _part_wrong_ext_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "part must be a .part file")
+    return analysistest.end(env)
+
+def _part_too_many_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, "part holds at most one .part file")
+    return analysistest.end(env)
+
 _prebuilt_no_compile_test = analysistest.make(_prebuilt_no_compile_test_impl)
 _output_groups_test = analysistest.make(_output_groups_test_impl)
 _bootstrap_pipeline_test = analysistest.make(_bootstrap_pipeline_test_impl)
+_part_wrong_ext_test = analysistest.make(_part_wrong_ext_test_impl, expect_failure = True)
+_part_too_many_test = analysistest.make(_part_too_many_test_impl, expect_failure = True)
 
 def _bootstrap_pipeline_caller_impl(ctx):
     """A downstream-style prebuilt kernel compile over the public utils only.
@@ -276,9 +294,45 @@ def flutter_prebuilt_test_suite(name):
         target_under_test = ":_prebuilt_inputs_test",
         target_compatible_with = HOST_COMPATIBLE,
     )
+    native.genrule(
+        name = "_prebuilt_part_a",
+        outs = ["prebuilt_a.part"],
+        cmd = ": > $@",
+        tags = ["manual"],
+    )
+    native.genrule(
+        name = "_prebuilt_part_b",
+        outs = ["prebuilt_b.part"],
+        cmd = ": > $@",
+        tags = ["manual"],
+    )
+    flutter_prebuilt_test(
+        name = "_prebuilt_test_wrong_part_ext",
+        dill = ":_prebuilt_inputs_kernel",
+        part = [":_prebuilt_inputs_kernel"],
+        assets = ":_prebuilt_inputs_assets",
+        tags = ["manual"],
+    )
+    flutter_prebuilt_test(
+        name = "_prebuilt_test_two_parts",
+        dill = ":_prebuilt_inputs_kernel",
+        part = [":_prebuilt_part_a", ":_prebuilt_part_b"],
+        assets = ":_prebuilt_inputs_assets",
+        tags = ["manual"],
+    )
     _bootstrap_pipeline_test(
         name = name + "_bootstrap_pipeline",
         target_under_test = ":_bootstrap_pipeline_caller",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _part_wrong_ext_test(
+        name = name + "_part_wrong_ext",
+        target_under_test = ":_prebuilt_test_wrong_part_ext",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    _part_too_many_test(
+        name = name + "_part_too_many",
+        target_under_test = ":_prebuilt_test_two_parts",
         target_compatible_with = HOST_COMPATIBLE,
     )
 
@@ -288,5 +342,7 @@ def flutter_prebuilt_test_suite(name):
             ":" + name + "_no_compile",
             ":" + name + "_output_groups",
             ":" + name + "_bootstrap_pipeline",
+            ":" + name + "_part_wrong_ext",
+            ":" + name + "_part_too_many",
         ],
     )

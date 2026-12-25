@@ -52,11 +52,23 @@ def _flutter_prebuilt_test_impl(ctx):
             ctx.label,
             base_dill.short_path,
         ))
+    if len(ctx.files.part) > 1:
+        fail("%s: part holds at most one .part file, got %s." % (
+            ctx.label,
+            [f.short_path for f in ctx.files.part],
+        ))
+    part = ctx.files.part[0] if ctx.files.part else None
+    if part != None and not part.path.endswith(".part"):
+        fail("%s: part must be a .part file, got %s." % (
+            ctx.label,
+            part.short_path,
+        ))
     runner = flutter_test_runner(
         ctx = ctx,
         artifacts = make_test_artifacts(
             dill = ctx.file.dill,
             base_dill = base_dill,
+            part = part,
             assets_dir = ctx.file.assets,
             library_tags = ctx.file.library_tags,
         ),
@@ -94,6 +106,14 @@ flutter_prebuilt_test = rule(
                   "`test_base_kernel` output group. A list so an empty " +
                   "output group feeds it directly: zero or one `.dill` " +
                   "file. Unset when the kernel was compiled whole-program.",
+            allow_files = True,
+        ),
+        "part": attr.label_list(
+            doc = "Experimental. The shared part symlink (or empty file) the " +
+                  "kernel links against at run time (`FLUTTER_TEST_PART`), e.g. " +
+                  "a `flutter_test`'s `test_part` output group. A list so an " +
+                  "empty output group feeds it directly: zero or one `.part` " +
+                  "file. Unset when the kernel carries no shared part.",
             allow_files = True,
         ),
         "assets": attr.label(

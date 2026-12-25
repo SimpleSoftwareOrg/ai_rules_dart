@@ -3,6 +3,7 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//dart:defs.bzl", "dart_library", "dart_test", "dart_test_group")
 load("//dart:providers.bzl", "DartKernelInfo")
+load("//dart/private:dart_kernel.bzl", "kernel_link_action")
 load("//dart/private:dart_test.bzl", "dart_test_kernel")
 load("//dart/private:test_runner_info.bzl", "DartTestSuiteInfo")
 
@@ -150,6 +151,51 @@ def _gen_srcs(prefix, count):
         files.append(out)
     return files
 
+def _part_skip_packages_rule_impl(ctx):
+    dep_kmods = depset([ctx.file.own] + ctx.files.deps)
+    kernel_link_action(
+        ctx,
+        dep_kmods,
+        output = ctx.outputs.out,
+        part_of = ctx.file.own,
+        part_keys_out = ctx.outputs.keys,
+        part_skip_packages = {"flutter": True},
+    )
+    return []
+
+_part_skip_packages_rule = rule(
+    implementation = _part_skip_packages_rule_impl,
+    attrs = {
+        "own": attr.label(allow_single_file = True, mandatory = True),
+        "deps": attr.label_list(allow_files = True, mandatory = True),
+        "out": attr.output(mandatory = True),
+        "keys": attr.output(mandatory = True),
+        "_kernel_link": attr.label(default = Label("@rules_dart_tools//:kernel_link"), executable = True, cfg = "exec"),
+    },
+)
+
+def _part_skip_packages_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    links = _link_actions(env)
+    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    argv = _arg_values(links[0])
+    asserts.true(env, "--part-skip" in argv, "expected --part-skip for custom flutter package: %s" % argv)
+    idx = argv.index("--part-skip")
+    skipped = [p.rsplit("/", 1)[-1] for p in argv[idx + 1].split(",")]
+    for stem in (
+        "flutter.kmod",
+        "flutter.flutter.kmod",
+        "flutter.app_debug.flutter.kmod",
+        "flutter.tracked.flutter.kmod",
+        "flutter.app_debug.tracked.flutter.kmod",
+    ):
+        asserts.true(env, stem in skipped, "expected %s in --part-skip: %s" % (stem, skipped))
+    asserts.false(env, "yaml.flutter.kmod" in skipped, "expected yaml.flutter.kmod NOT in custom --part-skip: %s" % skipped)
+    asserts.false(env, "own.flutter.kmod" in skipped, "expected own.flutter.kmod NOT in --part-skip: %s" % skipped)
+    return analysistest.end(env)
+
+_part_skip_packages_test = analysistest.make(_part_skip_packages_test_impl)
+
 def shared_test_part_test_suite(name):
     """Registers the analysis tests for `//dart:shared_test_part`.
 
@@ -270,6 +316,33 @@ def shared_test_part_test_suite(name):
         target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_subject",
     )
+    custom_skip_stems = (
+        "flutter.kmod",
+        "flutter.flutter.kmod",
+        "flutter.app_debug.flutter.kmod",
+        "flutter.tracked.flutter.kmod",
+        "flutter.app_debug.tracked.flutter.kmod",
+        "yaml.flutter.kmod",
+    )
+    for stem in ("own.flutter.kmod",) + custom_skip_stems:
+        native.genrule(
+            name = name + "_" + stem.replace(".", "_"),
+            outs = [stem],
+            cmd = "echo ok > $@",
+            tags = ["manual"],
+        )
+    _part_skip_packages_rule(
+        name = name + "_custom_skip_subject",
+        keys = name + "_custom_skip.keys",
+        out = name + "_custom_skip.dill",
+        own = ":own.flutter.kmod",
+        tags = ["manual"],
+        deps = [":" + stem for stem in custom_skip_stems],
+    )
+    _part_skip_packages_test(
+        name = name + "_custom_skip",
+        target_under_test = ":" + name + "_custom_skip_subject",
+    )
 
     native.test_suite(
         name = name,
@@ -284,5 +357,6 @@ def shared_test_part_test_suite(name):
             ":" + name + "_kernel_whole",
             ":" + name + "_group_carries_part",
             ":" + name + "_coverage_includes_part",
+            ":" + name + "_custom_skip",
         ],
     )

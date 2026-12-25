@@ -231,7 +231,7 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     # `flutter test` does not take either). Only the entry module reads them; the closure's modules
     # stay the ones every test and app shares.
     version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
-    base_dill = compile_flutter_modular_test_kernel(
+    base_dill, part = compile_flutter_modular_test_kernel(
         ctx,
         flutter_sdk_info,
         modular_tools,
@@ -246,6 +246,7 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     return struct(
         kernel_dill = kernel_dill,
         base_dill = base_dill,
+        part = part,
     )
 
 _NO_TEST_ASSETS = Label("//flutter/private:no_test_assets")
@@ -381,7 +382,9 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
             collect_transitive_srcs(module_deps_of(ctx)),
             own_files,
             [p for p in sources.packages if p.package_name],
-            [artifacts.kernel_dill] + ([artifacts.base_dill] if artifacts.base_dill != None else []),
+            [artifacts.kernel_dill] +
+            ([artifacts.part] if artifacts.part != None else []) +
+            ([artifacts.base_dill] if artifacts.base_dill != None else []),
             scheme = APP_SCHEME,
         )
         coverage_generated = write_generated_list(ctx, own_files, module_deps_of(ctx))
@@ -394,6 +397,7 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
         artifacts = _make_test_artifacts(
             dill = artifacts.kernel_dill,
             base_dill = None if artifacts.snapshot_dir != None else artifacts.base_dill,
+            part = artifacts.part,
             snapshot_dir = artifacts.snapshot_dir,
             assets_dir = artifacts.flutter_assets,
             library_tags = library_tags,
@@ -502,6 +506,8 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
         # without compiling: `test_kernel` is exactly the test `.dill`,
         # `test_base_kernel` the base dill it links against at run time
         # (empty when the kernel was compiled whole-program),
+        # `test_part` the shared part symlink or empty file it links against
+        # (empty when no shared part is used),
         # `test_assets` its `flutter_assets/` tree, and `test_library_tags`
         # the entrypoint's `@Tags` as a `{"tags": [...]}` JSON file, for
         # `flutter_prebuilt_test`'s `library_tags`. A `filegroup` with
@@ -510,6 +516,7 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
         OutputGroupInfo(
             test_kernel = depset([artifacts.kernel_dill]),
             test_base_kernel = depset([artifacts.base_dill]) if artifacts.base_dill != None else depset(),
+            test_part = depset([artifacts.part]) if artifacts.part != None else depset(),
             test_assets = depset([artifacts.flutter_assets]),
             test_library_tags = depset([runner.library_tags]),
             # The strict-layering check on `main`, `srcs` and every first-party
@@ -531,6 +538,7 @@ def _flutter_test_impl(ctx):
     artifacts = struct(
         kernel_dill = kernel.kernel_dill,
         base_dill = kernel.base_dill,
+        part = kernel.part,
         snapshot_dir = _test_snapshot_dir(ctx),
         flutter_assets = _flutter_test_assets(ctx, flutter_sdk_info, native_assets),
     )

@@ -555,6 +555,63 @@ def closed_dep_static_outlines(dep_kernels):
         transitive = [_field_or(k, "static_outlines", depset()) for k in dep_kernels],
     )
 
+_SHARED_TEST_PART_MIN = 64
+
+# The packages in `package:flutter_test`'s seeded base dill (`flutter_test.flutter_base.keys`).
+# Verified against the real built `flutter_test.flutter_base.keys` by the e2e test.
+_FLUTTER_TEST_BASE_PACKAGES = {
+    "async": True,
+    "boolean_selector": True,
+    "characters": True,
+    "clock": True,
+    "collection": True,
+    "fake_async": True,
+    "flutter": True,
+    "flutter_test": True,
+    "leak_tracker": True,
+    "leak_tracker_flutter_testing": True,
+    "leak_tracker_testing": True,
+    "matcher": True,
+    "material_color_utilities": True,
+    "meta": True,
+    "path": True,
+    "source_span": True,
+    "stack_trace": True,
+    "stream_channel": True,
+    "string_scanner": True,
+    "term_glyph": True,
+    "test_api": True,
+    "vector_math": True,
+    "vm_service": True,
+}
+
+def _shared_test_part_enabled(ctx):
+    """Whether `//dart:shared_test_part` is present and enabled (False on older rules_dart)."""
+    flag = getattr(ctx.attr, "_shared_test_part", None)
+    return flag != None and flag[BuildSettingInfo].value
+
+def _is_windows_target(ctx):
+    windows = getattr(ctx.attr, "_windows_constraint", None)
+    return windows != None and ctx.target_platform_has_constraint(windows[platform_common.ConstraintValueInfo])
+
+def _shared_test_part(ctx, dep_kernels):
+    """The shared part of the direct dependency with the most own sources in `ctx`'s configuration."""
+    if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
+        return None
+    best = None
+    for k in dep_kernels:
+        part = getattr(k, "part", None)
+        if part == None:
+            continue
+
+        # Never use a part from another configuration: under path mapping both
+        # have one path and the wrong one would be used silently.
+        if part.dill.root.path != ctx.bin_dir.path:
+            continue
+        if best == None or part.src_count > best.src_count:
+            best = part
+    return best
+
 def _closed_outline_fields(outline_inputs, static_outlines = None):
     """The `DartKernelInfo` fields for closed outlines: only a closed module sets them, as rules_dart older than 0.43.0 has none."""
     fields = {}
@@ -1510,6 +1567,36 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
     if package_name == "flutter_test" and base_dill != None:
         test_snapshot = _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill)
 
+    test_part = None
+    if (
+        _shared_test_part_enabled(ctx) and
+        not getattr(job, "skip_shared_part", False) and
+        not _is_windows_target(ctx) and
+        package_name not in _FLUTTER_TEST_BASE_PACKAGES and
+        len(job.own_srcs) >= _SHARED_TEST_PART_MIN and
+        hasattr(ctx.executable, "_kernel_link")
+    ):
+        test_part = struct(
+            dill = ctx.actions.declare_file(target_name + ".flutter.part.dill"),
+            keys = ctx.actions.declare_file(target_name + ".flutter.part.keys"),
+            src_count = len(job.own_srcs),
+        )
+        kernel_link_action(
+            ctx,
+            depset(order = "postorder", direct = [kmod], transitive = [job.dep_closure]),
+            output = test_part.dill,
+            part_of = kmod,
+            part_keys_out = test_part.keys,
+            part_skip_packages = _FLUTTER_TEST_BASE_PACKAGES,
+        )
+
+    extra_kernel_fields = _closed_outline_fields(
+        depset([koutline]) if job.dep_outline_inputs != None and not job.static_outline else None,
+        depset(order = "postorder", direct = [koutline], transitive = [job.dep_outline_closure]) if job.static_outline else job.dep_static_outlines,
+    )
+    if test_part != None:
+        extra_kernel_fields["part"] = test_part
+
     return [
         FlutterKernelModuleInfo(
             kernel_info = DartKernelInfo(
@@ -1527,10 +1614,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                 base_keys = base_keys,
                 base_kmods = base_kmods,
                 unseeded_base_kmods = depset(),
-                **_closed_outline_fields(
-                    depset([koutline]) if job.dep_outline_inputs != None and not job.static_outline else None,
-                    depset(order = "postorder", direct = [koutline], transitive = [job.dep_outline_closure]) if job.static_outline else job.dep_static_outlines,
-                )
+                **extra_kernel_fields
             ),
             flutter_tracked = bool(job.frontend_flags) if package_name == "flutter" else job.flutter_tracked,
             test_snapshot = test_snapshot,
@@ -1657,6 +1741,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             dep_library_digests = dep_library_digests(dep.dep_kernels),
             closure_root_files = dep.root_anchors,
             recipes = dep.recipes,
+            skip_shared_part = app,
             env_keys = None if "*" in getattr(ctx.rule.attr, "env_keys", ["*"]) else tuple(getattr(ctx.rule.attr, "env_keys", ["*"])),
             target_label = str(target.label),
         ),
@@ -1799,10 +1884,11 @@ def _compile_flutter_entry_module(
     )
     return entry
 
-def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output):
+def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output = None):
     """Links a test entry module, delta-linking against the flutter_test base dill.
 
-    Returns the base dill linked against, or `None` when no base dill applies.
+    Returns `(base_dill, part_output)`: the base dill linked against (or `None`)
+    and the `.part` output File (or `None` when no shared part is used).
     Shared by the built-in test compile below and the public custom test kernel.
     """
     dep_closure = depset(
@@ -1810,14 +1896,17 @@ def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output):
         transitive = [k.transitive_kmods for k in dep_kernels],
     )
     base_dill, base_keys, base_kmods = _find_dep_base_dill(dep_kernels)
+    part = _shared_test_part(ctx, dep_kernels) if part_output != None else None
+    part_kwargs = {"part": part, "part_output": part_output} if part != None else {}
     kernel_link_action(
         ctx,
         _without_base_kmods(dep_closure, base_dill, base_keys, base_kmods),
         entry,
         output,
         base_keys = base_keys,
+        **part_kwargs
     )
-    return base_dill
+    return base_dill, (part_output if part != None else None)
 
 def flutter_closure_packages(deps):
     """The package records of a program's closure, read once.
@@ -1979,7 +2068,9 @@ def compile_flutter_modular_test_kernel(
         (`app_version_outputs`), read by the entry module only, or None.
 
     Returns:
-      The `base_dill` File from the transitive SDK packages if present, or `None`.
+      `(base_dill, part)`: the `base_dill` File from the transitive SDK packages
+      if present (or `None`), and the `.part` File when a shared part is used
+      (or `None`).
     """
     sources = [
         struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap),
@@ -2020,7 +2111,10 @@ def compile_flutter_modular_test_kernel(
         version_defines = version_defines,
         closure_root_files = direct_dep_root_files(dep_infos),
     )
-    return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
+    part_output = (
+        ctx.actions.declare_file(ctx.label.name + ".part") if _shared_test_part(ctx, dep_kernels) != None else None
+    )
+    return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output = part_output)
 
 def flutter_closure_tracked(ctx):
     """Whether the closure of `module_deps_of(ctx)` holds `flutter`, and if so whether it tracks widget creation.
@@ -2393,7 +2487,8 @@ def flutter_modular_test_kernel(ctx, *, test_uri, deps, output, use_base_dill = 
         closure_root_files = direct_dep_root_files([d[FlutterKernelModuleInfo] for d in deps if FlutterKernelModuleInfo in d]),
     )
     if use_base_dill:
-        return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
+        base_dill, _ = _link_flutter_test_entry_module(ctx, dep_kernels, entry, output)
+        return base_dill
     dep_closure = depset(
         order = "postorder",
         transitive = [k.transitive_kmods for k in dep_kernels],

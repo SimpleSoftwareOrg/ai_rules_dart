@@ -443,7 +443,7 @@ void main(List<String> args) async {
 
   // This process runs in the main repository's runfiles directory, which
   // `FLUTTER_TEST_PATH` (a `short_path`) is relative to.
-  final Directory? laidOut = _layOutTestFiles(Platform.environment);
+  final Directory? laidOut = layOutTestFiles(Platform.environment);
   final Directory root = (laidOut ?? Directory.current).absolute;
   final String testFile = root.uri.resolve(path).toFilePath();
   final String workingDirectory = testerWorkingDirectory(
@@ -451,12 +451,13 @@ void main(List<String> args) async {
     root.path,
     (directory) => Directory(directory).existsSync(),
   );
-  exitCode = await _runOnce(
+  exitCode = await runOnce(
     FlutterTestRun(
       tester: files.tester,
       icu: files.icu,
       dill: files.dill,
       baseDill: files.baseDill,
+      part: files.part,
       snapshotDir: files.snapshotDir,
       snapshotFiles: files.snapshotFiles ?? sharedCoreSnapshot,
       assetsDir: files.assetsDir,
@@ -490,8 +491,8 @@ void main(List<String> args) async {
 ///
 /// Leaves out what the runner itself names by absolute path (the kernels, the
 /// snapshot, the asset bundle): they are large, and a test does not look for
-/// them.
-Directory? _layOutTestFiles(Map<String, String> env) {
+/// them. Public because `flutter_test_runner_test` tests it directly.
+Directory? layOutTestFiles(Map<String, String> env) {
   final String? manifest = findRunfilesManifest(env, Platform.executable);
   final String? workspace = _mainWorkspace(env);
   if (manifest == null || workspace == null) return null;
@@ -504,6 +505,7 @@ Directory? _layOutTestFiles(Map<String, String> env) {
         'FLUTTER_TEST_BASE_DILL',
         'FLUTTER_TEST_DILL',
         'FLUTTER_TEST_ICU',
+        'FLUTTER_TEST_PART',
         'FLUTTER_TEST_SNAPSHOT',
         'FLUTTER_TEST_TESTER',
       ])
@@ -614,7 +616,7 @@ String? _locateExecSource(
 
 /// Everything `main` gathers for one `flutter_test` run.
 ///
-/// Built once from the environment in [main] and passed down to [_runOnce]
+/// Built once from the environment in [main] and passed down to [runOnce]
 /// and [_Harness.run], so the values that travel together stay in one object
 /// instead of a long parameter list.
 class FlutterTestRun {
@@ -627,6 +629,7 @@ class FlutterTestRun {
     required this.testFile,
     required this.workingDirectory,
     this.baseDill,
+    this.part,
     required this.assetsDir,
     required this.testPath,
     required this.coverageOutput,
@@ -658,6 +661,10 @@ class FlutterTestRun {
   /// Optional base dill appended after [dill] into one combined bundle when
   /// [snapshotDir] is null.
   final String? baseDill;
+
+  /// Optional shared library part appended after [dill] (and before [baseDill])
+  /// when non-empty, even when [snapshotDir] is set.
+  final String? part;
 
   /// Optional directory containing the framework's core snapshot.
   final String? snapshotDir;
@@ -743,15 +750,14 @@ bool _runfileExists(String path) =>
 /// Read buffer size for streaming kernel files into a combined `.dill`.
 const int _dillCopyChunkBytes = 64 * 1024;
 
-/// Concatenates [deltaDillPath] followed by [baseDillPath] into [outFile].
+/// Concatenates [inputs] in order into [outFile].
 ///
-/// Streams both kernels through a fixed-size buffer without `fsync` (no
+/// Streams each kernel through a fixed-size buffer without `fsync` (no
 /// `flush: true`), since [outFile] is a per-run temporary file removed once
 /// `flutter_tester` exits. Cleans up any partial [outFile] if reading or
 /// writing fails. Public because `flutter_test_runner_test` tests it directly.
 void combineDillFiles(
-  String deltaDillPath,
-  String baseDillPath,
+  List<String> inputs,
   File outFile,
 ) {
   final buffer = Uint8List(_dillCopyChunkBytes);
@@ -759,7 +765,7 @@ void combineDillFiles(
   var outClosed = false;
   var complete = false;
   try {
-    for (final path in [deltaDillPath, baseDillPath]) {
+    for (final path in inputs) {
       final RandomAccessFile input = File(path).openSync();
       try {
         while (true) {
@@ -835,46 +841,104 @@ List<String> buildTesterCommand({
   ];
 }
 
-Future<int> _runOnce(FlutterTestRun run) async {
-  // With a framework snapshot, `flutter_tester` runs the test's own kernel
-  // alone without concatenating `baseDill`.
+/// Returns the `.dill` files to concatenate for [run], always keeping
+/// `run.dill` first so the VM executes the test's own `main()`.
+///
+/// With a framework snapshot, `flutter_tester` skips `baseDill` but still
+/// needs a non-empty shared `part` concatenated after the entry kernel.
+/// Public because `flutter_test_runner_test` tests it directly.
+List<String> resolveDillInputs(FlutterTestRun run) {
   final String? baseDill = run.snapshotDir == null ? run.baseDill : null;
+  final String? part =
+      (run.part != null &&
+          run.part!.isNotEmpty &&
+          File(run.part!).lengthSync() > 0)
+      ? run.part
+      : null;
+  return <String>[
+    run.dill,
+    ?part,
+    if (baseDill != null && baseDill.isNotEmpty) baseDill,
+  ];
+}
+
+/// Runs [run] once, and removes a joined temporary `.dill` when it ends, fails
+/// or, under `--debug`, gets `SIGINT` (exit code 130) or, but on Windows,
+/// `SIGTERM` (143).
+///
+/// Public because `flutter_test_runner_test` tests it directly.
+Future<int> runOnce(
+  FlutterTestRun run, {
+  Map<String, String>? environment,
+  Future<void> Function()? bindHarness,
+  Future<int> Function(String effectiveDill)? runHarness,
+  Stream<ProcessSignal> Function(ProcessSignal signal)? watchSignal,
+  void Function(int code)? exitProcess,
+  void Function()? killTester,
+  bool? isWindows,
+}) async {
+  final Map<String, String> env = environment ?? Platform.environment;
+  final List<String> parts = resolveDillInputs(run);
   File? combinedDill;
   String effectiveDill = run.dill;
-  // `baseDill` already passed the existence check in `main`: when the rule
-  // shares one it is always combined, never silently dropped for a lone run
-  // of the delta kernel. Null (or empty) means a whole-program kernel.
-  if (baseDill != null && baseDill.isNotEmpty) {
-    final Directory tmpDir = _tmpDir(Platform.environment);
+  // `part` and `baseDill` already passed the existence check in `main`: keep
+  // `run.dill` first so the VM executes the test's own `main()`.
+  if (parts.length > 1) {
+    final Directory tmpDir = _tmpDir(env);
     combinedDill = File(
       '${tmpDir.path}/flutter_test_${pid}_${DateTime.now().microsecondsSinceEpoch}.dill',
     );
-    combineDillFiles(run.dill, baseDill, combinedDill);
+    combineDillFiles(parts, combinedDill);
     effectiveDill = combinedDill.path;
   }
-  final _Harness harness = await _Harness.bind();
+  _Harness? harness;
   StreamSubscription<ProcessSignal>? interrupt;
-  if (run.debug) {
-    interrupt = ProcessSignal.sigint.watch().listen((_) {
-      harness.killTester();
-      exit(130);
-    });
+  StreamSubscription<ProcessSignal>? terminate;
+  void deleteCombinedDill() {
+    if (combinedDill != null && combinedDill.existsSync()) {
+      cleanupQuietly(combinedDill.deleteSync);
+    }
   }
+
+  void exitOnSignal(int code) {
+    (killTester ?? () => harness?.killTester())();
+    deleteCombinedDill();
+    (exitProcess ?? exit)(code);
+  }
+
+  final Stream<ProcessSignal> Function(ProcessSignal) watch =
+      watchSignal ?? (ProcessSignal signal) => signal.watch();
+  final bool windows = isWindows ?? Platform.isWindows;
   try {
-    final int exitCode = await harness.run(run, effectiveDill);
+    if (bindHarness != null) {
+      await bindHarness();
+    } else {
+      harness = await _Harness.bind();
+    }
+    // Without --debug, Bazel ends the test and clears its temporary folder.
+    if (run.debug) {
+      interrupt = watch(ProcessSignal.sigint).listen((_) => exitOnSignal(130));
+      if (!windows) {
+        terminate = watch(
+          ProcessSignal.sigterm,
+        ).listen((_) => exitOnSignal(143));
+      }
+    }
+    final int exitCode = runHarness != null
+        ? await runHarness(effectiveDill)
+        : await harness!.run(run, effectiveDill);
     if (exitCode != 0) {
       copyCustomComparatorFailures(
         run.testFile,
-        Platform.environment['TEST_UNDECLARED_OUTPUTS_DIR'],
+        env['TEST_UNDECLARED_OUTPUTS_DIR'],
       );
     }
     return exitCode;
   } finally {
     await interrupt?.cancel();
-    await harness.dispose();
-    if (combinedDill != null && combinedDill.existsSync()) {
-      cleanupQuietly(combinedDill.deleteSync);
-    }
+    await terminate?.cancel();
+    await harness?.dispose();
+    deleteCombinedDill();
   }
 }
 
@@ -994,7 +1058,7 @@ class _Harness {
     }
   }
 
-  /// Runs [run] against the combined kernel [effectiveDill] [_runOnce]
+  /// Runs [run] against the combined kernel [effectiveDill] [runOnce]
   /// prepared (the base `.dill` pre-appended when the rule shares one).
   Future<int> run(FlutterTestRun run, String effectiveDill) async {
     _clock.start();

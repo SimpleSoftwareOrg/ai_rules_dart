@@ -317,6 +317,7 @@ Runs an already built Flutter test kernel under flutter_tester via the package:t
 | `exclude_tags` | `STRING_LIST` | No | `[]` | Skip tests matching any of these `package:test` tag selectors (library, group or test level), as `flutter test --exclude-tags` unions them. Wins over `include_tags`. |
 | `include_tags` | `STRING_LIST` | No | `[]` | Run only tests matching every one of these `package:test` tag selectors (library, group or test level), as `flutter test --tags` intersects them. Each entry is a boolean selector (`a && b`, `a \|\| b`, `!a`, parentheses); several entries, or comma-separated values in one entry, all have to match. A test matching an `exclude_tags` selector never runs. An attribute selection that matches no test fails the target. |
 | `library_tags` | `LABEL` | No | `None` | The suite entrypoint's `@Tags` as a `{"tags": [...]}` JSON file, reaching every test through the suite's root group. Unset means the suite carries no library tags. |
+| `part` | `LABEL_LIST` | No | `[]` | Experimental. The shared part symlink (or empty file) the kernel links against at run time (`FLUTTER_TEST_PART`), e.g. a `flutter_test`'s `test_part` output group. A list so an empty output group feeds it directly: zero or one `.part` file. Unset when the kernel carries no shared part. |
 | `test_path` | `STRING` | No | `""` | Display path for the suite in `package:test` report output. Defaults to the dill's basename. |
 
 ## `flutter_pub_packages`

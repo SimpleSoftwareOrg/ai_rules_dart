@@ -1,0 +1,14 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+load("//flutter/tests/shared_test_part_fixture:gen.bzl", "gen_dart_srcs")
+
+dart_library(
+    name = "big64",
+    package_name = "big64",
+    srcs = gen_dart_srcs("b64", 64),
+    tags = [
+        "manual",
+        "no-dart-analyze",
+        "no-dart-format",
+    ],
+    visibility = ["//flutter/tests:__subpackages__"],
+)

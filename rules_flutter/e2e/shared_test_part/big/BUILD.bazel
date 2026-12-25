@@ -1,0 +1,27 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+load(":gen.bzl", "gen_big_sources")
+
+gen_big_sources(name = "generated_srcs")
+
+# `flutter` is the same library under the name of a package that
+# `package:flutter_test`'s base dill holds.
+[
+    dart_library(
+        name = name,
+        package_name = "big",
+        srcs = [
+            "lib/a20.dart",
+            "lib/main_trap.dart",
+            ":generated_srcs",
+        ],
+        visibility = ["//visibility:public"],
+        deps = [
+            "@deps//:collection",
+            "@deps//:flutter",
+        ],
+    )
+    for name in [
+        "big",
+        "flutter",
+    ]
+]

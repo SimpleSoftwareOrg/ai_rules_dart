@@ -618,6 +618,7 @@ void main() {
   group('resolveTestRunfiles', () {
     Map<String, String> env({
       String? baseDill = 'base-key',
+      String? part = 'part-key',
       String? snapshot = 'snap-key',
       String? assets = 'assets-key',
     }) => {
@@ -625,6 +626,7 @@ void main() {
       'FLUTTER_TEST_ICU': 'icu-key',
       'FLUTTER_TEST_DILL': 'dill-key',
       'FLUTTER_TEST_BASE_DILL': ?baseDill,
+      'FLUTTER_TEST_PART': ?part,
       'FLUTTER_TEST_SNAPSHOT': ?snapshot,
       'FLUTTER_TEST_ASSETS': ?assets,
     };
@@ -638,6 +640,7 @@ void main() {
       '/runfiles/icu-key',
       '/runfiles/dill-key',
       '/runfiles/base-key',
+      '/runfiles/part-key',
       '/runfiles/snap-key',
       '/runfiles/snap-key/$vmSnapshotDataFile',
       '/runfiles/snap-key/$vmSnapshotInstrFile',
@@ -655,6 +658,7 @@ void main() {
       expect(files.icu, '/runfiles/icu-key');
       expect(files.dill, '/runfiles/dill-key');
       expect(files.baseDill, '/runfiles/base-key');
+      expect(files.part, '/runfiles/part-key');
       expect(files.snapshotDir, '/runfiles/snap-key');
       expect(files.snapshotFiles, sharedCoreSnapshot);
       expect(files.assetsDir, '/runfiles/assets-key');
@@ -737,12 +741,13 @@ void main() {
       );
     });
 
-    test('each of the six variables missing names that variable', () {
+    test('each of the seven variables missing names that variable', () {
       for (final variable in [
         'FLUTTER_TEST_TESTER',
         'FLUTTER_TEST_ICU',
         'FLUTTER_TEST_DILL',
         'FLUTTER_TEST_BASE_DILL',
+        'FLUTTER_TEST_PART',
         'FLUTTER_TEST_SNAPSHOT',
         'FLUTTER_TEST_ASSETS',
       ]) {
@@ -796,7 +801,7 @@ void main() {
     });
 
     test(
-      'an unset FLUTTER_TEST_BASE_DILL, FLUTTER_TEST_SNAPSHOT or FLUTTER_TEST_ASSETS passes',
+      'an unset FLUTTER_TEST_BASE_DILL, FLUTTER_TEST_PART, FLUTTER_TEST_SNAPSHOT or FLUTTER_TEST_ASSETS passes',
       () {
         final present = {
           '/runfiles/tester-key',
@@ -804,11 +809,12 @@ void main() {
           '/runfiles/dill-key',
         };
         final TestRunfiles files = resolveTestRunfiles(
-          env(baseDill: null, snapshot: null, assets: null),
+          env(baseDill: null, part: null, snapshot: null, assets: null),
           rlocation,
           (path) => exists(present, path),
         );
         expect(files.baseDill, isNull);
+        expect(files.part, isNull);
         expect(files.snapshotDir, isNull);
         expect(files.snapshotFiles, isNull);
         expect(files.assetsDir, isNull);
@@ -816,7 +822,7 @@ void main() {
     );
 
     test(
-      'an empty FLUTTER_TEST_BASE_DILL or FLUTTER_TEST_SNAPSHOT counts as unset',
+      'an empty FLUTTER_TEST_BASE_DILL, FLUTTER_TEST_PART or FLUTTER_TEST_SNAPSHOT counts as unset',
       () {
         final present = {
           '/runfiles/tester-key',
@@ -825,11 +831,12 @@ void main() {
           '/runfiles/assets-key',
         };
         final TestRunfiles files = resolveTestRunfiles(
-          env(baseDill: '', snapshot: ''),
+          env(baseDill: '', part: '', snapshot: ''),
           rlocation,
           (path) => exists(present, path),
         );
         expect(files.baseDill, isNull);
+        expect(files.part, isNull);
         expect(files.snapshotDir, isNull);
       },
     );

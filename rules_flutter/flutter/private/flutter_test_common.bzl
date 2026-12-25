@@ -270,6 +270,7 @@ _RESERVED_TEST_ENV_KEYS = [
     "FLUTTER_TEST_EXCLUDE_TAGS_ATTR",
     "FLUTTER_TEST_LIBRARY_TAGS",
     "FLUTTER_TEST_BASE_DILL",
+    "FLUTTER_TEST_PART",
     "FLUTTER_TEST_SNAPSHOT",
     "FLUTTER_TEST_BRANCH_COVERAGE",
     "FLUTTER_TEST_DART_TEST_YAML",
@@ -294,6 +295,7 @@ def _declare_test_executable(ctx):
 def make_test_artifacts(
         dill,
         base_dill = None,
+        part = None,
         assets_dir = None,
         library_tags = None,
         coverage_roots = None,
@@ -309,6 +311,8 @@ def make_test_artifacts(
         dill: The test kernel `.dill` File to run.
         base_dill: Optional base dill File the kernel links against at
             run time (`FLUTTER_TEST_BASE_DILL`), or None.
+        part: Optional shared part File (`.part` symlink or empty file) the
+            kernel links against at run time (`FLUTTER_TEST_PART`), or None.
         assets_dir: The `flutter_assets/` tree artifact directory File.
         library_tags: Optional `{"tags": [...]}` JSON File with the suite
             entrypoint's `@Tags`, or None for no library tags.
@@ -329,13 +333,14 @@ def make_test_artifacts(
             `dart_test_yaml`.
 
     Returns:
-        A struct with `dill`, `base_dill`, `snapshot_dir`, `assets_dir`,
+        A struct with `dill`, `base_dill`, `part`, `snapshot_dir`, `assets_dir`,
         `library_tags`, `coverage_roots`, `coverage_map`,
         `coverage_ignores`, `coverage_generated`, `dart_test_yaml` and `dart_test_yaml_mode`.
     """
     return struct(
         dill = dill,
         base_dill = base_dill,
+        part = part,
         snapshot_dir = snapshot_dir,
         assets_dir = assets_dir,
         library_tags = library_tags,
@@ -407,6 +412,8 @@ def _base_runner_env(ctx, flutter_sdk_info, artifacts, selection):
         env["FLUTTER_TEST_ASSETS"] = runfiles_path(artifacts.assets_dir, workspace_name)
     if artifacts.base_dill != None:
         env["FLUTTER_TEST_BASE_DILL"] = runfiles_path(artifacts.base_dill, workspace_name)
+    if getattr(artifacts, "part", None) != None:
+        env["FLUTTER_TEST_PART"] = runfiles_path(artifacts.part, workspace_name)
     if getattr(artifacts, "snapshot_dir", None) != None:
         env["FLUTTER_TEST_SNAPSHOT"] = runfiles_path(artifacts.snapshot_dir, workspace_name)
 
@@ -548,6 +555,8 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         runtime_files.append(artifacts.dart_test_yaml)
     if artifacts.base_dill != None:
         runtime_files.append(artifacts.base_dill)
+    if getattr(artifacts, "part", None) != None:
+        runtime_files.append(artifacts.part)
     if getattr(artifacts, "snapshot_dir", None) != None:
         runtime_files.append(artifacts.snapshot_dir)
     runfiles = _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files)

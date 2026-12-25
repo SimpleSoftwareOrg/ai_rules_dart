@@ -435,12 +435,15 @@ const SnapshotFiles splitCoreSnapshot = (
 /// snapshot (`FLUTTER_TEST_SNAPSHOT`).
 /// `baseDill` is set when the rule shares a base dill the runner combines the
 /// test kernel with; null means a whole-program kernel or snapshot run.
+/// `part` is set when the rule links against a shared library part
+/// (`FLUTTER_TEST_PART`); null means no shared part.
 /// `assetsDir` is set when the bundle ships a Flutter assets tree.
 typedef TestRunfiles = ({
   String tester,
   String icu,
   String dill,
   String? baseDill,
+  String? part,
   String? snapshotDir,
   SnapshotFiles? snapshotFiles,
   String? assetsDir,
@@ -453,6 +456,7 @@ typedef TestRunfiles = ({
 /// holding the framework's core snapshot: [sharedCoreSnapshot]'s two files, or
 /// [splitCoreSnapshot]'s four when the isolate files are there) when running
 /// from it, `FLUTTER_TEST_BASE_DILL` (a file) when it shares a base dill,
+/// `FLUTTER_TEST_PART` (a file or symlink) when it links a shared part,
 /// and `FLUTTER_TEST_ASSETS` (a directory) when the bundle ships one. Each
 /// value is a runfiles key, resolved through [rlocation]; [exists] probes the
 /// resolved path, so tests drive this without runfiles.
@@ -461,7 +465,8 @@ typedef TestRunfiles = ({
 /// resolved path when one is missing: a delta kernel run on its own, or a
 /// `flutter_tester` error far from the file that never arrived, would hide
 /// which input went missing. Unset or empty `FLUTTER_TEST_BASE_DILL`,
-/// `FLUTTER_TEST_SNAPSHOT` and `FLUTTER_TEST_ASSETS` mean absent.
+/// `FLUTTER_TEST_PART`, `FLUTTER_TEST_SNAPSHOT` and `FLUTTER_TEST_ASSETS` mean
+/// absent.
 TestRunfiles resolveTestRunfiles(
   Map<String, String> env,
   String Function(String) rlocation,
@@ -478,6 +483,7 @@ TestRunfiles resolveTestRunfiles(
   }
 
   final String? baseDillKey = env['FLUTTER_TEST_BASE_DILL'];
+  final String? partKey = env['FLUTTER_TEST_PART'];
   final String? snapshotKey = env['FLUTTER_TEST_SNAPSHOT'];
   final String? assetsKey = env['FLUTTER_TEST_ASSETS'];
   final String? snapshotDir = (snapshotKey == null || snapshotKey.isEmpty)
@@ -497,6 +503,14 @@ TestRunfiles resolveTestRunfiles(
         : _existingRunfile(
             'FLUTTER_TEST_BASE_DILL',
             baseDillKey,
+            rlocation,
+            exists,
+          ),
+    part: (partKey == null || partKey.isEmpty)
+        ? null
+        : _existingRunfile(
+            'FLUTTER_TEST_PART',
+            partKey,
             rlocation,
             exists,
           ),

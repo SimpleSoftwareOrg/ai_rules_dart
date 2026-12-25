@@ -830,6 +830,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `exclude_tags` (attribute)
   - `include_tags` (attribute)
   - `library_tags` (attribute)
+  - `part` (attribute) **experimental**
   - `test_path` (attribute)
 - `flutter_pub_packages` (rule)
   - `deps` (attribute)
