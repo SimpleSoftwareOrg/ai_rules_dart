@@ -4558,6 +4558,7 @@ Future<_Findings?> _collectAnalyzeFindings({
     final SomeErrorsResult result;
     try {
       loadLibrary(driver, path, toResolve: true);
+      final int? puts = store?.puts;
       result = requirements == null
           ? await driver.getErrors(path)
           : await requirements.diagnosticsOf(
@@ -4565,7 +4566,10 @@ Future<_Findings?> _collectAnalyzeFindings({
               driver,
               () => driver.getErrors(path),
             );
-      restoreDefaultValues(driver, path);
+      // It stores what it found when it checked the library, and else reads it.
+      if (store == null || store.puts != puts) {
+        restoreDefaultValues(driver, path);
+      }
     } on Object catch (exception, stackTrace) {
       failures.add(path, exception, stackTrace);
       continue;
