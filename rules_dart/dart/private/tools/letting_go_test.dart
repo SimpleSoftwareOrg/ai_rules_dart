@@ -270,21 +270,31 @@ void main() {
       );
     }
 
-    for (final fine in [false, true]) {
+    // In two halves, as all of them took minutes on Windows.
+    for (final (bool fine, bool even) in const [
+      (false, false),
+      (false, true),
+      (true, false),
+      (true, true),
+    ]) {
       test(
         'finds what a constant that is an error means elsewhere, where only '
-        'that is shown (fine-grained dependencies: $fine)',
+        'that is shown (fine-grained dependencies: $fine, '
+        '${even ? 'even' : 'odd'} ones)',
         timeout: longTest,
         () async {
-          final name = 'gbroken$fine';
+          final name = 'gbroken$fine$even';
+          final List<String> constants = [
+            for (final (int i, String constant) in _brokenConstants.indexed)
+              if (i.isEven == even) constant,
+          ];
           final first =
               '// ignore_for_file: ${_brokenConstantCodes.join(', ')}\n';
           final RequestTarget t = target(name)
             ..files.addAll({
               'named1.dart': _prefixEditVariants['named1.dart']![0],
               'named2.dart': _prefixEditVariants['named2.dart']![0],
-              for (final (int i, String constant)
-                  in _brokenConstants.indexed) ...{
+              for (final (int i, String constant) in constants.indexed) ...{
                 'a$i.dart': '$first$constant\n',
                 'b$i.dart': "import 'a$i.dart';\n$_constantUser",
               },
@@ -315,15 +325,15 @@ void main() {
 
           await check('new');
           final Map<String, String> before = {...t.files};
-          for (var i = 0; i < _brokenConstants.length; i++) {
+          for (var i = 0; i < constants.length; i++) {
             t.files['b$i.dart'] = '${t.files['b$i.dart']}int more() => 1;\n';
           }
           await check('its users edited');
-          for (var i = 0; i < _brokenConstants.length; i++) {
+          for (var i = 0; i < constants.length; i++) {
             t.files['a$i.dart'] = '${first}const Object v = 1;\n';
           }
           await check('put right');
-          for (var i = 0; i < _brokenConstants.length; i++) {
+          for (var i = 0; i < constants.length; i++) {
             t.files['a$i.dart'] = before['a$i.dart']!;
           }
           await check('broken again');

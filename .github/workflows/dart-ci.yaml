@@ -462,6 +462,7 @@ jobs:
               .
             targets: >-
               //dart/private/tools:analysis_session_test
+              //dart/private/tools:supertype_edits_test
               //dart/private/tools:letting_go_test
               //dart/private/tools:analysis_cache_test
           - os: ubuntu-latest
@@ -488,6 +489,7 @@ jobs:
             targets: &root-tools >-
               //dart/private/tools/...
               -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:supertype_edits_test
               -//dart/private/tools:letting_go_test
               -//dart/private/tools:analysis_cache_test
               -//dart/private/tools:app_jit_snapshot_test
@@ -1403,6 +1405,7 @@ jobs:
             # Three parts on Windows, with shards 19 and 23: together 13 min there, 6 on Linux.
             targets: >-
               //dart/private/tools:analysis_session_test
+              //dart/private/tools:supertype_edits_test
           - os: windows-latest
             shard: 12
             parallelism: 1
@@ -1425,6 +1428,7 @@ jobs:
             targets: >-
               //dart/private/tools/...
               -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:supertype_edits_test
               -//dart/private/tools:letting_go_test
               -//dart/private/tools:analysis_cache_test
               -//dart/private/tools:app_jit_snapshot_test
@@ -3466,6 +3470,7 @@ jobs:
           - part: 2
             targets: >-
               //dart/private/tools:analysis_session_test
+              //dart/private/tools:supertype_edits_test
               //dart/private/tools:letting_go_test
               //dart/private/tools:analysis_cache_test
               //dart/tests:all
