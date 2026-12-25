@@ -1,0 +1,115 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test")
+
+exports_files(["pubspec.lock"])
+
+# Programs for `bazel run` that look at what the last build wrote.
+[
+    genrule(
+        name = name,
+        srcs = [src],
+        outs = [name + ".run"],
+        cmd = "cp $< $@",
+        executable = True,
+    )
+    for name, src in {
+        "check_base_packages": "check_base_packages.py",
+        "check_part": "check_part.sh",
+    }.items()
+]
+
+[
+    flutter_test(
+        name = "fit_" + variant,
+        package_name = "shared_test_part",
+        size = "small",
+        data = ["version.txt"],
+        defines = defines,
+        main = "test/fit_test.dart",
+        deps = [
+            "//big",
+            "@deps//:collection",
+            "@deps//:flutter",
+            "@deps//:flutter_test",
+        ],
+    )
+    for variant, defines in {
+        "plain": [],
+        "red": ["flavor=red"],
+        "blue": ["flavor=blue"],
+    }.items()
+]
+
+flutter_test(
+    name = "fit_base_name",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_test.dart",
+    deps = [
+        "//big:flutter",
+        "@deps//:collection",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "leaf_test",
+    package_name = "shared_test_part",
+    size = "small",
+    main = "test/leaf_test.dart",
+    deps = [
+        "//big",
+        "@deps//:collection",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+filegroup(
+    name = "fit_plain_kernel",
+    testonly = True,
+    srcs = [":fit_plain"],
+    output_group = "test_kernel",
+)
+
+filegroup(
+    name = "fit_plain_part",
+    testonly = True,
+    srcs = [":fit_plain"],
+    output_group = "test_part",
+)
+
+filegroup(
+    name = "fit_plain_base_kernel",
+    testonly = True,
+    srcs = [":fit_plain"],
+    output_group = "test_base_kernel",
+)
+
+filegroup(
+    name = "fit_plain_assets",
+    testonly = True,
+    srcs = [":fit_plain"],
+    output_group = "test_assets",
+)
+
+flutter_prebuilt_test(
+    name = "fit_prebuilt_test",
+    size = "small",
+    assets = ":fit_plain_assets",
+    base_dill = [":fit_plain_base_kernel"],
+    data = ["version.txt"],
+    dill = ":fit_plain_kernel",
+    part = [":fit_plain_part"],
+)
+
+flutter_prebuilt_test(
+    name = "fit_prebuilt_no_part_test",
+    size = "small",
+    assets = ":fit_plain_assets",
+    base_dill = [":fit_plain_base_kernel"],
+    data = ["version.txt"],
+    dill = ":fit_plain_kernel",
+    tags = ["manual"],
+)

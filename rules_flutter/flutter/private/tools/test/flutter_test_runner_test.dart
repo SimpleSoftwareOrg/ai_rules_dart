@@ -1961,11 +1961,26 @@ int f(int n) {
         final File baseFile = writeBytes('base.dill', baseBytes);
         final outFile = File('${tmpDir.path}/combined.dill');
 
-        runner.combineDillFiles(deltaFile.path, baseFile.path, outFile);
+        runner.combineDillFiles([deltaFile.path, baseFile.path], outFile);
 
         expect(outFile.readAsBytesSync(), [...deltaBytes, ...baseBytes]);
       },
     );
+
+    test('concatenates entry, part, and base in order', () {
+      final File entryFile = writeBytes('entry.dill', const [1, 2]);
+      final File partFile = writeBytes('shared.part', const [3, 4, 5]);
+      final File baseFile = writeBytes('base.dill', const [6, 7]);
+      final outFile = File('${tmpDir.path}/three.dill');
+
+      runner.combineDillFiles([
+        entryFile.path,
+        partFile.path,
+        baseFile.path,
+      ], outFile);
+
+      expect(outFile.readAsBytesSync(), const [1, 2, 3, 4, 5, 6, 7]);
+    });
 
     test('streams multi-chunk files preserving every byte in order', () {
       final deltaBytes = Uint8List(320 * 1024 + 17);
@@ -1980,7 +1995,7 @@ int f(int n) {
       final File baseFile = writeBytes('large_base.dill', baseBytes);
       final outFile = File('${tmpDir.path}/large_combined.dill');
 
-      runner.combineDillFiles(deltaFile.path, baseFile.path, outFile);
+      runner.combineDillFiles([deltaFile.path, baseFile.path], outFile);
 
       final Uint8List actual = outFile.readAsBytesSync();
       expect(actual.length, deltaBytes.length + baseBytes.length);
@@ -1998,15 +2013,21 @@ int f(int n) {
       ]);
 
       final outEmptyDelta = File('${tmpDir.path}/empty_delta.dill');
-      runner.combineDillFiles(emptyFile.path, nonEmptyFile.path, outEmptyDelta);
+      runner.combineDillFiles([
+        emptyFile.path,
+        nonEmptyFile.path,
+      ], outEmptyDelta);
       expect(outEmptyDelta.readAsBytesSync(), const [1, 2, 3, 4]);
 
       final outEmptyBase = File('${tmpDir.path}/empty_base.dill');
-      runner.combineDillFiles(nonEmptyFile.path, emptyFile.path, outEmptyBase);
+      runner.combineDillFiles([
+        nonEmptyFile.path,
+        emptyFile.path,
+      ], outEmptyBase);
       expect(outEmptyBase.readAsBytesSync(), const [1, 2, 3, 4]);
 
       final outBothEmpty = File('${tmpDir.path}/both_empty.dill');
-      runner.combineDillFiles(emptyFile.path, emptyFile.path, outBothEmpty);
+      runner.combineDillFiles([emptyFile.path, emptyFile.path], outBothEmpty);
       expect(outBothEmpty.existsSync(), isTrue);
       expect(outBothEmpty.readAsBytesSync(), isEmpty);
     });
@@ -2016,11 +2037,26 @@ int f(int n) {
       final outFile = File('${tmpDir.path}/out_missing_delta.dill');
 
       expect(
-        () => runner.combineDillFiles(
+        () => runner.combineDillFiles([
           '${tmpDir.path}/missing_delta.dill',
           baseFile.path,
-          outFile,
-        ),
+        ], outFile),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(outFile.existsSync(), isFalse);
+    });
+
+    test('throws on missing part without leaving partial entry bytes', () {
+      final File entryFile = writeBytes('entry.dill', const [1, 2, 3]);
+      final File baseFile = writeBytes('base.dill', const [4, 5, 6]);
+      final outFile = File('${tmpDir.path}/out_missing_part.dill');
+
+      expect(
+        () => runner.combineDillFiles([
+          entryFile.path,
+          '${tmpDir.path}/missing.part',
+          baseFile.path,
+        ], outFile),
         throwsA(isA<FileSystemException>()),
       );
       expect(outFile.existsSync(), isFalse);
@@ -2035,14 +2071,372 @@ int f(int n) {
         final outFile = File('${tmpDir.path}/out_missing_base.dill');
 
         expect(
-          () => runner.combineDillFiles(
+          () => runner.combineDillFiles([
             deltaFile.path,
             '${tmpDir.path}/missing_base.dill',
-            outFile,
-          ),
+          ], outFile),
           throwsA(isA<FileSystemException>()),
         );
         expect(outFile.existsSync(), isFalse);
+      },
+    );
+  });
+
+  group('resolveDillInputs', () {
+    late Directory tmpDir;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('resolve_dill_test_');
+    });
+
+    tearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    File writeBytes(String name, List<int> bytes) {
+      return File('${tmpDir.path}/$name')..writeAsBytesSync(bytes);
+    }
+
+    runner.FlutterTestRun makeRun({
+      required String dill,
+      String? part,
+      String? baseDill,
+      String? snapshotDir,
+    }) => runner.FlutterTestRun(
+      tester: '/tester',
+      icu: '/icu',
+      dill: dill,
+      part: part,
+      baseDill: baseDill,
+      snapshotDir: snapshotDir,
+      assetsDir: '/assets',
+      testPath: 'test/a_test.dart',
+      testFile: '/test/a_test.dart',
+      workingDirectory: '/work',
+      coverageOutput: null,
+      coverageLibraries: const [],
+      updateGoldens: false,
+      seed: null,
+      selection: TestSelection(),
+      libraryTags: const {},
+      xmlOutput: null,
+      impeller: false,
+    );
+
+    test('snapshot mode still joins a non-empty part after entry', () {
+      final File entry = writeBytes('entry.dill', const [1]);
+      final File part = writeBytes('shared.part', const [2]);
+      final File base = writeBytes('base.dill', const [3]);
+
+      expect(
+        runner.resolveDillInputs(
+          makeRun(
+            dill: entry.path,
+            part: part.path,
+            baseDill: base.path,
+            snapshotDir: '/snap',
+          ),
+        ),
+        [entry.path, part.path],
+      );
+    });
+
+    test('snapshot mode skips an empty part', () {
+      final File entry = writeBytes('entry.dill', const [1]);
+      final File part = writeBytes('empty.part', const []);
+
+      expect(
+        runner.resolveDillInputs(
+          makeRun(dill: entry.path, part: part.path, snapshotDir: '/snap'),
+        ),
+        [entry.path],
+      );
+    });
+
+    test('no snapshot mode joins entry, non-empty part, then base', () {
+      final File entry = writeBytes('entry.dill', const [1]);
+      final File part = writeBytes('shared.part', const [2]);
+      final File base = writeBytes('base.dill', const [3]);
+
+      expect(
+        runner.resolveDillInputs(
+          makeRun(dill: entry.path, part: part.path, baseDill: base.path),
+        ),
+        [entry.path, part.path, base.path],
+      );
+    });
+  });
+
+  group('layOutTestFiles', () {
+    late Directory tmpDir;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('layout_test_files_');
+    });
+
+    tearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    test('leaves out FLUTTER_TEST_PART and FLUTTER_TEST_BASE_DILL', () {
+      final keepFile = File('${tmpDir.path}/keep.txt')
+        ..writeAsStringSync('keep');
+      final partFile = File('${tmpDir.path}/shared.part')
+        ..writeAsStringSync('part');
+      final baseFile = File('${tmpDir.path}/base.dill')
+        ..writeAsStringSync('base');
+      final manifest = File('${tmpDir.path}/MANIFEST')
+        ..writeAsStringSync(
+          '_main/keep.txt ${keepFile.path}\n'
+          '_main/shared.part ${partFile.path}\n'
+          '_main/base.dill ${baseFile.path}\n',
+        );
+      final outTmp = Directory('${tmpDir.path}/tmp')..createSync();
+
+      final Directory? laidOut = runner.layOutTestFiles({
+        'RUNFILES_MANIFEST_FILE': manifest.path,
+        'TEST_WORKSPACE': '_main',
+        'TEST_TMPDIR': outTmp.path,
+        'FLUTTER_TEST_PART': '_main/shared.part',
+        'FLUTTER_TEST_BASE_DILL': '_main/base.dill',
+      });
+      expect(laidOut, isNotNull);
+      addTearDown(() {
+        if (laidOut!.existsSync()) laidOut.deleteSync(recursive: true);
+      });
+
+      expect(File('${laidOut!.path}/keep.txt').existsSync(), isTrue);
+      expect(File('${laidOut.path}/shared.part').existsSync(), isFalse);
+      expect(File('${laidOut.path}/base.dill').existsSync(), isFalse);
+    });
+  });
+
+  group('runOnce', () {
+    late Directory tmpDir;
+    late Directory runTmpDir;
+    late File entryFile;
+    late File partFile;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('run_once_test_');
+      runTmpDir = Directory('${tmpDir.path}/tmp')..createSync();
+      entryFile = File('${tmpDir.path}/entry.dill')
+        ..writeAsBytesSync(const [1, 2]);
+      partFile = File('${tmpDir.path}/shared.part')
+        ..writeAsBytesSync(const [3, 4]);
+    });
+
+    tearDown(() {
+      if (tmpDir.existsSync()) {
+        tmpDir.deleteSync(recursive: true);
+      }
+    });
+
+    runner.FlutterTestRun makeRun({
+      String? part,
+      bool debug = false,
+    }) => runner.FlutterTestRun(
+      tester: '/tester',
+      icu: '/icu',
+      dill: entryFile.path,
+      part: part,
+      snapshotDir: '/snap',
+      assetsDir: '/assets',
+      testPath: 'test/a_test.dart',
+      testFile: '${tmpDir.path}/test/a_test.dart',
+      workingDirectory: tmpDir.path,
+      coverageOutput: null,
+      coverageLibraries: const [],
+      updateGoldens: false,
+      debug: debug,
+      seed: null,
+      selection: TestSelection(),
+      libraryTags: const {},
+      xmlOutput: null,
+      impeller: false,
+    );
+
+    test(
+      'deletes the joined temp dill when binding the harness fails',
+      () async {
+        await expectLater(
+          runner.runOnce(
+            makeRun(part: partFile.path),
+            environment: {'TEST_TMPDIR': runTmpDir.path},
+            bindHarness: () => throw const SocketException('bind failed'),
+            isWindows: false,
+          ),
+          throwsA(isA<SocketException>()),
+        );
+        expect(runTmpDir.listSync(), isEmpty);
+      },
+    );
+
+    test('deletes the joined temp dill when watching signals fails', () async {
+      await expectLater(
+        runner.runOnce(
+          makeRun(part: partFile.path, debug: true),
+          environment: {'TEST_TMPDIR': runTmpDir.path},
+          bindHarness: () async {},
+          watchSignal: (_) => throw const SignalException('watch failed'),
+          isWindows: false,
+        ),
+        throwsA(isA<SignalException>()),
+      );
+      expect(runTmpDir.listSync(), isEmpty);
+    });
+
+    test(
+      'kills the tester, deletes the joined dill, and exits 130 on SIGINT in debug',
+      () async {
+        final sigint = StreamController<ProcessSignal>();
+        final sigterm = StreamController<ProcessSignal>();
+        final done = Completer<int>();
+        final runStarted = Completer<String>();
+        final exitCodes = <int>[];
+        var killed = false;
+        String? activeDill;
+        bool? killedAtExit;
+        bool? dillExistsAtExit;
+        addTearDown(() async {
+          await sigint.close();
+          await sigterm.close();
+        });
+
+        final Future<int> runFuture = runner.runOnce(
+          makeRun(part: partFile.path, debug: true),
+          environment: {'TEST_TMPDIR': runTmpDir.path},
+          bindHarness: () async {},
+          runHarness: (effectiveDill) {
+            activeDill = effectiveDill;
+            runStarted.complete(effectiveDill);
+            return done.future;
+          },
+          watchSignal: (signal) =>
+              signal == ProcessSignal.sigint ? sigint.stream : sigterm.stream,
+          killTester: () => killed = true,
+          exitProcess: (code) {
+            killedAtExit = killed;
+            dillExistsAtExit = File(activeDill!).existsSync();
+            exitCodes.add(code);
+            if (!done.isCompleted) done.complete(code);
+          },
+          isWindows: false,
+        );
+
+        final String effectiveDill = await runStarted.future;
+        expect(File(effectiveDill).existsSync(), isTrue);
+
+        sigint.add(ProcessSignal.sigint);
+        await runFuture;
+
+        expect(killed, isTrue);
+        expect(killedAtExit, isTrue);
+        expect(dillExistsAtExit, isFalse);
+        expect(exitCodes, [130]);
+        expect(File(effectiveDill).existsSync(), isFalse);
+        expect(runTmpDir.listSync(), isEmpty);
+      },
+    );
+
+    test(
+      'kills the tester, deletes the joined dill, and exits 143 on SIGTERM in debug',
+      () async {
+        final sigterm = StreamController<ProcessSignal>();
+        final done = Completer<int>();
+        final runStarted = Completer<String>();
+        final watched = <ProcessSignal>[];
+        final exitCodes = <int>[];
+        var killed = false;
+        String? activeDill;
+        bool? killedAtExit;
+        bool? dillExistsAtExit;
+        addTearDown(sigterm.close);
+
+        final Future<int> runFuture = runner.runOnce(
+          makeRun(part: partFile.path, debug: true),
+          environment: {'TEST_TMPDIR': runTmpDir.path},
+          bindHarness: () async {},
+          runHarness: (effectiveDill) {
+            activeDill = effectiveDill;
+            runStarted.complete(effectiveDill);
+            return done.future;
+          },
+          watchSignal: (signal) {
+            watched.add(signal);
+            return signal == ProcessSignal.sigterm
+                ? sigterm.stream
+                : const Stream<ProcessSignal>.empty();
+          },
+          killTester: () => killed = true,
+          exitProcess: (code) {
+            killedAtExit = killed;
+            dillExistsAtExit = File(activeDill!).existsSync();
+            exitCodes.add(code);
+            if (!done.isCompleted) done.complete(code);
+          },
+          isWindows: false,
+        );
+
+        final String effectiveDill = await runStarted.future;
+        expect(File(effectiveDill).existsSync(), isTrue);
+        expect(watched, [ProcessSignal.sigint, ProcessSignal.sigterm]);
+
+        sigterm.add(ProcessSignal.sigterm);
+        await runFuture;
+
+        expect(killed, isTrue);
+        expect(killedAtExit, isTrue);
+        expect(dillExistsAtExit, isFalse);
+        expect(exitCodes, [143]);
+        expect(File(effectiveDill).existsSync(), isFalse);
+        expect(runTmpDir.listSync(), isEmpty);
+      },
+    );
+
+    test('does not watch SIGTERM on Windows', () async {
+      final watched = <ProcessSignal>[];
+
+      final int code = await runner.runOnce(
+        makeRun(part: partFile.path, debug: true),
+        environment: {'TEST_TMPDIR': runTmpDir.path},
+        bindHarness: () async {},
+        runHarness: (_) async => 0,
+        watchSignal: (signal) {
+          watched.add(signal);
+          return const Stream<ProcessSignal>.empty();
+        },
+        isWindows: true,
+      );
+
+      expect(code, 0);
+      expect(watched, [ProcessSignal.sigint]);
+      expect(runTmpDir.listSync(), isEmpty);
+    });
+
+    test(
+      'does not watch signals on a normal run with a joined dill',
+      () async {
+        final watched = <ProcessSignal>[];
+
+        final int code = await runner.runOnce(
+          makeRun(part: partFile.path),
+          environment: {'TEST_TMPDIR': runTmpDir.path},
+          bindHarness: () async {},
+          runHarness: (_) async => 0,
+          watchSignal: (signal) {
+            watched.add(signal);
+            return const Stream<ProcessSignal>.empty();
+          },
+          isWindows: false,
+        );
+
+        expect(code, 0);
+        expect(watched, isEmpty);
       },
     );
   });

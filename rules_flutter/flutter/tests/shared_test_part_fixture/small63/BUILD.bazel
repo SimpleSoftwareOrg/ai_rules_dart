@@ -1,0 +1,17 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+load("//flutter/tests/shared_test_part_fixture:gen.bzl", "gen_dart_srcs")
+
+dart_library(
+    name = "small63",
+    package_name = "small63",
+    srcs = gen_dart_srcs(
+        name = "s63",
+        count = 63,
+    ),
+    tags = [
+        "manual",
+        "no-dart-analyze",
+        "no-dart-format",
+    ],
+    visibility = ["//flutter/tests:__subpackages__"],
+)

@@ -168,6 +168,7 @@ WORKFLOWS = {
             "e2e/pubspec_assets": "e2e-linux-small",
             "e2e/repro_canary": "quick",
             "e2e/run_home": "e2e-linux-integration",
+            "e2e/shared_test_part": "e2e-linux-app",
             "e2e/smoke": "e2e-linux-small",
             "e2e/swiftpm_model_reader": "e2e-linux-small",
             "e2e/test_libs": "e2e-linux-app",

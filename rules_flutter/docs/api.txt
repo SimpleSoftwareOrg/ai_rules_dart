@@ -246,6 +246,7 @@
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr exclude_tags STRING_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr include_tags STRING_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr library_tags LABEL default=None
+@rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr part LABEL_LIST default=[] [experimental]
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr test_path STRING default=""
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test test_rule
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr deps LABEL_LIST default=[]

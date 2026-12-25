@@ -1477,6 +1477,7 @@ def kernel_link_action(
         append_base = None,
         part_of = None,
         part_keys_out = None,
+        part_skip_packages = None,
         part = None,
         part_output = None):
     """Links an executable's or base module's kernel from reachable module kernels.
@@ -1505,6 +1506,10 @@ def kernel_link_action(
         to `output`, with the chosen root and member keys written to `part_keys_out`.
       part_keys_out: Optional File receiving the keys of the shared part when
         `part_of` is set.
+      part_skip_packages: Optional collection of target names left out of the
+        shared part when `part_of` is set (compared against the target's name,
+        not its Dart `package_name`). Defaults to `package:test`'s base
+        packages (`_TEST_API_BASE_PACKAGES`).
       part: Optional `struct(dill, keys, src_count)` naming a dependency's shared
         part; when the linked program reaches its root and holds every key in
         `part.keys`, `part_output` becomes a relative symlink to `part.dill` and
@@ -1534,8 +1539,10 @@ def kernel_link_action(
         args.add("--part-keys-out", part_keys_out)
 
         # The library itself stays, whatever its name.
+        skip_packages = _TEST_API_BASE_PACKAGES if part_skip_packages == None else part_skip_packages
+
         def skipped(kmod):
-            return kmod.path if kmod != part_of and _kmod_pkg_name(kmod) in _TEST_API_BASE_PACKAGES else None
+            return kmod.path if kmod != part_of and _kmod_pkg_name(kmod) in skip_packages else None
 
         args.add_joined("--part-skip", dep_kmods, map_each = skipped, allow_closure = True, join_with = ",", expand_directories = False)
         args.add_all(["--seed-module", part_of], expand_directories = False)
@@ -2156,7 +2163,16 @@ _TEST_API_BASE_PACKAGES = {
 
 def _kmod_pkg_name(kmod):
     name = kmod.basename
-    return name[:-len(".kmod")] if name.endswith(".kmod") else name
+    for suffix in (
+        ".app_debug.tracked.flutter.kmod",
+        ".app_debug.flutter.kmod",
+        ".tracked.flutter.kmod",
+        ".flutter.kmod",
+        ".kmod",
+    ):
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return name
 
 def _lib_kernel_gate(ctx, opaque, rule_deps, test_vm = False):
     """Returns (tools, deps, dep_kernels, env), or a reason string when no module is built.

@@ -1,0 +1,15 @@
+name: shared_test_part
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: any
+  intl: any
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter

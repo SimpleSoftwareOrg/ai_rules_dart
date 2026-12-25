@@ -649,6 +649,7 @@
 @rules_dart//dart:utils.bzl kernel_link_action param part_keys_out default=None
 @rules_dart//dart:utils.bzl kernel_link_action param part_of default=None
 @rules_dart//dart:utils.bzl kernel_link_action param part_output default=None
+@rules_dart//dart:utils.bzl kernel_link_action param part_skip_packages default=None
 @rules_dart//dart:utils.bzl kernel_link_action param platform_dill default=None
 @rules_dart//dart:utils.bzl kernel_link_action param seed_modules default=[]
 @rules_dart//dart:utils.bzl kernel_link_action param write_keys default=None

@@ -761,6 +761,11 @@ jobs:
         if: matrix.leg == 'codegen'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/test_libs --bazel=bazel
+      # Shared library test part for flutter_test (`--@rules_dart//dart:shared_test_part`).
+      - name: Run e2e/shared_test_part
+        if: matrix.leg == 'codegen'
+        timeout-minutes: 25
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/shared_test_part --bazel=bazel
       - name: Disk report (after e2e/codegen)
         if: always() && matrix.leg == 'codegen'
         uses: ./rules_flutter/.github/actions/disk-report
