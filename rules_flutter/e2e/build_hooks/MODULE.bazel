@@ -20,7 +20,7 @@ Android builds need both Android variables, as `e2e/android_example` says
 module(name = "rules_flutter_build_hooks")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.8.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.9.0", repo_name = "rules_dart")
 bazel_dep(name = "apple_support", version = "2.9.1")
 bazel_dep(name = "rules_android_ndk", version = "0.1.5")
 bazel_dep(name = "rules_apple", version = "4.5.3")
