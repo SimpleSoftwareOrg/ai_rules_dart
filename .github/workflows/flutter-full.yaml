@@ -2681,6 +2681,8 @@ jobs:
           mkdir -p "$out" && touch "$out/stages.txt"
           gate "$out/stages.txt"
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always() && matrix.flutter
         with:
           name: apple-model-${{ strategy.job-index }}-${{ matrix.flutter }}
@@ -3414,6 +3416,8 @@ jobs:
             echo "::warning title=Android emulator adb link dropped::attempt $n: retrying with a fresh emulator (issue #499)"
           done
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always()
         with:
           name: android-hot-reload-screenshots
@@ -3503,6 +3507,8 @@ jobs:
             --rpc-timeout=120 \
             --screenshot="$RUNNER_TEMP/ios-hot-reload.png"
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always()
         with:
           name: ios-hot-reload-screenshots
@@ -3591,6 +3597,8 @@ jobs:
             --rpc-timeout=120 \
             --screenshot="$RUNNER_TEMP/macos-hot-reload.png"
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always()
         with:
           name: macos-hot-reload-screenshots
