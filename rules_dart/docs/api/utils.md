@@ -1967,7 +1967,7 @@ them, and the entry compiles it from source.
 | `link` | Yes | — | The struct from `kernel_link_options()`: `use_base_dill` links `output` as a delta against any shared `base_dill`/`base_keys` in `dep_kernels` and returns `base_dill`; `platform_dill` is prepended to `output`, so it is a whole program a front end can load with `--from-dill`. |
 | `own_defines` | No | `[]` | The executable's own `defines`, which its `deps` edge made the environment of every dependency module (`executable_defines_transition`). The entry compiles with the same canonical list, then the `//dart:extra_dart_defines` flag, exactly as the modules did. |
 | `native_assets` | No | `None` | The code-asset mapping (`native_assets.yaml`) the entry embeds, or None. The VM resolves each `@Native` asset of the linked program through it, as through a whole program's `--native-assets`. |
-| `part_output` | No | `None` | Optional File receiving a relative symlink to the chosen shared part of a direct dependency (or an empty file when unused), or None to link a whole program. |
+| `part_output` | No | `None` | Optional File receiving a relative symlink to the chosen shared part of a dependency (or an empty file when unused), or None to link a whole program. |
 
 ### Returns
 

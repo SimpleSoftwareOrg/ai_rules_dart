@@ -1,0 +1,18 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+load("//flutter/tests/shared_test_part_fixture:gen.bzl", "gen_dart_srcs")
+
+dart_library(
+    name = "wrap_base_pkg",
+    package_name = "meta",
+    srcs = gen_dart_srcs(
+        name = "wbp",
+        count = 2,
+    ),
+    tags = [
+        "manual",
+        "no-dart-analyze",
+        "no-dart-format",
+    ],
+    visibility = ["//flutter/tests:__subpackages__"],
+    deps = ["//flutter/tests/shared_test_part_fixture/big70"],
+)

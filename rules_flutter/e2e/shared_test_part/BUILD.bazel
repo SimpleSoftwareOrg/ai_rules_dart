@@ -54,6 +54,33 @@ flutter_test(
 )
 
 flutter_test(
+    name = "fit_wrap",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_wrap_test.dart",
+    deps = [
+        "//wrapper",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "fit_diamond",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_diamond_test.dart",
+    deps = [
+        "//wrapper",
+        "//wrapper2",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
     name = "leaf_test",
     package_name = "shared_test_part",
     size = "small",
@@ -62,6 +89,17 @@ flutter_test(
         "//big",
         "@deps//:collection",
         "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "leaf_wrap_test",
+    package_name = "shared_test_part",
+    size = "small",
+    main = "test/leaf_wrap_test.dart",
+    deps = [
+        "//wrapper",
         "@deps//:flutter_test",
     ],
 )
@@ -112,4 +150,42 @@ flutter_prebuilt_test(
     data = ["version.txt"],
     dill = ":fit_plain_kernel",
     tags = ["manual"],
+)
+
+filegroup(
+    name = "fit_wrap_kernel",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_kernel",
+)
+
+filegroup(
+    name = "fit_wrap_part",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_part",
+)
+
+filegroup(
+    name = "fit_wrap_base_kernel",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_base_kernel",
+)
+
+filegroup(
+    name = "fit_wrap_assets",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_assets",
+)
+
+flutter_prebuilt_test(
+    name = "fit_wrap_prebuilt_test",
+    size = "small",
+    assets = ":fit_wrap_assets",
+    base_dill = [":fit_wrap_base_kernel"],
+    data = ["version.txt"],
+    dill = ":fit_wrap_kernel",
+    part = [":fit_wrap_part"],
 )

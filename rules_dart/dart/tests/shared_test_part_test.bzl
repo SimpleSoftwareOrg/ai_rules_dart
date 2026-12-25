@@ -1,9 +1,10 @@
 """Analysis tests for `--@rules_dart//dart:shared_test_part`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:defs.bzl", "dart_library", "dart_test", "dart_test_group")
 load("//dart:providers.bzl", "DartKernelInfo")
-load("//dart/private:dart_kernel.bzl", "kernel_link_action")
+load("//dart/private:dart_kernel.bzl", "best_dep_part", "kernel_link_action", "shared_test_part")
 load("//dart/private:dart_test.bzl", "dart_test_kernel")
 load("//dart/private:test_runner_info.bzl", "DartTestSuiteInfo")
 
@@ -29,6 +30,7 @@ def _flag_off_lib_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     asserts.equals(env, None, target[DartKernelInfo].part, "flag off must leave DartKernelInfo.part as None")
+    asserts.equals(env, None, target[DartKernelInfo].dep_part, "flag off must leave DartKernelInfo.dep_part as None")
     asserts.equals(env, [], _link_actions(env), "flag off must register no part link action on a library")
     return analysistest.end(env)
 
@@ -89,6 +91,101 @@ def _picks_largest_dep_impl(ctx):
     return analysistest.end(env)
 
 _picks_largest_dep_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True})
+
+def _wrapper_dep_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, getattr(target[DartKernelInfo], "part", None), "small wrapper has no own part")
+    dep_part = target[DartKernelInfo].dep_part
+    asserts.true(env, dep_part != None, "wrapper forwards dep_part from dependency")
+    asserts.equals(env, 70, dep_part.src_count, "wrapper forwards 70-source part count")
+    asserts.true(env, dep_part.dill.basename.endswith("big70.part.dill"), "wrapper forwards big70 part dill: %s" % dep_part.dill.basename)
+    asserts.equals(env, [], _link_actions(env), "wrapper registers no part link action of its own")
+    return analysistest.end(env)
+
+_wrapper_dep_part_test = analysistest.make(_wrapper_dep_part_impl, config_settings = {_FLAG: True})
+
+def _no_dep_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, target[DartKernelInfo].dep_part, "library must not pass on a dep_part")
+    return analysistest.end(env)
+
+_no_dep_part_test = analysistest.make(_no_dep_part_impl, config_settings = {_FLAG: True})
+
+def _direct_beats_dep_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
+    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets RULES_DART_PART: %r" % part_env)
+    links = _link_actions(env)
+    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    inputs = [f.basename for f in links[0].inputs.to_list()]
+    asserts.true(env, any([n.endswith("big64.part.dill") for n in inputs]), "direct 64-source part must win over bigger inherited 70-source dep_part, got: %s" % inputs)
+    asserts.false(env, any([n.endswith("big70.part.dill") for n in inputs]), "bigger inherited dep_part must not beat direct part, got: %s" % inputs)
+    return analysistest.end(env)
+
+_direct_beats_dep_test = analysistest.make(_direct_beats_dep_impl, config_settings = {_FLAG: True})
+
+_DepPartProbeInfo = provider(
+    doc = "Results of calling best_dep_part and shared_test_part in a configured rule context.",
+    fields = ["checks"],
+)
+
+def _dep_part_probe_impl(ctx):
+    same = ctx.bin_dir.path
+    p_64 = struct(dill = struct(root = struct(path = same), name = "p64"), src_count = 64)
+    p_70 = struct(dill = struct(root = struct(path = same), name = "p70"), src_count = 70)
+    p_wrong = struct(dill = struct(root = struct(path = "other-cfg"), name = "p999"), src_count = 999)
+    p_old_only_part = struct(part = p_64)
+    p_old_empty = struct()
+    return [
+        _DepPartProbeInfo(checks = struct(
+            best_across = best_dep_part(ctx, [struct(part = p_64, dep_part = p_70)]),
+            best_skip_wrong_part = best_dep_part(ctx, [struct(part = p_wrong, dep_part = None)]),
+            best_skip_wrong_dep_part = best_dep_part(ctx, [struct(part = None, dep_part = p_wrong)]),
+            best_old_provider = best_dep_part(ctx, [p_old_only_part, p_old_empty]),
+            test_prefers_direct = shared_test_part(ctx, [struct(part = p_64, dep_part = None), struct(part = None, dep_part = p_70)]),
+            test_fallback_after_wrong = shared_test_part(ctx, [struct(part = p_wrong, dep_part = None), struct(part = None, dep_part = p_70)]),
+            test_skip_wrong_dep_part = shared_test_part(ctx, [struct(part = None, dep_part = p_wrong)]),
+            test_old_provider = shared_test_part(ctx, [p_old_only_part, p_old_empty]),
+            flag_off_best = best_dep_part(ctx, [struct(part = p_70, dep_part = p_70)]),
+            flag_off_test = shared_test_part(ctx, [struct(part = None, dep_part = p_70)]),
+            p_64 = p_64,
+            p_70 = p_70,
+        )),
+    ]
+
+_dep_part_probe = rule(
+    implementation = _dep_part_probe_impl,
+    attrs = {
+        "_shared_test_part": attr.label(default = Label("//dart:shared_test_part"), providers = [BuildSettingInfo]),
+    },
+)
+
+def _dep_part_unit_impl(ctx):
+    env = analysistest.begin(ctx)
+    c = analysistest.target_under_test(env)[_DepPartProbeInfo].checks
+    asserts.equals(env, c.p_70, c.best_across, "best_dep_part picks largest across part and dep_part")
+    asserts.equals(env, None, c.best_skip_wrong_part, "best_dep_part skips part from other configuration")
+    asserts.equals(env, None, c.best_skip_wrong_dep_part, "best_dep_part skips dep_part from other configuration")
+    asserts.equals(env, c.p_64, c.best_old_provider, "best_dep_part works on older provider without dep_part")
+    asserts.equals(env, c.p_64, c.test_prefers_direct, "shared_test_part prefers direct part over bigger dep_part")
+    asserts.equals(env, c.p_70, c.test_fallback_after_wrong, "shared_test_part falls back to dep_part when direct part is other config")
+    asserts.equals(env, None, c.test_skip_wrong_dep_part, "shared_test_part skips dep_part from other configuration")
+    asserts.equals(env, c.p_64, c.test_old_provider, "shared_test_part works on older provider without dep_part")
+    return analysistest.end(env)
+
+_dep_part_unit_test = analysistest.make(_dep_part_unit_impl, config_settings = {_FLAG: True})
+
+def _dep_part_unit_flag_off_impl(ctx):
+    env = analysistest.begin(ctx)
+    c = analysistest.target_under_test(env)[_DepPartProbeInfo].checks
+    asserts.equals(env, None, c.flag_off_best, "best_dep_part returns None when flag is off")
+    asserts.equals(env, None, c.flag_off_test, "shared_test_part returns None when flag is off")
+    return analysistest.end(env)
+
+_dep_part_unit_flag_off_test = analysistest.make(_dep_part_unit_flag_off_impl, config_settings = {_FLAG: False})
 
 def _no_part_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -229,6 +326,52 @@ def shared_test_part_test_suite(name):
         tags = ["manual", "no-dart-analyze", "no-dart-format"],
     )
 
+    dart_library(
+        name = name + "_base_pkg_lib",
+        package_name = "yaml",
+        srcs = _gen_srcs(name + "_bpl", 64),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [":" + name + "_big70"],
+    )
+    dart_library(
+        name = name + "_wrap_of_base_pkg",
+        package_name = "wrap_of_base_pkg",
+        srcs = _gen_srcs(name + "_wbp", 2),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [":" + name + "_base_pkg_lib"],
+    )
+
+    dart_library(
+        name = name + "_wrap1",
+        package_name = "wrap1",
+        srcs = _gen_srcs(name + "_w1", 2),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [":" + name + "_big70"],
+    )
+    dart_library(
+        name = name + "_wrap2",
+        package_name = "wrap2",
+        srcs = _gen_srcs(name + "_w2", 2),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [":" + name + "_wrap1"],
+    )
+    dart_library(
+        name = name + "_wrap_facade",
+        package_name = "wrap_facade",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [":" + name + "_big70"],
+    )
+    dart_library(
+        name = name + "_wrap_mix",
+        package_name = "wrap_mix",
+        srcs = _gen_srcs(name + "_wmix", 2),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_big64",
+            ":" + name + "_wrap1",
+        ],
+    )
+
     main_file = name + "_main.dart"
     native.genrule(
         name = name + "_main_gen",
@@ -267,6 +410,53 @@ def shared_test_part_test_suite(name):
             _TEST_DEP,
         ],
     )
+    dart_test(
+        name = name + "_wrap1_subject",
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_wrap1",
+            _TEST_DEP,
+        ],
+    )
+    dart_test(
+        name = name + "_wrap2_subject",
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_wrap2",
+            _TEST_DEP,
+        ],
+    )
+    dart_test(
+        name = name + "_facade_subject",
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_wrap_facade",
+            _TEST_DEP,
+        ],
+    )
+    dart_test(
+        name = name + "_direct_beats_dep_subject",
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_big64",
+            ":" + name + "_wrap1",
+            _TEST_DEP,
+        ],
+    )
+    dart_test(
+        name = name + "_wrap_defines_subject",
+        defines = ["flavor=red"],
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_wrap1",
+            _TEST_DEP,
+        ],
+    )
     dart_test_group(
         name = name + "_group_subject",
         tags = ["manual"],
@@ -276,6 +466,62 @@ def shared_test_part_test_suite(name):
     _flag_off_lib_test(
         name = name + "_flag_off_lib",
         target_under_test = ":" + name + "_big64",
+    )
+    _flag_off_lib_test(
+        name = name + "_flag_off_wrap1",
+        target_under_test = ":" + name + "_wrap1",
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap1_dep_part",
+        target_under_test = ":" + name + "_wrap1",
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap2_dep_part",
+        target_under_test = ":" + name + "_wrap2",
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap_facade_dep_part",
+        target_under_test = ":" + name + "_wrap_facade",
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap_mix_dep_part",
+        target_under_test = ":" + name + "_wrap_mix",
+    )
+    _picks_largest_dep_test(
+        name = name + "_wrap1_test_uses_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_wrap1_subject",
+    )
+    _picks_largest_dep_test(
+        name = name + "_wrap2_test_uses_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_wrap2_subject",
+    )
+    _picks_largest_dep_test(
+        name = name + "_facade_test_uses_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_facade_subject",
+    )
+    _direct_beats_dep_test(
+        name = name + "_direct_beats_dep",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_direct_beats_dep_subject",
+    )
+    _defines_no_part_test(
+        name = name + "_wrap_defines_no_part",
+        target_under_test = ":" + name + "_wrap_defines_subject",
+    )
+    _dep_part_probe(
+        name = name + "_dep_part_probe",
+        tags = ["manual"],
+    )
+    _dep_part_unit_test(
+        name = name + "_dep_part_unit",
+        target_under_test = ":" + name + "_dep_part_probe",
+    )
+    _dep_part_unit_flag_off_test(
+        name = name + "_dep_part_unit_flag_off",
+        target_under_test = ":" + name + "_dep_part_probe",
     )
     _flag_off_dart_test(
         name = name + "_flag_off_test",
@@ -292,6 +538,18 @@ def shared_test_part_test_suite(name):
     _big_lib_has_part_test(
         name = name + "_base_name_has_part",
         target_under_test = ":yaml",
+    )
+    _big_lib_has_part_test(
+        name = name + "_base_pkg_has_own_part",
+        target_under_test = ":" + name + "_base_pkg_lib",
+    )
+    _no_dep_part_test(
+        name = name + "_base_pkg_no_dep_part",
+        target_under_test = ":" + name + "_base_pkg_lib",
+    )
+    _no_dep_part_test(
+        name = name + "_wrap_base_pkg_no_dep_part",
+        target_under_test = ":" + name + "_wrap_of_base_pkg",
     )
     _picks_largest_dep_test(
         name = name + "_picks_largest_dep",
@@ -348,10 +606,25 @@ def shared_test_part_test_suite(name):
         name = name,
         tests = [
             ":" + name + "_flag_off_lib",
+            ":" + name + "_flag_off_wrap1",
             ":" + name + "_flag_off_test",
             ":" + name + "_small63_no_part",
             ":" + name + "_big64_has_part",
             ":" + name + "_base_name_has_part",
+            ":" + name + "_base_pkg_has_own_part",
+            ":" + name + "_base_pkg_no_dep_part",
+            ":" + name + "_wrap_base_pkg_no_dep_part",
+            ":" + name + "_wrap1_dep_part",
+            ":" + name + "_wrap2_dep_part",
+            ":" + name + "_wrap_facade_dep_part",
+            ":" + name + "_wrap_mix_dep_part",
+            ":" + name + "_wrap1_test_uses_dep_part",
+            ":" + name + "_wrap2_test_uses_dep_part",
+            ":" + name + "_facade_test_uses_dep_part",
+            ":" + name + "_direct_beats_dep",
+            ":" + name + "_wrap_defines_no_part",
+            ":" + name + "_dep_part_unit",
+            ":" + name + "_dep_part_unit_flag_off",
             ":" + name + "_picks_largest_dep",
             ":" + name + "_defines_no_part",
             ":" + name + "_kernel_whole",

@@ -1,0 +1,13 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "wrap_facade",
+    package_name = "wrap_facade",
+    tags = [
+        "manual",
+        "no-dart-analyze",
+        "no-dart-format",
+    ],
+    visibility = ["//flutter/tests:__subpackages__"],
+    deps = ["//flutter/tests/shared_test_part_fixture/big70"],
+)

@@ -95,6 +95,7 @@ FlutterKernelModuleInfo = provider(
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
         "recipe_id": "The id of this target's recipe in `recipes`, or None.",
         "root_anchors": "list[File]: for a header-only module (`koutline == None`), at most one outline `File` per distinct `root.path` forwarded from its direct dependencies; empty for compiled modules (whose own `koutline` is their anchor).",
+        "dep_part": "struct or None: Experimental. The shared part (`part` or `dep_part`) with the most sources among this library's direct dependencies built in the same configuration. None when `//dart:shared_test_part` is off, on Windows, for `package:test` or a `package:flutter_test` base package, or when no direct dependency has one in this configuration. Optional: read with `getattr(..., None)`.",
     },
 )
 
@@ -147,7 +148,7 @@ _EMBED_SOURCES_ATTR = {
 def _no_flutter_kernel_module(reason = None):
     """The provider of a target that compiles no module, saying why (`DartKernelInfo.not_modular`)."""
     empty = no_kernel_module(reason)
-    return [FlutterKernelModuleInfo(kernel_info = empty, test_snapshot = None, registrant_twins = None, root_anchors = [])]
+    return [FlutterKernelModuleInfo(kernel_info = empty, test_snapshot = None, registrant_twins = None, root_anchors = [], dep_part = None)]
 
 def _own_package_record(info):
     """Returns the `DartPackageInfo` for the package a `DartInfo` itself owns.
@@ -594,23 +595,43 @@ def _is_windows_target(ctx):
     windows = getattr(ctx.attr, "_windows_constraint", None)
     return windows != None and ctx.target_platform_has_constraint(windows[platform_common.ConstraintValueInfo])
 
-def _shared_test_part(ctx, dep_kernels):
-    """The shared part of the direct dependency with the most own sources in `ctx`'s configuration."""
+def _no_shared_part_package(package_name):
+    """Whether `package_name` neither creates nor passes on a shared test part."""
+    return package_name == "test" or package_name in _FLUTTER_TEST_BASE_PACKAGES
+
+def _best_part(ctx, dep_infos, fields):
+    best = None
+    for info in dep_infos:
+        for field in fields:
+            part = getattr(info, "dep_part", None) if field == "dep_part" else getattr(info.kernel_info, "part", None)
+            if part == None:
+                continue
+
+            # Never use a part from another configuration: under path mapping both
+            # have one path and the wrong one would be used silently.
+            if part.dill.root.path != ctx.bin_dir.path:
+                continue
+            if best == None or part.src_count > best.src_count:
+                best = part
+    return best
+
+def _best_dep_part(ctx, dep_infos):
+    """The shared part with the most sources among direct deps' `kernel_info.part` and `dep_part` in `ctx`'s configuration."""
     if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
         return None
-    best = None
-    for k in dep_kernels:
-        part = getattr(k, "part", None)
-        if part == None:
-            continue
+    return _best_part(ctx, dep_infos, ("part", "dep_part"))
 
-        # Never use a part from another configuration: under path mapping both
-        # have one path and the wrong one would be used silently.
-        if part.dill.root.path != ctx.bin_dir.path:
-            continue
-        if best == None or part.src_count > best.src_count:
-            best = part
-    return best
+def _shared_test_part(ctx, dep_infos):
+    """The shared part for a test in `ctx`'s configuration: best direct `kernel_info.part`, or best `dep_part` when none."""
+    if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
+        return None
+    direct = _best_part(ctx, dep_infos, ("part",))
+    if direct != None:
+        return direct
+    return _best_part(ctx, dep_infos, ("dep_part",))
+
+best_dep_part = _best_dep_part
+shared_test_part = _shared_test_part
 
 def _closed_outline_fields(outline_inputs, static_outlines = None):
     """The `DartKernelInfo` fields for closed outlines: only a closed module sets them, as rules_dart older than 0.43.0 has none."""
@@ -1038,6 +1059,7 @@ def _header_only_module_info(closures, base):
         base: struct with the base dill triple seeded by deps: `base_dill`,
             `base_keys` and `base_kmods`.
     """
+    extra_fields = _closed_outline_fields(closures.dep_outline_inputs, closures.dep_static_outlines)
     return [
         FlutterKernelModuleInfo(
             kernel_info = DartKernelInfo(
@@ -1054,7 +1076,7 @@ def _header_only_module_info(closures, base):
                 base_keys = base.base_keys,
                 base_kmods = base.base_kmods,
                 unseeded_base_kmods = depset(),
-                **_closed_outline_fields(closures.dep_outline_inputs, closures.dep_static_outlines)
+                **extra_fields
             ),
             flutter_tracked = closures.flutter_tracked,
             test_snapshot = base.test_snapshot,
@@ -1062,6 +1084,7 @@ def _header_only_module_info(closures, base):
             recipes = _recipes(closures.ctx, closures.recipes, None),
             recipe_id = _recipe_id(closures.ctx) if closures.recipes != None else None,
             root_anchors = getattr(closures, "root_anchors", []),
+            dep_part = getattr(closures, "dep_part", None),
         ),
     ]
 
@@ -1488,6 +1511,7 @@ def _modular_dep_state(label, rule_deps, own_records, record_env = False):
     dep_tracked = [getattr(m, "flutter_tracked", None) for m in dep_mod_infos if getattr(m, "flutter_tracked", None) != None]
     dep_snapshots = [getattr(m, "test_snapshot", None) for m in dep_mod_infos if getattr(m, "test_snapshot", None) != None]
     return struct(
+        dep_mod_infos = dep_mod_infos,
         dep_kernels = dep_kernels,
         records = records,
         flutter_tracked = dep_tracked[0] if dep_tracked else None,
@@ -1572,7 +1596,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         _shared_test_part_enabled(ctx) and
         not getattr(job, "skip_shared_part", False) and
         not _is_windows_target(ctx) and
-        package_name not in _FLUTTER_TEST_BASE_PACKAGES and
+        not _no_shared_part_package(package_name) and
         len(job.own_srcs) >= _SHARED_TEST_PART_MIN and
         hasattr(ctx.executable, "_kernel_link")
     ):
@@ -1625,6 +1649,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
             )),
             recipe_id = _recipe_id(ctx) if job.recipes != None else None,
             root_anchors = [],
+            dep_part = getattr(job, "dep_part", None),
         ),
     ]
 
@@ -1687,6 +1712,8 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     dep_outline_inputs = closed_dep_outline_inputs(dep.dep_kernels, static) if closed else None
     dep_static_outlines = closed_dep_static_outlines(dep.dep_kernels) if closed else None
 
+    dep_part = None if _no_shared_part_package(package_name) else _best_dep_part(ctx, dep.dep_mod_infos)
+
     if not own_srcs:
         return _header_only_module_info(
             closures = struct(
@@ -1702,6 +1729,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
                 owned = owned,
                 edges = edges,
                 root_anchors = dep.root_anchors,
+                dep_part = dep_part,
             ),
             base = struct(
                 base_dill = base_dill,
@@ -1742,6 +1770,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             closure_root_files = dep.root_anchors,
             recipes = dep.recipes,
             skip_shared_part = app,
+            dep_part = dep_part,
             env_keys = None if "*" in getattr(ctx.rule.attr, "env_keys", ["*"]) else tuple(getattr(ctx.rule.attr, "env_keys", ["*"])),
             target_label = str(target.label),
         ),
@@ -1884,7 +1913,7 @@ def _compile_flutter_entry_module(
     )
     return entry
 
-def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output = None):
+def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = None, part_output = None):
     """Links a test entry module, delta-linking against the flutter_test base dill.
 
     Returns `(base_dill, part_output)`: the base dill linked against (or `None`)
@@ -1896,8 +1925,8 @@ def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output
         transitive = [k.transitive_kmods for k in dep_kernels],
     )
     base_dill, base_keys, base_kmods = _find_dep_base_dill(dep_kernels)
-    part = _shared_test_part(ctx, dep_kernels) if part_output != None else None
-    part_kwargs = {"part": part, "part_output": part_output} if part != None else {}
+    use_part = part != None and part_output != None
+    part_kwargs = {"part": part, "part_output": part_output} if use_part else {}
     kernel_link_action(
         ctx,
         _without_base_kmods(dep_closure, base_dill, base_keys, base_kmods),
@@ -1906,7 +1935,7 @@ def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output
         base_keys = base_keys,
         **part_kwargs
     )
-    return base_dill, (part_output if part != None else None)
+    return base_dill, (part_output if use_part else None)
 
 def flutter_closure_packages(deps):
     """The package records of a program's closure, read once.
@@ -2111,10 +2140,9 @@ def compile_flutter_modular_test_kernel(
         version_defines = version_defines,
         closure_root_files = direct_dep_root_files(dep_infos),
     )
-    part_output = (
-        ctx.actions.declare_file(ctx.label.name + ".part") if _shared_test_part(ctx, dep_kernels) != None else None
-    )
-    return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output = part_output)
+    part = _shared_test_part(ctx, dep_infos)
+    part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
+    return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = part, part_output = part_output)
 
 def flutter_closure_tracked(ctx):
     """Whether the closure of `module_deps_of(ctx)` holds `flutter`, and if so whether it tracks widget creation.

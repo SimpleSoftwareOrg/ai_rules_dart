@@ -242,6 +242,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_kmods` (field)
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
+  - `dep_part` (field) **experimental**
   - `edges` (field) **experimental**
   - `kmod` (field)
   - `koutline` (field)
@@ -447,6 +448,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_kmods` (field)
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
+  - `dep_part` (field) **experimental**
   - `edges` (field) **experimental**
   - `kmod` (field)
   - `koutline` (field)
@@ -1587,6 +1589,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FLUTTER_MODULAR_KERNEL_TOOLCHAINS` (value)
 - `FLUTTER_TEST_BOOTSTRAP_ATTRS` (value)
 - `FlutterKernelModuleInfo` (provider)
+  - `dep_part` (field) **experimental**
   - `flutter_tracked` (field)
   - `kernel_info` (field)
   - `recipe_id` (field)

@@ -262,6 +262,7 @@ fails, naming the library and `not_modular`.""",
         "base_keys": "File or None: the `.keys` manifest listing the `<kmod>:<dill>` SCCs already present in `base_dill`.",
         "base_kmods": "depset[File]: `.kmod` directories fully seeded into `base_dill`.",
         "part": "struct or None: Experimental. `struct(dill, keys, src_count)` for the shared part of this library's own module: the kernels that many tests of the library have in common. Declared when `//dart:shared_test_part` is on and the library compiles a module of at least 64 own sources, and built only when a test asks for it. `dill` holds the kernels; `keys` lists the `<kmod>:<dill>` key of the one that reaches all others, then that of each kernel in `dill`; both are empty when the library gets no part, as when it would save nothing. `src_count` is the count of the library's own sources. None otherwise.",
+        "dep_part": "struct or None: Experimental. The shared part (`part` or `dep_part`) with the most sources among this library's direct dependencies built in the same configuration, passed on so a test can link it when none of its direct dependencies has a `part` of its own. None when `//dart:shared_test_part` is off, the library is a package in `package:test`'s base kernel, or no direct dependency has a forwardable one in this configuration. Optional: read with `getattr(..., None)`.",
         "unseeded_base_kmods": "depset[File]: `.kmod` directories in `base_dill`'s closure that were not seeded (e.g. CLI-only test deps), prunable unless also in user deps.",
     },
 )
