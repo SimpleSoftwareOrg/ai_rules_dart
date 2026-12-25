@@ -422,9 +422,14 @@ that does not keeps its whole program. It is off by default.
   grew by 0.05 instead of 10.3 GB (three machines with 4 cores, workflow run
   51700273068). Clean builds are not measured.
 - A test is linked as without the flag on Windows, when it runs without
-  `package:test`, and when none of its direct dependencies has 64 or more
-  sources of its own. The same holds for a dependency built for another
-  configuration than the test, as one that reads the test's own `defines` is.
+  `package:test`, and when no library in its dependency chain has 64 or more
+  sources of its own built with a part (`package:test` and its base packages
+  do not pass a part on, and targets without `DartKernelInfo` under
+  `dart_test_module_aspect` make none). When a direct dependency has one, that
+  part wins over any inherited part, even a larger one. A test that does not
+  use the large package's shared files waits for its part without gain. The
+  same holds for a dependency built for another configuration than the test, as
+  one that reads the test's own `defines` is.
 
 A `dart_test`'s runfiles carry only the parts of the SDK it needs to run its
 kernel. A test that runs SDK commands itself (`dart format`, `dart compile`)

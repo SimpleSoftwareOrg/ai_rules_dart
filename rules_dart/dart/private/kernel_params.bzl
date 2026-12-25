@@ -31,14 +31,14 @@ CLOSED_OUTLINES_ATTR = {
 
 SHARED_TEST_PART_ATTR = {
     "_shared_test_part": attr.label(
-        doc = "The `//dart:shared_test_part` build setting: whether `dart_test` splits the shared part of its largest direct dependency out of each test's linked kernel.",
+        doc = "The `//dart:shared_test_part` build setting: whether `dart_test` splits the shared part of its largest direct (or else inherited) dependency out of each test's linked kernel.",
         default = Label("//dart:shared_test_part"),
         providers = [BuildSettingInfo],
     ),
 }
 
 def shared_test_part_enabled(ctx):
-    """Whether tests split out the shared part of their largest direct dependency.
+    """Whether tests split out the shared part of their largest direct (or else inherited) dependency.
 
     Args:
       ctx: A rule or aspect context that may carry `SHARED_TEST_PART_ATTR`.

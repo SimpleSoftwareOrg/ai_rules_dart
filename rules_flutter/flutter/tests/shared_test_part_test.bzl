@@ -1,12 +1,15 @@
 """Analysis tests for `--@rules_dart//dart:shared_test_part` in `flutter_test`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "FlutterKernelModuleInfo",
+    "best_dep_part",
     "flutter_app_kernel_module_aspect",
     "flutter_kernel_module_aspect",
+    "shared_test_part",
 )
 
 visibility(["//flutter/tests/..."])
@@ -17,6 +20,12 @@ _TEST_DEP = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk"
 _SMALL63 = "//flutter/tests/shared_test_part_fixture/small63"
 _BIG64 = "//flutter/tests/shared_test_part_fixture/big64"
 _BIG70 = "//flutter/tests/shared_test_part_fixture/big70"
+_WRAP1 = "//flutter/tests/shared_test_part_fixture/wrap1"
+_WRAP2 = "//flutter/tests/shared_test_part_fixture/wrap2"
+_WRAP_FACADE = "//flutter/tests/shared_test_part_fixture/wrap_facade"
+_WRAP_MIX = "//flutter/tests/shared_test_part_fixture/wrap_mix"
+_WRAP_BASE_PKG = "//flutter/tests/shared_test_part_fixture/wrap_base_pkg"
+_WRAP_TEST_PKG = "//flutter/tests/shared_test_part_fixture/wrap_test_pkg"
 _BASE_PKG_FLUTTER = "//flutter/tests/shared_test_part_fixture/flutter_pkg:flutter"
 _BIG_NAMED_FLUTTER = "//flutter/tests/shared_test_part_fixture/big_named_flutter:flutter"
 
@@ -60,8 +69,12 @@ def _flutter_part_link_actions(actions):
 def _flag_off_lib_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    part = getattr(target[FlutterKernelModuleInfo].kernel_info, "part", None)
+    info = target[FlutterKernelModuleInfo]
+    part = getattr(info.kernel_info, "part", None)
+    dep_part = getattr(info, "dep_part", None)
     asserts.equals(env, None, part, "flag off must leave FlutterKernelModuleInfo.kernel_info.part as None")
+    asserts.equals(env, None, dep_part, "flag off must leave FlutterKernelModuleInfo.dep_part as None")
+    asserts.false(env, hasattr(info.kernel_info, "dep_part"), "rules_flutter must not write dep_part into DartKernelInfo")
     asserts.equals(env, [], _flutter_part_link_actions(target[_ActionsInfo].actions), "flag off must register no flutter part link action")
     return analysistest.end(env)
 
@@ -136,6 +149,105 @@ def _picks_largest_dep_impl(ctx):
 
 _picks_largest_dep_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True})
 
+def _wrapper_dep_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    info = target[FlutterKernelModuleInfo]
+    asserts.equals(env, None, getattr(info.kernel_info, "part", None), "small wrapper has no own part")
+    asserts.false(env, hasattr(info.kernel_info, "dep_part"), "rules_flutter must not write dep_part into DartKernelInfo")
+    dep_part = getattr(info, "dep_part", None)
+    asserts.true(env, dep_part != None, "wrapper forwards dep_part from dependency")
+    asserts.equals(env, 70, dep_part.src_count, "wrapper forwards 70-source part count")
+    asserts.true(env, dep_part.dill.basename.endswith("big70.flutter.part.dill"), "wrapper forwards big70 part dill: %s" % dep_part.dill.basename)
+    asserts.equals(env, [], _flutter_part_link_actions(target[_ActionsInfo].actions), "wrapper registers no flutter part link action")
+    return analysistest.end(env)
+
+_wrapper_dep_part_test = analysistest.make(
+    _wrapper_dep_part_impl,
+    config_settings = {_FLAG: True},
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
+def _direct_beats_dep_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
+    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets FLUTTER_TEST_PART: %r" % part_env)
+    links = _link_actions(analysistest.target_actions(env))
+    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    inputs = [f.basename for f in links[0].inputs.to_list()]
+    asserts.true(env, any([n.endswith("big64.flutter.part.dill") for n in inputs]), "direct 64-source part must win over bigger inherited 70-source dep_part, got: %s" % inputs)
+    asserts.false(env, any([n.endswith("big70.flutter.part.dill") for n in inputs]), "bigger inherited dep_part must not beat direct part, got: %s" % inputs)
+    return analysistest.end(env)
+
+_direct_beats_dep_test = analysistest.make(_direct_beats_dep_impl, config_settings = {_FLAG: True})
+
+_DepPartProbeInfo = provider(
+    doc = "Results of calling best_dep_part and shared_test_part in a configured rule context.",
+    fields = ["checks"],
+)
+
+def _dep_part_probe_impl(ctx):
+    same = ctx.bin_dir.path
+    p_64 = struct(dill = struct(root = struct(path = same), name = "p64"), src_count = 64)
+    p_70 = struct(dill = struct(root = struct(path = same), name = "p70"), src_count = 70)
+    p_wrong = struct(dill = struct(root = struct(path = "other-cfg"), name = "p999"), src_count = 999)
+    p_old_only_part = struct(kernel_info = struct(part = p_64))
+    p_old_empty = struct(kernel_info = struct())
+    p_dart_dep_part = struct(kernel_info = struct(part = None, dep_part = p_70))
+    return [
+        _DepPartProbeInfo(checks = struct(
+            best_across = best_dep_part(ctx, [struct(kernel_info = struct(part = p_64), dep_part = p_70)]),
+            best_skip_wrong_part = best_dep_part(ctx, [struct(kernel_info = struct(part = p_wrong), dep_part = None)]),
+            best_skip_wrong_dep_part = best_dep_part(ctx, [struct(kernel_info = struct(part = None), dep_part = p_wrong)]),
+            best_old_provider = best_dep_part(ctx, [p_old_only_part, p_old_empty]),
+            best_ignores_kernel_info_dep_part = best_dep_part(ctx, [p_dart_dep_part]),
+            test_prefers_direct = shared_test_part(ctx, [struct(kernel_info = struct(part = p_64), dep_part = None), struct(kernel_info = struct(part = None), dep_part = p_70)]),
+            test_fallback_after_wrong = shared_test_part(ctx, [struct(kernel_info = struct(part = p_wrong), dep_part = None), struct(kernel_info = struct(part = None), dep_part = p_70)]),
+            test_skip_wrong_dep_part = shared_test_part(ctx, [struct(kernel_info = struct(part = None), dep_part = p_wrong)]),
+            test_old_provider = shared_test_part(ctx, [p_old_only_part, p_old_empty]),
+            test_ignores_kernel_info_dep_part = shared_test_part(ctx, [p_dart_dep_part]),
+            flag_off_best = best_dep_part(ctx, [struct(kernel_info = struct(part = p_70), dep_part = p_70)]),
+            flag_off_test = shared_test_part(ctx, [struct(kernel_info = struct(part = None), dep_part = p_70)]),
+            p_64 = p_64,
+            p_70 = p_70,
+        )),
+    ]
+
+_dep_part_probe = rule(
+    implementation = _dep_part_probe_impl,
+    attrs = {
+        "_shared_test_part": attr.label(default = Label("@rules_dart//dart:shared_test_part"), providers = [BuildSettingInfo]),
+        "_windows_constraint": attr.label(default = "@platforms//os:windows"),
+    },
+)
+
+def _dep_part_unit_impl(ctx):
+    env = analysistest.begin(ctx)
+    c = analysistest.target_under_test(env)[_DepPartProbeInfo].checks
+    asserts.equals(env, c.p_70, c.best_across, "best_dep_part picks largest across part and dep_part")
+    asserts.equals(env, None, c.best_skip_wrong_part, "best_dep_part skips part from other configuration")
+    asserts.equals(env, None, c.best_skip_wrong_dep_part, "best_dep_part skips dep_part from other configuration")
+    asserts.equals(env, c.p_64, c.best_old_provider, "best_dep_part works on older provider without dep_part")
+    asserts.equals(env, None, c.best_ignores_kernel_info_dep_part, "best_dep_part ignores DartKernelInfo.dep_part")
+    asserts.equals(env, c.p_64, c.test_prefers_direct, "shared_test_part prefers direct part over bigger dep_part")
+    asserts.equals(env, c.p_70, c.test_fallback_after_wrong, "shared_test_part falls back to dep_part when direct part is other config")
+    asserts.equals(env, None, c.test_skip_wrong_dep_part, "shared_test_part skips dep_part from other configuration")
+    asserts.equals(env, c.p_64, c.test_old_provider, "shared_test_part works on older provider without dep_part")
+    asserts.equals(env, None, c.test_ignores_kernel_info_dep_part, "shared_test_part ignores DartKernelInfo.dep_part")
+    return analysistest.end(env)
+
+_dep_part_unit_test = analysistest.make(_dep_part_unit_impl, config_settings = {_FLAG: True})
+
+def _dep_part_unit_flag_off_impl(ctx):
+    env = analysistest.begin(ctx)
+    c = analysistest.target_under_test(env)[_DepPartProbeInfo].checks
+    asserts.equals(env, None, c.flag_off_best, "best_dep_part returns None when flag is off")
+    asserts.equals(env, None, c.flag_off_test, "shared_test_part returns None when flag is off")
+    return analysistest.end(env)
+
+_dep_part_unit_flag_off_test = analysistest.make(_dep_part_unit_flag_off_impl, config_settings = {_FLAG: False})
+
 def _no_part_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -153,9 +265,12 @@ _tracked_no_part_test = analysistest.make(_no_part_test_impl, config_settings = 
 def _base_pkg_no_part_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    part = getattr(target[FlutterKernelModuleInfo].kernel_info, "part", None)
-    asserts.equals(env, None, part, "library whose package_name is in _FLUTTER_TEST_BASE_PACKAGES gets no part")
-    asserts.equals(env, [], _flutter_part_link_actions(target[_ActionsInfo].actions), "base package registers no flutter part link action")
+    info = target[FlutterKernelModuleInfo]
+    part = getattr(info.kernel_info, "part", None)
+    dep_part = getattr(info, "dep_part", None)
+    asserts.equals(env, None, part, "library whose package_name is excluded gets no part")
+    asserts.equals(env, None, dep_part, "library whose package_name is excluded passes no dep_part")
+    asserts.equals(env, [], _flutter_part_link_actions(target[_ActionsInfo].actions), "excluded package registers no flutter part link action")
     return analysistest.end(env)
 
 _base_pkg_no_part_test = analysistest.make(
@@ -167,8 +282,11 @@ _base_pkg_no_part_test = analysistest.make(
 def _windows_no_part_lib_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    part = getattr(target[FlutterKernelModuleInfo].kernel_info, "part", None)
+    info = target[FlutterKernelModuleInfo]
+    part = getattr(info.kernel_info, "part", None)
+    dep_part = getattr(info, "dep_part", None)
     asserts.equals(env, None, part, "Windows library gets no shared part")
+    asserts.equals(env, None, dep_part, "Windows library passes no dep_part")
     asserts.equals(env, [], _flutter_part_link_actions(target[_ActionsInfo].actions), "Windows library registers no flutter part link action")
     return analysistest.end(env)
 
@@ -219,6 +337,7 @@ def _app_aspect_no_part_impl(ctx):
         "expected DartKernel actions in fastbuild with debug_modules = True",
     )
     asserts.equals(env, None, getattr(target[FlutterKernelModuleInfo].kernel_info, "part", None), "app aspect leaves kernel_info.part as None")
+    asserts.equals(env, None, getattr(target[FlutterKernelModuleInfo], "dep_part", None), "app aspect leaves dep_part as None")
     asserts.equals(env, [], _flutter_part_link_actions(actions), "app aspect registers no flutter part link action")
     return analysistest.end(env)
 
@@ -295,6 +414,69 @@ def shared_test_part_test_suite(name):
         ],
     )
     flutter_test(
+        name = name + "_wrap1_subject",
+        main = main_file,
+        package_name = "stp_wrap1",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            _WRAP1,
+            _TEST_DEP,
+        ],
+    )
+    flutter_test(
+        name = name + "_wrap2_subject",
+        main = main_file,
+        package_name = "stp_wrap2",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            _WRAP2,
+            _TEST_DEP,
+        ],
+    )
+    flutter_test(
+        name = name + "_facade_subject",
+        main = main_file,
+        package_name = "stp_facade",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            _WRAP_FACADE,
+            _TEST_DEP,
+        ],
+    )
+    flutter_test(
+        name = name + "_direct_beats_dep_subject",
+        main = main_file,
+        package_name = "stp_direct_beats_dep",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            _BIG64,
+            _WRAP1,
+            _TEST_DEP,
+        ],
+    )
+    flutter_test(
+        name = name + "_wrap_defines_subject",
+        defines = ["flavor=red"],
+        main = main_file,
+        package_name = "stp_wrap_defines",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            _WRAP1,
+            _TEST_DEP,
+        ],
+    )
+    flutter_test(
+        name = name + "_wrap_tracked_subject",
+        main = main_file,
+        package_name = "stp_wrap_tracked",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        track_widget_creation = True,
+        deps = [
+            _WRAP1,
+            _TEST_DEP,
+        ],
+    )
+    flutter_test(
         name = name + "_part_env_override",
         env = {"FLUTTER_TEST_PART": "override.part"},
         main = main_file,
@@ -335,6 +517,88 @@ def shared_test_part_test_suite(name):
     _flag_off_lib_test(
         name = name + "_flag_off_lib",
         target_under_test = _BIG64,
+    )
+    _flag_off_lib_test(
+        name = name + "_flag_off_wrap1",
+        target_under_test = _WRAP1,
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap1_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _WRAP1,
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap2_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _WRAP2,
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap_facade_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _WRAP_FACADE,
+    )
+    _wrapper_dep_part_test(
+        name = name + "_wrap_mix_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _WRAP_MIX,
+    )
+    _picks_largest_dep_test(
+        name = name + "_wrap1_test_uses_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_wrap1_subject",
+    )
+    _picks_largest_dep_test(
+        name = name + "_wrap2_test_uses_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_wrap2_subject",
+    )
+    _picks_largest_dep_test(
+        name = name + "_facade_test_uses_dep_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_facade_subject",
+    )
+    _direct_beats_dep_test(
+        name = name + "_direct_beats_dep",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_direct_beats_dep_subject",
+    )
+    _defines_no_part_test(
+        name = name + "_wrap_defines_no_part",
+        target_under_test = ":" + name + "_wrap_defines_subject",
+    )
+    _tracked_no_part_test(
+        name = name + "_wrap_tracked_no_part",
+        target_under_test = ":" + name + "_wrap_tracked_subject",
+    )
+    _windows_no_part_lib_test(
+        name = name + "_windows_no_part_wrap",
+        target_under_test = _WRAP1,
+    )
+    _app_aspect_no_part_test(
+        name = name + "_app_aspect_no_part_wrap",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _WRAP1,
+    )
+    _base_pkg_no_part_test(
+        name = name + "_base_pkg_no_dep_part",
+        target_under_test = _WRAP_BASE_PKG,
+    )
+    _base_pkg_no_part_test(
+        name = name + "_test_pkg_no_part",
+        target_under_test = _WRAP_TEST_PKG,
+    )
+    _dep_part_probe(
+        name = name + "_dep_part_probe",
+        tags = ["manual"],
+    )
+    _dep_part_unit_test(
+        name = name + "_dep_part_unit",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_dep_part_probe",
+    )
+    _dep_part_unit_flag_off_test(
+        name = name + "_dep_part_unit_flag_off",
+        target_under_test = ":" + name + "_dep_part_probe",
     )
     _flag_off_flutter_test(
         name = name + "_flag_off_test",
@@ -399,11 +663,28 @@ def shared_test_part_test_suite(name):
         name = name,
         tests = [
             ":" + name + "_flag_off_lib",
+            ":" + name + "_flag_off_wrap1",
             ":" + name + "_flag_off_test",
             ":" + name + "_small63_no_part",
             ":" + name + "_big64_has_part",
             ":" + name + "_base_pkg_no_part",
+            ":" + name + "_base_pkg_no_dep_part",
+            ":" + name + "_test_pkg_no_part",
             ":" + name + "_big_named_flutter_has_part",
+            ":" + name + "_wrap1_dep_part",
+            ":" + name + "_wrap2_dep_part",
+            ":" + name + "_wrap_facade_dep_part",
+            ":" + name + "_wrap_mix_dep_part",
+            ":" + name + "_wrap1_test_uses_dep_part",
+            ":" + name + "_wrap2_test_uses_dep_part",
+            ":" + name + "_facade_test_uses_dep_part",
+            ":" + name + "_direct_beats_dep",
+            ":" + name + "_wrap_defines_no_part",
+            ":" + name + "_wrap_tracked_no_part",
+            ":" + name + "_windows_no_part_wrap",
+            ":" + name + "_app_aspect_no_part_wrap",
+            ":" + name + "_dep_part_unit",
+            ":" + name + "_dep_part_unit_flag_off",
             ":" + name + "_picks_largest_dep",
             ":" + name + "_defines_no_part",
             ":" + name + "_tracked_no_part",

@@ -300,6 +300,7 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field base_kmods
 @rules_dart//dart:providers.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:providers.bzl DartKernelInfo field cross_pkg_srcs
+@rules_dart//dart:providers.bzl DartKernelInfo field dep_part [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field edges [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field kmod
 @rules_dart//dart:providers.bzl DartKernelInfo field koutline
@@ -416,6 +417,7 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field base_kmods
 @rules_dart//dart:utils.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:utils.bzl DartKernelInfo field cross_pkg_srcs
+@rules_dart//dart:utils.bzl DartKernelInfo field dep_part [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field edges [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field kmod
 @rules_dart//dart:utils.bzl DartKernelInfo field koutline

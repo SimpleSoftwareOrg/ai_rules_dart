@@ -4,15 +4,18 @@ schema: mivr-e2e-spec/1
 # cycle (`big/lib/a20.dart`) with its own compile-time define and `version.txt`.
 commands:
   - name: defines side by side and a test outside the cycle pass
-    run: bazel test --test_output=errors //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:leaf_test
-    min_tests_executed: 5
+    run: bazel test --test_output=errors //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test
+    min_tests_executed: 8
+  - name: tests in reach of the part link to it and leaf tests keep their whole program
+    os: [linux, macos]
+    run: bazel run --modify_execution_info=TestRunner=+no-cache //:check_part
   # Path mapping needs a sandbox, which Windows does not have.
   - name: defines side by side under path mapping pass
     os: [linux, macos]
-    run: bazel test --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:fit_red //:fit_blue
-    min_tests_executed: 3
+    run: bazel test --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:fit_red //:fit_blue //:fit_wrap //:fit_diamond
+    min_tests_executed: 5
   - name: global define switched on (red) after an edit
-    run: bazel test --test_output=errors --@rules_dart//dart:extra_dart_defines=flavor=red //:fit_plain
+    run: bazel test --test_output=errors --@rules_dart//dart:extra_dart_defines=flavor=red //:fit_plain //:fit_wrap
     replace_in_files:
       version.txt:
         - find: "1"
@@ -20,19 +23,19 @@ commands:
       big/lib/a20.dart:
         - find: "int version() => 1;"
           replace: "int version() => 2;"
-    min_tests_executed: 1
+    min_tests_executed: 2
   - name: global define switched off
-    run: bazel test --test_output=errors //:fit_plain
+    run: bazel test --test_output=errors //:fit_plain //:fit_wrap
   - name: global define switched on (blue)
-    run: bazel test --test_output=errors --@rules_dart//dart:extra_dart_defines=flavor=blue //:fit_plain
-    min_tests_executed: 1
+    run: bazel test --test_output=errors --@rules_dart//dart:extra_dart_defines=flavor=blue //:fit_plain //:fit_wrap
+    min_tests_executed: 2
   - name: global define switched back to red with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --@rules_dart//dart:extra_dart_defines=flavor=red //:fit_plain //:fit_red //:fit_blue
-    min_tests_executed: 3
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --@rules_dart//dart:extra_dart_defines=flavor=red //:fit_plain //:fit_red //:fit_blue //:fit_wrap
+    min_tests_executed: 4
   - name: global define switched off with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal //:fit_plain //:fit_red //:fit_blue //:fit_wrap
   - name: edit to version 3 with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue //:fit_wrap
     replace_in_files:
       version.txt:
         - find: "2"
@@ -40,9 +43,9 @@ commands:
       big/lib/a20.dart:
         - find: "int version() => 2;"
           replace: "int version() => 3;"
-    min_tests_executed: 3
+    min_tests_executed: 4
   - name: edit to version 4 with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue //:fit_wrap
     replace_in_files:
       version.txt:
         - find: "3"
@@ -50,9 +53,9 @@ commands:
       big/lib/a20.dart:
         - find: "int version() => 3;"
           replace: "int version() => 4;"
-    min_tests_executed: 3
+    min_tests_executed: 4
   - name: edit back to version 3 with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue //:fit_wrap
     replace_in_files:
       version.txt:
         - find: "4"
@@ -60,11 +63,11 @@ commands:
       big/lib/a20.dart:
         - find: "int version() => 4;"
           replace: "int version() => 3;"
-    min_tests_executed: 3
+    min_tests_executed: 4
   - name: clean before loading cached version 4
     run: bazel clean
   - name: older edit after clean with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue //:fit_wrap
     replace_in_files:
       version.txt:
         - find: "3"
@@ -72,15 +75,15 @@ commands:
       big/lib/a20.dart:
         - find: "int version() => 3;"
           replace: "int version() => 4;"
-    min_tests_executed: 3
+    min_tests_executed: 4
   - name: suite host on
     os: [linux, macos]
-    run: bazel test --test_output=errors --@rules_dart//dart:test_suite_host //:fit_plain //:fit_red //:fit_blue
-    min_tests_executed: 3
+    run: bazel test --test_output=errors --@rules_dart//dart:test_suite_host //:fit_plain //:fit_red //:fit_blue //:fit_wrap
+    min_tests_executed: 4
   - name: coverage passes with shared part
     os: [linux, macos]
-    run: bazel coverage --test_output=errors //:fit_plain
-    min_tests_executed: 1
+    run: bazel coverage --test_output=errors //:fit_plain //:fit_wrap
+    min_tests_executed: 2
   - name: test_filter runs matching case with shared part
     run: bazel test --test_output=errors --test_filter=flavor //:fit_plain
     expect:
@@ -92,6 +95,12 @@ commands:
       version.txt:
         - find: "4"
           replace: "99"
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - "Expected: '99'"
+  - name: stale inherited part fails the wrapper test
+    run: bazel test --test_output=errors //:fit_wrap
     expect:
       non_zero: true
       test_xml_contains:

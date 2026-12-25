@@ -1,6 +1,21 @@
 load("@rules_dart//dart:defs.bzl", "dart_test")
+load(":check_part.bzl", "check_part")
 
 exports_files(["pubspec.lock"])
+
+check_part(
+    name = "check_part",
+    testonly = True,
+    script = "check_part.sh",
+    tests = [
+        ":fit_base_name",
+        ":fit_diamond",
+        ":fit_plain",
+        ":fit_wrap",
+        ":leaf_test",
+        ":leaf_wrap_test",
+    ],
+)
 
 [
     dart_test(
@@ -35,12 +50,45 @@ dart_test(
 )
 
 dart_test(
+    name = "fit_wrap",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_wrap_test.dart",
+    deps = [
+        "//wrapper",
+        "@pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "fit_diamond",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_diamond_test.dart",
+    deps = [
+        "//wrapper",
+        "//wrapper2",
+        "@pub_deps//:test",
+    ],
+)
+
+dart_test(
     name = "leaf_test",
     size = "small",
     main = "test/leaf_test.dart",
     deps = [
         "//big",
         "@pub_deps//:collection",
+        "@pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "leaf_wrap_test",
+    size = "small",
+    main = "test/leaf_wrap_test.dart",
+    deps = [
+        "//wrapper",
         "@pub_deps//:test",
     ],
 )

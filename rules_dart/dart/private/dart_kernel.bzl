@@ -69,6 +69,7 @@ load(
     "STABLE_SCHEME",
     "collect_transitive_srcs",
     "generate_stable_package_config",
+    "owned_package_records",
     "sdk_path_from_dart",
     "stable_path",
     "writable_home_env",
@@ -2022,8 +2023,8 @@ def modular_executable_kernel(
         embeds, or None. The VM resolves each `@Native` asset of the linked
         program through it, as through a whole program's `--native-assets`.
       part_output: Optional File receiving a relative symlink to the chosen
-        shared part of a direct dependency (or an empty file when unused), or
-        None to link a whole program.
+        shared part of a dependency (or an empty file when unused), or None to
+        link a whole program.
 
     Returns:
       The shared `base_dill` File if `link.use_base_dill` is True and a dependency
@@ -2106,12 +2107,45 @@ def modular_executable_kernel(
 
 SHARED_TEST_PART_MIN = 64
 
-def shared_test_part(ctx, dep_kernels):
-    """The shared part of the direct dependency with the most own sources in this configuration.
+def _best_part(ctx, dep_kernels, fields):
+    best = None
+    for k in dep_kernels:
+        for field in fields:
+            part = getattr(k, field, None)
+            if part == None:
+                continue
 
-    A link to a part of another configuration would name the wrong file under
-    path mapping (`--experimental_output_paths=strip`), where both have one
-    path and the wrong one would be used silently.
+            # Never use a part from another configuration: under path mapping both
+            # have one path and the wrong one would be used silently.
+            if part.dill.root.path != ctx.bin_dir.path:
+                continue
+            if best == None or part.src_count > best.src_count:
+                best = part
+    return best
+
+def best_dep_part(ctx, dep_kernels):
+    """The shared part with the most sources among direct deps' `part` and `dep_part` in this configuration.
+
+    Args:
+      ctx: The library rule or aspect context, providing `bin_dir` and `//dart:shared_test_part`.
+      dep_kernels: The `DartKernelInfo` of each direct dependency.
+
+    Returns:
+      The chosen `struct(dill, keys, src_count)`, or None when the flag is off
+      or no direct dependency has one in `ctx`'s configuration.
+    """
+    if not shared_test_part_enabled(ctx):
+        return None
+    return _best_part(ctx, dep_kernels, ("part", "dep_part"))
+
+def shared_test_part(ctx, dep_kernels):
+    """The shared part for a test in this configuration.
+
+    Takes the direct dependency `part` with the most sources; only when no
+    direct dependency has one in `ctx`'s configuration does it take the best
+    `dep_part`. A link to a part of another configuration would name the
+    wrong file under path mapping (`--experimental_output_paths=strip`),
+    where both have one path and the wrong one would be used silently.
 
     Args:
       ctx: The test rule context, providing `bin_dir` and `//dart:shared_test_part`.
@@ -2119,23 +2153,14 @@ def shared_test_part(ctx, dep_kernels):
 
     Returns:
       The chosen `struct(dill, keys, src_count)`, or None when the flag is off
-      or no direct dependency has a part in `ctx`'s configuration.
+      or no direct dependency has a `part` or `dep_part` in `ctx`'s configuration.
     """
     if not shared_test_part_enabled(ctx):
         return None
-    best = None
-    for k in dep_kernels:
-        part = getattr(k, "part", None)
-        if part == None:
-            continue
-
-        # Never use a part from another configuration: under path mapping both
-        # have one path and the wrong one would be used silently.
-        if part.dill.root.path != ctx.bin_dir.path:
-            continue
-        if best == None or part.src_count > best.src_count:
-            best = part
-    return best
+    direct = _best_part(ctx, dep_kernels, ("part",))
+    if direct != None:
+        return direct
+    return _best_part(ctx, dep_kernels, ("dep_part",))
 
 _TEST_API_BASE_PACKAGES = {
     "async": True,
@@ -2160,6 +2185,18 @@ _TEST_API_BASE_PACKAGES = {
     "vm_service": True,
     "yaml": True,
 }
+
+def _is_base_pkg_dep(dep):
+    if DartInfo not in dep:
+        return False
+    names = [dep[DartInfo].package_name] + [r.package_name for r in owned_package_records(dep[DartInfo])]
+    return any([n in _TEST_API_BASE_PACKAGES for n in names])
+
+def _passed_on_part(ctx, deps, dep_kernels, packages):
+    """The part a library of `packages` passes on; `package:test` and what it uses pass nothing on."""
+    if not shared_test_part_enabled(ctx) or any([n in _TEST_API_BASE_PACKAGES for n in packages]):
+        return None
+    return best_dep_part(ctx, [k for d, k in zip(deps, dep_kernels) if not _is_base_pkg_dep(d)])
 
 def _kmod_pkg_name(kmod):
     name = kmod.basename
@@ -2410,9 +2447,10 @@ def library_kernel_info(ctx, library, compile, options):
     dep_cross_pkg_srcs = state.dep_cross_pkg_srcs
     own_records = library.own_records
 
+    dep_part = _passed_on_part(ctx, deps, dep_kernels, own_packages(own_records, library.package_name))
     bases = lib_kernel_base(dep_kernels)
     if not library.own_srcs:
-        return lib_kernel_facade(graph, bases, cross_pkg_srcs)
+        return lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = dep_part)
 
     kmod = ctx.actions.declare_directory(name + ".kmod")
     closed = library_closed_outlines(ctx)
@@ -2498,6 +2536,11 @@ def library_kernel_info(ctx, library, compile, options):
     seeded = _lib_kernel_seed_base(ctx, name, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
     if seeded != None:
         bases = seeded
+
+        # Do not pass on a part from package:test's unseeded CLI deps (such as
+        # analyzer): tests would build it and never reach it, and it would
+        # shadow a smaller wrapped library's part.
+        dep_part = None
     return DartKernelInfo(
         kmod = kmod,
         koutline = koutline,
@@ -2516,6 +2559,7 @@ def library_kernel_info(ctx, library, compile, options):
         base_kmods = bases.base_kmods,
         unseeded_base_kmods = bases.unseeded_base_kmods,
         part = part,
+        dep_part = dep_part,
     )
 
 def library_own_module(ctx, rule_attr, rule_files, info):
