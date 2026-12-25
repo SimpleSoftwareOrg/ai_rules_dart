@@ -12,6 +12,7 @@ typedef GroupSuite = ({
   String main,
   String dill,
   String baseDill,
+  String part,
   String packageRoots,
 });
 
@@ -32,6 +33,7 @@ GroupSpec parseGroupSpec(String text) {
           main: suite['main'] as String,
           dill: suite['dill'] as String,
           baseDill: suite['baseDill'] as String,
+          part: (suite['part'] as String?) ?? '',
           packageRoots: suite['packageRoots'] as String,
         ),
     ],

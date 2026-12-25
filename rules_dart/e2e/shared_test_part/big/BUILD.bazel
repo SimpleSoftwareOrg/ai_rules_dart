@@ -1,0 +1,23 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+load(":gen.bzl", "gen_big_sources")
+
+gen_big_sources(name = "generated_srcs")
+
+# `yaml` is the same library under the name of a package that `package:test`
+# uses.
+[
+    dart_library(
+        name = name,
+        package_name = "big",
+        srcs = [
+            "lib/a20.dart",
+            ":generated_srcs",
+        ],
+        visibility = ["//visibility:public"],
+        deps = ["@pub_deps//:collection"],
+    )
+    for name in [
+        "big",
+        "yaml",
+    ]
+]

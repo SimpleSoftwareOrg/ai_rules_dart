@@ -121,40 +121,124 @@ void main(List<String> args) {
     expect(exitCode, 0);
   });
 
-  test('fails with a clear error when RULES_DART_BASE_DILL cannot be resolved or does not exist', () async {
+  for (final (String variable, String name) in [
+    ('RULES_DART_BASE_DILL', 'base dill'),
+    ('RULES_DART_PART', 'part dill'),
+  ]) {
+    test(
+      'fails with a clear error when $variable names a missing file',
+      () async {
+        final Directory tmp = await Directory.systemTemp.createTemp(
+          'test_runner_base_dill_',
+        );
+        addTearDown(() => tmp.deleteSync(recursive: true));
+
+        const ws = '_main';
+        const testPath = 'pkg/my_test.dart';
+        final wsDir = Directory('${tmp.path}/$ws/pkg')
+          ..createSync(recursive: true);
+        File('${wsDir.path}/my_test.dart')
+            .writeAsStringSync('void main() {}\n');
+        File('${wsDir.path}/my_test.dart.vm_test.vm.app.dill')
+            .writeAsBytesSync(const [1, 2, 3, 4]);
+        File('${wsDir.path}/runner.dill').writeAsBytesSync(const [5, 6, 7, 8]);
+
+        final Process process = await Process.start(
+          launcher,
+          const [],
+          environment: {
+            'RUNFILES_DIR': tmp.path,
+            'RUNFILES_MANIFEST_FILE': '',
+            ' TEST_WORKSPACE': ws,
+            'TEST_WORKSPACE': ws,
+            'RULES_DART_DART': args[2],
+            'RULES_DART_DILL': '$ws/pkg/my_test.dart.vm_test.vm.app.dill',
+            'RULES_DART_TEST_RUNNER': '$ws/pkg/runner.dill',
+            'RULES_DART_TEST_MAIN': '$ws/$testPath',
+            'RULES_DART_TEST_PATH': testPath,
+            variable: '$ws/pkg/missing.dill',
+          },
+        );
+        final String err = await process.stderr.transform(utf8.decoder).join();
+        await process.stdout.drain<void>();
+        expect(await process.exitCode, 1);
+        expect(err, contains('dart_test: $name not found'));
+      },
+    );
+  }
+
+  test(
+    'a part that the runfiles manifest does not name fails clearly',
+    () async {
+      final Directory tmp = await Directory.systemTemp.createTemp(
+        'test_runner_manifest_part_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final manifest = File('${tmp.path}/MANIFEST')
+        ..writeAsStringSync(
+          '_main/t.dill ${args[1]}\n${args[2]} ${tmp.path}/dart\n',
+        );
+      final ProcessResult run = await Process.run(
+        launcher,
+        const [],
+        environment: {
+          'RUNFILES_DIR': '',
+          'RUNFILES_MANIFEST_FILE': manifest.path,
+          'TEST_WORKSPACE': '_main',
+          'RULES_DART_DART': args[2],
+          'RULES_DART_DILL': '_main/t.dill',
+          'RULES_DART_TEST_RUNNER': '_main/t.dill',
+          'RULES_DART_TEST_MAIN': '_main/t.dill',
+          'RULES_DART_TEST_PATH': 'pkg/my_test.dart',
+          'RULES_DART_PART': '_main/missing.part',
+        },
+      );
+      expect(run.exitCode, 1, reason: '${run.stderr}');
+      expect(
+        '${run.stderr}',
+        contains('dart_test: part dill not found (_main/missing.part)'),
+      );
+    },
+  );
+
+  test('a group fails with a clear error when a part is missing', () async {
     final Directory tmp = await Directory.systemTemp.createTemp(
-      'test_runner_base_dill_',
+      'test_runner_group_part_',
     );
     addTearDown(() => tmp.deleteSync(recursive: true));
-
-    const ws = '_main';
-    const testPath = 'pkg/my_test.dart';
-    final wsDir = Directory('${tmp.path}/$ws/pkg')..createSync(recursive: true);
-    File('${wsDir.path}/my_test.dart').writeAsStringSync('void main() {}\n');
-    File('${wsDir.path}/my_test.dart.vm_test.vm.app.dill')
-        .writeAsBytesSync(const [1, 2, 3, 4]);
-    File('${wsDir.path}/runner.dill').writeAsBytesSync(const [5, 6, 7, 8]);
-
-    final Process process = await Process.start(
+    File('${tmp.path}/_main/pkg/a.dill')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(const [1]);
+    File('${tmp.path}/_main/pkg/suites.json').writeAsStringSync(
+      jsonEncode({
+        'concurrency': 1,
+        'suites': [
+          {
+            'label': '//pkg:a',
+            'path': 'pkg/a_test.dart',
+            'main': '_main/pkg/a_test.dart',
+            'dill': '_main/pkg/a.dill',
+            'baseDill': '',
+            'part': '_main/pkg/missing.part',
+            'packageRoots': '',
+          },
+        ],
+      }),
+    );
+    final ProcessResult run = await Process.run(
       launcher,
       const [],
       environment: {
         'RUNFILES_DIR': tmp.path,
         'RUNFILES_MANIFEST_FILE': '',
-        ' TEST_WORKSPACE': ws,
-        'TEST_WORKSPACE': ws,
+        'TEST_TMPDIR': tmp.path,
+        'TEST_WORKSPACE': '_main',
         'RULES_DART_DART': args[2],
-        'RULES_DART_DILL': '$ws/pkg/my_test.dart.vm_test.vm.app.dill',
-        'RULES_DART_TEST_RUNNER': '$ws/pkg/runner.dill',
-        'RULES_DART_TEST_MAIN': '$ws/$testPath',
-        'RULES_DART_TEST_PATH': testPath,
-        'RULES_DART_BASE_DILL': '$ws/pkg/missing.base.dill',
+        'RULES_DART_TEST_SUITES': '_main/pkg/suites.json',
       },
     );
-    final String err = await process.stderr.transform(utf8.decoder).join();
-    await process.stdout.drain<void>();
-    expect(await process.exitCode, 1);
-    expect(err, contains('dart_test: base dill not found'));
+    expect(run.exitCode, 1);
+    expect('${run.stderr}', contains('dart_test_group: part dill not found'));
   });
 
   test(
@@ -1857,6 +1941,68 @@ void _packageConfigTests() {
         );
       },
     );
+
+    test('links shared part beside suite host kernel when present', () {
+      const testPath = 'pkg/my_test.dart';
+      const suite = '$testPath.vm_test.vm.app.dill';
+      final dill = File('${tree.path}/part_host/$suite')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('own');
+      final part = File('${tree.path}/shared.part.dill')
+        ..writeAsStringSync('part');
+      final base = File('${tree.path}/part_base.dill')
+        ..writeAsStringSync('base');
+      final host = File('${tree.path}/part_host.jit')
+        ..writeAsStringSync('host');
+      final scratch = Directory('${tree.path}/part_host_scratch')..createSync();
+
+      final ({String precompiled, File? combined}) result =
+          precompiledWithPackageConfig(
+            dill: dill.path,
+            part: part.path,
+            baseDill: base.path,
+            suiteHost: host.path,
+            testPath: testPath,
+            tmp: scratch,
+            json: '{}',
+          );
+
+      expect(result.combined, isNull);
+      expect(
+        Link('${result.precompiled}/$suite.suite').targetSync(),
+        dill.path,
+      );
+      expect(
+        Link('${result.precompiled}/$suite.suite.part').targetSync(),
+        part.path,
+      );
+    }, skip: Platform.isWindows ? 'no part is linked there' : null);
+
+    test('joins own program, part, and base without a suite host', () {
+      const testPath = 'pkg/my_test.dart';
+      const suite = '$testPath.vm_test.vm.app.dill';
+      final dill = File('${tree.path}/part_join/$suite')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('OWN');
+      final part = File('${tree.path}/join.part.dill')
+        ..writeAsStringSync('PART');
+      final base = File('${tree.path}/join_base.dill')
+        ..writeAsStringSync('BASE');
+      final scratch = Directory('${tree.path}/part_join_scratch')..createSync();
+
+      final ({String precompiled, File? combined}) result =
+          precompiledWithPackageConfig(
+            dill: dill.path,
+            part: part.path,
+            baseDill: base.path,
+            testPath: testPath,
+            tmp: scratch,
+            json: '{}',
+          );
+
+      expect(result.combined, isNotNull);
+      expect(result.combined!.readAsStringSync(), 'OWNPARTBASE');
+    });
 
     test('takes the suite host unless it runs for a debugger or coverage', () {
       String? hostFor(Map<String, String> env, {bool debug = false}) =>

@@ -47,6 +47,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | `@rules_dart//dart:library_vm_modules` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:link_modules` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:refused_dart_libraries` | `refused_dart_libraries_flag` | `[]` | stable |
+| `@rules_dart//dart:shared_test_part` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:test_module_aspect` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:test_runner_snapshot` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:test_suite_host` | `bool_flag` | `False` | experimental |

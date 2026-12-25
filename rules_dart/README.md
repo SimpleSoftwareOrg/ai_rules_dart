@@ -409,6 +409,23 @@ by default.
   replaced by the snapshot's: each version of `package:test` has a host of its
   own, and a test runs in the one it was compiled against or in none.
 
+**Experimental: shared test part.** When many tests depend on a package whose
+files import each other, the program of every test holds the same large part of
+that package and of what it uses. With
+`common --@rules_dart//dart:shared_test_part` in `.bazelrc`
+(`dart/consumer_big_module.bazelrc` has it), that part is written once, and a
+test that uses it has a small program of its own and a link to the part. A test
+that does not keeps its whole program. It is off by default.
+
+- With 500 tests on a package of 2,456 files, an edit in it took 33 to 52 % less
+  time without a disk cache and 53 to 66 % less with one, and the disk cache
+  grew by 0.05 instead of 10.3 GB (three machines with 4 cores, workflow run
+  51700273068). Clean builds are not measured.
+- A test is linked as without the flag on Windows, when it runs without
+  `package:test`, and when none of its direct dependencies has 64 or more
+  sources of its own. The same holds for a dependency built for another
+  configuration than the test, as one that reads the test's own `defines` is.
+
 A `dart_test`'s runfiles carry only the parts of the SDK it needs to run its
 kernel. A test that runs SDK commands itself (`dart format`, `dart compile`)
 declares `@rules_dart//dart` in `data`, which brings the whole SDK.

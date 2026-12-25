@@ -616,6 +616,8 @@ void _testIgnores() {
     );
     expect(nothing.ignores, {a: null});
     expect(nothing.unused, {a});
+    // The shared part of a test that uses none is an empty file.
+    expect(run([a], [kernel('t.dill', []), source('t.part', '')]).unused, {a});
 
     for (final ({Object? ignores, Set<String> unused}) written in [
       run([a], [kernel('t.dill', [])], everySource: true),

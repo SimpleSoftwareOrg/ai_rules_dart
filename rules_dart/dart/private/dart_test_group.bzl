@@ -160,7 +160,7 @@ def _dart_test_group_impl(ctx):
             "dill": runfiles_path(suite.dill, workspace),
             "baseDill": runfiles_path(suite.base_dill, workspace) if suite.base_dill != None else "",
             "packageRoots": runfiles_path(suite.package_roots, workspace),
-        }
+        } | ({"part": runfiles_path(suite.part, workspace)} if getattr(suite, "part", None) != None else {})
         for label, suite in members
     ]
     spec = ctx.actions.declare_file(ctx.label.name + ".suites.json")

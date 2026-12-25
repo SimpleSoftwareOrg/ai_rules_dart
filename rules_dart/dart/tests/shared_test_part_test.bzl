@@ -1,0 +1,288 @@
+"""Analysis tests for `--@rules_dart//dart:shared_test_part`."""
+
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("//dart:defs.bzl", "dart_library", "dart_test", "dart_test_group")
+load("//dart:providers.bzl", "DartKernelInfo")
+load("//dart/private:dart_test.bzl", "dart_test_kernel")
+load("//dart/private:test_runner_info.bzl", "DartTestSuiteInfo")
+
+visibility(["//dart/tests/..."])
+
+_FLAG = str(Label("//dart:shared_test_part"))
+_PART_ENV = "RULES_DART_PART"
+_TEST_DEP = "@ext_pub_deps//:test"
+
+# Windows tests keep a whole program because symlinks require elevated rights.
+_POSIX_ONLY = select({
+    "@platforms//os:windows": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+})
+
+def _link_actions(env):
+    return [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernelLink"]
+
+def _arg_values(action):
+    return action.argv
+
+def _flag_off_lib_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, target[DartKernelInfo].part, "flag off must leave DartKernelInfo.part as None")
+    asserts.equals(env, [], _link_actions(env), "flag off must register no part link action on a library")
+    return analysistest.end(env)
+
+_flag_off_lib_test = analysistest.make(_flag_off_lib_impl, config_settings = {_FLAG: False})
+
+def _flag_off_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, target[RunEnvironmentInfo].environment.get(_PART_ENV), "flag off sets no RULES_DART_PART")
+    asserts.equals(env, None, target[DartTestSuiteInfo].part, "flag off leaves DartTestSuiteInfo.part as None")
+    links = _link_actions(env)
+    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    for arg in _arg_values(links[0]):
+        asserts.false(env, arg.startswith("--part"), "flag off passes no --part* arg: %s" % arg)
+    part_outs = [f.basename for f in links[0].outputs.to_list() if f.basename.endswith(".part")]
+    asserts.equals(env, [], part_outs, "flag off declares no .part output")
+    return analysistest.end(env)
+
+_flag_off_dart_test = analysistest.make(_flag_off_test_impl, config_settings = {_FLAG: False})
+
+def _small_lib_no_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, target[DartKernelInfo].part, "library with fewer than 64 sources gets no part")
+    asserts.equals(env, [], _link_actions(env), "library with fewer than 64 sources registers no part link action")
+    return analysistest.end(env)
+
+_small_lib_no_part_test = analysistest.make(_small_lib_no_part_impl, config_settings = {_FLAG: True})
+
+def _big_lib_has_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    part = target[DartKernelInfo].part
+    asserts.true(env, part != None, "library with 64+ sources declares a shared part")
+    asserts.equals(env, 64, part.src_count, "part records own source count")
+    links = _link_actions(env)
+    asserts.equals(env, 1, len(links), "expected one part link action")
+    argv = _arg_values(links[0])
+    asserts.true(env, "--part-of" in argv, "part action passes --part-of: %s" % argv)
+    asserts.true(env, "--part-keys-out" in argv, "part action passes --part-keys-out: %s" % argv)
+    asserts.true(env, "--seed-module" in argv, "part action passes --seed-module: %s" % argv)
+    asserts.false(env, "--part-skip" in argv, "a part leaves out nothing of its own library: %s" % argv)
+    return analysistest.end(env)
+
+_big_lib_has_part_test = analysistest.make(_big_lib_has_part_impl, config_settings = {_FLAG: True})
+
+def _picks_largest_dep_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
+    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets RULES_DART_PART: %r" % part_env)
+    asserts.true(env, target[DartTestSuiteInfo].part != None, "DartTestSuiteInfo carries the part")
+    links = _link_actions(env)
+    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    inputs = [f.basename for f in links[0].inputs.to_list()]
+    asserts.true(env, any([n.endswith("big70.part.dill") for n in inputs]), "test must pick the larger 70-source dep's part, got inputs: %s" % inputs)
+    asserts.false(env, any([n.endswith("big64.part.dill") for n in inputs]), "test must not pick the smaller 64-source dep's part, got inputs: %s" % inputs)
+    return analysistest.end(env)
+
+_picks_largest_dep_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True})
+
+def _no_part_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, None, target[RunEnvironmentInfo].environment.get(_PART_ENV), "test gets no RULES_DART_PART")
+    asserts.equals(env, None, target[DartTestSuiteInfo].part, "test gets no DartTestSuiteInfo.part")
+    links = _link_actions(env)
+    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    for arg in _arg_values(links[0]):
+        asserts.false(env, arg.startswith("--part"), "test passes no --part* arg: %s" % arg)
+    return analysistest.end(env)
+
+_defines_no_part_test = analysistest.make(_no_part_test_impl, config_settings = {_FLAG: True})
+
+def _test_kernel_whole_impl(ctx):
+    env = analysistest.begin(ctx)
+    links = _link_actions(env)
+    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    for arg in _arg_values(links[0]):
+        asserts.false(env, arg.startswith("--part"), "dart_test_kernel must always link a whole program: %s" % arg)
+    return analysistest.end(env)
+
+_test_kernel_whole_test = analysistest.make(_test_kernel_whole_impl, config_settings = {_FLAG: True})
+
+def _group_carries_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    spec_actions = [a for a in analysistest.target_actions(env) if any([o.basename.endswith(".suites.json") for o in a.outputs.to_list()])]
+    asserts.equals(env, 1, len(spec_actions), "expected one suites.json write action")
+    asserts.true(env, '"part":' in (spec_actions[0].content or ""), "suites.json must carry member part path: %s" % spec_actions[0].content)
+    return analysistest.end(env)
+
+_group_carries_part_test = analysistest.make(_group_carries_part_impl, config_settings = {_FLAG: True})
+
+def _coverage_includes_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    cov_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartCoverageMap"]
+    asserts.equals(env, 1, len(cov_actions), "expected one DartCoverageMap action")
+    inputs = [f.basename for f in cov_actions[0].inputs.to_list()]
+    asserts.true(env, any([n.endswith(".part") for n in inputs]), "coverage map action must read the test's .part file, got: %s" % inputs)
+    return analysistest.end(env)
+
+_coverage_includes_part_test = analysistest.make(
+    _coverage_includes_part_impl,
+    config_settings = {
+        _FLAG: True,
+        "//command_line_option:collect_code_coverage": True,
+    },
+)
+
+def _gen_srcs(prefix, count):
+    files = []
+    for i in range(count):
+        out = "lib/%s/f%d.dart" % (prefix, i)
+        native.genrule(
+            name = "%s_f%d" % (prefix, i),
+            outs = [out],
+            cmd = "echo 'int f%d() => %d;' > $@" % (i, i),
+            tags = ["manual"],
+        )
+        files.append(out)
+    return files
+
+def shared_test_part_test_suite(name):
+    """Registers the analysis tests for `//dart:shared_test_part`.
+
+    Args:
+      name: The name of the test suite.
+    """
+    dart_library(
+        name = name + "_small63",
+        package_name = "small63",
+        srcs = _gen_srcs(name + "_s63", 63),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+    )
+    dart_library(
+        name = name + "_big64",
+        package_name = "big64",
+        srcs = _gen_srcs(name + "_b64", 64),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+    )
+    dart_library(
+        name = name + "_big70",
+        package_name = "big70",
+        srcs = _gen_srcs(name + "_b70", 70),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+    )
+
+    # `package:test` uses a package of this name, so its base kernel may hold it.
+    dart_library(
+        name = "yaml",
+        package_name = "own_yaml",
+        srcs = _gen_srcs(name + "_yaml", 64),
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+    )
+
+    main_file = name + "_main.dart"
+    native.genrule(
+        name = name + "_main_gen",
+        outs = [main_file],
+        cmd = "echo 'void main() {}' > $@",
+        tags = ["manual"],
+    )
+
+    # big64 is listed before big70 on purpose so picking by count (not order) is tested.
+    dart_test(
+        name = name + "_subject",
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_big64",
+            ":" + name + "_big70",
+            _TEST_DEP,
+        ],
+    )
+    dart_test(
+        name = name + "_defines_subject",
+        defines = ["flavor=red"],
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_big64",
+            _TEST_DEP,
+        ],
+    )
+    dart_test_kernel(
+        name = name + "_kernel_subject",
+        main = main_file,
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        deps = [
+            ":" + name + "_big64",
+            _TEST_DEP,
+        ],
+    )
+    dart_test_group(
+        name = name + "_group_subject",
+        tags = ["manual"],
+        tests = [":" + name + "_subject"],
+    )
+
+    _flag_off_lib_test(
+        name = name + "_flag_off_lib",
+        target_under_test = ":" + name + "_big64",
+    )
+    _flag_off_dart_test(
+        name = name + "_flag_off_test",
+        target_under_test = ":" + name + "_subject",
+    )
+    _small_lib_no_part_test(
+        name = name + "_small63_no_part",
+        target_under_test = ":" + name + "_small63",
+    )
+    _big_lib_has_part_test(
+        name = name + "_big64_has_part",
+        target_under_test = ":" + name + "_big64",
+    )
+    _big_lib_has_part_test(
+        name = name + "_base_name_has_part",
+        target_under_test = ":yaml",
+    )
+    _picks_largest_dep_test(
+        name = name + "_picks_largest_dep",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_subject",
+    )
+    _defines_no_part_test(
+        name = name + "_defines_no_part",
+        target_under_test = ":" + name + "_defines_subject",
+    )
+    _test_kernel_whole_test(
+        name = name + "_kernel_whole",
+        target_under_test = ":" + name + "_kernel_subject",
+    )
+    _group_carries_part_test(
+        name = name + "_group_carries_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_group_subject",
+    )
+    _coverage_includes_part_test(
+        name = name + "_coverage_includes_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_subject",
+    )
+
+    native.test_suite(
+        name = name,
+        tests = [
+            ":" + name + "_flag_off_lib",
+            ":" + name + "_flag_off_test",
+            ":" + name + "_small63_no_part",
+            ":" + name + "_big64_has_part",
+            ":" + name + "_base_name_has_part",
+            ":" + name + "_picks_largest_dep",
+            ":" + name + "_defines_no_part",
+            ":" + name + "_kernel_whole",
+            ":" + name + "_group_carries_part",
+            ":" + name + "_coverage_includes_part",
+        ],
+    )

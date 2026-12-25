@@ -77,6 +77,565 @@ void main(List<String> args) {
     },
   );
 
+  group(
+    'shared test part',
+    skip: _toolDillPath.isEmpty ? 'kernel_link worker not in runfiles' : null,
+    () {
+      void writeModule(
+        String dir,
+        List<
+          ({
+            String dill,
+            List<String> defines,
+            List<String> imports,
+            String bytes,
+          })
+        >
+        sccs,
+      ) {
+        Directory(dir).createSync(recursive: true);
+        final entries = <Map<String, Object>>[];
+        for (final scc in sccs) {
+          File('$dir/${scc.dill}').writeAsStringSync(scc.bytes);
+          entries.add({
+            'dill': scc.dill,
+            'defines': scc.defines,
+            'imports': scc.imports,
+          });
+        }
+        File('$dir/index.json')
+            .writeAsStringSync(jsonEncode({'version': 1, 'sccs': entries}));
+      }
+
+      Future<ProcessResult> runLink(List<String> args) =>
+          Process.run(_dartBin, [_toolDillPath, ...args]);
+
+      test('chooses the core reached by multiple outermost files', () async {
+        final root = '${_tmp.path}/outer';
+        final lib = '$root/lib.kmod';
+        writeModule(lib, [
+          (
+            dill: 'o1.dill',
+            defines: ['pkg/o1.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O1',
+          ),
+          (
+            dill: 'o2.dill',
+            defines: ['pkg/o2.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O2',
+          ),
+          (
+            dill: 'core.dill',
+            defines: ['pkg/core.dart'],
+            imports: <String>[],
+            bytes: 'CORE_DATA',
+          ),
+        ]);
+        final partOut = '$root/lib.part.dill';
+        final keysOut = '$root/lib.part.keys';
+        final ProcessResult res = await runLink([
+          '--part-of',
+          lib,
+          '--part-keys-out',
+          keysOut,
+          '--seed-module',
+          lib,
+          partOut,
+          lib,
+        ]);
+        expect(res.exitCode, 0, reason: '${res.stderr}');
+        expect(File(partOut).readAsStringSync(), 'CORE_DATA');
+        expect(File(keysOut).readAsLinesSync(), [
+          '$lib:core.dill',
+          '$lib:core.dill',
+        ]);
+      });
+
+      test('falls back to all own files when only one file is outer', () async {
+        final root = '${_tmp.path}/single_outer';
+        final lib = '$root/lib.kmod';
+        writeModule(lib, [
+          (
+            dill: 'barrel.dill',
+            defines: ['pkg/barrel.dart'],
+            imports: ['pkg/a.dart', 'pkg/b.dart'],
+            bytes: 'B',
+          ),
+          (
+            dill: 'a.dill',
+            defines: ['pkg/a.dart'],
+            imports: ['pkg/shared.dart'],
+            bytes: 'A',
+          ),
+          (
+            dill: 'b.dill',
+            defines: ['pkg/b.dart'],
+            imports: ['pkg/shared.dart'],
+            bytes: 'B2',
+          ),
+          (
+            dill: 'shared.dill',
+            defines: ['pkg/shared.dart'],
+            imports: <String>[],
+            bytes: 'SHARED_BYTES',
+          ),
+        ]);
+        final partOut = '$root/lib.part.dill';
+        final keysOut = '$root/lib.part.keys';
+        final ProcessResult res = await runLink([
+          '--part-of',
+          lib,
+          '--part-keys-out',
+          keysOut,
+          '--seed-module',
+          lib,
+          partOut,
+          lib,
+        ]);
+        expect(res.exitCode, 0, reason: '${res.stderr}');
+        expect(File(partOut).readAsStringSync(), 'SHARED_BYTES');
+        expect(File(keysOut).readAsLinesSync().first, '$lib:shared.dill');
+      });
+
+      test('counts each file of an import cycle', () async {
+        final root = '${_tmp.path}/cycle';
+        final lib = '$root/lib.kmod';
+        final dep = '$root/dep.kmod';
+        writeModule(dep, [
+          (
+            dill: 'd.dill',
+            defines: ['dep/d.dart'],
+            imports: <String>[],
+            bytes: 'DEP_DATA',
+          ),
+        ]);
+        writeModule(lib, [
+          (
+            dill: 'cyc.dill',
+            defines: ['pkg/a.dart', 'pkg/b.dart', 'pkg/c.dart'],
+            imports: ['dep/d.dart'],
+            bytes: 'CYC',
+          ),
+        ]);
+        final partOut = '$root/lib.part.dill';
+        final keysOut = '$root/lib.part.keys';
+        final ProcessResult res = await runLink([
+          '--part-of',
+          lib,
+          '--part-keys-out',
+          keysOut,
+          '--seed-module',
+          lib,
+          partOut,
+          lib,
+          dep,
+        ]);
+        expect(res.exitCode, 0, reason: '${res.stderr}');
+        expect(File(partOut).readAsStringSync(), 'DEP_DATACYC');
+        expect(File(keysOut).readAsLinesSync(), [
+          '$lib:cyc.dill',
+          '$dep:d.dill',
+          '$lib:cyc.dill',
+        ]);
+      });
+
+      test('writes empty part and keys when there is no gain', () async {
+        final root = '${_tmp.path}/no_gain';
+        final lib = '$root/lib.kmod';
+        writeModule(lib, [
+          (
+            dill: 'a.dill',
+            defines: ['pkg/a.dart'],
+            imports: <String>[],
+            bytes: 'AAA',
+          ),
+          (
+            dill: 'b.dill',
+            defines: ['pkg/b.dart'],
+            imports: <String>[],
+            bytes: 'BBB',
+          ),
+        ]);
+        final partOut = '$root/lib.part.dill';
+        final keysOut = '$root/lib.part.keys';
+        final ProcessResult res = await runLink([
+          '--part-of',
+          lib,
+          '--part-keys-out',
+          keysOut,
+          '--seed-module',
+          lib,
+          partOut,
+          lib,
+        ]);
+        expect(res.exitCode, 0, reason: '${res.stderr}');
+        expect(File(partOut).readAsBytesSync(), isEmpty);
+        expect(File(keysOut).readAsStringSync(), isEmpty);
+      });
+
+      test('omits --part-skip packages from part and keys', () async {
+        final root = '${_tmp.path}/skip';
+        final lib = '$root/lib.kmod';
+        final base = '$root/base.kmod';
+        writeModule(base, [
+          (
+            dill: 'base.dill',
+            defines: ['base/b.dart'],
+            imports: <String>[],
+            bytes: 'BASE',
+          ),
+        ]);
+        writeModule(lib, [
+          (
+            dill: 'o1.dill',
+            defines: ['pkg/o1.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O1',
+          ),
+          (
+            dill: 'o2.dill',
+            defines: ['pkg/o2.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O2',
+          ),
+          (
+            dill: 'core.dill',
+            defines: ['pkg/core.dart'],
+            imports: ['base/b.dart'],
+            bytes: 'CORE',
+          ),
+        ]);
+        final partOut = '$root/lib.part.dill';
+        final keysOut = '$root/lib.part.keys';
+        final ProcessResult res = await runLink([
+          '--part-of',
+          lib,
+          '--part-keys-out',
+          keysOut,
+          '--part-skip',
+          base,
+          '--seed-module',
+          lib,
+          partOut,
+          lib,
+          base,
+        ]);
+        expect(res.exitCode, 0, reason: '${res.stderr}');
+        expect(File(partOut).readAsStringSync(), 'CORE');
+        expect(File(keysOut).readAsLinesSync(), [
+          '$lib:core.dill',
+          '$lib:core.dill',
+        ]);
+      });
+
+      test('a library in a circle of modules gets no part', () async {
+        final root = '${_tmp.path}/circle';
+        final lib = '$root/lib.kmod';
+        final dep = '$root/dep.kmod';
+        writeModule(lib, [
+          for (final n in ['1', '2'])
+            (
+              dill: 'o$n.dill',
+              defines: ['pkg/o$n.dart'],
+              imports: ['dep/d.dart'],
+              bytes: 'O$n',
+            ),
+        ]);
+        writeModule(dep, [
+          (
+            dill: 'd.dill',
+            defines: ['dep/d.dart'],
+            imports: ['pkg/o1.dart'],
+            bytes: 'D',
+          ),
+        ]);
+        final partOut = '$root/lib.part.dill';
+        final keysOut = '$root/lib.part.keys';
+        final ProcessResult res = await runLink([
+          '--part-of',
+          lib,
+          '--part-keys-out',
+          keysOut,
+          '--seed-module',
+          lib,
+          partOut,
+          lib,
+          dep,
+        ]);
+        expect(res.exitCode, 0, reason: '${res.stderr}');
+        expect(File(partOut).readAsBytesSync(), isEmpty);
+        expect(File(keysOut).readAsStringSync(), isEmpty);
+      });
+
+      test('split and whole programs hold the same kernels; unreachable test gets empty part', () async {
+        final root = '${_tmp.path}/equivalence';
+        final lib = '$root/lib.kmod';
+        final dep = '$root/dep.kmod';
+        final hitEntry = '$root/hit.kmod';
+        final missEntry = '$root/miss.kmod';
+        writeModule(dep, [
+          (
+            dill: 'd.dill',
+            defines: ['dep/d.dart'],
+            imports: <String>[],
+            bytes: 'DDD',
+          ),
+        ]);
+        writeModule(lib, [
+          (
+            dill: 'o1.dill',
+            defines: ['pkg/o1.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O1',
+          ),
+          (
+            dill: 'o2.dill',
+            defines: ['pkg/o2.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O2',
+          ),
+          (
+            dill: 'core.dill',
+            defines: ['pkg/core.dart'],
+            imports: ['dep/d.dart'],
+            bytes: 'CORE',
+          ),
+          (
+            dill: 'leaf.dill',
+            defines: ['pkg/leaf.dart'],
+            imports: <String>[],
+            bytes: 'LEAF',
+          ),
+        ]);
+        writeModule(hitEntry, [
+          (
+            dill: 'e.dill',
+            defines: <String>[],
+            imports: ['pkg/o1.dart'],
+            bytes: 'E1',
+          ),
+        ]);
+        writeModule(missEntry, [
+          (
+            dill: 'e.dill',
+            defines: <String>[],
+            imports: ['pkg/leaf.dart'],
+            bytes: 'E2',
+          ),
+        ]);
+
+        final partOut = '$root/out/lib.part.dill';
+        final keysOut = '$root/out/lib.part.keys';
+        Directory('$root/out').createSync();
+        expect(
+          (await runLink([
+            '--part-of',
+            lib,
+            '--part-keys-out',
+            keysOut,
+            '--seed-module',
+            lib,
+            partOut,
+            lib,
+            dep,
+          ])).exitCode,
+          0,
+        );
+
+        final wholeOut = '$root/tests/whole.dill';
+        final splitOut = '$root/tests/split.dill';
+        final splitPart = '$root/tests/split.part';
+        final missOut = '$root/tests/miss.dill';
+        final missPart = '$root/tests/miss.part';
+        Directory('$root/tests').createSync();
+
+        expect((await runLink([wholeOut, hitEntry, lib, dep])).exitCode, 0);
+        expect(
+          (await runLink([
+            '--part',
+            partOut,
+            '--part-keys',
+            keysOut,
+            '--part-output',
+            splitPart,
+            splitOut,
+            hitEntry,
+            lib,
+            dep,
+          ])).exitCode,
+          0,
+        );
+        expect(
+          Link(splitPart).existsSync(),
+          isTrue,
+          reason: 'reaching test writes a relative symlink to the part',
+        );
+        expect(Link(splitPart).targetSync(), '../out/lib.part.dill');
+        expect(File(wholeOut).readAsStringSync(), 'E1DDDCOREO1');
+        expect(File(splitOut).readAsStringSync(), 'E1O1');
+        expect(File(splitPart).readAsStringSync(), 'DDDCORE');
+
+        // Unreachable test gets an empty file, not a symlink, and a whole program.
+        expect(
+          (await runLink([
+            '--part',
+            partOut,
+            '--part-keys',
+            keysOut,
+            '--part-output',
+            missPart,
+            missOut,
+            missEntry,
+            lib,
+            dep,
+          ])).exitCode,
+          0,
+        );
+        expect(
+          FileSystemEntity.typeSync(missPart, followLinks: false),
+          FileSystemEntityType.file,
+        );
+        expect(File(missPart).readAsBytesSync(), isEmpty);
+        expect(File(missOut).readAsStringSync(), 'E2LEAF');
+      }, skip: Platform.isWindows ? 'no part is linked there' : null);
+
+      test('fails clearly for missing or malformed part keys file', () async {
+        final root = '${_tmp.path}/bad_keys';
+        final lib = '$root/lib.kmod';
+        final entry = '$root/entry.kmod';
+        writeModule(lib, [
+          (
+            dill: 'a.dill',
+            defines: ['pkg/a.dart'],
+            imports: <String>[],
+            bytes: 'A',
+          ),
+        ]);
+        writeModule(entry, [
+          (
+            dill: 'e.dill',
+            defines: <String>[],
+            imports: ['pkg/a.dart'],
+            bytes: 'E',
+          ),
+        ]);
+        final partOut = '$root/lib.part.dill';
+        File(partOut).writeAsStringSync('A');
+
+        // Missing keys file.
+        final ProcessResult missing = await runLink([
+          '--part',
+          partOut,
+          '--part-keys',
+          '$root/does_not_exist.keys',
+          '--part-output',
+          '$root/out.part',
+          '$root/out.dill',
+          entry,
+          lib,
+        ]);
+        expect(missing.exitCode, 1);
+        expect('${missing.stderr}', contains('cannot read part keys file'));
+
+        // Single non-empty line (no member keys).
+        final singleLine = File('$root/single.keys')
+          ..writeAsStringSync('$lib:a.dill');
+        final ProcessResult single = await runLink([
+          '--part',
+          partOut,
+          '--part-keys',
+          singleLine.path,
+          '--part-output',
+          '$root/out1.part',
+          '$root/out1.dill',
+          entry,
+          lib,
+        ]);
+        expect(single.exitCode, 1);
+        expect('${single.stderr}', contains('malformed part keys file'));
+
+        // Bad key format (missing colon).
+        final noColon = File('$root/nocolon.keys')
+          ..writeAsStringSync('badkey\nbadkey');
+        final ProcessResult malformed = await runLink([
+          '--part',
+          partOut,
+          '--part-keys',
+          noColon.path,
+          '--part-output',
+          '$root/out2.part',
+          '$root/out2.dill',
+          entry,
+          lib,
+        ]);
+        expect(malformed.exitCode, 1);
+        expect('${malformed.stderr}', contains('expected <kmod>:<dill>'));
+
+        // Root key not listed among members.
+        final badRoot = File('$root/badroot.keys')
+          ..writeAsStringSync('$lib:root.dill\n$lib:a.dill');
+        final ProcessResult missingRoot = await runLink([
+          '--part',
+          partOut,
+          '--part-keys',
+          badRoot.path,
+          '--part-output',
+          '$root/out3.part',
+          '$root/out3.dill',
+          entry,
+          lib,
+        ]);
+        expect(missingRoot.exitCode, 1);
+        expect('${missingRoot.stderr}', contains('not listed among members'));
+      });
+
+      test('fails clearly for incomplete part flag combinations', () async {
+        final root = '${_tmp.path}/bad_flags';
+        final lib = '$root/lib.kmod';
+        final entry = '$root/entry.kmod';
+        writeModule(lib, [
+          (
+            dill: 'a.dill',
+            defines: ['pkg/a.dart'],
+            imports: <String>[],
+            bytes: 'A',
+          ),
+        ]);
+        writeModule(entry, [
+          (
+            dill: 'e.dill',
+            defines: <String>[],
+            imports: ['pkg/a.dart'],
+            bytes: 'E',
+          ),
+        ]);
+
+        final ProcessResult noKeysOut = await runLink([
+          '--part-of',
+          lib,
+          '--seed-module',
+          lib,
+          '$root/out.dill',
+          lib,
+        ]);
+        expect(noKeysOut.exitCode, 1);
+        expect('${noKeysOut.stderr}', contains('--part-keys-out'));
+
+        final ProcessResult missingPart = await runLink([
+          '--part-output',
+          '$root/out.part',
+          '$root/out2.dill',
+          entry,
+          lib,
+        ]);
+        expect(missingPart.exitCode, 1);
+        expect('${missingPart.stderr}', contains('--part-output requires'));
+      });
+    },
+  );
+
   group('a module whose kernels are bundled', () {
     final String? skip = _toolDillPath.isEmpty
         ? 'kernel_link worker not in runfiles'

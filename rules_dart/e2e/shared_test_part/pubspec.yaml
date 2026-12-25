@@ -1,0 +1,7 @@
+name: shared_test_part
+environment:
+  sdk: ^3.11.0
+dependencies:
+  collection: any
+dev_dependencies:
+  test: ^1.33.0

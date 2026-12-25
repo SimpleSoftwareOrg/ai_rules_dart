@@ -1,0 +1,46 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+
+exports_files(["pubspec.lock"])
+
+[
+    dart_test(
+        name = "fit_" + variant,
+        size = "small",
+        data = ["version.txt"],
+        defines = defines,
+        main = "test/fit_test.dart",
+        deps = [
+            "//big",
+            "@pub_deps//:collection",
+            "@pub_deps//:test",
+        ],
+    )
+    for variant, defines in {
+        "plain": [],
+        "red": ["flavor=red"],
+        "blue": ["flavor=blue"],
+    }.items()
+]
+
+dart_test(
+    name = "fit_base_name",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_test.dart",
+    deps = [
+        "//big:yaml",
+        "@pub_deps//:collection",
+        "@pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "leaf_test",
+    size = "small",
+    main = "test/leaf_test.dart",
+    deps = [
+        "//big",
+        "@pub_deps//:collection",
+        "@pub_deps//:test",
+    ],
+)

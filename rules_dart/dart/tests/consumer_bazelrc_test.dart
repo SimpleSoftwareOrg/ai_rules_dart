@@ -117,6 +117,7 @@ void main(List<String> args) {
         'common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies',
         'common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies',
         'common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache',
+        'common --@rules_dart//dart:shared_test_part',
       ]),
     );
   });
