@@ -308,7 +308,7 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field not_modular
 @rules_dart//dart:providers.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:providers.bzl DartKernelInfo field owned [experimental]
-@rules_dart//dart:providers.bzl DartKernelInfo field part
+@rules_dart//dart:providers.bzl DartKernelInfo field part [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_koutlines
@@ -424,7 +424,7 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field not_modular
 @rules_dart//dart:utils.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:utils.bzl DartKernelInfo field owned [experimental]
-@rules_dart//dart:utils.bzl DartKernelInfo field part
+@rules_dart//dart:utils.bzl DartKernelInfo field part [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_koutlines

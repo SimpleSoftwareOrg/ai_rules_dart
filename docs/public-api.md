@@ -250,6 +250,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `not_modular` (field)
   - `outline_inputs` (field)
   - `owned` (field) **experimental**
+  - `part` (field) **experimental**
   - `static_outlines` (field)
   - `transitive_kmods` (field)
   - `transitive_koutlines` (field)
@@ -454,6 +455,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `not_modular` (field)
   - `outline_inputs` (field)
   - `owned` (field) **experimental**
+  - `part` (field) **experimental**
   - `static_outlines` (field)
   - `transitive_kmods` (field)
   - `transitive_koutlines` (field)
@@ -513,6 +515,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:closed_outlines` (bool_flag) **experimental**
 - `@rules_dart//dart:test_runner_snapshot` (bool_flag)
 - `@rules_dart//dart:test_suite_host` (bool_flag) **experimental**
+- `@rules_dart//dart:shared_test_part` (bool_flag) **experimental**
 - `@rules_dart//dart:jit_snapshot_fallback` (bool_flag)
 - `@rules_dart//dart:auto_binary_mode` (string_flag)
 - `@rules_dart//dart:link_modules` (bool_flag)
