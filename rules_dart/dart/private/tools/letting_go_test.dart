@@ -14,7 +14,8 @@ import 'analysis_cache.dart';
 import 'analysis_session_test_support.dart';
 import 'analyzer_summary.dart';
 import 'api_edit_variants.dart';
-import 'library_loading.dart' show LettingGo, letGoForTesting;
+import 'library_loading.dart'
+    show LettingGo, letGoForTesting, mostInRestoredCycle;
 
 void main() {
   setUpRequests(() => Directory.systemTemp.createTempSync('letting_go_test'));
@@ -329,6 +330,164 @@ void main() {
         },
       );
     }
+
+    for (final fine in [false, true]) {
+      test(
+        'finds the same where a default value that is an error is used, '
+        'whatever was checked before (fine-grained dependencies: $fine)',
+        timeout: longTest,
+        () async {
+          final name = 'gdefault$fine';
+          final first =
+              '// ignore_for_file: ${_brokenConstantCodes.join(', ')}\n';
+          // Its user in m is checked after a and before z.
+          final RequestTarget t = target(name)
+            ..files.addAll({
+              for (final (int i, (String declared, String user))
+                  in _brokenDefaults.indexed)
+                for (final where in ['a', 'z']) ...{
+                  '$where$i.dart': '$first$declared\n',
+                  'm$where$i.dart': "import '$where$i.dart';\n$user\n",
+                },
+            });
+          final DiskTier disk = _diskTier(
+            p.join(tmp.path, '${name}_disk'),
+            maxBytes: 256 << 20,
+          );
+          final ({AnalysisCache going, AnalysisCache staying}) caches =
+              newCaches(fine: fine, disk: disk);
+          Future<void> check(String step) async {
+            printOnFailure(step);
+            final RequestRun r = await runLettingGo(
+              t,
+              caches,
+              exact: false,
+              lost: true,
+            );
+            // The names of the files make no difference.
+            List<String> of(String where) => [
+              for (final String line in r.printed.split('\n'))
+                if (line.contains('/m$where'))
+                  line.replaceFirst('/m$where', '/m'),
+            ];
+            expect(of('a'), unorderedEquals(of('z')));
+            for (var i = 0; i < _brokenDefaults.length; i++) {
+              expect(of('a'), contains(contains('/m$i.dart')));
+            }
+            await disk.flush();
+            final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+            expect((await run(t, cache: other)).printed, r.printed);
+          }
+
+          await check('new');
+          for (final String file in [...t.files.keys]) {
+            if (!file.startsWith('m')) continue;
+            t.files[file] = '${t.files[file]}int more() => 1;\n';
+          }
+          // Those that declare the default values are not checked again.
+          await disk.flush();
+          final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+          expect((await run(t, cache: other)).printed, (await run(t)).printed);
+          await check('users edited');
+        },
+      );
+    }
+
+    for (final fine in [false, true]) {
+      test(
+        'finds the same where the check of a library has constants evaluated '
+        'that use a default value that is an error, whatever was checked '
+        'before (fine-grained dependencies: $fine)',
+        timeout: longTest,
+        () async {
+          final name = 'gorder$fine';
+          final RequestTarget t = target(name)
+            ..options =
+                'linter:\n  rules:\n    - avoid_redundant_argument_values\n'
+                '    - prefer_const_constructors\n';
+          final Map<String, String> files = {
+            for (final (int i, (_, Map<String, String> texts))
+                in _defaultsInConstants.indexed)
+              ..._inEveryOrder('s$i', texts),
+          };
+          t.files.addAll(files);
+          final DiskTier disk = _diskTier(
+            p.join(tmp.path, '${name}_disk'),
+            maxBytes: 256 << 20,
+          );
+          final ({AnalysisCache going, AnalysisCache staying}) caches =
+              newCaches(fine: fine, disk: disk);
+          Future<void> check(String step) async {
+            printOnFailure(step);
+            final RequestRun r = await runLettingGo(
+              t,
+              caches,
+              exact: false,
+              lost: true,
+            );
+            for (final (int i, (String finding, Map<String, String> texts))
+                in _defaultsInConstants.indexed) {
+              final List<List<String>> found = _foundInEveryOrder(
+                r.printed,
+                's$i',
+                texts,
+              );
+              for (final of in found) {
+                expect(of, unorderedEquals(found.first), reason: '$texts');
+              }
+              expect(found.first, contains(contains(finding)));
+            }
+            await disk.flush();
+            final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+            expect((await run(t, cache: other)).printed, r.printed);
+          }
+
+          await check('new');
+          for (final file in ['u.dart', 'd.dart']) {
+            for (final MapEntry(:key, :value) in files.entries) {
+              if (key.endsWith(file)) t.files[key] = '$value// Edited.\n';
+            }
+            await check('$file edited');
+          }
+        },
+      );
+    }
+
+    // Every check of a library that has one goes over all of its cycle.
+    test(
+      'restores default values only in a cycle that is not too large',
+      () async {
+        Future<List<String>> found(String declaring, int libraries) async {
+          final List<String> ring = [
+            declaring,
+            for (var i = 1; i < libraries; i++) 'ring$i.dart',
+          ];
+          final RequestTarget t = target('gring$libraries${declaring[0]}')
+            ..files.addAll({
+              for (final (int i, String file) in ring.indexed)
+                file: "import '${ring[(i + 1) % libraries]}';\n",
+              'm.dart': "import '$declaring';\n$_usesC\n",
+            });
+          t.files[declaring] =
+              '${t.files[declaring]}${_brokenDefaults.first.$1}\n';
+          final RequestRun r = await run(t);
+          return [
+            for (final String line in r.printed.split('\n'))
+              if (line.contains('/m.dart') && line.contains('error -'))
+                line.substring(line.indexOf('/m.dart')),
+          ];
+        }
+
+        const int most = mostInRestoredCycle;
+        expect(await found('a.dart', most), await found('z.dart', most));
+        // As the analyzer finds it.
+        expect(
+          await found('a.dart', most + 1),
+          isNot(await found('z.dart', most + 1)),
+        );
+      },
+      timeout: longTest,
+    );
 
     for (final fine in [false, true]) {
       test(
@@ -896,6 +1055,198 @@ import 'named1.dart' as p hide y;
 const Object v = p.y;''',
 ];
 
+/// What a library declares with a default value that is an error, and what
+/// uses it elsewhere, where it has an error whatever was checked before.
+const _brokenDefaults = <(String, String)>[
+  ('class C {\n  const C([this.o = nothing]);\n  final Object o;\n}', _usesC),
+  ('class C {\n  const C({this.o = nothing});\n  final Object o;\n}', _usesC),
+  ('class C {\n  const C([this.o = nothing()]);\n  final Object o;\n}', _usesC),
+  (
+    'class C {\n  const C([Object p = nothing]) : o = p;\n  final Object o;\n}',
+    _usesC,
+  ),
+  (
+    'class C {\n  const C.of([this.o = nothing]);\n'
+        '  const C() : this.of();\n  final Object o;\n}',
+    _usesC,
+  ),
+  (
+    'class C {\n  const C.of([this.o = nothing]);\n'
+        '  const factory C([Object o]) = C.of;\n  final Object o;\n}',
+    _usesC,
+  ),
+  ('$_wrongD\nclass C extends D {\n  const C([super.o]);\n}', _usesC),
+  (
+    'class C<T> {\n  const C([this.o = nothing]);\n  final Object o;\n}',
+    _usesC,
+  ),
+  (
+    'enum E {\n  a;\n\n  const E([this.o = nothing]);\n  final Object o;\n}',
+    'const Object v = E.a;\nconst int i = v as int;',
+  ),
+  // One the analyzer evaluates with the other, which is an error; it goes over
+  // them as they are declared.
+  ('$_wrongD\n$_usesD', _twoCs),
+  ('$_usesD\n$_wrongD', _twoCs),
+  (
+    '$_extensionTypes\nextension type const C._(Object o) {\n'
+        '  const C([Object o = nothing]) : this._(o);\n}',
+    _usesC,
+  ),
+  (
+    '$_extensionTypes\nextension type const D([Object? o = nothing]) {}\n'
+        '$_usesD',
+    _twoCs,
+  ),
+];
+
+const _wrongD =
+    'class D {\n  const D([this.o = nothing]);\n  final Object o;\n}';
+
+const _usesD =
+    'class C {\n  const C([this.d = const D()]);\n  final Object? d;\n}';
+
+const _extensionTypes = '// @dart=3.3';
+
+const _usesC = 'const Object? v = C();\nconst int i = v as int;';
+
+const _twoCs = 'const m = {C(): 1, C(D()): 2};';
+
+/// Constants that use a default value that is an error, which a lint rule has
+/// evaluated in the check of the library that declares it, or which are
+/// themselves default values, and not of a constant constructor; and what is
+/// found wherever the files are in the order they are checked in. `@d@` is the
+/// name of the file of `d`.
+const _defaultsInConstants = <(String, Map<String, String>)>[
+  (
+    'const_eval_throws_exception',
+    {
+      'd': "import '@c@';\n$_wrongD\nObject z() => C();",
+      'c': "import '@d@';\n$_usesD",
+      'u': "import '@c@';\nimport '@d@';\n$_twoCs\n$_usesC",
+    },
+  ),
+  (
+    'const_eval_throws_exception',
+    {
+      'd':
+          "import '@c@';\n$_wrongD\nclass K {\n  const K(this.o);\n"
+          '  final Object? o;\n}\nObject z(int i) => [K(v), i];',
+      'c': "import '@d@';\nconst Object v = D();",
+      'u':
+          "import '@c@';\nimport '@d@';\nconst m = {v: 1, D(): 2};\n"
+          'const int i = v as int;',
+    },
+  ),
+  (
+    'const_eval_throws_exception',
+    {
+      'd': "import '@c@';\n$_wrongD\nvoid z() => f(const D());",
+      'c': "import '@d@';\nvoid f([Object? d = const D()]) {}",
+      'u': "import '@c@';\nimport '@d@';\nvoid y() => f(const D());",
+    },
+  ),
+  (
+    'undefined_identifier',
+    {
+      'd': '$_wrongD\nvoid f([Object? d = const D()]) {}',
+      'u': "import '@d@';\nvoid y() => f(const D());",
+    },
+  ),
+  (
+    'undefined_identifier',
+    {
+      'd':
+          '$_wrongD\nclass M {\n  void f([Object? d = const D()]) {}\n'
+          '  static void s([Object? d = const D()]) {}\n}',
+      'u':
+          "import '@d@';\nvoid y() {\n  M().f(const D());\n"
+          '  M.s(const D());\n}',
+    },
+  ),
+  (
+    'undefined_identifier',
+    {
+      'd':
+          '$_wrongD\nclass M {\n  M([this.d = const D()]);\n'
+          '  Object? d;\n}',
+      'u': "import '@d@';\nObject y() => M(const D());",
+    },
+  ),
+  (
+    'undefined_identifier',
+    {
+      'd':
+          '$_wrongD\nclass M {\n  M([this.d = const D()]);\n'
+          '  Object? d;\n}',
+      'e': "import '@d@';\nclass N extends M {\n  N([super.d]);\n}",
+      'u': "import '@d@';\nimport '@e@';\nObject y() => N(const D());",
+    },
+  ),
+  (
+    'equal_keys_in_const_map',
+    {
+      'l': "part '@p@';\npart '@q@';",
+      'p': "part of '@l@';\n$_wrongD",
+      'q': "part of '@l@';\n$_usesD\nvoid f([Object? d = const D()]) {}",
+      'u': "import '@l@';\n$_twoCs\nvoid y() => f(const D());",
+    },
+  ),
+  (
+    'equal_keys_in_const_map',
+    {
+      'd':
+          'class A {\n  const A([this.o = nothing]);\n  final Object o;\n}\n'
+          'class D extends A {\n  const D([super.o]);\n}\n$_usesD',
+      'u': "import '@d@';\n$_twoCs",
+    },
+  ),
+];
+
+/// The files [texts] gives, by the letters that end their names, once for every
+/// order their libraries can be in. They have [id] in their names.
+Map<String, String> _inEveryOrder(String id, Map<String, String> texts) => {
+  for (final (int i, List<String> order) in _ordersOf(texts).indexed)
+    for (final MapEntry(:key, :value) in texts.entries)
+      _nameIn(id, i, order, key): '$value\n'.replaceAllMapped(
+        RegExp('@([a-z])@'),
+        (match) => _nameIn(id, i, order, match[1]!),
+      ),
+};
+
+/// What [printed] says of the files [_inEveryOrder] gives, for every order.
+List<List<String>> _foundInEveryOrder(
+  String printed,
+  String id,
+  Map<String, String> texts,
+) => [
+  for (final (int i, _) in _ordersOf(texts).indexed)
+    [
+      for (final String line in printed.split('\n'))
+        if (line.contains('/${id}_${i}_'))
+          line.replaceAll(RegExp('${id}_${i}_[0-9]'), ''),
+    ],
+];
+
+String _nameIn(String id, int i, List<String> order, String key) =>
+    '${id}_${i}_${order.contains(key) ? order.indexOf(key) : 9}$key.dart';
+
+/// The orders the libraries of [texts] can be in; parts are not checked by
+/// themselves.
+List<List<String>> _ordersOf(Map<String, String> texts) {
+  List<List<String>> orders(List<String> of) => of.isEmpty
+      ? [[]]
+      : [
+          for (final String first in of)
+            for (final List<String> rest in orders([...of]..remove(first)))
+              [first, ...rest],
+        ];
+  return orders([
+    for (final MapEntry(:key, :value) in texts.entries)
+      if (!value.startsWith('part of')) key,
+  ]);
+}
+
 const _brokenConstantCodes = [
   'ambiguous_import',
   'const_eval_property_access',
@@ -927,9 +1278,6 @@ void use() => print(v);
 
 /// Texts of a library whose constants name an import prefix, in an initializer,
 /// an annotation and a default value, and of what it imports.
-///
-/// No default value is an error: what the analyzer finds where the constructor
-/// is called depends then on whether it checked the constructor before.
 const _prefixEditVariants = <String, List<String>>{
   'named.dart': [
     '''

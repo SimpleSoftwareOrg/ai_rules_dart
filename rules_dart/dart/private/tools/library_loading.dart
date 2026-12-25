@@ -10,6 +10,7 @@ library;
 import 'dart:io' show ProcessInfo;
 import 'dart:math' show max;
 
+import 'package:analyzer/dart/element/type.dart' show InvalidType;
 import 'package:analyzer/src/dart/analysis/driver.dart' show AnalysisDriver;
 import 'package:analyzer/src/dart/analysis/file_state.dart'
     show FileKind, LibraryFileKind;
@@ -17,8 +18,22 @@ import 'package:analyzer/src/dart/analysis/library_context.dart'
     show LibraryContext;
 import 'package:analyzer/src/dart/analysis/library_graph.dart'
     show LibraryCycle;
+import 'package:analyzer/src/dart/constant/compute.dart' show computeConstants;
+import 'package:analyzer/src/dart/constant/evaluation.dart'
+    show ConstantEvaluationConfiguration, ConstantEvaluationTarget;
+import 'package:analyzer/src/dart/element/element.dart'
+    show
+        ConstructorElementImpl,
+        ExecutableElementImpl,
+        FormalParameterElementImpl,
+        InstanceElementImpl,
+        InterfaceElementImpl,
+        LibraryElementImpl,
+        VariableElementImpl;
 import 'package:analyzer/src/fine/requirements.dart'
     show globalResultRequirements;
+import 'package:analyzer/src/summary2/linked_element_factory.dart'
+    show LinkedElementFactory;
 import 'package:analyzer/src/util/performance/operation_performance.dart'
     show OperationPerformanceImpl;
 import 'package:rules_dart_worker/worker_protocol.dart' show compactHeap;
@@ -78,6 +93,90 @@ void loadLibrary(AnalysisDriver driver, String path, {bool toResolve = false}) {
     );
   }
 }
+
+/// The most libraries of a cycle [restoreDefaultValues] goes over.
+///
+/// It goes over all of the cycle for each library in it that has a default
+/// value that is an error. In the worst case, where each has, that took 0.3 to
+/// 1 s for the first lint of 100 libraries, 0.8 to 4.6 s of 200 and 4 to 9 s of
+/// 300. Only the number counts, so that a file is told the same on every
+/// machine.
+const mostInRestoredCycle = 100;
+
+/// Gives the default values of the library of the file at [path], which
+/// [driver] just checked, the values they had if it was not checked.
+///
+/// The check takes the value from a default value whose expression has no valid
+/// type. A constant that uses it later gets null for it: elsewhere, where that
+/// may be an error of its own, and in the default values checked after it and
+/// the constants of its library cycle that a lint rule evaluates, whose values
+/// are then wrong too. In a library that was not checked it gets no value and
+/// no error. What a file is told must not depend on what was checked before it.
+///
+/// It still does in a cycle of more than [mostInRestoredCycle] libraries.
+void restoreDefaultValues(AnalysisDriver driver, String path) {
+  final LinkedElementFactory factory = driver.libraryContext.elementFactory;
+  final LibraryFileKind checked = libraryOfFile(driver, path);
+  final List<LibraryFileKind> cycle = checked.libraryCycle.libraries;
+  if (cycle.length > mostInRestoredCycle) return;
+  final LibraryElementImpl? library = factory.libraryOfUri(checked.file.uri);
+  if (library == null) return;
+  // The check takes its value; a lint rule may have had it evaluated again.
+  bool isWrong(FormalParameterElementImpl parameter) =>
+      parameter.constantInitializer2?.staticType is InvalidType;
+  if (!_executablesOf(library).any((of) => of.formalParameters.any(isWrong))) {
+    return;
+  }
+  // Only a library of the same cycle can use the value and be evaluated by the
+  // check. What was evaluated is so again: a constant that uses it does not
+  // have what it depends on evaluated a second time.
+  final evaluated = <ConstantEvaluationTarget>[];
+  for (final kind in cycle) {
+    final LibraryElementImpl? other = factory.libraryOfUri(kind.file.uri);
+    if (other == null) continue;
+    for (final ExecutableElementImpl executable in _executablesOf(other)) {
+      if (executable is ConstructorElementImpl &&
+          executable.isConstantEvaluated) {
+        executable.isConstantEvaluated = false;
+        evaluated.add(executable);
+      }
+      for (final FormalParameterElementImpl parameter
+          in executable.formalParameters) {
+        if (parameter.constantInitializer2 == null) continue;
+        if (parameter.evaluationResult == null && other != library) continue;
+        parameter.evaluationResult = null;
+        evaluated.add(parameter);
+      }
+    }
+    for (final VariableElementImpl variable in [
+      ...other.topLevelVariables,
+      for (final InstanceElementImpl element
+          in other.children.whereType<InstanceElementImpl>())
+        ...element.fields,
+    ]) {
+      if (variable.evaluationResult == null) continue;
+      variable.evaluationResult = null;
+      evaluated.add(variable);
+    }
+  }
+  computeConstants(
+    declaredVariables: driver.declaredVariables,
+    constants: evaluated,
+    featureSet: library.featureSet,
+    configuration: ConstantEvaluationConfiguration(),
+  );
+}
+
+/// The functions, methods and constructors of [library], which may have default
+/// values.
+List<ExecutableElementImpl> _executablesOf(LibraryElementImpl library) => [
+  ...library.topLevelFunctions,
+  for (final InstanceElementImpl element
+      in library.children.whereType<InstanceElementImpl>()) ...[
+    ...element.methods,
+    if (element is InterfaceElementImpl) ...element.constructors,
+  ],
+];
 
 /// Has every [LettingGo] let go when it says so, whatever the process holds;
 /// tests set it.

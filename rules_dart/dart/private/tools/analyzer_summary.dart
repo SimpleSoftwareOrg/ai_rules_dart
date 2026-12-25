@@ -3089,7 +3089,9 @@ String _analyzeSalt(
   // do not say all they depend on (see `_InterfacesOfChecked`). The 3: older
   // entries may hold stale findings from single-pass manifest invalidation.
   // The 4: or from what no manifest says (see `_Unsaid`).
-  return '$base/analyze${fine ? '/fine4' : ''}';
+  // Those of versions before /analyze3 depend on the order the files were
+  // checked in (see `restoreDefaultValues`).
+  return '$base/analyze3${fine ? '/fine4' : ''}';
 }
 
 /// What an analyze request opened, for a session to keep.
@@ -4557,6 +4559,7 @@ Future<_Findings?> _collectAnalyzeFindings({
     final SomeErrorsResult result;
     try {
       loadLibrary(driver, path, toResolve: true);
+      final int? puts = store?.puts;
       result = requirements == null
           ? await driver.getErrors(path)
           : await requirements.diagnosticsOf(
@@ -4564,6 +4567,10 @@ Future<_Findings?> _collectAnalyzeFindings({
               driver,
               () => driver.getErrors(path),
             );
+      // It stores what it found when it checked the library, and else reads it.
+      if (store == null || store.puts != puts) {
+        restoreDefaultValues(driver, path);
+      }
     } on Object catch (exception, stackTrace) {
       failures.add(path, exception, stackTrace);
       continue;
