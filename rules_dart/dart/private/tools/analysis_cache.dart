@@ -446,6 +446,17 @@ enum CacheReads {
   unlinkedOnly,
 }
 
+/// What a [SaltedByteStore] asks of the cycle the analyzer just linked, or is
+/// about to read or link.
+abstract interface class CycleLoading {
+  /// Whether the elements of the linked cycle say something its bytes do not:
+  /// then it is linked again each time it is needed.
+  bool losesWhenStored();
+
+  /// Whether its elements are there: the analyzer cannot link it again then.
+  bool hasElements();
+}
+
 /// One request's view of an [AnalysisByteCache]: its keys under its salt.
 final class SaltedByteStore implements ByteStore {
   SaltedByteStore(
@@ -510,6 +521,13 @@ final class SaltedByteStore implements ByteStore {
   Uint8List? Function({required Uint8List? was, required Uint8List now})?
   correctsLinked;
 
+  /// What the analyzer loads now, if something says so.
+  CycleLoading? loading;
+
+  /// The cycles linked with this store that are not in the cache, as reading
+  /// them back would lose something (see [CycleLoading.losesWhenStored]).
+  final Map<String, Uint8List> _notStored = {};
+
   /// The linked cycle [get] gave last.
   (String, Uint8List)? _lastLinked;
 
@@ -567,6 +585,9 @@ final class SaltedByteStore implements ByteStore {
       misses++;
       return null;
     }
+    if (_notStored[key] case final Uint8List linked?) {
+      if (loading?.hasElements() ?? true) return linked;
+    }
     _chooseEntry(key);
     return getChosen(key);
   }
@@ -605,6 +626,10 @@ final class SaltedByteStore implements ByteStore {
       _lastLinked = null;
       final Uint8List? was = last?.$1 == key ? last!.$2 : null;
       bytes = correct(was: was, now: given) ?? given;
+    }
+    if (key.endsWith('.linked')) {
+      _notStored.remove(key);
+      if (loading?.losesWhenStored() ?? false) return _notStored[key] = bytes;
     }
     if (takesReplaced != null && _replaceable(key)) {
       final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
