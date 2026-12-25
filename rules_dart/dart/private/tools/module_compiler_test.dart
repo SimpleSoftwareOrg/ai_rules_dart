@@ -415,9 +415,15 @@ List<String> _common(String packageConfig, List<String> packages) => [
 ProcessResult _run(List<String> args, {Map<String, String>? environment}) {
   final int out = args.indexOf('--output');
   Directory('${_ws.path}/${args[out + 1]}').parent.createSync(recursive: true);
+  var given = args;
+  // Windows takes no command of more than 32,767 characters.
+  if (args.fold(0, (length, arg) => length + arg.length + 1) > 16000) {
+    _write('args.params', args.join('\n'));
+    given = ['@args.params'];
+  }
   return Process.runSync(
     _dartaotruntime,
-    [_tool, ...args],
+    [_tool, ...given],
     workingDirectory: _ws.path,
     environment: environment,
   );
