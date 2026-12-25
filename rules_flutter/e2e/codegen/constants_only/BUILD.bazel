@@ -1,0 +1,10 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# A library that holds constants only, which the VM reports no lines for:
+# `bazel coverage //:constants_only_test` counts nothing. Give it no function.
+dart_library(
+    name = "constants_only",
+    package_name = "constants_only",
+    srcs = ["lib/sizes.dart"],
+    visibility = ["//:__pkg__"],
+)

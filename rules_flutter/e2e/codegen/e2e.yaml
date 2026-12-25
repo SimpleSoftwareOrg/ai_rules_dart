@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 26
+    min_tests_executed: 27
   # Tests with no instrumented library (no project import or library only in
   # the test's own `srcs`) pass `bazel coverage` with an empty coverage file and
   # one stderr line.
@@ -13,6 +13,15 @@ commands:
       exit_code: 0
       output_contains:
         - 'flutter_test: no library that coverage counts was loaded, so the coverage file is empty.'
+  # An instrumented library with nothing to count (constants, an enum) passes
+  # too, and says so.
+  - name: coverage passes for a test whose instrumented library holds only constants
+    os: [linux]
+    run: bazel coverage //:constants_only_test --nocache_test_results --test_output=all
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'flutter_test: the loaded libraries that coverage counts have no functions, so the coverage file is empty.'
   # `//...` above ran on the compiled framework snapshot (`app-jit --compile_all`), the default. A
   # failing widget test stays red on it with a stack trace that names the test's file and line, and
   # the way back, `core`, passes the widget tests and the same goldens.

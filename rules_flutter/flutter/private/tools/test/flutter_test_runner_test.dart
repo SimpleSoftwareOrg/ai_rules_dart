@@ -1022,6 +1022,187 @@ int f(int n) {
       },
     );
 
+    group('of a loaded library in scope', () {
+      Map<String, dynamic> function(
+        String name,
+        int start,
+        int? end, {
+        bool implicit = false,
+        bool abstract = false,
+        bool isStatic = false,
+        String uri = 'package:app/a.dart',
+      }) => {
+        'type': '@Function',
+        'id': 'f-$name',
+        'name': name,
+        'static': isStatic,
+        'implicit': implicit,
+        'abstract': abstract,
+        'location': {
+          'script': {'type': '@Script', 'id': 's-$uri', 'uri': uri},
+          'tokenPos': start,
+          'endTokenPos': ?end,
+        },
+      };
+
+      /// What the check says of a library with [functions] and one class of
+      /// [classFunctions], where the VM reports no records.
+      Future<coverage.CoverageResult> collect({
+        List<Map<String, dynamic>> functions = const [],
+        List<Map<String, dynamic>> classFunctions = const [],
+        Map<String, dynamic>? superClass,
+        Map<String, dynamic>? library,
+      }) {
+        vm.handlers['getSourceReport'] = emptyReport;
+        vm.handlers['getIsolate'] = () => {
+          'result': {
+            'id': 'iso-1',
+            'libraries': [
+              {'type': '@Library', 'id': 'l-1', 'uri': 'package:app/a.dart'},
+            ],
+          },
+        };
+        vm.handlersWithParams['getObject'] = (params) => {
+          'result': switch (params['objectId']) {
+            'l-1' =>
+              library ??
+                  {
+                    'type': 'Library',
+                    'id': 'l-1',
+                    'functions': functions,
+                    'classes': [
+                      {'type': '@Class', 'id': 'c-1', 'name': 'C'},
+                    ],
+                  },
+            _ => {
+              'type': 'Class',
+              'id': 'c-1',
+              'name': 'C',
+              'super': ?superClass,
+              'functions': classFunctions,
+            },
+          },
+        };
+        return coverage.collectCoverageResult(
+          vm.httpUri,
+          const ['package:app/'],
+          uriMap: const {
+            'package:app/a.dart': 'app/lib/a.dart',
+            'package:app/a.g.dart': 'app/lib/a.g.dart',
+          },
+          manifest: const {'app/lib/a.dart'},
+        );
+      }
+
+      const Map<String, Object> enumClass = {
+        'type': '@Class',
+        'id': 'classes/192',
+        'name': '_Enum',
+        'library': {'type': '@Library', 'id': 'core', 'uri': 'dart:core'},
+      };
+
+      test('hadFunctions is false for what the VM never counts', () async {
+        for (final (String what, Future<coverage.CoverageResult> Function() run)
+            in [
+              ('constants', collect),
+              (
+                'the getter of a static constant, a default constructor',
+                () => collect(
+                  classFunctions: [
+                    function('a', 42, 47, implicit: true, isStatic: true),
+                    function('C', -1, null),
+                  ],
+                ),
+              ),
+              (
+                'abstract members',
+                () => collect(
+                  classFunctions: [function('f', 19, 26, abstract: true)],
+                ),
+              ),
+              (
+                'members that forward to noSuchMethod',
+                () => collect(classFunctions: [function('f', 26, 26)]),
+              ),
+              (
+                'an enum with a constructor',
+                () => collect(
+                  superClass: enumClass,
+                  classFunctions: [
+                    function('C', 21, 36),
+                    function('C.named', 40, 60),
+                    function('_enumToString', -1, 5),
+                  ],
+                ),
+              ),
+              (
+                'a function in a part that coverage does not count',
+                () => collect(
+                  functions: [function('f', 3, 9, uri: 'package:app/a.g.dart')],
+                ),
+              ),
+            ]) {
+          final coverage.CoverageResult result = await run();
+          expect(result.hadRecords, isFalse, reason: what);
+          expect(result.hadMatchingLibrary, isTrue, reason: what);
+          expect(result.hadFunctions, isFalse, reason: what);
+        }
+      });
+
+      test('hadFunctions is true for what the VM counts', () async {
+        for (final (String what, Future<coverage.CoverageResult> Function() run)
+            in [
+              ('a function', () => collect(functions: [function('f', 0, 12)])),
+              (
+                'a method',
+                () => collect(classFunctions: [function('f', 10, 25)]),
+              ),
+              (
+                'a constructor of its own',
+                () => collect(classFunctions: [function('C', 10, 25)]),
+              ),
+              (
+                'a method of an enum',
+                () => collect(
+                  superClass: enumClass,
+                  classFunctions: [function('f', 12, 24)],
+                ),
+              ),
+              (
+                'a factory of an enum',
+                () => collect(
+                  superClass: enumClass,
+                  classFunctions: [function('C.of', 12, 38, isStatic: true)],
+                ),
+              ),
+            ]) {
+          final coverage.CoverageResult result = await run();
+          expect(result.hadRecords, isFalse, reason: what);
+          expect(result.hadFunctions, isTrue, reason: what);
+        }
+      });
+
+      test('hadFunctions is true when the VM does not say', () async {
+        for (final library in <Map<String, dynamic>>[
+          {'type': 'Sentinel', 'kind': 'Expired'},
+          {'type': 'Library', 'id': 'l-1'},
+          {
+            'type': 'Library',
+            'id': 'l-1',
+            'classes': <Object>[],
+            'functions': [
+              {'type': '@Function', 'id': 'f-1', 'name': 'f'},
+            ],
+          },
+        ]) {
+          final coverage.CoverageResult result = await collect(
+            library: library,
+          );
+          expect(result.hadFunctions, isTrue, reason: '$library');
+        }
+      });
+    });
+
     test('returns hadMatchingLibrary true when VM lists no isolates', () async {
       vm.handlers['getVM'] = () => {
         'result': {'isolates': const <Object>[]},
@@ -1093,8 +1274,21 @@ int f(int n) {
         lcov: '',
         hadRecords: false,
         hadMatchingLibrary: false,
+        hadFunctions: false,
       ));
       expect(line, runner.emptyCoverageScopeMessage);
+      expect(line, isNot(contains('\n')));
+      expect(line, startsWith('flutter_test: '));
+    });
+
+    test('says so when the libraries in scope have no functions', () {
+      final String? line = runner.emptyCoverageNotice((
+        lcov: '',
+        hadRecords: false,
+        hadMatchingLibrary: true,
+        hadFunctions: false,
+      ));
+      expect(line, runner.noFunctionsToCoverMessage);
       expect(line, isNot(contains('\n')));
       expect(line, startsWith('flutter_test: '));
     });
@@ -1105,6 +1299,7 @@ int f(int n) {
           lcov: 'SF:app/lib/a.dart\nDA:1,1\nLF:1\nLH:1\nend_of_record',
           hadRecords: true,
           hadMatchingLibrary: true,
+          hadFunctions: true,
         )),
         isNull,
       );
@@ -1113,6 +1308,7 @@ int f(int n) {
           lcov: '',
           hadRecords: true,
           hadMatchingLibrary: true,
+          hadFunctions: true,
         )),
         isNull,
       );
@@ -1121,6 +1317,7 @@ int f(int n) {
           lcov: '',
           hadRecords: false,
           hadMatchingLibrary: true,
+          hadFunctions: true,
         )),
         isNull,
       );

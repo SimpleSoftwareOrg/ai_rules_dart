@@ -265,6 +265,21 @@ flutter_test(
     ],
 )
 
+# Exercises: `bazel coverage` of a test whose only instrumented library has
+# nothing to count (`e2e.yaml`).
+flutter_test(
+    name = "constants_only_test",
+    package_name = "codegen_e2e",
+    size = "medium",
+    main = "test/constants_only_test.dart",
+    target_compatible_with = _HOST_COMPATIBLE,
+    deps = [
+        "//constants_only",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
 # Exercises: the kernel `unused_inputs_list` wiring. `//unused_inputs/a`
 # adopts `//unused_inputs/b`'s `part of` file, re-exports
 # `//unused_inputs/c`, and folds a constant from `//unused_inputs/d`;
