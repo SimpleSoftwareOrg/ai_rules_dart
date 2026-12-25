@@ -8747,7 +8747,9 @@ void main() => print(v);
                     recursive: true,
                   )) {
                     if (e is File) {
-                      final String rel = e.path.substring(_ws.path.length + 1);
+                      final String rel = e.path
+                          .substring(_ws.path.length + 1)
+                          .replaceAll(r'\', '/');
                       inputs[rel] = Uint8List.fromList(
                         sha256Of(e.readAsBytesSync()),
                       );
@@ -8759,10 +8761,7 @@ void main() => print(v);
 
             for (var i = 1; i < request.length; i++) {
               switch (request[i - 1]) {
-                case '--dart-sdk-summary' ||
-                    '--packages-file' ||
-                    '--input-source' ||
-                    '--input-kmod':
+                case '--packages-file' || '--input-source' || '--input-kmod':
                   add(request[i]);
                 case '--input-library-digests':
                   add(request[i]);
