@@ -2699,11 +2699,27 @@ class Compiler {
       final needed = <Uri?>{
         for (final Library library in neededLibraries)
           fromDill[library.importUri],
-        // The front end records what the libraries it compiled again used,
-        // not what those it reused do: those are what the module's earlier
-        // compiles recorded, against the same dependency outlines.
-        ...?module?.needed,
       };
+      // The front end records what the libraries it compiled again used, not
+      // what those it reused do: those are what the module's earlier compiles
+      // recorded, against the same dependency outlines. When an import is gone,
+      // what nothing in the module leads to any more is used by none.
+      if (module != null) {
+        final Set<Uri> gone = _imports(
+          module.libraries.where((library) => !reused.contains(library)),
+        ).difference(_imports(own.where((l) => !reused.contains(l))));
+        final Set<Library>? led = gone.any(fromDill.containsKey)
+            ? _ledTo(own, _outlineLibraries(fromDill, state))
+            : null;
+        needed.addAll(
+          led == null
+              ? module.needed
+              : module.needed.intersection({
+                  for (final Library library in led)
+                    fromDill[library.importUri],
+                }),
+        );
+      }
       // A constant of the module's own holds the values its class's const
       // constructor gave it, down its whole chain of super classes and
       // mixins: field initializers, initializer lists, defaults. The front
@@ -4535,6 +4551,36 @@ class Compiler {
       }
     }
     return reached;
+  }
+
+  /// The URIs of the libraries that [libraries] import and export.
+  static Set<Uri> _imports(Iterable<Library> libraries) => {
+    for (final Library library in libraries)
+      for (final LibraryDependency dependency in library.dependencies)
+        if (dependency.importedLibraryReference.node case final Library node)
+          node.importUri,
+  };
+
+  /// The dependency libraries that the imports and exports of [own] lead to,
+  /// through what those export and what their outlines name. Null when it
+  /// cannot be told (see [_outlineClosure]).
+  Set<Library>? _ledTo(List<Library> own, Library? Function(Uri) libraryOf) {
+    var from = <Library>{for (final Uri uri in _imports(own)) ?libraryOf(uri)};
+    while (true) {
+      final Set<Library>? reached = _outlineClosure(from, libraryOf);
+      if (reached == null) return null;
+      from = {...reached};
+      for (final Library library in reached) {
+        for (final Reference reference in library.additionalExports) {
+          final TreeNode? declaring = reference.node?.parent;
+          if (declaring is! Library) return null;
+          if (libraryOf(declaring.importUri) case final Library exported) {
+            from.add(exported);
+          }
+        }
+      }
+      if (from.length == reached.length) return reached;
+    }
   }
 
   /// The URIs of the libraries each loaded outline library names. An outline

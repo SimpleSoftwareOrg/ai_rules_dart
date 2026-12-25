@@ -4661,8 +4661,9 @@ const fromOption = String.fromEnvironment('NAME');
         Future<void> check(
           Map<String, String> deps,
           String first,
-          List<(void Function(), Set<String>)> edits,
-        ) async {
+          List<(void Function(), Set<String>)> edits, {
+          String user = "import 'api.dart';\n\nint user() => api();\n",
+        }) async {
           for (final MapEntry(key: name, value: text) in deps.entries) {
             _write('$name/lib/$name.dart', text);
             _compile(
@@ -4690,11 +4691,7 @@ const fromOption = String.fromEnvironment('NAME');
           ]) {
             unused.clear();
             api(first);
-            _write('kseq/lib/user.dart', '''
-import 'api.dart';
-
-int user() => api();
-''');
+            _write('kseq/lib/user.dart', user);
             final List<String> states = await compareEdits(
               [
                 for (final (int i, (void Function() edit, _)) in edits.indexed)
@@ -4751,6 +4748,34 @@ int user() => api();
             ],
           );
         });
+
+        for (final (String how, String text, String use) in const [
+          ('exports', "export 'package:d1/d1.dart';\n", 'D1'),
+          (
+            'names',
+            "import 'package:d1/d1.dart';\n\nclass D2 extends D1 {}\n",
+            'D2',
+          ),
+        ]) {
+          test('but for what one that is not compiled again uses through a '
+              'library that $how it', () async {
+            await check(
+              {
+                'd1': 'int d1() => 1;\n\nclass D1 {}\n',
+                'd2': text,
+                'd3': 'int d3() => 1;\n',
+              },
+              "import 'package:d1/d1.dart';\nimport 'package:d3/d3.dart';\n\n"
+              'int api() => d1() + d3();\n',
+              [
+                (() => api('int api() => 2;\n'), {'d3'}),
+              ],
+              user:
+                  "import 'package:d2/d2.dart';\n\n"
+                  'class User extends $use {}\n',
+            );
+          });
+        }
       });
 
       // The error is of the other library, which the front end reuses.
