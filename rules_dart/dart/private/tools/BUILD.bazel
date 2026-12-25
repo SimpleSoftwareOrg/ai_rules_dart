@@ -1764,6 +1764,18 @@ dart_test(
 )
 
 dart_test(
+    name = "suite_host_mmap_test",
+    size = "small",
+    srcs = ["suite_host.dart"],
+    main = "suite_host_mmap_test.dart",
+    deps = [
+        "@ext_pub_deps//:stream_channel",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:test_api",
+    ],
+)
+
+dart_test(
     name = "kernel_launcher_test",
     size = "small",
     srcs = [
