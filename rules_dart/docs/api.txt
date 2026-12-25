@@ -300,7 +300,7 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field base_kmods
 @rules_dart//dart:providers.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:providers.bzl DartKernelInfo field cross_pkg_srcs
-@rules_dart//dart:providers.bzl DartKernelInfo field dep_part [experimental]
+@rules_dart//dart:providers.bzl DartKernelInfo field dep_part
 @rules_dart//dart:providers.bzl DartKernelInfo field edges [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field kmod
 @rules_dart//dart:providers.bzl DartKernelInfo field koutline
@@ -309,7 +309,7 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field not_modular
 @rules_dart//dart:providers.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:providers.bzl DartKernelInfo field owned [experimental]
-@rules_dart//dart:providers.bzl DartKernelInfo field part [experimental]
+@rules_dart//dart:providers.bzl DartKernelInfo field part
 @rules_dart//dart:providers.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_koutlines
@@ -417,7 +417,7 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field base_kmods
 @rules_dart//dart:utils.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:utils.bzl DartKernelInfo field cross_pkg_srcs
-@rules_dart//dart:utils.bzl DartKernelInfo field dep_part [experimental]
+@rules_dart//dart:utils.bzl DartKernelInfo field dep_part
 @rules_dart//dart:utils.bzl DartKernelInfo field edges [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field kmod
 @rules_dart//dart:utils.bzl DartKernelInfo field koutline
@@ -426,7 +426,7 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field not_modular
 @rules_dart//dart:utils.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:utils.bzl DartKernelInfo field owned [experimental]
-@rules_dart//dart:utils.bzl DartKernelInfo field part [experimental]
+@rules_dart//dart:utils.bzl DartKernelInfo field part
 @rules_dart//dart:utils.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_koutlines
@@ -807,6 +807,7 @@ flag @rules_dart//dart:analyzer_summary_tool label_flag default="@rules_dart_too
 flag @rules_dart//dart:auto_binary_mode string_flag default="kernel"
 flag @rules_dart//dart:build_runner_dep_outlines bool_flag default=False [experimental]
 flag @rules_dart//dart:closed_outlines bool_flag default=False [experimental]
+flag @rules_dart//dart:dart_test_part bool_flag default=True
 flag @rules_dart//dart:extra_dart_defines dart_defines_flag default=[]
 flag @rules_dart//dart:fix_codes repeatable_string_flag default=[]
 flag @rules_dart//dart:hook_android_api int_flag default=24

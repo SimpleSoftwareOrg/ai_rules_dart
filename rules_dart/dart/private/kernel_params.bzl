@@ -31,22 +31,34 @@ CLOSED_OUTLINES_ATTR = {
 
 SHARED_TEST_PART_ATTR = {
     "_shared_test_part": attr.label(
-        doc = "The `//dart:shared_test_part` build setting: whether `dart_test` splits the shared part of its largest direct (or else inherited) dependency out of each test's linked kernel.",
+        doc = "The `//dart:shared_test_part` build setting: kept for older releases; turns the shared test part on for both `dart_test` and `flutter_test` (see `//dart:dart_test_part` and `@rules_flutter//flutter:flutter_test_part`).",
         default = Label("//dart:shared_test_part"),
         providers = [BuildSettingInfo],
     ),
 }
 
+DART_TEST_PART_ATTR = {
+    "_dart_test_part": attr.label(
+        doc = "The `//dart:dart_test_part` build setting: whether `dart_test` splits the shared part of its largest direct (or else inherited) dependency out of each test's linked kernel.",
+        default = Label("//dart:dart_test_part"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
 def shared_test_part_enabled(ctx):
-    """Whether tests split out the shared part of their largest direct (or else inherited) dependency.
+    """Whether `dart_test` splits out the shared part of its largest direct (or else inherited) dependency.
 
     Args:
-      ctx: A rule or aspect context that may carry `SHARED_TEST_PART_ATTR`.
+      ctx: A rule or aspect context that may carry `SHARED_TEST_PART_ATTR` or `DART_TEST_PART_ATTR`.
 
     Returns:
-      The `//dart:shared_test_part` value, False when the context has none.
+      True when either `//dart:shared_test_part` or `//dart:dart_test_part` is
+      on, False when neither is on or the context carries neither.
     """
-    return hasattr(ctx.attr, "_shared_test_part") and ctx.attr._shared_test_part[BuildSettingInfo].value
+    return (
+        (hasattr(ctx.attr, "_shared_test_part") and ctx.attr._shared_test_part[BuildSettingInfo].value) or
+        (hasattr(ctx.attr, "_dart_test_part") and ctx.attr._dart_test_part[BuildSettingInfo].value)
+    )
 
 def library_closed_outlines(ctx):
     """Whether library modules write and read closed outlines.

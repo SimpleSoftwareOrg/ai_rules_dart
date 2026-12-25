@@ -50,7 +50,7 @@ that test until the list says the same. The rule it applies:
   | `rules_flutter` | `flutter_assets` | `flutter_ios_framework` with `split_debug_assets` |
   | `rules_flutter` | `hdrs`, `srcs` | `flutter_ios_registrant_gen` |
   | `rules_flutter` | `engine_maven` | `flutter_android_aar` |
-  | `rules_flutter` | `test_kernel`, `test_assets` | `flutter_test` |
+  | `rules_flutter` | `test_kernel`, `test_assets` | `flutter_test` (`test_kernel` is always a whole program, linked without any shared part) |
 
 - **Pin files**: `android_model.json`, `apple_model.json` and `swiftpm_model.json` (see below).
 - **Tags**: `no-dart-analyze` and `no-dart-format` on Dart targets (skip analysis or format checking under `dart_analyze` and `dart_analysis_test`).
@@ -191,6 +191,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | Item | Where | Stable when |
 |---|---|---|
 | `closed_outlines` | `@rules_dart//dart:closed_outlines` | not planned: its outputs grow a lot on deep graphs |
+| `shared_test_part` | `@rules_dart//dart:shared_test_part` | kept off by default for older `rules_flutter` releases; replaced by `@rules_dart//dart:dart_test_part` and `@rules_flutter//flutter:flutter_test_part` (both stable and on by default) |
 | `dart_link_hook` and `link_hook_assets` | `@rules_dart//dart:defs.bzl`, `flutter_application` | recorded uses and link hooks are stable in the Dart SDK |
 | `owned` and `edges` of `DartKernelInfo` | `@rules_dart//dart:providers.bzl` | #765 settles their shape |
 | `dart_module_compiler_sources` and `module_compiler_sources` of `dart_register_toolchains` | `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl` | for unlisted Dart versions whose module compiler is not pinned |

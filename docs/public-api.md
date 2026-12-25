@@ -242,7 +242,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_kmods` (field)
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
-  - `dep_part` (field) **experimental**
+  - `dep_part` (field)
   - `edges` (field) **experimental**
   - `kmod` (field)
   - `koutline` (field)
@@ -251,7 +251,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `not_modular` (field)
   - `outline_inputs` (field)
   - `owned` (field) **experimental**
-  - `part` (field) **experimental**
+  - `part` (field)
   - `static_outlines` (field)
   - `transitive_kmods` (field)
   - `transitive_koutlines` (field)
@@ -448,7 +448,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_kmods` (field)
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
-  - `dep_part` (field) **experimental**
+  - `dep_part` (field)
   - `edges` (field) **experimental**
   - `kmod` (field)
   - `koutline` (field)
@@ -457,7 +457,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `not_modular` (field)
   - `outline_inputs` (field)
   - `owned` (field) **experimental**
-  - `part` (field) **experimental**
+  - `part` (field)
   - `static_outlines` (field)
   - `transitive_kmods` (field)
   - `transitive_koutlines` (field)
@@ -518,6 +518,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_dart//dart:test_runner_snapshot` (bool_flag)
 - `@rules_dart//dart:test_suite_host` (bool_flag)
 - `@rules_dart//dart:shared_test_part` (bool_flag) **experimental**
+- `@rules_dart//dart:dart_test_part` (bool_flag)
 - `@rules_dart//dart:jit_snapshot_fallback` (bool_flag)
 - `@rules_dart//dart:auto_binary_mode` (string_flag)
 - `@rules_dart//dart:link_modules` (bool_flag)
@@ -832,7 +833,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `exclude_tags` (attribute)
   - `include_tags` (attribute)
   - `library_tags` (attribute)
-  - `part` (attribute) **experimental**
+  - `part` (attribute)
   - `test_path` (attribute)
 - `flutter_pub_packages` (rule)
   - `deps` (attribute)
@@ -1589,7 +1590,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FLUTTER_MODULAR_KERNEL_TOOLCHAINS` (value)
 - `FLUTTER_TEST_BOOTSTRAP_ATTRS` (value)
 - `FlutterKernelModuleInfo` (provider)
-  - `dep_part` (field) **experimental**
+  - `dep_part` (field)
   - `flutter_tracked` (field)
   - `kernel_info` (field)
   - `recipe_id` (field)
@@ -1842,6 +1843,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
 - `@rules_flutter//flutter:embed_sources` (bool_flag)
 - `@rules_flutter//flutter:test_snapshot` (bool_flag)
+- `@rules_flutter//flutter:flutter_test_part` (bool_flag)
 - `@rules_flutter//flutter:test_snapshot_kind` (string_flag)
 - `@rules_flutter//flutter:branch_coverage` (bool_flag)
 - `@rules_flutter//flutter:test_assets` (label_flag)

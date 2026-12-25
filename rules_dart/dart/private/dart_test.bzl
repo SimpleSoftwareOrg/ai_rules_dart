@@ -55,7 +55,7 @@ load(
     "executable_packages",
 )
 load("//dart/private:kernel_exec_link.bzl", "exec_base_dill")
-load("//dart/private:kernel_params.bzl", "kernel_compile_settings", "kernel_link_options")
+load("//dart/private:kernel_params.bzl", "DART_TEST_PART_ATTR", "kernel_compile_settings", "kernel_link_options")
 load("//dart/private:package_files.bzl", "collect_transitive_package_files")
 load("//dart/private:test_package_roots.bzl", "write_package_roots")
 load("//dart/private:test_runner_info.bzl", "DartTestRunnerInfo", "DartTestSuiteInfo")
@@ -337,7 +337,7 @@ def _compile_test_kernel(ctx, own, bootstrap, use_base_dill = False, append_base
       suite_host: The `DartTestSuiteHostInfo` to load the kernel with, where
         the test can (see `_usable_suite_host`), or None.
       allow_part: Whether the kernel may leave out a dependency's shared part
-        (`//dart:shared_test_part`). True only for `dart_test`, whose runner
+        (`//dart:dart_test_part` or `//dart:shared_test_part`). True only for `dart_test`, whose runner
         joins the part back in; `dart_test_kernel` keeps a whole program.
 
     Returns:
@@ -652,6 +652,7 @@ _TEST_COMMON_ATTRS = (
     EXTRA_DART_DEFINES_ATTR |
     REFUSED_DART_LIBRARIES_ATTR |
     MODULAR_KERNEL_ATTRS |
+    DART_TEST_PART_ATTR |
     EXECUTABLE_PACKAGE_ATTRS
 )
 

@@ -13,6 +13,7 @@ exports_files(["pubspec.lock"])
     )
     for name, src in {
         "check_base_packages": "check_base_packages.py",
+        "check_no_whole": "check_no_whole.sh",
         "check_part": "check_part.sh",
     }.items()
 ]

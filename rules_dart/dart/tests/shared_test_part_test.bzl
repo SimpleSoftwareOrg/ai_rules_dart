@@ -1,4 +1,4 @@
-"""Analysis tests for `--@rules_dart//dart:shared_test_part`."""
+"""Analysis tests for `//dart:dart_test_part` and `//dart:shared_test_part`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -11,6 +11,7 @@ load("//dart/private:test_runner_info.bzl", "DartTestSuiteInfo")
 visibility(["//dart/tests/..."])
 
 _FLAG = str(Label("//dart:shared_test_part"))
+_NEW_FLAG = str(Label("//dart:dart_test_part"))
 _PART_ENV = "RULES_DART_PART"
 _TEST_DEP = "@ext_pub_deps//:test"
 
@@ -34,7 +35,8 @@ def _flag_off_lib_impl(ctx):
     asserts.equals(env, [], _link_actions(env), "flag off must register no part link action on a library")
     return analysistest.end(env)
 
-_flag_off_lib_test = analysistest.make(_flag_off_lib_impl, config_settings = {_FLAG: False})
+_flag_off_lib_test = analysistest.make(_flag_off_lib_impl, config_settings = {_FLAG: False, _NEW_FLAG: False})
+_new_flag_off_lib_test = analysistest.make(_flag_off_lib_impl, config_settings = {_NEW_FLAG: False})
 
 def _flag_off_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -49,7 +51,8 @@ def _flag_off_test_impl(ctx):
     asserts.equals(env, [], part_outs, "flag off declares no .part output")
     return analysistest.end(env)
 
-_flag_off_dart_test = analysistest.make(_flag_off_test_impl, config_settings = {_FLAG: False})
+_flag_off_dart_test = analysistest.make(_flag_off_test_impl, config_settings = {_FLAG: False, _NEW_FLAG: False})
+_new_flag_off_dart_test = analysistest.make(_flag_off_test_impl, config_settings = {_NEW_FLAG: False})
 
 def _small_lib_no_part_impl(ctx):
     env = analysistest.begin(ctx)
@@ -76,6 +79,8 @@ def _big_lib_has_part_impl(ctx):
     return analysistest.end(env)
 
 _big_lib_has_part_test = analysistest.make(_big_lib_has_part_impl, config_settings = {_FLAG: True})
+_default_on_lib_test = analysistest.make(_big_lib_has_part_impl)
+_legacy_on_lib_test = analysistest.make(_big_lib_has_part_impl, config_settings = {_FLAG: True, _NEW_FLAG: False})
 
 def _picks_largest_dep_impl(ctx):
     env = analysistest.begin(ctx)
@@ -91,6 +96,8 @@ def _picks_largest_dep_impl(ctx):
     return analysistest.end(env)
 
 _picks_largest_dep_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True})
+_default_on_dart_test = analysistest.make(_picks_largest_dep_impl)
+_legacy_on_dart_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True, _NEW_FLAG: False})
 
 def _wrapper_dep_part_impl(ctx):
     env = analysistest.begin(ctx)
@@ -160,6 +167,7 @@ _dep_part_probe = rule(
     implementation = _dep_part_probe_impl,
     attrs = {
         "_shared_test_part": attr.label(default = Label("//dart:shared_test_part"), providers = [BuildSettingInfo]),
+        "_dart_test_part": attr.label(default = Label("//dart:dart_test_part"), providers = [BuildSettingInfo]),
     },
 )
 
@@ -185,7 +193,7 @@ def _dep_part_unit_flag_off_impl(ctx):
     asserts.equals(env, None, c.flag_off_test, "shared_test_part returns None when flag is off")
     return analysistest.end(env)
 
-_dep_part_unit_flag_off_test = analysistest.make(_dep_part_unit_flag_off_impl, config_settings = {_FLAG: False})
+_dep_part_unit_flag_off_test = analysistest.make(_dep_part_unit_flag_off_impl, config_settings = {_FLAG: False, _NEW_FLAG: False})
 
 def _no_part_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -467,6 +475,18 @@ def shared_test_part_test_suite(name):
         name = name + "_flag_off_lib",
         target_under_test = ":" + name + "_big64",
     )
+    _new_flag_off_lib_test(
+        name = name + "_new_flag_off_lib",
+        target_under_test = ":" + name + "_big64",
+    )
+    _default_on_lib_test(
+        name = name + "_default_on_lib",
+        target_under_test = ":" + name + "_big64",
+    )
+    _legacy_on_lib_test(
+        name = name + "_legacy_on_lib",
+        target_under_test = ":" + name + "_big64",
+    )
     _flag_off_lib_test(
         name = name + "_flag_off_wrap1",
         target_under_test = ":" + name + "_wrap1",
@@ -525,6 +545,20 @@ def shared_test_part_test_suite(name):
     )
     _flag_off_dart_test(
         name = name + "_flag_off_test",
+        target_under_test = ":" + name + "_subject",
+    )
+    _new_flag_off_dart_test(
+        name = name + "_new_flag_off_test",
+        target_under_test = ":" + name + "_subject",
+    )
+    _default_on_dart_test(
+        name = name + "_default_on_test",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_subject",
+    )
+    _legacy_on_dart_test(
+        name = name + "_legacy_on_test",
+        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_subject",
     )
     _small_lib_no_part_test(
@@ -606,8 +640,14 @@ def shared_test_part_test_suite(name):
         name = name,
         tests = [
             ":" + name + "_flag_off_lib",
+            ":" + name + "_new_flag_off_lib",
+            ":" + name + "_default_on_lib",
+            ":" + name + "_legacy_on_lib",
             ":" + name + "_flag_off_wrap1",
             ":" + name + "_flag_off_test",
+            ":" + name + "_new_flag_off_test",
+            ":" + name + "_default_on_test",
+            ":" + name + "_legacy_on_test",
             ":" + name + "_small63_no_part",
             ":" + name + "_big64_has_part",
             ":" + name + "_base_name_has_part",

@@ -50,6 +50,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:desktop_beta_notice` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:embed_sources` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:extra_dart_defines` | `dart_defines_flag` | `[]` | stable |
+| `@rules_flutter//flutter:flutter_test_part` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:profile` | `bool_flag` | `False` | stable |
 | `@rules_flutter//flutter:share_flavour_modules` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:swiftpm_swift_version_check` | `string_flag` | `"warn"` | stable |

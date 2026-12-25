@@ -246,7 +246,7 @@
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr exclude_tags STRING_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr include_tags STRING_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr library_tags LABEL default=None
-@rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr part LABEL_LIST default=[] [experimental]
+@rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr part LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test attr test_path STRING default=""
 @rules_flutter//flutter:defs.bzl flutter_prebuilt_test test_rule
 @rules_flutter//flutter:defs.bzl flutter_pub_packages attr deps LABEL_LIST default=[]
@@ -965,7 +965,7 @@
 @rules_flutter//flutter:toolchain.bzl resolve_exec_dart param ctx mandatory
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info function
 @rules_flutter//flutter:toolchain.bzl resolve_flutter_sdk_info param ctx mandatory
-@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field dep_part [experimental]
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field dep_part
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field flutter_tracked
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field kernel_info
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field recipe_id
@@ -1204,6 +1204,7 @@ flag @rules_flutter//flutter:build_number string_flag default=""
 flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
 flag @rules_flutter//flutter:embed_sources bool_flag default=True
 flag @rules_flutter//flutter:extra_dart_defines dart_defines_flag default=[]
+flag @rules_flutter//flutter:flutter_test_part bool_flag default=True
 flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True
 flag @rules_flutter//flutter:swiftpm_swift_version_check string_flag default="warn"

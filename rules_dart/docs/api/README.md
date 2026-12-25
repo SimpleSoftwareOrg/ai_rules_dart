@@ -39,6 +39,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | `@rules_dart//dart:auto_binary_mode` | `string_flag` | `"kernel"` | stable |
 | `@rules_dart//dart:build_runner_dep_outlines` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:closed_outlines` | `bool_flag` | `False` | experimental |
+| `@rules_dart//dart:dart_test_part` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:extra_dart_defines` | `dart_defines_flag` | `[]` | stable |
 | `@rules_dart//dart:fix_codes` | `repeatable_string_flag` | `[]` | stable |
 | `@rules_dart//dart:hook_android_api` | `int_flag` | `24` | stable |

@@ -109,11 +109,12 @@ flutter_prebuilt_test = rule(
             allow_files = True,
         ),
         "part": attr.label_list(
-            doc = "Experimental. The shared part symlink (or empty file) the " +
-                  "kernel links against at run time (`FLUTTER_TEST_PART`), e.g. " +
-                  "a `flutter_test`'s `test_part` output group. A list so an " +
-                  "empty output group feeds it directly: zero or one `.part` " +
-                  "file. Unset when the kernel carries no shared part.",
+            doc = "The shared part symlink (or empty file) a kernel links " +
+                  "against at run time (`FLUTTER_TEST_PART`), e.g. a " +
+                  "`flutter_test`'s `test_part` output group (always empty " +
+                  "now that `test_kernel` is always a whole program). A list " +
+                  "so an empty output group feeds it directly: zero or one " +
+                  "`.part` file. Unset when the kernel carries no shared part.",
             allow_files = True,
         ),
         "assets": attr.label(
