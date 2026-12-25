@@ -45,8 +45,8 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
         a non-AOT fallback tool reads alongside `dart_sdk_info.runtime_files`.
 
     Returns:
-      `struct(executable, prefix, inputs, sdk_inputs, runtime_files)`: the
-      action's executable, the leading arguments (the tool path when `dart`
+      `struct(tool, executable, prefix, inputs, sdk_inputs, runtime_files)`: the
+      tool's File, the action's executable, the leading arguments (the tool path when `dart`
       runs it), the Files the action takes as direct inputs and tools besides
       the tool itself, and the transitive SDK `depset`s (`sdk_inputs` for
       `inputs`, `runtime_files` for `tools`) — both empty when running an AOT
@@ -59,6 +59,7 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
     tool = getattr(ctx.executable, attr_name)
     if target == None or DartCompileInfo not in target or target[DartCompileInfo].compile_mode != "aot-snapshot":
         return struct(
+            tool = tool,
             executable = dart_sdk_info.dart,
             prefix = [_tool_args(ctx, tool)],
             inputs = [tool, dart_sdk_info.dart],
@@ -88,7 +89,13 @@ def aot_tool_launch(ctx, attr_name, dart_sdk_info, sdk_files):
             dart_sdk_info.dart.path,
             ctx.var.get("TARGET_CPU", "unknown"),
         ))
+
+    # The snapshot itself, not a link to it. Bazel replaces a link among an
+    # action's inputs for each action again when a cache has lost its target,
+    # and a tool that starts at that moment does not find its file.
+    tool = target[DartCompileInfo].executable
     return struct(
+        tool = tool,
         executable = runtime,
         prefix = [_tool_args(ctx, tool)],
         inputs = [tool, runtime],

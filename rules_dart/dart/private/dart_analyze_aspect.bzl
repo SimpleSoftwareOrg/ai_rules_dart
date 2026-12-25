@@ -696,7 +696,7 @@ def _format(ctx, name, layout, own_paths, language_version):
         sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files, launch.sdk_inputs]
     elif not is_aot:
         sdk_transitive = [dart_sdk_info.runtime_files]
-    sdk_direct = [f for f in launch.inputs if f != ctx.executable._format_tool]
+    sdk_direct = [f for f in launch.inputs if f != launch.tool]
     if (not mode.in_process or not is_aot) and dart_sdk_info.dart not in sdk_direct:
         sdk_direct.append(dart_sdk_info.dart)
     sdk_inputs = depset(direct = sdk_direct, transitive = sdk_transitive)
@@ -728,7 +728,7 @@ def _format(ctx, name, layout, own_paths, language_version):
     ctx.actions.run(
         executable = launch.executable,
         arguments = (["--old_gen_heap_size=512"] if is_aot else []) + launch.prefix + [args],
-        inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
+        inputs = depset(direct = [launch.tool, manifest], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
             direct = tools_direct,
             transitive = tools_transitive,
