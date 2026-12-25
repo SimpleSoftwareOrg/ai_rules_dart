@@ -14,6 +14,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 import 'dart:typed_data';
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
@@ -4925,7 +4926,7 @@ AnalysisFinding _finding(
           DiagnosticSeverity.INFO => Severity.info,
           _ => null,
         };
-  final CharacterLocation location = lines.getLocation(d.offset);
+  final CharacterLocation location = lines.getLocation(_offsetOf(d));
   final String where = _display(project, path);
   final message = StringBuffer(
     _unstage(d.problemMessage.messageText(includeUrl: false), project),
@@ -4949,6 +4950,13 @@ AnalysisFinding _finding(
     text: text,
   );
 }
+
+/// Where [d] stands in its file; at its start when the analyzer has no place.
+///
+/// It then gives the offset -1, as for an error in a constant that a summary
+/// holds, whose expressions have no offsets. Read back from its store, which
+/// keeps an offset as an unsigned 32-bit number, that is 4294967295.
+int _offsetOf(Diagnostic d) => max(0, d.offset.toSigned(32));
 
 /// The workspace path of a staged file: its path under `src/`, where the
 /// workspace's own files sit at their workspace-relative paths.
