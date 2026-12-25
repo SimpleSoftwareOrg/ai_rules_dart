@@ -113,22 +113,38 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Experimental. Whether the kernels that many tests have in common are linked
-# once, as the shared part of a library, instead of into every test. A
-# `dart_test` uses the part of the direct dependency with the most own sources
-# (or else the largest part passed on by a direct dependency), of those with at
-# least 64 that are built in the test's own configuration (one that reads the
-# test's own `defines` is not). The part is written only when a test asks for
-# it. It leaves out each dependency whose target has the name of a package in
-# `package:test`'s base kernel, and packages in that base kernel do not pass a
-# part on. A test without such a dependency, without `package:test`, or on
-# Windows links as without the flag, and one that does not reach the part's
-# kernels keeps its whole program. To turn it on, put
+# Experimental. Kept for older releases of `rules_flutter` (before
+# `@rules_flutter//flutter:flutter_test_part`). Off by default; when turned on,
+# it enables the shared test part for both `dart_test` and `flutter_test`:
 #   common --@rules_dart//dart:shared_test_part
-# in `.bazelrc`.
+# New projects do not need this flag: use `//dart:dart_test_part` for
+# `dart_test` and `@rules_flutter//flutter:flutter_test_part` for
+# `flutter_test` (both on by default).
 bool_flag(
     name = "shared_test_part",
     build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
+# Whether the kernels that many `dart_test` targets have in common are linked
+# once, as the shared part of a library, instead of into every test. On by
+# default. A `dart_test` uses the part of the direct dependency with the most
+# own sources (or else the largest part passed on by a direct dependency), of
+# those with at least 64 that are built in the test's own configuration (one
+# that reads the test's own `defines` is not). The part is written only when a
+# test asks for it. It leaves out each dependency whose target has the name of a
+# package in `package:test`'s base kernel, and packages in that base kernel do
+# not pass a part on. A test without such a dependency, without `package:test`,
+# or on Windows links as without the flag, and one that does not reach the
+# part's kernels keeps its whole program. To turn it off, put
+#   common --@rules_dart//dart:dart_test_part=false
+# in `.bazelrc`. `//dart:shared_test_part` also turns it on.
+#
+# Not in the exec configuration (`scope`): build tools keep their own config.
+bool_flag(
+    name = "dart_test_part",
+    build_setting_default = True,
+    scope = "target",
     visibility = ["//visibility:public"],
 )
 

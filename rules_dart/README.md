@@ -411,22 +411,23 @@ test's own isolate group instead, for example when the host misbehaves.
   replaced by the snapshot's: each version of `package:test` has a host of its
   own, and a test runs in the one it was compiled against or in none.
 
-**Experimental: shared test part.** When many tests depend on a package whose
-files import each other, the program of every test holds the same large part of
-that package and of what it uses. With
-`common --@rules_dart//dart:shared_test_part` in `.bazelrc`
-(`dart/consumer_big_module.bazelrc` has it), that part is written once, and a
-test that uses it has a small program of its own and a link to the part. A test
-that does not keeps its whole program. It is off by default.
+**Shared test part.** When many tests depend on a package whose files import
+each other, the program of every test holds the same large part of that package
+and of what it uses. On by default, that part is written once, and a `dart_test`
+that uses it has a small program of its own and a link to the part. A test that
+does not keeps its whole program. Set `--@rules_dart//dart:dart_test_part=false`
+in `.bazelrc` to turn it off. The older experimental flag
+`common --@rules_dart//dart:shared_test_part` (off by default) still turns the
+part on for both `dart_test` and older releases of `rules_flutter`.
 
 - With 500 tests on a package of 2,456 files, an edit in it took 33 to 52 % less
   time without a disk cache and 53 to 66 % less with one, and the disk cache
   grew by 0.05 instead of 10.3 GB (three machines with 4 cores, workflow run
   51700273068). Clean builds are not measured.
-- A test is linked as without the flag on Windows, when it runs without
-  `package:test`, and when no library in its dependency chain has 64 or more
-  sources of its own built with a part (`package:test` and its base packages
-  do not pass a part on, and targets without `DartKernelInfo` under
+- It does not apply (a test is linked as without the flag) on Windows, when it
+  runs without `package:test`, and when no library in its dependency chain has
+  64 or more sources of its own built with a part (`package:test` and its base
+  packages do not pass a part on, and targets without `DartKernelInfo` under
   `dart_test_module_aspect` make none). When a direct dependency has one, that
   part wins over any inherited part, even a larger one. A test that does not
   use the large package's shared files waits for its part without gain. The

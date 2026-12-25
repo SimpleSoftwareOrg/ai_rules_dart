@@ -100,6 +100,7 @@ load(
 load(
     "//dart/private:kernel_params.bzl",
     "CLOSED_OUTLINES_ATTR",
+    "DART_TEST_PART_ATTR",
     "SHARED_TEST_PART_ATTR",
     "VM_PRODUCT_ATTR",
     "kernel_compile_settings",
@@ -2127,7 +2128,7 @@ def best_dep_part(ctx, dep_kernels):
     """The shared part with the most sources among direct deps' `part` and `dep_part` in this configuration.
 
     Args:
-      ctx: The library rule or aspect context, providing `bin_dir` and `//dart:shared_test_part`.
+      ctx: The library rule or aspect context, providing `bin_dir`, `//dart:dart_test_part` and `//dart:shared_test_part`.
       dep_kernels: The `DartKernelInfo` of each direct dependency.
 
     Returns:
@@ -2148,7 +2149,7 @@ def shared_test_part(ctx, dep_kernels):
     where both have one path and the wrong one would be used silently.
 
     Args:
-      ctx: The test rule context, providing `bin_dir` and `//dart:shared_test_part`.
+      ctx: The test rule context, providing `bin_dir`, `//dart:dart_test_part` and `//dart:shared_test_part`.
       dep_kernels: The `DartKernelInfo` of each direct dependency.
 
     Returns:
@@ -2615,7 +2616,7 @@ def _dart_library_module_aspect_impl(target, ctx):
 dart_library_module_aspect = aspect(
     implementation = _dart_library_module_aspect_impl,
     attr_aspects = ["deps", "library"],
-    attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | LIBRARY_VM_MODULES_ATTR,
+    attrs = KERNEL_MODULE_ATTRS | DART_TEST_PART_ATTR | EXTRA_DART_DEFINES_ATTR | LIBRARY_VM_MODULES_ATTR,
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles each `dart_library`'s own module once, for every `dart_kernel_module_aspect` evaluation, when `//dart:library_vm_modules` is off. It has no parameters, so executables with different `compile_mode` or `link_modules` share it.",
 )
@@ -2670,7 +2671,7 @@ dart_kernel_module_aspect = aspect(
     implementation = _dart_kernel_module_aspect_impl,
     attr_aspects = ["deps", "library"],
     requires = [dart_library_module_aspect],
-    attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | {
+    attrs = KERNEL_MODULE_ATTRS | DART_TEST_PART_ATTR | EXTRA_DART_DEFINES_ATTR | {
         "compile_mode": attr.string(
             doc = "The originating executable's `compile_mode` (`kernel` for `dart_test`). Defaults to `kernel`.",
             default = "kernel",
@@ -2720,7 +2721,7 @@ dart_test_module_aspect = aspect(
     attr_aspects = ["deps", "library"],
     # With `//dart:library_vm_modules` off, the library's own module comes from this aspect.
     requires = [dart_library_module_aspect],
-    attrs = KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | {
+    attrs = KERNEL_MODULE_ATTRS | DART_TEST_PART_ATTR | EXTRA_DART_DEFINES_ATTR | {
         "_test_module_aspect": attr.label(
             doc = "The `//dart:test_module_aspect` setting: off, this aspect registers nothing.",
             default = Label("//dart:test_module_aspect"),

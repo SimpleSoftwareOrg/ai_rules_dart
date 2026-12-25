@@ -1,5 +1,5 @@
 schema: mivr-e2e-spec/1
-# `.bazelrc` turns on `--@rules_dart//dart:shared_test_part`.
+# Shared test part is on by default (`//dart:dart_test_part`).
 # Each test compares the `flavor` and `version()` compiled into the shared
 # cycle (`big/lib/a20.dart`) with its own compile-time define and `version.txt`.
 commands:
