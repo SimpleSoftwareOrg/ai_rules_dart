@@ -2552,6 +2552,190 @@ void main() {
       timeout: longTest,
     );
 
+    test('follows an edit that closes, opens or widens a loop of '
+        'inheritance', () async {
+      const imports = "import 'a.dart';\nimport 'b.dart';\nimport 'c.dart';\n";
+      const member = '{\n  @override\n  int m() => 1;\n}';
+      // The declarations of three files that import each other, before and
+      // after the edit.
+      const loops = <(String, List<String>, List<String>)>[
+        (
+          'two',
+          ['class A extends B {}', 'class B {}', ''],
+          ['class A extends B {}', 'class B extends A {}', ''],
+        ),
+        (
+          'two_the_other_way',
+          ['class A {}', 'class B extends A {}', ''],
+          ['class A extends B {}', 'class B extends A {}', ''],
+        ),
+        (
+          'three',
+          ['class A extends B {}', 'class B extends C {}', 'class C {}'],
+          [
+            'class A extends B {}',
+            'class B extends C {}',
+            'class C extends A {}',
+          ],
+        ),
+        (
+          'three_implement',
+          [
+            'class A implements B $member',
+            'class B implements C $member',
+            'class C {\n  int m() => 1;\n}',
+          ],
+          [
+            'class A implements B $member',
+            'class B implements C $member',
+            'class C implements A {\n  int m() => 1;\n}',
+          ],
+        ),
+        (
+          'mixins',
+          ['mixin A on B {}', 'mixin B on C {}', 'mixin C {}'],
+          ['mixin A on B {}', 'mixin B on C {}', 'mixin C on A {}'],
+        ),
+        (
+          'extension_types',
+          [
+            'extension type A(int i) implements B {}',
+            'extension type B(int i) {}',
+            '',
+          ],
+          [
+            'extension type A(int i) implements B {}',
+            'extension type B(int i) implements A {}',
+            '',
+          ],
+        ),
+        (
+          'by_an_alias',
+          ['class A extends B {}', 'typedef B = C;', 'class C {}'],
+          ['class A extends B {}', 'typedef B = C;', 'class C extends A {}'],
+        ),
+        (
+          'from_two_to_three',
+          [
+            'class A extends B {}',
+            'class B extends A implements C {}',
+            'class C {}',
+          ],
+          [
+            'class A extends B {}',
+            'class B extends A implements C {}',
+            'class C extends A {}',
+          ],
+        ),
+        (
+          'below_the_loop',
+          ['class A {}', 'class B {}', 'class C extends B $member'],
+          [
+            'class A extends B {}',
+            'class B extends A {}',
+            'class C extends B $member',
+          ],
+        ),
+      ];
+      Map<String, String> files(List<String> declared) => {
+        for (final (int i, String text) in declared.indexed)
+          '${'abc'[i]}.dart': '$imports$text\n',
+      };
+      for (final (id, open, closed) in loops) {
+        printOnFailure('loop $id');
+        await checkOwn(
+          '${id}_closed',
+          before: files(open),
+          change: files(closed),
+        );
+        await checkOwn(
+          '${id}_opened',
+          before: files(closed),
+          change: files(open),
+        );
+      }
+    }, timeout: longTest);
+
+    test('follows an import that becomes deferred, and one that stops '
+        'being', () async {
+      const plain = "import 'u.dart' as p;\n";
+      const deferred = "import 'u.dart' deferred as p;\n";
+      const u =
+          'const y = 1;\nclass U {\n  const U();\n  static const s = 1;\n}\n';
+      const equalKeys = "import 'c.dart';\nconst m = {v: 1, 1: 2};\n";
+      // What a library with the import declares, and a user of it.
+      const uses = <(String, String, String)>[
+        ('constant', 'const Object v = p.y;', equalKeys),
+        (
+          'of_a_constant',
+          'const Object w = p.y;\nconst Object v = w;',
+          equalKeys,
+        ),
+        ('static_field', 'const Object v = p.U.s;', equalKeys),
+        (
+          'creation',
+          'const Object v = p.U();',
+          "import 'c.dart';\nconst m = {v: 1, v: 2};\n",
+        ),
+        (
+          'type_argument',
+          'const Object v = <p.U>[];',
+          "import 'c.dart';\nconst m = {v: 1, v: 2};\n",
+        ),
+        (
+          'default_value',
+          'class C {\n  const C([this.o = p.y]);\n  final Object o;\n}',
+          "import 'c.dart';\nconst Object i = C();\n",
+        ),
+        (
+          'constructor_initializer',
+          'class C {\n  const C() : o = p.y;\n  final Object o;\n}',
+          "import 'c.dart';\nconst Object i = C();\n",
+        ),
+        (
+          'field',
+          'class C {\n  const C();\n  final Object o = p.y;\n}',
+          "import 'c.dart';\nconst Object i = C();\n",
+        ),
+        (
+          'static_constant',
+          'class C {\n  static const Object v = p.y;\n}',
+          "import 'c.dart';\nconst m = {C.v: 1, 1: 2};\n",
+        ),
+        (
+          'enum_argument',
+          'enum C {\n  x(p.y);\n\n  const C(this.o);\n  final Object o;\n}',
+          "import 'c.dart';\nconst Object i = C.x;\n",
+        ),
+      ];
+      for (final (id, declared, user) in uses) {
+        printOnFailure('use $id');
+        for (final (String way, String before, String after) in [
+          ('deferred', plain, deferred),
+          ('not_deferred', deferred, plain),
+        ]) {
+          await checkOwn(
+            '${id}_$way',
+            before: {
+              'u.dart': u,
+              'c.dart': '$before$declared\n',
+              'a.dart': user,
+              // Reads what it is made from two libraries away.
+              'b.dart':
+                  "import 'a.dart';\nconst Object b = ${user.contains('m =') ? 'm' : 'i'};\n",
+            },
+            change: {'c.dart': '$after$declared\n'},
+          );
+          await checkDep(
+            '${id}_$way',
+            before: {'u.dart': u, 'c.dart': '$before$declared\n'},
+            change: {'c.dart': '$after$declared\n'},
+            user: user.replaceAll("'c.dart'", "'package:dep/c.dart'"),
+          );
+        }
+      }
+    }, timeout: longTest);
+
     test('plain body edit runs no second manifest pass', () async {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
