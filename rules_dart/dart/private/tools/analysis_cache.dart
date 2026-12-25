@@ -505,9 +505,9 @@ final class SaltedByteStore implements ByteStore {
   })?
   takesReplaced;
 
-  /// Gives what to store of a cycle the analyzer linked again instead of
-  /// `now`, when that is not right: `was` is what it was given before.
-  Uint8List? Function({required Uint8List was, required Uint8List now})?
+  /// Gives what to store of a cycle the analyzer linked instead of `now`, when
+  /// that is not right: `was` is what it was given before, if anything.
+  Uint8List? Function({required Uint8List? was, required Uint8List now})?
   correctsLinked;
 
   /// The linked cycle [get] gave last.
@@ -600,9 +600,11 @@ final class SaltedByteStore implements ByteStore {
       linkedAgain += given.length;
     }
     var bytes = given;
-    if (_lastLinked case (final String last, final was) when last == key) {
+    if (correctsLinked case final correct? when key.endsWith('.linked')) {
+      final (String, Uint8List)? last = _lastLinked;
       _lastLinked = null;
-      bytes = correctsLinked?.call(was: was, now: given) ?? given;
+      final Uint8List? was = last?.$1 == key ? last!.$2 : null;
+      bytes = correct(was: was, now: given) ?? given;
     }
     if (takesReplaced != null && _replaceable(key)) {
       final StoredEntry? was = _kept(_key(key), _key('$key.digest'));

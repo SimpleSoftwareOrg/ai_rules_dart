@@ -2257,7 +2257,16 @@ void main() {
   });
 
   group('fine-grained dependencies, changes several libraries away', () {
-    const steps = ['first', 'edit', 'again', 'new worker', 'undone', 'edit2'];
+    const steps = [
+      'first',
+      'edit',
+      'again',
+      'new worker',
+      'undone',
+      'edit2',
+      'undone, new worker',
+      'edit3',
+    ];
     const useDep =
         "import 'package:dep/d.dart';\n"
         'Future<void> f() async {\n'
@@ -2282,7 +2291,7 @@ void main() {
       AnalysisCache cache = make();
       try {
         for (final step in steps) {
-          if (step == 'new worker') {
+          if (step.endsWith('new worker')) {
             await cache.store.disk?.flush();
             await cache.clear();
             cache = make();
@@ -2301,16 +2310,16 @@ void main() {
       String id, {
       required Map<String, String> before,
       required Map<String, String> change,
-      required String user,
+      required Map<String, String> users,
     }) async {
       final dep = Directory(p.join(tmp.path, 'chain_dep_$id'))
         ..createSync(recursive: true);
       final RequestTarget t = target('chain_u_$id')
-        ..files['m.dart'] = user
+        ..files.addAll(users)
         ..summaries.add(p.join(dep.path, 'dep.sum'))
         ..digests.add(p.join(dep.path, 'dep.digest'));
       await runSteps(id, (step) async {
-        final bool edited = step != 'first' && step != 'undone';
+        final bool edited = step != 'first' && !step.startsWith('undone');
         await summarizeLibraries(dep, {...before, if (edited) ...change});
         return t;
       });
@@ -2323,7 +2332,7 @@ void main() {
     }) async {
       final RequestTarget t = target('chain_o_$id');
       await runSteps(id, (step) async {
-        final bool edited = step != 'first' && step != 'undone';
+        final bool edited = step != 'first' && !step.startsWith('undone');
         t.files.addAll({...before, if (edited) ...change});
         return t;
       });
@@ -2339,7 +2348,7 @@ void main() {
           'f.dart': fut('int'),
         },
         change: {'f.dart': fut('String')},
-        user: useDep,
+        users: {'m.dart': useDep},
       );
       await checkDep(
         'desc',
@@ -2349,7 +2358,7 @@ void main() {
           'x.dart': fut('int'),
         },
         change: {'x.dart': fut('String')},
-        user: useDep.replaceAll('d.dart', 'z.dart'),
+        users: {'m.dart': useDep.replaceAll('d.dart', 'z.dart')},
       );
     });
 
@@ -2545,12 +2554,186 @@ void main() {
             name,
             before: {'a.dart': a, 'b.dart': b, 'c.dart': beforeC},
             change: {'c.dart': afterC},
-            user: user,
+            users: {'m.dart': user},
           );
         }
       },
       timeout: longTest,
     );
+
+    test('follows an edit that closes, opens or widens a loop of '
+        'inheritance', () async {
+      const member = '{\n  @override\n  int m() => 1;\n}';
+      // What three files that import each other declare, with the loop open
+      // and closed.
+      const loops = <String, (List<String>, List<String>)>{
+        'two': (
+          ['class A extends B {}', 'class B {}', ''],
+          ['class A extends B {}', 'class B extends A {}', ''],
+        ),
+        'back': (
+          ['class A {}', 'class B extends A {}', ''],
+          ['class A extends B {}', 'class B extends A {}', ''],
+        ),
+        'three': (
+          ['class A extends B {}', 'class B extends C {}', 'class C {}'],
+          [
+            'class A extends B {}',
+            'class B extends C {}',
+            'class C extends A {}',
+          ],
+        ),
+        'implements': (
+          [
+            'class A implements B $member',
+            'class B implements C $member',
+            'class C {\n  int m() => 1;\n}',
+          ],
+          [
+            'class A implements B $member',
+            'class B implements C $member',
+            'class C implements A {\n  int m() => 1;\n}',
+          ],
+        ),
+        'mixins': (
+          ['mixin A on B {}', 'mixin B on C {}', 'mixin C {}'],
+          ['mixin A on B {}', 'mixin B on C {}', 'mixin C on A {}'],
+        ),
+        'extension_types': (
+          [
+            'extension type A(int i) implements B {}',
+            'extension type B(int i) {}',
+            '',
+          ],
+          [
+            'extension type A(int i) implements B {}',
+            'extension type B(int i) implements A {}',
+            '',
+          ],
+        ),
+        'alias': (
+          ['class A extends B {}', 'typedef B = C;', 'class C {}'],
+          ['class A extends B {}', 'typedef B = C;', 'class C extends A {}'],
+        ),
+        'private': (
+          ['class A extends _A {}\nclass _A extends B {}', 'class B {}', ''],
+          [
+            'class A extends _A {}\nclass _A extends B {}',
+            'class B extends A {}',
+            '',
+          ],
+        ),
+        // From a loop of two to one of three.
+        'wider': (
+          [
+            'class A extends B {}',
+            'class B extends A implements C {}',
+            'class C {}',
+          ],
+          [
+            'class A extends B {}',
+            'class B extends A implements C {}',
+            'class C extends A {}',
+          ],
+        ),
+        'below': (
+          ['class A {}', 'class B {}', 'class C extends B $member'],
+          [
+            'class A extends B {}',
+            'class B extends A {}',
+            'class C extends B $member',
+          ],
+        ),
+      };
+      Map<String, String> files({required bool closed}) => {
+        for (final MapEntry(key: id, value: (opened, looped)) in loops.entries)
+          for (final (int i, String text) in (closed ? looped : opened).indexed)
+            '${id}_$i.dart': [
+              for (var other = 0; other < 3; other++)
+                if (other != i) "import '${id}_$other.dart';",
+              '$text\n',
+            ].join('\n'),
+      };
+      final Map<String, String> opened = files(closed: false);
+      final Map<String, String> closed = files(closed: true);
+      await checkOwn('loop_closed', before: opened, change: closed);
+      await checkOwn('loop_opened', before: closed, change: opened);
+    }, timeout: longTest);
+
+    test('follows an import that becomes deferred, and one that stops '
+        'being', () async {
+      const u =
+          'const y = 1;\nclass U {\n  const U();\n  static const s = 1;\n}\n';
+      const twice = 'const m = {v: 1, v: 2};';
+      const equal = 'const m = {v: 1, 1: 2};';
+      // What a library with the import declares, and a user of it.
+      const uses = <String, (String, String)>{
+        'constant': ('const Object v = p.y;', equal),
+        'constant_of_one': (
+          'const Object w = p.y;\nconst Object v = w;',
+          equal,
+        ),
+        'static_field': ('const Object v = p.U.s;', equal),
+        'creation': ('const Object v = p.U();', twice),
+        'type': ('const Object v = p.U;', twice),
+        'type_argument': ('const Object v = <p.U>[];', twice),
+        'default_value': (
+          'class C {\n  const C([this.o = p.y]);\n  final Object o;\n}',
+          'const Object m = C();',
+        ),
+        'super_parameter': (
+          'class C {\n  const C([this.o = p.y]);\n  final Object o;\n}',
+          'class D extends C {\n  const D([super.o]);\n}\nconst Object m = D();',
+        ),
+        'initializer': (
+          'class C {\n  const C() : o = p.y;\n  final Object o;\n}',
+          'const Object m = C();',
+        ),
+        'field': (
+          'class C {\n  const C();\n  final Object o = p.y;\n}',
+          'const Object m = C();',
+        ),
+        'static_constant': (
+          'class C {\n  static const Object v = p.y;\n}',
+          'const m = {C.v: 1, 1: 2};',
+        ),
+        'enum_argument': (
+          'enum C {\n  x(p.y);\n\n  const C(this.o);\n  final Object o;\n}',
+          'const Object m = C.x;',
+        ),
+      };
+      Map<String, String> declared({required bool deferred}) => {
+        'u.dart': u,
+        for (final MapEntry(key: id, value: (text, _)) in uses.entries)
+          'c_$id.dart':
+              "import 'u.dart' ${deferred ? 'deferred ' : ''}as p;\n$text\n",
+      };
+      Map<String, String> users(String from) => {
+        for (final MapEntry(key: id, value: (_, text)) in uses.entries) ...{
+          'a_$id.dart': "import '${from}c_$id.dart';\n$text\n",
+          'b_$id.dart': "import 'a_$id.dart';\nconst Object b = m;\n",
+        },
+      };
+      for (final deferred in [true, false]) {
+        final Map<String, String> before = declared(deferred: !deferred);
+        final Map<String, String> change = declared(deferred: deferred);
+        await checkOwn(
+          'own_deferred_$deferred',
+          before: {...before, ...users('')},
+          change: change,
+        );
+        await checkDep(
+          'dep_deferred_$deferred',
+          before: before,
+          change: change,
+          // The place the analyzer gives a finding for a field read from a
+          // summary is another once it reads the finding from its store.
+          users: users('package:dep/')
+            ..remove('a_field.dart')
+            ..remove('b_field.dart'),
+        );
+      }
+    }, timeout: longTest);
 
     test('plain body edit runs no second manifest pass', () async {
       final cache = AnalysisCache(
