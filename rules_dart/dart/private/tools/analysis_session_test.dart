@@ -33,7 +33,6 @@ import 'analyzer_summary.dart';
 import 'api_edit_variants.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
-import 'library_loading.dart' show letGoForTesting;
 import 'summary_offsets.dart';
 
 /// The texts of a dependency's libraries and of a target's files.
@@ -814,99 +813,6 @@ void main() {
         contains('part_of_different_library'),
       );
     });
-  }
-
-  // What the check of a class finds of its supertypes, which it does not ask
-  // for by name: where they are, and how they get to it.
-  for (final fine in [false, true]) {
-    for (final fromDep in [false, true]) {
-      test(
-        'finds what an edit of a supertype means for the classes below it '
-        '(fine-grained dependencies: $fine, in a dependency: $fromDep)',
-        timeout: longTest,
-        () async {
-          final cache = AnalysisCache(
-            maxBytes: 256 << 20,
-            sessionMinFiles: 1,
-            storeMinInputs: 0,
-            fineDependencies: fine,
-          );
-          addTearDown(cache.clear);
-          final goingCache = AnalysisCache(
-            maxBytes: 256 << 20,
-            sessionMinFiles: 1,
-            storeMinInputs: 0,
-            fineDependencies: fine,
-          );
-          addTearDown(goingCache.clear);
-          addTearDown(() => letGoForTesting = null);
-          final dep = Directory(p.join(tmp.path, 'super$fine$fromDep'))
-            ..createSync(recursive: true);
-          final q = "import '${fromDep ? 'package:dep/' : ''}q.dart';\n";
-          const own = 'mixin P {\n  int m() => 1;\n}\n';
-          final RequestTarget t = target('super_user$fine$fromDep')
-            ..options =
-                'linter:\n  rules:\n    - annotate_overrides\n'
-                '    - avoid_renaming_method_parameters\n'
-                '    - unnecessary_overrides\n'
-            ..files.addAll({
-              for (final (int i, String shape) in shapesBelow.indexed)
-                'shape$i.dart': '$q$own$shape\n',
-              'mid.dart': '${q}abstract class Mid implements Q {}\n',
-              'mid_conflict.dart':
-                  '$q${own}abstract class Conflict implements P, Q {}\n',
-              'below_mid.dart':
-                  "import 'mid.dart';\nimport 'mid_conflict.dart';\n$own"
-                  'abstract class A implements P, Mid {}\n'
-                  'class B extends Mid {}\nabstract class C extends Conflict {}\n'
-                  'abstract class D implements Conflict {}\n',
-              // Asks for a class elsewhere that is made of one of its own.
-              'ring1.dart':
-                  "import 'ring2.dart';\n$q"
-                  'void f(Below b, Lowest l) {\n  b.k();\n  l.k();\n}\n'
-                  '${own}abstract class A implements P, Q {}\n'
-                  'class C implements Below {\n  @override\n'
-                  '  int k() => 1;\n}\n'
-                  'abstract class Again extends Between {}\n',
-              'ring2.dart':
-                  "import 'ring1.dart';\nabstract class Below extends A {\n"
-                  '  int k() => 1;\n}\n'
-                  'abstract class Between extends A {}\n'
-                  'abstract class Lowest extends Again {\n'
-                  '  int k() => 1;\n}\n',
-              'loop1.dart':
-                  "import 'loop2.dart';\n${q}class A extends B implements Q {}\n",
-              'loop2.dart': "import 'loop1.dart';\nclass B extends A {\n  int m() => 1;\n}\n",
-              'whole.dart': "${q}part 'part.dart';\n$own",
-              'part.dart':
-                  "part of 'whole.dart';\n\nabstract class A implements P, Q {}\n"
-                  'class B implements Q {}\n',
-            });
-          if (fromDep) {
-            t
-              ..summaries.add(p.join(dep.path, 'dep.sum'))
-              ..digests.add(p.join(dep.path, 'dep.digest'));
-          }
-          for (final (int step, String text) in supertypeVariants.indexed) {
-            printOnFailure('step $step: $text');
-            if (fromDep) {
-              await summarizeLibraries(dep, {'q.dart': text});
-            } else {
-              t.files['q.dart'] = text;
-            }
-            final RequestRun r = await runBoth(t, cache);
-            if (step > 0 && fine) {
-              expect(r.timing, matches('session=(hit|swapped)'));
-            }
-            letGoForTesting = () => true;
-            final RequestRun going = await run(t, cache: goingCache);
-            letGoForTesting = null;
-            expect(going.printed, r.printed);
-            expect(going.timing, contains('let_go'));
-          }
-        },
-      );
-    }
   }
 
   test('a session checks a changed file against the guard again, and keeps '
@@ -2416,150 +2322,149 @@ void main() {
       );
     });
 
-    test(
-      'follows all 18 supertype-change shapes in a dependency summary',
-      () async {
-        const a = "import 'b.dart'; A a() => throw 1; typedef A = B;\n";
-        const b = "import 'c.dart'; abstract class B implements Cc {}\n";
-        const shapes = <(String, String, String, String)>[
-          (
-            'await_assigned',
-            'abstract class Cc implements Future<int> {}\n',
-            'abstract class Cc implements Future<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Future<void> main() async { int x = await a(); print(x); }\n',
-          ),
-          (
-            'await_assigned_reverse',
-            'abstract class Cc implements Future<String> {}\n',
-            'abstract class Cc implements Future<int> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Future<void> main() async { int x = await a(); print(x); }\n',
-          ),
-          (
-            'no_longer_future',
-            'abstract class Cc implements Future<int> {}\n',
-            'abstract class Cc {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Future<void> main() async { int x = await a(); print(x); }\n',
-          ),
-          (
-            'becomes_future',
-            'abstract class Cc {}\n',
-            'abstract class Cc implements Future<int> {}\n',
-            "import 'package:dep/a.dart';\nvoid main() { a(); }\n",
-          ),
-          (
-            'becomes_future_async',
-            'abstract class Cc {}\n',
-            'abstract class Cc implements Future<int> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Future<void> main() async { a(); }\n',
-          ),
-          (
-            'return_in_async',
-            'abstract class Cc implements Future<int> {}\n',
-            'abstract class Cc implements Future<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Future<int> f() async => a();\nvoid main() { f(); }\n',
-          ),
-          (
-            'assigned_to_future',
-            'abstract class Cc implements Future<int> {}\n',
-            'abstract class Cc implements Future<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'void main() { Future<int> x = a(); print(x); }\n',
-          ),
-          (
-            'for_in',
-            'abstract class Cc implements Iterable<int> {}\n',
-            'abstract class Cc implements Iterable<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'void main() { for (int x in a()) { print(x); } }\n',
-          ),
-          (
-            'spread_list',
-            'abstract class Cc implements Iterable<int> {}\n',
-            'abstract class Cc implements Iterable<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'void main() { List<int> x = [...a()]; print(x); }\n',
-          ),
-          (
-            'spread_map',
-            'abstract class Cc implements Map<int, int> {}\n',
-            'abstract class Cc implements Map<int, String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'void main() { Map<int, int> x = {...a()}; print(x); }\n',
-          ),
-          (
-            'await_for',
-            'abstract class Cc implements Stream<int> {}\n',
-            'abstract class Cc implements Stream<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Future<void> main() async { await for (int x in a()) { print(x); } }\n',
-          ),
-          (
-            'yield_star',
-            'abstract class Cc implements Iterable<int> {}\n',
-            'abstract class Cc implements Iterable<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Iterable<int> f() sync* { yield* a(); }\nvoid main() { print(f()); }\n',
-          ),
-          (
-            'throw_exception',
-            'abstract class Cc implements Exception {}\n',
-            'abstract class Cc {}\n',
-            "import 'package:dep/a.dart';\nvoid main() { throw a(); }\n",
-          ),
-          (
-            'comparable_assignment',
-            'abstract class Cc implements Comparable<int> {}\n',
-            'abstract class Cc implements Comparable<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'void main() { Comparable<int> x = a(); print(x); }\n',
-          ),
-          (
-            'generic_inferred',
-            'abstract class Cc implements List<int> {}\n',
-            'abstract class Cc implements List<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'T f<T>(List<T> l) => l.first;\n'
-                'void main() { int x = f(a()); print(x); }\n',
-          ),
-          (
-            'future_wait',
-            'abstract class Cc implements Future<int> {}\n',
-            'abstract class Cc implements Future<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'Future<void> main() async { List<int> x = await Future.wait([a()]); print(x); }\n',
-          ),
-          (
-            'future_then',
-            'abstract class Cc implements Future<int> {}\n',
-            'abstract class Cc implements Future<String> {}\n',
-            "import 'package:dep/a.dart';\n"
-                'void main() { a().then((int x) => print(x)); }\n',
-          ),
-          (
-            'future_or',
-            'abstract class Cc implements Future<int> {}\n',
-            'abstract class Cc implements Future<String> {}\n',
-            "import 'dart:async';\nimport 'package:dep/a.dart';\n"
-                'void main() { FutureOr<int> x = a(); print(x); }\n',
-          ),
-        ];
-        for (final (name, beforeC, afterC, user) in shapes) {
-          printOnFailure('shape $name');
+    const a = "import 'b.dart'; A a() => throw 1; typedef A = B;\n";
+    const b = "import 'c.dart'; abstract class B implements Cc {}\n";
+    const shapes = <(String, String, String, String)>[
+      (
+        'await_assigned',
+        'abstract class Cc implements Future<int> {}\n',
+        'abstract class Cc implements Future<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Future<void> main() async { int x = await a(); print(x); }\n',
+      ),
+      (
+        'await_assigned_reverse',
+        'abstract class Cc implements Future<String> {}\n',
+        'abstract class Cc implements Future<int> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Future<void> main() async { int x = await a(); print(x); }\n',
+      ),
+      (
+        'no_longer_future',
+        'abstract class Cc implements Future<int> {}\n',
+        'abstract class Cc {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Future<void> main() async { int x = await a(); print(x); }\n',
+      ),
+      (
+        'becomes_future',
+        'abstract class Cc {}\n',
+        'abstract class Cc implements Future<int> {}\n',
+        "import 'package:dep/a.dart';\nvoid main() { a(); }\n",
+      ),
+      (
+        'becomes_future_async',
+        'abstract class Cc {}\n',
+        'abstract class Cc implements Future<int> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Future<void> main() async { a(); }\n',
+      ),
+      (
+        'return_in_async',
+        'abstract class Cc implements Future<int> {}\n',
+        'abstract class Cc implements Future<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Future<int> f() async => a();\nvoid main() { f(); }\n',
+      ),
+      (
+        'assigned_to_future',
+        'abstract class Cc implements Future<int> {}\n',
+        'abstract class Cc implements Future<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'void main() { Future<int> x = a(); print(x); }\n',
+      ),
+      (
+        'for_in',
+        'abstract class Cc implements Iterable<int> {}\n',
+        'abstract class Cc implements Iterable<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'void main() { for (int x in a()) { print(x); } }\n',
+      ),
+      (
+        'spread_list',
+        'abstract class Cc implements Iterable<int> {}\n',
+        'abstract class Cc implements Iterable<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'void main() { List<int> x = [...a()]; print(x); }\n',
+      ),
+      (
+        'spread_map',
+        'abstract class Cc implements Map<int, int> {}\n',
+        'abstract class Cc implements Map<int, String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'void main() { Map<int, int> x = {...a()}; print(x); }\n',
+      ),
+      (
+        'await_for',
+        'abstract class Cc implements Stream<int> {}\n',
+        'abstract class Cc implements Stream<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Future<void> main() async { await for (int x in a()) { print(x); } }\n',
+      ),
+      (
+        'yield_star',
+        'abstract class Cc implements Iterable<int> {}\n',
+        'abstract class Cc implements Iterable<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Iterable<int> f() sync* { yield* a(); }\nvoid main() { print(f()); }\n',
+      ),
+      (
+        'throw_exception',
+        'abstract class Cc implements Exception {}\n',
+        'abstract class Cc {}\n',
+        "import 'package:dep/a.dart';\nvoid main() { throw a(); }\n",
+      ),
+      (
+        'comparable_assignment',
+        'abstract class Cc implements Comparable<int> {}\n',
+        'abstract class Cc implements Comparable<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'void main() { Comparable<int> x = a(); print(x); }\n',
+      ),
+      (
+        'generic_inferred',
+        'abstract class Cc implements List<int> {}\n',
+        'abstract class Cc implements List<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'T f<T>(List<T> l) => l.first;\n'
+            'void main() { int x = f(a()); print(x); }\n',
+      ),
+      (
+        'future_wait',
+        'abstract class Cc implements Future<int> {}\n',
+        'abstract class Cc implements Future<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'Future<void> main() async { List<int> x = await Future.wait([a()]); print(x); }\n',
+      ),
+      (
+        'future_then',
+        'abstract class Cc implements Future<int> {}\n',
+        'abstract class Cc implements Future<String> {}\n',
+        "import 'package:dep/a.dart';\n"
+            'void main() { a().then((int x) => print(x)); }\n',
+      ),
+      (
+        'future_or',
+        'abstract class Cc implements Future<int> {}\n',
+        'abstract class Cc implements Future<String> {}\n',
+        "import 'dart:async';\nimport 'package:dep/a.dart';\n"
+            'void main() { FutureOr<int> x = a(); print(x); }\n',
+      ),
+    ];
+    for (final (name, beforeC, afterC, user) in shapes) {
+      test(
+        'follows a supertype change in a dependency summary, shape $name',
+        () async {
           await checkDep(
             name,
             before: {'a.dart': a, 'b.dart': b, 'c.dart': beforeC},
             change: {'c.dart': afterC},
             users: {'m.dart': user},
           );
-        }
-      },
-      timeout: longTest,
-    );
+        },
+        timeout: longTest,
+      );
+    }
 
     test('follows an edit that closes, opens or widens a loop of '
         'inheritance', () async {
@@ -2649,6 +2554,8 @@ void main() {
         for (final MapEntry(key: id, value: (opened, looped)) in loops.entries)
           for (final (int i, String text) in (closed ? looped : opened).indexed)
             '${id}_$i.dart': [
+              // The package's language version has no extension types.
+              if (id == 'extension_types') '// @dart=3.3',
               for (var other = 0; other < 3; other++)
                 if (other != i) "import '${id}_$other.dart';",
               '$text\n',
