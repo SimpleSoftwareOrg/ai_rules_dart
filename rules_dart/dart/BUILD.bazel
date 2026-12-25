@@ -138,7 +138,8 @@ bool_flag(
 # or on Windows links as without the flag, and one that does not reach the
 # part's kernels keeps its whole program. To turn it off, put
 #   common --@rules_dart//dart:dart_test_part=false
-# in `.bazelrc`. `//dart:shared_test_part` also turns it on.
+# in `.bazelrc`. `//dart:shared_test_part` turns it on
+# whatever this flag says.
 #
 # Not in the exec configuration (`scope`): build tools keep their own config.
 bool_flag(

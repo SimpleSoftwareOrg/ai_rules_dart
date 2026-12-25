@@ -415,10 +415,11 @@ test's own isolate group instead, for example when the host misbehaves.
 each other, the program of every test holds the same large part of that package
 and of what it uses. On by default, that part is written once, and a `dart_test`
 that uses it has a small program of its own and a link to the part. A test that
-does not keeps its whole program. Set `--@rules_dart//dart:dart_test_part=false`
-in `.bazelrc` to turn it off. The older experimental flag
-`common --@rules_dart//dart:shared_test_part` (off by default) still turns the
-part on for both `dart_test` and older releases of `rules_flutter`.
+does not keeps its whole program. To turn it off, put
+`common --@rules_dart//dart:dart_test_part=false` in `.bazelrc` and remove
+`common --@rules_dart//dart:shared_test_part` if it is there: that older,
+experimental flag (off by default) turns the part on for `dart_test` and
+`flutter_test`, whatever the newer flags say.
 
 - With 500 tests on a package of 2,456 files, an edit in it took 33 to 52 % less
   time without a disk cache and 53 to 66 % less with one, and the disk cache
