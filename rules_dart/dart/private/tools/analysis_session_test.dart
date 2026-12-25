@@ -2255,6 +2255,459 @@ void main() {
       );
     });
   });
+
+  group('fine-grained dependencies, changes several libraries away', () {
+    const steps = ['first', 'edit', 'again', 'new worker', 'undone', 'edit2'];
+    const useDep =
+        "import 'package:dep/d.dart';\n"
+        'Future<void> f() async {\n'
+        '  int x = await a();\n'
+        '  g(x);\n'
+        '}\n'
+        'void g(Object x) {}\n';
+    String fut(String type) => 'abstract class C implements Future<$type> {}\n';
+
+    Future<void> runSteps(
+      String id,
+      Future<RequestTarget> Function(String step) prepare,
+    ) async {
+      final String diskDir = p.join(tmp.path, 'chain_$id');
+      AnalysisCache make() => AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+        fineDependencies: true,
+        disk: DiskTier(diskDir, maxBytes: 64 << 20),
+      );
+      AnalysisCache cache = make();
+      try {
+        for (final step in steps) {
+          if (step == 'new worker') {
+            await cache.store.disk?.flush();
+            await cache.clear();
+            cache = make();
+          }
+          final RequestTarget t = await prepare(step);
+          printOnFailure('step $step');
+          await runBoth(t, cache);
+        }
+      } finally {
+        await cache.store.disk?.flush();
+        await cache.clear();
+      }
+    }
+
+    Future<void> checkDep(
+      String id, {
+      required Map<String, String> before,
+      required Map<String, String> change,
+      required String user,
+    }) async {
+      final dep = Directory(p.join(tmp.path, 'chain_dep_$id'))
+        ..createSync(recursive: true);
+      final RequestTarget t = target('chain_u_$id')
+        ..files['m.dart'] = user
+        ..summaries.add(p.join(dep.path, 'dep.sum'))
+        ..digests.add(p.join(dep.path, 'dep.digest'));
+      await runSteps(id, (step) async {
+        final bool edited = step != 'first' && step != 'undone';
+        await summarizeLibraries(dep, {...before, if (edited) ...change});
+        return t;
+      });
+    }
+
+    Future<void> checkOwn(
+      String id, {
+      required Map<String, String> before,
+      required Map<String, String> change,
+    }) async {
+      final RequestTarget t = target('chain_o_$id');
+      await runSteps(id, (step) async {
+        final bool edited = step != 'first' && step != 'undone';
+        t.files.addAll({...before, if (edited) ...change});
+        return t;
+      });
+    }
+
+    test('follows a supertype change in a dependency summary in both file '
+        'orders', () async {
+      await checkDep(
+        'asc',
+        before: {
+          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
+          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
+          'f.dart': fut('int'),
+        },
+        change: {'f.dart': fut('String')},
+        user: useDep,
+      );
+      await checkDep(
+        'desc',
+        before: {
+          'z.dart': "import 'y.dart';\nB a() => throw 1;\n",
+          'y.dart': "import 'x.dart';\nabstract class B implements C {}\n",
+          'x.dart': fut('int'),
+        },
+        change: {'x.dart': fut('String')},
+        user: useDep.replaceAll('d.dart', 'z.dart'),
+      );
+    });
+
+    test('follows a supertype change in own files with and without an import '
+        'cycle', () async {
+      await checkOwn(
+        'nocycle',
+        before: {
+          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
+          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
+          'f.dart': fut('int'),
+          'm.dart': useDep.replaceAll('package:dep/', ''),
+        },
+        change: {'f.dart': fut('String')},
+      );
+      await checkOwn(
+        'cycle_asc',
+        before: {
+          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
+          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
+          'f.dart':
+              "import 'd.dart';\n"
+              '// ignore: unused_element\n'
+              'void _u() => a();\n'
+              '${fut('int')}',
+          'm.dart': useDep.replaceAll('package:dep/', ''),
+        },
+        change: {
+          'f.dart':
+              "import 'd.dart';\n"
+              '// ignore: unused_element\n'
+              'void _u() => a();\n'
+              '${fut('String')}',
+        },
+      );
+      await checkOwn(
+        'cycle_desc',
+        before: {
+          'z.dart': "import 'y.dart';\nB a() => throw 1;\n",
+          'y.dart': "import 'x.dart';\nabstract class B implements C {}\n",
+          'x.dart':
+              "import 'z.dart';\n"
+              '// ignore: unused_element\n'
+              'void _u() => a();\n'
+              '${fut('int')}',
+          'zz.dart': useDep.replaceAll('package:dep/d.dart', 'z.dart'),
+        },
+        change: {
+          'x.dart':
+              "import 'z.dart';\n"
+              '// ignore: unused_element\n'
+              'void _u() => a();\n'
+              '${fut('String')}',
+        },
+      );
+    });
+
+    test(
+      'follows all 18 supertype-change shapes in a dependency summary',
+      () async {
+        const a = "import 'b.dart'; A a() => throw 1; typedef A = B;\n";
+        const b = "import 'c.dart'; abstract class B implements Cc {}\n";
+        const shapes = <(String, String, String, String)>[
+          (
+            'await_assigned',
+            'abstract class Cc implements Future<int> {}\n',
+            'abstract class Cc implements Future<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Future<void> main() async { int x = await a(); print(x); }\n',
+          ),
+          (
+            'await_assigned_reverse',
+            'abstract class Cc implements Future<String> {}\n',
+            'abstract class Cc implements Future<int> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Future<void> main() async { int x = await a(); print(x); }\n',
+          ),
+          (
+            'no_longer_future',
+            'abstract class Cc implements Future<int> {}\n',
+            'abstract class Cc {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Future<void> main() async { int x = await a(); print(x); }\n',
+          ),
+          (
+            'becomes_future',
+            'abstract class Cc {}\n',
+            'abstract class Cc implements Future<int> {}\n',
+            "import 'package:dep/a.dart';\nvoid main() { a(); }\n",
+          ),
+          (
+            'becomes_future_async',
+            'abstract class Cc {}\n',
+            'abstract class Cc implements Future<int> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Future<void> main() async { a(); }\n',
+          ),
+          (
+            'return_in_async',
+            'abstract class Cc implements Future<int> {}\n',
+            'abstract class Cc implements Future<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Future<int> f() async => a();\nvoid main() { f(); }\n',
+          ),
+          (
+            'assigned_to_future',
+            'abstract class Cc implements Future<int> {}\n',
+            'abstract class Cc implements Future<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'void main() { Future<int> x = a(); print(x); }\n',
+          ),
+          (
+            'for_in',
+            'abstract class Cc implements Iterable<int> {}\n',
+            'abstract class Cc implements Iterable<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'void main() { for (int x in a()) { print(x); } }\n',
+          ),
+          (
+            'spread_list',
+            'abstract class Cc implements Iterable<int> {}\n',
+            'abstract class Cc implements Iterable<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'void main() { List<int> x = [...a()]; print(x); }\n',
+          ),
+          (
+            'spread_map',
+            'abstract class Cc implements Map<int, int> {}\n',
+            'abstract class Cc implements Map<int, String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'void main() { Map<int, int> x = {...a()}; print(x); }\n',
+          ),
+          (
+            'await_for',
+            'abstract class Cc implements Stream<int> {}\n',
+            'abstract class Cc implements Stream<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Future<void> main() async { await for (int x in a()) { print(x); } }\n',
+          ),
+          (
+            'yield_star',
+            'abstract class Cc implements Iterable<int> {}\n',
+            'abstract class Cc implements Iterable<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Iterable<int> f() sync* { yield* a(); }\nvoid main() { print(f()); }\n',
+          ),
+          (
+            'throw_exception',
+            'abstract class Cc implements Exception {}\n',
+            'abstract class Cc {}\n',
+            "import 'package:dep/a.dart';\nvoid main() { throw a(); }\n",
+          ),
+          (
+            'comparable_assignment',
+            'abstract class Cc implements Comparable<int> {}\n',
+            'abstract class Cc implements Comparable<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'void main() { Comparable<int> x = a(); print(x); }\n',
+          ),
+          (
+            'generic_inferred',
+            'abstract class Cc implements List<int> {}\n',
+            'abstract class Cc implements List<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'T f<T>(List<T> l) => l.first;\n'
+                'void main() { int x = f(a()); print(x); }\n',
+          ),
+          (
+            'future_wait',
+            'abstract class Cc implements Future<int> {}\n',
+            'abstract class Cc implements Future<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'Future<void> main() async { List<int> x = await Future.wait([a()]); print(x); }\n',
+          ),
+          (
+            'future_then',
+            'abstract class Cc implements Future<int> {}\n',
+            'abstract class Cc implements Future<String> {}\n',
+            "import 'package:dep/a.dart';\n"
+                'void main() { a().then((int x) => print(x)); }\n',
+          ),
+          (
+            'future_or',
+            'abstract class Cc implements Future<int> {}\n',
+            'abstract class Cc implements Future<String> {}\n',
+            "import 'dart:async';\nimport 'package:dep/a.dart';\n"
+                'void main() { FutureOr<int> x = a(); print(x); }\n',
+          ),
+        ];
+        for (final (name, beforeC, afterC, user) in shapes) {
+          printOnFailure('shape $name');
+          await checkDep(
+            name,
+            before: {'a.dart': a, 'b.dart': b, 'c.dart': beforeC},
+            change: {'c.dart': afterC},
+            user: user,
+          );
+        }
+      },
+      timeout: longTest,
+    );
+
+    test('plain body edit runs no second manifest pass', () async {
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+        fineDependencies: true,
+      );
+      addTearDown(cache.clear);
+      final RequestTarget t = target('body_cost')
+        ..files.addAll({
+          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
+          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
+          'f.dart':
+              "import 'd.dart';\n"
+              '// ignore: unused_element\n'
+              'void _u() => a();\n'
+              'abstract class C implements Future<int> {}\n',
+          'm.dart': useDep.replaceAll('package:dep/', ''),
+        });
+      expect((await runBoth(t, cache)).code, 0);
+      manifestSecondPassRunsForTesting = 0;
+      manifestMissedCountForTesting = 0;
+      t.files['f.dart'] = t.files['f.dart']!.replaceFirst(
+        '=> a();',
+        '=> a(); // x',
+      );
+      expect((await runBoth(t, cache)).code, 0);
+      expect(manifestSecondPassRunsForTesting, 0);
+      expect(manifestMissedCountForTesting, 0);
+    });
+
+    test('summarize session follows a supertype change in an import '
+        'cycle', () async {
+      final dir = Directory(p.join(tmp.path, 'sum_cycle'))
+        ..createSync(recursive: true);
+      final srcDir = Directory(p.join(dir.path, 'src'))
+        ..createSync(recursive: true);
+      final stageDir = Directory(p.join(dir.path, 'stage'))
+        ..createSync(recursive: true);
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+        fineDependencies: true,
+      );
+      addTearDown(cache.clear);
+
+      Future<int> runSum(
+        Map<String, String> files, {
+        required String outName,
+        AnalysisCache? useCache,
+      }) async {
+        final sources = <String, String>{};
+        for (final MapEntry(:key, :value) in files.entries) {
+          final String path = p.join(srcDir.path, key);
+          File(path)
+            ..parent.createSync(recursive: true)
+            ..writeAsStringSync(value);
+          sources[key] = path;
+        }
+        final String sumOut = p.join(dir.path, outName);
+        final String stage = useCache == null
+            ? p.join(stageDir.path, 'fresh')
+            : p.join(stageDir.path, 'cached');
+        final err = StringBuffer();
+        final int code = await runSingleRequest(
+          [
+            'summarize',
+            '--sdk',
+            sdkDir.path,
+            '--sdk-summary',
+            sdkSummary.path,
+            '--stage-dir',
+            stage,
+            '--summary-root',
+            stage,
+            '--packages',
+            p.join(stage, 'package_config.json'),
+            '--out',
+            sumOut,
+            for (final MapEntry(:key, :value) in sources.entries) ...[
+              '--source',
+              p.join(stage, 'lib', key),
+              '--stage-from',
+              value,
+              '--uri',
+              'package:cyc/$key',
+            ],
+            '--own-root',
+            'cyc\t$stage',
+            '--package-record',
+            'cyc\tpkg/cyc\t3.0',
+          ],
+          outSink: err,
+          errSink: err,
+          resourceProvider: PhysicalResourceProvider.INSTANCE,
+          analysisCache: useCache,
+          inputDigests: {
+            sdkSummary.path: Uint8List.fromList(
+              sha256.convert(sdkSummary.readAsBytesSync()).bytes,
+            ),
+            for (final String path in sources.values)
+              path: Uint8List.fromList(
+                sha256.convert(File(path).readAsBytesSync()).bytes,
+              ),
+          },
+        );
+        expect(code, 0, reason: '$err');
+        // Check downstream type inferred from `a()` via `analyze`.
+        final RequestTarget check =
+            target('sum_cycle_check_${useCache == null ? 'f' : 'c'}')
+              ..files['u.dart'] =
+                  "import 'package:cyc/m.dart';\nint use() => inferred;\n"
+              ..summaries.add(sumOut);
+        return (await run(check)).code;
+      }
+
+      Map<String, String> filesWith(String t) => {
+        'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
+        'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
+        'f.dart':
+            "import 'd.dart';\n"
+            '// ignore: unused_element\n'
+            'void _u() => a();\n'
+            'abstract class C implements Future<$t> {}\n',
+        'm.dart':
+            "import 'd.dart';\n"
+            'T pick<T>(Future<T> f) => throw 1;\n'
+            'final inferred = pick(a());\n',
+      };
+
+      final int firstCached = await runSum(
+        filesWith('int'),
+        outName: 'cached.sum',
+        useCache: cache,
+      );
+      final int firstFresh = await runSum(
+        filesWith('int'),
+        outName: 'fresh.sum',
+      );
+      expect(firstCached, firstFresh);
+      expect(firstCached, 0);
+
+      final int secondCached = await runSum(
+        filesWith('String'),
+        outName: 'cached.sum',
+        useCache: cache,
+      );
+      final int secondFresh = await runSum(
+        filesWith('String'),
+        outName: 'fresh.sum',
+      );
+      expect(secondCached, secondFresh);
+      expect(secondCached, isNot(0));
+    });
+  });
 }
 
 final class _Fake implements AnalysisSession {

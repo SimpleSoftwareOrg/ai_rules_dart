@@ -16,10 +16,16 @@ import 'package:analyzer/dart/element/element.dart';
 import 'package:analyzer/src/binary/binary_reader.dart' show BinaryReader;
 import 'package:analyzer/src/binary/binary_writer.dart' show BinaryWriter;
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
-import 'package:analyzer/src/dart/element/element.dart' show LibraryElementImpl;
+import 'package:analyzer/src/dart/element/element.dart'
+    show
+        ElementImpl,
+        InstanceElementImpl,
+        InterfaceElementImpl,
+        LibraryElementImpl;
 import 'package:analyzer/src/fine/library_manifest.dart'
     show LibraryManifest, LibraryManifestBuilder, LibraryManifestHandle;
 import 'package:analyzer/src/fine/lookup_name.dart' show LookupName;
+import 'package:analyzer/src/fine/manifest_context.dart' show MatchContext;
 import 'package:analyzer/src/fine/manifest_id.dart'
     show ManifestIdTableBuilder, ManifestItemId;
 import 'package:analyzer/src/fine/manifest_item.dart';
@@ -139,7 +145,7 @@ final class BundleManifests {
           if (libraries.contains(uri)) factory.libraryOfUri2(uri),
       ],
       {for (final Uri uri in libraries) uri: ?input(uri)},
-    ).computeManifests(performance: OperationPerformanceImpl('manifests'));
+    ).build();
   }
 
   /// Builds the manifests of [changed] and of every library whose manifest
@@ -485,14 +491,15 @@ Map<ManifestItemId, _Declaration> _declarationsOf(LibraryManifest manifest) {
   return ids;
 }
 
-/// Builds the manifests of libraries read from summary bundles.
+/// Builds the manifests of a library cycle as the analyzer does, but for the
+/// declarations its [LibraryManifestBuilder] leaves the ID they had.
 ///
-/// The bundle libraries it does not build have theirs already, and are read
-/// as if it had built them too: a reference to one is written without an ID,
-/// as within a library cycle. With an ID, a later build of both would take
-/// the reference for a changed one.
-final class _BundleManifestBuilder extends LibraryManifestBuilder {
-  _BundleManifestBuilder(
+/// It goes over the declarations once, and gives those a new ID that use one
+/// it gave a new ID before. When `A a()` comes before `class A implements B`,
+/// and what `B` implements is edited, `a` keeps its ID, and with it every
+/// library that asked for `a` its findings.
+class _ManifestBuilder extends LibraryManifestBuilder {
+  _ManifestBuilder(
     LinkedElementFactory factory,
     this._libraries,
     Map<Uri, LibraryManifest> inputManifests,
@@ -506,6 +513,227 @@ final class _BundleManifestBuilder extends LibraryManifestBuilder {
 
   @override
   List<LibraryElementImpl> get libraryElements => _libraries;
+
+  Map<Uri, LibraryManifestHandle> build() {
+    final before = _BeforeItems(() => _missed().forEach(declaredItems.remove));
+    final Map<Uri, LibraryManifestHandle> built = computeManifests(
+      performance: before,
+    );
+    before.checkRan();
+    return built;
+  }
+
+  /// As [build], or null when the analyzer's own are right.
+  Map<Uri, LibraryManifestHandle>? buildIfMissed() {
+    final before = _BeforeItems(() {
+      final Set<Element> missed = _missed();
+      if (missed.isEmpty) throw const _NothingMissed();
+      missed.forEach(declaredItems.remove);
+    });
+    try {
+      final Map<Uri, LibraryManifestHandle> built = computeManifests(
+        performance: before,
+      );
+      before.checkRan();
+      return built;
+    } on _NothingMissed {
+      return null;
+    }
+  }
+
+  /// The declarations that keep their item, and use one that does not.
+  Set<Element> _missed() {
+    manifestSecondPassRunsForTesting++;
+    final changed = <Element>[];
+    for (final LibraryElementImpl library in _libraries) {
+      for (final (ElementImpl element, List<ElementImpl> members)
+          in _declarationsIn(library)) {
+        if (declaredItems[element] == null) {
+          changed.addAll([element, ...members]);
+        } else {
+          for (final member in members) {
+            if (declaredItems[member] == null) changed.add(member);
+          }
+        }
+      }
+    }
+    if (changed.isEmpty) return const {};
+
+    final users = Map<Element, List<Element>>.identity();
+    MatchContext? look(ElementImpl element, MatchContext? parent) {
+      final context = MatchContext(parent: parent);
+      final ManifestItem? item = declaredItems[element];
+      if (item == null || !item.match(context, element)) return null;
+      for (final Element used in context.elements) {
+        (users[used] ??= []).add(element);
+      }
+      return context;
+    }
+
+    for (final LibraryElementImpl library in _libraries) {
+      for (final (ElementImpl element, List<ElementImpl> members)
+          in _declarationsIn(library)) {
+        final MatchContext? context = look(element, null);
+        if (context == null) continue;
+        for (final member in members) {
+          if (look(member, context) == null) continue;
+          (users[element] ??= []).add(member);
+        }
+      }
+    }
+    final missed = Set<Element>.identity();
+    while (changed.isNotEmpty) {
+      for (final Element user in users.remove(changed.removeLast()) ?? []) {
+        if (declaredItems[user] != null && missed.add(user)) changed.add(user);
+      }
+    }
+    manifestMissedCountForTesting += missed.length;
+    return missed;
+  }
+
+  /// The library itself and what it declares, each with its members.
+  static Iterable<(ElementImpl, List<ElementImpl>)> _declarationsIn(
+    LibraryElementImpl library,
+  ) sync* {
+    yield (library, const []);
+    for (final ElementImpl element in library.children.cast()) {
+      yield (
+        element,
+        [
+          if (element is InstanceElementImpl) ...[
+            ...element.fields,
+            ...element.methods,
+            ...element.getters,
+            ...element.setters,
+          ],
+          if (element is InterfaceElementImpl) ...element.constructors,
+        ],
+      );
+    }
+  }
+}
+
+/// How many times [_ManifestBuilder._missed] ran, and how many declarations
+/// it removed from `declaredItems`, for tests.
+int manifestSecondPassRunsForTesting = 0;
+int manifestMissedCountForTesting = 0;
+
+final class _NothingMissed implements Exception {
+  const _NothingMissed();
+}
+
+/// Calls [_beforeItems] when [LibraryManifestBuilder.computeManifests] has
+/// found which declarations keep their items, and builds the others.
+final class _BeforeItems extends OperationPerformanceImpl {
+  _BeforeItems(this._beforeItems) : super('manifests');
+
+  final void Function() _beforeItems;
+  bool _ran = false;
+
+  void checkRan() {
+    if (!_ran) {
+      throw StateError(
+        "LibraryManifestBuilder.computeManifests did not run step 'buildItems'; "
+        'update _BeforeItems in bundle_manifests.dart for this analyzer '
+        'version.',
+      );
+    }
+  }
+
+  @override
+  T run<T>(
+    String name,
+    T Function(OperationPerformanceImpl performance) operation, {
+    Map<String, Object?>? arguments,
+  }) {
+    if (name == 'buildItems') {
+      _ran = true;
+      _beforeItems();
+    }
+    return super.run(name, operation, arguments: arguments);
+  }
+}
+
+/// What the analyzer stores of a linked library cycle.
+typedef _LinkedEntry = ({
+  String signature,
+  ManifestItemId id,
+  Uint8List requirements,
+  Map<Uri, LibraryManifestHandle> manifests,
+  Uint8List linked,
+});
+
+_LinkedEntry _readLinked(Uint8List bytes) {
+  final reader = BinaryReader(bytes)..initFromTableTrailer();
+  return (
+    signature: reader.readStringUtf8(),
+    id: ManifestItemId.read(reader),
+    requirements: reader.readUint8List(),
+    manifests: reader.readMap(
+      readKey: reader.readUri,
+      readValue: () => LibraryManifestHandle.read(reader),
+    ),
+    linked: reader.readUint8List(),
+  );
+}
+
+/// Gives the libraries of a cycle that one of [factories] just linked the
+/// manifests [_ManifestBuilder] builds, and returns [now], what the analyzer
+/// stores of them, with those: null when its own are right. [was] is what it
+/// had stored before, and took the IDs from.
+Uint8List? correctLinked(
+  Iterable<LinkedElementFactory> factories, {
+  required Uint8List was,
+  required Uint8List now,
+}) {
+  final _LinkedEntry entry = _readLinked(now);
+  final Map<Uri, LibraryManifestHandle> before = _readLinked(was).manifests;
+  if (entry.manifests.entries.every(
+    (e) => before[e.key]?.hashForRequirements == e.value.hashForRequirements,
+  )) {
+    return null;
+  }
+  final MapEntry(key: Uri first, value: LibraryManifestHandle its) =
+      entry.manifests.entries.first;
+  final LinkedElementFactory factory = factories.firstWhere(
+    (f) =>
+        f.libraryManifests[first]?.hashForRequirements ==
+        its.hashForRequirements,
+  );
+  // A reference within the cycle has no ID, as when the analyzer builds them.
+  final Map<Uri, LibraryManifestHandle> theirs = {
+    for (final Uri uri in entry.manifests.keys)
+      uri: factory.libraryManifests.remove(uri)!,
+  };
+  final Map<Uri, LibraryManifestHandle>? built = _ManifestBuilder(
+    factory,
+    [for (final Uri uri in theirs.keys) factory.libraryOfUri2(uri)],
+    {for (final MapEntry(:key, :value) in before.entries) key: value.instance},
+  ).buildIfMissed();
+  factory.libraryManifests.addAll(built ?? theirs);
+  if (built == null) return null;
+  final writer = BinaryWriter()..writeStringUtf8(entry.signature);
+  entry.id.write(writer);
+  writer
+    ..writeUint8List(entry.requirements)
+    ..writeMap(
+      built,
+      writeKey: writer.writeUri,
+      writeValue: (manifest) => manifest.write(writer),
+    )
+    ..writeUint8List(entry.linked)
+    ..writeTableTrailer();
+  return writer.takeBytes();
+}
+
+/// Builds the manifests of libraries read from summary bundles.
+///
+/// The bundle libraries it does not build have theirs already, and are read
+/// as if it had built them too: a reference to one is written without an ID,
+/// as within a library cycle. With an ID, a later build of both would take
+/// the reference for a changed one.
+final class _BundleManifestBuilder extends _ManifestBuilder {
+  _BundleManifestBuilder(super.factory, super._libraries, super.inputManifests);
 
   late final Set<LibraryElement> _built = Set.identity()..addAll(_libraries);
 

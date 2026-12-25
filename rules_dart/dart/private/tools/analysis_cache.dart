@@ -505,6 +505,14 @@ final class SaltedByteStore implements ByteStore {
   })?
   takesReplaced;
 
+  /// Gives what to store of a cycle the analyzer linked again instead of
+  /// `now`, when that is not right: `was` is what it was given before.
+  Uint8List? Function({required Uint8List was, required Uint8List now})?
+  correctsLinked;
+
+  /// The linked cycle [get] gave last.
+  (String, Uint8List)? _lastLinked;
+
   /// What [get] may return; may change during the request.
   CacheReads reads;
 
@@ -575,6 +583,9 @@ final class SaltedByteStore implements ByteStore {
       hits++;
       if (!key.endsWith(_unlinkedSuffix)) resultHits++;
       if (checksRequirements(key)) sawRequirements?.call(key, value);
+      if (correctsLinked != null && key.endsWith('.linked')) {
+        _lastLinked = (key, value);
+      }
     }
     return value;
   }
@@ -582,11 +593,16 @@ final class SaltedByteStore implements ByteStore {
   int get _maxReplacedKept => _cache.disk != null ? 1 : _replacedKept;
 
   @override
-  Uint8List putGet(String key, Uint8List bytes) {
+  Uint8List putGet(String key, Uint8List given) {
     puts++;
     if (_linkedKeys case final Set<String> linked?
         when key.endsWith('.linked') && !linked.add(key)) {
-      linkedAgain += bytes.length;
+      linkedAgain += given.length;
+    }
+    var bytes = given;
+    if (_lastLinked case (final String last, final was) when last == key) {
+      _lastLinked = null;
+      bytes = correctsLinked?.call(was: was, now: given) ?? given;
     }
     if (takesReplaced != null && _replaceable(key)) {
       final StoredEntry? was = _kept(_key(key), _key('$key.digest'));

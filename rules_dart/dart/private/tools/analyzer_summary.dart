@@ -1909,6 +1909,11 @@ typedef _SummaryOpened = ({
   preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
   _recordOpenedBundles(collection, bundles);
   if (fine) {
+    store.correctsLinked = ({required was, required now}) => correctLinked(
+      [driver.libraryContext.elementFactory],
+      was: was,
+      now: now,
+    );
     // Building them loads every library, and the unused-inputs list tells
     // what a link used by what it loaded: so it is done apart.
     _summaryManifestsOf[driver] = _buildManifestsApart(
@@ -3081,8 +3086,9 @@ String _analyzeSalt(
   );
   // Entries written with fine-grained dependencies carry the requirements
   // they were checked against; kept apart. The 2: entries of earlier versions
-  // do not say all they depend on (see `_InterfacesOfChecked`).
-  return '$base/analyze${fine ? '/fine2' : ''}';
+  // do not say all they depend on (see `_InterfacesOfChecked`). The 3: older
+  // entries may hold stale findings from single-pass manifest invalidation.
+  return '$base/analyze${fine ? '/fine3' : ''}';
 }
 
 /// What an analyze request opened, for a session to keep.
@@ -4114,6 +4120,16 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     _prepareLibraryContext(context.driver);
   }
   if (fineDependencies) {
+    if (byteStore is SaltedByteStore) {
+      byteStore.correctsLinked = ({required was, required now}) =>
+          correctLinked(
+            collection.contexts.map(
+              (context) => context.driver.libraryContext.elementFactory,
+            ),
+            was: was,
+            now: now,
+          );
+    }
     final List<Uri> uris = _bundleLibraryUris([
       sdkSummaryPath,
       ...summaryPaths,
