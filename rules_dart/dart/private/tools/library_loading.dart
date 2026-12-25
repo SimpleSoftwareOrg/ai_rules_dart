@@ -17,6 +17,14 @@ import 'package:analyzer/src/dart/analysis/library_context.dart'
     show LibraryContext;
 import 'package:analyzer/src/dart/analysis/library_graph.dart'
     show LibraryCycle;
+import 'package:analyzer/src/dart/constant/evaluation.dart'
+    show ConstantEvaluationConfiguration, ConstantEvaluationEngine;
+import 'package:analyzer/src/dart/element/element.dart'
+    show
+        ConstructorElementImpl,
+        FormalParameterElementImpl,
+        InterfaceElementImpl,
+        LibraryElementImpl;
 import 'package:analyzer/src/fine/requirements.dart'
     show globalResultRequirements;
 import 'package:analyzer/src/util/performance/operation_performance.dart'
@@ -76,6 +84,34 @@ void loadLibrary(AnalysisDriver driver, String path, {bool toResolve = false}) {
       ),
       stackTrace,
     );
+  }
+}
+
+/// Gives the default values of the library of the file at [path], which
+/// [driver] just checked, the values they had if it was not checked.
+///
+/// The check takes the value from a default value it found an error in. A
+/// constant that uses it elsewhere then gets null for it, and an error of its
+/// own where the type does not allow that; else it gets no value and no
+/// error. What a file is told must not depend on what was checked before it.
+void restoreDefaultValues(AnalysisDriver driver, String path) {
+  final LibraryElementImpl? library = driver.libraryContext.elementFactory
+      .libraryOfUri(libraryOfFile(driver, path).file.uri);
+  if (library == null) return;
+  for (final InterfaceElementImpl element
+      in library.children.whereType<InterfaceElementImpl>()) {
+    for (final ConstructorElementImpl constructor in element.constructors) {
+      if (!constructor.isConst) continue;
+      for (final FormalParameterElementImpl parameter
+          in constructor.formalParameters) {
+        if (parameter.evaluationResult != null) continue;
+        if (parameter.constantInitializer2 == null) continue;
+        ConstantEvaluationEngine(
+          declaredVariables: driver.declaredVariables,
+          configuration: ConstantEvaluationConfiguration(),
+        ).computeConstantValue(parameter);
+      }
+    }
   }
 }
 

@@ -3088,7 +3088,9 @@ String _analyzeSalt(
   // they were checked against; kept apart. The 2: entries of earlier versions
   // do not say all they depend on (see `_InterfacesOfChecked`). The 3: older
   // entries may hold stale findings from single-pass manifest invalidation.
-  return '$base/analyze${fine ? '/fine3' : ''}';
+  // Those of versions before /analyze2 depend on the order the files were
+  // checked in (see `restoreDefaultValues`).
+  return '$base/analyze2${fine ? '/fine3' : ''}';
 }
 
 /// What an analyze request opened, for a session to keep.
@@ -4563,6 +4565,7 @@ Future<_Findings?> _collectAnalyzeFindings({
               driver,
               () => driver.getErrors(path),
             );
+      restoreDefaultValues(driver, path);
     } on Object catch (exception, stackTrace) {
       failures.add(path, exception, stackTrace);
       continue;

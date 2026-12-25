@@ -331,6 +331,70 @@ void main() {
 
     for (final fine in [false, true]) {
       test(
+        'finds the same where a default value that is an error is used, '
+        'whatever was checked before (fine-grained dependencies: $fine)',
+        timeout: longTest,
+        () async {
+          final name = 'gdefault$fine';
+          final first =
+              '// ignore_for_file: ${_brokenConstantCodes.join(', ')}\n';
+          // Its user in m is checked after a and before z.
+          final RequestTarget t = target(name)
+            ..files.addAll({
+              for (final (int i, (String declared, String used))
+                  in _brokenDefaults.indexed)
+                for (final where in ['a', 'z']) ...{
+                  '$where$i.dart': '$first$declared\n',
+                  'm$where$i.dart':
+                      "import '$where$i.dart';\nconst Object v = $used;\n"
+                      'const int i = v as int;\n',
+                },
+            });
+          final DiskTier disk = _diskTier(
+            p.join(tmp.path, '${name}_disk'),
+            maxBytes: 256 << 20,
+          );
+          final ({AnalysisCache going, AnalysisCache staying}) caches =
+              newCaches(fine: fine, disk: disk);
+          Future<void> check(String step) async {
+            printOnFailure(step);
+            final RequestRun r = await runLettingGo(
+              t,
+              caches,
+              exact: false,
+              lost: true,
+            );
+            // The names of the files make no difference.
+            List<String> of(String where) => [
+              for (final String line in r.printed.split('\n'))
+                if (line.contains('/m$where'))
+                  line.replaceFirst('/m$where', '/m'),
+            ];
+            expect(of('a'), of('z'));
+            for (var i = 0; i < _brokenDefaults.length; i++) {
+              expect(of('a'), contains(contains('/m$i.dart')));
+            }
+            await disk.flush();
+            final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+            expect((await run(t, cache: other)).printed, r.printed);
+          }
+
+          await check('new');
+          for (final String file in [...t.files.keys]) {
+            if (!file.startsWith('m')) continue;
+            t.files[file] = '${t.files[file]}int more() => 1;\n';
+          }
+          // Those that declare the default values are not checked again.
+          await disk.flush();
+          final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+          expect((await run(t, cache: other)).printed, (await run(t)).printed);
+          await check('users edited');
+        },
+      );
+    }
+
+    for (final fine in [false, true]) {
+      test(
         'finds the same without the generated files, with a part of the '
         'package in another target (fine-grained dependencies: $fine)',
         timeout: longTest,
@@ -895,6 +959,38 @@ import 'named1.dart' as p hide y;
 const Object v = p.y;''',
 ];
 
+/// What a library declares with a default value that is an error, and a constant
+/// that uses it.
+const _brokenDefaults = [
+  ('class C {\n  const C([this.o = nothing]);\n  final Object o;\n}', 'C()'),
+  ('class C {\n  const C({this.o = nothing});\n  final Object o;\n}', 'C()'),
+  ('class C {\n  const C([this.o = nothing()]);\n  final Object o;\n}', 'C()'),
+  (
+    'class C {\n  const C([Object p = nothing]) : o = p;\n  final Object o;\n}',
+    'C()',
+  ),
+  (
+    'class C {\n  const C([this.o = nothing]);\n  const C.to() : this();\n  final Object o;\n}',
+    'C.to()',
+  ),
+  (
+    'class C {\n  const C([this.o = nothing]);\n  const factory C.to([Object o]) = C;\n  final Object o;\n}',
+    'C.to()',
+  ),
+  (
+    'class B {\n  const B([this.o = nothing]);\n  final Object o;\n}\nclass C extends B {\n  const C([super.o]);\n}',
+    'C()',
+  ),
+  (
+    'class C<T> {\n  const C([this.o = nothing]);\n  final Object o;\n}',
+    'C<int>()',
+  ),
+  (
+    'enum E {\n  a;\n  const E([this.o = nothing]);\n  final Object o;\n}',
+    'E.a',
+  ),
+];
+
 const _brokenConstantCodes = [
   'ambiguous_import',
   'const_eval_property_access',
@@ -926,9 +1022,6 @@ void use() => print(v);
 
 /// Texts of a library whose constants name an import prefix, in an initializer,
 /// an annotation and a default value, and of what it imports.
-///
-/// No default value is an error: what the analyzer finds where the constructor
-/// is called depends then on whether it checked the constructor before.
 const _prefixEditVariants = <String, List<String>>{
   'named.dart': [
     '''
