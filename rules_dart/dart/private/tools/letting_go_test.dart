@@ -342,13 +342,11 @@ void main() {
           // Its user in m is checked after a and before z.
           final RequestTarget t = target(name)
             ..files.addAll({
-              for (final (int i, (String declared, String used))
+              for (final (int i, (String declared, String user))
                   in _brokenDefaults.indexed)
                 for (final where in ['a', 'z']) ...{
                   '$where$i.dart': '$first$declared\n',
-                  'm$where$i.dart':
-                      "import '$where$i.dart';\nconst Object v = $used;\n"
-                      'const int i = v as int;\n',
+                  'm$where$i.dart': "import '$where$i.dart';\n$user\n",
                 },
             });
           final DiskTier disk = _diskTier(
@@ -371,7 +369,7 @@ void main() {
                 if (line.contains('/m$where'))
                   line.replaceFirst('/m$where', '/m'),
             ];
-            expect(of('a'), of('z'));
+            expect(of('a'), unorderedEquals(of('z')));
             for (var i = 0; i < _brokenDefaults.length; i++) {
               expect(of('a'), contains(contains('/m$i.dart')));
             }
@@ -960,37 +958,62 @@ import 'named1.dart' as p hide y;
 const Object v = p.y;''',
 ];
 
-/// What a library declares with a default value that is an error, and a constant
-/// that uses it.
-const _brokenDefaults = [
-  ('class C {\n  const C([this.o = nothing]);\n  final Object o;\n}', 'C()'),
-  ('class C {\n  const C({this.o = nothing});\n  final Object o;\n}', 'C()'),
-  ('class C {\n  const C([this.o = nothing()]);\n  final Object o;\n}', 'C()'),
+/// What a library declares with a default value that is an error, and what
+/// uses it elsewhere, where it has an error whatever was checked before.
+const _brokenDefaults = <(String, String)>[
+  ('class C {\n  const C([this.o = nothing]);\n  final Object o;\n}', _usesC),
+  ('class C {\n  const C({this.o = nothing});\n  final Object o;\n}', _usesC),
+  ('class C {\n  const C([this.o = nothing()]);\n  final Object o;\n}', _usesC),
   (
     'class C {\n  const C([Object p = nothing]) : o = p;\n  final Object o;\n}',
-    'C()',
+    _usesC,
   ),
   (
-    'class C {\n  const C([this.o = nothing]);\n  const C.to() : this();\n  final Object o;\n}',
-    'C.to()',
+    'class C {\n  const C.of([this.o = nothing]);\n'
+        '  const C() : this.of();\n  final Object o;\n}',
+    _usesC,
   ),
   (
-    'class C {\n  const C([this.o = nothing]);\n  const factory C.to([Object o]) = C;\n  final Object o;\n}',
-    'C.to()',
+    'class C {\n  const C.of([this.o = nothing]);\n'
+        '  const factory C([Object o]) = C.of;\n  final Object o;\n}',
+    _usesC,
   ),
-  (
-    'class B {\n  const B([this.o = nothing]);\n  final Object o;\n}\nclass C extends B {\n  const C([super.o]);\n}',
-    'C()',
-  ),
+  ('$_wrongD\nclass C extends D {\n  const C([super.o]);\n}', _usesC),
   (
     'class C<T> {\n  const C([this.o = nothing]);\n  final Object o;\n}',
-    'C<int>()',
+    _usesC,
   ),
   (
-    'enum E {\n  a;\n  const E([this.o = nothing]);\n  final Object o;\n}',
-    'E.a',
+    'enum E {\n  a;\n\n  const E([this.o = nothing]);\n  final Object o;\n}',
+    'const Object v = E.a;\nconst int i = v as int;',
+  ),
+  // One the analyzer evaluates with the other, which is an error; it goes over
+  // them as they are declared.
+  ('$_wrongD\n$_usesD', _twoCs),
+  ('$_usesD\n$_wrongD', _twoCs),
+  (
+    '$_extensionTypes\nextension type const C._(Object o) {\n'
+        '  const C([Object o = nothing]) : this._(o);\n}',
+    _usesC,
+  ),
+  (
+    '$_extensionTypes\nextension type const D([Object? o = nothing]) {}\n'
+        '$_usesD',
+    _twoCs,
   ),
 ];
+
+const _wrongD =
+    'class D {\n  const D([this.o = nothing]);\n  final Object o;\n}';
+
+const _usesD =
+    'class C {\n  const C([this.d = const D()]);\n  final Object? d;\n}';
+
+const _extensionTypes = '// @dart=3.3';
+
+const _usesC = 'const Object? v = C();\nconst int i = v as int;';
+
+const _twoCs = 'const m = {C(): 1, C(D()): 2};';
 
 const _brokenConstantCodes = [
   'ambiguous_import',

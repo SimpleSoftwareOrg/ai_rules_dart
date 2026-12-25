@@ -17,8 +17,9 @@ import 'package:analyzer/src/dart/analysis/library_context.dart'
     show LibraryContext;
 import 'package:analyzer/src/dart/analysis/library_graph.dart'
     show LibraryCycle;
+import 'package:analyzer/src/dart/constant/compute.dart' show computeConstants;
 import 'package:analyzer/src/dart/constant/evaluation.dart'
-    show ConstantEvaluationConfiguration, ConstantEvaluationEngine;
+    show ConstantEvaluationConfiguration;
 import 'package:analyzer/src/dart/element/element.dart'
     show
         ConstructorElementImpl,
@@ -91,28 +92,38 @@ void loadLibrary(AnalysisDriver driver, String path, {bool toResolve = false}) {
 /// [driver] just checked, the values they had if it was not checked.
 ///
 /// The check takes the value from a default value it found an error in. A
-/// constant that uses it elsewhere then gets null for it, and an error of its
-/// own where the type does not allow that; else it gets no value and no
-/// error. What a file is told must not depend on what was checked before it.
+/// constant that uses it later gets null for it: elsewhere, where that may be
+/// an error of its own, and in the default values checked after it, whose
+/// values are then wrong too. In a library that was not checked it gets no
+/// value and no error. What a file is told must not depend on what was checked
+/// before it.
 void restoreDefaultValues(AnalysisDriver driver, String path) {
   final LibraryElementImpl? library = driver.libraryContext.elementFactory
       .libraryOfUri(libraryOfFile(driver, path).file.uri);
   if (library == null) return;
-  for (final InterfaceElementImpl element
-      in library.children.whereType<InterfaceElementImpl>()) {
-    for (final ConstructorElementImpl constructor in element.constructors) {
-      if (!constructor.isConst) continue;
-      for (final FormalParameterElementImpl parameter
-          in constructor.formalParameters) {
-        if (parameter.evaluationResult != null) continue;
-        if (parameter.constantInitializer2 == null) continue;
-        ConstantEvaluationEngine(
-          declaredVariables: driver.declaredVariables,
-          configuration: ConstantEvaluationConfiguration(),
-        ).computeConstantValue(parameter);
-      }
+  final constructors = <ConstructorElementImpl>[
+    for (final InterfaceElementImpl element
+        in library.children.whereType<InterfaceElementImpl>())
+      for (final ConstructorElementImpl constructor in element.constructors)
+        if (constructor.isConst) constructor,
+  ];
+  bool isTaken(FormalParameterElementImpl parameter) =>
+      parameter.evaluationResult == null &&
+      parameter.constantInitializer2 != null;
+  if (!constructors.any((of) => of.formalParameters.any(isTaken))) return;
+  for (final constructor in constructors) {
+    constructor.isConstantEvaluated = false;
+    for (final FormalParameterElementImpl parameter
+        in constructor.formalParameters) {
+      parameter.evaluationResult = null;
     }
   }
+  computeConstants(
+    declaredVariables: driver.declaredVariables,
+    constants: constructors,
+    featureSet: library.featureSet,
+    configuration: ConstantEvaluationConfiguration(),
+  );
 }
 
 /// Has every [LettingGo] let go when it says so, whatever the process holds;
