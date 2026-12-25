@@ -1,4 +1,4 @@
-"""Analysis tests for `--@rules_dart//dart:shared_test_part` in `flutter_test`."""
+"""Analysis tests for `//flutter:flutter_test_part` and `@rules_dart//dart:shared_test_part` in `flutter_test`."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -15,6 +15,7 @@ load(
 visibility(["//flutter/tests/..."])
 
 _FLAG = str(Label("@rules_dart//dart:shared_test_part"))
+_NEW_FLAG = str(Label("//flutter:flutter_test_part"))
 _PART_ENV = "FLUTTER_TEST_PART"
 _TEST_DEP = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk"
 _SMALL63 = "//flutter/tests/shared_test_part_fixture/small63"
@@ -80,7 +81,12 @@ def _flag_off_lib_impl(ctx):
 
 _flag_off_lib_test = analysistest.make(
     _flag_off_lib_impl,
-    config_settings = {_FLAG: False},
+    config_settings = {_FLAG: False, _NEW_FLAG: False},
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+_new_flag_off_lib_test = analysistest.make(
+    _flag_off_lib_impl,
+    config_settings = {_NEW_FLAG: False},
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 
@@ -95,9 +101,13 @@ def _flag_off_flutter_test_impl(ctx):
         asserts.false(env, arg.startswith("--part"), "flag off passes no --part* arg: %s" % arg)
     part_outs = [f.basename for f in links[0].outputs.to_list() if f.basename.endswith(".part")]
     asserts.equals(env, [], part_outs, "flag off declares no .part output")
+    kernel_group = target[OutputGroupInfo].test_kernel.to_list()
+    asserts.equals(env, 1, len(kernel_group), "test_kernel holds one dill")
+    asserts.false(env, kernel_group[0].basename.endswith(".whole.dill"), "flag off reuses the single dill for test_kernel")
     return analysistest.end(env)
 
-_flag_off_flutter_test = analysistest.make(_flag_off_flutter_test_impl, config_settings = {_FLAG: False})
+_flag_off_flutter_test = analysistest.make(_flag_off_flutter_test_impl, config_settings = {_FLAG: False, _NEW_FLAG: False})
+_new_flag_off_flutter_test = analysistest.make(_flag_off_flutter_test_impl, config_settings = {_NEW_FLAG: False})
 
 def _small_lib_no_part_impl(ctx):
     env = analysistest.begin(ctx)
@@ -132,22 +142,48 @@ _big_lib_has_part_test = analysistest.make(
     config_settings = {_FLAG: True},
     extra_target_under_test_aspects = [_inspect_aspect],
 )
+_default_on_lib_test = analysistest.make(
+    _big_lib_has_part_impl,
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+_legacy_on_lib_test = analysistest.make(
+    _big_lib_has_part_impl,
+    config_settings = {_FLAG: True, _NEW_FLAG: False},
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
+def _assert_part_and_whole_links(env, target):
+    part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
+    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets FLUTTER_TEST_PART: %r" % part_env)
+    part_group = target[OutputGroupInfo].test_part.to_list()
+    asserts.equals(env, [], part_group, "test_part output group is always empty now that test_kernel is whole")
+    links = _link_actions(analysistest.target_actions(env))
+    asserts.equals(env, 2, len(links), "expected two DartKernelLink actions (parted test kernel and lazy whole test_kernel)")
+    part_links = [a for a in links if any([arg.startswith("--part") for arg in a.argv])]
+    whole_links = [a for a in links if not any([arg.startswith("--part") for arg in a.argv])]
+    asserts.equals(env, 1, len(part_links), "expected one DartKernelLink action with --part*")
+    asserts.equals(env, 1, len(whole_links), "expected one whole DartKernelLink action without --part*")
+    kernel_group = target[OutputGroupInfo].test_kernel.to_list()
+    asserts.equals(env, 1, len(kernel_group), "test_kernel holds one whole dill")
+    whole_dill = kernel_group[0]
+    asserts.true(env, whole_dill.basename.endswith(".whole.dill"), "test_kernel points to the whole dill: %s" % whole_dill.basename)
+    asserts.true(env, whole_dill in whole_links[0].outputs.to_list(), "whole link action produces test_kernel")
+    asserts.false(env, whole_dill in target[DefaultInfo].files.to_list(), "whole dill must not be in DefaultInfo.files")
+    asserts.false(env, whole_dill in target[DefaultInfo].default_runfiles.files.to_list(), "whole dill must not be in runfiles")
+    return part_links[0]
 
 def _picks_largest_dep_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
-    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets FLUTTER_TEST_PART: %r" % part_env)
-    part_group = target[OutputGroupInfo].test_part.to_list()
-    asserts.equals(env, 1, len(part_group), "test_part output group holds the .part file")
-    links = _link_actions(analysistest.target_actions(env))
-    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
-    inputs = [f.basename for f in links[0].inputs.to_list()]
+    part_link = _assert_part_and_whole_links(env, target)
+    inputs = [f.basename for f in part_link.inputs.to_list()]
     asserts.true(env, any([n.endswith("big70.flutter.part.dill") for n in inputs]), "test must pick the larger 70-source dep's part, got inputs: %s" % inputs)
     asserts.false(env, any([n.endswith("big64.flutter.part.dill") for n in inputs]), "test must not pick the smaller 64-source dep's part, got inputs: %s" % inputs)
     return analysistest.end(env)
 
 _picks_largest_dep_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True})
+_default_on_flutter_test = analysistest.make(_picks_largest_dep_impl)
+_legacy_on_flutter_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True, _NEW_FLAG: False})
 
 def _wrapper_dep_part_impl(ctx):
     env = analysistest.begin(ctx)
@@ -171,11 +207,8 @@ _wrapper_dep_part_test = analysistest.make(
 def _direct_beats_dep_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
-    part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
-    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets FLUTTER_TEST_PART: %r" % part_env)
-    links = _link_actions(analysistest.target_actions(env))
-    asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
-    inputs = [f.basename for f in links[0].inputs.to_list()]
+    part_link = _assert_part_and_whole_links(env, target)
+    inputs = [f.basename for f in part_link.inputs.to_list()]
     asserts.true(env, any([n.endswith("big64.flutter.part.dill") for n in inputs]), "direct 64-source part must win over bigger inherited 70-source dep_part, got: %s" % inputs)
     asserts.false(env, any([n.endswith("big70.flutter.part.dill") for n in inputs]), "bigger inherited dep_part must not beat direct part, got: %s" % inputs)
     return analysistest.end(env)
@@ -218,6 +251,7 @@ _dep_part_probe = rule(
     implementation = _dep_part_probe_impl,
     attrs = {
         "_shared_test_part": attr.label(default = Label("@rules_dart//dart:shared_test_part"), providers = [BuildSettingInfo]),
+        "_flutter_test_part": attr.label(default = Label("//flutter:flutter_test_part"), providers = [BuildSettingInfo]),
         "_windows_constraint": attr.label(default = "@platforms//os:windows"),
     },
 )
@@ -246,7 +280,7 @@ def _dep_part_unit_flag_off_impl(ctx):
     asserts.equals(env, None, c.flag_off_test, "shared_test_part returns None when flag is off")
     return analysistest.end(env)
 
-_dep_part_unit_flag_off_test = analysistest.make(_dep_part_unit_flag_off_impl, config_settings = {_FLAG: False})
+_dep_part_unit_flag_off_test = analysistest.make(_dep_part_unit_flag_off_impl, config_settings = {_FLAG: False, _NEW_FLAG: False})
 
 def _no_part_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -304,9 +338,10 @@ def _prebuilt_part_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
-    asserts.true(env, part_env != None and part_env.endswith(".part"), "prebuilt test sets FLUTTER_TEST_PART: %r" % part_env)
+    asserts.equals(env, None, part_env, "prebuilt test sets no FLUTTER_TEST_PART because test_kernel is whole and test_part is empty")
     runfiles = [f.basename for f in target[DefaultInfo].default_runfiles.files.to_list()]
-    asserts.true(env, any([n.endswith(".part") for n in runfiles]), "prebuilt test stages .part in runfiles: %s" % runfiles)
+    asserts.false(env, any([n.endswith(".part") for n in runfiles]), "prebuilt test stages no .part in runfiles: %s" % runfiles)
+    asserts.true(env, any([n.endswith(".whole.dill") for n in runfiles]), "prebuilt test runs the whole dill: %s" % runfiles)
     return analysistest.end(env)
 
 _prebuilt_part_test = analysistest.make(_prebuilt_part_impl, config_settings = {_FLAG: True})
@@ -518,6 +553,20 @@ def shared_test_part_test_suite(name):
         name = name + "_flag_off_lib",
         target_under_test = _BIG64,
     )
+    _new_flag_off_lib_test(
+        name = name + "_new_flag_off_lib",
+        target_under_test = _BIG64,
+    )
+    _default_on_lib_test(
+        name = name + "_default_on_lib",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _BIG64,
+    )
+    _legacy_on_lib_test(
+        name = name + "_legacy_on_lib",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _BIG64,
+    )
     _flag_off_lib_test(
         name = name + "_flag_off_wrap1",
         target_under_test = _WRAP1,
@@ -604,6 +653,20 @@ def shared_test_part_test_suite(name):
         name = name + "_flag_off_test",
         target_under_test = ":" + name + "_subject",
     )
+    _new_flag_off_flutter_test(
+        name = name + "_new_flag_off_test",
+        target_under_test = ":" + name + "_subject",
+    )
+    _default_on_flutter_test(
+        name = name + "_default_on_test",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_subject",
+    )
+    _legacy_on_flutter_test(
+        name = name + "_legacy_on_test",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_subject",
+    )
     _small_lib_no_part_test(
         name = name + "_small63_no_part",
         target_under_test = _SMALL63,
@@ -663,8 +726,14 @@ def shared_test_part_test_suite(name):
         name = name,
         tests = [
             ":" + name + "_flag_off_lib",
+            ":" + name + "_new_flag_off_lib",
+            ":" + name + "_default_on_lib",
+            ":" + name + "_legacy_on_lib",
             ":" + name + "_flag_off_wrap1",
             ":" + name + "_flag_off_test",
+            ":" + name + "_new_flag_off_test",
+            ":" + name + "_default_on_test",
+            ":" + name + "_legacy_on_test",
             ":" + name + "_small63_no_part",
             ":" + name + "_big64_has_part",
             ":" + name + "_base_pkg_no_part",

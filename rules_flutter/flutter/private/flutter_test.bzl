@@ -231,7 +231,7 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     # `flutter test` does not take either). Only the entry module reads them; the closure's modules
     # stay the ones every test and app shares.
     version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
-    base_dill, part = compile_flutter_modular_test_kernel(
+    base_dill, part, whole_kernel_dill = compile_flutter_modular_test_kernel(
         ctx,
         flutter_sdk_info,
         modular_tools,
@@ -245,6 +245,7 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     )
     return struct(
         kernel_dill = kernel_dill,
+        whole_kernel_dill = whole_kernel_dill,
         base_dill = base_dill,
         part = part,
     )
@@ -503,20 +504,21 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
             package_srcs = ctx.files.srcs,
         ),
         # The test's own build products, for `flutter_prebuilt_test` to run
-        # without compiling: `test_kernel` is exactly the test `.dill`,
+        # without compiling: `test_kernel` is always a whole test `.dill`
+        # (linked without any shared part; when the test itself uses a part, a
+        # second link action produces it only when this group is requested),
         # `test_base_kernel` the base dill it links against at run time
         # (empty when the kernel was compiled whole-program),
-        # `test_part` the shared part symlink or empty file it links against
-        # (empty when no shared part is used),
-        # `test_assets` its `flutter_assets/` tree, and `test_library_tags`
-        # the entrypoint's `@Tags` as a `{"tags": [...]}` JSON file, for
-        # `flutter_prebuilt_test`'s `library_tags`. A `filegroup` with
-        # `output_group` on one of these feeds the matching
+        # `test_part` always empty (kept so `flutter_prebuilt_test(part = [...])`
+        # targets keep working), `test_assets` its `flutter_assets/` tree, and
+        # `test_library_tags` the entrypoint's `@Tags` as a `{"tags": [...]}`
+        # JSON file, for `flutter_prebuilt_test`'s `library_tags`. A `filegroup`
+        # with `output_group` on one of these feeds the matching
         # `flutter_prebuilt_test` attr.
         OutputGroupInfo(
-            test_kernel = depset([artifacts.kernel_dill]),
+            test_kernel = depset([artifacts.whole_kernel_dill]),
             test_base_kernel = depset([artifacts.base_dill]) if artifacts.base_dill != None else depset(),
-            test_part = depset([artifacts.part]) if artifacts.part != None else depset(),
+            test_part = depset(),
             test_assets = depset([artifacts.flutter_assets]),
             test_library_tags = depset([runner.library_tags]),
             # The strict-layering check on `main`, `srcs` and every first-party
@@ -537,6 +539,7 @@ def _flutter_test_impl(ctx):
     kernel = _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets)
     artifacts = struct(
         kernel_dill = kernel.kernel_dill,
+        whole_kernel_dill = kernel.whole_kernel_dill,
         base_dill = kernel.base_dill,
         part = kernel.part,
         snapshot_dir = _test_snapshot_dir(ctx),
@@ -648,6 +651,14 @@ _TEST_ATTRS["_test_snapshot"] = attr.label(
     doc = "The //flutter:test_snapshot build setting: run from a core framework " +
           "snapshot on Linux and macOS instead of concatenating base_dill.",
     default = Label("//flutter:test_snapshot"),
+    providers = [BuildSettingInfo],
+)
+
+_TEST_ATTRS["_flutter_test_part"] = attr.label(
+    doc = "The //flutter:flutter_test_part build setting: whether `flutter_test` " +
+          "splits the shared part of its largest direct (or else inherited) " +
+          "dependency out of each test's linked kernel.",
+    default = Label("//flutter:flutter_test_part"),
     providers = [BuildSettingInfo],
 )
 

@@ -95,7 +95,7 @@ FlutterKernelModuleInfo = provider(
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
         "recipe_id": "The id of this target's recipe in `recipes`, or None.",
         "root_anchors": "list[File]: for a header-only module (`koutline == None`), at most one outline `File` per distinct `root.path` forwarded from its direct dependencies; empty for compiled modules (whose own `koutline` is their anchor).",
-        "dep_part": "struct or None: Experimental. The shared part (`part` or `dep_part`) with the most sources among this library's direct dependencies built in the same configuration. None when `//dart:shared_test_part` is off, on Windows, for `package:test` or a `package:flutter_test` base package, or when no direct dependency has one in this configuration. Optional: read with `getattr(..., None)`.",
+        "dep_part": "struct or None: The shared part (`part` or `dep_part`) with the most sources among this library's direct dependencies built in the same configuration. None when both `//flutter:flutter_test_part` and `@rules_dart//dart:shared_test_part` are off, on Windows, for `package:test` or a `package:flutter_test` base package, or when no direct dependency has one in this configuration. Optional: read with `getattr(..., None)`.",
     },
 )
 
@@ -587,9 +587,12 @@ _FLUTTER_TEST_BASE_PACKAGES = {
 }
 
 def _shared_test_part_enabled(ctx):
-    """Whether `//dart:shared_test_part` is present and enabled (False on older rules_dart)."""
-    flag = getattr(ctx.attr, "_shared_test_part", None)
-    return flag != None and flag[BuildSettingInfo].value
+    """Whether `//flutter:flutter_test_part` or `@rules_dart//dart:shared_test_part` is enabled."""
+    flutter_flag = getattr(ctx.attr, "_flutter_test_part", None)
+    dart_flag = getattr(ctx.attr, "_shared_test_part", None)
+    return (flutter_flag != None and flutter_flag[BuildSettingInfo].value) or (
+        dart_flag != None and dart_flag[BuildSettingInfo].value
+    )
 
 def _is_windows_target(ctx):
     windows = getattr(ctx.attr, "_windows_constraint", None)
@@ -1800,6 +1803,11 @@ def _module_aspect(extra_attrs):
                 default = Label("//flutter:test_snapshot"),
                 providers = [BuildSettingInfo],
             ),
+            "_flutter_test_part": attr.label(
+                doc = "The //flutter:flutter_test_part build setting: whether `flutter_test` splits the shared part of its largest direct (or else inherited) dependency out of each test's linked kernel.",
+                default = Label("//flutter:flutter_test_part"),
+                providers = [BuildSettingInfo],
+            ),
             "_test_snapshot_kind": attr.label(
                 doc = "The //flutter:test_snapshot_kind build setting: what the flutter_test framework snapshot holds.",
                 default = Label("//flutter:test_snapshot_kind"),
@@ -2097,9 +2105,11 @@ def compile_flutter_modular_test_kernel(
         (`app_version_outputs`), read by the entry module only, or None.
 
     Returns:
-      `(base_dill, part)`: the `base_dill` File from the transitive SDK packages
-      if present (or `None`), and the `.part` File when a shared part is used
-      (or `None`).
+      `(base_dill, part, whole_output)`: the `base_dill` File from the
+      transitive SDK packages if present (or `None`), the `.part` File when a
+      shared part is used (or `None`), and the whole-program kernel File (equal
+      to `output` when no part is used, or a separate file linked without the
+      part for the `test_kernel` output group).
     """
     sources = [
         struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap),
@@ -2142,7 +2152,14 @@ def compile_flutter_modular_test_kernel(
     )
     part = _shared_test_part(ctx, dep_infos)
     part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
-    return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = part, part_output = part_output)
+    base_dill, used_part = _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = part, part_output = part_output)
+    whole_output = output
+    if used_part != None:
+        # `test_kernel` is always a whole program (complete without a shared
+        # part); Bazel runs this second link only when that output group is built.
+        whole_output = ctx.actions.declare_file(ctx.label.name + ".whole.dill")
+        _link_flutter_test_entry_module(ctx, dep_kernels, entry, whole_output)
+    return base_dill, used_part, whole_output
 
 def flutter_closure_tracked(ctx):
     """Whether the closure of `module_deps_of(ctx)` holds `flutter`, and if so whether it tracks widget creation.

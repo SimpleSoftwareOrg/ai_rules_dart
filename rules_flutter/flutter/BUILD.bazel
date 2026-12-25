@@ -161,6 +161,30 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether the kernels that many `flutter_test` targets have in common are linked
+# once, as the shared part of a library, instead of into every test. On by
+# default. A `flutter_test` uses the part of the direct dependency with the most
+# own sources (or else the largest part passed on by a direct dependency), of
+# those with at least 64 that are built in the test's own configuration (one
+# that reads the test's own `defines` is not). The part is written only when a
+# test asks for it. It leaves out `package:test` and `package:flutter_test`'s
+# base packages, which do not pass a part on. A test keeps its whole program on
+# Windows, with `track_widget_creation = True`, when it does not reach the
+# shared files, and when no library in its dependency chain has a part built in
+# the test's own configuration. A `flutter_test`'s `test_kernel` output group
+# is always a whole program (linked by a second action only when requested), and
+# `test_part` is empty. To turn it off, put
+#   common --@rules_flutter//flutter:flutter_test_part=false
+# in `.bazelrc`. `@rules_dart//dart:shared_test_part` also turns it on.
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+bool_flag(
+    name = "flutter_test_part",
+    build_setting_default = True,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # What the snapshot of `:test_snapshot` holds. `compiled` is the framework with
 # its compiled code, so widget tests start faster. `core` is the framework
 # loaded, not compiled: less memory per running test and a faster, smaller

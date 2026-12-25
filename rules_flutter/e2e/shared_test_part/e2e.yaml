@@ -1,8 +1,15 @@
 schema: mivr-e2e-spec/1
-# `.bazelrc` turns on `--@rules_dart//dart:shared_test_part`.
+# Shared test part is on by default (`//flutter:flutter_test_part`).
 # Each test compares the `flavor()` and `version()` functions compiled into the
 # shared cycle (`big/lib/a20.dart`) with its own compile-time define and `version.txt`.
 commands:
+  - name: plain test runs without building whole test_kernel
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:fit_plain
+    min_tests_executed: 1
+  - name: whole test_kernel was not built by plain bazel test
+    os: [linux, macos]
+    run: bazel run //:check_no_whole
   - name: defines side by side, prebuilt test with part, and leaf test pass
     # The regex names the file that `check_base_packages` reads.
     run: bazel test --test_output=errors --remote_download_regex=.*flutter_base.keys //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test //:fit_prebuilt_test //:fit_wrap_prebuilt_test
@@ -13,11 +20,10 @@ commands:
   - name: the base of flutter_test holds the packages that a part leaves out
     os: [linux, macos]
     run: bazel run //:check_base_packages
-  - name: prebuilt test without part fails loudly
+  - name: prebuilt test without part passes because test_kernel is whole
     os: [linux, macos]
     run: bazel test --test_output=errors //:fit_prebuilt_no_part_test
-    expect:
-      non_zero: true
+    min_tests_executed: 1
   # Path mapping needs a sandbox, which Windows does not have.
   - name: defines side by side under path mapping pass
     os: [linux, macos]
