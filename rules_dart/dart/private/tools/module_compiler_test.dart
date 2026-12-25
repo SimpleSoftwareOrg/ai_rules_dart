@@ -3348,6 +3348,14 @@ void uPrint() {
 
     late List<int> passes;
 
+    /// How the worker's compiles of `kseq` went in groups (`--group-from-mb`):
+    /// how many groups there were, how many files were kept for the last, and
+    /// why the module was compiled whole after all, or null.
+    late List<({int groups, int last, String? whole})> grouped;
+
+    /// Whether each of the compiles of `kseq` began when a state had gone.
+    late List<bool> dropsFirst;
+
     /// Compiles `kseq`, every file below `kseq/lib`, against [deps], and again
     /// after each of [edits]: in a worker that keeps it from the first compile,
     /// and from scratch. Expects the same outputs, or that both fail, and
@@ -3357,6 +3365,7 @@ void uPrint() {
     Future<List<String>> compareEdits(
       List<void Function()> edits, {
       List<String> deps = const [],
+      List<String> digestDeps = const [],
       List<String> Function() options = _noOptions,
       List<String> flags = const ['--keep-module-min-sources=1'],
       int Function() shards = _shards,
@@ -3372,6 +3381,11 @@ void uPrint() {
           shards: shards(),
           inputs: {for (final dep in deps) dep: 'out/$dep.koutline'},
         ),
+        for (final dep in digestDeps) ...[
+          '--input-library-digests',
+          'out/$dep.koutline',
+          'out/$dep.klib',
+        ],
         '--output-env-record',
         '$out/kseq.env',
         ...options(),
@@ -3409,6 +3423,22 @@ void uPrint() {
         ).allMatches(worker.log))
           int.parse(match[1]!),
       ];
+      grouped = [
+        for (final RegExpMatch match in RegExp(
+          r'timing kept/kseq\.kmod .* groups=(\d+) last=(\d+)(.*)',
+        ).allMatches(worker.log))
+          (
+            groups: int.parse(match[1]!),
+            last: int.parse(match[2]!),
+            whole: RegExp('groups: ([^;]*)').firstMatch(match[3]!)?[1],
+          ),
+      ];
+      dropsFirst = [
+        for (final RegExpMatch match in RegExp(
+          r'timing kept/kseq\.kmod (.*?) compile=',
+        ).allMatches(worker.log))
+          match[1]!.contains(' drop='),
+      ];
       // Else a wrong error of the kept state would go by unseen.
       expect(worker.log, isNot(contains('Please report it')));
       return [
@@ -3418,6 +3448,562 @@ void uPrint() {
           if (match[2] != null) 'module-seeded' else match[1]!,
       ];
     }
+
+    group('compiles a large package in groups', () {
+      // Each file is a group, or a cycle of files.
+      const flags = ['--group-from-mb=0.000001', '--group-kb=0'];
+      const fresh = '--keep-module-min-sources=0';
+
+      Future<void> compare({
+        List<void Function()> edits = const [],
+        List<String> also = const [fresh, '--keep-edited-min-sources=0'],
+      }) async {
+        await compareEdits(edits, flags: [...flags, ...also]);
+      }
+
+      setUp(() {
+        _write('kseq/lib/base.dart', r'''
+class Base {
+  const Base(this.size);
+  final int size;
+  int twice() => size * 2;
+}
+
+mixin Loud on Base {
+  String shout() => 'loud ${twice()}';
+}
+
+const Base unit = Base(1);
+''');
+        _write('kseq/lib/mid.dart', '''
+import 'base.dart';
+
+class Mid extends Base with Loud {
+  const Mid([super.size = 3]);
+}
+
+const units = [unit, Mid()];
+''');
+        _write('kseq/lib/top.dart', '''
+import 'package:kseq/mid.dart';
+
+String top() => const Mid(4).shout() + units.map((u) => u.size).join();
+''');
+      });
+
+      test('each after those it imports', () async {
+        await compare();
+        expect(grouped, [(groups: 3, last: 0, whole: null)]);
+      });
+
+      test('and never divides an import cycle or a library and its '
+          'parts', () async {
+        _write('kseq/lib/base.dart', '''
+import 'top.dart' as next;
+
+part 'src/base_part.dart';
+
+${_text('kseq/lib/base.dart')}
+String around() => next.top();
+''');
+        _write('kseq/lib/src/base_part.dart', '''
+part of '../base.dart';
+
+int fromPart() => unit.size;
+''');
+        _write('kseq/lib/far.dart', '''
+import 'base.dart';
+
+int far() => fromPart();
+''');
+        await compare();
+        expect(grouped, [(groups: 2, last: 0, whole: null)]);
+      });
+
+      test('and writes a cycle in the order of its names', () async {
+        for (final (String name, String next) in const [
+          ('ring_1', 'ring_3'),
+          ('ring_3', 'ring_2'),
+          ('ring_2', 'ring_4'),
+          ('ring_4', 'ring_1'),
+        ]) {
+          _write('kseq/lib/$name.dart', '''
+import '$next.dart' as next;
+import 'base.dart';
+
+class In_$name extends Base {
+  const In_$name() : super(${name.length});
+  Object get next_ => const next.In_$next();
+}
+''');
+        }
+        await compare();
+        expect(grouped.single.whole, isNull);
+      });
+
+      test('and takes the library that a condition picks', () async {
+        _write('kseq/lib/cond.dart', '''
+import 'none.dart'
+    if (dart.library.js_interop) 'web.dart'
+    if (dart.library.io) 'base.dart';
+import 'mid.dart' if (FLAG) 'none.dart' as mid;
+
+const picked = [unit, mid.Mid()];
+''');
+        _write('kseq/lib/none.dart', 'const unit = 0;\n');
+        // No other file imports `zed`, which comes after this one by name.
+        _write('kseq/lib/by_value.dart', '''
+import 'none.dart' if (dart.library.io == 'true') 'zed.dart';
+
+const value = unit;
+''');
+        _write('kseq/lib/zed.dart', 'const unit = 26;\n');
+        await compareEdits(
+          const [],
+          flags: [...flags, fresh],
+          options: () => ['-DFLAG=true'],
+        );
+        expect(grouped, [(groups: 7, last: 0, whole: null)]);
+      });
+
+      test('those that lack something last, with what imports them', () async {
+        _write('kseq/lib/web.dart', "import 'dart:js_interop';\n");
+        _write('kseq/lib/uses_web.dart', "import 'web.dart';\n");
+        _write('kseq/lib/lacks.dart', "import 'absent.dart';\n");
+        _write('kseq/lib/lacks_part.dart', "part 'absent.g.dart';\n");
+        _write('kseq/lib/lost.dart', "part of 'nowhere.dart';\n");
+        _write('kseq/lib/unknown.dart', "import 'package:none/none.dart';\n");
+        await compare();
+        expect(grouped, hasLength(1));
+        expect(grouped.single.groups, 3);
+        expect(grouped.single.last, 6);
+        expect(grouped.single.whole, isNull);
+      });
+
+      test('with the messages of a compile at once for directives that cannot '
+          'be told', () async {
+        const broken = [
+          "import 'base.dart' if (foo;",
+          "import 'base.dart' if (foo);",
+          "import 'base.dart' if (foo == ) 'mid.dart';",
+          "import 'base.dart' if (foo) r;",
+          "export 'base.dart' if (;",
+          "import '::not a uri::';",
+          "import '",
+          'import r;',
+          'import ;',
+          "part ';",
+          "part '::not a uri::';",
+          'part;',
+        ];
+        await compare(
+          edits: [
+            for (final String directive in broken)
+              () =>
+                  _write('kseq/lib/broken.dart', '$directive\nint a() => 1;\n'),
+          ],
+        );
+        expect(grouped, hasLength(1 + broken.length));
+      });
+
+      test('and all of it at once when it has an error', () async {
+        await compare(
+          edits: [
+            () => _edit('kseq/lib/mid.dart', '= 3', "= 'three'"),
+            () => _edit('kseq/lib/mid.dart', "= 'three'", '= 5'),
+          ],
+        );
+        expect(grouped, hasLength(3));
+        expect(grouped[1].whole, startsWith('an error ('));
+        expect([grouped[0].whole, grouped[2].whole], [null, null]);
+      });
+
+      test('however far into a file its directives go', () async {
+        // The first look at a file ends after 4096 bytes: in a word, a string,
+        // a comment or a block, each in turn. No other file imports `use`, so
+        // that a file whose import went unseen would come before it.
+        const body = '''
+@Deprecated('x')
+library;
+
+import 'dart:async' show Zone; /* é */
+import 'use.dart' show used;
+
+void main() { if (true) { used(Zone.current); } }
+''';
+        for (var i = 0; i <= body.length; i++) {
+          final String before = '//'.padRight(4095 - i);
+          _write('kseq/lib/cut/at$i.dart', '''
+$before
+${body.replaceAll("'use", "'use$i")}
+class K { String m() => '}'; }
+''');
+          _write('kseq/lib/cut/use$i.dart', 'void used(Object o) {}\n');
+        }
+        await compare();
+        expect(grouped, [
+          (groups: 3 + 2 * (body.length + 1), last: 0, whole: null),
+        ]);
+      });
+
+      // The tracker changes these classes after the types are inferred, which
+      // a later group would see.
+      test('but not one with classes that ask to be tracked', () async {
+        _write('kseq/lib/tracked.dart', """
+@pragma('track-creation-locations')
+class Left {}
+
+@pragma('track-creation-locations')
+class Right {}
+""");
+        _write('kseq/lib/user.dart', """
+import 'tracked.dart';
+
+final both = [Left(), Right()];
+void add() => both.add('neither');
+""");
+        await compareEdits(
+          const [],
+          flags: [...flags, fresh],
+          options: () => ['--track-widget-creation'],
+        );
+        expect(
+          grouped.single.whole,
+          'package:kseq/tracked.dart cannot be kept',
+        );
+      });
+
+      test('and takes over default values of a group before', () async {
+        _write('kseq/lib/api.dart', '''
+class Pad {
+  const Pad(this.value);
+
+  final int value;
+}
+
+class Api {
+  Api([this.pad = const Pad(1)]);
+  factory Api.other([Pad pad]) = Api;
+
+  int call({Pad pad = const Pad(2)}) => pad.value;
+  int get after => 1;
+  final Pad pad;
+  int before = 0;
+}
+
+mixin Marked {
+  final pads = [const Pad(3)];
+  Pad mark([Pad pad = const Pad(4)]) => pad;
+}
+''');
+        _write('kseq/lib/user.dart', '''
+import 'api.dart';
+
+class Fake implements Api {
+  noSuchMethod(Invocation invocation) => null;
+}
+
+class Sub extends Api with Marked {
+  Sub([super.pad]);
+}
+
+class Mixed = Api with Marked;
+typedef Alias<T> = Api;
+final makers = [Api.new, Api.other, Mixed.new, Alias<int>.other];
+
+int inUser() {
+  return 0;
+}
+''');
+        await compare();
+        expect(grouped, [(groups: 5, last: 0, whole: null)]);
+      });
+
+      test('and mixes in what a group before lowered', () async {
+        _write('kseq/lib/mixins.dart', '''
+import 'dart:ffi';
+
+int answer(int x) => x;
+
+mixin Native {
+  final callback = Pointer.fromFunction<Int32 Function(Int32)>(answer, 0);
+}
+
+class Fenced implements Finalizable {}
+
+mixin Fences {
+  int fence(Fenced fenced) => answer(1);
+}
+
+mixin Lowered<T> {
+  int late1() {
+    late final value = answer(1);
+    return value;
+  }
+
+  T cast(T? value) => value as T;
+  final first = (answer(1) as int?) as int;
+}
+
+mixin class Applied = Object with Lowered<int>;
+''');
+        _write('kseq/lib/old.dart', '''
+// @dart=2.19
+class Old {
+  int cast(int? value) => value as int;
+}
+''');
+        for (final (int i, String mixin) in const [
+          'Native',
+          'Fences',
+          'Lowered<String>',
+          'Applied',
+        ].indexed) {
+          _write(
+            'kseq/lib/user$i.dart',
+            "import 'mixins.dart';\n\nclass User with $mixin {}\n",
+          );
+        }
+        _write(
+          'kseq/lib/user_old.dart',
+          "// @dart=2.19\nimport 'old.dart';\n\nclass User with Old {}\n",
+        );
+        await compare();
+        expect(grouped, [(groups: 10, last: 0, whole: null)]);
+      });
+
+      test('and names what an early group alone used', () async {
+        for (final name in ['khid', 'kdep', 'kfar', 'kidle']) {
+          _write('$name/lib/$name.dart', '''
+class In_$name {
+  const In_$name(this.value);
+  final int value;
+}
+
+const from_$name = In_$name(1);
+''');
+          _compile(_digestArgs(name));
+        }
+        // A constant in a body, of a class in a module that no import names.
+        _write('kfar/lib/kfar.dart', '''
+import 'package:khid/khid.dart' as hidden;
+
+const from_kfar = hidden.from_khid;
+''');
+        _compile(_digestArgs('kfar', deps: ['khid']));
+        // And one whose super class has its constructor in such a module.
+        _write('ksup/lib/ksup.dart', '''
+class In_ksup {
+  const In_ksup();
+  final int value = 42;
+}
+''');
+        _compile(_digestArgs('ksup'));
+        _write('kdep/lib/kdep.dart', '''
+import 'package:ksup/ksup.dart';
+
+class In_kdep extends In_ksup {
+  const In_kdep();
+}
+
+const from_kdep = 1;
+''');
+        _compile(_digestArgs('kdep', deps: ['ksup']));
+        _write('kseq/lib/base.dart', '''
+import 'package:kdep/kdep.dart';
+import 'package:kfar/kfar.dart' as far;
+
+const from = [from_kdep, bool.fromEnvironment('FLAG')];
+Object base() =>
+    const [far.from_kfar, In_kdep(), String.fromEnvironment('NAME')];
+class Base {
+  const Base(this.size);
+  final int size;
+  int twice() => size * 2;
+}
+
+mixin Loud on Base {}
+
+const Base unit = Base(1);
+''');
+        _write('kseq/lib/top.dart', '''
+import 'mid.dart';
+
+const top = [units, int.fromEnvironment('TOP')];
+''');
+        const deps = ['kdep', 'kfar', 'khid', 'ksup', 'kidle'];
+        for (final (String keep, bool digests) in const [
+          ('--keep-module-min-sources=1', false),
+          (fresh, false),
+          (fresh, true),
+        ]) {
+          await compareEdits(
+            [
+              () => _write('kseq/lib/more.dart', "import 'top.dart';\n"),
+              () => _edit('kseq/lib/top.dart', '[units', '[1, units'),
+            ],
+            deps: deps,
+            digestDeps: digests ? deps : const [],
+            flags: [...flags, keep],
+            options: () => ['-DFLAG=true', '-DNAME=x'],
+          );
+          expect(grouped, isNotEmpty);
+          expect(grouped.map((e) => e.whole).toSet(), {null});
+          expect(_text('cold/kseq.unused'), contains('kidle'));
+          expect(_text('cold/kseq.env'), contains('NAME'));
+          // Bazel would not compile again when what is unused changes.
+          for (final used in ['khid', 'ksup']) {
+            expect(
+              _text('cold/kseq.unused'),
+              isNot(contains(digests ? '$used.dart' : used)),
+            );
+          }
+          expect(
+            _text('cold/kseq.unused'),
+            digests ? contains('.names') : isNot(contains('.names')),
+          );
+          _edit('kseq/lib/top.dart', '[1, units', '[units');
+          File('${_ws.path}/kseq/lib/more.dart').deleteSync();
+        }
+      });
+
+      test('and all of it at once when a class takes native members from a '
+          'mixin', () async {
+        _write('kseq/lib/native.dart', '''
+import 'dart:ffi';
+
+base mixin Sized {
+  @Native<Int32 Function(Handle)>(symbol: 'size')
+  external int size();
+}
+''');
+        _write('kseq/lib/sized.dart', '''
+import 'native.dart';
+
+base class User with Sized {}
+''');
+        await compare();
+        expect(grouped.single.whole, contains('native.dart cannot be kept'));
+      });
+
+      test('in a worker that compiled another package before', () async {
+        final _Worker worker = await _Worker.start(
+          flags: ['--worker-timing', ...flags, fresh],
+        );
+        _write('kdep/lib/kdep.dart', 'class Dep {}\n');
+        for (final name in ['kdep', 'kseq']) {
+          final ({int exitCode, String output}) result = await worker.request(
+            _digestArgs(name),
+          );
+          expect(result.exitCode, 0, reason: result.output);
+        }
+        expect(await worker.close(), 0);
+        expect(worker.log, contains(' groups=3 last=0'));
+        _compile(_digestArgs('kseq', out: 'cold'));
+        for (final tree in ['kseq.kmod', 'kseq.koutline', 'kseq.klib']) {
+          expect(_sameTree('cold/$tree', 'out/$tree'), isTrue, reason: tree);
+        }
+      });
+
+      test('and then keeps it for the edits', () async {
+        final List<String> states = await compareEdits(
+          [
+            () => _edit('kseq/lib/base.dart', '* 2', '* 3'),
+            () => _edit('kseq/lib/base.dart', 'Base(1)', 'Base(7)'),
+            () => _edit('kseq/lib/mid.dart', '= 3', '= 4'),
+            () => _write('kseq/lib/new.dart', "import 'top.dart';\n"),
+          ],
+          flags: [...flags, '--keep-module-min-sources=1'],
+        );
+        expect(states, [
+          'module-fresh',
+          for (var i = 0; i < 4; i++) 'module-kept',
+        ]);
+        expect(grouped, [(groups: 3, last: 0, whole: null)]);
+      });
+
+      test('and keeps the bodies that an edit in an import cycle '
+          'needs', () async {
+        _write('kseq/lib/ping.dart', '''
+import 'pong.dart';
+
+int ping(int n, [List<int>? seen]) {
+  seen?.add(n);
+  return n > 0 ? pong(n - 1, seen) : 1;
+}
+''');
+        _write('kseq/lib/pong.dart', '''
+import 'ping.dart';
+
+int pong(int n, [List<int>? seen]) {
+  seen?.add(n);
+  return n > 0 ? ping(n - 1, seen) : 2;
+}
+''');
+        // In the last group, whose bodies stay.
+        _write('kseq/lib/uses_ping.dart', "import 'ping.dart';\n");
+        final List<String> states = await compareEdits(
+          [
+            () => _edit('kseq/lib/ping.dart', ': 1', ': 3'),
+            () => _edit('kseq/lib/ping.dart', ': 3', ': 4'),
+            () => _edit('kseq/lib/pong.dart', ': 2', ': 5'),
+          ],
+          flags: [...flags, '--keep-module-min-sources=1'],
+        );
+        expect(states, [
+          'module-fresh',
+          for (var i = 0; i < 3; i++) 'module-kept',
+        ]);
+        expect(grouped, [(groups: 5, last: 0, whole: null)]);
+      });
+
+      test('and lets the shared state go before the first edit', () async {
+        for (final (String size, Matcher drops) in [
+          ('0.000001', contains(true)),
+          ('50', isNot(contains(true))),
+        ]) {
+          await compareEdits(
+            [
+              () => _edit('kseq/lib/base.dart', 'size * 2', 'size * 3'),
+              () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 2'),
+            ],
+            flags: [
+              '--group-from-mb=$size',
+              fresh,
+              '--keep-edited-min-sources=1',
+            ],
+          );
+          expect(dropsFirst, drops, reason: size);
+        }
+      });
+
+      test('when an edit takes it over the limit, and whole when one takes it '
+          'back', () async {
+        final much = '// ${'much ' * 1000}\n';
+        for (final (List<String> keep, List<int> groups) in const [
+          ([fresh, '--keep-edited-min-sources=0'], [4, 4]),
+          // The first edit gives the module a state of its own.
+          ([fresh, '--keep-edited-min-sources=1'], [4]),
+          (['--keep-module-min-sources=1'], []),
+        ]) {
+          await compareEdits(
+            [
+              () => _write('kseq/lib/more.dart', much),
+              () => _edit('kseq/lib/base.dart', 'size * 2', 'size * 3'),
+              () => File('${_ws.path}/kseq/lib/more.dart').deleteSync(),
+              () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 2'),
+            ],
+            flags: ['--group-from-mb=0.004', '--group-kb=0', ...keep],
+          );
+          expect([for (final e in grouped) e.groups], groups, reason: '$keep');
+        }
+      });
+
+      test('but not with --group-from-mb=0', () async {
+        await compareEdits(const [], flags: ['--group-from-mb=0', fresh]);
+        expect(grouped, isEmpty);
+      });
+    });
 
     // What the kept state says is wrong counts only when all of the module says
     // so too: what is overlooked in a library the front end reuses must not fail
@@ -4600,6 +5186,17 @@ import 'api""");
         expect(_text('kept/kseq.env'), contains('FLAG'));
       });
 
+      test('an edit that ends a read of the environment and leaves its library '
+          'out', () async {
+        const reads = "const read = bool.fromEnvironment('FLAG');\n";
+        _write('kseq/lib/reader.dart', reads);
+        final List<String> states = await compareEdits([
+          () => _write('kseq/lib/reader.dart', "import 'dart:js_interop';\n"),
+          () => _write('kseq/lib/reader.dart', reads),
+        ], options: () => ['-DFLAG=true']);
+        expect(states, hasLength(3));
+      });
+
       test('a dependency that only a new signature names, with a closed '
           'outline', () async {
         const closed = ['--write-closure'];
@@ -5132,14 +5729,21 @@ base class User with Sized {}
     int setting(String name, int otherwise) =>
         int.tryParse(Platform.environment[name] ?? '') ?? otherwise;
 
-    Future<void> compareSeries(int seed) async {
+    Future<void> compareSeries(int seed, {bool inGroups = false}) async {
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(seed, setting('RDF_EDIT_LIBS', 60));
       final _Worker worker = await _Worker.start(
         flags: [
           '--worker-timing',
-          '--keep-module-min-sources=0',
-          '--keep-edited-min-sources=1',
+          if (inGroups) ...[
+            '--group-from-mb=0.001',
+            '--group-kb=8',
+            '--keep-module-min-sources=0',
+            '--keep-edited-min-sources=0',
+          ] else ...[
+            '--keep-module-min-sources=0',
+            '--keep-edited-min-sources=1',
+          ],
         ],
       );
       var before = <String, String>{};
@@ -5231,7 +5835,18 @@ base class User with Sized {}
         'edits seed=$seed steps=$steps compared, from a kept state: '
         '${all.where((state) => state == 'module-kept').length}',
       );
-      expect(all, contains('module-kept'));
+      if (inGroups) {
+        final int whole = RegExp('reason=groups:')
+            .allMatches(worker.log)
+            .length;
+        final int started = RegExp(r' groups=(?:[2-9]|\d\d+) ')
+            .allMatches(worker.log)
+            .length;
+        stderr.writeln('in groups: $started, then whole: $whole');
+        expect(started - whole, greaterThan(steps ~/ 2));
+      } else {
+        expect(all, contains('module-kept'));
+      }
     }
 
     final int only = setting('RDF_EDIT_SEED', 0);
@@ -5241,6 +5856,10 @@ base class User with Sized {}
         'edits, seed $seed (RDF_EDIT_SEED, RDF_EDIT_STEPS, '
         'RDF_EDIT_LIBS)',
         () => compareSeries(seed),
+      );
+      test(
+        'and one that compiles the package in groups each time, seed $seed',
+        () => compareSeries(seed, inGroups: true),
       );
     }
   });

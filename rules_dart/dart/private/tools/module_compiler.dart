@@ -81,6 +81,13 @@
 // two requests in a row differ in its own sources only, so a build that
 // compiles each module once keeps none (see `ModuleEdits`).
 //
+// A module of `--group-from-mb=N` megabytes of source or more (0 for none;
+// default 50, and 75 for one the worker keeps) compiles in groups of about `--group-kb=N`, each after what it
+// imports, and gives the bytes that a compile of the whole gives: of a group
+// that is written the worker holds the outline only. An import cycle is never
+// divided. When something does not go by groups, an error among them, the
+// module compiles whole (see `Compiler._compileGroups`).
+//
 // A request whose compile throws (an internal error of the front end, not a
 // diagnostic) is compiled once more from a fresh state, so a build never
 // fails on a state the worker kept; a retry that succeeds is reported on
@@ -112,6 +119,8 @@ import 'package:_fe_analyzer_shared/src/parser/top_level_parser.dart'
     show TopLevelParser;
 import 'package:_fe_analyzer_shared/src/scanner/scanner.dart' show scan;
 import 'package:_fe_analyzer_shared/src/scanner/token.dart' show Token;
+import 'package:_fe_analyzer_shared/src/util/libraries_specification.dart'
+    show Importability;
 import 'package:build_integration/file_system/multi_root.dart';
 import 'package:front_end_compat/front_end_compat.dart';
 import 'package:front_end/src/api_prototype/file_system.dart';
@@ -142,6 +151,7 @@ import 'lib/worker_timing.dart';
 import 'library_names.dart';
 import 'module_closure.dart';
 import 'module_env.dart';
+import 'module_groups.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
 import 'module_prebuilt.dart';
@@ -918,6 +928,16 @@ bool _hasAwaitFor(Library library) {
   return finder.found;
 }
 
+class _AllNodes extends RecursiveVisitor {
+  final Set<TreeNode> nodes = Set.identity();
+
+  @override
+  void defaultTreeNode(TreeNode node) {
+    nodes.add(node);
+    super.defaultTreeNode(node);
+  }
+}
+
 class _AwaitForFinder extends RecursiveVisitor {
   bool found = false;
 
@@ -1059,6 +1079,9 @@ class Compiler {
     int moduleKbPerSource = defaultModuleKbPerSource,
     this.bundleMinKernels = _defaultBundleMinKernels,
     this.bundleKernels = _defaultBundleKernels,
+    this.groupFromBytes = defaultGroupFromMb << 20,
+    this.groupKeptFromBytes = defaultGroupKeptFromMb << 20,
+    this.groupBytes = defaultGroupKb << 10,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
        _modules = ModuleLru<_ModuleState>(
          (moduleBudgetMb ??
@@ -1107,6 +1130,18 @@ class Compiler {
   /// how many consecutive kernels a bundle holds.
   final int bundleMinKernels;
   final int bundleKernels;
+
+  /// From how many bytes of source on a library module is compiled in groups
+  /// (`--group-from-mb=N`; 0 never does), and how large a group is
+  /// (`--group-kb=N`). See [_compileGroups]. One that the worker keeps has a
+  /// default of its own: the bodies it keeps leave less to win, for the same
+  /// time.
+  final int groupFromBytes;
+  static const defaultGroupFromMb = 50;
+  final int groupKeptFromBytes;
+  static const defaultGroupKeptFromMb = 75;
+  final int groupBytes;
+  static const defaultGroupKb = 16 << 10;
 
   /// The fewest sources a library module has for the worker to keep it
   /// (`--keep-module-min-sources=N`; 0 keeps none). See [_ModuleState].
@@ -1792,14 +1827,15 @@ class Compiler {
     Request request,
     Map<String, Uint8List> digests,
     StringBuffer log,
-    _Mode mode,
-  ) {
+    _Mode mode, {
+    bool inGroups = true,
+  }) {
     _envReads = EnvReads();
     _keptErrors = null;
     // The front end prints when it resets its state. In a worker, stdout
     // is the protocol's channel, so a print goes to the log instead.
     return runZoned(
-      () => _compile(request, digests, log, mode: mode),
+      () => _compile(request, digests, log, mode: mode, inGroups: inGroups),
       zoneSpecification: ZoneSpecification(
         print: (_, _, _, String line) => log.writeln(line),
       ),
@@ -1829,6 +1865,7 @@ class Compiler {
       // The state all modules share has the dependencies loaded. A worker for
       // big modules has none.
       _keepsFirst(request) ? _Mode.auto : _Mode.shared,
+      inGroups: false,
     );
     _timing
       ?..fact('state', 'module-kept')
@@ -1932,6 +1969,7 @@ class Compiler {
     Map<String, Uint8List> digests,
     StringBuffer log, {
     _Mode mode = _Mode.auto,
+    bool inGroups = true,
   }) async {
     final Uri base = Uri.base;
     final Uri platform = _fileUri(r.platform!, base);
@@ -2166,6 +2204,20 @@ class Compiler {
       }
     }
     timing?.lap('read');
+    if (moduleId != null &&
+        module == null &&
+        seedFrom == null &&
+        (_served[stateKey]?.contains(r.output) ?? false) &&
+        _isLarge(r, groupFromBytes)) {
+      // The shared state holds the module too: when that is much, it goes
+      // before the module is compiled into a state of its own, not after.
+      _drop(
+        stateKey,
+        'module-edited: it held a module that now has a state of its own',
+      );
+      compactHeap();
+      timing?.lap('drop');
+    }
     if (moduleId == null) {
       if (_states.containsKey(stateKey)) {
         if (_poisoned.contains(stateKey)) {
@@ -2243,6 +2295,20 @@ class Compiler {
     }
     // The state of a module that starts over, for its second pass.
     fe.InitializedCompilerState? started;
+    // Whether [module] is what [_compileGroups] made of most of the module.
+    var grouped = false;
+
+    /// Compiles the module once more, from a fresh state.
+    Future<int> startOver(String reason) {
+      if (moduleId case final String id when !grouped) {
+        _dropModule(id, reason);
+      } else {
+        _drop(stateKey, reason);
+      }
+      // Without what the module that goes away read in an earlier compile.
+      _envReads = EnvReads();
+      return _compile(r, digests, log, mode: mode, inGroups: !grouped);
+    }
 
     while (true) {
       final out = StringBuffer();
@@ -2256,12 +2322,7 @@ class Compiler {
           : [for (final Uri dill in outlines) kept?.workerInputCache?[dill]];
       final fe.InitializedCompilerState state;
       if (module != null) {
-        state = _reuseModule(
-          module.state,
-          fileSystem,
-          newTarget(),
-          outlines,
-        );
+        state = _reuseModule(module.state, fileSystem, newTarget(), outlines);
         changed.forEach(state.incrementalCompiler!.invalidate);
         timing?.fact('changed', changedSources);
       } else {
@@ -2336,32 +2397,44 @@ class Compiler {
       };
       final compiler = state.incrementalCompiler!;
       final target = state.options.target! as _ReusedAsWritten;
-      target.keepsLibraries = moduleId != null;
+      target.keepsLibraries = moduleId != null || grouped;
+      if (module == null && leftOut.isEmpty && inGroups && !r.entry) {
+        final List<List<Uri>> groups = await _groupsOf(
+          r,
+          state,
+          entryPoints,
+          platform,
+          fileSystem,
+          keep: moduleId != null,
+        );
+        if (groups.isNotEmpty) {
+          grouped = true;
+          _keptErrors = {};
+          try {
+            module = await _compileGroups(
+              r,
+              state,
+              groups,
+              errors,
+              keep: moduleId != null,
+              key: moduleKey ?? '',
+              sources: sourceDigests ?? const {},
+            );
+          } on _NotInGroups catch (e) {
+            return await startOver('groups: ${e.reason}');
+          }
+          timing?.lap('grouped');
+        }
+      }
       if (module != null) target.showAsWritten(module.libraries);
-      final IncrementalCompilerResult result;
       // The libraries the front end reuses read the environment in the
       // compiles that built them, which the kept module recorded.
       if (module != null) _envReads.add(module.env);
-      final RecordingDefines? recorder = _recorder(state);
-      if (recorder == null) _envReads.all = true;
-      recorder
-        ?..read.clear()
-        ..codeRead.clear()
-        ..all = false
-        ..armed = true;
+      final IncrementalCompilerResult result;
       try {
-        result = await compiler.computeDelta(
-          entryPoints: entryPoints,
-          fullComponent: true,
-          trackNeededDillLibraries: true,
-        );
+        result = await _computeDelta(state, entryPoints);
       } finally {
-        target.showAsCompiled();
         state.options.onDiagnostic = null;
-        if (recorder != null) {
-          recorder.armed = false;
-          _envReads.addRecorded(recorder);
-        }
       }
       timing?.lap('compile');
       final Component component = result.component;
@@ -2403,12 +2476,10 @@ class Compiler {
             library,
             fileOf,
           ).any((Uri u) => changed.contains(_collapseSlashes(u)))) {
-            _dropModule(
-              moduleId!,
+            return await startOver(
               'reused-wrong: the front end reused a library whose source '
               'changed; compiled again from a fresh state',
             );
-            return await _compile(r, digests, log);
           }
         }
         // Each source is in a library, is left out or is a dependency's; and what
@@ -2423,8 +2494,7 @@ class Compiler {
         }.difference(placed).difference(gone);
         lost.removeAll(await _ofDependencies(lost, state, outlines));
         if (gone.any(placed.contains) || lost.isNotEmpty) {
-          _dropModule(moduleId!, _leftOutReason);
-          return await _compile(r, digests, log);
+          return await startOver(_leftOutReason);
         }
         // A file that is a part of two libraries is an error, which the front end
         // does not find when it reused one of them.
@@ -2432,12 +2502,10 @@ class Compiler {
         for (final Library library in own) {
           for (final Uri part in _filesOf(library, fileOf).skip(1)) {
             if (parts.add(_collapseSlashes(part))) continue;
-            _dropModule(
-              moduleId!,
+            return await startOver(
               'part-of-two: $part is a part of two libraries; compiled again '
               'from a fresh state',
             );
-            return await _compile(r, digests, log);
           }
         }
         _carryMetadata(component, module.metadata, module.libraries, reused);
@@ -2472,7 +2540,8 @@ class Compiler {
         _reportUndeclared(r, undeclared, depLeftOut).forEach(log.writeln);
         return 1;
       }
-      if (r.checkImports && (module != null || leftOut.isEmpty)) {
+      // A module in groups was checked in its first pass, as one from scratch.
+      if (r.checkImports && (module != null && !grouped || leftOut.isEmpty)) {
         final List<String> violations = await _layering(r, own, fileSystem);
         if (violations.isNotEmpty) {
           violations.forEach(log.writeln);
@@ -2501,8 +2570,7 @@ class Compiler {
         if (bad == null && module != null) {
           // The error is in a file that no library has, as when a file becomes a
           // part of a library that is left out.
-          _dropModule(moduleId!, _leftOutReason);
-          return await _compile(r, digests, log);
+          return await startOver(_leftOutReason);
         }
         if (bad == null) {
           log.write(out);
@@ -2517,9 +2585,10 @@ class Compiler {
           }
           return 1;
         }
-        if (bad.isNotEmpty && module != null) {
-          _dropModule(moduleId!, _leftOutReason);
-          return await _compile(r, digests, log);
+        if (bad.isNotEmpty &&
+            module != null &&
+            (!grouped || bad.keys.any(module.libraries.contains))) {
+          return await startOver(_leftOutReason);
         }
         // A library that was left out stays out, and each pass leaves out one
         // more at least, so there are no more passes than libraries. What is
@@ -2566,7 +2635,23 @@ class Compiler {
             for (final Library library in own)
               if (!leftOut.containsKey(library.importUri)) library.importUri,
           ]..sort((a, b) => '$a'.compareTo('$b'));
-          if (entryPoints.isNotEmpty) continue;
+          if (entryPoints.isNotEmpty) {
+            if (grouped) {
+              for (final _LeftOut library in leftOut.values) {
+                gone.addAll(library.files.map(_collapseSlashes));
+              }
+              for (final Library library in own) {
+                if (bad.containsKey(library)) continue;
+                gone.removeAll(_filesOf(library, fileOf).map(_collapseSlashes));
+              }
+              // The groups stay; the rest is compiled again without these.
+              for (final library in own) {
+                if (module!.libraries.contains(library)) continue;
+                state.incrementalCompiler!.invalidate(library.importUri);
+              }
+            }
+            continue;
+          }
           // Nothing is kept: the module is empty.
           await _write(r, component, [], leftOut, fileSystem, fileOf);
           _writeUnused(r, const []);
@@ -2644,9 +2729,8 @@ class Compiler {
       var constantClasses = const <Library>{};
       // What the walk and the scan below find in a library, for a kept
       // module: a library its next compile reuses finds the same.
-      final Map<Library, _LibraryUses>? usesOf = moduleId != null
-          ? Map.identity()
-          : null;
+      final Map<Library, _LibraryUses>? usesOf =
+          module != null || moduleId != null ? Map.identity() : null;
       _LibraryUses? usesIn(Library library) => usesOf == null
           ? null
           : (usesOf[library] ??=
@@ -2808,26 +2892,33 @@ class Compiler {
             )
           : null;
       _Written? written;
-      await compiler.context.runInContext((_) async {
-        _makeStable(component, compiled, fileOf);
-        if (!r.entry) component.setMainMethodAndMode(null, true);
-        if (linkedMainProcedure != null) {
-          component.setMainMethodAndMode(linkedMainProcedure.reference, true);
-        }
-        written = await _write(
-          r,
-          component,
-          own,
-          leftOut,
-          fileSystem,
-          fileOf,
-          linkedImports: [if (linkedMain != null) _key(linkedMain.fileUri, r)],
-          previous: module?.written,
-          reused: reused,
-          keep: moduleId != null,
-          closure: closure,
-        );
-      });
+      try {
+        await compiler.context.runInContext((_) async {
+          _makeStable(component, compiled, fileOf);
+          if (!r.entry) component.setMainMethodAndMode(null, true);
+          if (linkedMainProcedure != null) {
+            component.setMainMethodAndMode(linkedMainProcedure.reference, true);
+          }
+          written = await _write(
+            r,
+            component,
+            own,
+            leftOut,
+            fileSystem,
+            fileOf,
+            linkedImports: [
+              if (linkedMain != null) _key(linkedMain.fileUri, r),
+            ],
+            previous: module?.written,
+            reused: reused,
+            keep: moduleId != null,
+            closure: closure,
+            stripped: module?.stripped ?? const {},
+          );
+        });
+      } on _NotInGroups catch (e) {
+        return await startOver('groups: ${e.reason}');
+      }
       if (moduleKey != null &&
           (own.any(
                 (state.options.target! as _ReusedAsWritten).hasExternalInMixin,
@@ -2951,6 +3042,7 @@ class Compiler {
             EnvReads()..add(_envReads),
             ownKey: ownKey ?? '',
             leftOut: leftOut,
+            stripped: module?.stripped ?? const {},
             seeded: module?.seeded ?? false,
             inputs: {
               for (final Uri dill in outlines) dill: inputDigests[dill]!,
@@ -2971,6 +3063,288 @@ class Compiler {
       timing?.lap('write');
       return 0;
     }
+  }
+
+  /// Whether the sources of [r] have [from] bytes or more, unless that is 0.
+  bool _isLarge(Request r, int from) {
+    if (from == 0) return false;
+    var bytes = 0;
+    for (final String path in r.inputSources) {
+      bytes += max(0, File(path).statSync().size);
+    }
+    return bytes >= from;
+  }
+
+  /// The groups to compile the sources [entryPoints] of [r] in, but for the
+  /// last: none for a module that is compiled whole.
+  Future<List<List<Uri>>> _groupsOf(
+    Request r,
+    fe.InitializedCompilerState state,
+    List<Uri> entryPoints,
+    Uri platform,
+    FileSystem fileSystem, {
+    required bool keep,
+  }) async {
+    final int from = keep ? groupKeptFromBytes : groupFromBytes;
+    if (_asked != null || !_isLarge(r, from)) return const [];
+    // The state may have compiled another package before, by whose packages file
+    // it would still translate.
+    await state.processedOpts.getUriTranslator(bypassCache: true);
+    final Uri Function(Uri) fileOf = await _fileOf(state);
+    final sources = <GroupSource>[];
+    for (final Uri uri in entryPoints) {
+      final FileSystemEntity file = fileSystem.entityForUri(fileOf(uri));
+      if (!await file.exists()) continue;
+      final Uint8List text = await file.readAsBytes();
+      sources.add((
+        uri: uri,
+        bytes: text.length,
+        directives: directivesOf(text),
+      ));
+    }
+    final inPlatform = <String, Library>{
+      for (final Library library
+          in state.workerInputCache![platform]!.component.libraries)
+        if (library.importUri.isScheme('dart')) library.importUri.path: library,
+    };
+    final Map<Uri, Uri> fromDill = state.libraryToInputDill!;
+    final (:List<List<Uri>> groups, :List<Uri> last) = groupSources(
+      sources,
+      groupBytes: groupBytes,
+      isThere: (Uri uri) => uri.isScheme('dart')
+          ? inPlatform[uri.path]?.importability == Importability.always
+          : fromDill.containsKey(uri),
+      valueOf: (String key) => key.startsWith('dart.library.')
+          ? (inPlatform[key.substring('dart.library.'.length)]
+                        ?.conditionalImportSupported ??
+                    false
+                ? 'true'
+                : null)
+          // The front end reads no other key here, not even a define.
+          : '',
+    );
+    _timing
+      ?..fact('groups', groups.length)
+      ..fact('last', last.length);
+    // The last group is compiled with the module.
+    if (last.isEmpty && groups.isNotEmpty) groups.removeLast();
+    return groups;
+  }
+
+  /// One compile of the front end that [state] holds, which notes what it reads
+  /// of the environment.
+  Future<IncrementalCompilerResult> _computeDelta(
+    fe.InitializedCompilerState state,
+    List<Uri> entryPoints,
+  ) async {
+    final RecordingDefines? recorder = _recorder(state);
+    if (recorder == null) _envReads.all = true;
+    recorder
+      ?..read.clear()
+      ..codeRead.clear()
+      ..all = false
+      ..armed = true;
+    try {
+      return await state.incrementalCompiler!.computeDelta(
+        entryPoints: entryPoints,
+        fullComponent: true,
+        trackNeededDillLibraries: true,
+      );
+    } finally {
+      (state.options.target! as _ReusedAsWritten).showAsCompiled();
+      if (recorder != null) {
+        recorder.armed = false;
+        _envReads.addRecorded(recorder);
+      }
+    }
+  }
+
+  /// Compiles [groups] of the module's sources one after another on [state],
+  /// so that the bodies of only one group are in memory at a time: the kernels
+  /// of a group are written, and its libraries reduced to their outline, which
+  /// is all that a library that imports them reads. The caller compiles the
+  /// rest as it does the edit of a kept module, and writes the bytes that a
+  /// compile of the whole module gives.
+  ///
+  /// To [keep] the state for the next edits, the libraries of an import cycle
+  /// keep their bodies: they share a kernel, so an edit of one writes them all.
+  ///
+  /// Throws [_NotInGroups] when a group cannot be compiled by itself: it has an
+  /// error, needs a file that is in no group before, or has a library that a
+  /// later one must not reuse (see [_ModuleState]).
+  Future<_ModuleState> _compileGroups(
+    Request r,
+    fe.InitializedCompilerState state,
+    List<List<Uri>> groups,
+    List<fe.CfeDiagnosticMessage> errors, {
+    required bool keep,
+    required String key,
+    required Map<String, String> sources,
+  }) async {
+    final target = state.options.target! as _ReusedAsWritten;
+    target.keepsLibraries = true;
+    final Map<Uri, Uri> fromDill = state.libraryToInputDill!;
+    final Uri Function(Uri) fileOf = await _fileOf(state);
+    final entryPoints = <Uri>[];
+    final Set<Library> libraries = Set.identity();
+    final Set<Library> stripped = Set.identity();
+    final needed = <Uri?>{};
+    final uses = Map<Library, _LibraryUses>.identity();
+    var metadata = <String, MetadataRepository<dynamic>>{};
+    _Written? written;
+    for (final List<Uri> group in groups) {
+      final Set<Uri> inGroup = group.map(_collapseSlashes).toSet();
+      entryPoints
+        ..addAll(group)
+        ..sort((a, b) => '$a'.compareTo('$b'));
+      target.showAsWritten(libraries);
+      final IncrementalCompilerResult result = await _computeDelta(
+        state,
+        entryPoints,
+      );
+      final Component component = result.component;
+      final Set<Library> reused = Set.identity();
+      final done = <Library>[];
+      for (final Library library in component.libraries) {
+        if (library.importUri.isScheme('dart') ||
+            fromDill.containsKey(library.importUri)) {
+          continue;
+        }
+        if (libraries.contains(library)) {
+          reused.add(library);
+          continue;
+        }
+        if (!inGroup.contains(_collapseSlashes(library.importUri))) {
+          throw _NotInGroups('${library.importUri} came with another group');
+        }
+        if (target.hasExternalInMixin(library) ||
+            r.trackWidgetCreation && _addsCreationLocation(library)) {
+          throw _NotInGroups('${library.importUri} cannot be kept');
+        }
+        done.add(library);
+      }
+      if (errors.isNotEmpty) {
+        throw _NotInGroups('an error (${errors.first.codeName})');
+      }
+      if (reused.length != libraries.length) {
+        throw _NotInGroups('a library of an earlier group was not kept');
+      }
+      final placed = <Uri>{
+        for (final library in done)
+          ..._filesOf(library, fileOf).map(_collapseSlashes),
+      };
+      final Set<Uri> files = {
+        for (final Uri uri in group) _collapseSlashes(fileOf(uri)),
+      };
+      if (placed.length != files.length || !placed.containsAll(files)) {
+        throw const _NotInGroups('the libraries of a group are not its files');
+      }
+      for (final Library library in result.neededDillLibraries!) {
+        needed.add(fromDill[library.importUri]);
+      }
+      _carryMetadata(component, metadata, libraries, reused);
+      metadata = Map.of(component.metadata);
+      await state.incrementalCompiler!.context.runInContext((_) async {
+        _makeStable(component, done, fileOf);
+        component.setMainMethodAndMode(null, true);
+        written ??= _Written(component);
+        _writeGroup(component, done, written!, [
+          if (!r.embedSources)
+            for (final library in [...libraries, ...done])
+              ..._filesOf(library, fileOf),
+        ]);
+      });
+      for (final library in done) {
+        uses[library] = _LibraryUses()
+          ..classes = _ConstantClasses.union([
+            _constantClasses([library]),
+          ], (dependency) => fromDill.containsKey(dependency.importUri));
+      }
+      final List<Library> noMore = keep
+          ? [
+              for (final List<Library> cycle in _stronglyConnected(done))
+                if (cycle.length == 1) cycle.single,
+            ]
+          : done;
+      _stripBodies(noMore, component);
+      stripped.addAll(noMore);
+      libraries.addAll(done);
+      compactHeap();
+    }
+    return _ModuleState(
+      key,
+      state,
+      r.sources.toSet(),
+      sources,
+      libraries,
+      needed,
+      metadata,
+      written,
+      uses,
+      // The request's own record has what the groups read.
+      EnvReads(),
+      stripped: stripped,
+    );
+  }
+
+  /// Serializes the kernels of the libraries [done], a group of the module,
+  /// into [written], as [_write] writes those of a whole module: without the
+  /// text of the files [textless].
+  void _writeGroup(
+    Component component,
+    List<Library> done,
+    _Written written,
+    List<Uri> textless,
+  ) {
+    final position = <Library, int>{
+      for (final (int i, Library library) in component.libraries.indexed)
+        library: i,
+    };
+    _withTextless(component, textless, () {
+      final fingerprinter = _SourceFingerprinter();
+      for (final List<Library> group in _stronglyConnected(done)) {
+        group.sort((a, b) => position[a]!.compareTo(position[b]!));
+        final seen = <_SourceEntry>[];
+        final Uint8List bytes = _serializeGroup(
+          component,
+          group,
+          seen: seen,
+          fingerprinter: fingerprinter,
+        );
+        written.groups[group.first] = _Kept(group, seen, bytes: bytes);
+        for (final library in group) {
+          library.parent = component;
+        }
+      }
+    });
+  }
+
+  /// Reduces [libraries] to their outline for good, and drops what
+  /// [component]'s metadata says of the rest.
+  static void _stripBodies(List<Library> libraries, Component component) {
+    libraries.forEach(stripToOutline);
+    final left = _AllNodes();
+    for (final library in libraries) {
+      library.accept(left);
+    }
+    final Set<Library> gone = libraries.toSet();
+    for (final MetadataRepository<dynamic> repository
+        in component.metadata.values) {
+      repository.mapping.removeWhere(
+        (Node node, _) =>
+            node is TreeNode &&
+            !left.nodes.contains(node) &&
+            gone.contains(_libraryOf(node)),
+      );
+    }
+  }
+
+  static Library? _libraryOf(TreeNode node) {
+    TreeNode? at = node;
+    while (at != null && at is! Library) {
+      at = at.parent;
+    }
+    return at as Library?;
   }
 
   /// The module [from] was, compiled for [r] from a seed: its last kernels,
@@ -4526,6 +4900,7 @@ class Compiler {
     Set<Library> reused = const {},
     bool keep = false,
     _ClosureRequest? closure,
+    Set<Library> stripped = const {},
   }) async {
     own.sort((a, b) => '${a.fileUri}'.compareTo('${b.fileUri}'));
     final List<Uri> ownFiles = own
@@ -4636,6 +5011,11 @@ class Compiler {
                   component.uriToSource,
                   fingerprinter,
                 )) {
+              if (sorted.any(stripped.contains)) {
+                throw _NotInGroups(
+                  'the kernel of ${sorted.first.importUri} is to be written again',
+                );
+              }
               final List<_SourceEntry>? seen = written == null ? null : [];
               kept = _Kept(
                 sorted,
@@ -5275,45 +5655,19 @@ String _canonicalKey(Uri file, Request r) => _key(_collapseSlashes(file), r);
 /// give the same components in the same order.
 List<List<Library>> _stronglyConnected(List<Library> own) {
   final members = own.toSet();
-  final index = <Library, int>{};
-  final low = <Library, int>{};
-  final stack = <Library>[];
-  final onStack = <Library>{};
-  final out = <List<Library>>[];
   int byFile(Library a, Library b) => '${a.fileUri}'.compareTo('${b.fileUri}');
-  void visit(Library v) {
-    index[v] = low[v] = index.length;
-    stack.add(v);
-    onStack.add(v);
-    final List<Library> successors = {
-      for (final LibraryDependency dependency in v.dependencies)
+  final List<List<Library>> components = stronglyConnected(
+    own,
+    (Library library) => {
+      for (final LibraryDependency dependency in library.dependencies)
         if (members.contains(dependency.targetLibrary))
           dependency.targetLibrary,
-    }.toList()..sort(byFile);
-    for (final Library w in successors) {
-      if (!index.containsKey(w)) {
-        visit(w);
-        if (low[w]! < low[v]!) low[v] = low[w]!;
-      } else if (onStack.contains(w) && index[w]! < low[v]!) {
-        low[v] = index[w]!;
-      }
-    }
-    if (low[v] == index[v]) {
-      final component = <Library>[];
-      Library w;
-      do {
-        w = stack.removeLast();
-        onStack.remove(w);
-        component.add(w);
-      } while (w != v);
-      out.add(component..sort(byFile));
-    }
+    }.toList()..sort(byFile),
+  );
+  for (final component in components) {
+    component.sort(byFile);
   }
-
-  for (final Library library in own) {
-    if (!index.containsKey(library)) visit(library);
-  }
-  return out;
+  return components;
 }
 
 /// The URIs of the conditional imports and exports in [source]: the default
@@ -5984,6 +6338,9 @@ Future<void> main(List<String> argv) async {
   int moduleKbPerSource = Compiler.defaultModuleKbPerSource;
   int bundleMinKernels = _defaultBundleMinKernels;
   int bundleKernels = _defaultBundleKernels;
+  int groupFromBytes = Compiler.defaultGroupFromMb << 20;
+  int groupKeptFromBytes = Compiler.defaultGroupKeptFromMb << 20;
+  int groupBytes = Compiler.defaultGroupKb << 10;
   var persistent = false;
   var depEditSeed = false;
   var verifyDepEdit = false;
@@ -6016,6 +6373,12 @@ Future<void> main(List<String> argv) async {
       keepEditedMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--module-budget-mb=')) {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
+    } else if (arg.startsWith('--group-from-mb=')) {
+      groupFromBytes = groupKeptFromBytes =
+          (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
+              .ceil();
+    } else if (arg.startsWith('--group-kb=')) {
+      groupBytes = int.parse(arg.substring(arg.indexOf('=') + 1)) << 10;
     } else if (arg.startsWith('--bundle-min-kernels=')) {
       bundleMinKernels = int.parse(arg.substring(arg.indexOf('=') + 1));
       if (bundleMinKernels < 0) {
@@ -6060,6 +6423,9 @@ Future<void> main(List<String> argv) async {
     moduleKbPerSource: moduleKbPerSource,
     bundleMinKernels: bundleMinKernels,
     bundleKernels: bundleKernels,
+    groupFromBytes: groupFromBytes,
+    groupKeptFromBytes: groupKeptFromBytes,
+    groupBytes: groupBytes,
   );
   if (persistent) {
     await serveWorker(
@@ -6202,6 +6568,7 @@ class _ModuleState {
     this.env, {
     this.ownKey = '',
     this.leftOut = const {},
+    this.stripped = const {},
     this.seeded = false,
     this.inputs = const {},
   });
@@ -6228,6 +6595,10 @@ class _ModuleState {
 
   /// What the module leaves out, which the state has no library of.
   final Map<Uri, _LeftOut> leftOut;
+
+  /// The libraries reduced to their outline (see [Compiler._compileGroups]):
+  /// their kernels are in [written] and cannot be written again.
+  final Set<Library> stripped;
 
   final fe.InitializedCompilerState state;
 
@@ -6266,6 +6637,14 @@ class _ModuleState {
 
   /// What the module's compiles read of the environment.
   final EnvReads env;
+}
+
+/// Why a module cannot be compiled in groups, or on what its groups left (see
+/// [Compiler._compileGroups]).
+class _NotInGroups implements Exception {
+  const _NotInGroups(this.reason);
+
+  final String reason;
 }
 
 /// What one library of a kept module uses of the module's dependencies:

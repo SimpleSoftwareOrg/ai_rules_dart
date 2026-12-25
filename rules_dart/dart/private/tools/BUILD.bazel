@@ -168,6 +168,7 @@ dart_test(
     args = ["$(rlocationpath :module_compiler_tools)"],
     data = [":module_compiler_tools"],
     main = "module_compiler_test.dart",
+    shard_count = 4,
     deps = [
         "//dart/runfiles",
         "@ext_pub_deps//:test",
@@ -933,6 +934,7 @@ filegroup(
         "module_closure.dart",
         "module_compiler.dart",
         "module_env.dart",
+        "module_groups.dart",
         "module_lru.dart",
         "module_outline.dart",
         "module_prebuilt.dart",
