@@ -2790,7 +2790,12 @@ class Compiler {
       final exportsFrom = <String>{};
       final onlyImported = <Library>{};
       final declaring = <Uri>{};
+      var declaringUnknown = false;
       final onTypes = <Library>{};
+      final Library? Function(Uri) libraryOf = _outlineLibraries(
+        fromDill,
+        state,
+      );
       if (leftOut.isEmpty &&
           (listed.isNotEmpty ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
@@ -2798,6 +2803,9 @@ class Compiler {
           for (final MapEntry(key: String dir, value: Uri dill)
               in outlineOf.entries)
             dill: dir,
+        };
+        final ownUris = <Uri>{
+          for (final Library library in own) library.importUri,
         };
         // The program's `main`, which the linked library may re-export.
         final names = <String>{if (linkedMain != null) 'main'};
@@ -2828,9 +2836,17 @@ class Compiler {
           // A library that re-exports a dependency's library exports each
           // name it gains: the whole of that module's names counts.
           for (final LibraryDependency dependency in library.dependencies) {
-            final Library target = dependency.targetLibrary;
-            if (dirOf[fromDill[target.importUri]] case final String dir) {
-              imported.add(target);
+            final Uri targetUri = dependency.targetLibrary.importUri;
+            if (targetUri.isScheme('dart') || ownUris.contains(targetUri)) {
+              continue;
+            }
+            final Library? target = libraryOf(targetUri);
+            if (target == null) {
+              declaringUnknown = true;
+              continue;
+            }
+            imported.add(target);
+            if (dirOf[fromDill[targetUri]] case final String dir) {
               if (dependency.isExport) exportsFrom.add(dir);
               if (listed.containsKey(dir)) onlyImported.add(target);
             }
@@ -2839,11 +2855,32 @@ class Compiler {
         // A name looked up that the library exports is in a shard the module
         // reads, which changes when the library goes. When there is none,
         // only the library's digest tells whether the import still resolves.
-        for (final Library library in imported) {
-          for (final ExportedName entry in exportedNames(library)) {
-            if (complete && !names.contains(entry.name)) continue;
-            onlyImported.remove(library);
-            declaring.add(entry.declaring);
+        final checkExports = <Library>{...imported};
+        if (linkedMain != null && !ownUris.contains(linkedMain.importUri)) {
+          final Library? linked = libraryOf(linkedMain.importUri);
+          if (linked == null) {
+            declaringUnknown = true;
+          } else {
+            checkExports.add(linked);
+          }
+        }
+        for (final Library library in checkExports) {
+          try {
+            for (final ExportedName entry in exportedNames(library)) {
+              if (complete && !names.contains(entry.name)) continue;
+              onlyImported.remove(library);
+              if (entry.declaring.isScheme('dart') ||
+                  ownUris.contains(entry.declaring)) {
+                continue;
+              }
+              if (libraryOf(entry.declaring) == null) {
+                declaringUnknown = true;
+              } else {
+                declaring.add(entry.declaring);
+              }
+            }
+          } on StateError {
+            declaringUnknown = true;
           }
         }
         // Whether an extension applies, and which of several does, depends
@@ -2873,16 +2910,14 @@ class Compiler {
       // names nothing: what declares a name looked up here counts as used.
       if (leftOut.isEmpty &&
           depModules.dirs.any((dir) => !needed.contains(outlineOf[dir]))) {
-        final Library? Function(Uri) libraryOf = _outlineLibraries(
-          fromDill,
-          state,
-        );
-        final Set<Library>? reached = _outlineClosure({
-          ...named,
-          ...constantClasses,
-          for (final Uri uri in declaring) ?libraryOf(uri),
-          ...onTypes,
-        }, libraryOf);
+        final Set<Library>? reached = declaringUnknown
+            ? null
+            : _outlineClosure({
+                ...named,
+                ...constantClasses,
+                for (final Uri uri in declaring) ?libraryOf(uri),
+                ...onTypes,
+              }, libraryOf);
         needed.addAll(
           reached == null
               ? outlineOf.values
@@ -2966,6 +3001,7 @@ class Compiler {
               ...named,
               ...constantClasses,
               ...onTypes,
+              for (final Uri uri in declaring) ?libraryOf(uri),
               if (linkedMain != null) linkedMain,
             },
             names,
@@ -2975,6 +3011,7 @@ class Compiler {
             fromDill,
             outlineOf,
             state,
+            allUsed: declaringUnknown,
           ),
           null => const {},
         };
@@ -4432,16 +4469,17 @@ class Compiler {
   /// For each dependency module whose library digests are inputs, the key of
   /// each of its libraries the module used, and the shard of each name it
   /// looks up (null when it re-exports one of the module's libraries, and
-  /// so every name counts); the keys are null when that is not known.
+  /// so every name counts); the keys are null when that is not known (also
+  /// when [allUsed] is true).
   ///
   /// A library is used when the module's own code names it ([uses], bodies
-  /// included, with the libraries of its constants' classes), when it
-  /// declares a name the module looks up ([lookedUp]: a constant the module
-  /// read from it is folded into the module's own, and names nothing), or
-  /// when it declares a type that decides whether an extension the module
-  /// may call a member of applies (in [uses] too), or when the outline of a
-  /// used library names it: a library the module used
-  /// names in its outline what a dependant learns of other libraries
+  /// included, with the libraries of its constants' classes, the libraries
+  /// that declare a name the module looks up through its own imports and
+  /// exports — a constant the module read from one is folded into the
+  /// module's own, and names nothing — and the libraries of the types that
+  /// decide whether an extension the module may call a member of applies),
+  /// or when the outline of a used library names it: a library the module
+  /// used names in its outline what a dependant learns of other libraries
   /// through it (a type, a super class, a redirection, a constant), and a
   /// module, compiled as one, kept each of those up to date. What a library
   /// re-exports is not used through it: an importer that uses a declaration
@@ -4458,28 +4496,18 @@ class Compiler {
     Map<String, _Listed> listed,
     Map<Uri, Uri> fromDill,
     Map<String, Uri> outlineOf,
-    fe.InitializedCompilerState state,
-  ) {
+    fe.InitializedCompilerState state, {
+    bool allUsed = false,
+  }) {
     final dirOf = <Uri, String>{
       for (final MapEntry(key: String dir, value: Uri dill)
           in outlineOf.entries)
         dill: dir,
     };
     final resolved = <Library>{...uses};
-    for (final String dir in listed.keys) {
-      final Component? component =
-          state.workerInputCache?[outlineOf[dir]]?.component;
-      if (component == null) continue;
-      final Map<String, List<Library>> byName = _declaredByName[component] ??=
-          _declaredIn(component);
-      for (final String name in lookedUp) {
-        resolved.addAll(byName[name] ?? const []);
-      }
-    }
-    final Set<Library>? reached = _outlineClosure(
-      resolved,
-      _outlineLibraries(fromDill, state),
-    );
+    final Set<Library>? reached = allUsed
+        ? null
+        : _outlineClosure(resolved, _outlineLibraries(fromDill, state));
     final out = <String, _Used>{
       for (final MapEntry(key: String dir, value: _Listed list)
           in listed.entries)
@@ -4522,21 +4550,6 @@ class Compiler {
         library.importUri: library,
     })[uri];
   };
-
-  /// Each name a library of [component] declares at its top level, with
-  /// the libraries that declare it.
-  Map<String, List<Library>> _declaredIn(Component component) {
-    final out = <String, List<Library>>{};
-    for (final Library library in component.libraries) {
-      for (final String name in declaredNames(library)) {
-        (out[name] ??= []).add(library);
-      }
-    }
-    return out;
-  }
-
-  /// [_declaredIn] of each loaded outline, made once.
-  final Expando<Map<String, List<Library>>> _declaredByName = Expando();
 
   /// The dependency libraries of [uses], and every library their outlines
   /// name, through the outlines of those in turn ([libraryOf] finds a
