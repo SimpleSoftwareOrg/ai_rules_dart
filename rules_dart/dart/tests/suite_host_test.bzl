@@ -7,8 +7,9 @@ a host with another base kernel could pass with an old version of a library.
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart:defs.bzl", "dart_code_asset", "dart_library", "dart_test")
-load("//dart/private:dart_test_runner.bzl", "DartTestKernelInfo", "dart_test_package", "dart_test_suite_host", "dart_test_suite_host_impl")
+load("//dart/private:dart_test_runner.bzl", "DartTestKernelInfo", "SUITE_HOST_SDK_LINES", "dart_test_package", "dart_test_suite_host", "dart_test_suite_host_impl")
 load("//dart/private:test_runner_info.bzl", "DartTestSuiteHostInfo")
+load("//dart/private:versions.bzl", "TOOL_VERSIONS")
 load("//dart/pub/internal:pub_lock_package.bzl", "make_dart_library_build_content")
 load("//dart/pub/internal:pub_lock_scc.bzl", "make_dart_package_member_build_content")
 
@@ -114,12 +115,13 @@ _kernel_of_base = rule(
 def _file(name):
     return struct(basename = name, path = "out/" + name, short_path = name)
 
-def _train(exec_dart = "sdk/dart", target_dart = "sdk/dart"):
+def _train(exec_dart = "sdk/dart", target_dart = "sdk/dart", version = "3.14.4"):
     """Drives the real `dart_test_suite_host` implementation with a fake context.
 
     Args:
       exec_dart: The path of the exec SDK's `dart`.
       target_dart: The path of the target SDK's `dart`.
+      version: The version of both SDKs.
 
     Returns:
       `struct(info, args, runs)`: the rule's `DartTestSuiteHostInfo`, the
@@ -135,7 +137,7 @@ def _train(exec_dart = "sdk/dart", target_dart = "sdk/dart"):
     def sdk(path):
         return struct(
             dart = struct(basename = path.split("/")[-1], path = path, short_path = path),
-            version = "3.14.4",
+            version = version,
             compile_files = depset(),
             runtime_files = depset(),
         )
@@ -189,9 +191,15 @@ def _training_test_impl(ctx):
     for no_host in [
         _train(exec_dart = "sdk/dart.exe", target_dart = "sdk/dart.exe"),
         _train(exec_dart = "exec_sdk/dart"),
+        _train(version = "3.11.0"),
+        _train(version = "4.0.0-12.0.dev"),
     ]:
         asserts.equals(env, [], no_host.runs)
         asserts.equals(env, None, no_host.info.snapshot)
+    for version in TOOL_VERSIONS:
+        asserts.equals(env, 1, len(_train(version = version).runs), "no host for the listed SDK %s" % version)
+    lines = {".".join(version.split(".")[:2]): True for version in TOOL_VERSIONS}
+    asserts.equals(env, sorted(lines), SUITE_HOST_SDK_LINES)
     return unittest.end(env)
 
 _training_test = unittest.make(_training_test_impl)

@@ -155,7 +155,7 @@ load("@rules_dart//dart:utils.bzl", "dart_test_package")
 | `library` | `LABEL` | Yes | — | The `package:test` `dart_library`. |
 | `runner` | `LABEL` | Yes | — | A kernel-mode `dart_binary` built from `library`. |
 | `snapshot` | `LABEL` | No | `None` | A `dart_test_runner_snapshot` of `runner`. Its snapshot runs in place of the kernel when one was built. |
-| `suite_host` | `LABEL` | No | `None` | Experimental. The `dart_test_suite_host` tests start from, or None while `//dart:test_suite_host` is off. |
+| `suite_host` | `LABEL` | No | `None` | Experimental. The `dart_test_suite_host` tests start from, or None when `//dart:test_suite_host=false`. |
 
 ## `dart_test_runner_binary`
 

@@ -200,7 +200,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
 | `FlutterBundleInfo` and the `flutter_bundle_info` rule (new in 1.2.0) | `@rules_flutter//flutter:providers.bzl`; `defs.bzl`, `ios.bzl`, `macos.bzl` | #551's distribution target reads it |
 | `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
-| `test_suite_host`, and what only it reads: `suite_host` of `DartTestRunnerInfo` and `dart_test_package`, `kind` of `dart_test_kernel`, `append_base` of `kernel_link_action` | `@rules_dart//dart:test_suite_host`, `providers.bzl`, `utils.bzl` | a Dart SDK whose training fails falls back by itself, and a real app has the same test results with and without it |
+| What only the suite host reads (`test_suite_host`, itself stable since rules_dart 1.10.0): `suite_host` of `DartTestRunnerInfo` and `dart_test_package`, `kind` of `dart_test_kernel`, `append_base` of `kernel_link_action` | `providers.bzl`, `utils.bzl` | not planned: how the rules build the host may change |
 | `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
 | Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc`, `dart/consumer_low_ram.bazelrc` | not planned: worker pools and flags change as optimization work lands |
 

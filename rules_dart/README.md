@@ -386,23 +386,25 @@ rather than the build host's, which is meant to let a remote cache share the
 snapshot across machines. Set `--@rules_dart//dart:test_runner_snapshot=false`
 to run the kernel instead, for example when a snapshot misbehaves.
 
-**Experimental: the suite host.** The runner loads each test into an isolate
-group of its own, where the VM compiles `package:test` again. With
-`common --@rules_dart//dart:test_suite_host` in `.bazelrc`, each test starts
-from one more app-JIT snapshot, which holds `package:test` compiled. It is off
-by default.
+**The suite host.** The runner loads each test into an isolate group of its own,
+where the VM would otherwise compile `package:test` again. Each test starts
+from one more app-JIT snapshot, which holds `package:test` compiled. Set
+`--@rules_dart//dart:test_suite_host=false` to load `package:test` into each
+test's own isolate group instead, for example when the host misbehaves.
 
 - It works for tests whose `package:test` comes from a hub of rules_dart's `pub`
-  extension. rules_flutter's hubs have no suite host yet.
+  extension or from rules_flutter's hubs (with a rules_flutter release that
+  supports it).
 - These tests run as without the flag: a test with code assets or its own
   `defines`, `bazel coverage`, `--debug`, a `dart_test_group`, a test without
-  `package:test`, and every test on a Windows host or for another platform than
-  the host's.
+  `package:test`, every test with a Dart SDK of a line that the rules do not
+  list, and every test on a Windows host or for another platform than the host's.
 - A test that calls `exit()` fails either way (see
   [docs/testing.md](docs/testing.md#tests-that-call-exit)), but the report
-  loses its last cases more often with the host.
-- The first build after a new `package:test` version takes about 1 to 3 s longer;
-  then it is cached.
+  loses its last events more often with the host.
+- The first build takes about 1 to 3 s longer, and so does one after a new
+  version of the Dart SDK, of `package:test` or of a package it uses; then it is
+  cached.
 - To `dart:mirrors`, the isolate's root library is the host's, not the one the
   rules generate for the test.
 - An older `package:matcher` or another library of `package:test` is never
