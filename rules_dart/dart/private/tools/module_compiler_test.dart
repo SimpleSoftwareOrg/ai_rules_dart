@@ -5186,6 +5186,17 @@ import 'api""");
         expect(_text('kept/kseq.env'), contains('FLAG'));
       });
 
+      test('an edit that ends a read of the environment and leaves its library '
+          'out', () async {
+        const reads = "const read = bool.fromEnvironment('FLAG');\n";
+        _write('kseq/lib/reader.dart', reads);
+        final List<String> states = await compareEdits([
+          () => _write('kseq/lib/reader.dart', "import 'dart:js_interop';\n"),
+          () => _write('kseq/lib/reader.dart', reads),
+        ], options: () => ['-DFLAG=true']);
+        expect(states, hasLength(3));
+      });
+
       test('a dependency that only a new signature names, with a closed '
           'outline', () async {
         const closed = ['--write-closure'];

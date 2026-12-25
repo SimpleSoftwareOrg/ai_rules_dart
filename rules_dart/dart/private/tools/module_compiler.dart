@@ -2305,6 +2305,8 @@ class Compiler {
       } else {
         _drop(stateKey, reason);
       }
+      // Without what the module that goes away read in an earlier compile.
+      _envReads = EnvReads();
       return _compile(r, digests, log, mode: mode, inGroups: !grouped);
     }
 
