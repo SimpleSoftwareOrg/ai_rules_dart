@@ -2633,13 +2633,40 @@ void main() {
           'dep_deferred_$deferred',
           before: before,
           change: change,
-          // The place the analyzer gives a finding for a field read from a
-          // summary is another once it reads the finding from its store.
-          users: users('package:dep/')
-            ..remove('a_field.dart')
-            ..remove('b_field.dart'),
+          users: users('package:dep/'),
         );
       }
+    }, timeout: longTest);
+
+    test('gives an error in a constant of a summary the same place each '
+        'time', () async {
+      const classes = {
+        'field': 'final Object o = p.y;\n  const C();',
+        'redirect':
+            'final Object o;\n  const C.a(this.o);\n  const C() : this.a(p.y);',
+        'type': "final int o = 'x' as dynamic;\n  const C();",
+      };
+      final dep = Directory(p.join(tmp.path, 'dep_place'))..createSync();
+      await summarizeLibraries(dep, {
+        'u.dart': 'const y = 1;\n',
+        for (final MapEntry(key: id, value: members) in classes.entries)
+          '$id.dart':
+              "import 'u.dart' deferred as p;\nclass C {\n  $members\n}\n",
+      });
+      final RequestTarget t = target('place')
+        ..files.addAll({
+          for (final id in classes.keys)
+            'a_$id.dart': "import 'package:dep/$id.dart';\n\nconst m = C();\n",
+        })
+        ..summaries.add(p.join(dep.path, 'dep.sum'))
+        ..digests.add(p.join(dep.path, 'dep.digest'));
+      // The summary has no offsets.
+      final String printed = (await run(t)).printed;
+      expect(
+        RegExp(r'a_\w+\.dart:\S+').allMatches(printed).map((e) => e[0]).toSet(),
+        {for (final id in classes.keys) 'a_$id.dart:1:1'},
+      );
+      await runSteps('place', (step) async => t);
     }, timeout: longTest);
 
     test('plain body edit runs no second manifest pass', () async {
