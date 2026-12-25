@@ -116,6 +116,9 @@ def _hub_resolves_to_source_test_impl(env, target):
     inputs = [f.short_path for f in producing[0].inputs.to_list()]
     env.expect.that_bool(any([p.endswith("dart/private/tools/analyzer_summary.aot") for p in inputs])).equals(True)
 
+    # Actions run the snapshot itself: Bazel can replace the link while a worker starts from it.
+    env.expect.that_str(target[DartCompileInfo].executable.short_path).contains("dart/private/tools/analyzer_summary.aot")
+
 def _hub_resolves_to_prebuilt_test_impl(env, target):
     """Checks `@rules_dart_tools//:analyzer_summary` picks the toolchain's prebuilt snapshot."""
     env.expect.that_str(target[DartCompileInfo].compile_mode).equals("aot-snapshot")

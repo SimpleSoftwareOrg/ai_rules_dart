@@ -37,6 +37,8 @@ def _tool_is_aot_test_impl(env, target):
 
 def _check_action(env, action):
     """Asserts that one action runs an `.aot` under `dartaotruntime`, never a `.dill` under `dart`."""
+    links = [f.path for f in action.inputs.to_list() if "rules_dart_tools/" in f.path and f.extension == "aot"]
+    env.expect.that_collection(links).contains_exactly([])
     exe = action.argv[0]
     env.expect.that_str(exe.split("/")[-1]).contains("dartaotruntime")
     env.expect.that_bool(any([a.endswith(".dill") and "kernel_link" in a for a in action.argv])).equals(False)

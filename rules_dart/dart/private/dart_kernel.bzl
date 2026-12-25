@@ -1580,7 +1580,7 @@ def kernel_link_action(
     link_tools = [platform_dill] if platform_dill != None else []
     if exec_sdk != None:
         launch = aot_tool_launch(ctx, "_kernel_link", exec_sdk, exec_sdk.compile_files)
-        direct_inputs.append(ctx.executable._kernel_link)
+        direct_inputs.append(launch.tool)
         link_tools.extend(launch.inputs)
         executable = launch.executable
         arguments = launch.prefix + [args]

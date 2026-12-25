@@ -154,7 +154,9 @@ def _forward(ctx, chosen):
     )]
     if DartCompileInfo in chosen:
         info = chosen[DartCompileInfo]
-        providers.append(DartCompileInfo(executable = out, compile_mode = info.compile_mode, sdk_version = info.sdk_version))
+
+        # The file itself, for actions; see `aot_tool_launch`.
+        providers.append(DartCompileInfo(executable = exe, compile_mode = info.compile_mode, sdk_version = info.sdk_version))
     if PrebuiltToolAbiInfo in chosen:
         providers.append(chosen[PrebuiltToolAbiInfo])
     return providers
