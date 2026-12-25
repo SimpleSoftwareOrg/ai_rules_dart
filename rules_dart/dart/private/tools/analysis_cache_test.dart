@@ -656,6 +656,30 @@ void main() {
     expect(store.get('huge'), isNull);
   });
 
+  test('a linked cycle that loses something when stored is given only while '
+      'its elements are there', () {
+    final cache = AnalysisByteCache(maxBytes: 1 << 20);
+    final store = SaltedByteStore(cache, 'salt');
+    final linked = Uint8List.fromList([1]);
+    store.loading = const _Loading(loses: true);
+    expect(store.putGet('a.linked', linked), linked);
+    expect(store.get('a.linked'), isNull);
+    store.loading = const _Loading(loaded: true);
+    expect(store.get('a.linked'), linked);
+    // The analyzer asks by itself only for what was loaded before.
+    store.loading = null;
+    expect(store.get('a.linked'), linked);
+    expect(SaltedByteStore(cache, 'salt').get('a.linked'), isNull);
+
+    // Linked again, it loses nothing.
+    final again = Uint8List.fromList([2]);
+    store
+      ..loading = const _Loading()
+      ..putGet('a.linked', again);
+    expect(store.get('a.linked'), again);
+    expect(SaltedByteStore(cache, 'salt').get('a.linked'), again);
+  });
+
   test('parsed units are shared across salts, nothing else is', () {
     final store = AnalysisByteCache(maxBytes: 1 << 20);
     final one = SaltedByteStore(store, 'one');
@@ -2308,4 +2332,17 @@ Future<void> _stopLockHolder(Process proc) async {
       return proc.exitCode;
     },
   );
+}
+
+final class _Loading implements CycleLoading {
+  const _Loading({this.loses = false, this.loaded = false});
+
+  final bool loses;
+  final bool loaded;
+
+  @override
+  bool losesWhenStored() => loses;
+
+  @override
+  bool hasElements() => loaded;
 }
