@@ -35,6 +35,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'dill_reader.dart';
 
@@ -429,7 +430,10 @@ Set<String>? heldSources(
 }) {
   final held = <String>{};
   for (final kernel in kernels) {
-    final List<String>? uris = dillSourceUris(File(kernel).readAsBytesSync());
+    final Uint8List bytes = File(kernel).readAsBytesSync();
+    // The shared part of a test that uses none.
+    if (bytes.isEmpty) continue;
+    final List<String>? uris = dillSourceUris(bytes);
     if (uris == null) return null;
     for (final String uri in uris) {
       if (uri.startsWith('file:')) return null;

@@ -111,6 +111,23 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. Whether the kernels that many tests have in common are linked
+# once, as the shared part of a library, instead of into every test. A
+# `dart_test` uses the part of the direct dependency with the most own sources,
+# of those with at least 64 that are built in the test's own configuration (one
+# that reads the test's own `defines` is not). The part is written only when a
+# test asks for it. It leaves out each dependency whose target has the name of a
+# package in `package:test`'s base kernel. A test without such a dependency,
+# without `package:test`, or on Windows links as without the flag, and one that
+# does not reach the part's kernels keeps its whole program. To turn it on, put
+#   common --@rules_dart//dart:shared_test_part
+# in `.bazelrc`.
+bool_flag(
+    name = "shared_test_part",
+    build_setting_default = False,
+    visibility = ["//visibility:public"],
+)
+
 # Whether an app-JIT snapshot training (`dart_binary(compile_mode = "jit-snapshot")`
 # and the snapshots of the `package:test` runner and suite host) may fall back to
 # a private scratch directory when the keyed training path is unavailable (see

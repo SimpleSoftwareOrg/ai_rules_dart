@@ -4,8 +4,9 @@
 // holds, into its isolate group and hands it the runner's port.
 //
 // The test's kernel is the file beside this script with `.suite` after its
-// name. The launcher (`test_runner.dart`) puts links to both in its scratch
-// directory, and `dart_test_suite_host` copies both into the training directory.
+// name, followed by `.suite.part` when the test uses a shared part. The
+// launcher (`test_runner.dart`) puts links to them in its scratch directory,
+// and `dart_test_suite_host` copies the whole training kernel as `.suite`.
 //
 // The VM keeps a library this program already holds, even where the test's
 // kernel brings another version of it. So the rule chooses the host only for a
@@ -80,15 +81,32 @@ void _check(Pointer<Void> handle, String path) {
 
 /// The `main` of the kernel at [path], loaded into this isolate group.
 Function _mainOf(String path) {
-  final Uint8List bytes = File(path).readAsBytesSync();
+  final part = File('$path.part');
+  // A link to a part that is gone counts too, so that opening it fails here.
+  final bool hasPart =
+      FileSystemEntity.typeSync(part.path, followLinks: false) !=
+      FileSystemEntityType.notFound;
+  final files = [File(path), if (hasPart) part];
+  final lengths = [for (final f in files) f.lengthSync()];
+  final int length = lengths.fold(0, (a, b) => a + b);
   // Never freed: the VM keeps reading the kernel.
-  final Pointer<Uint8> kernel = _malloc(bytes.length);
-  kernel.asTypedList(bytes.length).setAll(0, bytes);
+  final Pointer<Uint8> kernel = _malloc(length);
+  var at = 0;
+  for (var i = 0; i < files.length; i++) {
+    if (lengths[i] == 0) continue;
+    final RandomAccessFile f = files[i].openSync();
+    final Uint8List into = (kernel + at).asTypedList(lengths[i]);
+    for (var n = 0; n < lengths[i];) {
+      n += f.readIntoSync(into, n);
+    }
+    f.closeSync();
+    at += lengths[i];
+  }
   final Uint8List name = Uint8List.fromList([...'main'.codeUnits, 0]);
   final Pointer<Uint8> nameChars = _malloc(name.length);
   nameChars.asTypedList(name.length).setAll(0, name);
   _enterScope();
-  final Pointer<Void> library = _loadLibrary(kernel, bytes.length);
+  final Pointer<Void> library = _loadLibrary(kernel, length);
   _check(library, path);
   _check(_finalizeLoading(false), path);
   final main = _getField(library, _newString(nameChars)) as Function;

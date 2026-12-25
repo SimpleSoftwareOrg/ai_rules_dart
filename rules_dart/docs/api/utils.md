@@ -1510,7 +1510,7 @@ A list: `["--keep-module-min-sources=..."]` for the pool.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_link_action")
 
-kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None, append_base = None)
+kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None, append_base = None, part_of = None, part_keys_out = None, part = None, part_output = None)
 ```
 
 Links an executable's or base module's kernel from reachable module kernels.
@@ -1533,6 +1533,10 @@ SDK as an input unless `platform_dill` is provided.
 | `write_keys` | No | `None` | Optional `.keys` File to write the emitted `<kmod>:<dill>` keys to. |
 | `platform_dill` | No | `None` | Optional platform `.dill` File to prepend as the first sub-component in `output`. |
 | `append_base` | No | `None` | Experimental. Optional base `.dill` File to write after the delta, so `output` is a whole program that holds exactly that base. |
+| `part_of` | No | `None` | Optional module directory of a library whose shared part is written to `output`, with the chosen root and member keys written to `part_keys_out`. |
+| `part_keys_out` | No | `None` | Optional File receiving the keys of the shared part when `part_of` is set. |
+| `part` | No | `None` | Optional `struct(dill, keys, src_count)` naming a dependency's shared part; when the linked program reaches its root and holds every key in `part.keys`, `part_output` becomes a relative symlink to `part.dill` and those kernels are left out of `output`. |
+| `part_output` | No | `None` | Optional File receiving the relative symlink to `part.dill`, or an empty file when the linked program does not use the part. |
 
 ## `kernel_mnemonic`
 
@@ -1939,7 +1943,7 @@ _link_hook_runner` as `runner`.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "modular_executable_kernel")
 
-modular_executable_kernel(ctx, tools, sources, packages, dep_kernels, output, compile, link, own_defines = [], native_assets = None)
+modular_executable_kernel(ctx, tools, sources, packages, dep_kernels, output, compile, link, own_defines = [], native_assets = None, part_output = None)
 ```
 
 Compiles an executable's entry module, then links it to `output`.
@@ -1962,6 +1966,7 @@ them, and the entry compiles it from source.
 | `link` | Yes | — | The struct from `kernel_link_options()`: `use_base_dill` links `output` as a delta against any shared `base_dill`/`base_keys` in `dep_kernels` and returns `base_dill`; `platform_dill` is prepended to `output`, so it is a whole program a front end can load with `--from-dill`. |
 | `own_defines` | No | `[]` | The executable's own `defines`, which its `deps` edge made the environment of every dependency module (`executable_defines_transition`). The entry compiles with the same canonical list, then the `//dart:extra_dart_defines` flag, exactly as the modules did. |
 | `native_assets` | No | `None` | The code-asset mapping (`native_assets.yaml`) the entry embeds, or None. The VM resolves each `@Native` asset of the linked program through it, as through a whole program's `--native-assets`. |
+| `part_output` | No | `None` | Optional File receiving a relative symlink to the chosen shared part of a direct dependency (or an empty file when unused), or None to link a whole program. |
 
 ### Returns
 

@@ -680,6 +680,28 @@ int linkOne(
       : const <String>{};
   timing?.lap('index');
 
+  if (parsed.partOf case final String dir) {
+    final String? keysOut = parsed.partKeysOut;
+    if (keysOut == null) {
+      errSink.writeln('kernel_link: --part-of requires --part-keys-out.');
+      return 1;
+    }
+    final List<_Kernel>? own = indexed.kernelsByDir[dir];
+    if (own == null) {
+      errSink.writeln('kernel_link: --part-of directory not indexed: $dir');
+      return 1;
+    }
+    return _writePart(
+      output: output,
+      keysOut: keysOut,
+      skipDirs: parsed.partSkip.toSet()..remove(dir),
+      own: own,
+      owner: indexed.owner,
+      cache: cache,
+      inputs: inputs,
+      errSink: errSink,
+    );
+  }
   final walker = _LinkWalker(
     owner: indexed.owner,
     baseKeys: baseKeys,
@@ -696,11 +718,18 @@ int linkOne(
   if (!_checkDuplicateDefines(linked, errSink)) return 1;
   timing?.lap('walk');
 
+  final Set<String>? inPart = _placePart(parsed, walker, errSink);
+  if (inPart == null) return 1;
   _emitLinked((
     output: output,
     platform: parsed.platform,
     entry: entry,
-    order: walker.order,
+    order: inPart.isEmpty
+        ? walker.order
+        : [
+            for (final _Kernel k in walker.order)
+              if (!inPart.contains(k.key)) k,
+          ],
     baseKeys: baseKeys,
     appendBasePath: parsed.appendBasePath,
     writeKeysPath: parsed.writeKeysPath,
@@ -717,9 +746,273 @@ typedef _LinkArgs = ({
   String? baseKeysPath,
   String? appendBasePath,
   String? platform,
+  String? partOf,
+  String? partKeysOut,
+  List<String> partSkip,
+  String? partPath,
+  String? partKeys,
+  String? partOutput,
   List<String> seedModules,
   List<String> paths,
 });
+
+/// A library that reaches more kernels than this gets no shared part: what each
+/// of them reaches would take more than 200 MB, at one bit per kernel.
+const _maxPartKernels = 40000;
+
+/// Reachability and size facts for choosing a library's shared part: `reach`
+/// has a bit for each kernel that a kernel reaches, by `index`.
+typedef _PartGraph = ({
+  Map<_Kernel, int> index,
+  List<Uint32List> reach,
+  List<int> sizes,
+  Set<_Kernel> imported,
+});
+
+/// Computes reachable non-skipped kernels, sizes, and which kernels of [own]
+/// are imported by another kernel of [own].
+///
+/// Null when there are too many kernels, or when some import each other: files
+/// of one module that do are one kernel, so that needs modules in a circle.
+_PartGraph? _buildPartGraph(
+  List<_Kernel> own,
+  Map<String, _Kernel> owner,
+  Set<String> skipDirs,
+) {
+  final index = <_Kernel, int>{};
+  final kernels = <_Kernel>[];
+  final imports = <List<_Kernel>>[];
+  bool isSkipped(_Kernel k) =>
+      skipDirs.any((String d) => k.key.startsWith('$d:'));
+
+  // A kernel comes after all it imports.
+  var circular = false;
+  final seen = <_Kernel>{};
+  void visit(_Kernel k) {
+    if (!seen.add(k)) return;
+    final used = <_Kernel>{
+      for (final String imp in k.imports)
+        if (owner[imp] case final _Kernel dep when dep != k && !isSkipped(dep))
+          dep,
+    };
+    used.forEach(visit);
+    circular = circular || !used.every(index.containsKey);
+    index[k] = kernels.length;
+    kernels.add(k);
+    imports.add([...used]);
+  }
+
+  final imported = <_Kernel>{
+    for (final _Kernel k in own)
+      for (final String imp in k.imports)
+        if (owner[imp] case final _Kernel dep when dep != k) dep,
+  };
+  own.forEach(visit);
+  if (circular || kernels.length > _maxPartKernels) return null;
+  final reach = <Uint32List>[];
+  for (var i = 0; i < kernels.length; i++) {
+    final bits = Uint32List((kernels.length + 31) >> 5);
+    bits[i >> 5] |= 1 << (i & 31);
+    for (final _Kernel dep in imports[i]) {
+      final Uint32List theirs = reach[index[dep]!];
+      for (var w = 0; w <= i >> 5; w++) {
+        bits[w] |= theirs[w];
+      }
+    }
+    reach.add(bits);
+  }
+  final sizes = <int>[
+    for (final _Kernel k in kernels) k.length ?? File(k.path).lengthSync(),
+  ];
+  return (index: index, reach: reach, sizes: sizes, imported: imported);
+}
+
+/// The indexes of the bits set in [bits].
+Iterable<int> _setBits(Uint32List bits) sync* {
+  for (var w = 0; w < bits.length; w++) {
+    for (int rest = bits[w]; rest != 0; rest &= rest - 1) {
+      yield (w << 5) + (rest & -rest).bitLength - 1;
+    }
+  }
+}
+
+/// Picks the kernel of [own] whose part saves the most bytes across [roots].
+_Kernel? _bestPartRoot(
+  List<_Kernel> own,
+  Iterable<_Kernel> roots,
+  _PartGraph graph,
+) {
+  final users = <int, int>{};
+  for (final root in roots) {
+    // Each file of an import cycle counts: tests can enter through any of them.
+    for (final int i in _setBits(graph.reach[graph.index[root]!])) {
+      users[i] = (users[i] ?? 0) + root.defines.length;
+    }
+  }
+  _Kernel? best;
+  var most = 0;
+  for (final k in own) {
+    final int i = graph.index[k]!;
+    var size = 0;
+    for (final int j in _setBits(graph.reach[i])) {
+      size += graph.sizes[j];
+    }
+    final int gain = ((users[i] ?? 0) - 1) * size;
+    if (gain > most) {
+      most = gain;
+      best = k;
+    }
+  }
+  return best;
+}
+
+/// Picks the best shared part root: outermost files first, else all own files.
+_Kernel? _choosePartRoot(List<_Kernel> own, _PartGraph graph) {
+  final List<_Kernel> outer = [
+    for (final _Kernel k in own)
+      if (!graph.imported.contains(k)) k,
+  ];
+  return _bestPartRoot(own, outer, graph) ?? _bestPartRoot(own, own, graph);
+}
+
+/// Writes the shared part of [own] to [output] and its root/member keys to [keysOut].
+int _writePart({
+  required String output,
+  required String keysOut,
+  required Set<String> skipDirs,
+  required List<_Kernel> own,
+  required Map<String, _Kernel> owner,
+  required KernelLinkCache cache,
+  required Map<String, Uint8List>? inputs,
+  required StringSink errSink,
+}) {
+  final _PartGraph? graph = _buildPartGraph(own, owner, skipDirs);
+  final _Kernel? best = graph == null ? null : _choosePartRoot(own, graph);
+  final baseKeys = <String>{
+    for (final _Kernel k in owner.values)
+      if (skipDirs.any((String d) => k.key.startsWith('$d:'))) ...[
+        k.key,
+        ...k.defines,
+      ],
+  };
+  final walker = _LinkWalker(
+    owner: owner,
+    baseKeys: baseKeys,
+    errSink: errSink,
+  );
+  if (best != null) {
+    walker.visit(best);
+    if (walker.missingModule) return 1;
+  }
+  final RandomAccessFile out = File(output).openSync(mode: FileMode.writeOnly);
+  try {
+    for (final _Kernel k in walker.order) {
+      out.writeFromSync(k.bytesIn(cache.dillBytesOf(k.path, inputs)));
+    }
+  } finally {
+    out.closeSync();
+  }
+  File(keysOut).writeAsStringSync(
+    [best?.key ?? '', for (final _Kernel k in walker.order) k.key].join('\n'),
+  );
+  return 0;
+}
+
+/// Whether [key] has the `<kmod>:<dill>` shape emitted in a part keys file.
+bool _isValidPartKey(String key) {
+  final int colon = key.indexOf(':');
+  return colon > 0 && colon < key.length - 1;
+}
+
+/// Reads and validates a part keys file.
+///
+/// Returns an empty list when the library has no part, `[root, ...members]`
+/// when valid, or `null` after reporting the error to [errSink].
+List<String>? _readPartKeys(String path, StringSink errSink) {
+  final String raw;
+  try {
+    raw = File(path).readAsStringSync();
+  } on FileSystemException catch (e) {
+    errSink.writeln(
+      'kernel_link: cannot read part keys file $path: ${e.message}',
+    );
+    return null;
+  }
+  if (raw.isEmpty) return const <String>[];
+  final String trimmed = raw.endsWith('\n')
+      ? raw.substring(0, raw.length - 1)
+      : raw;
+  if (trimmed.isEmpty) return const <String>[];
+  final List<String> lines = trimmed.split('\n');
+  if (lines.length < 2) {
+    errSink.writeln(
+      'kernel_link: malformed part keys file $path: expected root key and at least one member key.',
+    );
+    return null;
+  }
+  for (var i = 0; i < lines.length; i++) {
+    if (!_isValidPartKey(lines[i])) {
+      errSink.writeln(
+        'kernel_link: malformed part keys file $path at line ${i + 1}: expected <kmod>:<dill>, got "${lines[i]}".',
+      );
+      return null;
+    }
+  }
+  if (!lines.skip(1).contains(lines.first)) {
+    errSink.writeln(
+      'kernel_link: malformed part keys file $path: root key "${lines.first}" is not listed among members.',
+    );
+    return null;
+  }
+  return lines;
+}
+
+/// Computes the forward-slashed relative path from [fromFile] to [toFile].
+String _relativeLinkTarget(String fromFile, String toFile) {
+  final List<String> at = fromFile.replaceAll(r'\', '/').split('/')
+    ..removeLast();
+  final List<String> to = toFile.replaceAll(r'\', '/').split('/');
+  while (at.isNotEmpty && to.length > 1 && at.first == to.first) {
+    at.removeAt(0);
+    to.removeAt(0);
+  }
+  return [for (final _ in at) '..', ...to].join('/');
+}
+
+/// Links the shared part beside the program when the program holds all of its
+/// keys, else writes an empty file. Returns the member keys omitted from the
+/// program, or `null` on error.
+Set<String>? _placePart(
+  _LinkArgs parsed,
+  _LinkWalker walker,
+  StringSink errSink,
+) {
+  final String? output = parsed.partOutput;
+  if (output == null) {
+    if (parsed.partPath != null || parsed.partKeys != null) {
+      errSink.writeln(
+        'kernel_link: --part and --part-keys require --part-output.',
+      );
+      return null;
+    }
+    return const <String>{};
+  }
+  if (parsed.partPath == null || parsed.partKeys == null) {
+    errSink.writeln(
+      'kernel_link: --part-output requires --part and --part-keys.',
+    );
+    return null;
+  }
+  final List<String>? keys = _readPartKeys(parsed.partKeys!, errSink);
+  if (keys == null) return null;
+  final Set<String> held = {for (final _Kernel k in walker.order) k.key};
+  if (keys.isEmpty || !keys.every(held.contains)) {
+    File(output).writeAsBytesSync(const []);
+    return const <String>{};
+  }
+  Link(output).createSync(_relativeLinkTarget(output, parsed.partPath!));
+  return keys.skip(1).toSet();
+}
 
 /// Splits the runner flags from the output, entry, and dependency paths.
 _LinkArgs _parseLinkArgs(List<String> rawArgs) {
@@ -727,19 +1020,46 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
   String? baseKeysPath;
   String? appendBasePath;
   String? platform;
+  String? partOf;
+  String? partKeysOut;
+  final partSkip = <String>[];
+  String? partPath;
+  String? partKeys;
+  String? partOutput;
   final seedModules = <String>[];
   final paths = <String>[];
+  String nextValue(int index, String flag) {
+    if (index >= rawArgs.length) {
+      throw FormatException('kernel_link: missing value for $flag.');
+    }
+    return rawArgs[index];
+  }
+
   for (var i = 0; i < rawArgs.length; i++) {
     final String arg = rawArgs[i];
     if (arg.isEmpty) continue;
     if (arg == '--write-keys') {
-      writeKeysPath = rawArgs[++i];
+      writeKeysPath = nextValue(++i, arg);
     } else if (arg == '--base-keys') {
-      baseKeysPath = rawArgs[++i];
+      baseKeysPath = nextValue(++i, arg);
     } else if (arg == '--append-base') {
-      appendBasePath = rawArgs[++i];
+      appendBasePath = nextValue(++i, arg);
+    } else if (arg == '--part-of') {
+      partOf = nextValue(++i, arg);
+    } else if (arg == '--part-keys-out') {
+      partKeysOut = nextValue(++i, arg);
+    } else if (arg == '--part-skip') {
+      partSkip.addAll(
+        nextValue(++i, arg).split(',').where((String s) => s.isNotEmpty),
+      );
+    } else if (arg == '--part') {
+      partPath = nextValue(++i, arg);
+    } else if (arg == '--part-keys') {
+      partKeys = nextValue(++i, arg);
+    } else if (arg == '--part-output') {
+      partOutput = nextValue(++i, arg);
     } else if (arg == '--seed-module') {
-      seedModules.add(rawArgs[++i]);
+      seedModules.add(nextValue(++i, arg));
     } else if (arg == '--platform' && i + 1 < rawArgs.length) {
       platform = rawArgs[++i];
     } else if (arg.startsWith('--platform=')) {
@@ -753,6 +1073,12 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
     baseKeysPath: baseKeysPath,
     appendBasePath: appendBasePath,
     platform: platform,
+    partOf: partOf,
+    partKeysOut: partKeysOut,
+    partSkip: partSkip,
+    partPath: partPath,
+    partKeys: partKeys,
+    partOutput: partOutput,
     seedModules: seedModules,
     paths: paths,
   );

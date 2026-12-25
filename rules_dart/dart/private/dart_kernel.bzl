@@ -99,6 +99,7 @@ load(
 load(
     "//dart/private:kernel_params.bzl",
     "CLOSED_OUTLINES_ATTR",
+    "SHARED_TEST_PART_ATTR",
     "VM_PRODUCT_ATTR",
     "kernel_compile_settings",
     "kernel_module_inputs",
@@ -108,6 +109,7 @@ load(
     "library_kernel_options",
     "library_kernel_sources",
     "library_vm_product",
+    "shared_test_part_enabled",
 )
 
 visibility(["//dart/..."])
@@ -142,7 +144,7 @@ KERNEL_MODULE_ATTRS = {
         executable = True,
         cfg = "exec",
     ),
-} | VM_PRODUCT_ATTR | CLOSED_OUTLINES_ATTR | EXECUTABLE_DEFINES_ATTRS | REFUSED_DART_LIBRARIES_ATTR
+} | VM_PRODUCT_ATTR | CLOSED_OUTLINES_ATTR | SHARED_TEST_PART_ATTR | EXECUTABLE_DEFINES_ATTRS | REFUSED_DART_LIBRARIES_ATTR
 
 MODULAR_KERNEL_ATTRS = dict(KERNEL_MODULE_ATTRS)
 
@@ -1472,7 +1474,11 @@ def kernel_link_action(
         base_keys = None,
         write_keys = None,
         platform_dill = None,
-        append_base = None):
+        append_base = None,
+        part_of = None,
+        part_keys_out = None,
+        part = None,
+        part_output = None):
     """Links an executable's or base module's kernel from reachable module kernels.
 
     `kernel_link` reads each module's `index.json`, and writes the kernels reachable
@@ -1495,7 +1501,22 @@ def kernel_link_action(
         sub-component in `output`.
       append_base: Experimental. Optional base `.dill` File to write after the delta, so
         `output` is a whole program that holds exactly that base.
+      part_of: Optional module directory of a library whose shared part is written
+        to `output`, with the chosen root and member keys written to `part_keys_out`.
+      part_keys_out: Optional File receiving the keys of the shared part when
+        `part_of` is set.
+      part: Optional `struct(dill, keys, src_count)` naming a dependency's shared
+        part; when the linked program reaches its root and holds every key in
+        `part.keys`, `part_output` becomes a relative symlink to `part.dill` and
+        those kernels are left out of `output`.
+      part_output: Optional File receiving the relative symlink to `part.dill`, or
+        an empty file when the linked program does not use the part.
     """
+
+    if (part_of != None) != (part_keys_out != None):
+        fail("kernel_link_action: `part_of` and `part_keys_out` must be passed together.")
+    if (part != None) != (part_output != None):
+        fail("kernel_link_action: `part` and `part_output` must be passed together.")
 
     # The module list can run long, and a Windows command line has a length limit,
     # so the arguments go in a params file. The tool expands it.
@@ -1508,6 +1529,20 @@ def kernel_link_action(
         args.add("--base-keys", base_keys)
     if append_base != None:
         args.add("--append-base", append_base)
+    if part_of != None:
+        args.add_all(["--part-of", part_of], expand_directories = False)
+        args.add("--part-keys-out", part_keys_out)
+
+        # The library itself stays, whatever its name.
+        def skipped(kmod):
+            return kmod.path if kmod != part_of and _kmod_pkg_name(kmod) in _TEST_API_BASE_PACKAGES else None
+
+        args.add_joined("--part-skip", dep_kmods, map_each = skipped, allow_closure = True, join_with = ",", expand_directories = False)
+        args.add_all(["--seed-module", part_of], expand_directories = False)
+    if part != None:
+        args.add("--part", part.dill)
+        args.add("--part-keys", part.keys)
+        args.add("--part-output", part_output)
     if seed_modules:
         args.add_all(seed_modules, before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
@@ -1528,7 +1563,9 @@ def kernel_link_action(
     if platform_dill != None:
         direct_inputs.append(platform_dill)
 
-    outputs = [output] + ([write_keys] if write_keys != None else [])
+    outputs = [output] + [f for f in (write_keys, part_keys_out, part_output) if f != None]
+    if part != None:
+        direct_inputs.extend([part.dill, part.keys])
 
     exec_tc = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN] if EXEC_TOOLS_TOOLCHAIN in ctx.toolchains else None
     exec_sdk = exec_tc.dart_sdk_info if exec_tc != None else None
@@ -1946,7 +1983,8 @@ def modular_executable_kernel(
         compile,
         link,
         own_defines = [],
-        native_assets = None):
+        native_assets = None,
+        part_output = None):
     """Compiles an executable's entry module, then links it to `output`.
 
     The entry compiles from source whatever it reaches that no dependency module
@@ -1976,6 +2014,9 @@ def modular_executable_kernel(
       native_assets: The code-asset mapping (`native_assets.yaml`) the entry
         embeds, or None. The VM resolves each `@Native` asset of the linked
         program through it, as through a whole program's `--native-assets`.
+      part_output: Optional File receiving a relative symlink to the chosen
+        shared part of a direct dependency (or an empty file when unused), or
+        None to link a whole program.
 
     Returns:
       The shared `base_dill` File if `link.use_base_dill` is True and a dependency
@@ -2042,16 +2083,52 @@ def modular_executable_kernel(
     if link.use_base_dill:
         base_dill, base_keys, base_kmods = exec_base_dill(dep_kernels)
     link_dep_closure = exec_link_closure(dep_closure, base_dill, base_keys, base_kmods)
+    part = shared_test_part(ctx, dep_kernels) if part_output != None else None
     kernel_link_action(
         ctx,
         link_dep_closure,
         entry,
         output,
         base_keys = base_keys,
+        part = part,
+        part_output = part_output if part != None else None,
         platform_dill = link.platform_dill,
         append_base = base_dill if link.append_base else None,
     )
     return base_dill
+
+SHARED_TEST_PART_MIN = 64
+
+def shared_test_part(ctx, dep_kernels):
+    """The shared part of the direct dependency with the most own sources in this configuration.
+
+    A link to a part of another configuration would name the wrong file under
+    path mapping (`--experimental_output_paths=strip`), where both have one
+    path and the wrong one would be used silently.
+
+    Args:
+      ctx: The test rule context, providing `bin_dir` and `//dart:shared_test_part`.
+      dep_kernels: The `DartKernelInfo` of each direct dependency.
+
+    Returns:
+      The chosen `struct(dill, keys, src_count)`, or None when the flag is off
+      or no direct dependency has a part in `ctx`'s configuration.
+    """
+    if not shared_test_part_enabled(ctx):
+        return None
+    best = None
+    for k in dep_kernels:
+        part = getattr(k, "part", None)
+        if part == None:
+            continue
+
+        # Never use a part from another configuration: under path mapping both
+        # have one path and the wrong one would be used silently.
+        if part.dill.root.path != ctx.bin_dir.path:
+            continue
+        if best == None or part.src_count > best.src_count:
+            best = part
+    return best
 
 _TEST_API_BASE_PACKAGES = {
     "async": True,
@@ -2388,6 +2465,20 @@ def library_kernel_info(ctx, library, compile, options):
     )
     if koutline_raw != None:
         publish_outline(ctx, koutline_raw, koutline)
+    part = None
+    if shared_test_part_enabled(ctx) and options.unused_inputs and len(library.own_srcs) >= SHARED_TEST_PART_MIN and hasattr(ctx.executable, "_kernel_link"):
+        part = struct(
+            dill = ctx.actions.declare_file(name + ".part.dill"),
+            keys = ctx.actions.declare_file(name + ".part.keys"),
+            src_count = len(library.own_srcs),
+        )
+        kernel_link_action(
+            ctx,
+            depset(order = "postorder", direct = [kmod], transitive = [graph.dep_closure]),
+            output = part.dill,
+            part_of = kmod,
+            part_keys_out = part.keys,
+        )
     seeded = _lib_kernel_seed_base(ctx, name, graph.dep_closure, kmod, library.package_name, own_records, compile.target)
     if seeded != None:
         bases = seeded
@@ -2408,6 +2499,7 @@ def library_kernel_info(ctx, library, compile, options):
         base_keys = bases.base_keys,
         base_kmods = bases.base_kmods,
         unseeded_base_kmods = bases.unseeded_base_kmods,
+        part = part,
     )
 
 def library_own_module(ctx, rule_attr, rule_files, info):

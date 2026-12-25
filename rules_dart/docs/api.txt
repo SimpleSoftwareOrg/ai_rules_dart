@@ -308,6 +308,7 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field not_modular
 @rules_dart//dart:providers.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:providers.bzl DartKernelInfo field owned [experimental]
+@rules_dart//dart:providers.bzl DartKernelInfo field part [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_koutlines
@@ -423,6 +424,7 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field not_modular
 @rules_dart//dart:utils.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:utils.bzl DartKernelInfo field owned [experimental]
+@rules_dart//dart:utils.bzl DartKernelInfo field part [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_koutlines
@@ -643,6 +645,10 @@
 @rules_dart//dart:utils.bzl kernel_link_action param dep_kmods mandatory
 @rules_dart//dart:utils.bzl kernel_link_action param entry default=None
 @rules_dart//dart:utils.bzl kernel_link_action param output default=None
+@rules_dart//dart:utils.bzl kernel_link_action param part default=None
+@rules_dart//dart:utils.bzl kernel_link_action param part_keys_out default=None
+@rules_dart//dart:utils.bzl kernel_link_action param part_of default=None
+@rules_dart//dart:utils.bzl kernel_link_action param part_output default=None
 @rules_dart//dart:utils.bzl kernel_link_action param platform_dill default=None
 @rules_dart//dart:utils.bzl kernel_link_action param seed_modules default=[]
 @rules_dart//dart:utils.bzl kernel_link_action param write_keys default=None
@@ -724,6 +730,7 @@
 @rules_dart//dart:utils.bzl modular_executable_kernel param output mandatory
 @rules_dart//dart:utils.bzl modular_executable_kernel param own_defines default=[]
 @rules_dart//dart:utils.bzl modular_executable_kernel param packages mandatory
+@rules_dart//dart:utils.bzl modular_executable_kernel param part_output default=None
 @rules_dart//dart:utils.bzl modular_executable_kernel param sources mandatory
 @rules_dart//dart:utils.bzl modular_executable_kernel param tools mandatory
 @rules_dart//dart:utils.bzl modular_executable_tools function
@@ -805,6 +812,7 @@ flag @rules_dart//dart:jit_snapshot_lock_timeout int_flag default=300
 flag @rules_dart//dart:library_vm_modules bool_flag default=True
 flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
+flag @rules_dart//dart:shared_test_part bool_flag default=False [experimental]
 flag @rules_dart//dart:test_module_aspect bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
 flag @rules_dart//dart:test_suite_host bool_flag default=False [experimental]

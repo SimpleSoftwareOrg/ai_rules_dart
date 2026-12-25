@@ -161,6 +161,16 @@ Future<void> main(List<String> args) async {
       ),
     );
   }
+  final String? partKey = env['RULES_DART_PART'];
+  String? part;
+  if (partKey != null && partKey.isNotEmpty) {
+    final String? located = r.tryRlocation(partKey);
+    if (located == null) {
+      stderr.writeln('dart_test: part dill not found ($partKey)');
+      exit(1);
+    }
+    part = File(located).absolute.path;
+  }
   final String? baseDillKey = env['RULES_DART_BASE_DILL'];
   String? baseDill;
   if (baseDillKey != null && baseDillKey.isNotEmpty) {
@@ -182,6 +192,7 @@ Future<void> main(List<String> args) async {
   );
   final _SuiteSource suiteSource = (
     dill: dill,
+    part: part,
     baseDill: baseDill,
     suiteHost: suiteHost,
     testSource: File(r.rlocation(env['RULES_DART_TEST_MAIN']!)).absolute.path,
@@ -483,6 +494,7 @@ typedef _SuiteVm = ({String dart, String runner});
 /// test source, and the test's workspace-relative path.
 typedef _SuiteSource = ({
   String dill,
+  String? part,
   String? baseDill,
   String? suiteHost,
   String testSource,
@@ -514,6 +526,7 @@ Future<int> _runUnderRunner({
 
   if (!_isRunnableLayout(
     dill: source.dill,
+    part: source.part,
     baseDill: source.baseDill,
     testPath: source.testPath,
     platform: platform,
@@ -531,6 +544,7 @@ Future<int> _runUnderRunner({
   } else {
     final _Precompiled pre = precompiledWithPackageConfig(
       dill: source.dill,
+      part: source.part,
       baseDill: source.baseDill,
       suiteHost: source.suiteHost,
       testPath: source.testPath,
@@ -715,8 +729,14 @@ Future<int> _runGroup(List<String> args, String specKey) async {
     final kernel = File(
       staging.joinPaths(precompiled, '${suite.path}.vm_test.vm.app.dill'),
     );
+    final String? partPath = suite.part.isNotEmpty ? located(suite.part) : null;
+    if (partPath != null && !File(partPath).existsSync()) {
+      stderr.writeln('dart_test_group: part dill not found: $partPath');
+      return 1;
+    }
     concatenateFiles(kernel, [
       File(located(suite.dill)),
+      if (partPath != null) File(partPath),
       if (suite.baseDill.isNotEmpty) File(located(suite.baseDill)),
     ]);
     kernels.add(kernel);
@@ -811,6 +831,7 @@ bool _isRunnableLayout({
   required String dill,
   required String? baseDill,
   required String testPath,
+  String? part,
   String? platform,
 }) {
   // The runner loads the precompiled suite from `<dir>/<path>.vm_test.vm.app.dill`
@@ -830,6 +851,10 @@ bool _isRunnableLayout({
     stderr.writeln('dart_test: $dill is not laid out for $testPath');
     return false;
   }
+  if (part != null && !File(part).existsSync()) {
+    stderr.writeln('dart_test: part dill not found: $part');
+    return false;
+  }
   if (baseDill != null && !File(baseDill).existsSync()) {
     stderr.writeln('dart_test: base dill not found: $baseDill');
     return false;
@@ -844,11 +869,13 @@ typedef _Precompiled = ({String precompiled, File? combined});
 ///
 /// With a [suiteHost] the runner finds a link to that snapshot where it looks
 /// for the test's kernel, and the host finds the kernel as its own path with
-/// `.suite` after it. No kernel is copied.
+/// `.suite` after it, and the optional shared part with `.suite.part`. No
+/// kernel is copied.
 ///
 /// The layout is already checked by [_isRunnableLayout].
 _Precompiled _preparePrecompiled({
   required String dill,
+  required String? part,
   required String? baseDill,
   required String? suiteHost,
   required String testPath,
@@ -863,11 +890,13 @@ _Precompiled _preparePrecompiled({
       ..parent.createSync(recursive: true)
       ..createSync(suiteHost);
     Link('${script.path}.suite').createSync(dill);
+    if (part != null) Link('${script.path}.suite.part').createSync(part);
     return (precompiled: directory, combined: null);
   }
   String precompiled = dill.substring(0, dill.length - suffix.length);
   File? combined;
-  if (baseDill != null || copy) {
+  final bool hasPart = part != null && File(part).lengthSync() > 0;
+  if (hasPart || baseDill != null || copy) {
     final String combinedPath = staging.joinPaths(
       tmp.path,
       'precompiled/$testPath.vm_test.vm.app.dill',
@@ -879,6 +908,7 @@ _Precompiled _preparePrecompiled({
     combined = File(combinedPath);
     concatenateFiles(combined, [
       File(dill),
+      if (hasPart) File(part),
       if (baseDill != null) File(baseDill),
     ]);
     // The suite's code-asset libraries sit in the precompiled directory, and
@@ -949,11 +979,13 @@ void _copyFileInto(File source, RandomAccessFile target, Uint8List buffer) {
   required String testPath,
   required Directory tmp,
   required String json,
+  String? part,
   String? baseDill,
   String? suiteHost,
 }) {
   _Precompiled prepare({required bool copy}) => _preparePrecompiled(
     dill: dill,
+    part: part,
     baseDill: baseDill,
     suiteHost: suiteHost,
     testPath: testPath,

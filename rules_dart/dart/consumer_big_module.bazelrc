@@ -43,3 +43,8 @@ common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=40000
 common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache
+#
+# Tests of a large package whose files import each other copy the same closure
+# into every linked program. Split the shared part of the largest direct
+# dependency (64 or more own sources) out once per configuration.
+common --@rules_dart//dart:shared_test_part
