@@ -96,18 +96,20 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Experimental. Whether `dart_test` starts each test from an app-JIT snapshot of
+# Whether `dart_test` starts each test from an app-JIT snapshot of
 # `package:test`'s own code (the suite host), so the VM does not compile that
 # code again in every test. A test that cannot use the host runs as without the
-# flag: one with code assets or its own `defines`, one under `bazel coverage` or
-# `--debug`, and every test on a Windows host or for another platform. A test
-# that calls `exit()` fails with and without the host, but its report loses its
-# last events more often with it. To turn it on, put
-#   common --@rules_dart//dart:test_suite_host
-# in `.bazelrc`.
+# flag: one with code assets or its own `defines`, one without `package:test`,
+# one in a `dart_test_group`, one under `bazel coverage` or `--debug`, one with
+# an SDK of a line that the rules do not list, and every test on a Windows host
+# or for another platform. A test that calls `exit()` fails with and without the
+# host, but its report loses its last events more often with it. Turn the flag
+# off when the host misbehaves; each test then loads `package:test` into its own
+# isolate group, as before:
+#   bazel test //... --@rules_dart//dart:test_suite_host=false
 bool_flag(
     name = "test_suite_host",
-    build_setting_default = False,
+    build_setting_default = True,
     visibility = ["//visibility:public"],
 )
 

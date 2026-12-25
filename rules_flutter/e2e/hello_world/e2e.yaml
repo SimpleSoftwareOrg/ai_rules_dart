@@ -175,3 +175,15 @@ commands:
         void main() => testPreamble();
     run: bazel test //test_cycle:all --test_output=errors
     min_tests_executed: 2
+  - name: dart_test from rules_flutter hub uses suite host
+    os: [linux, macos]
+    run: bazel cquery //:bazel_client_test --output=starlark --starlark:expr="providers(target)['RunEnvironmentInfo'].environment.get('RULES_DART_SUITE_HOST', '')"
+    expect:
+      exit_code: 0
+      output_contains: suite_host.jit
+  - name: dart_test with package:test in a cycle uses suite host
+    os: [linux, macos]
+    run: bazel cquery //test_cycle:cycle_dart_test --output=starlark --starlark:expr="providers(target)['RunEnvironmentInfo'].environment.get('RULES_DART_SUITE_HOST', '')"
+    expect:
+      exit_code: 0
+      output_contains: suite_host.jit

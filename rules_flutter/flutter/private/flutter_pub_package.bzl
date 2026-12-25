@@ -72,6 +72,7 @@ load(
     _pub_attrs = "format_spoke_data_attr",
     _pubspec_name_refusal = "pubspec_name_refusal",
     _pubspec_version_refusal = "pubspec_version_refusal",
+    _rules_dart_supports_suite_host = "rules_dart_supports_suite_host",
     _spoke_data_patterns = "spoke_data_patterns",
 )
 load(":flutter_pub_path.bzl", "path_package_root")
@@ -1032,6 +1033,8 @@ def _build_library_spoke_content(ctx, pubspec, dep_labels, assets, library_diges
 
 def _build_dart_spoke_content(ctx, pubspec, dep_labels, library_digests = True):
     """Builds a plain `dart_library` spoke via rules_dart's generator."""
+    has_suite_host = ctx.attr.package_name == "test" and _rules_dart_supports_suite_host(ctx)
+    extra = {"suite_host": True} if has_suite_host else {}
     build_content = make_dart_library_build_content(
         name = ctx.attr.package_name,
         deps = dep_labels,
@@ -1039,8 +1042,9 @@ def _build_dart_spoke_content(ctx, pubspec, dep_labels, library_digests = True):
         hooks = _hooks_block(ctx),
         version = ctx.attr.version,
         env_keys = True,
+        **extra
     )
-    if ctx.attr.package_name == "test":
+    if ctx.attr.package_name == "test" and not has_suite_host:
         ctx.file("flutter_test_package.bzl", _make_flutter_test_package_bzl_content(ctx = ctx))
         build_content = build_content.replace(
             '    "dart_test_package",\n',

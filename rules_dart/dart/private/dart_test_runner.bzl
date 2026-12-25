@@ -63,14 +63,14 @@ snapshot actions carry `no-cache`, so they are never uploaded to or served
 from a disk or remote cache.
 
 The runner spawns each test in an isolate group of its own, where nothing of its
-snapshot can be used, so the VM compiles `package:test`'s code again in every
-test. With `//dart:test_suite_host` on, the spoke keeps one more snapshot, the
-suite host (`dart_test_suite_host`): the suite side of `package:test`, trained
-under the same rules, which loads the test's own kernel. The runner spawns it in
-place of that kernel. The VM keeps the host's copy of a library even where the
-test brings another version, so a test runs in the host only when it is linked
-against the base kernel the host holds. The one check of that is
-`_usable_suite_host` in `dart_test.bzl`.
+snapshot can be used, so the VM would otherwise compile `package:test`'s code
+again in every test. With `//dart:test_suite_host` on (the default), the spoke
+keeps one more snapshot, the suite host (`dart_test_suite_host`): the suite side
+of `package:test`, trained under the same rules, which loads the test's own
+kernel. The runner spawns it in place of that kernel. The VM keeps the host's
+copy of a library even where the test brings another version, so a test runs in
+the host only when it is linked against the base kernel the host holds. The one
+check of that is `_usable_suite_host` in `dart_test.bzl`.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
@@ -245,7 +245,7 @@ dart_test_package = rule(
             providers = [DartTestRunnerSnapshotInfo],
         ),
         "suite_host": attr.label(
-            doc = "Experimental. The `dart_test_suite_host` tests start from, or None while `//dart:test_suite_host` is off.",
+            doc = "Experimental. The `dart_test_suite_host` tests start from, or None when `//dart:test_suite_host=false`.",
             default = None,
             providers = [DartTestSuiteHostInfo],
         ),
@@ -461,6 +461,16 @@ dart_test_runner_snapshot = rule(
     doc = "Runs one training test under the `package:test` runner and keeps the app-JIT snapshot that run writes. Empty where exec and target SDKs differ, where the exec host is Windows, or where `--@rules_dart//dart:test_runner_snapshot=false` turns snapshots off. Fails where the keyed training path is blocked by another user's entry, or its lock stays held past `--@rules_dart//dart:jit_snapshot_lock_timeout` seconds, unless `--@rules_dart//dart:jit_snapshot_fallback=true` allows the fallback.",
 )
 
+def _sdk_line(version):
+    """The `major.minor` of a Dart SDK version."""
+    return ".".join(version.split(".")[:2])
+
+# The host calls the VM's embedding API, which an SDK of another line may not
+# have: its tests run without the host, not into a build that fails. These are
+# the lines of `versions.bzl`, as `suite_host_test.bzl` checks. A load of that
+# file from here would fetch every package again for each new SDK.
+SUITE_HOST_SDK_LINES = ["3.12", "3.13", "3.14"]
+
 def dart_test_suite_host_impl(ctx):
     """Builds the suite host's snapshot, or none where it cannot be built.
 
@@ -478,7 +488,8 @@ def dart_test_suite_host_impl(ctx):
     # As for the runner's snapshot: only the VM that wrote it takes it, and a
     # Windows path has no room for the training directory.
     is_windows = exec_sdk.dart.basename.endswith(".exe")
-    if is_windows or exec_sdk.dart.path != target_sdk.dart.path or training.base_dill == None:
+    if (is_windows or exec_sdk.dart.path != target_sdk.dart.path or training.base_dill == None or
+        _sdk_line(exec_sdk.version) not in SUITE_HOST_SDK_LINES):
         return [
             DefaultInfo(),
             DartTestSuiteHostInfo(snapshot = None, base_dill = None),
@@ -532,5 +543,5 @@ dart_test_suite_host = rule(
         "//dart:toolchain_type",
         "//dart:exec_tools_toolchain_type",
     ],
-    doc = "Experimental. Loads one training test into the suite host and keeps the app-JIT snapshot that run writes. Empty where exec and target SDKs differ, where the exec host is Windows, and while `//dart:test_suite_host` is off.",
+    doc = "Loads one training test into the suite host and keeps the app-JIT snapshot that run writes. Empty where exec and target SDKs differ, where the exec host is Windows, for an SDK of a line that `rules_dart` does not list, or when `--@rules_dart//dart:test_suite_host=false` turns it off.",
 )
