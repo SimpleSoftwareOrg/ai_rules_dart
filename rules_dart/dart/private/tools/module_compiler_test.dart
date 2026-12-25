@@ -7468,9 +7468,12 @@ Object useLink() => makeB();
       await compile(_moduleArgs('link', deps: ['core']));
       await compile(userArgs());
       expect(_unused('user'), contains('out/core.koutline'));
+      // `core/lib/c.dart` declares `makeB`, which `user` imports from
+      // `package:link/link.dart`, so it is out of scope and unused.
       expect(_unusedKeys('user'), {
         'core/lib/a.dart',
         'core/lib/a_part.dart',
+        'core/lib/c.dart',
         'core/lib/core.dart',
         'core/lib/e.dart',
       });
@@ -7486,6 +7489,7 @@ class B {
       expect(_unusedKeys('user'), {
         'core/lib/a.dart',
         'core/lib/a_part.dart',
+        'core/lib/c.dart',
         'core/lib/core.dart',
       });
       expect(await worker.close(), 0);
@@ -8536,6 +8540,297 @@ int one() => const A().one;
           () => _append('core/lib/b.dart', 'int addedFunction() => 1;\n'),
         );
       });
+    });
+
+    // Each rule and safeguard for scoping looked-up names to the exports of
+    // the compile's own imports and exports.
+    group('only for what its imports can show it', () {
+      for (final entry in [false, true]) {
+        test('${entry ? 'an entry' : 'a library'} skips when an unimported '
+            'library declares a looked-up name', () {
+          _write('core/lib/z.dart', '''
+void main() {}
+int a() => 1;
+''');
+          _write('user/lib/user.dart', '''
+import 'package:core/a.dart';
+
+void main() {
+  final a = const A().one;
+  print(a);
+}
+''');
+          List<String> args(String out) => entry
+              ? [
+                  ..._entryArgs('user/lib/user.dart', deps: ['core'], out: out),
+                  '--input-library-digests',
+                  '$out/core.koutline',
+                  '$out/core.klib',
+                ]
+              : _digestArgs(
+                  'user',
+                  deps: ['core'],
+                  digestDeps: ['core'],
+                  out: out,
+                );
+          final name = entry ? 'entry' : 'user';
+          _compile(_digestArgs('core'));
+          _compile(args('out'));
+          _edit('core/lib/z.dart', 'int a()', 'num a()');
+          _compile(_digestArgs('core', out: 'edited'));
+          expect(_usedInputChanged(_unused(name), ['core']), isFalse);
+          expect(_unusedKeys(name), contains('core/lib/z.dart'));
+          _compile(args('edited'));
+          expect(_sameTree('out/$name.kmod', 'edited/$name.kmod'), isTrue);
+        });
+      }
+
+      test(
+        'joins names and import targets over all own libraries (rule 1)',
+        () {
+          _write('core/lib/z.dart', '''
+const int k = 99;
+void main() {}
+''');
+          _write(
+            'user/lib/reexport.dart',
+            "export 'package:core/core.dart';\n",
+          );
+          _write('user/lib/user.dart', '''
+import 'reexport.dart';
+
+int useK() => k;
+''');
+          _compile(_digestArgs('core'));
+          _compile(_digestArgs('user', deps: ['core'], digestDeps: ['core']));
+          expect(_unusedKeys('user'), isNot(contains('core/lib/a.dart')));
+          expect(_unusedKeys('user'), contains('core/lib/z.dart'));
+          _edit('core/lib/a.dart', 'k = 1', 'k = 2');
+          _compile(_digestArgs('core', out: 'edited'));
+          expect(_usedInputChanged(_unused('user'), ['core']), isTrue);
+          expect(_recompile('user'), _Recompiled.changed);
+        },
+      );
+
+      test('counts everything as used when a declaring library is in no loaded '
+          'outline (rule 2)', () {
+        // `barmod` is built with a closed outline carrying `core`; `entry`
+        // imports `barmod/m.dart` and reads `secret` through `barmod` while
+        // only `barmod` is a direct dependency.
+        _write('core/lib/d.dart', 'const int secret = 1;\n');
+        _write('barmod/lib/m.dart', "export 'package:core/d.dart';\n");
+        _write('barmod/lib/unused.dart', 'int idle() => 0;\n');
+        _write('user/lib/user.dart', '''
+import 'package:barmod/m.dart';
+
+void main() => print(secret);
+''');
+        _compile([..._digestArgs('core'), '--write-closure']);
+        _compile([
+          ..._digestArgs('barmod', deps: ['core']),
+          '--write-closure',
+        ]);
+        _compile([
+          ..._entryArgs('user/lib/user.dart', deps: ['barmod']),
+          '--input-library-digests',
+          'out/barmod.koutline',
+          'out/barmod.klib',
+        ]);
+        _edit('core/lib/d.dart', 'secret = 1', 'secret = 2');
+        _compile([..._digestArgs('core', out: 'edited'), '--write-closure']);
+        _compile([
+          ..._digestArgs('barmod', deps: ['core'], out: 'edited'),
+          '--write-closure',
+        ]);
+        expect(_usedInputChanged(_unused('entry'), ['barmod']), isTrue);
+        expect(_unused('entry'), isNot(contains('out/barmod.koutline')));
+        expect(_unused('entry'), contains('out/barmod.klib/.libraries'));
+        expect(_unused('entry'), contains('out/barmod.klib/.extensions'));
+      });
+
+      test('keeps linkedMain and main when a linked entry re-exports main '
+          '(rule 3)', () {
+        _write('core/lib/main_impl.dart', 'void main() => print(1);\n');
+        _write(
+          'core/lib/entry_bar.dart',
+          "export 'main_impl.dart' show main;\n",
+        );
+        _write('core/lib/z.dart', 'void other() {}\n');
+        List<String> args(String out) => [
+          ..._common('$out/entry.package_config.json', ['core']),
+          '--input-kmod',
+          '$out/core.koutline',
+          '--input-library-digests',
+          '$out/core.koutline',
+          '$out/core.klib',
+          '--source',
+          'package:core/entry_bar.dart',
+          '--no-drop',
+          '--output',
+          '$out/entry.kmod',
+          '--excluded-output',
+          '$out/entry.excluded',
+          '--unused-inputs-list',
+          '$out/entry.unused',
+        ];
+        _compile(_digestArgs('core'));
+        _compile(args('out'));
+        expect(
+          _unusedKeys('entry'),
+          isNot(contains('core/lib/main_impl.dart')),
+        );
+        expect(_unusedKeys('entry'), contains('core/lib/z.dart'));
+        _edit(
+          'core/lib/main_impl.dart',
+          'void main()',
+          'Future<void> main(List<String> args) async',
+        );
+        _compile(_digestArgs('core', out: 'edited'));
+        expect(_usedInputChanged(_unused('entry'), ['core']), isTrue);
+      });
+
+      test('leaves out declaring libraries in dart:', () {
+        _write('core/lib/re_dart.dart', "export 'dart:core' show Duration;\n");
+        _write('core/lib/z.dart', 'int unrelated() => 1;\n');
+        _write('user/lib/user.dart', '''
+import 'package:core/re_dart.dart';
+
+void main() {
+  print(const Duration(seconds: 1));
+}
+''');
+        _compile(_digestArgs('core'));
+        _compile([
+          ..._entryArgs('user/lib/user.dart', deps: ['core']),
+          '--input-library-digests',
+          'out/core.koutline',
+          'out/core.klib',
+        ]);
+        final Set<String> unused = _unused('entry');
+        expect(unused, contains('out/core.koutline'));
+        expect(_unusedKeys('entry'), contains('core/lib/z.dart'));
+        _edit('core/lib/z.dart', 'int unrelated()', 'num unrelated()');
+        _compile(_digestArgs('core', out: 'edited'));
+        expect(_usedInputChanged(unused, ['core']), isFalse);
+      });
+
+      // Note: `on StateError` around `exportedNames` (unbound export) is not
+      // exercised via the CLI here because in Dart 3.14
+      // `DillLibraryBuilder.finalizeExports` crashes with a `TypeError` on an
+      // unbound export reference before unused-inputs calculation runs.
+
+      test(
+        'resolves import targets from current outlines in a kept worker',
+        () async {
+          _write('core/lib/b1.dart', 'const int v = 1;\n');
+          _write('core/lib/b2.dart', 'const int v = 2;\n');
+          _write('core/lib/bar.dart', "export 'b1.dart';\n");
+          _write('core/lib/z.dart', 'const int v = 99;\nvoid main() {}\n');
+          _write('user/lib/user.dart', '''
+import 'package:core/bar.dart';
+
+void main() => print(v);
+''');
+          final _Worker worker = await _Worker.start();
+          Map<String, Uint8List> reqInputs(List<String> request) {
+            final inputs = <String, Uint8List>{};
+            void add(String path) {
+              final file = File('${_ws.path}/$path');
+              if (file.existsSync()) {
+                inputs[path] = Uint8List.fromList(
+                  sha256Of(file.readAsBytesSync()),
+                );
+              } else {
+                final dir = Directory('${_ws.path}/$path');
+                if (dir.existsSync()) {
+                  for (final FileSystemEntity e in dir.listSync(
+                    recursive: true,
+                  )) {
+                    if (e is File) {
+                      final String rel = e.path
+                          .substring(_ws.path.length + 1)
+                          .replaceAll(r'\', '/');
+                      inputs[rel] = Uint8List.fromList(
+                        sha256Of(e.readAsBytesSync()),
+                      );
+                    }
+                  }
+                }
+              }
+            }
+
+            for (var i = 1; i < request.length; i++) {
+              switch (request[i - 1]) {
+                case '--packages-file' || '--input-source' || '--input-kmod':
+                  add(request[i]);
+                case '--input-library-digests':
+                  add(request[i]);
+                  if (i + 1 < request.length) add(request[i + 1]);
+              }
+            }
+            return inputs;
+          }
+
+          try {
+            for (var step = 0; step < 3; step++) {
+              if (step == 1) _edit('core/lib/bar.dart', 'b1.dart', 'b2.dart');
+              if (step == 2) _edit('core/lib/bar.dart', 'b2.dart', 'b1.dart');
+              final List<String> coreArgs = _digestArgs('core');
+              final ({int exitCode, String output}) coreRes = await worker
+                  .request(coreArgs, inputs: reqInputs(coreArgs));
+              expect(coreRes.exitCode, 0, reason: coreRes.output);
+              final List<String> entryArgs = [
+                ..._entryArgs('user/lib/user.dart', deps: ['core']),
+                '--input-library-digests',
+                'out/core.koutline',
+                'out/core.klib',
+              ];
+              final ({int exitCode, String output}) entryRes = await worker
+                  .request(entryArgs, inputs: reqInputs(entryArgs));
+              expect(entryRes.exitCode, 0, reason: entryRes.output);
+              final Set<String> keptKeys = _unusedKeys('entry');
+              final active = step == 1
+                  ? 'core/lib/b2.dart'
+                  : 'core/lib/b1.dart';
+              final inactive = step == 1
+                  ? 'core/lib/b1.dart'
+                  : 'core/lib/b2.dart';
+              expect(keptKeys, isNot(contains(active)));
+              expect(keptKeys, contains(inactive));
+              expect(keptKeys, contains('core/lib/z.dart'));
+
+              _compile(_digestArgs('core', out: 'fresh'));
+              _compile([
+                ..._entryArgs(
+                  'user/lib/user.dart',
+                  deps: ['core'],
+                  out: 'fresh',
+                ),
+                '--input-library-digests',
+                'fresh/core.koutline',
+                'fresh/core.klib',
+              ]);
+              expect(
+                _sameTree('out/entry.kmod', 'fresh/entry.kmod'),
+                isTrue,
+                reason: 'step $step kernel differs from fresh compile',
+              );
+              expect(
+                {
+                  for (final String line in _unused('entry'))
+                    line.replaceFirst('out/', ''),
+                },
+                equals({
+                  for (final String line in _unused('entry', out: 'fresh'))
+                    line.replaceFirst('fresh/', ''),
+                }),
+              );
+            }
+          } finally {
+            await worker.close();
+          }
+        },
+      );
     });
 
     group('single name shard', () {
