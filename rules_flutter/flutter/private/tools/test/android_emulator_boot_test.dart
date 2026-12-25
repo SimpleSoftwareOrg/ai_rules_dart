@@ -347,39 +347,43 @@ exit 0
       if (root.existsSync()) root.deleteSync(recursive: true);
     });
 
-    AndroidEmulatorSession makeSession({String? snapshot}) =>
-        AndroidEmulatorSession(
-          emulatorBinary: emuPath,
-          adbBinary: adbPath,
-          baseTempDir: tmpDir,
-          scratchPrefix: 'boot_test',
-          kvmPath: kvmPath,
-          snapshotDir: snapshot,
-          avdIniBuilder: ({
-            required String avdDir,
-            String avdName = 'test',
-            int apiLevel = 35,
-          }) => 'path=$avdDir\ntarget=android-$apiLevel\n',
-          avdConfigBuilder: ({String avdName = 'test', int apiLevel = 35}) =>
-              'AvdId=$avdName\nfastboot.forceColdBoot=yes\n',
-          runtimeEnvBuilder:
-              ({
-                required String sdkRoot,
-                required String sysrootDir,
-                required String scratchDir,
-                required String avdHomeDir,
-                required int adbServerPort,
-                Object? forwarding,
-              }) => <String, String>{
-                'PATH': '$sdkRoot/platform-tools:$sdkRoot/emulator',
-                'HOME': scratchDir,
-                'ANDROID_SDK_ROOT': sdkRoot,
-                'ANDROID_AVD_HOME': avdHomeDir,
-                'ANDROID_ADB_SERVER_PORT': '$adbServerPort',
-              },
-          portAllocator: () async =>
-              (adbServerPort: 45500, consolePort: 5554, adbPort: 5555),
-        );
+    AndroidEmulatorSession makeSession({
+      String? snapshot,
+      Future<({int adbServerPort, int consolePort, int adbPort})> Function()?
+      portAllocator,
+    }) => AndroidEmulatorSession(
+      emulatorBinary: emuPath,
+      adbBinary: adbPath,
+      baseTempDir: tmpDir,
+      scratchPrefix: 'boot_test',
+      kvmPath: kvmPath,
+      snapshotDir: snapshot,
+      avdIniBuilder: ({
+        required String avdDir,
+        String avdName = 'test',
+        int apiLevel = 35,
+      }) => 'path=$avdDir\ntarget=android-$apiLevel\n',
+      avdConfigBuilder: ({String avdName = 'test', int apiLevel = 35}) =>
+          'AvdId=$avdName\nfastboot.forceColdBoot=yes\n',
+      runtimeEnvBuilder:
+          ({
+            required String sdkRoot,
+            required String sysrootDir,
+            required String scratchDir,
+            required String avdHomeDir,
+            required int adbServerPort,
+            Object? forwarding,
+          }) => <String, String>{
+            'PATH': '$sdkRoot/platform-tools:$sdkRoot/emulator',
+            'HOME': scratchDir,
+            'ANDROID_SDK_ROOT': sdkRoot,
+            'ANDROID_AVD_HOME': avdHomeDir,
+            'ANDROID_ADB_SERVER_PORT': '$adbServerPort',
+          },
+      portAllocator:
+          portAllocator ??
+          () async => (adbServerPort: 45500, consolePort: 5554, adbPort: 5555),
+    );
 
     test(
       'boots from snapshot copy, rewrites ini, and syncs guest clock',
@@ -706,5 +710,207 @@ exit 0
         hasLength(2),
       );
     });
+
+    Future<int> freePort() async {
+      final ServerSocket socket = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final int port = socket.port;
+      await socket.close();
+      return port;
+    }
+
+    test(
+      'startAdbServer retries on protocol fault and updates ports, serial, '
+      'and env',
+      () async {
+        final int p1 = await freePort();
+        final int p2 = await freePort();
+        final candidates =
+            <({int adbServerPort, int consolePort, int adbPort})>[
+              (adbServerPort: p1, consolePort: 5554, adbPort: 5555),
+              (adbServerPort: p2, consolePort: 5556, adbPort: 5557),
+            ];
+        var allocCalls = 0;
+        writeScript(adbPath, '''
+echo "\$ANDROID_ADB_SERVER_PORT \$*" >> "${root.path}/adb.log"
+if [ "\$ANDROID_ADB_SERVER_PORT" = "$p1" ]; then
+  echo "error: protocol fault (status 00 00 12 04?!)" >&2
+  exit 1
+fi
+case "\$*" in
+  *getprop*)
+    echo 1
+    exit 0 ;;
+esac
+exit 0
+''');
+        writeScript(emuPath, '''
+echo "\$ANDROID_ADB_SERVER_PORT \$*" >> "${root.path}/emu.log"
+exec /bin/sleep 30
+''');
+
+        final AndroidEmulatorSession session = makeSession(
+          portAllocator: () async => candidates[allocCalls++],
+        );
+        await session.prepare(verifyKvm: (_) {});
+        await session.startAdbServer();
+        await session.boot(bootTimeout: const Duration(seconds: 10));
+        addTearDown(session.dispose);
+
+        expect(allocCalls, 2);
+        expect(session.ports, candidates[1]);
+        expect(session.serial, 'emulator-5556');
+        expect(session.runtimeEnv['ANDROID_ADB_SERVER_PORT'], '$p2');
+        final List<String> adbLines = File('${root.path}/adb.log')
+            .readAsLinesSync();
+        expect(adbLines.take(2), <String>[
+          '$p1 start-server',
+          '$p2 start-server',
+        ]);
+        final String emuLine = File('${root.path}/emu.log').readAsStringSync();
+        expect(emuLine, contains('$p2 '));
+        expect(emuLine, contains('-ports 5556,5557'));
+      },
+    );
+
+    test(
+      'startAdbServer fails after three port conflicts and names all tried '
+      'ports',
+      () async {
+        final int p1 = await freePort();
+        final int p2 = await freePort();
+        final int p3 = await freePort();
+        final candidates =
+            <({int adbServerPort, int consolePort, int adbPort})>[
+              (adbServerPort: p1, consolePort: 5554, adbPort: 5555),
+              (adbServerPort: p2, consolePort: 5556, adbPort: 5557),
+              (adbServerPort: p3, consolePort: 5558, adbPort: 5559),
+            ];
+        var allocCalls = 0;
+        writeScript(emuPath, 'exit 0\n');
+        writeScript(adbPath, '''
+echo "\$ANDROID_ADB_SERVER_PORT \$*" >> "${root.path}/adb.log"
+case "\$ANDROID_ADB_SERVER_PORT" in
+  "$p2") echo "Address already in use" >&2 ;;
+  *) echo "error: protocol fault (status 00 00 12 04?!)" >&2 ;;
+esac
+exit 1
+''');
+
+        final AndroidEmulatorSession session = makeSession(
+          portAllocator: () async => candidates[allocCalls++],
+        );
+        await session.prepare(verifyKvm: (_) {});
+        addTearDown(() => session.dispose(killAdbServer: false));
+
+        await expectLater(
+          session.startAdbServer(),
+          throwsA(
+            isA<StateError>().having(
+              (StateError e) => e.message,
+              'message',
+              allOf(
+                contains('3 attempts'),
+                contains('$p1'),
+                contains('$p2'),
+                contains('$p3'),
+              ),
+            ),
+          ),
+        );
+        expect(allocCalls, 3);
+        expect(File('${root.path}/adb.log').readAsLinesSync(), <String>[
+          '$p1 start-server',
+          '$p2 start-server',
+          '$p3 start-server',
+        ]);
+      },
+    );
+
+    test('startAdbServer fails immediately on unrelated adb error', () async {
+      final int p1 = await freePort();
+      final int p2 = await freePort();
+      final candidates = <({int adbServerPort, int consolePort, int adbPort})>[
+        (adbServerPort: p1, consolePort: 5554, adbPort: 5555),
+        (adbServerPort: p2, consolePort: 5556, adbPort: 5557),
+      ];
+      var allocCalls = 0;
+      writeScript(emuPath, 'exit 0\n');
+      writeScript(adbPath, '''
+echo "\$ANDROID_ADB_SERVER_PORT \$*" >> "${root.path}/adb.log"
+echo "error: unknown flag --bogus" >&2
+exit 1
+''');
+
+      final AndroidEmulatorSession session = makeSession(
+        portAllocator: () async => candidates[allocCalls++],
+      );
+      await session.prepare(verifyKvm: (_) {});
+      addTearDown(() => session.dispose(killAdbServer: false));
+
+      await expectLater(
+        session.startAdbServer(),
+        throwsA(
+          isA<StateError>().having(
+            (StateError e) => e.message,
+            'message',
+            allOf(
+              contains('Failed to start hermetic adb server on port $p1:\n'),
+              contains('error: unknown flag --bogus'),
+            ),
+          ),
+        ),
+      );
+      expect(allocCalls, 1);
+      expect(File('${root.path}/adb.log').readAsLinesSync(), <String>[
+        '$p1 start-server',
+      ]);
+    });
+
+    test(
+      'startAdbServer retries when a non-adb listener holds the port',
+      () async {
+        final ServerSocket occupied = await ServerSocket.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        addTearDown(occupied.close);
+        final int p1 = occupied.port;
+        final int p2 = await freePort();
+        final candidates =
+            <({int adbServerPort, int consolePort, int adbPort})>[
+              (adbServerPort: p1, consolePort: 5554, adbPort: 5555),
+              (adbServerPort: p2, consolePort: 5556, adbPort: 5557),
+            ];
+        var allocCalls = 0;
+        writeScript(emuPath, 'exit 0\n');
+        writeScript(adbPath, '''
+echo "\$ANDROID_ADB_SERVER_PORT \$*" >> "${root.path}/adb.log"
+if [ "\$ANDROID_ADB_SERVER_PORT" = "$p1" ]; then
+  echo "error: unexpected server response" >&2
+  exit 1
+fi
+exit 0
+''');
+
+        final AndroidEmulatorSession session = makeSession(
+          portAllocator: () async => candidates[allocCalls++],
+        );
+        await session.prepare(verifyKvm: (_) {});
+        addTearDown(session.dispose);
+        await session.startAdbServer();
+
+        expect(allocCalls, 2);
+        expect(session.ports, candidates[1]);
+        expect(session.serial, 'emulator-5556');
+        expect(session.runtimeEnv['ANDROID_ADB_SERVER_PORT'], '$p2');
+        expect(File('${root.path}/adb.log').readAsLinesSync(), <String>[
+          '$p1 start-server',
+          '$p2 start-server',
+        ]);
+      },
+    );
   });
 }
