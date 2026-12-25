@@ -199,12 +199,19 @@ const String emptyCoverageScopeMessage =
     'flutter_test: no library that coverage counts was loaded, so the '
     'coverage file is empty.';
 
+/// One line printed to stderr when a coverage file is empty because the loaded
+/// libraries in coverage scope have no function, only constants for example.
+const String noFunctionsToCoverMessage =
+    'flutter_test: the loaded libraries that coverage counts have no '
+    'functions, so the coverage file is empty.';
+
 /// Returns the stderr line to print after writing the coverage file for
 /// [result], or null when nothing should be printed.
-String? emptyCoverageNotice(coverage.CoverageResult result) =>
-    !result.hadRecords && !result.hadMatchingLibrary
-    ? emptyCoverageScopeMessage
-    : null;
+String? emptyCoverageNotice(coverage.CoverageResult result) {
+  if (result.hadRecords) return null;
+  if (!result.hadMatchingLibrary) return emptyCoverageScopeMessage;
+  return result.hadFunctions ? null : noFunctionsToCoverMessage;
+}
 
 /// Tracks the attempts of one case whose metadata declares [retry] retries.
 ///
@@ -1545,9 +1552,10 @@ class _Harness {
           : collection.timeout(
               coverageBound(Platform.environment['TEST_TIMEOUT'], elapsed),
             ));
-      // An empty report passes when all matched lines were ignored or when no
-      // loaded library is in scope (with one stderr line); otherwise it fails.
-      if (!result.hadRecords && result.hadMatchingLibrary) {
+      // An empty report passes when all matched lines were ignored, or when no
+      // loaded library is in scope or none in scope has a function (with one
+      // stderr line); otherwise it fails.
+      if (!result.hadRecords && result.hadFunctions) {
         return 'collected no coverage records';
       }
       await File(coverageFile).writeAsString(result.lcov);
