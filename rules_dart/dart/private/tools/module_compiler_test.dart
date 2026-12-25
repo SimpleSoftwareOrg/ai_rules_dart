@@ -4653,6 +4653,131 @@ const fromOption = String.fromEnvironment('NAME');
         ]);
       });
 
+      group('an edit that takes the last import of a dependency away', () {
+        const kept = 'module-kept';
+
+        void api(String text) => _write('kseq/lib/api.dart', text);
+
+        Future<void> check(
+          Map<String, String> deps,
+          String first,
+          List<(void Function(), Set<String>)> edits, {
+          String user = "import 'api.dart';\n\nint user() => api();\n",
+        }) async {
+          for (final MapEntry(key: name, value: text) in deps.entries) {
+            _write('$name/lib/$name.dart', text);
+            _compile(
+              _moduleArgs(
+                name,
+                deps: [
+                  for (final dep in deps.keys)
+                    if (text.contains('package:$dep/')) dep,
+                ],
+              ),
+            );
+          }
+          final unused = <Set<String>>[];
+          void note() => unused.add({
+            for (final String line in _unused('kseq', out: 'kept'))
+              if (line.endsWith('.koutline')) line.split(RegExp('[/.]'))[1],
+          });
+          for (final flags in const [
+            ['--keep-module-min-sources=1'],
+            [
+              '--keep-module-min-sources=1',
+              '--group-from-mb=0.000001',
+              '--group-kb=0',
+            ],
+          ]) {
+            unused.clear();
+            api(first);
+            _write('kseq/lib/user.dart', user);
+            final List<String> states = await compareEdits(
+              [
+                for (final (int i, (void Function() edit, _)) in edits.indexed)
+                  () {
+                    if (i > 0) note();
+                    edit();
+                  },
+              ],
+              deps: deps.keys.toList(),
+              flags: flags,
+            );
+            note();
+            expect(unused, [for (final (_, Set<String> names) in edits) names]);
+            expect(states.skip(1), everyElement(kept));
+          }
+        }
+
+        test('or of one that nothing used', () async {
+          await check(
+            const {'d1': 'int d1() => 1;', 'd2': 'int d2() => 2;'},
+            "import 'package:d1/d1.dart' as d;\n\nint api() => 1;\n",
+            [
+              (() => api('int api() => 2;\n'), {'d1', 'd2'}),
+              (
+                () => api("import 'package:d2/d2.dart';\n\nint api() => d2();"),
+                {'d1'},
+              ),
+              (() => api('int api() => 3;\n'), {'d1', 'd2'}),
+            ],
+          );
+        });
+
+        test('but for what another still leads to', () async {
+          await check(
+            const {
+              'd1': 'int d1() => 1;\n\nclass D1 {}\n',
+              'd2': "export 'package:d1/d1.dart';\n",
+              'd3': "import 'package:d1/d1.dart';\n\nclass D3 extends D1 {}\n",
+            },
+            "import 'package:d1/d1.dart';\n\nint api() => d1();\n",
+            [
+              (
+                () => api("import 'package:d2/d2.dart';\n\nint api() => d1();"),
+                {'d3'},
+              ),
+              (
+                () => api(
+                  "import 'package:d3/d3.dart';\n\n"
+                  'int api() => D3().hashCode;',
+                ),
+                {'d2'},
+              ),
+              (() => api('int api() => 3;\n'), {'d1', 'd2', 'd3'}),
+            ],
+          );
+        });
+
+        for (final (String how, String text, String use) in const [
+          ('exports', "export 'package:d1/d1.dart';\n", 'D1'),
+          (
+            'names',
+            "import 'package:d1/d1.dart';\n\nclass D2 extends D1 {}\n",
+            'D2',
+          ),
+        ]) {
+          test('but for what one that is not compiled again uses through a '
+              'library that $how it', () async {
+            await check(
+              {
+                'd1': 'int d1() => 1;\n\nclass D1 {}\n',
+                'd2': text,
+                'd3': 'int d3() => 1;\n',
+              },
+              "import 'package:d1/d1.dart';\nimport 'package:d3/d3.dart';\n\n"
+              'int api() => d1() + d3();\n',
+              [
+                (() => api('int api() => 2;\n'), {'d3'}),
+              ],
+              user:
+                  "import 'package:d2/d2.dart';\n\n"
+                  'class User extends $use {}\n',
+            );
+          });
+        }
+      });
+
       // The error is of the other library, which the front end reuses.
       test('an edit that takes the part of another library too', () async {
         const one = "library names;\n\npart 'shared.dart';\n";
@@ -6268,6 +6393,104 @@ int twice() => broken() * 2;
     );
     expect(result.exitCode, 1);
     expect(result.stderr, contains("can't be returned"));
+  });
+
+  // The front end throws once it has said so, when the part is a source too.
+  group('a part that does not belong to the library that lists it', () {
+    for (final (String what, Map<String, String> files, String at, String error)
+        in const [
+          (
+            'as it names another library',
+            {
+              'v': "part 'x.dart';\n\nint v() => 1;\n",
+              'w': 'int w() => 1;\n',
+              'x': "part of 'w.dart';\n\nint x() => 1;\n",
+            },
+            'v.dart:1:6',
+            "but its 'part of' declaration says 'package:halves/w.dart'.",
+          ),
+          (
+            'as it gives another name',
+            {
+              'v': "library v;\n\npart 'x.dart';\n",
+              'w': 'library w;\n',
+              'x': 'part of w;\n',
+            },
+            'v.dart:3:6',
+            "as part of 'v' but its 'part of' declaration says 'w'.",
+          ),
+          (
+            'as it gives a name and the library has none',
+            {'v': "part 'x.dart';\n", 'w': 'library w;\n', 'x': 'part of w;\n'},
+            'v.dart:1:6',
+            "but its 'part of' declaration says 'w'.",
+          ),
+          (
+            'but to a part of it',
+            {
+              'v': "part 'x.dart';\n",
+              'x': "part of 'v.dart';\npart 'y.dart';\n",
+              'y': "part of 'x.dart';\n",
+            },
+            'x.dart:2:6',
+            "A file that's a part of a library can't have parts itself.",
+          ),
+        ]) {
+      void writeFiles() =>
+          files.forEach((name, text) => _write('halves/lib/$name.dart', text));
+      void expectError(int exitCode, String output) {
+        expect(exitCode, 1, reason: output);
+        expect(output, contains('halves/lib/$at: Error: '));
+        expect(output, contains(error));
+        expect('Error: '.allMatches(output), hasLength(1), reason: output);
+        expect(output, isNot(contains('Crash')));
+        expect(output, isNot(contains('Please report it')));
+      }
+
+      test('$what, fails with the file and the line', () {
+        writeFiles();
+        final ProcessResult result = _run(_moduleArgs('halves'));
+        expectError(result.exitCode, '${result.stderr}');
+      });
+
+      for (final flags in const [
+        ['--keep-module-min-sources=0', '--keep-edited-min-sources=0'],
+        ['--keep-module-min-sources=1'],
+        [
+          '--keep-module-min-sources=0',
+          '--group-from-mb=0.000001',
+          '--group-kb=0',
+        ],
+      ]) {
+        test('$what, fails in a worker with ${flags.join(' ')}, which compiles '
+            'the package once it is right', () async {
+          final _Worker worker = await _Worker.start(flags: flags);
+          Future<({int exitCode, String output})> build() =>
+              worker.request(_moduleArgs('halves', out: 'kept'));
+          void right() {
+            for (final String name in files.keys) {
+              _write('halves/lib/$name.dart', 'int $name() => 2;\n');
+            }
+          }
+
+          for (var i = 0; i < 2; i++) {
+            right();
+            final ({int exitCode, String output}) before = await build();
+            expect(before.exitCode, 0, reason: before.output);
+            writeFiles();
+            final ({int exitCode, String output}) wrong = await build();
+            expectError(wrong.exitCode, wrong.output);
+          }
+          right();
+          final ({int exitCode, String output}) after = await build();
+          expect(after.exitCode, 0, reason: after.output);
+          _compile(_moduleArgs('halves', out: 'cold'));
+          expect(_sameTree('cold/halves.kmod', 'kept/halves.kmod'), isTrue);
+          expect(await worker.close(), 0);
+          expect(worker.log, isNot(contains('Please report it')));
+        });
+      }
+    }
   });
 
   group('an import of a file the request does not declare', () {

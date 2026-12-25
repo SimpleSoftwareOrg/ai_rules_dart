@@ -3088,9 +3088,10 @@ String _analyzeSalt(
   // they were checked against; kept apart. The 2: entries of earlier versions
   // do not say all they depend on (see `_InterfacesOfChecked`). The 3: older
   // entries may hold stale findings from single-pass manifest invalidation.
+  // The 4: or from what no manifest says (see `_Unsaid`).
   // Those of versions before /analyze2 depend on the order the files were
   // checked in (see `restoreDefaultValues`).
-  return '$base/analyze2${fine ? '/fine3' : ''}';
+  return '$base/analyze2${fine ? '/fine4' : ''}';
 }
 
 /// What an analyze request opened, for a session to keep.

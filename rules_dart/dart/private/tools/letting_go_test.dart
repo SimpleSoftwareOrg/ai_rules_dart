@@ -253,8 +253,9 @@ void main() {
           // They do mean something.
           expect(printed.length, greaterThan(8));
 
-          // No note tells that an import was deferred. A user checked while it
-          // was, in a worker that let go, is checked again after that.
+          // Only the ID of a constant tells that its import was deferred. A
+          // user checked while it was, in a worker that let go, is checked
+          // again after that.
           t.files['named.dart'] =
               "import 'named1.dart' deferred as p;\n$_named";
           t.files['named_user.dart'] = '$_namedUser// Another.\n';
