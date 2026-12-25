@@ -238,6 +238,14 @@ one of Full that are green:
   the same files. A pull request chooses what is in its cache, so it could save a false result, revert that commit, pass
   from the cache, and have the push and then the gate believe it. Nor a pull request, a branch, a tag that is not this
   release's, a run with caches, a partial run, or a run on another commit.
+- **Mac mini legs (`rules_flutter` only).** After a push to `main`, `Flutter Full` starts a second
+  `workflow_dispatch` run on the self-hosted Mac mini titled `Flutter Full (partial: <legs> for <run id>-<attempt>)`.
+  That partial run is never a proof, but for a `rules_flutter` release the gate also checks the newest such run on `S`
+  (with `" for "` in its title): a failure refuses the release (read it; when the cause is outside the code,
+  `gh run rerun <id> --failed`, wait until it is green, then run the gate again); a run still running or queued is
+  waited for inside the gate's deadline, with its present status judged at every poll (so a rerun in place counts); a
+  pass is logged; none, or only cancelled ones, is logged as the Mac mini not having run on this commit and does not block.
+  An older failed run followed by a newer passing one on `S` counts as passing, followed by a cancelled one it refuses. `--dry-run` says what the gate would do.
 - **Before the tag.** The job `proof` of the tag workflow runs the gate before it tags, so a red run costs no version
   number. Where a cold run of `S` is missing, it makes the temporary tag, starts the run there (GitHub dispatches only on
   a branch or a tag, and `main` moves on) and deletes the tag when both are green, with the temporary tags that failed
@@ -286,7 +294,9 @@ one of Full that are green:
   core leg fails the first job (`full_legs.sh`) before any Mac is asked for. **A partial run is never a proof.** Its run is
   titled `Flutter Full (partial: <legs>)`, the `Conclusion` job writes a PARTIAL RUN line to the summary and sets its
   `partial` output, and `macos_skip.sh` (the nearest passing ancestor) and `release_gate.sh` leave every run with that
-  title out, whatever its conclusion. A release still needs a whole run on the tagged commit. `legs=macos` (what Flutter CI's `full` call passes)
+  title out of proof selection, whatever its conclusion (for a `rules_flutter` release, `release_gate.sh` separately
+  reads the newest `workflow_dispatch` partial run with `" for "` in its title so a Mac mini failure still refuses the
+  release, see above). A release still needs a whole run on the tagged commit. `legs=macos` (what Flutter CI's `full` call passes)
   is partial too.
 - While the gate waits for a run it prints the run's job states (done, running, queued, and the queued job names), so a
   deadline hit (350 minutes) shows whether the run was stuck for a macOS runner; a timeout also writes a job summary line.

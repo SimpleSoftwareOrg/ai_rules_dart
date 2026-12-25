@@ -658,5 +658,243 @@ want_output "dry-run: full.yaml: no cold run"
 if grep -q "passed for" "$D/out"; then fail "says passed"; fi
 finish_case
 
+# --- Mac mini partial runs (issue 1670) ---------------------------------------------------------------------------
+# A partial run titled "Flutter Full (partial: <legs> for <run id>-<attempt>)" is never a proof, but for Flutter
+# releases its failure must stop the release.
+mac_title="Flutter Full (partial: ios_pods,hello_world for 99-1)"
+mac_title_2="Flutter Full (partial: toolchains for 100-1)"
+
+start_case mac_partial_failure_refuses
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$sha" completed failure "$mac_title")"
+run_gate
+want_exit 1
+want_dispatches 0
+want_output "Mac mini partial run https://github.com/example/repo/actions/runs/71 concluded 'failure'; refusing to release $tag"
+want_output "gh run rerun 71 --failed"
+finish_case
+
+start_case mac_partial_failure_refuses_without_dispatching
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 71 workflow_dispatch main "$sha" completed failure "$mac_title")"
+run_gate
+want_exit 1
+want_dispatches 0
+want_output "Mac mini partial run https://github.com/example/repo/actions/runs/71 concluded 'failure'; refusing to release $tag"
+finish_case
+
+start_case mac_partial_success_passes
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 72 workflow_dispatch main "$sha" completed success "$mac_title")"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "Mac mini partial run passed: https://github.com/example/repo/actions/runs/72"
+finish_case
+
+start_case mac_partial_success_is_still_no_proof
+mac_ok="$(mkrun 72 workflow_dispatch main "$sha" completed success "$mac_title")"
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$mac_ok"
+fixture "$D/full.yaml.dispatched.json" "$mac_ok" "$dispatch_pass"
+run_gate
+want_exit 0
+want_dispatches 1
+want_dispatch "run full.yaml --repo example/repo --ref refs/tags/$tag -f uncached=true"
+want_output "Mac mini partial run passed: https://github.com/example/repo/actions/runs/72"
+finish_case
+
+start_case mac_partial_running_then_success
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 73 workflow_dispatch main "$sha" in_progress "" "$mac_title")"
+fixture "$D/full.yaml.at2.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 73 workflow_dispatch main "$sha" completed success "$mac_title")"
+echo '{"jobs":[{"name":"macOS core (ios_pods)","status":"in_progress"}]}' >"$D/jobs.json"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "waiting for Mac mini partial run https://github.com/example/repo/actions/runs/73 on this commit"
+want_output "run 73: 0 jobs done, 1 running, 0 queued"
+want_output "Mac mini partial run passed: https://github.com/example/repo/actions/runs/73"
+finish_case
+
+start_case mac_partial_running_then_failure
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 74 workflow_dispatch main "$sha" queued "" "$mac_title")"
+fixture "$D/full.yaml.at2.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 74 workflow_dispatch main "$sha" completed failure "$mac_title")"
+run_gate
+want_exit 1
+want_dispatches 0
+want_output "waiting for Mac mini partial run https://github.com/example/repo/actions/runs/74 on this commit"
+want_output "concluded 'failure'; refusing to release $tag"
+want_output "gh run rerun 74 --failed"
+finish_case
+
+start_case mac_partial_none_passes
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 75 workflow_dispatch main "$sha" completed failure "Flutter Full (partial: toolchains)")"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "the Mac mini did not run on this commit"
+finish_case
+
+start_case mac_partial_cancelled_counts_as_none
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 76 workflow_dispatch main "$sha" completed cancelled "$mac_title")"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "was cancelled; counting as none (the Mac mini did not run on this commit)"
+finish_case
+
+start_case mac_partial_older_failure_newer_success_passes
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$sha" completed failure "$mac_title")" \
+  "$(mkrun 77 workflow_dispatch main "$sha" completed success "$mac_title_2")"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "Mac mini partial run passed: https://github.com/example/repo/actions/runs/77"
+finish_case
+
+start_case mac_partial_running_does_not_hold_up_the_cold_run
+mac_ok="$(mkrun 72 workflow_dispatch main "$sha" completed success "$mac_title")"
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 72 workflow_dispatch main "$sha" in_progress "" "$mac_title")"
+fixture "$D/full.yaml.dispatched.json" "$mac_ok" \
+  "$(mkrun 41 workflow_dispatch "$tag" "$sha" completed success)"
+run_gate
+want_exit 0
+want_dispatches 1
+want_output "waiting for Mac mini partial run https://github.com/example/repo/actions/runs/72"
+want_output "Mac mini partial run passed: https://github.com/example/repo/actions/runs/72"
+finish_case
+
+start_case mac_partial_older_failure_newer_cancelled_refuses
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$sha" completed failure "$mac_title")" \
+  "$(mkrun 78 workflow_dispatch main "$sha" completed cancelled "$mac_title_2")"
+run_gate
+want_exit 1
+want_dispatches 0
+want_output "runs/71 concluded 'failure'; refusing to release $tag"
+finish_case
+
+start_case mac_partial_other_sha_ignored
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$other" completed failure "$mac_title")"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "the Mac mini did not run on this commit"
+finish_case
+
+start_case mac_partial_push_event_ignored
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 push main "$sha" completed failure "$mac_title")"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "the Mac mini did not run on this commit"
+finish_case
+
+start_case mac_partial_rerun_in_place_passes
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$sha" completed failure "$mac_title")"
+run_gate
+want_exit 1
+# The rerun changes the same run's status in place; the next gate run judges the new status at every poll.
+rm -f "$D/full.yaml.calls"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$sha" in_progress "" "$mac_title")"
+fixture "$D/full.yaml.at2.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$sha" completed success "$mac_title")"
+run_gate
+want_exit 0
+want_dispatches 0
+want_output "Mac mini partial run passed: https://github.com/example/repo/actions/runs/71"
+finish_case
+
+start_case mac_partial_running_times_out
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 79 workflow_dispatch main "$sha" in_progress "" "$mac_title")"
+run_gate RELEASE_GATE_DEADLINE_MINUTES=0
+want_exit 1
+want_dispatches 0
+want_output "timed out waiting for"
+finish_case
+
+start_case mac_partial_dry_run_failure
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 71 workflow_dispatch main "$sha" completed failure "$mac_title")"
+RC=0
+env PATH="$work/bin:$PATH" FAKE_GH_DIR="$D" GH_TOKEN=test REPO=example/repo RELEASE_GATE_POLL_SECONDS=0 \
+  RELEASE_GATE_WORKFLOWS="ci.yaml full.yaml" bash "$gate" --dry-run "$tag" "$sha" >"$D/out" 2>&1 || RC=$?
+want_exit 0
+want_reruns 0
+want_dispatches 0
+want_output "dry-run: full.yaml: Mac mini partial run https://github.com/example/repo/actions/runs/71 concluded 'failure'; would refuse to release $tag"
+want_output "gh run rerun 71 --failed"
+finish_case
+
+start_case mac_partial_dry_run_running
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 73 workflow_dispatch main "$sha" in_progress "" "$mac_title")"
+RC=0
+env PATH="$work/bin:$PATH" FAKE_GH_DIR="$D" GH_TOKEN=test REPO=example/repo RELEASE_GATE_POLL_SECONDS=0 \
+  RELEASE_GATE_WORKFLOWS="ci.yaml full.yaml" bash "$gate" --dry-run "$tag" "$sha" >"$D/out" 2>&1 || RC=$?
+want_exit 0
+want_reruns 0
+want_dispatches 0
+want_output "dry-run: full.yaml: Mac mini partial run https://github.com/example/repo/actions/runs/73 is 'in_progress'; would wait for it"
+finish_case
+
+start_case mac_partial_dry_run_none_without_cold_run
+run_gate RELEASE_GATE_DRY_RUN=1
+want_exit 0
+want_dispatches 0
+want_output "the Mac mini did not run on this commit"
+want_output "dry-run: full.yaml: no cold run of 111111111111 to judge; would dispatch one on $tag"
+finish_case
+
+start_case mac_partial_default_flutter_full_workflow
+fixture "$D/flutter-ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/flutter-full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 80 workflow_dispatch main "$sha" completed failure "$mac_title")"
+run_gate RELEASE_GATE_WORKFLOWS=
+want_exit 1
+want_dispatches 0
+want_output "Mac mini partial run https://github.com/example/repo/actions/runs/80 concluded 'failure'; refusing to release $tag"
+finish_case
+
+start_case mac_partial_checked_while_cold_passed_and_ci_runs
+fixture "$D/ci.yaml.json" "$(mkrun 11 schedule main "$sha" in_progress "")"
+fixture "$D/ci.yaml.at2.json" "$(mkrun 11 schedule main "$sha" completed success)"
+fixture "$D/full.yaml.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 81 workflow_dispatch main "$sha" in_progress "" "$mac_title")"
+fixture "$D/full.yaml.at2.json" "$(mkrun 12 schedule main "$sha" completed success)" \
+  "$(mkrun 81 workflow_dispatch main "$sha" completed failure "$mac_title")"
+run_gate
+want_exit 1
+want_dispatches 0
+want_output "Mac mini partial run https://github.com/example/repo/actions/runs/81 concluded 'failure'; refusing to release $tag"
+finish_case
+
 echo "release_gate_test: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

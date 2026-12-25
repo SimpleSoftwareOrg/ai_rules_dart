@@ -18,9 +18,15 @@
 # waits for a run it prints the run's job states (how many queued, running,
 # done, and which are queued), so a long wait shows where it is stuck.
 #
+# A partial run ("Flutter Full (partial: ...)") is never a proof. For Flutter releases only, the gate also checks the
+# newest workflow_dispatch partial run of Flutter Full on the exact commit with " for " in its title (the self-hosted Mac
+# mini run started by mac_watch.sh): failure refuses the release, running or queued waits inside the deadline, success
+# passes, and none or only cancelled ones is logged as not having run on this commit.
+#
 # Usage: release_gate.sh [--dry-run] <tag> <sha>
-#   --dry-run makes every read call and says what the gate would do about a failed run (which job ids it would rerun, or
-#   that the failure is real) without rerunning or dispatching anything; it stops after saying so.
+#   --dry-run makes every read call and says what the gate would do (which job ids it would rerun, that a failure is
+#   real, or what it would do about the Mac mini partial run) without rerunning or dispatching anything; it stops after
+#   saying so.
 # Env: GH_TOKEN (for gh) and REPO (owner/name). Tests shorten the waits with:
 #   RELEASE_GATE_POLL_SECONDS     (default 60)
 #   RELEASE_GATE_DEADLINE_MINUTES (default 350)
@@ -55,17 +61,38 @@ poll_seconds="${RELEASE_GATE_POLL_SECONDS:-60}"
 appear_seconds="${RELEASE_GATE_APPEAR_SECONDS:-300}"
 deadline=$(( $(date +%s) + ${RELEASE_GATE_DEADLINE_MINUTES:-350} * 60 ))
 
-# cold_runs <workflow>: the workflow's cold runs on the tagged sha that count, as a JSON array: nightlies, and
-# dispatches on main, on the tag or on the temporary tag of this commit (a tag is reported bare or as a full ref). Every
-# reader below works on this list, so a run that is not cold, that ran only some legs ("Flutter Full (partial: ...)") or that belongs to another commit or branch is never seen.
-cold_runs() {
+# list_runs <workflow>: up to 50 runs of the workflow on the tagged sha, as a JSON array.
+list_runs() {
   gh run list --repo "$REPO" --workflow "$1" --commit "$sha" --limit 50 \
-    --json databaseId,createdAt,status,conclusion,event,headBranch,headSha,url,displayTitle |
-    jq -c --arg tag "$tag" --arg sha "$sha" '[.[]
-      | select(.headSha == $sha and ((.displayTitle // "") | test("^(Dart|Flutter) (CI|Full) [(]cold[)]$")))
-      | select((.event == "schedule" and .headBranch == "main")
-          or (.event == "workflow_dispatch" and (.headBranch == "main"
-            or (.headBranch | ltrimstr("refs/tags/") | . == $tag or . == "cold/rules_flutter-" + $sha))))]'
+    --json databaseId,createdAt,status,conclusion,event,headBranch,headSha,url,displayTitle
+}
+
+# cold_runs <runs json>: the workflow's cold runs on the tagged sha that count, as a JSON array: nightlies, and
+# dispatches on main, on the tag or on the temporary tag of this commit (a tag is reported bare or as a full ref). Every
+# cold-run reader below works on this list, so a run that is not cold, that ran only some legs ("Flutter Full (partial: ...)")
+# or that belongs to another commit or branch is never a proof.
+cold_runs() {
+  jq -c --arg tag "$tag" --arg sha "$sha" '[.[]
+    | select(.headSha == $sha and ((.displayTitle // "") | test("^(Dart|Flutter) (CI|Full) [(]cold[)]$")))
+    | select((.event == "schedule" and .headBranch == "main")
+        or (.event == "workflow_dispatch" and (.headBranch == "main"
+          or (.headBranch | ltrimstr("refs/tags/") | . == $tag or . == "cold/rules_flutter-" + $sha))))]' <<<"$1"
+}
+
+# is_mac_wf <workflow>: whether the workflow starts the Mac mini's partial runs.
+is_mac_wf() {
+  case "$1" in
+    flutter-full.yaml | full.yaml) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# mac_partial_runs <runs json>: workflow_dispatch partial runs on the exact sha whose title carries " for "
+# ("Flutter Full (partial: <legs> for <run id>-<attempt>)"), started on the self-hosted Mac mini.
+mac_partial_runs() {
+  jq -c --arg sha "$sha" '[.[]
+    | select(.headSha == $sha and .event == "workflow_dispatch"
+        and ((.displayTitle // "") | startswith("Flutter Full (partial: ") and contains(" for ")))]' <<<"$1"
 }
 
 # newest <runs> <jq condition>: the newest of the runs that meets the condition, or empty.
@@ -297,25 +324,107 @@ retry_infra() {
   summary "release gate: reran the failed jobs of $url after an infrastructure failure ($CLASS_KIND; retry ${retries[i]} of $max_retries)"
 }
 
+# check_mac_partial <workflow index> <runs json>: checks the newest Mac mini partial run on the exact commit.
+# Returns 0 when done (none, cancelled, or success) and sets mac_done[i]=1. Returns 1 when still running/queued
+# (sets mac_done[i]=0) or when --dry-run decided to stop after reporting a failure or wait. Exits 1 on failure.
+check_mac_partial() {
+  local i="$1" wf="${workflows[$1]}" partials mac_run status conclusion url id note
+  partials="$(mac_partial_runs "$2")"
+  # A cancelled run says nothing, so it does not hide an older failure.
+  mac_run="$(newest "$partials" '.conclusion != "cancelled"')"
+  [ -n "$mac_run" ] || mac_run="$(newest "$partials" 'true')"
+  if [ -z "$mac_run" ]; then
+    note="none"
+    if [ "${mac_note[i]:-}" != "$note" ]; then
+      echo "release_gate: $wf: the Mac mini did not run on this commit (${sha:0:12}); continuing"
+      mac_note[i]="$note"
+    fi
+    mac_done[i]=1
+    return 0
+  fi
+  status="$(jq -r .status <<<"$mac_run")"
+  conclusion="$(jq -r '.conclusion // ""' <<<"$mac_run")"
+  url="$(jq -r .url <<<"$mac_run")"
+  id="${url##*/}"
+  if [ "$status" != completed ]; then
+    if [ "$dry_run" = 1 ]; then
+      echo "release_gate: dry-run: $wf: Mac mini partial run $url is '$status'; would wait for it"
+      describe_run "$url"
+      dry_stop=1
+      mac_done[i]=0
+      return 1
+    fi
+    echo "release_gate: $wf: waiting for Mac mini partial run $url on this commit"
+    describe_run "$url"
+    mac_done[i]=0
+    return 1
+  fi
+  if [ "$conclusion" = cancelled ]; then
+    note="cancelled:$id"
+    if [ "${mac_note[i]:-}" != "$note" ]; then
+      echo "release_gate: $wf: Mac mini partial run $url was cancelled; counting as none (the Mac mini did not run on this commit)"
+      mac_note[i]="$note"
+    fi
+    mac_done[i]=1
+    return 0
+  fi
+  if [ "$conclusion" = success ]; then
+    note="success:$id"
+    if [ "${mac_note[i]:-}" != "$note" ]; then
+      echo "release_gate: $wf: Mac mini partial run passed: $url"
+      mac_note[i]="$note"
+    fi
+    mac_done[i]=1
+    return 0
+  fi
+  if [ "$dry_run" = 1 ]; then
+    echo "release_gate: dry-run: $wf: Mac mini partial run $url concluded '$conclusion'; would refuse to release $tag (read it; when the cause is outside the code, run 'gh run rerun $id --failed', wait until it is green, then run the gate again)"
+    dry_stop=1
+    mac_done[i]=0
+    return 1
+  fi
+  echo "release_gate: $wf: Mac mini partial run $url concluded '$conclusion'; refusing to release $tag"
+  echo "$mac_run" | jq .
+  echo "release_gate: what to do: read run $id ($url). A partial run is never a proof, but its failure stops the release."
+  echo "release_gate: when the cause is outside the code, run 'gh run rerun $id --failed', wait until it is green,"
+  echo "release_gate: then run the gate again. After a failed test, fix it on main and release a newer commit."
+  echo "::error title=Release gate::$wf: Mac mini partial run $url concluded '$conclusion'. Read it; if outside the code, gh run rerun $id --failed, wait, and run the gate again"
+  summary "release gate: $wf: Mac mini partial run $url concluded '$conclusion'. Read it; if outside the code, gh run rerun $id --failed, wait, and run the gate again"
+  exit 1
+}
+
 passed=()
 dispatched_at=()
-for _ in "${workflows[@]}"; do
+mac_done=()
+mac_note=()
+for wf in "${workflows[@]}"; do
   passed+=(0)
   dispatched_at+=("")
+  if is_mac_wf "$wf"; then mac_done+=(0); else mac_done+=(1); fi
+  mac_note+=("")
 done
 
 while true; do
   waiting=""
   for i in "${!workflows[@]}"; do
     wf="${workflows[$i]}"
-    if [ "${passed[$i]}" = 1 ]; then
+    if [ "${passed[$i]}" = 1 ] && [ "${mac_done[$i]}" = 1 ]; then
       continue
     fi
-    if ! runs="$(cold_runs "$wf")"; then
+    if ! raw_runs="$(list_runs "$wf")"; then
       echo "release_gate: $wf: listing runs failed; retrying"
       waiting="$waiting $wf"
       continue
     fi
+    # The cold run below starts and is judged at the same time.
+    if is_mac_wf "$wf" && ! check_mac_partial "$i" "$raw_runs"; then
+      [ "$dry_run" = 0 ] || continue
+      waiting="$waiting $wf(Mac-mini)"
+    fi
+    if [ "${passed[$i]}" = 1 ]; then
+      continue
+    fi
+    runs="$(cold_runs "$raw_runs")"
     found="$(newest "$runs" '.conclusion == "success"')"
     if [ -n "$found" ]; then
       echo "release_gate: $wf: cold run passed: $(jq -r '"\(.event) \(.url)"' <<<"$found")"
