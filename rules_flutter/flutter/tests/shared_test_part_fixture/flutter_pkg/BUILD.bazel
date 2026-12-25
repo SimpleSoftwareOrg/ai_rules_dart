@@ -4,7 +4,10 @@ load("//flutter/tests/shared_test_part_fixture:gen.bzl", "gen_dart_srcs")
 dart_library(
     name = "flutter",
     package_name = "flutter",
-    srcs = gen_dart_srcs("fl", 64),
+    srcs = gen_dart_srcs(
+        name = "fl",
+        count = 64,
+    ),
     tags = [
         "manual",
         "no-dart-analyze",
