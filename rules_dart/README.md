@@ -1676,14 +1676,14 @@ Both run as persistent workers that keep state between requests:
   there this begins with the first release of rules_flutter after 1.7.0.
 - A library with 50 MB of Dart source or more compiles in groups of about 16 MB,
   each after the files it imports, so that the worker does not hold the code of
-  all of it at once; one that the worker keeps for the next edit does so from
-  75 MB on. The outputs are the same bytes. A clean build of such a library
-  needs 25 to 50 % less memory at its peak and takes up to 15 % longer; an edit
-  takes no longer than without groups. Files that import each other in a circle
-  stay together, and the worker keeps their code for the next edit: the fewer
-  files are in such circles, the less memory the library needs.
-  `--worker_extra_flag=DartKernel=--group-from-mb=N` sets another size for both
-  and `0` turns it off; a library of 2,048 files or more needs the same flag for
+  all of it at once, whether or not the worker keeps it for the next edit. The
+  outputs are the same bytes. A clean build of such a library needs 25 to 50 %
+  less memory at its peak and takes up to 15 % longer; an edit takes no longer
+  than without groups. Files that import each other in a circle stay together,
+  and the worker keeps their code for the next edit: the fewer files are in such
+  circles, the less memory the library needs.
+  `--worker_extra_flag=DartKernel=--group-from-mb=N` sets another size and `0`
+  turns it off; a library of 2,048 files or more needs the same flag for
   `DartKernelBig`.
 - `kernel_link` keeps the `index.json`, base keys and `.dill` files it read,
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
