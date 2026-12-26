@@ -1604,9 +1604,9 @@ Both run as persistent workers that keep state between requests:
 
 - The module compiler keeps the front end's state for the last two targets and
   environments (target platform, widget-creation tracking, experiments,
-  defines) with the outlines it loaded. Over 2048 MB after a request it drops
-  the states of the other targets and environments, never the one it is
-  using. Set another threshold with
+  defines) with the outlines it loaded. Over 1024 MB after a request (2048 MB
+  in `DartKernelBig`, see below) it drops the states of the other targets and
+  environments, never the one it is using. Set another threshold with
   `--worker_extra_flag=DartKernel=--evict-others-above-mb=N`, or none with
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
   it the worker drops the state in use too, so the next request starts over.
@@ -1651,9 +1651,10 @@ Both run as persistent workers that keep state between requests:
   Flutter one); from the third on it compiles only what changed, new files
   included. A changed dependency or option, or a file that is gone or renamed,
   starts that over; a build that compiles every module once keeps nothing.
-  A module of 50 MB of source or more that you were editing keeps its own state
-  through the first compile after a changed dependency too, so that your next
-  edit of it compiles only what changed.
+  A module of 50 MB of source or more that you were editing gets its new state
+  in the first compile after a changed dependency, so that your next edit of it
+  compiles only what changed; a second change without an edit between starts
+  over as above.
   An error is always that of a compile of the whole
   module: when the compile of what changed reports one, the worker compiles
   the whole module in the same request and answers with that alone. A build with

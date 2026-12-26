@@ -4142,15 +4142,70 @@ int depExtra$extra() => 2;
           await change(33);
           await edit();
           expect(await worker.close(), 0);
-          final List<String> states = [
+          final List<String> lines = [
             for (final String line in worker.log.split('\n'))
-              if (line.contains('timing kept/kseq.kmod '))
-                RegExp(' state=([^ ]*)').firstMatch(line)![1]!,
+              if (line.contains('timing kept/kseq.kmod ')) line,
           ];
+          final List<String> states = [
+            for (final line in lines)
+              RegExp(' state=([^ ]*)').firstMatch(line)![1]!,
+          ];
+          // The state for the old dependency goes before the new one is made.
+          expect(lines[2].contains(' drop='), limit == bytes, reason: lines[2]);
           expect(states.take(2), ['fresh', 'module-fresh'], reason: '$limit');
           expect(states.skip(2), after, reason: '$limit');
         }
       });
+
+      test('and drops no other module that is being edited for an edit of a '
+          'large one', () async {
+        void write(String name, int files, int classes, int size) {
+          for (var i = 0; i < files; i++) {
+            _write(
+              '$name/lib/f$i.dart',
+              [
+                for (var j = 0; j < classes; j++)
+                  'class C${i}_$j { int m(int x) => [x, $j].map((e) => e * '
+                      '$size).fold(0, (s, e) => s + e); }',
+                '',
+              ].join('\n'),
+            );
+          }
+        }
+
+        write('kone', 1, 1, 1);
+        write('ktwo', 1, 1, 1);
+        write('klarge', 24, 700, 1);
+        final _Worker worker = await _Worker.start(
+          flags: [
+            '--worker-timing',
+            '--group-from-mb=1',
+            '--module-budget-mb=170',
+            fresh,
+            '--keep-edited-min-sources=1',
+          ],
+        );
+        Future<void> request(String name) async =>
+            expect((await worker.request(_moduleArgs(name))).exitCode, 0);
+        for (final name in ['kone', 'ktwo', 'klarge']) {
+          await request(name);
+        }
+        // The large module's own state takes the place of the shared one.
+        for (final name in ['kone', 'ktwo', 'klarge']) {
+          write(name, 1, 1, 2);
+          await request(name);
+        }
+        write('kone', 1, 1, 3);
+        await request('kone');
+        expect(await worker.close(), 0);
+        final List<String> lines = [
+          for (final String line in worker.log.split('\n'))
+            if (line.contains(' state=')) line,
+        ];
+        expect(lines[5], contains(' modules=3/'));
+        expect(lines[5], isNot(contains(' evicted=')));
+        expect(lines[6], contains(' state=module-kept '));
+      }, testOn: 'linux'); // Elsewhere freed memory may stay with the process.
 
       group('keeps a large module from its first compile with '
           '--keep-large-from-first', () {
