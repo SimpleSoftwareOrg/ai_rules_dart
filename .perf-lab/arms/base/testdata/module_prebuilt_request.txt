@@ -1,0 +1,40 @@
+# What a worker had for package:flutter (Flutter 3.47.9, Bazel 9.3.0, Linux
+# x64), recorded for #457. The .bin.gz beside this file is the `WorkRequest` as
+# Bazel sent it, whole and unchanged, but for gzip. Here is what was not in it:
+# `start` are the flags main() had, `compiler` and `runtime` the SHA-256 the
+# worker found for its own two files, and `closure` the lines of the closure
+# file. The compiler was built from source, with a few lines that wrote this
+# down. Bazel ran with --worker_verbose, which is the request's `verbosity`.
+start --evict-others-above-mb=1024
+start --max-rss-mb=1536
+start --keep-module-min-sources=0
+start --persistent_worker
+compiler 7cb4b40b246e6ce948b682f73a74fdd88ef8d368388cac7d9f29d474202eeac7
+runtime 3599c987228070f342c80d29353f496c8efc72c620c75fc4d59e5671666b2f72
+closure --record
+closure characters|../ai_rules_flutter++flutter+deps__characters|3.4
+closure --record
+closure collection|../ai_rules_flutter++flutter+deps__collection|3.4
+closure --record
+closure material_color_utilities|../ai_rules_flutter++flutter+deps__material_color_utilities|3.5
+closure --record
+closure meta|../ai_rules_flutter++flutter+deps__meta|3.5
+closure --record
+closure vector_math|../ai_rules_flutter++flutter+deps__vector_math|3.10
+closure --input-kmod
+closure =|bin|external/ai_rules_flutter++flutter+deps__characters/characters.flutter.koutline
+closure --input-kmod
+closure =|bin|external/ai_rules_flutter++flutter+deps__collection/collection.flutter.koutline
+closure --input-kmod
+closure =|bin|external/ai_rules_flutter++flutter+deps__material_color_utilities/material_color_utilities.flutter.koutline
+closure --input-kmod
+closure =|bin|external/ai_rules_flutter++flutter+deps__meta/meta.flutter.koutline
+closure --input-kmod
+closure =|bin|external/ai_rules_flutter++flutter+deps__vector_math/vector_math.flutter.koutline
+closure -Dflutter.dart_plugin_registrant=org-dartlang-app:///_flutter_debug_agent/plugin_registrant.dart
+closure -DFLUTTER_VERSION=3.47.9
+closure -DFLUTTER_CHANNEL=stable
+closure -DFLUTTER_GIT_URL=https://github.com/flutter/flutter.git
+closure -DFLUTTER_FRAMEWORK_REVISION=c197ca5199
+closure -DFLUTTER_ENGINE_REVISION=89c39edfdf
+closure -DFLUTTER_DART_VERSION=3.13.7
