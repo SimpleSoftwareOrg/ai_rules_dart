@@ -73,7 +73,15 @@
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
-// For each flag the last one given wins, and 0 sets no budget.
+// For each flag the last one given wins, and 0 sets no budget. Two flags are
+// for modules that are being edited, which cost a whole compile once dropped:
+//
+//  * with `--kept-rss-cap-mb=N` they stay while the worker holds less than
+//    `--max-rss-mb` and what they cost together, and less than N megabytes; the
+//    states still go. It counts only after both budgets: one given later is
+//    meant.
+//  * with `--collect-before-drop` the worker collects its heap and reads its
+//    memory again before it drops anything.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
@@ -258,7 +266,9 @@ class Request {
         case '--fail-kept-for-test':
           failKeptForTest = true;
         case '--rss-mb-for-test':
-          rssMbForTest = int.parse(value(++i));
+          rssMbForTest = [
+            for (final String mb in value(++i).split(',')) int.parse(mb),
+          ];
         case '--check-dummy-parents-for-test':
           checkDummyParentsForTest = true;
         case '--drop-written-for-test':
@@ -635,8 +645,9 @@ class Request {
   bool failKeptForTest = false;
 
   /// Tests only: the memory the worker holds after this request, in
-  /// megabytes, as `--max-rss-mb` sees it, in place of what it measures.
-  int? rssMbForTest;
+  /// megabytes, as `--max-rss-mb` sees it, in place of what it measures. A
+  /// second number is what is left after a collection.
+  List<int>? rssMbForTest;
 
   /// Tests only: checks at request start that every `dummyTreeNodes` entry has
   /// a null `parent`, then sets `dummyStatement.parent` before cleanup runs.
@@ -1100,6 +1111,8 @@ class Compiler {
     this.startFlags = const [],
     this.maxRssMb,
     this.evictOthersAboveMb,
+    this.collectBeforeDrop = false,
+    this.keptRssCapMb = 0,
     this.timing = false,
     this.depEditSeed = false,
     this.verifyDepEdit = false,
@@ -1221,6 +1234,15 @@ class Compiler {
   /// and environments and idle kept modules are dropped, never the one in use.
   final int? evictOthersAboveMb;
 
+  /// Whether a worker that holds modules that are being edited collects its heap
+  /// and reads its memory again before it drops one over a limit (`--collect-before-drop`).
+  final bool collectBeforeDrop;
+
+  /// Up to how many megabytes the worker may hold after a request before it
+  /// drops a module that is being edited (`--kept-rss-cap-mb=N`; 0 for the limits
+  /// above). See [_hasRoomForEdited].
+  final int keptRssCapMb;
+
   /// Whether each request writes its timing line to stderr.
   final bool timing;
 
@@ -1275,7 +1297,7 @@ class Compiler {
 
   /// The state key of the request being compiled, and its memory for tests.
   String? _stateKey;
-  int? _rssMbForTest;
+  List<int>? _rssMbForTest;
   final List<WeakReference<Component>> _weakComponentsForTest = [];
 
   /// The `--output` of each request a kept state served, oldest first, so a
@@ -1405,20 +1427,42 @@ class Compiler {
       return code = await _compileOnce(rawArgs, digests, log);
     } finally {
       _requests++;
+      // Not only after an edit of one of them: a small package edited between
+      // two large ones must not cost them their states.
+      final bool holdsEdited = _modules.length > _modules.uneditedKeys.length;
       final int? hard = maxRssMb;
       final int? soft = evictOthersAboveMb;
-      final int? forTest = _rssMbForTest;
-      final int rss = forTest != null
-          ? forTest << 20
+      final List<int>? forTest = _rssMbForTest;
+      int rss = forTest != null
+          ? forTest.first << 20
           : hard != null || soft != null || timing != null
           ? ProcessInfo.currentRss
           : 0;
-      final ({String flag, int megabytes, bool inUse})? over =
+      ({String flag, int megabytes, bool inUse})? overLimit() =>
           hard != null && rss > hard << 20
           ? (flag: '--max-rss-mb', megabytes: hard, inUse: true)
           : soft != null && rss > soft << 20
           ? (flag: '--evict-others-above-mb', megabytes: soft, inUse: false)
           : null;
+      ({String flag, int megabytes, bool inUse})? over = overLimit();
+      if (over != null &&
+          holdsEdited &&
+          collectBeforeDrop &&
+          !_hasRoomForEdited(rss) &&
+          (over.inUse || _states.isNotEmpty || _modules.length > 1)) {
+        // Something would go, and much of what the process holds after a
+        // compile is garbage.
+        final watch = Stopwatch()..start();
+        if (compactHeap()) {
+          final int before = rss;
+          rss = forTest != null ? forTest.last << 20 : ProcessInfo.currentRss;
+          over = overLimit();
+          timing?.fact(
+            'trim',
+            '${before >> 20}>${rss >> 20}MB/${watch.elapsedMilliseconds}ms',
+          );
+        }
+      }
       if (over != null) {
         final reason =
             'max-rss: the worker held ${rss >> 20} MB after a request, over '
@@ -1437,7 +1481,9 @@ class Compiler {
         // which those edits do not use: they go when the next request still
         // finds the process over the budget. One that nobody has edited goes
         // with the shared states.
+        final bool hasRoom = holdsEdited && _hasRoomForEdited(rss);
         final bool statesOnly =
+            hasRoom ||
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
         final List<String> otherModules = [
           for (final String key in _modules.keys)
@@ -1452,11 +1498,11 @@ class Compiler {
           _dropModule(key, reason);
         }
         _indexes = ModuleLru(_indexBudgetBytes);
-        if (alone && over.inUse) {
+        if (alone && over.inUse && !hasRoom) {
           if (module != null) _dropModule(module, reason);
           if (inUse != null) _drop(inUse, reason);
         }
-        if (!alone || over.inUse) {
+        if (!alone || over.inUse && !hasRoom) {
           timing?.fact(
             'dropped',
             _states.isEmpty && _modules.isEmpty ? 'all' : 'others',
@@ -1473,6 +1519,13 @@ class Compiler {
       }
     }
   }
+
+  /// Whether a worker that holds [rss] bytes after a request keeps the modules
+  /// that are being edited though it is over a limit: they have room for what
+  /// they cost on top of [maxRssMb], up to [keptRssCapMb].
+  bool _hasRoomForEdited(int rss) =>
+      rss >> 20 <
+      min(keptRssCapMb, (maxRssMb ?? 0) + (_modules.totalBytes >> 20));
 
   /// Drops the state the request being compiled used: its kept module's, or
   /// the shared state of [key].
@@ -6695,6 +6748,8 @@ int? _moduleBudgetFromEnvironment() {
 Future<void> main(List<String> argv) async {
   int? maxRssMb;
   int? evictOthersAboveMb;
+  var collectBeforeDrop = false;
+  var keptRssCapMb = 0;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
   var keepLargeFromFirst = false;
@@ -6727,9 +6782,16 @@ Future<void> main(List<String> argv) async {
       depEditRule = arg.substring('--dep-edit-rule='.length);
     } else if (arg.startsWith('--max-rss-mb=')) {
       maxRssMb = _megabytes(arg);
+      // A limit given after the rules' own is one that does not grow.
+      keptRssCapMb = 0;
     } else if (arg.startsWith('--evict-others-above-mb=')) {
       // The last one wins: a `--worker_extra_flag` comes after the rules'.
       evictOthersAboveMb = _megabytes(arg);
+      keptRssCapMb = 0;
+    } else if (arg == '--collect-before-drop') {
+      collectBeforeDrop = true;
+    } else if (arg.startsWith('--kept-rss-cap-mb=')) {
+      keptRssCapMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-module-min-sources=')) {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-edited-min-sources=')) {
@@ -6777,6 +6839,8 @@ Future<void> main(List<String> argv) async {
     startFlags: args,
     maxRssMb: maxRssMb,
     evictOthersAboveMb: evictOthersAboveMb,
+    collectBeforeDrop: collectBeforeDrop,
+    keptRssCapMb: keptRssCapMb,
     timing: timing,
     depEditSeed: depEditSeed,
     verifyDepEdit: verifyDepEdit,

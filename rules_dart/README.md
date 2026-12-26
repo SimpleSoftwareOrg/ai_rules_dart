@@ -1610,6 +1610,12 @@ Both run as persistent workers that keep state between requests:
   `--worker_extra_flag=DartKernel=--evict-others-above-mb=N`, or none with
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
   it the worker drops the state in use too, so the next request starts over.
+  Edits in turn between large packages stay fast with
+  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`: up to N megabytes the
+  worker keeps the packages being edited over both budgets, as far as they cost
+  that much. Give it after the two budgets, as one given later ends it.
+  `--worker_extra_flag=DartKernel=--collect-before-drop` has the worker collect
+  its heap before it drops such a package.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that

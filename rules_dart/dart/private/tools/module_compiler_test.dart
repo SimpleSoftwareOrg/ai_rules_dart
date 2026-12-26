@@ -1752,6 +1752,171 @@ int first((int, int) pair) {
         ]);
       });
 
+      group('modules that are being edited', () {
+        const collect = '--collect-before-drop';
+        const cap = '--kept-rss-cap-mb=3072';
+
+        /// Two modules edited in turn, with [rss] left in the worker after the
+        /// last edit of `kone`: what that request's timing line says, and the
+        /// state the edit of `ktwo` after it finds.
+        Future<({String next, String before})> turns(
+          String rss,
+          List<String> flags,
+        ) async {
+          for (final name in ['kone', 'ktwo']) {
+            _write('$name/lib/a.dart', 'int a() {\n  return 100;\n}\n');
+            _write('$name/lib/b.dart', 'int b() => 0;\n');
+          }
+          final _Worker worker = await _Worker.start(
+            flags: [
+              '--worker-timing',
+              '--keep-module-min-sources=0',
+              '--keep-edited-min-sources=1',
+              '--evict-others-above-mb=100',
+              '--max-rss-mb=200',
+              ...flags,
+            ],
+          );
+          for (final (int i, String name) in [
+            for (var i = 0; i < 3; i++) ...[(i, 'kone'), (i, 'ktwo')],
+          ]) {
+            _write('$name/lib/a.dart', 'int a() {\n  return 10$i;\n}\n');
+            final String held = switch ((i, name)) {
+              // Over the soft limit, so the shared state is gone after it.
+              (1, 'ktwo') => '150',
+              (2, 'kone') => rss,
+              _ => '50',
+            };
+            final ({int exitCode, String output}) result = await worker.request(
+              _moduleArgs(
+                name,
+                out: 'turns',
+                extra: ['--rss-mb-for-test', held],
+              ),
+            );
+            expect(result.exitCode, 0, reason: result.output);
+          }
+          expect(await worker.close(), 0);
+          final List<String> lines = const LineSplitter().convert(worker.log);
+          expect(lines, hasLength(6), reason: worker.log);
+          expect(lines[4], contains(' state=module-kept '));
+          return (
+            next: RegExp(r' state=(\S+)').firstMatch(lines[5])![1]!,
+            before: lines[4],
+          );
+        }
+
+        for (final (String what, String rss, List<String> flags, String next)
+            in [
+              ('go over the soft limit', '150', const [], 'fresh'),
+              ('go over the hard limit', '250', const [], 'fresh'),
+              (
+                'stay below the hard limit and the cap',
+                '150',
+                [cap],
+                'module-kept',
+              ),
+              ('go over the cap', '150', ['--kept-rss-cap-mb=120'], 'fresh'),
+              (
+                'go over the hard limit and what they cost',
+                '2500',
+                [cap],
+                'fresh',
+              ),
+              (
+                'go when a limit is given after the cap, as low-RAM set-ups do',
+                '150',
+                [cap, '--max-rss-mb=200'],
+                'fresh',
+              ),
+              (
+                'go when the soft limit is given after the cap',
+                '150',
+                [cap, '--evict-others-above-mb=100'],
+                'fresh',
+              ),
+              (
+                'stay when a collection is enough',
+                '250,50',
+                [collect],
+                'module-kept',
+              ),
+              ('go when it is not', '250,240', [collect], 'fresh'),
+            ]) {
+          test(what, () async {
+            final ({String before, String next}) seen = await turns(rss, flags);
+            expect(seen.next, next, reason: seen.before);
+            expect(
+              seen.before.contains(' trim='),
+              flags.contains(collect),
+              reason: seen.before,
+            );
+            expect(
+              seen.before.contains(' dropped='),
+              next == 'fresh',
+              reason: seen.before,
+            );
+          });
+        }
+
+        test('stay after a request for another module', () async {
+          final _Worker worker = await _Worker.start(
+            flags: [
+              '--worker-timing',
+              '--keep-module-min-sources=0',
+              '--keep-edited-min-sources=1',
+              '--evict-others-above-mb=100',
+              '--max-rss-mb=200',
+              cap,
+            ],
+          );
+          _write('kone/lib/a.dart', 'int a() => 1;\n');
+          for (final (String name, String rss) in [
+            ('kone', '50'),
+            ('kone', '50'),
+            ('ktwo', '150'),
+            ('ktwo', '150'),
+            ('kone', '50'),
+          ]) {
+            _write('ktwo/lib/a.dart', 'int a() => 1;\n');
+            final ({int exitCode, String output}) result = await worker.request(
+              _moduleArgs(
+                name,
+                out: 'turns',
+                extra: ['--rss-mb-for-test', rss],
+              ),
+            );
+            expect(result.exitCode, 0, reason: result.output);
+          }
+          expect(await worker.close(), 0);
+          final List<String> lines = const LineSplitter().convert(worker.log);
+          expect(lines.last, contains(' state=module-kept '));
+        });
+
+        test('are none: the worker drops at once', () async {
+          final _Worker worker = await _Worker.start(
+            flags: [
+              '--worker-timing',
+              '--evict-others-above-mb=100',
+              '--max-rss-mb=200',
+              collect,
+            ],
+          );
+          for (final (String out, List<String> extra) in [
+            ('w0', ['--rss-mb-for-test', '50']),
+            ('w1', ['-Da=1', '--rss-mb-for-test', '150,50']),
+          ]) {
+            final ({int exitCode, String output}) result = await worker.request(
+              platform(out, extra),
+            );
+            expect(result.exitCode, 0, reason: result.output);
+          }
+          expect(await worker.close(), 0);
+          expect(worker.log, contains(' dropped=others '));
+          expect(worker.log, isNot(contains(' trim=')));
+        });
+      });
+
       test('is on in a compile by itself with $_timingEnv=1, and writes '
           'nothing without it', () {
         final ProcessResult on = _run(
