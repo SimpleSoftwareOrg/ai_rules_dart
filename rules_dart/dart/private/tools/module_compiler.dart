@@ -720,6 +720,10 @@ mixin _ReusedAsWritten on VmTarget {
   /// What puts the default values of a function back as they were written.
   final Expando<void Function() Function()> _written = Expando();
 
+  /// The libraries with a function in [_written]: saved together with it, for
+  /// a library node that is compiled once and replaced when it changes.
+  final Expando<bool> _hasWrittenLib = Expando();
+
   /// What gives the members of a class that can be mixed in the bodies they
   /// had before the target's transformations.
   final Expando<void Function() Function()> _unlowered = Expando();
@@ -733,15 +737,23 @@ mixin _ReusedAsWritten on VmTarget {
   final List<void Function()> _undo = [];
 
   /// Shows [libraries], which the front end may reuse, as they were written.
-  void showAsWritten(Iterable<Library> libraries) {
+  /// Without [trackWidgetCreation] no function has the parameter to hide, and
+  /// a module of its own is kept for each value of it.
+  void showAsWritten(
+    Iterable<Library> libraries, {
+    required bool trackWidgetCreation,
+  }) {
     _reused = libraries.toList();
     for (final library in libraries) {
-      for (final FunctionNode function in _functionsOf(library)) {
+      final bool hasWritten = _hasWrittenLib[library] ?? false;
+      if (!trackWidgetCreation && !hasWritten) continue;
+      _eachFunction(library, (function) {
         if (_written[function] case final show?) _undo.add(show());
+        if (!trackWidgetCreation) return;
         if (hideNamedParameter(function, _parameter) case final show?) {
           _undo.add(show);
         }
-      }
+      });
     }
   }
 
@@ -753,8 +765,7 @@ mixin _ReusedAsWritten on VmTarget {
       _externalInMixin[library] ?? false;
 
   /// Whether [library] has a default value that is not as it was written.
-  bool hasWrittenDefaults(Library library) =>
-      _functionsOf(library).any((function) => _written[function] != null);
+  bool hasWrittenDefaults(Library library) => _hasWrittenLib[library] ?? false;
 
   /// Undoes [showAsWritten], but for the bodies of mixins.
   void showAsCompiled() {
@@ -764,14 +775,22 @@ mixin _ReusedAsWritten on VmTarget {
     _undo.clear();
   }
 
-  static Iterable<FunctionNode> _functionsOf(Library library) => [
-    for (final Procedure procedure in library.procedures) procedure.function,
-    for (final Class declared in library.classes) ...[
-      for (final Constructor constructor in declared.constructors)
-        constructor.function,
-      for (final Procedure procedure in declared.procedures) procedure.function,
-    ],
-  ];
+  static void _eachFunction(
+    Library library,
+    void Function(FunctionNode function) visit,
+  ) {
+    for (final Procedure procedure in library.procedures) {
+      visit(procedure.function);
+    }
+    for (final Class declared in library.classes) {
+      for (final Constructor constructor in declared.constructors) {
+        visit(constructor.function);
+      }
+      for (final Procedure procedure in declared.procedures) {
+        visit(procedure.function);
+      }
+    }
+  }
 
   @override
   void performPreConstantEvaluationTransformations(
@@ -786,9 +805,13 @@ mixin _ReusedAsWritten on VmTarget {
     showAsCompiled();
     if (keepsLibraries) {
       for (final library in libraries) {
-        for (final FunctionNode function in _functionsOf(library)) {
-          _written[function] = copyDefaultValues(function);
-        }
+        var any = false;
+        _eachFunction(library, (function) {
+          final void Function() Function()? show = copyDefaultValues(function);
+          _written[function] = show;
+          any = any || show != null;
+        });
+        _hasWrittenLib[library] = any ? true : null;
       }
     }
     super.performPreConstantEvaluationTransformations(
@@ -2297,6 +2320,8 @@ class Compiler {
     fe.InitializedCompilerState? started;
     // Whether [module] is what [_compileGroups] made of most of the module.
     var grouped = false;
+    final Map<Library, List<String>>? cachedCond =
+        module != null || moduleId != null ? Map.identity() : null;
 
     /// Compiles the module once more, from a fresh state.
     Future<int> startOver(String reason) {
@@ -2426,7 +2451,12 @@ class Compiler {
           timing?.lap('grouped');
         }
       }
-      if (module != null) target.showAsWritten(module.libraries);
+      if (module != null) {
+        target.showAsWritten(
+          module.libraries,
+          trackWidgetCreation: r.trackWidgetCreation,
+        );
+      }
       // The libraries the front end reuses read the environment in the
       // compiles that built them, which the kept module recorded.
       if (module != null) _envReads.add(module.env);
@@ -2552,7 +2582,14 @@ class Compiler {
       }
       // A module in groups was checked in its first pass, as one from scratch.
       if (r.checkImports && (module != null && !grouped || leftOut.isEmpty)) {
-        final List<String> violations = await _layering(r, own, fileSystem);
+        final List<String> violations = await _layering(
+          r,
+          own,
+          fileSystem,
+          reused: reused,
+          previousUses: module?.uses,
+          outCond: cachedCond,
+        );
         if (violations.isNotEmpty) {
           violations.forEach(log.writeln);
           return 1;
@@ -3082,6 +3119,18 @@ class Compiler {
           return 1;
         }
       }
+      Map<Library, _LibraryUses>? finalUses = usesOf;
+      if (moduleId != null && cachedCond != null && cachedCond.isNotEmpty) {
+        finalUses ??= Map.identity();
+        for (final MapEntry<Library, List<String>> e in cachedCond.entries) {
+          if (!ownSet.contains(e.key)) continue;
+          (finalUses[e.key] ??=
+                      (reused.contains(e.key) ? module?.uses[e.key] : null) ??
+                      _LibraryUses())
+                  .conditionalUris =
+              e.value;
+        }
+      }
       if (moduleId != null) {
         // What a module costs: what its compile added to the process when
         // it started over, or what it held on reuse, always at least what its
@@ -3101,7 +3150,7 @@ class Compiler {
             needed,
             Map.of(component.metadata),
             written,
-            usesOf ?? const {},
+            finalUses ?? const {},
             EnvReads()..add(_envReads),
             ownKey: ownKey ?? '',
             leftOut: leftOut,
@@ -3260,7 +3309,10 @@ class Compiler {
       entryPoints
         ..addAll(group)
         ..sort((a, b) => '$a'.compareTo('$b'));
-      target.showAsWritten(libraries);
+      target.showAsWritten(
+        libraries,
+        trackWidgetCreation: r.trackWidgetCreation,
+      );
       final IncrementalCompilerResult result;
       try {
         result = await _computeDelta(state, entryPoints);
@@ -4751,8 +4803,11 @@ class Compiler {
   Future<List<String>> _layering(
     Request r,
     List<Library> own,
-    FileSystem fileSystem,
-  ) async {
+    FileSystem fileSystem, {
+    Set<Library> reused = const {},
+    Map<Library, _LibraryUses>? previousUses,
+    Map<Library, List<String>>? outCond,
+  }) async {
     final lines = <String>{};
     final List<Library> sorted = own.toList()
       ..sort((a, b) => '${a.fileUri}'.compareTo('${b.fileUri}'));
@@ -4774,9 +4829,19 @@ class Compiler {
           kind: dependency.isExport ? 'export' : 'import',
         );
       }
-      final FileSystemEntity entity = fileSystem.entityForUri(library.fileUri);
-      if (!await entity.exists()) continue;
-      for (final String uri in _conditionalUris(await entity.readAsBytes())) {
+      List<String>? curis;
+      if (reused.contains(library) && previousUses != null) {
+        curis = previousUses[library]?.conditionalUris;
+      }
+      if (curis == null) {
+        final FileSystemEntity entity = fileSystem.entityForUri(
+          library.fileUri,
+        );
+        if (!await entity.exists()) continue;
+        curis = _conditionalUris(await entity.readAsBytes());
+      }
+      if (outCond != null) outCond[library] = curis;
+      for (final String uri in curis) {
         check(library, '${library.importUri.resolve(uri)}');
       }
     }
@@ -6100,6 +6165,13 @@ Uint8List _serializeGroup(
 /// coverage constructors, without pinning [Source] text or AST nodes.
 typedef _SourceEntry = ({Uri uri, Uint8List? source, Uint8List? coverage});
 
+/// Cached SHA-256 digest of a textless [Source] keyed by its `lineStarts`
+/// object; outdated when `source` is non-empty, `importUri`/`fileUri` differ,
+/// or `lineStarts` is replaced or mutated in place.
+typedef _CachedLineDigest = ({Uri? importUri, Uri? fileUri, Uint8List digest});
+
+final Expando<_CachedLineDigest> _emptySourceDigestCache = Expando();
+
 /// Computes and caches compact digests for [Source] entries during one write
 /// pass so [_Kept] retains hashes instead of raw [Source] buffers and AST
 /// references.
@@ -6113,10 +6185,20 @@ class _SourceFingerprinter {
     if (s == null) return null;
     final Uint8List? cached = _sources[s];
     if (cached != null) return cached;
+    final List<int>? starts = s.lineStarts;
+    final bool cacheable =
+        s.source.isEmpty && starts != null && starts.isNotEmpty;
+    if (cacheable) {
+      final _CachedLineDigest? hit = _emptySourceDigestCache[starts];
+      if (hit != null &&
+          hit.importUri == s.importUri &&
+          hit.fileUri == s.fileUri) {
+        return _sources[s] = hit.digest;
+      }
+    }
     final b = BytesBuilder(copy: false);
     _addUri(b, s.importUri);
     _addUri(b, s.fileUri);
-    final List<int>? starts = s.lineStarts;
     if (starts == null || starts.isEmpty) {
       b.addByte(0);
     } else {
@@ -6129,7 +6211,15 @@ class _SourceFingerprinter {
       b.add(data.buffer.asUint8List());
     }
     b.add(s.source);
-    return _sources[s] = sha256Of(b.takeBytes());
+    final Uint8List digest = sha256Of(b.takeBytes());
+    if (cacheable) {
+      _emptySourceDigestCache[starts] = (
+        importUri: s.importUri,
+        fileUri: s.fileUri,
+        digest: digest,
+      );
+    }
+    return _sources[s] = digest;
   }
 
   /// Returns a SHA-256 digest of [s]'s constant coverage constructors in
@@ -6736,6 +6826,10 @@ class _LibraryUses {
   _ConstantClasses? classes;
   bool scanned = false;
   LookedUp? names;
+
+  /// What its conditional imports and exports name, for as long as the front
+  /// end reuses the library's node: a changed file gets a new one.
+  List<String>? conditionalUris;
 }
 
 /// Adds to [component]'s metadata what [previous] holds for the nodes of

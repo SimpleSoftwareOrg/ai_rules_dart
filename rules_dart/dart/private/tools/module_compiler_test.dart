@@ -10992,6 +10992,395 @@ String readMode() => mode;
       },
     );
   });
+
+  group('kept-state fast paths', () {
+    List<String> timingLinesOf(_Worker worker) => const LineSplitter()
+        .convert(worker.log)
+        .where((l) => l.contains('module_compiler: timing '))
+        .toList();
+
+    Map<String, Uint8List> digestsOf(List<String> paths) => {
+      for (final String p in paths)
+        p: sha256Of(File('${_ws.path}/$p').readAsBytesSync()),
+    };
+
+    test('re-checks conditional imports when added, removed, or condition '
+        'changes in a kept module', () async {
+      _compile(_moduleArgs('leaf'));
+      _compile(_moduleArgs('mid', deps: ['leaf']));
+      _write('top/lib/top.dart', '''
+import 'package:leaf/leaf.dart';
+
+String headline() {
+  return greet('top');
+}
+''');
+      _write('top/lib/other.dart', '''
+int otherValue() {
+  return 1;
+}
+''');
+      final sources = ['top/lib/top.dart', 'top/lib/other.dart'];
+      final List<String> args = _moduleArgs(
+        'top',
+        deps: ['leaf', 'mid'],
+        out: 'kept',
+        inputs: {'leaf': 'out/leaf.koutline', 'mid': 'out/mid.koutline'},
+        extra: [
+          '--check-imports',
+          '--target-label',
+          '//top',
+          '--own-package',
+          'top',
+          '--direct-package',
+          'leaf',
+        ],
+      );
+      final _Worker worker = await _Worker.start(
+        flags: ['--keep-module-min-sources=1', '--worker-timing'],
+      );
+      try {
+        // Initial compile: no conditional import; populates cached empty list.
+        ({int exitCode, String output}) res = await worker.request(
+          args,
+          inputs: digestsOf(sources),
+        );
+        expect(res.exitCode, 0, reason: res.output);
+
+        // Unrelated edit in other.dart: top.dart is reused from cache.
+        _write('top/lib/other.dart', '''
+int otherValue() {
+  return 2;
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 0, reason: res.output);
+        expect(timingLinesOf(worker).last, contains('reused=1'));
+
+        // Add conditional import of undeclared package: must fail layering.
+        _write('top/lib/top.dart', '''
+import 'package:leaf/leaf.dart'
+    if (dart.library.html) 'package:mid/mid.dart';
+
+String headline() {
+  return greet('top');
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 1);
+        expect(
+          res.output,
+          contains("imports 'package:mid/mid.dart', but package 'mid' is not"),
+        );
+
+        // Change condition only (still undeclared): must still fail.
+        _write('top/lib/top.dart', '''
+import 'package:leaf/leaf.dart'
+    if (dart.library.io) 'package:mid/mid.dart';
+
+String headline() {
+  return greet('top');
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 1);
+        expect(
+          res.output,
+          contains("imports 'package:mid/mid.dart', but package 'mid' is not"),
+        );
+
+        // Remove conditional import: must pass again and match fresh compile.
+        _write('top/lib/top.dart', '''
+import 'package:leaf/leaf.dart';
+
+String headline() {
+  return greet('top');
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 0, reason: res.output);
+
+        // Add allowed conditional import and change its condition: must pass
+        // and match a fresh compile byte-for-byte.
+        _write('top/lib/top.dart', '''
+import 'package:leaf/leaf.dart'
+    if (dart.library.html) 'package:leaf/mixins.dart';
+
+String headline() {
+  return greet('top');
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 0, reason: res.output);
+
+        _write('top/lib/top.dart', '''
+import 'package:leaf/mixins.dart'
+    if (dart.library.io) 'package:leaf/leaf.dart';
+
+String headline() {
+  return greet('top');
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 0, reason: res.output);
+      } finally {
+        expect(await worker.close(), 0);
+      }
+
+      _compile(
+        _moduleArgs(
+          'top',
+          deps: ['leaf', 'mid'],
+          out: 'fresh',
+          inputs: {'leaf': 'out/leaf.koutline', 'mid': 'out/mid.koutline'},
+          extra: [
+            '--check-imports',
+            '--target-label',
+            '//top',
+            '--own-package',
+            'top',
+            '--direct-package',
+            'leaf',
+          ],
+        ),
+      );
+      expect(_sameTree('kept/top.kmod', 'fresh/top.kmod'), isTrue);
+      expect(_sameTree('kept/top.koutline', 'fresh/top.koutline'), isTrue);
+    });
+
+    test('handles moving a file to another library as a part in a kept '
+        'module with layering checks', () async {
+      _compile(_moduleArgs('leaf'));
+      _write('pm/lib/a.dart', '''
+import 'package:leaf/leaf.dart'
+    if (dart.library.html) 'package:leaf/mixins.dart';
+part 'p.dart';
+
+String fromA() => greet(partValue());
+''');
+      _write('pm/lib/b.dart', '''
+String fromB() {
+  return 'b';
+}
+''');
+      _write('pm/lib/p.dart', '''
+part of 'a.dart';
+
+String partValue() => 'from-p';
+''');
+      final sources = ['pm/lib/a.dart', 'pm/lib/b.dart', 'pm/lib/p.dart'];
+      final List<String> args = _moduleArgs(
+        'pm',
+        deps: ['leaf'],
+        out: 'kept',
+        inputs: {'leaf': 'out/leaf.koutline'},
+        extra: [
+          '--check-imports',
+          '--target-label',
+          '//pm',
+          '--own-package',
+          'pm',
+          '--direct-package',
+          'leaf',
+        ],
+      );
+      final _Worker worker = await _Worker.start(
+        flags: ['--keep-module-min-sources=1', '--worker-timing'],
+      );
+      try {
+        ({int exitCode, String output}) res = await worker.request(
+          args,
+          inputs: digestsOf(sources),
+        );
+        expect(res.exitCode, 0, reason: res.output);
+
+        // Move p.dart from a.dart to b.dart.
+        _write('pm/lib/a.dart', '''
+import 'package:leaf/leaf.dart'
+    if (dart.library.html) 'package:leaf/mixins.dart';
+
+String fromA() => greet('a');
+''');
+        _write('pm/lib/b.dart', '''
+part 'p.dart';
+
+String fromB() {
+  return partValue();
+}
+''');
+        _write('pm/lib/p.dart', '''
+part of 'b.dart';
+
+String partValue() => 'moved-to-b';
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 0, reason: res.output);
+      } finally {
+        expect(await worker.close(), 0);
+      }
+
+      _compile(
+        _moduleArgs(
+          'pm',
+          deps: ['leaf'],
+          out: 'fresh',
+          inputs: {'leaf': 'out/leaf.koutline'},
+          extra: [
+            '--check-imports',
+            '--target-label',
+            '//pm',
+            '--own-package',
+            'pm',
+            '--direct-package',
+            'leaf',
+          ],
+        ),
+      );
+      expect(_sameTree('kept/pm.kmod', 'fresh/pm.kmod'), isTrue);
+      expect(_sameTree('kept/pm.koutline', 'fresh/pm.koutline'), isTrue);
+    });
+
+    test('preserves updated text for --embed-sources edits with identical '
+        'line starts in a kept module', () async {
+      _write('em/lib/a.dart', '''
+int valueOfA(int x) {
+  return x + 1;
+}
+''');
+      _write('em/lib/b.dart', '''
+int valueOfB(int x) {
+  return x + 9;
+}
+''');
+      final sources = ['em/lib/a.dart', 'em/lib/b.dart'];
+      final List<String> args = _moduleArgs(
+        'em',
+        out: 'kept',
+        extra: ['--embed-sources'],
+      );
+      final _Worker worker = await _Worker.start(
+        flags: ['--keep-module-min-sources=1', '--worker-timing'],
+      );
+      try {
+        ({int exitCode, String output}) res = await worker.request(
+          args,
+          inputs: digestsOf(sources),
+        );
+        expect(res.exitCode, 0, reason: res.output);
+
+        // Same line starts, different source text bytes.
+        _write('em/lib/a.dart', '''
+int valueOfA(int x) {
+  return x + 2;
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 0, reason: res.output);
+        expect(timingLinesOf(worker).last, contains('reused=1'));
+      } finally {
+        expect(await worker.close(), 0);
+      }
+
+      final Map<String, ({Uint8List text, List<int> lineStarts})> entries =
+          _moduleSourceEntries('kept/em.kmod');
+      expect(utf8.decode(entries['package:em/a.dart']!.text), contains('+ 2'));
+      expect(utf8.decode(entries['package:em/b.dart']!.text), contains('+ 9'));
+
+      _compile(_moduleArgs('em', out: 'fresh', extra: ['--embed-sources']));
+      expect(_sameTree('kept/em.kmod', 'fresh/em.kmod'), isTrue);
+      expect(_sameTree('kept/em.koutline', 'fresh/em.koutline'), isTrue);
+    });
+
+    test('recompiles a dependent library whose sibling declaration changed '
+        'without reusing stale layering or default-value state', () async {
+      _compile(_moduleArgs('leaf'));
+      _write('rc/lib/base.dart', '''
+class Base {
+  const Base();
+  int tag() => 1;
+}
+''');
+      _write('rc/lib/user.dart', r'''
+import 'package:leaf/leaf.dart'
+    if (dart.library.html) 'package:leaf/mixins.dart';
+import 'base.dart';
+
+String callBase({Base b = const Base()}) {
+  return greet('${b.tag()}');
+}
+''');
+      _write('rc/lib/alone.dart', '''
+int alone() {
+  return 7;
+}
+''');
+      final sources = [
+        'rc/lib/base.dart',
+        'rc/lib/user.dart',
+        'rc/lib/alone.dart',
+      ];
+      final List<String> args = _moduleArgs(
+        'rc',
+        deps: ['leaf'],
+        out: 'kept',
+        inputs: {'leaf': 'out/leaf.koutline'},
+        extra: [
+          '--check-imports',
+          '--target-label',
+          '//rc',
+          '--own-package',
+          'rc',
+          '--direct-package',
+          'leaf',
+        ],
+      );
+      final _Worker worker = await _Worker.start(
+        flags: ['--keep-module-min-sources=1', '--worker-timing'],
+      );
+      try {
+        ({int exitCode, String output}) res = await worker.request(
+          args,
+          inputs: digestsOf(sources),
+        );
+        expect(res.exitCode, 0, reason: res.output);
+
+        // Declaration change in base.dart forces user.dart to recompile while
+        // alone.dart stays reused.
+        _write('rc/lib/base.dart', '''
+class Base {
+  const Base();
+  num tag() => 2;
+  int extra() => 3;
+}
+''');
+        res = await worker.request(args, inputs: digestsOf(sources));
+        expect(res.exitCode, 0, reason: res.output);
+        expect(timingLinesOf(worker).last, contains('reused=1'));
+      } finally {
+        expect(await worker.close(), 0);
+      }
+
+      _compile(
+        _moduleArgs(
+          'rc',
+          deps: ['leaf'],
+          out: 'fresh',
+          inputs: {'leaf': 'out/leaf.koutline'},
+          extra: [
+            '--check-imports',
+            '--target-label',
+            '//rc',
+            '--own-package',
+            'rc',
+            '--direct-package',
+            'leaf',
+          ],
+        ),
+      );
+      expect(_sameTree('kept/rc.kmod', 'fresh/rc.kmod'), isTrue);
+      expect(_sameTree('kept/rc.koutline', 'fresh/rc.koutline'), isTrue);
+    });
+  });
 }
 
 /// Reads non-placeholder source-table entries from every `.dill` in [dir].
