@@ -2,12 +2,14 @@
 """Reads the build events of a flake sweep (dart-ci.yaml `flake-sweep`, dart-full.yaml `flake-sweep-nightly`).
 
 Bazel counts a FLAKY test as passed in its exit code, so this fails (exit 1) on any test that was FLAKY or failed
-over the sweep's runs, and with --timing also on a test shard whose p95 is over half of its timeout (its `size`, or its
-`timeout` where it states one) and on an unsharded test whose p95 is over UNSHARDED_CEILING, which needs a
-`shard_count`. Build events without a test summary fail it too (nothing ran).
+over the sweep's runs, on any target that failed to load or analyze (e.g. under `--keep_going`), and with --timing also
+on a test shard whose p95 is over half of its timeout (its `size`, or its `timeout` where it states one) and on an
+unsharded test whose p95 is over UNSHARDED_CEILING, which needs a `shard_count`. Build events without a test summary
+fail it too (nothing ran).
 
 With --report DIR it writes DIR/problems.json for flake_sweep_issue.sh: per test label the rules it tripped and the
-end of the log of one run: a run that did not pass, else the slowest one.
+end of the log of one run: a run that did not pass, else the slowest one (for an analysis or loading failure, the
+error description from the build events).
 
 Usage: flake_sweep_check.py [--timing] [--report DIR] <build events JSON>...
 """
@@ -28,6 +30,10 @@ LOG_CHARS = 20000
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
+# Build event aborted reasons reported as target failures.
+ABORT_REASONS = ("ANALYSIS_FAILURE", "LOADING_FAILURE")
+
+
 def seconds(duration):
     """A protobuf Duration as JSON ("12.5s"), in seconds."""
     return float(duration.rstrip("s"))
@@ -39,6 +45,7 @@ class Sweep:
     def __init__(self):
         self.status = {}  # label -> overall status of its summary
         self.flaky = set()
+        self.analysis_failures = {}  # label -> (reason, description)
         self.shards = {}
         self.timeouts = {}
         self.runs = {}  # (label, shard) -> [seconds]
@@ -52,6 +59,18 @@ class Sweep:
 
     def note(self, event):
         ident = event.get("id", {})
+        aborted = event.get("aborted")
+        if aborted and aborted.get("reason") in ABORT_REASONS:
+            label = (
+                ident.get("configuredLabel", {}).get("label")
+                or ident.get("targetConfigured", {}).get("label")
+                or ident.get("targetCompleted", {}).get("label")
+            )
+            if label:
+                reason = aborted["reason"]
+                desc = aborted.get("description", "")
+                if label not in self.analysis_failures or (desc and not self.analysis_failures[label][1]):
+                    self.analysis_failures[label] = (reason, desc)
         if "testSummary" in ident:
             label = ident["testSummary"]["label"]
             summary = event.get("testSummary", {})
@@ -86,7 +105,8 @@ def p95(values):
 
 def problems(sweep, timing):
     """[(label, rule)] in the order they are reported."""
-    found = [(label, "FLAKY") for label in sorted(sweep.flaky)]
+    found = [(label, "failed: %s" % reason) for label, (reason, _) in sorted(sweep.analysis_failures.items())]
+    found += [(label, "FLAKY") for label in sorted(sweep.flaky)]
     found += [(label, "failed: %s" % status) for label, status in sorted(sweep.status.items())
               if status not in ("PASSED", "FLAKY", "")]
     if not timing:
@@ -105,6 +125,12 @@ def problems(sweep, timing):
 
 def log_of(sweep, label):
     """(where, the end of the log) of a run of label that did not pass, else of its slowest run."""
+    if label in sweep.analysis_failures:
+        _, desc = sweep.analysis_failures[label]
+        if not desc:
+            return "analysis", "(no error description in the build events)"
+        text = ANSI.sub("", "".join(desc.splitlines(True)[-LOG_LINES:]))
+        return "analysis", text[-LOG_CHARS:]
     results = sweep.results.get(label, [])
     if not results:
         return "", ""
@@ -132,7 +158,8 @@ def main(argv):
             print("ERROR: no build events at %s: the sweep ended before it wrote them" % path)
     if not sweep.shards:
         print("ERROR: no test summaries in the build events")
-        return 1
+        if not sweep.analysis_failures:
+            return 1
     found = problems(sweep, args.timing)
     for label, rule in found:
         print("ERROR: %s: %s" % (label, rule))

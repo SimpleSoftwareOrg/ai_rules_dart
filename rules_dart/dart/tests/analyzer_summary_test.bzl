@@ -41,19 +41,20 @@ SPLIT_FLAG = str(Label("//dart:analyzer_split_summaries"))
 
 _CLOSURE_TESTING_ASPECT = util.make_testing_aspect([dart_analyze, dart_analyzer_summary])
 
-def _input_ending(action, suffix):
-    """Returns the single input of [action] whose basename ends in [suffix]."""
-    found = [
-        f
-        for f in action.actual.inputs.to_list()
-        if f.basename.endswith(suffix)
-    ]
-    if len(found) != 1:
-        fail("expected one input ending %s, got %s" % (
-            suffix,
-            [f.basename for f in action.actual.inputs.to_list()],
-        ))
-    return found[0]
+def _file_of_flag(argv, flag, suffix):
+    """Returns the path that [flag] has in [argv], which ends in [suffix].
+
+    Not from the inputs of the action: once a request ran on this Bazel server,
+    they are only those it read (`unused_inputs_list`).
+    """
+    paths = _flag_values(argv, flag)
+    if len(paths) != 1 or not paths[0].endswith(suffix):
+        fail("expected one %s ending %s, got %s" % (flag, suffix, paths))
+    return paths[0]
+
+def _package_path(path):
+    """Returns the path below the `bin` directory, as `File.short_path` has it."""
+    return path.partition("/bin/")[2]
 
 def _flag_values(argv, flag):
     return [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == flag]
@@ -64,10 +65,7 @@ def _closure_files_test_impl(env, target):
 
     summary = subject.action_named("DartAnalyzerSummary")
     summary_argv = summary.actual.argv
-    summary_closure = _input_ending(summary, ".summary.closure")
-    env.expect.that_collection(
-        _flag_values(summary_argv, "--closure-file"),
-    ).contains_exactly([summary_closure.path])
+    summary_closure = _file_of_flag(summary_argv, "--closure-file", ".summary.closure")
     env.expect.that_collection(summary_argv).not_contains("--summary")
     for name in env.ctx.attr.closure_packages:
         env.expect.that_bool(
@@ -83,7 +81,7 @@ def _closure_files_test_impl(env, target):
         ]),
     ).equals(True)
     summary_content = subject.action_generating(
-        summary_closure.short_path,
+        _package_path(summary_closure),
     ).content()
     summary_content.contains("--summary")
     for name in env.ctx.attr.closure_packages:
@@ -91,26 +89,20 @@ def _closure_files_test_impl(env, target):
 
     analyze = subject.action_named("DartAnalyze")
     analyze_argv = analyze.actual.argv
-    analyze_closure = _input_ending(analyze, ".analyze.closure")
-    layout_closure = _input_ending(analyze, ".summary.closure.layout")
-    layout_manifest = _input_ending(analyze, ".summary.layout")
-    env.expect.that_collection(
-        _flag_values(analyze_argv, "--closure-file"),
-    ).contains_exactly([analyze_closure.path])
-    env.expect.that_collection(
-        _flag_values(analyze_argv, "--layout-closure"),
-    ).contains_exactly([layout_closure.path])
+    analyze_closure = _file_of_flag(analyze_argv, "--closure-file", ".analyze.closure")
+    layout_closure = _file_of_flag(analyze_argv, "--layout-closure", ".summary.closure.layout")
+    layout_manifest = _file_of_flag(analyze_argv, "--layout", ".summary.layout")
     env.expect.that_collection(analyze_argv).not_contains("--summary")
     analyze_content = subject.action_generating(
-        analyze_closure.short_path,
+        _package_path(analyze_closure),
     ).content()
     analyze_content.contains("--summary")
     analyze_content.contains(env.ctx.attr.closure_packages[0])
     layout_closure_content = subject.action_generating(
-        layout_closure.short_path,
+        _package_path(layout_closure),
     ).content()
     layout_manifest_content = subject.action_generating(
-        layout_manifest.short_path,
+        _package_path(layout_manifest),
     ).actual.content
     for name in env.ctx.attr.closure_packages:
         layout_closure_content.contains("pkg\t%s\t" % name)

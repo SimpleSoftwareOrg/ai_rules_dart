@@ -3523,6 +3523,7 @@ jobs:
           sweep() {
             # shellcheck disable=SC2086 # TARGETS is a list of patterns
             bazel test \
+              --keep_going \
               --flaky_test_attempts=1 \
               --runs_per_test=2 \
               --runs_per_test_detects_flakes \
