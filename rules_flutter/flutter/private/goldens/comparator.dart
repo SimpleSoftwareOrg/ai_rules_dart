@@ -78,16 +78,22 @@ IOSink _warningSink = stderr;
 /// a test that replaces `goldenFileComparator` itself still wins.
 ///
 /// [environment] and [log] are the process environment and warning sink;
-/// production callers omit them.
+/// production callers omit them. [testPathOverride] and [testFileOverride]
+/// re-root the comparator for a specific member file of a `flutter_test_group`,
+/// and [failureSubdir] puts its diff images under a per-file subdirectory of
+/// `failures/` so identically named goldens do not overwrite each other.
 void installBazelGoldenFileComparator({
   Map<String, String>? environment,
   IOSink? log,
+  String? testPathOverride,
+  String? testFileOverride,
+  String? failureSubdir,
 }) {
   final Map<String, String> env = environment ?? Platform.environment;
   _warningSink = log ?? stderr;
   _warnedAboutComparator = false;
 
-  final String? testPath = env['FLUTTER_TEST_PATH'];
+  final String? testPath = testPathOverride ?? env['FLUTTER_TEST_PATH'];
   if (testPath == null || testPath.isEmpty) {
     throw StateError(
       'flutter_test: FLUTTER_TEST_PATH is not set, so the golden comparator '
@@ -97,7 +103,8 @@ void installBazelGoldenFileComparator({
     );
   }
 
-  final update = env['FLUTTER_TEST_UPDATE_GOLDENS'] == '1';
+  final bool update =
+      testPathOverride == null && env['FLUTTER_TEST_UPDATE_GOLDENS'] == '1';
   final Uri? workspace = update ? _workspaceUri(env) : null;
   final Uri? sourceTestFile = workspace == null
       ? null
@@ -109,7 +116,7 @@ void installBazelGoldenFileComparator({
   if (sourceTestFile != null) {
     root = sourceTestFile;
   } else {
-    final String? testFile = env['FLUTTER_TEST_FILE'];
+    final String? testFile = testFileOverride ?? env['FLUTTER_TEST_FILE'];
     if (testFile == null || testFile.isEmpty) {
       throw StateError(
         'flutter_test: FLUTTER_TEST_FILE is not set, so the golden comparator '
@@ -141,6 +148,7 @@ void installBazelGoldenFileComparator({
     outputsDir: _dirUri(env['TEST_UNDECLARED_OUTPUTS_DIR']),
     failureHintDir: _failureHintDir(env['TEST_TARGET']),
     updateDir: sourceTestFile?.resolve('.'),
+    failureSubdir: failureSubdir,
   );
   autoUpdateGoldenFiles = update;
 }
@@ -311,13 +319,16 @@ class BazelGoldenFileComparator extends LocalFileComparator {
     Uri? outputsDir,
     Uri? failureHintDir,
     Uri? updateDir,
+    String? failureSubdir,
   }) : _outputsDir = outputsDir,
        _failureHintDir = failureHintDir,
-       _updateDir = updateDir;
+       _updateDir = updateDir,
+       _failureSubdir = failureSubdir;
 
   final Uri? _outputsDir;
   final Uri? _failureHintDir;
   final Uri? _updateDir;
+  final String? _failureSubdir;
 
   /// Redirects the failure *message* to the archived output location.
   ///
@@ -352,7 +363,11 @@ class BazelGoldenFileComparator extends LocalFileComparator {
     final String name = golden.pathSegments.last;
     final int dot = name.lastIndexOf('.');
     final String stem = dot < 0 ? name : name.substring(0, dot);
-    return File.fromUri(outputs.resolve('failures/${stem}_$failure.png'));
+    final String? subdir = _failureSubdir;
+    final prefix = (subdir == null || subdir.isEmpty)
+        ? 'failures/'
+        : 'failures/${subdir.endsWith('/') ? subdir : '$subdir/'}';
+    return File.fromUri(outputs.resolve('$prefix${stem}_$failure.png'));
   }
 
   /// Writes a regenerated golden into the source tree.

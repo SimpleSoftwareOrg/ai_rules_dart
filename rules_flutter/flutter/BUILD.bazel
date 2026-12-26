@@ -383,6 +383,7 @@ bzl_library(
         "//flutter/private:flutter_symbols_archive",
         "//flutter/private:flutter_test",
         "//flutter/private:flutter_test_assets",
+        "//flutter/private:flutter_test_group",
         "@flutter_projects//:index",
     ],
 )

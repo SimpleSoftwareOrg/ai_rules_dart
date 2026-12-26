@@ -343,6 +343,27 @@ void main(List<String> args) async {
       (rawCoverageOutput == null || rawCoverageOutput.isEmpty)
       ? null
       : rawCoverageOutput;
+  final List<GroupSuiteEntry>? groupSuites;
+  try {
+    groupSuites = readGroupSuites(Platform.environment, r.rlocation);
+  } on FormatException catch (e) {
+    stderr.writeln('flutter_test runner: ${e.message}');
+    exit(64);
+  }
+  if (groupSuites != null) {
+    if (debug) {
+      stderr.writeln(groupUnsupportedMessage('debug', groupSuites));
+      exit(64);
+    }
+    if (updateGoldens) {
+      stderr.writeln(groupUnsupportedMessage('update-goldens', groupSuites));
+      exit(64);
+    }
+    if (coverageOutput != null) {
+      stderr.writeln(groupUnsupportedMessage('coverage', groupSuites));
+      exit(64);
+    }
+  }
   final bool branchCoverage =
       coverageOutput != null &&
       Platform.environment['FLUTTER_TEST_BRANCH_COVERAGE'] == '1';
@@ -426,8 +447,19 @@ void main(List<String> args) async {
   // handshake below so the test isolate's root group carries them, as
   // `test_core` sends `parseMetadata`'s result.
   final Set<String> libraryTags;
+  final groupLibraryTags = <String, Set<String>>{};
   try {
     libraryTags = readLibraryTags(Platform.environment, r.rlocation);
+    if (groupSuites != null) {
+      for (final GroupSuiteEntry suite in groupSuites) {
+        final String? tagsKey = suite.libraryTagsKey;
+        if (tagsKey == null) continue;
+        final Set<String> tags = readLibraryTags({
+          'FLUTTER_TEST_LIBRARY_TAGS': tagsKey,
+        }, r.rlocation);
+        if (tags.isNotEmpty) groupLibraryTags[suite.path] = tags;
+      }
+    }
   } on FormatException catch (e) {
     stderr.writeln('flutter_test runner: ${e.message}');
     exit(64);
@@ -486,6 +518,9 @@ void main(List<String> args) async {
       xmlOutput: Platform.environment['XML_OUTPUT_FILE'],
       impeller: Platform.environment['FLUTTER_TEST_IMPELLER'] == '1',
       dartTestYaml: dartTestYaml,
+      groupSuites: groupSuites,
+      groupLibraryTags: groupLibraryTags,
+      runfilesRoot: groupSuites != null ? root.path : null,
     ),
   );
   if (laidOut != null) {
@@ -654,6 +689,9 @@ class FlutterTestRun {
     this.coverageIgnores,
     this.branchCoverage = false,
     this.dartTestYaml,
+    this.groupSuites,
+    this.groupLibraryTags = const {},
+    this.runfilesRoot,
   });
 
   /// `flutter_tester` binary this run executes.
@@ -744,6 +782,16 @@ class FlutterTestRun {
 
   /// The project's `dart_test.yaml` settings, or null without one.
   final DartTestYaml? dartTestYaml;
+
+  /// Members of a `flutter_test_group`, or null for a single `flutter_test`.
+  final List<GroupSuiteEntry>? groupSuites;
+
+  /// Extracted `@Tags` per member file path for a `flutter_test_group`.
+  final Map<String, Set<String>> groupLibraryTags;
+
+  /// Absolute runfiles root passed to `flutter_tester` so a group entry can
+  /// root `BazelGoldenFileComparator` at each member file.
+  final String? runfilesRoot;
 }
 
 /// Whether [path] names something on disk, as a file or a directory.
@@ -1095,6 +1143,7 @@ class _Harness {
       assetsDir: run.assetsDir,
       testFile: run.testFile,
       workingDirectory: run.workingDirectory,
+      runfilesRoot: run.runfilesRoot,
     );
 
     // Capture flutter_tester output so engine errors are visible. In coverage
@@ -1171,22 +1220,44 @@ class _Harness {
             onTimeout: () => null,
           );
 
-    if (root != null && dartTestYaml != null) {
+    final List<GroupSuiteEntry>? groupSuites = run.groupSuites;
+    final Map<String, dynamic>? effectiveRoot =
+        (root != null && groupSuites != null)
+        ? applyGroupLibraryTags(root, run.groupLibraryTags)
+        : root;
+
+    if (effectiveRoot != null && dartTestYaml != null) {
       if (dartTestYaml.mode == DartTestYamlMode.report) {
         dartTestYamlReportLines(
           dartTestYaml,
-          root,
+          effectiveRoot,
         ).forEach(stdout.writeln);
       } else if (dartTestYaml.mode == DartTestYamlMode.apply) {
         dartTestYamlSkippedLines(
           dartTestYaml,
-          root,
+          effectiveRoot,
         ).forEach(stdout.writeln);
       }
     }
 
-    await _driveSelectedTests(root, run.selection, run.seed, results);
-    await _writeXmlReport(run.xmlOutput, results, run.testPath);
+    if (groupSuites != null) {
+      await _driveGroupTests(
+        effectiveRoot,
+        groupSuites,
+        run.selection,
+        run.seed,
+        results,
+      );
+      await _writeGroupXmlReport(run.xmlOutput, results, groupSuites);
+    } else {
+      await _driveSelectedTests(
+        effectiveRoot,
+        run.selection,
+        run.seed,
+        results,
+      );
+      await _writeXmlReport(run.xmlOutput, results, run.testPath);
+    }
 
     // Collect coverage before tearing the tester down — the isolate must still
     // be alive when we fetch source reports.
@@ -1271,6 +1342,7 @@ class _Harness {
     required String testFile,
     required String workingDirectory,
     String? assetsDir,
+    String? runfilesRoot,
   }) {
     final Directory testerHome = run_home.createPrivateHome(
       Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path,
@@ -1287,6 +1359,7 @@ class _Harness {
         if (updateGoldens) 'FLUTTER_TEST_UPDATE_GOLDENS': '1',
         if (assetsDir != null)
           'UNIT_TEST_ASSETS': File(assetsDir).absolute.path,
+        'FLUTTER_TEST_RUNFILES_ROOT': ?runfilesRoot,
         'APP_NAME': Platform.environment['FLUTTER_TEST_APP_NAME'] ?? '',
         ...run_home.privateHomeEnv(testerHome.absolute.path),
       },
@@ -1483,6 +1556,86 @@ class _Harness {
     }
   }
 
+  /// Runs the suites registered by a `flutter_test_group`, tracking results per
+  /// member file and reporting every file with no tests or no result.
+  Future<void> _driveGroupTests(
+    Map<String, dynamic>? root,
+    List<GroupSuiteEntry> suites,
+    TestSelection selection,
+    int? seed,
+    _Results results,
+  ) async {
+    results.initGroupSuites(suites);
+    if (root == null) {
+      results.recordError(groupIncompleteMessage(suites));
+      for (final suite in suites) {
+        results.recordSuiteError(
+          suite.path,
+          'suite did not load',
+          'flutter_test_group: ${suite.label} (${suite.path}) did not produce a result',
+        );
+      }
+      return;
+    }
+
+    final List<GroupSuiteEntry> emptyFiles = groupEmptyFiles(root, suites);
+    final Set<String> emptyPaths = {for (final s in emptyFiles) s.path};
+    if (emptyFiles.isNotEmpty) {
+      results.recordError(groupEmptyFilesMessage(emptyFiles));
+      for (final suite in emptyFiles) {
+        results.recordSuiteError(
+          suite.path,
+          'file reported no tests',
+          'flutter_test_group: ${suite.label} (${suite.path}) contains zero tests',
+        );
+      }
+    }
+
+    final Map<String, dynamic>? selected = selectGroupSuiteTests(
+      selection: selection,
+      root: root,
+      runnerName: 'flutter_test_group',
+      onError: results.recordError,
+      onEmptySelection: results.markEmptySelection,
+    );
+    if (selected != null) {
+      final Map<String, int> expectedByPath = countGroupTestsByPath(selected);
+      final Map<String, dynamic> toRun = seed == null
+          ? selected
+          : shuffleSuite(selected, seed);
+      await _runGroup(toRun, results, isTopLevelGroup: true);
+      final List<GroupSuiteEntry> incomplete = [
+        for (final GroupSuiteEntry suite in suites)
+          if (!emptyPaths.contains(suite.path) &&
+              (results.disconnectedSuites.contains(suite.path) ||
+                  (results.finishedBySuite[suite.path] ?? 0) <
+                      (expectedByPath[suite.path] ?? 0)))
+            suite,
+      ];
+      if (incomplete.isNotEmpty) {
+        results.recordError(groupIncompleteMessage(incomplete));
+      }
+    }
+  }
+
+  /// Writes the per-file JUnit XML report for a `flutter_test_group`.
+  static Future<void> _writeGroupXmlReport(
+    String? xmlOutput,
+    _Results results,
+    List<GroupSuiteEntry> suites,
+  ) async {
+    if (xmlOutput != null) {
+      final List<({String suiteName, List<TestCaseResult> cases})> report = [
+        for (final GroupSuiteEntry suite in suites)
+          (
+            suiteName: suite.path,
+            cases: results.casesBySuite[suite.path] ?? const <TestCaseResult>[],
+          ),
+      ];
+      await File(xmlOutput).writeAsString(junitGroupXml(report));
+    }
+  }
+
   /// Writes the per-case JUnit XML report Bazel merges, when asked.
   static Future<void> _writeXmlReport(
     String? xmlOutput,
@@ -1648,7 +1801,12 @@ class _Harness {
     if (handler != null) handler(list[1]);
   }
 
-  Future<void> _runGroup(Map<String, dynamic> group, _Results results) async {
+  Future<void> _runGroup(
+    Map<String, dynamic> group,
+    _Results results, {
+    bool isTopLevelGroup = false,
+    String? suitePath,
+  }) async {
     // As `package:test`: after a failed `setUpAll` the group's tests and groups
     // do not run, its `tearDownAll` still does. A skipped group runs neither.
     final skipped = (group['metadata'] as Map?)?['skip'] == true;
@@ -1661,7 +1819,14 @@ class _Harness {
           setUpAll.cast<String, dynamic>(),
           results,
           fixture: true,
+          suitePath: suitePath,
         );
+    if (!ready && suitePath != null && !_socketClosed) {
+      final int unrun = countTestsInGroup(group);
+      for (var i = 0; i < unrun; i++) {
+        results.markSuiteTestFinished(suitePath);
+      }
+    }
 
     final List<dynamic> entries = ready
         ? group['entries'] as List? ?? const []
@@ -1669,9 +1834,13 @@ class _Harness {
     for (final entry in entries) {
       final Map<String, dynamic> m = (entry as Map).cast<String, dynamic>();
       if (m['type'] == 'group') {
-        await _runGroup(m, results);
+        final childSuite = isTopLevelGroup ? m['name'] as String? : suitePath;
+        if (isTopLevelGroup && childSuite != null) {
+          results.currentSuite = childSuite;
+        }
+        await _runGroup(m, results, suitePath: childSuite);
       } else {
-        await _runTest(m, results);
+        await _runTest(m, results, suitePath: suitePath);
       }
     }
 
@@ -1683,6 +1852,7 @@ class _Harness {
         tearDownAll.cast<String, dynamic>(),
         results,
         fixture: true,
+        suitePath: suitePath,
       );
     }
   }
@@ -1699,10 +1869,18 @@ class _Harness {
     Map<String, dynamic> test,
     _Results results, {
     bool fixture = false,
+    String? suitePath,
   }) async {
     final int testChannelId = (test['channel'] as num).toInt();
     final String reportName = test['name'] as String? ?? '';
+    if (suitePath != null) results.currentSuite = suitePath;
 
+    if (_socketClosed && suitePath != null) {
+      results.markSuiteDisconnected(suitePath);
+      if (fixture) {
+        return true;
+      }
+    }
     if (fileUnstartedTest(
       test: test,
       reportName: reportName,
@@ -1711,6 +1889,9 @@ class _Harness {
       disconnectMessage: 'flutter_tester disconnected before this test ran',
       results: results,
     )) {
+      if (suitePath != null && !_socketClosed && !fixture) {
+        results.markSuiteTestFinished(suitePath);
+      }
       return true;
     }
 
@@ -1730,7 +1911,13 @@ class _Harness {
       noteFailure: (error) => completed
           ? _lateErrors.hold(
               '$reportName: $error',
-              () => filed = fileLateError(results, reportName, filed, error),
+              () => filed = _fileSuiteLateError(
+                results,
+                reportName,
+                filed,
+                error,
+                suitePath,
+              ),
             )
           : attempts.noteFailure(error),
       onComplete: () {
@@ -1773,6 +1960,16 @@ class _Harness {
       disconnectMessage:
           'flutter_tester disconnected mid-test (or test timed out)',
     );
+    if (suitePath != null) {
+      if (_socketClosed) {
+        results.markSuiteDisconnected(suitePath);
+        if (fixture) {
+          return true;
+        }
+      } else if (!fixture) {
+        results.markSuiteTestFinished(suitePath);
+      }
+    }
 
     tracked.started.stop();
     _recordTestResult(
@@ -1907,6 +2104,48 @@ class _Results implements TestResultSink {
   /// Every case in the order it ran, for the JUnit report.
   final List<TestCaseResult> cases = [];
 
+  /// Per-file tracking for `flutter_test_group`.
+  String? currentSuite;
+  final Map<String, List<TestCaseResult>> casesBySuite = {};
+  final Map<String, int> finishedBySuite = {};
+  final Set<String> disconnectedSuites = {};
+
+  void initGroupSuites(List<GroupSuiteEntry> suites) {
+    for (final suite in suites) {
+      casesBySuite.putIfAbsent(suite.path, () => <TestCaseResult>[]);
+    }
+  }
+
+  void markSuiteTestFinished(String suitePath) {
+    finishedBySuite[suitePath] = (finishedBySuite[suitePath] ?? 0) + 1;
+  }
+
+  void markSuiteDisconnected(String suitePath) {
+    disconnectedSuites.add(suitePath);
+  }
+
+  void recordSuiteError(String suitePath, String message, String detail) {
+    _suiteError = true;
+    final entry = TestCaseResult.failed(
+      suitePath,
+      Duration.zero,
+      '',
+      failureType: 'Error',
+      message: message,
+      detail: detail,
+    );
+    cases.add(entry);
+    casesBySuite.putIfAbsent(suitePath, () => <TestCaseResult>[]).add(entry);
+  }
+
+  void _addCase(TestCaseResult entry) {
+    cases.add(entry);
+    final String? suite = currentSuite;
+    if (suite != null && casesBySuite.containsKey(suite)) {
+      casesBySuite[suite]!.add(entry);
+    }
+  }
+
   @override
   Object? get lastCase => cases.isEmpty ? null : cases.last;
 
@@ -1915,6 +2154,9 @@ class _Results implements TestResultSink {
     if (filed is! TestCaseResult) return (elapsed: Duration.zero, output: '');
     if (filed.failureType != null) return null;
     cases.remove(filed);
+    for (final List<TestCaseResult> list in casesBySuite.values) {
+      list.remove(filed);
+    }
     passed--;
     return (elapsed: filed.elapsed, output: filed.output);
   }
@@ -1925,7 +2167,7 @@ class _Results implements TestResultSink {
 
   void recordSuccess(String name, Duration elapsed, String output) {
     passed++;
-    cases.add(TestCaseResult.passed(name, elapsed, output));
+    _addCase(TestCaseResult.passed(name, elapsed, output));
     stdout.writeln('  PASS  $name');
   }
 
@@ -1936,7 +2178,7 @@ class _Results implements TestResultSink {
     String output,
   ) {
     failed++;
-    cases.add(
+    _addCase(
       TestCaseResult.failed(
         name,
         elapsed,
@@ -1952,7 +2194,7 @@ class _Results implements TestResultSink {
 
   void recordSkipped(String name, String? reason) {
     skipped++;
-    cases.add(TestCaseResult.skipped(name));
+    _addCase(TestCaseResult.skipped(name));
     stdout.writeln(
       reason == null ? '  SKIP  $name' : '  SKIP  $name (${reason.trim()})',
     );
@@ -1981,3 +2223,21 @@ class _Results implements TestResultSink {
 
 String _indent(String body, String prefix) =>
     body.split('\n').map((l) => l.isEmpty ? l : '$prefix$l').join('\n');
+
+/// Files a late error under [suitePath] (the file whose test caused it) rather
+/// than whichever file `results.currentSuite` has since moved on to.
+Object? _fileSuiteLateError(
+  _Results results,
+  String name,
+  Object? filed,
+  TestFailureSummary error,
+  String? suitePath,
+) {
+  final String? prevSuite = results.currentSuite;
+  if (suitePath != null) results.currentSuite = suitePath;
+  try {
+    return fileLateError(results, name, filed, error);
+  } finally {
+    results.currentSuite = prevSuite;
+  }
+}

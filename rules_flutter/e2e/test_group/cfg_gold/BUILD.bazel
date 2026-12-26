@@ -1,0 +1,32 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_test", "flutter_test_group")
+
+_DEPS = [
+    "@deps//:flutter",
+    "@deps//:flutter_test",
+]
+
+[
+    flutter_test(
+        name = "t_" + name,
+        package_name = "test_group_cfg_gold",
+        size = "small",
+        srcs = ["test/flutter_test_config.dart"],
+        data = ["pubspec.yaml"],
+        main = "test/%s_test.dart" % name,
+        tags = ["manual"],
+        deps = _DEPS,
+    )
+    for name in [
+        "cfg_gold_a",
+        "cfg_gold_b",
+    ]
+]
+
+flutter_test_group(
+    name = "g_cfg_gold",
+    size = "small",
+    tests = [
+        ":t_cfg_gold_a",
+        ":t_cfg_gold_b",
+    ],
+)

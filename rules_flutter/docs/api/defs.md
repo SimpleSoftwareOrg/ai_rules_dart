@@ -21,6 +21,7 @@ rules that compile Dart code, bundle assets, and run tests.
     flagfiles and values, for `flutter_application.dart_defines`. Applications
     naming the same target share their debug modules.
 - `flutter_test`: Runs Flutter widget tests using the flutter_tester runtime.
+- `flutter_test_group`: Experimental. Runs several `flutter_test` files in one `flutter_tester` process.
 - `flutter_test_assets`: One `flutter_assets/` tree shared by `flutter_test`s,
     either per project automatically or via `flutter_test.test_assets` /
     `--@rules_flutter//flutter:test_assets`.
@@ -78,6 +79,7 @@ artifacts:
 - [`flutter_integration_test`](#flutter_integration_test)
 - [`flutter_library`](#flutter_library)
 - [`flutter_test`](#flutter_test)
+- [`flutter_test_group`](#flutter_test_group)
 
 ## `dart_defines`
 
@@ -726,3 +728,42 @@ Forwards keyword arguments to `flutter_test`.
 | `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files. |
 | `test_assets` | `LABEL` | No | `None` | A `flutter_test_assets` target whose `flutter_assets/` tree the test runs with instead of bundling its own. In a project's package (`PROJECTS`), tests with the project's `pubspec.yaml`, matching `pubspec_srcs` and no `asset_transformers`, `build_name`, `build_number` or code assets share one per-package target automatically; set `test_assets = False` in the macro to keep a test's own per-test bundle. |
 | `track_widget_creation` | `BOOLEAN` | No | `False` | Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. With True, the test shares its compiled modules with debug `flutter_application` targets (unless it sets `defines`), and widget error messages name where each widget was created. Default False. Not configurable: a `select()` here fails when the test is declared. |
+
+## `flutter_test_group`
+
+*Macro* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_test_group")
+
+flutter_test_group(name, **kwargs)
+```
+
+Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.
+
+For full runs of many small files on Linux and macOS (Windows is refused):
+the 241 MB framework snapshot is read once per group, not once per file.
+The group compiles each member's own sources as one small module with its
+outline under the group's name (leaving every `flutter_test` target
+unchanged) and compiles one small generated entry module linked with the
+members' modules and shared test part. Members that share source files
+(test helpers, or one member's `main` in another's `srcs`) are compiled
+together in one module. Files in a group share Dart statics, so an edit of
+one file reruns the whole group: keep the separate `flutter_test` targets
+for editing, `--debug`, coverage and golden updates.
+
+### Parameters
+
+| Parameter | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | The target's name. |
+| `**kwargs` | No | — | `tests`, the `flutter_test` targets, and common test attributes (`size`, `timeout`, `flaky`, `tags`). There is no `shard_count`. |
+
+### Attributes forwarded via `**kwargs`
+
+Forwards keyword arguments to `flutter_group_test`.
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `tests` | `LABEL_LIST` | Yes | — | Experimental. The `flutter_test` targets whose files run in this group. They must share the project directory, assets, defines, `track_widget_creation`, `enable_impeller`, `env`, `env_inherit`, tag selectors, `dart_test.yaml` and `flutter_test_config.dart`. |
+| `data` | `LABEL_LIST` | No | `[]` | Optional extra runtime data files for the group. |

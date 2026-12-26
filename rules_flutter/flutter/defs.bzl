@@ -17,6 +17,7 @@ rules that compile Dart code, bundle assets, and run tests.
     flagfiles and values, for `flutter_application.dart_defines`. Applications
     naming the same target share their debug modules.
 - `flutter_test`: Runs Flutter widget tests using the flutter_tester runtime.
+- `flutter_test_group`: Experimental. Runs several `flutter_test` files in one `flutter_tester` process.
 - `flutter_test_assets`: One `flutter_assets/` tree shared by `flutter_test`s,
     either per project automatically or via `flutter_test.test_assets` /
     `--@rules_flutter//flutter:test_assets`.
@@ -75,6 +76,7 @@ load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "fl
 load("//flutter/private:flutter_symbols_archive.bzl", _flutter_symbols_archive = "flutter_symbols_archive")
 load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
 load("//flutter/private:flutter_test_assets.bzl", "project_test_assets", _flutter_test_assets = "flutter_test_assets")
+load("//flutter/private:flutter_test_group.bzl", _flutter_group_test = "flutter_group_test", _same_package_rule_name = "same_package_rule_name")
 
 visibility("public")
 
@@ -246,3 +248,34 @@ def flutter_test(name, **kwargs):
         if dart_test_yaml_file:
             rule_kwargs["dart_test_yaml_file"] = dart_test_yaml_file
     _flutter_test(name = name, module_deps = None, **rule_kwargs)
+
+def flutter_test_group(name, **kwargs):
+    """Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.
+
+    For full runs of many small files on Linux and macOS (Windows is refused):
+    the 241 MB framework snapshot is read once per group, not once per file.
+    The group compiles each member's own sources as one small module with its
+    outline under the group's name (leaving every `flutter_test` target
+    unchanged) and compiles one small generated entry module linked with the
+    members' modules and shared test part. Members that share source files
+    (test helpers, or one member's `main` in another's `srcs`) are compiled
+    together in one module. Files in a group share Dart statics, so an edit of
+    one file reruns the whole group: keep the separate `flutter_test` targets
+    for editing, `--debug`, coverage and golden updates.
+
+    Args:
+      name: The target's name.
+      **kwargs: `tests`, the `flutter_test` targets, and common test
+        attributes (`size`, `timeout`, `flaky`, `tags`). There is no
+        `shard_count`.
+    """
+    tests = kwargs.get("tests")
+    pkg = native.package_name()
+    for test in tests if type(tests) == "list" else []:
+        rule_name = _same_package_rule_name(test, pkg)
+        member = native.existing_rule(rule_name) if rule_name != None else None
+        if member:
+            tcw = member.get("target_compatible_with")
+            if tcw != None and tcw != [] and tcw != ():
+                fail("flutter_test_group %s: %s has `target_compatible_with`, which would skip the whole group; leave it out" % (name, test))
+    _flutter_group_test(name = name, **kwargs)

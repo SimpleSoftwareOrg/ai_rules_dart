@@ -3,7 +3,7 @@
 load("@android_model//:defs.bzl", "flutter_android_apk_test", "flutter_android_app")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test", "flutter_test_group")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
 
@@ -38,6 +38,16 @@ flutter_test(
         "@deps//:flutter",
         "@deps//:flutter_test",
     ],
+)
+
+# The entry of a group names many variables of the framework: they must exist in this line too.
+flutter_test_group(
+    name = "widget_test_group",
+    target_compatible_with = select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    tests = [":widget_test"],
 )
 
 # The release web build (`bazel test` builds it in release mode): dart2js, the icon font shaken.

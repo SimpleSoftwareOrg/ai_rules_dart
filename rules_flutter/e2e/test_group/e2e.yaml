@@ -1,0 +1,222 @@
+schema: mivr-e2e-spec/1
+commands:
+  - name: happy group passes with one testsuite per file
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_happy
+    min_tests_executed: 1
+    expect:
+      test_xml_contains:
+        - 'name="test/clean_test.dart"'
+        - 'name="test/dirty_test.dart"'
+        - 'name="test/exact_test.dart"'
+  - name: anchored test_filter strips file-path prefix
+    os: [linux, macos]
+    run: bazel test --test_output=errors "--test_filter=^exact case$" //:g_happy
+    expect:
+      test_xml_contains:
+        - 'name="exact case"'
+  - name: per-file @Tags filtering via FLUTTER_TEST_TAGS
+    os: [linux, macos]
+    run: bazel test --test_output=errors --test_env=FLUTTER_TEST_TAGS=alpha //:g_happy
+    expect:
+      test_xml_contains:
+        - 'name="test/dirty_test.dart" tests="2"'
+  - name: normal failure does not stop later files
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_normal_fail
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0"'
+        - 'name="test/fail_test.dart" tests="1" failures="1"'
+        - 'name="test/ok_c_test.dart" tests="2" failures="0" errors="0"'
+  - name: exit(0) fails and names files without a result
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_exit0
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "//:t_exit0"
+        - "//:t_ok_c"
+  - name: exit(1) fails and names files without a result
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_exit1
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "//:t_exit1"
+        - "//:t_ok_c"
+  - name: crash fails and names files without a result
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_crash
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "//:t_crash"
+        - "//:t_ok_c"
+  - name: async hang times out while later file passes
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_hang_async
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0"'
+        - 'name="test/hang_async_test.dart"'
+        - 'name="test/ok_c_test.dart" tests="2" failures="0" errors="0"'
+  - name: sync hang hits timeout and names pending files
+    os: [linux, macos]
+    run: bazel test --test_output=all --test_timeout=20 //:g_hang_sync
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "//:t_hang_sync"
+        - "//:t_ok_c"
+      test_xml_contains:
+        - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0"'
+  - name: empty file fails and names member while others pass
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_empty
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "//:t_empty"
+      test_xml_contains:
+        - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0"'
+        - 'name="test/ok_c_test.dart" tests="2" failures="0" errors="0"'
+  - name: members with the same helper in srcs pass alone and in the group
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_helped //:t_helped_a //:t_helped_b
+    min_tests_executed: 3
+    expect:
+      exit_code: 0
+  - name: an edit of the shared helper reaches the group
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_helped
+    replace_in_files:
+      - path: test/helper.dart
+        from: "int answer() => 1;"
+        to: "int answer() => 2;"
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "helped a"
+        - "helped b"
+  - name: skipped tests, skipped groups, and all-skipped files pass as skipped
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_skip
+    expect:
+      test_xml_contains:
+        - 'name="test/skip_one_test.dart" tests="2" failures="0" errors="0" skipped="1"'
+        - 'name="test/skip_all_test.dart" tests="1" failures="0" errors="0" skipped="1"'
+        - 'name="test/skip_group_test.dart" tests="1" failures="0" errors="0" skipped="1"'
+        - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0" skipped="0"'
+  - name: random ordering seed 2 resets surface size between files
+    os: [linux, macos]
+    run: bazel test --test_output=errors --test_arg=--test-randomize-ordering-seed=2 //:g_surface_seed
+  - name: random ordering seed 42 resets surface size between files
+    os: [linux, macos]
+    run: bazel test --test_output=errors --test_arg=--test-randomize-ordering-seed=42 //:g_surface_seed
+  - name: late error is filed under the file whose test caused it
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_late_err
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - 'name="test/late_err_a_test.dart" tests="1" failures="0" errors="1"'
+        - 'name="passes then throws late" classname="test/late_err_a_test.dart"'
+        - 'name="test/slow_ok_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: plain unit test group creates no widget binding so HttpClient works
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_plain_http
+    expect:
+      test_xml_contains:
+        - 'name="test/plain_http_a_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="test/plain_http_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: goldenFileComparator set by file main wins and does not leak
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_file_gold
+    expect:
+      test_xml_contains:
+        - 'name="test/custom_gold_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="test/default_gold_check_test.dart" tests="1" failures="0" errors="0"'
+  - name: goldenFileComparator set by flutter_test_config wins
+    os: [linux, macos]
+    run: bazel test --test_output=errors //cfg_gold:g_cfg_gold
+    expect:
+      test_xml_contains:
+        - 'name="cfg_gold/test/cfg_gold_a_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="cfg_gold/test/cfg_gold_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: failing setUpAll marks file as run without incomplete error
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_setupall_fail
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - 'name="test/ok_c_test.dart" tests="2" failures="0" errors="0"'
+      output_not_contains:
+        - "stopped before all files finished"
+  - name: --debug refused naming members
+    os: [linux, macos]
+    run: bazel run //:g_happy -- --debug
+    expect:
+      non_zero: true
+      output_contains:
+        - "//:t_dirty"
+        - "//:t_clean"
+        - "//:t_exact"
+  - name: --update-goldens refused naming members
+    os: [linux, macos]
+    run: bazel run //:g_happy -- --update-goldens
+    expect:
+      non_zero: true
+      output_contains:
+        - "//:t_dirty"
+        - "//:t_clean"
+        - "//:t_exact"
+  - name: bazel coverage refused naming members
+    os: [linux, macos]
+    run: bazel coverage //:g_happy
+    expect:
+      non_zero: true
+      output_contains:
+        - "//:t_dirty"
+        - "//:t_clean"
+        - "//:t_exact"
+  - name: widget tests keep _MockHttpOverrides (400) alone and grouped
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:t_widget_http_a //:t_widget_http_b //:g_widget_http
+    expect:
+      test_xml_contains:
+        - 'name="test/widget_http_a_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="test/widget_http_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: setUpAll HttpOverrides applies to its own file while next widget file gets 400
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_widget_http_setupall
+    expect:
+      test_xml_contains:
+        - 'name="test/widget_http_setupall_override_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="test/widget_http_a_test.dart" tests="1" failures="0" errors="0"'
+  - name: HttpOverrides.global set in main() is refused naming the file
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_widget_http_main_override
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/widget_http_main_override_test.dart"
+        - "sets HttpOverrides.global in main()"
+  - name: mixed group initializes binding and HTTP 400 for all files including earlier plain unit test
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_mixed
+    expect:
+      test_xml_contains:
+        - 'name="test/mixed_unit_before_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="test/widget_http_a_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="test/mixed_unit_after_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="test/widget_http_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: state probe matches standalone run alone, first in group, and after dirty_all
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:t_probe_state //:g_probe_first //:g_probe_after_dirty
+    expect:
+      test_xml_contains:
+        - 'name="test/dirty_all_test.dart" tests="2" failures="0" errors="0"'
+        - 'name="test/probe_state_test.dart" tests="2" failures="0" errors="0"'

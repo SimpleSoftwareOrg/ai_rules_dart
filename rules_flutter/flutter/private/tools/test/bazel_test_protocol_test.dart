@@ -936,4 +936,273 @@ void main() {
       expect(logs, hasLength(1));
     });
   });
+
+  group('flutter_test_group protocol helpers', () {
+    final suites = <GroupSuiteEntry>[
+      (label: '//pkg:a', path: 'pkg/test/a_test.dart', libraryTagsKey: 'k/a'),
+      (label: '//pkg:b', path: 'pkg/test/b_test.dart', libraryTagsKey: null),
+    ];
+
+    test(
+      'parseFlutterGroupSuites parses valid manifest and rejects bad ones',
+      () {
+        final List<GroupSuiteEntry> parsed = parseFlutterGroupSuites('''
+{"suites":[
+  {"label":"//pkg:a","path":"pkg/test/a_test.dart","libraryTags":"k/a"},
+  {"label":"//pkg:b","path":"pkg/test/b_test.dart"}
+]}
+''');
+        expect(parsed, suites);
+        expect(
+          () => parseFlutterGroupSuites('not json'),
+          throwsA(isA<FormatException>()),
+        );
+        expect(
+          () => parseFlutterGroupSuites('{"wrong":[]}'),
+          throwsA(isA<FormatException>()),
+        );
+        expect(
+          () => parseFlutterGroupSuites('{"suites":[{"label":"//pkg:a"}]}'),
+          throwsA(isA<FormatException>()),
+        );
+      },
+    );
+
+    test('unsupported/incomplete/empty messages name all relevant members', () {
+      for (final mode in ['debug', 'update-goldens', 'coverage']) {
+        final String msg = groupUnsupportedMessage(mode, suites);
+        expect(msg, contains('//pkg:a'));
+        expect(msg, contains('//pkg:b'));
+      }
+      expect(
+        groupIncompleteMessage(suites),
+        allOf(contains('//pkg:a'), contains('//pkg:b')),
+      );
+      expect(
+        groupEmptyFilesMessage([suites[1]]),
+        allOf(contains('//pkg:b'), isNot(contains('//pkg:a'))),
+      );
+    });
+
+    test('stripGroupPrefix strips leading suite path only', () {
+      expect(
+        stripGroupPrefix(
+          'pkg/test/a_test.dart exact name',
+          'pkg/test/a_test.dart',
+        ),
+        'exact name',
+      );
+      expect(
+        stripGroupPrefix('other name', 'pkg/test/a_test.dart'),
+        'other name',
+      );
+    });
+
+    test('groupEmptyFiles catches missing and empty files', () {
+      final root = <String, dynamic>{
+        'type': 'group',
+        'name': '',
+        'entries': <Object?>[
+          <String, dynamic>{
+            'type': 'group',
+            'name': 'pkg/test/a_test.dart',
+            'entries': <Object?>[
+              <String, dynamic>{
+                'type': 'test',
+                'name': 'pkg/test/a_test.dart ok',
+                'channel': 2,
+              },
+            ],
+          },
+          <String, dynamic>{
+            'type': 'group',
+            'name': 'pkg/test/b_test.dart',
+            'entries': <Object?>[],
+          },
+        ],
+      };
+      expect(groupEmptyFiles(root, suites), [suites[1]]);
+      expect(countGroupTestsByPath(root), {
+        'pkg/test/a_test.dart': 1,
+        'pkg/test/b_test.dart': 0,
+      });
+    });
+
+    test('selectGroupSuiteTests strips prefix for --test_filter and handles library tags', () {
+      final rawRoot = <String, dynamic>{
+        'type': 'group',
+        'name': '',
+        'metadata': <String, dynamic>{'tags': <String>[]},
+        'entries': <Object?>[
+          <String, dynamic>{
+            'type': 'group',
+            'name': 'pkg/test/a_test.dart',
+            'metadata': <String, dynamic>{'tags': <String>[]},
+            'entries': <Object?>[
+              <String, dynamic>{
+                'type': 'test',
+                'name': 'pkg/test/a_test.dart exact',
+                'channel': 2,
+                'metadata': <String, dynamic>{'tags': <String>[]},
+              },
+            ],
+          },
+          <String, dynamic>{
+            'type': 'group',
+            'name': 'pkg/test/b_test.dart',
+            'metadata': <String, dynamic>{'tags': <String>[]},
+            'entries': <Object?>[
+              <String, dynamic>{
+                'type': 'test',
+                'name': 'pkg/test/b_test.dart other',
+                'channel': 4,
+                'metadata': <String, dynamic>{'tags': <String>[]},
+              },
+            ],
+          },
+        ],
+      };
+
+      final Map<String, dynamic> tagged = applyGroupLibraryTags(rawRoot, {
+        'pkg/test/a_test.dart': {'alpha'},
+        'pkg/test/b_test.dart': {'beta'},
+      });
+
+      // Anchored filter matches without `<suitePath> ` prefix; only file A survives.
+      final Map<String, dynamic> filtered = selectGroupSuiteTests(
+        selection: TestSelection.fromEnvironment({
+          'TESTBRIDGE_TEST_ONLY': r'^exact$',
+        }),
+        root: tagged,
+        runnerName: 'flutter_test_group',
+        onError: (e) => fail('unexpected error: $e'),
+        onEmptySelection: () => fail('unexpected empty selection'),
+      )!;
+      final List<Map<String, dynamic>> keptFiles = (filtered['entries'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(keptFiles.map((g) => g['name']), ['pkg/test/a_test.dart']);
+      final List<Map<String, dynamic>> keptEntries =
+          (keptFiles.first['entries'] as List).cast<Map<String, dynamic>>();
+      expect(
+        keptEntries.map((t) => t['name']),
+        ['pkg/test/a_test.dart exact'],
+      );
+
+      // Tag selection uses per-file library @Tags.
+      final Map<String, dynamic> byTag = selectGroupSuiteTests(
+        selection: TestSelection.fromEnvironment({'FLUTTER_TEST_TAGS': 'beta'}),
+        root: tagged,
+        runnerName: 'flutter_test_group',
+        onError: (e) => fail('unexpected error: $e'),
+        onEmptySelection: () => fail('unexpected empty selection'),
+      )!;
+      final List<Map<String, dynamic>> tagFiles = (byTag['entries'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(tagFiles.map((g) => g['name']), ['pkg/test/b_test.dart']);
+
+      // Narrowing to zero tests marks emptySelection instead of error.
+      var empty = false;
+      final Map<String, dynamic>? none = selectGroupSuiteTests(
+        selection: TestSelection.fromEnvironment({
+          'TESTBRIDGE_TEST_ONLY': 'nomatch',
+        }),
+        root: tagged,
+        runnerName: 'flutter_test_group',
+        onError: (e) => fail('unexpected error: $e'),
+        onEmptySelection: () => empty = true,
+        log: (_) {},
+      );
+      expect(none, isNull);
+      expect(empty, isTrue);
+    });
+
+    test(
+      'junitGroupXml writes one testsuite per file with stripped case names',
+      () {
+        final String xml = junitGroupXml([
+          (
+            suiteName: 'pkg/test/a_test.dart',
+            cases: [
+              TestCaseResult.passed(
+                'pkg/test/a_test.dart first',
+                const Duration(milliseconds: 50),
+                '',
+              ),
+            ],
+          ),
+          (
+            suiteName: 'pkg/test/b_test.dart',
+            cases: [
+              TestCaseResult.failed(
+                'pkg/test/b_test.dart boom',
+                const Duration(milliseconds: 10),
+                '',
+                failureType: 'TestFailure',
+                message: 'expected 1 got 2',
+                detail: 'expected 1 got 2',
+              ),
+              TestCaseResult.failed(
+                'pkg/test/b_test.dart crash',
+                Duration.zero,
+                '',
+                failureType: 'Error',
+                message: 'disconnected',
+                detail: 'disconnected',
+              ),
+            ],
+          ),
+        ]);
+        expect(
+          xml,
+          contains(
+            '<testsuite name="pkg/test/a_test.dart" tests="1" failures="0" errors="0" skipped="0"',
+          ),
+        );
+        expect(
+          xml,
+          contains('<testcase name="first" classname="pkg/test/a_test.dart"'),
+        );
+        expect(
+          xml,
+          contains(
+            '<testsuite name="pkg/test/b_test.dart" tests="2" failures="1" errors="1" skipped="0"',
+          ),
+        );
+        expect(
+          xml,
+          contains('<testcase name="boom" classname="pkg/test/b_test.dart"'),
+        );
+        expect(xml, contains('<failure message="expected 1 got 2">'));
+        expect(xml, contains('<error message="disconnected">'));
+      },
+    );
+
+    test('countTestsInGroup counts tests in nested groups', () {
+      final group = <String, dynamic>{
+        'type': 'group',
+        'name': 'pkg/test/a_test.dart',
+        'entries': <Object?>[
+          <String, dynamic>{
+            'type': 'test',
+            'name': 'pkg/test/a_test.dart t1',
+          },
+          <String, dynamic>{
+            'type': 'group',
+            'name': 'pkg/test/a_test.dart sub',
+            'entries': <Object?>[
+              <String, dynamic>{
+                'type': 'test',
+                'name': 'pkg/test/a_test.dart sub t2',
+              },
+              <String, dynamic>{
+                'type': 'test',
+                'name': 'pkg/test/a_test.dart sub t3',
+              },
+            ],
+          },
+        ],
+      };
+      expect(countTestsInGroup(group), 3);
+    });
+  });
 }

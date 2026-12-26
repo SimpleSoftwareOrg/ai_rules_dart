@@ -1,0 +1,758 @@
+"""Implementation of the experimental `flutter_test_group` rule.
+
+Compiles each member `flutter_test`'s own sources as one small module with its
+outline under the group's name (leaving every `flutter_test` target untouched),
+generates one bootstrap entry that imports each member and calls its `main()`
+inside `group('<test_path>', ...)`, compiles that entry against the members'
+and dependencies' outlines, links it with the shared test part, and runs it in
+one `flutter_tester` process with the shared framework snapshot.
+"""
+
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@rules_dart//dart:utils.bzl", "runfiles_path")
+
+# buildifier: disable=bzl-visibility
+load(
+    "@rules_dart//dart/internal:utils.bzl",
+    "MODULAR_KERNEL_ATTRS",
+    "MODULAR_KERNEL_TOOLCHAINS",
+    "kernel_packages_consistent",
+)
+load(
+    "//flutter/private:app_entrypoint.bzl",
+    "app_main_location",
+    "synthesize_app_package",
+)
+load(
+    "//flutter/private:flutter_kernel_module.bzl",
+    "compile_flutter_test_group_kernel",
+)
+load(
+    "//flutter/private:flutter_kernel_tools.bzl",
+    "required_flutter_kernel_tools",
+)
+load(
+    "//flutter/private:flutter_test_common.bzl",
+    "FlutterTestSuiteInfo",
+    "flutter_test_runner",
+    "make_test_artifacts",
+    "make_test_selection",
+)
+
+# `//docs` extracts the rule's attribute docs (the macro of `//flutter:defs.bzl` has none).
+visibility(["//docs", "//flutter/..."])
+
+def _dart_string(s):
+    """Quotes `s` as a single-quoted Dart string literal."""
+    return "'%s'" % s.replace("\\", "\\\\").replace("'", "\\'").replace("$", "\\$").replace("\n", "\\n").replace("\r", "\\r")
+
+def _assets_difference(first_label, first, other_label, other):
+    """Describes how two members' `test_assets` / `flutter_assets` differ and what to do, or None."""
+    if first.flutter_assets == other.flutter_assets:
+        return None
+    first_shared = first.flutter_assets.owner != first_label
+    other_shared = other.flutter_assets.owner != other_label
+    if first_shared and other_shared:
+        return "`test_assets` / `flutter_assets` (%s uses %s, %s uses %s; set the same `test_assets` target on both or put them in separate groups)" % (
+            first_label,
+            first.flutter_assets.owner,
+            other_label,
+            other.flutter_assets.owner,
+        )
+    if first_shared or other_shared:
+        shared_label, shared_owner, own_label = (
+            (first_label, first.flutter_assets.owner, other_label) if first_shared else (other_label, other.flutter_assets.owner, first_label)
+        )
+        return "`test_assets` / `flutter_assets` (%s uses shared target %s, %s bundles its own; set the same `test_assets` target on both, set `test_assets = False` on both, or put them in separate groups)" % (
+            shared_label,
+            shared_owner,
+            own_label,
+        )
+    asset_diffs = []
+    if first.pubspec != other.pubspec:
+        asset_diffs.append("`pubspec`")
+
+    # lint-allow: depset-flatten terminal: flutter_test_group compares member pubspec_srcs
+    first_srcs = sorted([f.short_path for f in first.pubspec_srcs.to_list()])
+
+    # lint-allow: depset-flatten terminal: flutter_test_group compares member pubspec_srcs
+    other_srcs = sorted([f.short_path for f in other.pubspec_srcs.to_list()])
+    if first_srcs != other_srcs:
+        asset_diffs.append("`pubspec_srcs`")
+    if first.asset_transformers != other.asset_transformers:
+        asset_diffs.append("`asset_transformers`")
+    if first.build_name != other.build_name:
+        asset_diffs.append("`build_name`")
+    if first.build_number != other.build_number:
+        asset_diffs.append("`build_number`")
+    if not asset_diffs:
+        return None
+    return "`test_assets` / `flutter_assets` (differs in %s; make those match, set the same `test_assets` target on both, or put them in separate groups)" % ", ".join(asset_diffs)
+
+def _differences(first_label, first, other_label, other):
+    """The names of the settings in which two members cannot share a process.
+
+    Args:
+      first_label: Label of the first member.
+      first: The `FlutterTestSuiteInfo` of the first member.
+      other_label: Label of the other member.
+      other: The `FlutterTestSuiteInfo` of another member.
+
+    Returns:
+      A list of names, empty when they can.
+    """
+    names = []
+    if first.project_dir != other.project_dir:
+        names.append("project directory (`pubspec`)")
+    assets_diff = _assets_difference(first_label, first, other_label, other)
+    if assets_diff != None:
+        names.append(assets_diff)
+    if first.defines != other.defines:
+        names.append("`defines`")
+    if first.track_widget_creation != other.track_widget_creation:
+        names.append("`track_widget_creation`")
+    if first.enable_impeller != other.enable_impeller:
+        names.append("`enable_impeller`")
+    if first.env != other.env:
+        names.append("`env`")
+    if sorted(first.env_inherit) != sorted(other.env_inherit):
+        names.append("`env_inherit`")
+    if first.include_tags != other.include_tags:
+        names.append("`include_tags`")
+    if first.exclude_tags != other.exclude_tags:
+        names.append("`exclude_tags`")
+    if first.dart_test_yaml != other.dart_test_yaml or first.dart_test_yaml_file != other.dart_test_yaml_file:
+        names.append("`dart_test.yaml`")
+    if first.test_config_file != other.test_config_file:
+        names.append("`flutter_test_config.dart`")
+    if first.has_flutter_test != other.has_flutter_test:
+        names.append("`package:flutter_test` dependency")
+    return names
+
+def _member_packages(label, suite):
+    """Rebuilds a member's package records lazily from its `transitive_packages` depset."""
+
+    # lint-allow: depset-flatten terminal: flutter_test_group merges member package configs
+    raw = suite.transitive_packages.to_list()
+    seen = {}
+    deduped = []
+    for pkg in raw:
+        key = (pkg.package_name, pkg.lib_root)
+        if key not in seen:
+            seen[key] = True
+            deduped.append(pkg)
+    return synthesize_app_package(label, deduped, suite.package_name, suite.lib_root, suite.language_version)
+
+def _merge_packages(ctx, members):
+    """Merges `DartPackageInfo` records across members, failing if any name conflicts."""
+    per_member = []
+    merged = []
+    by_name = {}
+    for label, suite in members:
+        pkgs = _member_packages(label, suite)
+        per_member.append(pkgs)
+        for pkg in pkgs:
+            if not pkg.package_name:
+                continue
+            owner, owned = by_name.get(pkg.package_name, (None, None))
+            if owner == None:
+                by_name[pkg.package_name] = (label, pkg)
+                merged.append(pkg)
+            elif owned.lib_root != pkg.lib_root:
+                fail("%s: %s and %s have different packages named `%s` (%s and %s), and a group maps a name once" % (
+                    ctx.label,
+                    owner,
+                    label,
+                    pkg.package_name,
+                    owned.lib_root or ".",
+                    pkg.lib_root or ".",
+                ))
+    if not kernel_packages_consistent(merged):
+        fail("%s: members' package records cannot share one package config" % ctx.label)
+    return merged, per_member
+
+def _check_members(ctx):
+    """Fails unless every member can run in one `flutter_tester` process with the others."""
+    if ctx.target_platform_has_constraint(ctx.attr._windows_constraint[platform_common.ConstraintValueInfo]):
+        fail("%s: flutter_test_group is only supported on Linux and macOS, not Windows; set target_compatible_with on the group to leave it out there" % ctx.label)
+    if not ctx.attr.tests:
+        fail("%s: `tests` is empty" % ctx.label)
+    if ctx.attr.shard_count > 1:
+        fail("%s: a group takes no `shard_count`: every shard would load all the files; make several groups instead" % ctx.label)
+    missing = [str(t.label) for t in ctx.attr.tests if FlutterTestSuiteInfo not in t]
+    if missing:
+        fail(("%s: `tests` takes `flutter_test` targets; " +
+              "these are not: %s") % (ctx.label, ", ".join(missing)))
+    members = [(t.label, t[FlutterTestSuiteInfo]) for t in ctx.attr.tests]
+    first_label, first = members[0]
+    paths = {}
+    for label, suite in members:
+        if suite.has_code_assets:
+            fail("%s: %s has native code assets, which a group cannot run; leave it out" % (ctx.label, label))
+        if suite.args:
+            fail("%s: %s has `args`, which a group would drop; leave it out" % (ctx.label, label))
+        if suite.shard_count > 1:
+            fail("%s: %s has `shard_count` > 1, which a group cannot run; leave it out" % (ctx.label, label))
+        differences = _differences(first_label, first, label, suite)
+        if differences:
+            fail("%s: %s and %s differ in %s, so they cannot share a process" % (
+                ctx.label,
+                first_label,
+                label,
+                ", ".join(differences),
+            ))
+        test_path = suite.main_file.short_path
+        if test_path in paths:
+            fail("%s: %s and %s are both the test path %s" % (ctx.label, paths[test_path], label, test_path))
+        paths[test_path] = label
+    packages, member_packages = _merge_packages(ctx, members)
+    return members, packages, member_packages
+
+def _failure_subdir(test_path):
+    """Per-file subdirectory name under `failures/` for golden diff PNGs."""
+    stem = test_path.removesuffix(".dart").replace("\\", "/")
+    return stem.strip("/")
+
+def same_package_rule_name(test, pkg):
+    """Returns the rule name when `test` names a target in `pkg`, else None.
+
+    Recognizes `:name`, bare `name`, `//pkg:name`, `@//pkg:name`, and
+    `@@//pkg:name` (including the root package where `pkg == ""`).
+
+    Args:
+      test: Candidate target label string from `tests`.
+      pkg: Result of `native.package_name()` for the calling package.
+
+    Returns:
+      The rule name string if `test` is in `pkg`, else None.
+    """
+    if type(test) != "string":
+        return None
+    if test.startswith(":"):
+        return test[1:]
+    normalized = test
+    if normalized.startswith("@@//"):
+        normalized = normalized[2:]
+    elif normalized.startswith("@//"):
+        normalized = normalized[1:]
+    prefix = "//%s:" % pkg
+    if normalized.startswith(prefix):
+        return normalized[len(prefix):]
+    if ":" not in test and "/" not in test:
+        return test
+    return None
+
+def _reset_helpers(golden_comparator_import):
+    """Imports and between-file reset code for a Flutter test group entry.
+
+    Resets everything `flutter_test` lets us reset between files:
+    - Re-roots `goldenFileComparator` per file (with a per-file failure subdir)
+      and clears `autoUpdateGoldenFiles`.
+    - Restores `Directory.current` and `HttpOverrides.global` (tracked as
+      `groupHttp`: starts as `HttpOverrides.current` before the first `main()`,
+      updates when a member's `main()` installs `_MockHttpOverrides`, and fails
+      naming the file if a member's `main()` changes it to anything else).
+    - Resets `TestWidgetsFlutterBinding` state (`reset`, `platformDispatcher`,
+      `views`, `resetEpoch`, `imageCache` including `maximumSize` /
+      `maximumSizeBytes`, `resetFirstFrameSent`, `resetGestureBinding`,
+      `testTextInput`).
+    - Gotcha 1: restores `debugPrint` and `debugDisableShadows` ONLY when
+      `WidgetsBinding.instance` is already a `TestWidgetsFlutterBinding`, using
+      `b.debugPrintOverride` and `b.disableShadows` (restoring pre-binding
+      defaults broke every widget test).
+    - Resets `timeDilation`, `FlutterError.onError` (captured lazily after all
+      `main()`s run so `WidgetInspectorService` updates `presentError` first),
+      `ErrorWidget.builder` (captured lazily the same way), all debug vars
+      checked by `debugAssertAll*VarsUnset`, and surface size via
+      `b.runTest(...)` + `b.setSurfaceSize(null)` + `b.postTest()` (since
+      `setSurfaceSize(null)` asserts `inTest == true`).
+    """
+    if not golden_comparator_import:
+        return "", "", ""
+    extra_imports = "\n".join([
+        "import 'package:flutter/foundation.dart';",
+        "import 'package:flutter/gestures.dart';",
+        "import 'package:flutter/painting.dart';",
+        "import 'package:flutter/rendering.dart';",
+        "import 'package:flutter/scheduler.dart';",
+        "import 'package:flutter/services.dart';",
+        "import 'package:flutter/widgets.dart';",
+    ]) + "\n"
+    reset_fn = """
+GoldenFileComparator? _defaultGoldenComparator;
+
+String _resolveMemberTestFile(String testPath) {
+  final String? runfilesRoot = Platform.environment['FLUTTER_TEST_RUNFILES_ROOT'];
+  if (runfilesRoot != null && runfilesRoot.isNotEmpty) {
+    return Directory(runfilesRoot).uri.resolve(testPath).toFilePath();
+  }
+  final String? firstFile = Platform.environment['FLUTTER_TEST_FILE'];
+  final String? firstPath = Platform.environment['FLUTTER_TEST_PATH'];
+  if (firstFile != null && firstPath != null && firstFile.endsWith(firstPath)) {
+    final String root = firstFile.substring(0, firstFile.length - firstPath.length);
+    return Directory(root).uri.resolve(testPath).toFilePath();
+  }
+  return File(testPath).absolute.path;
+}
+
+Future<void> _resetBetweenFiles(
+  String testPath,
+  String failureSubdir,
+  String origCwd,
+  HttpOverrides? groupHttp,
+  FlutterExceptionHandler? origOnError,
+  ErrorWidgetBuilder origErrorWidgetBuilder, {
+  required bool hasConfigGolden,
+  required GoldenFileComparator origGolden,
+  GoldenFileComparator? fileGolden,
+  int? origImageCacheMaxSize,
+  int? origImageCacheMaxSizeBytes,
+}) async {
+  // 1. Preserve a custom goldenFileComparator set by the file's main() or by
+  //    flutter_test_config.dart; otherwise re-root Bazel's comparator per file.
+  if (fileGolden != null) {
+    goldenFileComparator = fileGolden;
+  } else if (hasConfigGolden) {
+    goldenFileComparator = origGolden;
+  } else {
+    goldens.installBazelGoldenFileComparator(
+      testPathOverride: testPath,
+      testFileOverride: _resolveMemberTestFile(testPath),
+      failureSubdir: failureSubdir,
+    );
+  }
+  autoUpdateGoldenFiles = false;
+  // 2. Restore working directory.
+  try {
+    if (Directory.current.path != origCwd) {
+      Directory.current = Directory(origCwd);
+    }
+  } catch (_) {}
+  // 3. Restore HttpOverrides.global (groupHttp tracks _MockHttpOverrides if
+  //    any member's main() initialized TestWidgetsFlutterBinding).
+  HttpOverrides.global = groupHttp;
+  // 4. Reset TestWidgetsFlutterBinding if already initialized (binding subclass
+  //    type itself is write-once and cannot be changed).
+  TestWidgetsFlutterBinding? testBinding;
+  try {
+    final WidgetsBinding b = WidgetsBinding.instance;
+    if (b is TestWidgetsFlutterBinding) {
+      testBinding = b;
+      // Gotcha 1: restore binding-specific defaults, NOT pre-binding defaults.
+      debugPrint = b.debugPrintOverride;
+      debugDisableShadows = b.disableShadows;
+      b.reset();
+      b.platformDispatcher.clearAllTestValues();
+      for (final v in b.platformDispatcher.views) {
+        v.reset();
+      }
+      b.resetEpoch();
+      final ImageCache cache = PaintingBinding.instance.imageCache;
+      cache.clear();
+      cache.clearLiveImages();
+      if (origImageCacheMaxSize != null) {
+        cache.maximumSize = origImageCacheMaxSize;
+      }
+      if (origImageCacheMaxSizeBytes != null) {
+        cache.maximumSizeBytes = origImageCacheMaxSizeBytes;
+      }
+      if (b is AutomatedTestWidgetsFlutterBinding) {
+        b.resetFirstFrameSent();
+      }
+      b.resetGestureBinding();
+      b.testTextInput.reset();
+    }
+  } catch (_) {
+    // Binding not initialized yet — leave debugPrint / debugDisableShadows alone
+    // so the first TestWidgetsFlutterBinding.initInstances() installs its own.
+  }
+  // 5. Reset global debug vars checked by debugAssertAll*VarsUnset.
+  timeDilation = 1.0;
+  debugDefaultTargetPlatformOverride = null;
+  debugBrightnessOverride = null;
+  debugDoublePrecision = null;
+  debugPrintGestureArenaDiagnostics = false;
+  debugPrintHitTestResults = false;
+  debugPrintRecognizerCallbacksTrace = false;
+  debugPrintResamplingMargin = false;
+  debugInvertOversizedImages = false;
+  debugNetworkImageHttpClientProvider = null;
+  debugOnPaintImage = null;
+  debugCheckIntrinsicSizes = false;
+  debugDisableClipLayers = false;
+  debugDisableOpacityLayers = false;
+  debugDisablePhysicalShapeLayers = false;
+  debugOnProfilePaint = null;
+  debugPaintBaselinesEnabled = false;
+  debugPaintLayerBordersEnabled = false;
+  debugPaintPointersEnabled = false;
+  debugPaintSizeEnabled = false;
+  debugPaintTextLayoutBoxes = false;
+  debugPrintLayouts = false;
+  debugPrintMarkNeedsLayoutStacks = false;
+  debugPrintMarkNeedsPaintStacks = false;
+  debugProfileLayoutsEnabled = false;
+  debugProfilePaintsEnabled = false;
+  debugRepaintRainbowEnabled = false;
+  debugRepaintTextRainbowEnabled = false;
+  debugHighlightDeprecatedWidgets = false;
+  debugPrintBuildScope = false;
+  debugPrintGlobalKeyedWidgetLifecycle = false;
+  debugPrintRebuildDirtyWidgets = false;
+  debugPrintScheduleBuildForStacks = false;
+  debugProfileBuildsEnabled = false;
+  debugProfileBuildsEnabledUserWidgets = false;
+  debugOnRebuildDirtyWidget = null;
+  debugPrintBeginFrameBanner = false;
+  debugPrintEndFrameBanner = false;
+  debugPrintScheduleFrameStacks = false;
+  debugKeyEventSimulatorTransitModeOverride = null;
+  debugPrintKeyboardEvents = false;
+  // 6. Reset FlutterError.onError and ErrorWidget.builder.
+  FlutterError.onError = origOnError;
+  ErrorWidget.builder = origErrorWidgetBuilder;
+  // 7. Last, as it can throw: reset surface size before any member setUpAll runs, after all debug
+  //    vars and timeDilation are cleared (runTest verifies invariants).
+  if (testBinding != null) {
+    final TestWidgetsFlutterBinding b = testBinding;
+    try {
+      await b.runTest(
+        () async {
+          await b.setSurfaceSize(null);
+          for (final RenderView rv in b.renderViews) {
+            rv.configuration = b.createViewConfigurationFor(rv);
+          }
+        },
+        () {},
+      );
+    } finally {
+      b.postTest();
+    }
+  }
+}
+"""
+    capture_state = """  final String origCwd = Directory.current.path;
+  HttpOverrides? groupHttp = HttpOverrides.current;
+  FlutterExceptionHandler? groupOnError;
+  bool hasGroupOnError = false;
+  ErrorWidgetBuilder? groupErrorWidgetBuilder;
+  bool hasGroupErrorWidgetBuilder = false;
+  int? groupImageCacheMaxSize;
+  int? groupImageCacheMaxSizeBytes;
+  final GoldenFileComparator origGolden = goldenFileComparator;
+  final bool hasConfigGolden = !identical(origGolden, _defaultGoldenComparator);
+"""
+    return extra_imports, reset_fn, capture_state
+
+def make_group_bootstrap_content(members, golden_comparator_import = None, test_config_import = None):
+    """Generates the bootstrap source that calls each member's `main()` in its own `group()`.
+
+    Public inside `//flutter/...` so tests and the 14-package verification
+    harness exercise the exact entry file the rule generates.
+
+    Args:
+      members: List of `(label, FlutterTestSuiteInfo)` pairs (or structs with
+        `test_import` and `test_path`).
+      golden_comparator_import: Basename of the staged golden comparator, or
+        None for a `test_api`-only group.
+      test_config_import: Import URI of the shared `flutter_test_config.dart`,
+        or None.
+
+    Returns:
+      Dart source string.
+    """
+    has_flutter = golden_comparator_import != None
+    imports = []
+    calls = []
+    for i, (_, suite) in enumerate(members):
+        alias = "t%d" % i
+        test_path = suite.main_file.short_path if hasattr(suite, "main_file") else suite.test_path
+        imports.append("import %s as %s;" % (_dart_string(suite.test_import), alias))
+        if has_flutter:
+            calls.append(
+                "  group(%s, () {\n" % _dart_string(test_path) +
+                "    final GoldenFileComparator savedBeforeGroup = goldenFileComparator;\n" +
+                "    if (!hasConfigGolden) {\n" +
+                "      goldens.installBazelGoldenFileComparator(\n" +
+                "        testPathOverride: %s,\n" % _dart_string(test_path) +
+                "        testFileOverride: _resolveMemberTestFile(%s),\n" % _dart_string(test_path) +
+                "        failureSubdir: %s,\n" % _dart_string(_failure_subdir(test_path)) +
+                "      );\n" +
+                "    }\n" +
+                "    final GoldenFileComparator beforeMain = goldenFileComparator;\n" +
+                "    GoldenFileComparator? fileGolden;\n" +
+                "    setUpAll(() async {\n" +
+                "      if (!hasGroupOnError) {\n" +
+                "        groupOnError = FlutterError.onError;\n" +
+                "        hasGroupOnError = true;\n" +
+                "      }\n" +
+                "      if (!hasGroupErrorWidgetBuilder) {\n" +
+                "        groupErrorWidgetBuilder = ErrorWidget.builder;\n" +
+                "        hasGroupErrorWidgetBuilder = true;\n" +
+                "      }\n" +
+                "      if (groupImageCacheMaxSize == null || groupImageCacheMaxSizeBytes == null) {\n" +
+                "        try {\n" +
+                "          final ImageCache cache = PaintingBinding.instance.imageCache;\n" +
+                "          groupImageCacheMaxSize ??= cache.maximumSize;\n" +
+                "          groupImageCacheMaxSizeBytes ??= cache.maximumSizeBytes;\n" +
+                "        } catch (_) {}\n" +
+                "      }\n" +
+                "      await _resetBetweenFiles(\n" +
+                "        %s,\n" % _dart_string(test_path) +
+                "        %s,\n" % _dart_string(_failure_subdir(test_path)) +
+                "        origCwd,\n" +
+                "        groupHttp,\n" +
+                "        groupOnError,\n" +
+                "        groupErrorWidgetBuilder!,\n" +
+                "        hasConfigGolden: hasConfigGolden,\n" +
+                "        origGolden: origGolden,\n" +
+                "        fileGolden: fileGolden,\n" +
+                "        origImageCacheMaxSize: groupImageCacheMaxSize,\n" +
+                "        origImageCacheMaxSizeBytes: groupImageCacheMaxSizeBytes,\n" +
+                "      );\n" +
+                "    });\n" +
+                "    final HttpOverrides? httpBeforeMain = HttpOverrides.current;\n" +
+                "    %s.main();\n" % alias +
+                "    final HttpOverrides? httpAfterMain = HttpOverrides.current;\n" +
+                "    if (!identical(httpAfterMain, httpBeforeMain)) {\n" +
+                "      if (httpAfterMain != null &&\n" +
+                "          httpAfterMain.runtimeType.toString() == '_MockHttpOverrides') {\n" +
+                "        groupHttp = httpAfterMain;\n" +
+                "      } else {\n" +
+                "        throw StateError(\n" +
+                "          %s,\n" % _dart_string(
+                    "flutter_test_group: %s sets HttpOverrides.global in main(); set it in setUpAll or leave the file out of the group." % test_path,
+                ) +
+                "        );\n" +
+                "      }\n" +
+                "    }\n" +
+                "    final GoldenFileComparator afterMain = goldenFileComparator;\n" +
+                "    if (!identical(afterMain, beforeMain)) {\n" +
+                "      fileGolden = afterMain;\n" +
+                "    }\n" +
+                "    goldenFileComparator = savedBeforeGroup;\n" +
+                "  });",
+            )
+        else:
+            calls.append("  group(%s, () {\n    %s.main();\n  });" % (_dart_string(test_path), alias))
+
+    test_import = "import 'package:flutter_test/flutter_test.dart';" if has_flutter else "import 'package:test_api/scaffolding.dart';"
+    golden_import = "import %s as goldens;\n" % _dart_string(golden_comparator_import) if has_flutter else ""
+    golden_install = (
+        "    goldens.installBazelGoldenFileComparator();\n" +
+        "    _defaultGoldenComparator = goldenFileComparator;\n"
+    ) if has_flutter else ""
+    extra_imports, reset_fn, capture_state = _reset_helpers(golden_comparator_import)
+    if test_config_import:
+        config_import = "import %s as test_config;\n" % _dart_string(test_config_import)
+        returned = "() => test_config.testExecutable(_runGroupMain)"
+    else:
+        config_import = ""
+        returned = "_runGroupMain"
+
+    return """// GENERATED by flutter_test_group — do not edit.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+{extra_imports}import 'package:test_api/backend.dart';
+{test_import}
+
+{member_imports}
+{config_import}{golden_import}
+void _catchIsolateErrors() {{
+  final errorPort = ReceivePort();
+  Isolate.current.setErrorsFatal(false);
+  Isolate.current.addErrorListener(errorPort.sendPort);
+  errorPort.listen((dynamic message) {{
+    final list = message as List;
+    final error = IsolateSpawnException(list[0] as String);
+    final stack = list[1] == null
+        ? StackTrace.empty
+        : StackTrace.fromString(list[1] as String);
+    Zone.current.handleUncaughtError(error, stack);
+  }});
+}}
+{reset_fn}
+Future<void> _runGroupMain() async {{
+{capture_state}{calls}
+}}
+
+Future<void> main() async {{
+  final portStr = Platform.environment['FLUTTER_TEST_HARNESS_PORT'];
+  if (portStr == null || portStr.isEmpty) {{
+    stderr.writeln('flutter_test_group bootstrap: FLUTTER_TEST_HARNESS_PORT not set');
+    exit(64);
+  }}
+  final port = int.parse(portStr);
+
+  final testChannel = RemoteListener.start(() {{
+    _catchIsolateErrors();
+{golden_install}    return {returned};
+  }});
+
+  final ws = await WebSocket.connect('ws://127.0.0.1:$port');
+  unawaited(ws.map<dynamic>((dynamic m) => json.decode(m as String))
+      .pipe(testChannel.sink));
+  await ws.addStream(testChannel.stream.map<String>((dynamic m) => json.encode(m)));
+  exit(0);
+}}
+""".format(
+        extra_imports = extra_imports,
+        test_import = test_import,
+        member_imports = "\n".join(imports),
+        config_import = config_import,
+        golden_import = golden_import,
+        reset_fn = reset_fn,
+        capture_state = capture_state,
+        golden_install = golden_install,
+        calls = "\n".join(calls),
+        returned = returned,
+    )
+
+def _flutter_test_group_impl(ctx):
+    members, packages, member_packages = _check_members(ctx)
+    if ctx.configuration.coverage_enabled:
+        fail("%s: flutter_test_group does not support `bazel coverage`; run the member targets separately: %s" % (
+            ctx.label,
+            ", ".join([str(label) for label, _ in members]),
+        ))
+    first = members[0][1]
+
+    flutter_toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
+    flutter_sdk_info = flutter_toolchain.flutter_sdk_info
+    if not flutter_sdk_info.flutter_tester:
+        fail("flutter_test_group requires the active Flutter toolchain to provide a flutter_tester binary.")
+    tools = required_flutter_kernel_tools(ctx, flutter_sdk_info)
+
+    staged_comparator = None
+    if first.has_flutter_test:
+        staged_comparator = ctx.actions.declare_file(ctx.label.name + ".golden_comparator.dart")
+        ctx.actions.symlink(
+            output = staged_comparator,
+            target_file = ctx.file._golden_comparator_src,
+        )
+    test_config_uri = app_main_location(first.package_name, first.lib_root, first.test_config_file).uri if first.test_config_file else None
+    bootstrap = ctx.actions.declare_file(ctx.label.name + "_bootstrap.dart")
+    ctx.actions.write(
+        output = bootstrap,
+        content = make_group_bootstrap_content(
+            members,
+            golden_comparator_import = staged_comparator.basename if staged_comparator else None,
+            test_config_import = test_config_uri,
+        ),
+    )
+
+    kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
+    base_dill, part = compile_flutter_test_group_kernel(
+        ctx = ctx,
+        flutter_sdk_info = flutter_sdk_info,
+        tools = tools,
+        bootstrap = bootstrap,
+        staged_comparator = staged_comparator,
+        packages = packages,
+        members = [suite for _, suite in members],
+        output = kernel_dill,
+        defines = first.defines,
+        track_widget_creation = first.track_widget_creation,
+        member_packages = member_packages,
+    )
+
+    workspace = ctx.workspace_name
+    suites_manifest = ctx.actions.declare_file(ctx.label.name + ".suites.json")
+    suites_data = [
+        {
+            "label": str(label),
+            "path": suite.main_file.short_path,
+        } | ({"libraryTags": runfiles_path(suite.library_tags, workspace)} if suite.library_tags != None else {})
+        for label, suite in members
+    ]
+    ctx.actions.write(
+        output = suites_manifest,
+        content = json.encode({"suites": suites_data}),
+    )
+    library_tag_files = [suite.library_tags for _, suite in members if suite.library_tags != None]
+
+    runner = flutter_test_runner(
+        ctx = ctx,
+        artifacts = make_test_artifacts(
+            dill = kernel_dill,
+            base_dill = None if first.snapshot_dir != None else base_dill,
+            part = part,
+            snapshot_dir = first.snapshot_dir,
+            assets_dir = first.flutter_assets,
+            dart_test_yaml = first.dart_test_yaml_json,
+            dart_test_yaml_mode = first.dart_test_yaml,
+            suites_manifest = suites_manifest,
+        ),
+        selection = make_test_selection(
+            test_path = first.main_file.short_path,
+            enable_impeller = first.enable_impeller,
+            include_tags = first.include_tags,
+            exclude_tags = first.exclude_tags,
+            project_dir = first.project_dir,
+        ),
+        user_env = first.env,
+        data = ctx.attr.data,
+        extra_files = library_tag_files,
+        env_inherit = first.env_inherit,
+    )
+    runfiles = runner.runfiles.merge_all([suite.data_runfiles for _, suite in members])
+    return [
+        DefaultInfo(executable = runner.executable, runfiles = runfiles),
+        runner.env,
+    ]
+
+# Bazel wants a test rule's name to end in `_test`; the public name is the
+# `flutter_test_group` macro of `//flutter:defs.bzl`.
+flutter_group_test = rule(
+    implementation = _flutter_test_group_impl,
+    test = True,
+    attrs = {
+        "tests": attr.label_list(
+            doc = "Experimental. The `flutter_test` targets whose files run in this group. They must " +
+                  "share the project directory, assets, defines, `track_widget_creation`, " +
+                  "`enable_impeller`, `env`, `env_inherit`, tag selectors, `dart_test.yaml` and " +
+                  "`flutter_test_config.dart`.",
+            mandatory = True,
+        ),
+        "data": attr.label_list(
+            allow_files = True,
+            doc = "Optional extra runtime data files for the group.",
+        ),
+        "_extra_dart_defines": attr.label(
+            doc = "The //flutter:extra_dart_defines build setting, appended after the members' defines.",
+            default = Label("//flutter:extra_dart_defines"),
+            providers = [BuildSettingInfo],
+        ),
+        "_flutter_test_part": attr.label(
+            doc = "The //flutter:flutter_test_part build setting.",
+            default = Label("//flutter:flutter_test_part"),
+            providers = [BuildSettingInfo],
+        ),
+        "_branch_coverage": attr.label(
+            doc = "The //flutter:branch_coverage build setting.",
+            default = Label("//flutter:branch_coverage"),
+            providers = [BuildSettingInfo],
+        ),
+        "_tool": attr.label(
+            doc = "The test runner binary that hosts the `package:test` protocol and drives `flutter_tester`.",
+            default = Label("@rules_flutter_tools//:flutter_test_runner"),
+            cfg = "exec",
+        ),
+        "_golden_comparator_src": attr.label(
+            doc = "Golden-file comparator staged into the generated bootstrap.",
+            default = Label("//flutter/private/goldens:comparator.dart"),
+            allow_single_file = [".dart"],
+        ),
+        "_windows_constraint": attr.label(
+            doc = "Windows platform constraint value, matched against the target platform.",
+            default = "@platforms//os:windows",
+        ),
+    } | MODULAR_KERNEL_ATTRS,
+    toolchains = [
+        "@rules_flutter//flutter:toolchain_type",
+    ] + MODULAR_KERNEL_TOOLCHAINS,
+    doc = "Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.",
+)
