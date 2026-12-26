@@ -4009,6 +4009,64 @@ int pong(int n, [List<int>? seen]) {
         await compareEdits(const [], flags: ['--group-from-mb=0', fresh]);
         expect(grouped, isEmpty);
       });
+
+      test(
+        'for a kept module from the default 50 MB, and not one byte below',
+        () async {
+          const int limit = 50 << 20;
+          const first = 'int first() => 1;\n';
+          const second = 'int second() => 2;\n';
+          final String pad = ' ' * 1024;
+          String padded(String code, int bytes) {
+            final b = StringBuffer(code);
+            int left = bytes - code.length;
+            while (left >= 5) {
+              final int chunk = left > pad.length + 4 ? pad.length : left - 4;
+              b
+                ..write('// ')
+                ..write(pad.substring(0, chunk))
+                ..write('\n');
+              left -= chunk + 4;
+            }
+            if (left > 0) b.write(' ' * left);
+            return b.toString();
+          }
+
+          final dir = Directory('${_ws.path}/kseq/lib');
+          int totalBytes() => dir
+              .listSync(recursive: true)
+              .whereType<File>()
+              .fold<int>(0, (s, f) => s + f.lengthSync());
+
+          try {
+            final int base = totalBytes();
+            final int half = (limit - base) ~/ 2;
+            _write('kseq/lib/pad_a.dart', padded(first, half));
+            final int rem = limit - totalBytes();
+            _write('kseq/lib/pad_b.dart', padded(second, rem));
+            expect(totalBytes(), limit);
+            await compareEdits(
+              const [],
+              flags: ['--keep-module-min-sources=1', '--group-kb=1024'],
+            );
+            expect(grouped, hasLength(1));
+            expect(grouped.single.groups, greaterThan(1));
+
+            _write('kseq/lib/pad_b.dart', padded(second, rem - 1));
+            expect(totalBytes(), limit - 1);
+            await compareEdits(
+              const [],
+              flags: ['--keep-module-min-sources=1', '--group-kb=1024'],
+            );
+            expect(grouped, isEmpty);
+          } finally {
+            for (final f in ['kseq/lib/pad_a.dart', 'kseq/lib/pad_b.dart']) {
+              final file = File('${_ws.path}/$f');
+              if (file.existsSync()) file.deleteSync();
+            }
+          }
+        },
+      );
     });
 
     // What the kept state says is wrong counts only when all of the module says

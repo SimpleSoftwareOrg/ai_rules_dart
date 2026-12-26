@@ -82,7 +82,7 @@
 // compiles each module once keeps none (see `ModuleEdits`).
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
-// default 50, and 75 for one the worker keeps) compiles in groups of about `--group-kb=N`, each after what it
+// default 50) compiles in groups of about `--group-kb=N`, each after what it
 // imports, and gives the bytes that a compile of the whole gives: of a group
 // that is written the worker holds the outline only. An import cycle is never
 // divided. When something does not go by groups, an error among them, the
@@ -1103,7 +1103,6 @@ class Compiler {
     this.bundleMinKernels = _defaultBundleMinKernels,
     this.bundleKernels = _defaultBundleKernels,
     this.groupFromBytes = defaultGroupFromMb << 20,
-    this.groupKeptFromBytes = defaultGroupKeptFromMb << 20,
     this.groupBytes = defaultGroupKb << 10,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
        _modules = ModuleLru<_ModuleState>(
@@ -1156,13 +1155,9 @@ class Compiler {
 
   /// From how many bytes of source on a library module is compiled in groups
   /// (`--group-from-mb=N`; 0 never does), and how large a group is
-  /// (`--group-kb=N`). See [_compileGroups]. One that the worker keeps has a
-  /// default of its own: the bodies it keeps leave less to win, for the same
-  /// time.
+  /// (`--group-kb=N`). See [_compileGroups].
   final int groupFromBytes;
   static const defaultGroupFromMb = 50;
-  final int groupKeptFromBytes;
-  static const defaultGroupKeptFromMb = 75;
   final int groupBytes;
   static const defaultGroupKb = 16 << 10;
 
@@ -2430,7 +2425,6 @@ class Compiler {
           entryPoints,
           platform,
           fileSystem,
-          keep: moduleId != null,
         );
         if (groups.isNotEmpty) {
           grouped = true;
@@ -3194,11 +3188,9 @@ class Compiler {
     fe.InitializedCompilerState state,
     List<Uri> entryPoints,
     Uri platform,
-    FileSystem fileSystem, {
-    required bool keep,
-  }) async {
-    final int from = keep ? groupKeptFromBytes : groupFromBytes;
-    if (_asked != null || !_isLarge(r, from)) return const [];
+    FileSystem fileSystem,
+  ) async {
+    if (_asked != null || !_isLarge(r, groupFromBytes)) return const [];
     // The state may have compiled another package before, by whose packages file
     // it would still translate.
     await state.processedOpts.getUriTranslator(bypassCache: true);
@@ -6510,7 +6502,6 @@ Future<void> main(List<String> argv) async {
   int bundleMinKernels = _defaultBundleMinKernels;
   int bundleKernels = _defaultBundleKernels;
   int groupFromBytes = Compiler.defaultGroupFromMb << 20;
-  int groupKeptFromBytes = Compiler.defaultGroupKeptFromMb << 20;
   int groupBytes = Compiler.defaultGroupKb << 10;
   var persistent = false;
   var depEditSeed = false;
@@ -6545,7 +6536,7 @@ Future<void> main(List<String> argv) async {
     } else if (arg.startsWith('--module-budget-mb=')) {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--group-from-mb=')) {
-      groupFromBytes = groupKeptFromBytes =
+      groupFromBytes =
           (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
               .ceil();
     } else if (arg.startsWith('--group-kb=')) {
@@ -6595,7 +6586,6 @@ Future<void> main(List<String> argv) async {
     bundleMinKernels: bundleMinKernels,
     bundleKernels: bundleKernels,
     groupFromBytes: groupFromBytes,
-    groupKeptFromBytes: groupKeptFromBytes,
     groupBytes: groupBytes,
   );
   if (persistent) {
