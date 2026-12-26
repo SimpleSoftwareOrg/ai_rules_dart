@@ -86,7 +86,10 @@
 // imports, and gives the bytes that a compile of the whole gives: of a group
 // that is written the worker holds the outline only. An import cycle is never
 // divided. When something does not go by groups, an error among them, the
-// module compiles whole (see `Compiler._compileGroups`).
+// module compiles whole (see `Compiler._compileGroups`). With
+// `--keep-large-from-first` (experimental, off by default), such a module is
+// kept from its first compile with outline-only state so its first edit outside
+// cycles compiles only what changed.
 //
 // A request whose compile throws (an internal error of the front end, not a
 // diagnostic) is compiled once more from a fresh state, so a build never
@@ -258,6 +261,8 @@ class Request {
           rssMbForTest = int.parse(value(++i));
         case '--check-dummy-parents-for-test':
           checkDummyParentsForTest = true;
+        case '--drop-written-for-test':
+          dropWrittenForTest = true;
         case '--output-env-record':
           envRecord = value(++i);
         case prebuiltPackFlag:
@@ -636,6 +641,10 @@ class Request {
   /// Tests only: checks at request start that every `dummyTreeNodes` entry has
   /// a null `parent`, then sets `dummyStatement.parent` before cleanup runs.
   bool checkDummyParentsForTest = false;
+
+  /// Tests only: drops previous written kernels so `_write` attempts to
+  /// serialize stripped libraries and triggers the refusal start-over.
+  bool dropWrittenForTest = false;
 
   /// What the front end's state is kept by: it starts over when the target
   /// or the environment changes.
@@ -1098,6 +1107,7 @@ class Compiler {
     this.depEditClosurePercent = 50,
     this.keepModuleMinSources = defaultKeepModuleMinSources,
     this.keepEditedMinSources = defaultKeepEditedMinSources,
+    this.keepLargeFromFirst = false,
     int? moduleBudgetMb,
     int moduleKbPerSource = defaultModuleKbPerSource,
     this.bundleMinKernels = _defaultBundleMinKernels,
@@ -1174,6 +1184,14 @@ class Compiler {
   /// edit saved 0.07 s, at 300 it saved 0.35 s.
   final int keepEditedMinSources;
   static const defaultKeepEditedMinSources = 100;
+
+  /// Whether a large module (`--group-from-mb`) is kept from its first compile
+  /// as outline-only state (`--keep-large-from-first`).
+  final bool keepLargeFromFirst;
+
+  /// Set by [_worthKeeping] to whether the last request was an edit of the
+  /// same module inputs.
+  bool _lastModuleEdited = false;
 
   /// Whether requests come from Bazel with a digest for each input.
   final bool persistent;
@@ -1413,13 +1431,13 @@ class Compiler {
         ];
         // Modules kept because they are being edited outlast the shared states,
         // which those edits do not use: they go when the next request still
-        // finds the process over the budget.
+        // finds the process over the budget. One that nobody has edited goes
+        // with the shared states.
         final bool statesOnly =
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
         final List<String> otherModules = [
-          if (!statesOnly)
-            for (final String key in _modules.keys)
-              if (key != module) key,
+          for (final String key in _modules.keys)
+            if (key != module && (!statesOnly || _modules.isUnedited(key))) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
@@ -1847,13 +1865,21 @@ class Compiler {
     StringBuffer log,
     _Mode mode, {
     bool inGroups = true,
+    bool keepCycleBodies = false,
   }) {
     _envReads = EnvReads();
     _keptErrors = null;
     // The front end prints when it resets its state. In a worker, stdout
     // is the protocol's channel, so a print goes to the log instead.
     return runZoned(
-      () => _compile(request, digests, log, mode: mode, inGroups: inGroups),
+      () => _compile(
+        request,
+        digests,
+        log,
+        mode: mode,
+        inGroups: inGroups,
+        keepCycleBodies: keepCycleBodies,
+      ),
       zoneSpecification: ZoneSpecification(
         print: (_, _, _, String line) => log.writeln(line),
       ),
@@ -1882,8 +1908,11 @@ class Compiler {
       log,
       // The state all modules share has the dependencies loaded. A worker for
       // big modules has none.
-      _keepsFirst(request) ? _Mode.auto : _Mode.shared,
+      _keepsFirst(request, large: _keepLarge(request))
+          ? _Mode.auto
+          : _Mode.shared,
       inGroups: false,
+      keepCycleBodies: true,
     );
     _timing
       ?..fact('state', 'module-kept')
@@ -1988,6 +2017,7 @@ class Compiler {
     StringBuffer log, {
     _Mode mode = _Mode.auto,
     bool inGroups = true,
+    bool keepCycleBodies = false,
   }) async {
     final Uri base = Uri.base;
     final Uri platform = _fileUri(r.platform!, base);
@@ -2093,11 +2123,13 @@ class Compiler {
     final String stateKey = r.stateKey;
     final WorkerTiming? timing = _timing;
 
+    final bool keepLarge = _keepLarge(r);
+    _lastModuleEdited = false;
     // A module the worker keeps (see [_ModuleState]): the request is compiled
     // on the state of its last compile when everything but the module's own
     // sources is as it was, and only the sources that changed are compiled
     // again. Otherwise it starts over from a state of its own.
-    String? moduleId = mode != _Mode.shared && _keepsModule(r)
+    String? moduleId = mode != _Mode.shared && _keepsModule(r, large: keepLarge)
         ? r.output!
         : null;
     String? moduleKey;
@@ -2115,7 +2147,7 @@ class Compiler {
       moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       if (_unkeepable[moduleId] == moduleKey ||
-          !_worthKeeping(moduleId, moduleKey, r)) {
+          !_worthKeeping(moduleId, moduleKey, r, large: keepLarge)) {
         moduleId = null;
       }
     }
@@ -2211,7 +2243,7 @@ class Compiler {
         if (module == null) {
           timing.reason(
             why ??
-                (_keepsFirst(r)
+                (_keepsFirst(r, large: keepLarge)
                     ? 'module-new: the first request for this module (the '
                           'worker keeps up to ${_modules.budgetBytes >> 20} MB '
                           'of modules)'
@@ -2222,7 +2254,34 @@ class Compiler {
       }
     }
     timing?.lap('read');
-    if (moduleId != null &&
+    if (keepLarge) {
+      final bool dropShared =
+          moduleId != null &&
+          module == null &&
+          seedFrom == null &&
+          _states.containsKey(stateKey);
+      final List<String> uneditedIds = [
+        for (final String id in _modules.uneditedKeys)
+          if (id != moduleId) id,
+      ];
+      if (dropShared || uneditedIds.isNotEmpty) {
+        if (dropShared) {
+          // Both states must not stay live together while compiling a large module.
+          _drop(
+            stateKey,
+            'module-large: a large module is compiled into a state of its own',
+          );
+        }
+        for (final String id in uneditedIds) {
+          // Clean builds must not pile up unedited states of large modules.
+          _dropModule(id, 'module-unedited: another large module is compiled');
+        }
+        compactHeap();
+        // What the drop frees is not part of what the module costs.
+        rssBefore = ProcessInfo.currentRss;
+        timing?.lap('drop');
+      }
+    } else if (moduleId != null &&
         module == null &&
         seedFrom == null &&
         (_served[stateKey]?.contains(r.output) ?? false) &&
@@ -2315,19 +2374,45 @@ class Compiler {
     fe.InitializedCompilerState? started;
     // Whether [module] is what [_compileGroups] made of most of the module.
     var grouped = false;
+    final bool unedited =
+        keepLarge && module == null && seedFrom == null && !_lastModuleEdited;
+    final bool stripAll = unedited && !keepCycleBodies;
     final Map<Library, List<String>>? cachedCond =
         module != null || moduleId != null ? Map.identity() : null;
 
     /// Compiles the module once more, from a fresh state.
     Future<int> startOver(String reason) {
+      final bool hadModule = module != null;
       if (moduleId case final String id when !grouped) {
         _dropModule(id, reason);
       } else {
         _drop(stateKey, reason);
       }
+      if (keepLargeFromFirst) timing?.fact('start-over', 1);
       // Without what the module that goes away read in an earlier compile.
       _envReads = EnvReads();
-      return _compile(r, digests, log, mode: mode, inGroups: !grouped);
+      return _compile(
+        r,
+        digests,
+        log,
+        mode: mode,
+        inGroups: !grouped,
+        keepCycleBodies: keepCycleBodies || hadModule,
+      );
+    }
+
+    if (keepLargeFromFirst && module != null && module.stripped.isNotEmpty) {
+      timing?.fact('outline-state', 1);
+      if (changed.isNotEmpty) {
+        final Uri Function(Uri) fileOf = await _fileOf(module.state);
+        final int expanded = _expandStrippedCycles(
+          module.libraries,
+          module.stripped,
+          changed,
+          fileOf,
+        );
+        if (expanded > 0) timing?.fact('cycle-again', expanded);
+      }
     }
 
     while (true) {
@@ -2435,7 +2520,7 @@ class Compiler {
               state,
               groups,
               errors,
-              keep: moduleId != null,
+              keep: moduleId != null && !stripAll,
               key: moduleKey ?? '',
               sources: sourceDigests ?? const {},
             );
@@ -3001,7 +3086,13 @@ class Compiler {
             linkedImports: [
               if (linkedMain != null) _key(linkedMain.fileUri, r),
             ],
-            previous: module?.written,
+            previous: () {
+              if (module != null && r.dropWrittenForTest) {
+                r.dropWrittenForTest = false;
+                return null;
+              }
+              return module?.written;
+            }(),
             reused: reused,
             keep: moduleId != null,
             closure: closure,
@@ -3126,6 +3217,38 @@ class Compiler {
         }
       }
       if (moduleId != null) {
+        final Set<Library> finalStripped;
+        if (stripAll && written != null) {
+          final bool covered =
+              written!.groups.values.fold(
+                0,
+                (n, g) => n + g.libraries.length,
+              ) ==
+              own.length;
+          if (covered) {
+            final List<Library> toStrip = [
+              for (final Library library in own)
+                if (!(module?.stripped.contains(library) ?? false)) library,
+            ];
+            if (toStrip.isNotEmpty) {
+              _stripBodies(toStrip, component);
+              compactHeap();
+            }
+            finalStripped = Set.identity()..addAll(own);
+          } else {
+            finalStripped = module != null && module.stripped.isNotEmpty
+                ? (Set.identity()
+                    ..addAll(module.stripped.where(reused.contains)))
+                : const {};
+          }
+        } else if (keepLargeFromFirst &&
+            module != null &&
+            module.stripped.isNotEmpty) {
+          finalStripped = Set.identity()
+            ..addAll(module.stripped.where(reused.contains));
+        } else {
+          finalStripped = module?.stripped ?? const {};
+        }
         // What a module costs: what its compile added to the process when
         // it started over, or what it held on reuse, always at least what its
         // sources are worth (see [defaultModuleKbPerSource]).
@@ -3148,17 +3271,24 @@ class Compiler {
             EnvReads()..add(_envReads),
             ownKey: ownKey ?? '',
             leftOut: leftOut,
-            stripped: module?.stripped ?? const {},
+            stripped: finalStripped,
             seeded: module?.seeded ?? false,
             inputs: {
               for (final Uri dill in outlines) dill: inputDigests[dill]!,
             },
           ),
           cost,
+          unedited: unedited,
         );
         _edits.setCost(moduleId, cost);
         for (final String id in dropped) {
-          _dropModule(id, _evictedReason);
+          _dropModule(
+            id,
+            id == moduleId
+                ? 'module-unedited: the modules that are being edited fill the '
+                      'budget of ${_modules.budgetBytes >> 20} MB'
+                : _evictedReason,
+          );
           timing?.count('evicted');
         }
         timing?.fact(
@@ -4112,24 +4242,67 @@ class Compiler {
         _ => null,
       };
 
+  /// Whether [r] is a large module kept from its first compile under
+  /// `--keep-large-from-first`.
+  bool _keepLarge(Request r) =>
+      keepLargeFromFirst &&
+      !r.entry &&
+      keepModuleMinSources <= 0 &&
+      keepEditedMinSources > 0 &&
+      _isLarge(r, groupFromBytes);
+
+  /// Expands [changed] with every library of any stripped import cycle it
+  /// touches so the front end recompiles the whole cycle with bodies.
+  static int _expandStrippedCycles(
+    Set<Library> libraries,
+    Set<Library> stripped,
+    Set<Uri> changed,
+    Uri Function(Uri) fileOf,
+  ) {
+    final List<List<Library>> sccs = _stronglyConnected(libraries.toList());
+    var expanded = 0;
+    for (final List<Library> cycle in sccs) {
+      if (cycle.length <= 1 || !cycle.any(stripped.contains)) continue;
+      final bool touched = cycle.any(
+        (Library l) =>
+            changed.contains(l.importUri) ||
+            _filesOf(
+              l,
+              fileOf,
+            ).any((Uri u) => changed.contains(_collapseSlashes(u))),
+      );
+      if (!touched) continue;
+      expanded += cycle.length;
+      for (final Library l in cycle) {
+        changed.add(l.importUri);
+        for (final Uri u in _filesOf(l, fileOf)) {
+          changed.add(_collapseSlashes(u));
+        }
+      }
+    }
+    return expanded;
+  }
+
   /// Whether the worker may keep [r]'s module for its next request: a library
   /// module of enough sources, in a worker.
-  bool _keepsModule(Request r) =>
+  bool _keepsModule(Request r, {required bool large}) =>
       persistent &&
       !r.entry &&
       !r.poisonStateForTest &&
-      (_keepsFirst(r) ||
+      (_keepsFirst(r, large: large) ||
           keepEditedMinSources > 0 && r.sources.length >= keepEditedMinSources);
 
   /// Whether [r]'s module is kept from its first compile.
-  bool _keepsFirst(Request r) =>
-      keepModuleMinSources > 0 && r.sources.length >= keepModuleMinSources;
+  bool _keepsFirst(Request r, {required bool large}) =>
+      keepModuleMinSources > 0 && r.sources.length >= keepModuleMinSources ||
+      large;
 
   /// Whether [r]'s module, which [_keepsModule], gets or has a state of its
   /// own: it is kept from its first compile, or it is being edited (see
   /// [ModuleEdits]). A module that is no longer kept is dropped.
-  bool _worthKeeping(String id, String key, Request r) {
-    if (_keepsFirst(r)) return true;
+  bool _worthKeeping(String id, String key, Request r, {required bool large}) {
+    final bool keepsFirst = _keepsFirst(r, large: large);
+    if (keepsFirst && !large) return true;
     final dropped = <String>[];
     final bool edited = _edits.request(
       id,
@@ -4138,13 +4311,14 @@ class Compiler {
       _modules,
       dropped,
     );
+    _lastModuleEdited = edited;
     for (final other in dropped) {
       _dropModule(other, _evictedReason);
     }
-    if (!edited && _modules.contains(id)) {
+    if (!edited && !keepsFirst && _modules.contains(id)) {
       _dropModule(id, _inputsReason);
     }
-    return edited;
+    return edited || keepsFirst;
   }
 
   static const _inputsReason =
@@ -6497,6 +6671,7 @@ Future<void> main(List<String> argv) async {
   int? evictOthersAboveMb;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
+  var keepLargeFromFirst = false;
   int? moduleBudgetMb = _moduleBudgetFromEnvironment();
   int moduleKbPerSource = Compiler.defaultModuleKbPerSource;
   int bundleMinKernels = _defaultBundleMinKernels;
@@ -6533,6 +6708,8 @@ Future<void> main(List<String> argv) async {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-edited-min-sources=')) {
       keepEditedMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
+    } else if (arg == '--keep-large-from-first') {
+      keepLargeFromFirst = true;
     } else if (arg.startsWith('--module-budget-mb=')) {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--group-from-mb=')) {
@@ -6581,6 +6758,7 @@ Future<void> main(List<String> argv) async {
     depEditClosurePercent: depEditClosurePercent,
     keepModuleMinSources: keepModuleMinSources,
     keepEditedMinSources: keepEditedMinSources,
+    keepLargeFromFirst: keepLargeFromFirst,
     moduleBudgetMb: moduleBudgetMb,
     moduleKbPerSource: moduleKbPerSource,
     bundleMinKernels: bundleMinKernels,
@@ -6913,6 +7091,7 @@ String _moduleKey(
     ..write('\u0000');
   // What a test says of the worker's memory is not an input of the compile.
   for (var i = 0; i < r.arguments.length; i++) {
+    if (r.arguments[i] == '--drop-written-for-test') continue;
     if (r.arguments[i] == '--rss-mb-for-test' ||
         _sourceListOptions.contains(r.arguments[i])) {
       i++;
@@ -6946,6 +7125,7 @@ String _ownKey(Request r, List<int> platformDigest, List<int> packagesDigest) {
     ..write(value)
     ..write('\u0000');
   for (var i = 0; i < r.arguments.length; i++) {
+    if (r.arguments[i] == '--drop-written-for-test') continue;
     if (r.arguments[i] == '--rss-mb-for-test') {
       i++;
       continue;

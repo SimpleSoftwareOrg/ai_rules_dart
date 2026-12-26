@@ -1685,6 +1685,18 @@ Both run as persistent workers that keep state between requests:
   `--worker_extra_flag=DartKernel=--group-from-mb=N` sets another size and `0`
   turns it off; a library of 2,048 files or more needs the same flag for
   `DartKernelBig`.
+  **Experimental:** for people who edit such a library all day,
+  `common --worker_extra_flag=DartKernel=--keep-large-from-first` keeps it from
+  its first compile on, not from the second. The first edit after a clean build
+  or after a changed dependency then compiles what changed and not the whole
+  library: 1 to 2 s instead of 40 s for a package of 130 MB, 0.7 s instead of
+  15 s for 55 MB of Flutter sources (on a busy machine). It is off because a
+  build that nobody edits pays for it: 14 % more CPU time for a clean build of
+  three such Flutter packages. In a library with a large import cycle the first
+  edit inside the cycle compiles all of the cycle, and the peak can be 20 %
+  higher. It has no effect on libraries of 2,048 files or more, which are always
+  kept from the first compile, nor with `--keep-edited-min-sources=0`. Flutter
+  workspaces need rules_flutter 1.11.0 or later.
 - `kernel_link` keeps the `index.json`, base keys and `.dill` files it read,
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
