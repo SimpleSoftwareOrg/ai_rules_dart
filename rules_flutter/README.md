@@ -448,6 +448,7 @@ The prebuilt tools carry `package:flutter` already compiled, so a first `flutter
 - Flutter 3.47.9 with `meta` 1.18.3 or 1.19.0 in your `pubspec.lock`, or Flutter 3.50.4 with `meta` 1.19.0, and the `flutter.pub` hub is named `deps`.
 - No `--@rules_flutter//flutter:extra_dart_defines`, and no define of the test that `package:flutter` reads, such as `FLUTTER_APP_FLAVOR`. Other `defines` of a test do not matter.
 - `track_widget_creation` is off, Bazel runs the compiler as a persistent worker (the default), and `--experimental_output_paths=strip` is not set.
+- No `--worker_extra_flag=DartKernel=...` but `--worker-timing` and those that set how much the worker keeps in memory, so `consumer_low_ram.bazelrc` keeps it.
 
 In every other case `package:flutter` is compiled as before. To see which happened, add `--worker_extra_flag=DartKernel=--worker-timing --worker_extra_flag=DartKernelBig=--worker-timing` and search the logs under `$(bazel info output_base)/bazel-workers/` for `prebuilt=`. `--repo_env=RULES_DART_TOOLS=source` builds every tool from source, and then nothing is compiled in advance.
 
