@@ -1,0 +1,33 @@
+name: perf-lab turnedit
+# Temporary measuring workflow on a throwaway branch; never to be merged.
+on:
+  push:
+    branches: ["perf-lab/turnedit-*"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  measure:
+    name: ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: [{"n":"alone-d55","args":"turn d55a 1 base new:--collect-before-drop new:--kept-rss-cap-mb=3072 new:--collect-before-drop,--kept-rss-cap-mb=3072","modes":"row","edits":"10"},{"n":"pair-d55","args":"turn d55a+d55b 1 base new:--collect-before-drop new:--kept-rss-cap-mb=3072 new:--collect-before-drop,--kept-rss-cap-mb=3072"},{"n":"pair-aws-d55","args":"turn aws+d55a 1 base new:--collect-before-drop new:--kept-rss-cap-mb=3072 new:--collect-before-drop,--kept-rss-cap-mb=3072"},{"n":"pair-mid","args":"turn mida+midb 2 base new:--collect-before-drop new:--kept-rss-cap-mb=3072 new:--collect-before-drop,--kept-rss-cap-mb=3072","modes":"turn,row"},{"n":"pair-flmid","args":"turn flmida+flmidb 1 base new:--collect-before-drop new:--kept-rss-cap-mb=3072 new:--collect-before-drop,--kept-rss-cap-mb=3072","modes":"turn,row"}]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: {persist-credentials: false}
+      - name: Measure
+        run: HM=$RUNNER_TEMP/te TMPDIR=$RUNNER_TEMP python3 -u .perf-lab/te.py ${{ matrix.args }}
+        env: {MODES: "${{ matrix.modes || 'turn' }}", EDITS: "${{ matrix.edits || '8' }}", SEED: "${{ matrix.seed || '0' }}", NOIDLE: "${{ matrix.noidle || '' }}"}
+      - name: Upload raw data
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.n }}
+          path: ${{ runner.temp }}/te/raw
+          retention-days: 7
