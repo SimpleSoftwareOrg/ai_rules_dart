@@ -106,6 +106,9 @@ class ModuleEdits {
   final LinkedHashMap<String, ({String key, int at, int bytes})> _last =
       LinkedHashMap();
   final Set<String> _evicted = {};
+
+  /// The modules edited since their key last changed.
+  final Set<String> _edited = {};
   int _requests = 0;
 
   /// Notes a request for the module [id], which depends on [key] and its own
@@ -120,13 +123,18 @@ class ModuleEdits {
   /// modules nobody asked for since that request. Else, edits that take turns
   /// between more modules than fit would each drop the state the next one
   /// needs, and every compile would start over.
+  ///
+  /// Where [keepAtNewKey] says so, a module kept because it was being edited is
+  /// also worth keeping when its key changes, once: somebody is likely to go on
+  /// editing it. A second new key without an edit between says otherwise.
   bool request(
     String id,
     String key,
     int estimate,
     ModuleLru<Object?> kept,
-    List<String> dropped,
-  ) {
+    List<String> dropped, {
+    bool Function()? keepAtNewKey,
+  }) {
     final ({int at, int bytes, String key})? before = _last.remove(id);
     final int bytes = before?.bytes ?? 0;
     _last[id] = (key: key, at: ++_requests, bytes: bytes);
@@ -134,9 +142,17 @@ class ModuleEdits {
       final String oldest = _last.keys.first;
       _last.remove(oldest);
       _evicted.remove(oldest);
+      _edited.remove(oldest);
     }
-    if (before == null || before.key != key) return false;
-    if (kept.contains(id)) return true;
+    if (before == null || before.key != key) {
+      return _edited.remove(id) &&
+          kept.contains(id) &&
+          (keepAtNewKey?.call() ?? false);
+    }
+    if (kept.contains(id)) {
+      _edited.add(id);
+      return true;
+    }
     final bool evicted = _evicted.contains(id);
     final cost = bytes > 0 ? bytes : estimate;
     final goes = <String>[];
@@ -155,6 +171,7 @@ class ModuleEdits {
     goes.forEach(kept.remove);
     dropped.addAll(goes);
     _evicted.remove(id);
+    _edited.add(id);
     return true;
   }
 

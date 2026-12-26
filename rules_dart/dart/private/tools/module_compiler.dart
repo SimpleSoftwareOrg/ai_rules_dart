@@ -1193,6 +1193,10 @@ class Compiler {
   /// same module inputs.
   bool _lastModuleEdited = false;
 
+  /// Set by [_worthKeeping] to whether the last request keeps a large module
+  /// that was being edited although its inputs changed.
+  bool _keptAtNewKey = false;
+
   /// Whether requests come from Bazel with a digest for each input.
   final bool persistent;
 
@@ -2125,6 +2129,7 @@ class Compiler {
 
     final bool keepLarge = _keepLarge(r);
     _lastModuleEdited = false;
+    _keptAtNewKey = false;
     // A module the worker keeps (see [_ModuleState]): the request is compiled
     // on the state of its last compile when everything but the module's own
     // sources is as it was, and only the sources that changed are compiled
@@ -2140,6 +2145,9 @@ class Compiler {
     _ModuleState? module;
     var moduleBytes = 0;
     var rssBefore = 0;
+    // Whether the module, large and being edited, had a state of its own that
+    // this compile replaces because its inputs changed.
+    var freed = false;
     final changed = <Uri>{};
     var changedSources = 0;
     if (moduleId != null) {
@@ -2188,8 +2196,8 @@ class Compiler {
         for (final String path in r.inputSources)
           _posix(path): _hex(_digest(path, digests)),
       };
-      final LruEntry<_ModuleState>? taken = _modules.take(moduleId);
-      final _ModuleState? previous = taken?.value;
+      LruEntry<_ModuleState>? taken = _modules.take(moduleId);
+      _ModuleState? previous = taken?.value;
       moduleBytes = taken?.bytes ?? 0;
       rssBefore = ProcessInfo.currentRss;
       String? why = _droppedModules.remove(moduleId);
@@ -2238,6 +2246,13 @@ class Compiler {
           module = previous;
         }
       }
+      freed =
+          _keptAtNewKey &&
+          previous != null &&
+          module == null &&
+          seedFrom == null;
+      // Nothing may hold the old state while the module is compiled again.
+      taken = previous = null;
       if (timing != null) {
         timing.fact('state', module != null ? 'module-kept' : 'module-fresh');
         if (module == null) {
@@ -2254,6 +2269,7 @@ class Compiler {
       }
     }
     timing?.lap('read');
+    final bool holdsModule = _served[stateKey]?.contains(r.output) ?? false;
     if (keepLarge) {
       final bool dropShared =
           moduleId != null &&
@@ -2284,15 +2300,19 @@ class Compiler {
     } else if (moduleId != null &&
         module == null &&
         seedFrom == null &&
-        (_served[stateKey]?.contains(r.output) ?? false) &&
+        (freed || holdsModule) &&
         _isLarge(r, groupFromBytes)) {
-      // The shared state holds the module too: when that is much, it goes
-      // before the module is compiled into a state of its own, not after.
-      _drop(
-        stateKey,
-        'module-edited: it held a module that now has a state of its own',
-      );
+      // When a module is much, its old state and the shared state that holds it
+      // go before it is compiled into a state of its own, not after.
+      if (holdsModule) {
+        _drop(
+          stateKey,
+          'module-edited: it held a module that now has a state of its own',
+        );
+      }
       compactHeap();
+      // The old state is not part of what the new one costs.
+      if (freed) rssBefore = ProcessInfo.currentRss;
       timing?.lap('drop');
     }
     if (moduleId == null) {
@@ -4310,6 +4330,12 @@ class Compiler {
       r.sources.length * _moduleBytesPerSource,
       _modules,
       dropped,
+      // A module compiled in groups starts from nothing after a changed
+      // dependency anyway, so its next edit can have the state for free. One
+      // kept from its first compile gets its state without this.
+      keepAtNewKey: large
+          ? null
+          : () => _keptAtNewKey = _isLarge(r, groupFromBytes),
     );
     _lastModuleEdited = edited;
     for (final other in dropped) {
