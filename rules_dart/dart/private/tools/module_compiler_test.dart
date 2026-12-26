@@ -1795,6 +1795,7 @@ int first((int, int) pair) {
             RegExp(r' state=(\S+)').firstMatch(line)![1]!;
         bool collected(String line) => line.contains(' trim=');
         bool dropped(String line) => line.contains(' dropped=');
+        bool freed(String line) => line.contains(' freed=');
 
         // Two modules that have states of their own, and no shared state.
         const two = [
@@ -1855,6 +1856,9 @@ int first((int, int) pair) {
             expect(state(lines[4]), 'module-kept');
             expect(collected(lines[4]), collects, reason: lines[4]);
             expect(dropped(lines[4]), !stays, reason: lines[4]);
+            // What went is collected, but not without a cap.
+            final bool frees = !stays && flags.length == 1;
+            expect(freed(lines[4]), frees, reason: lines[4]);
             expect(state(lines[5]), stays ? 'module-kept' : 'fresh');
           });
         }
@@ -1883,6 +1887,22 @@ int first((int, int) pair) {
             [...two, ('kthree', '400,50'), ('kone', '50')],
           );
           expect(lines.where(collected), isEmpty);
+          expect(lines[4], contains(' dropped=others freed=400>50MB/'));
+          expect(state(lines.last), 'module-fresh');
+        });
+
+        test('are collected once they went, the only one too', () async {
+          final List<String> lines = await edits(
+            [cap],
+            [
+              ('kone', '50'),
+              ('kone', '150'),
+              ('kone', '400,350'),
+              ('kone', '50'),
+            ],
+          );
+          expect(lines[2], contains(' dropped=all freed=350>350MB/'));
+          expect(lines.where(freed), hasLength(1));
           expect(state(lines.last), 'module-fresh');
         });
 
@@ -1938,6 +1958,29 @@ int first((int, int) pair) {
           ]);
           expect(lines.map(collected), [false, false, false, true]);
           expect(lines.map(dropped), [false, true, true, false]);
+          expect(lines.where(freed), isEmpty);
+        });
+
+        test('stay alone where a build keeps every module', () async {
+          final List<String> lines = await edits(
+            [cap, '--keep-module-min-sources=1'],
+            [
+              ('kone', '50'),
+              // Nobody edited one yet.
+              ('ktwo', '150'),
+              ('ktwo', '50'),
+              ('kthree', '50'),
+              ('kone', '150'),
+              ('ktwo', '50'),
+              ('kthree', '50'),
+            ],
+          );
+          expect(lines.map((line) => state(line) == 'module-kept'), [
+            for (var i = 0; i < 7; i++) i == 2 || i == 5,
+          ]);
+          expect(lines.map(dropped), [
+            for (var i = 0; i < 7; i++) i == 1 || i == 4,
+          ]);
         });
 
         group('and those kept from their first compile', () {

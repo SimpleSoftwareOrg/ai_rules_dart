@@ -1818,6 +1818,7 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
 - `trim=2100>1300MB/900ms` says that the module compiler collected its heap
   before it would have dropped a package that is being edited (see
   `--kept-rss-cap-mb`): the memory before and after, and the time it took.
+  `freed=` says the same of the collection after it dropped one.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
   `reason`: `module-new`, `module-edited` (the second request in a row for a

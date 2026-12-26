@@ -73,14 +73,16 @@
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
-// For each flag the last one given wins, and 0 sets no budget. A module that
-// is being edited costs a whole compile once dropped, so with
+// For each flag the last one given wins, and 0 sets no budget. A module that is
+// being edited costs a whole compile once dropped, so with
 // `--kept-rss-cap-mb=N` such modules stay over both budgets while the worker
 // holds less than N megabytes; the states of other targets and environments
 // still go. At N the worker collects its heap and reads its memory again before
 // it drops one, but only after an edit of a kept module, and only when it has
-// grown by an eighth since the last collection: a build that nobody edits
-// never waits for one.
+// grown by an eighth since the last collection. After it dropped one it
+// collects too, as the memory would go only with a later collection, and each
+// request until then would drop its state for it. So a build that nobody edits
+// waits for one at most once after an edit.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
@@ -1207,6 +1209,10 @@ class Compiler {
   /// Whether the request being compiled edits a module the worker keeps.
   bool _editsKept = false;
 
+  /// The modules edited since the worker keeps them. In `DartKernelBig` it also
+  /// keeps those that a build compiled once.
+  final Set<String> _edited = {};
+
   /// Set by [_worthKeeping] to whether the last request keeps a large module
   /// that was being edited although its inputs changed.
   bool _keptAtNewKey = false;
@@ -1431,7 +1437,7 @@ class Compiler {
       _requests++;
       // Not only after an edit of one of them: a small package edited between
       // two large ones must not cost them their states.
-      final bool holdsEdited = _modules.length > _modules.uneditedKeys.length;
+      final bool holdsEdited = _edited.any(_modules.contains);
       final int? hard = maxRssMb;
       final int? soft = evictOthersAboveMb;
       final List<int>? forTest = _rssMbForTest;
@@ -1447,6 +1453,19 @@ class Compiler {
           ? (flag: '--evict-others-above-mb', megabytes: soft, inUse: false)
           : null;
       ({String flag, int megabytes, bool inUse})? over = overLimit();
+      bool collect(String fact) {
+        final watch = Stopwatch()..start();
+        if (!compactHeap()) return false;
+        final int before = rss;
+        rss = forTest != null ? forTest.last << 20 : ProcessInfo.currentRss;
+        _collectedRss = rss;
+        timing?.fact(
+          fact,
+          '${before >> 20}>${rss >> 20}MB/${watch.elapsedMilliseconds}ms',
+        );
+        return true;
+      }
+
       if (rss < _collectedRss) _collectedRss = rss;
       if (over != null &&
           keptRssCapMb > 0 &&
@@ -1456,18 +1475,9 @@ class Compiler {
           rss - _collectedRss >= _collectedRss >> 3) {
         // An edited module would go, and much of what the process holds after a
         // compile is garbage.
-        final watch = Stopwatch()..start();
-        if (compactHeap()) {
-          final int before = rss;
-          rss = forTest != null ? forTest.last << 20 : ProcessInfo.currentRss;
-          _collectedRss = rss;
-          over = overLimit();
-          timing?.fact(
-            'trim',
-            '${before >> 20}>${rss >> 20}MB/${watch.elapsedMilliseconds}ms',
-          );
-        }
+        if (collect('trim')) over = overLimit();
       }
+      var droppedEdited = false;
       if (over != null) {
         final reason =
             'max-rss: the worker held ${rss >> 20} MB after a request, over '
@@ -1488,23 +1498,29 @@ class Compiler {
         // with the shared states.
         final bool hasRoom = holdsEdited && rss < keptRssCapMb << 20;
         final bool statesOnly =
-            hasRoom ||
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
+        bool stays(String key) =>
+            statesOnly && !_modules.isUnedited(key) ||
+            hasRoom && _edited.contains(key);
         final List<String> otherModules = [
           for (final String key in _modules.keys)
-            if (key != module && (!statesOnly || _modules.isUnedited(key))) key,
+            if (key != module && !stays(key)) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
           _drop(key, reason);
         }
         for (final String key in otherModules) {
+          droppedEdited |= _edited.contains(key);
           _edits.evicted(key);
           _dropModule(key, reason);
         }
         _indexes = ModuleLru(_indexBudgetBytes);
         if (alone && over.inUse && !hasRoom) {
-          if (module != null) _dropModule(module, reason);
+          if (module != null) {
+            droppedEdited |= _edited.contains(module);
+            _dropModule(module, reason);
+          }
           if (inUse != null) _drop(inUse, reason);
         }
         if (!alone || over.inUse && !hasRoom) {
@@ -1515,6 +1531,9 @@ class Compiler {
         }
       }
       _clearKernelDummies();
+      // What went is still in the memory of the process: over a limit, the
+      // requests that follow would each drop a state that is not to blame.
+      if (droppedEdited && keptRssCapMb > 0) collect('freed');
       if (timing != null) {
         timing
           ..fact('exit', code)
@@ -2302,7 +2321,10 @@ class Compiler {
           previous != null &&
           module == null &&
           seedFrom == null;
-      if (module != null || _lastModuleEdited) _editsKept = true;
+      if (module != null || _lastModuleEdited) {
+        _editsKept = true;
+        _edited.add(moduleId);
+      }
       // Nothing may hold the old state while the module is compiled again.
       taken = previous = null;
       if (timing != null) {
@@ -4516,6 +4538,7 @@ class Compiler {
   /// for the timing line of its next request.
   void _dropModule(String id, String reason) {
     _modules.remove(id);
+    _edited.remove(id);
     _droppedModules.remove(id);
     _droppedModules[id] = reason;
     if (_droppedModules.length > _maxDropped) {
