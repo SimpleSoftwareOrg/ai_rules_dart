@@ -27,10 +27,23 @@ class ModuleLru<V> {
   /// How many modules the cache keeps whatever they cost.
   final int atLeast;
   final LinkedHashMap<String, LruEntry<V>> _entries = LinkedHashMap();
+  final Set<String> _unedited = {};
   int _total = 0;
 
   /// The ids kept, least recently used first.
   Iterable<String> get keys => _entries.keys;
+
+  /// Unedited ids kept, least recently used first.
+  Iterable<String> get uneditedKeys => _entries.keys.where(_unedited.contains);
+
+  /// Ids in eviction order: unedited modules go before edited ones.
+  Iterable<String> get evictionOrder => [
+    ...uneditedKeys,
+    ..._entries.keys.where((id) => !_unedited.contains(id)),
+  ];
+
+  /// Whether [id] is kept from its first compile and has not been edited yet.
+  bool isUnedited(String id) => _unedited.contains(id);
 
   bool get isEmpty => _entries.isEmpty;
 
@@ -48,6 +61,7 @@ class ModuleLru<V> {
   /// Removes and returns the module [id], if kept.
   LruEntry<V>? take(String id) {
     final LruEntry<V>? entry = _entries.remove(id);
+    _unedited.remove(id);
     if (entry != null) _total -= entry.bytes;
     return entry;
   }
@@ -56,17 +70,20 @@ class ModuleLru<V> {
   void remove(String id) => take(id);
 
   /// Keeps [value] as the module [id], the most recently used, costing
-  /// [bytes]. Returns the ids dropped to stay within the budget, least
-  /// recently used first.
-  List<String> put(String id, V value, int bytes) {
+  /// [bytes]. Returns the ids dropped to stay within the budget, unedited
+  /// modules first and then least recently used first.
+  List<String> put(String id, V value, int bytes, {bool unedited = false}) {
     take(id);
     _entries[id] = (value: value, bytes: bytes);
+    if (unedited) _unedited.add(id);
     _total += bytes;
     final dropped = <String>[];
     while (_entries.length > atLeast && _over) {
-      final String oldest = _entries.keys.first;
-      take(oldest);
-      dropped.add(oldest);
+      final String victim = _unedited.isNotEmpty
+          ? _entries.keys.firstWhere(_unedited.contains)
+          : _entries.keys.first;
+      take(victim);
+      dropped.add(victim);
     }
     return dropped;
   }
@@ -123,12 +140,14 @@ class ModuleEdits {
     final cost = bytes > 0 ? bytes : estimate;
     final goes = <String>[];
     int room = kept.budgetBytes - kept.totalBytes;
-    for (final String other in kept.keys) {
+    for (final String other in kept.evictionOrder) {
       if (!evicted &&
           (room >= cost || kept.length - goes.length < kept.atLeast)) {
         break;
       }
-      if ((_last[other]?.at ?? 0) > before.at) return false;
+      if (!kept.isUnedited(other) && (_last[other]?.at ?? 0) > before.at) {
+        return false;
+      }
       goes.add(other);
       room += kept.bytesOf(other);
     }

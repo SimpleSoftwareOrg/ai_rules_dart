@@ -4067,6 +4067,190 @@ int pong(int n, [List<int>? seen]) {
           }
         },
       );
+
+      group('keeps a large module from its first compile with '
+          '--keep-large-from-first', () {
+        const keepEdited = '--keep-edited-min-sources=1';
+        const optIn = '--keep-large-from-first';
+
+        List<String> timingLines(String log, String name) => [
+          for (final String line in log.split('\n'))
+            if (line.contains('timing kept/$name.kmod ')) line,
+        ];
+
+        void expectSameAsCold(String name, {List<String> deps = const []}) {
+          _compile(_digestArgs(name, deps: deps, out: 'cold'));
+          for (final tree in ['$name.kmod', '$name.koutline', '$name.klib']) {
+            expect(_sameTree('cold/$tree', 'kept/$tree'), isTrue, reason: tree);
+          }
+        }
+
+        test('first edit outside cycles compiles one library', () async {
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing', ...flags, fresh, keepEdited, optIn],
+          );
+          final List<String> args = _digestArgs('kseq', out: 'kept');
+          expect((await worker.request(args)).exitCode, 0);
+          _edit('kseq/lib/top.dart', 'Mid(4)', 'Mid(5)');
+          expect((await worker.request(args)).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> lines = timingLines(worker.log, 'kseq');
+          expect(lines, hasLength(2));
+          expect(lines[0], contains('state=module-fresh'));
+          expect(lines[0], contains('groups=3'));
+          expect(lines[1], contains('state=module-kept'));
+          expect(lines[1], contains('outline-state=1'));
+          expect(lines[1], contains('kernels=1/3'));
+          expectSameAsCold('kseq');
+        });
+
+        test('edit in a cycle compiles that cycle', () async {
+          _write('kseq/lib/ping.dart', '''
+import 'pong.dart';
+
+int ping(int n) => n > 0 ? pong(n - 1) : 1;
+''');
+          _write('kseq/lib/pong.dart', '''
+import 'ping.dart';
+
+int pong(int n) => n > 0 ? ping(n - 1) : 2;
+''');
+          _write('kseq/lib/uses_ping.dart', "import 'ping.dart';\n");
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing', ...flags, fresh, keepEdited, optIn],
+          );
+          final List<String> args = _digestArgs('kseq', out: 'kept');
+          expect((await worker.request(args)).exitCode, 0);
+          _edit('kseq/lib/ping.dart', ': 1', ': 3');
+          expect((await worker.request(args)).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> lines = timingLines(worker.log, 'kseq');
+          expect(lines, hasLength(2));
+          expect(lines[0], contains('state=module-fresh'));
+          expect(lines[1], contains('state=module-kept'));
+          expect(lines[1], contains('outline-state=1'));
+          expect(lines[1], contains('cycle-again=2'));
+          expect(lines[1], contains('kernels=2/'));
+          expectSameAsCold('kseq');
+        });
+
+        test('writing a library without bodies is refused and starts '
+            'over', () async {
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing', ...flags, fresh, keepEdited, optIn],
+          );
+          final List<String> args = _digestArgs('kseq', out: 'kept');
+          expect((await worker.request(args)).exitCode, 0);
+          _edit('kseq/lib/top.dart', 'Mid(4)', 'Mid(5)');
+          final ({int exitCode, String output}) result = await worker.request([
+            ...args,
+            '--drop-written-for-test',
+          ]);
+          expect(result.exitCode, 0, reason: result.output);
+          expect(await worker.close(), 0);
+          expect(worker.log, contains('start-over=1'));
+          expect(worker.log, contains('is to be written again'));
+          expectSameAsCold('kseq');
+        });
+
+        test('an unedited state goes before the next large module', () async {
+          _write('kdep/lib/kdep.dart', 'class Dep {}\n');
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing', ...flags, fresh, keepEdited, optIn],
+          );
+          final List<String> kseqArgs = _digestArgs('kseq', out: 'kept');
+          final List<String> kdepArgs = _digestArgs('kdep', out: 'kept');
+          expect((await worker.request(kseqArgs)).exitCode, 0);
+          expect((await worker.request(kdepArgs)).exitCode, 0);
+          _edit('kseq/lib/top.dart', 'Mid(4)', 'Mid(5)');
+          expect((await worker.request(kseqArgs)).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> kseqLines = timingLines(worker.log, 'kseq');
+          final List<String> kdepLines = timingLines(worker.log, 'kdep');
+          expect(kseqLines[0], contains('state=module-fresh'));
+          expect(kdepLines[0], contains('state=module-fresh'));
+          expect(kdepLines[0], contains(' drop='));
+          expect(kseqLines[1], contains('state=module-fresh'));
+          expect(kseqLines[1], isNot(contains('outline-state=')));
+        });
+
+        test('a changed dependency starts fresh and keeps outline state '
+            'again', () async {
+          _write('kdep/lib/kdep.dart', 'int depVal() => 1;\n');
+          _write(
+            'kseq/lib/base.dart',
+            "import 'package:kdep/kdep.dart';\n${_text('kseq/lib/base.dart')}"
+                'int fromDep() => depVal();\n',
+          );
+          _compile(_digestArgs('kdep', out: 'kept'));
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing', ...flags, fresh, keepEdited, optIn],
+          );
+          final List<String> args = _digestArgs(
+            'kseq',
+            deps: ['kdep'],
+            out: 'kept',
+          );
+          expect((await worker.request(args)).exitCode, 0);
+          _write(
+            'kdep/lib/kdep.dart',
+            'int depVal() => 1;\nint depExtra() => 2;\n',
+          );
+          _compile(_digestArgs('kdep', out: 'kept'));
+          expect((await worker.request(args)).exitCode, 0);
+          _edit('kseq/lib/top.dart', 'Mid(4)', 'Mid(5)');
+          expect((await worker.request(args)).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> lines = timingLines(worker.log, 'kseq');
+          expect(lines, hasLength(3));
+          expect(lines[0], contains('state=module-fresh'));
+          expect(lines[1], contains('state=module-fresh'));
+          expect(lines[1], contains('reason=module-inputs:'));
+          expect(lines[2], contains('state=module-kept'));
+          expect(lines[2], contains('outline-state=1'));
+          expect(lines[2], contains('kernels=1/3'));
+        });
+
+        test('without the flag nothing is kept from the first '
+            'compile', () async {
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing', ...flags, fresh, keepEdited],
+          );
+          final List<String> args = _digestArgs('kseq', out: 'kept');
+          expect((await worker.request(args)).exitCode, 0);
+          _edit('kseq/lib/top.dart', 'Mid(4)', 'Mid(5)');
+          expect((await worker.request(args)).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> lines = timingLines(worker.log, 'kseq');
+          expect(lines, hasLength(2));
+          expect(lines[0], contains('state=fresh'));
+          expect(lines[1], contains('state=module-fresh'));
+          expect(worker.log, isNot(contains('outline-state=')));
+        });
+
+        test('--keep-edited-min-sources=0 wins over the flag', () async {
+          final _Worker worker = await _Worker.start(
+            flags: [
+              '--worker-timing',
+              ...flags,
+              fresh,
+              '--keep-edited-min-sources=0',
+              optIn,
+            ],
+          );
+          final List<String> args = _digestArgs('kseq', out: 'kept');
+          expect((await worker.request(args)).exitCode, 0);
+          _edit('kseq/lib/top.dart', 'Mid(4)', 'Mid(5)');
+          expect((await worker.request(args)).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> lines = timingLines(worker.log, 'kseq');
+          expect(lines, hasLength(2));
+          expect(lines[0], contains('state=fresh'));
+          expect(lines[1], contains('state=kept'));
+          expect(worker.log, isNot(contains('outline-state=')));
+          expect(worker.log, isNot(contains('module-kept')));
+        });
+      });
     });
 
     // What the kept state says is wrong counts only when all of the module says

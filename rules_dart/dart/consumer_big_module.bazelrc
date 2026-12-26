@@ -44,6 +44,10 @@ common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache
 #
+# A package of 50 MB of source or more in fewer than 2,048 files is kept from its
+# first compile only with (experimental; the README says what it costs):
+#   common --worker_extra_flag=DartKernel=--keep-large-from-first
+#
 # Shared test parts are on by default (`//dart:dart_test_part` for `dart_test`,
 # `@rules_flutter//flutter:flutter_test_part` for `flutter_test`), so tests of a
 # large package (64 or more own sources) already share its part once per

@@ -154,5 +154,27 @@ void main() {
       expect(serve(edits, kept, 'aa'), '-*');
       expect(kept.keys, ['a']);
     });
+
+    test('evicts unedited modules before edited ones and does not let them '
+        'block eviction', () {
+      final edits = ModuleEdits();
+      final kept = ModuleLru<String>(200 * mb);
+      // `a` is edited and kept; `u` is unedited and more recent.
+      expect(serve(edits, kept, 'aa'), '-*');
+      kept.put('u', 'u', 100 * mb, unedited: true);
+      expect(kept.isUnedited('u'), isTrue);
+      expect(kept.evictionOrder, ['u', 'a']);
+      // `b` is asked for twice while `u` is newer: `u` goes first, `a` stays.
+      expect(edits.request('b', 'k', 100 * mb, kept, []), isFalse);
+      edits.request('u', 'ku', 100 * mb, kept, []);
+      final dropped = <String>[];
+      expect(edits.request('b', 'k', 100 * mb, kept, dropped), isTrue);
+      expect(dropped, ['u']);
+      expect(kept.keys, ['a']);
+      // Over-budget put also drops unedited modules before edited ones.
+      kept.put('u2', 'u2', 100 * mb, unedited: true);
+      expect(kept.put('c', 'c', 100 * mb), ['u2']);
+      expect(kept.keys, ['a', 'c']);
+    });
   });
 }
