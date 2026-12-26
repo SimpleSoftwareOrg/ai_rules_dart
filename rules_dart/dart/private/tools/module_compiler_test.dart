@@ -4161,15 +4161,14 @@ int depExtra$extra() => 2;
           'large one', () async {
         void write(String name, int files, int classes, int size) {
           for (var i = 0; i < files; i++) {
-            _write(
-              '$name/lib/f$i.dart',
-              [
-                for (var j = 0; j < classes; j++)
-                  'class C${i}_$j { int m(int x) => [x, $j].map((e) => e * '
-                      '$size).fold(0, (s, e) => s + e); }',
-                '',
-              ].join('\n'),
-            );
+            final text = StringBuffer();
+            for (var j = 0; j < classes; j++) {
+              text.writeln('''
+class C${i}_$j {
+  int m(int x) => [x, $j].map((e) => e * $size).fold(0, (s, e) => s + e);
+}''');
+            }
+            _write('$name/lib/f$i.dart', '$text');
           }
         }
 
