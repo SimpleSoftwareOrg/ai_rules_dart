@@ -175,6 +175,9 @@ void main() {
       kept.put('u2', 'u2', 100 * mb, unedited: true);
       expect(kept.put('c', 'c', 100 * mb), ['u2']);
       expect(kept.keys, ['a', 'c']);
+      // Not even its own put lets an unedited module replace an edited one.
+      expect(kept.put('u3', 'u3', 100 * mb, unedited: true), ['u3']);
+      expect(kept.keys, ['a', 'c']);
     });
   });
 }

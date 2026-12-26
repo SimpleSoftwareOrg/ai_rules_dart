@@ -1431,7 +1431,8 @@ class Compiler {
         ];
         // Modules kept because they are being edited outlast the shared states,
         // which those edits do not use: they go when the next request still
-        // finds the process over the budget.
+        // finds the process over the budget. One that nobody has edited goes
+        // with the shared states.
         final bool statesOnly =
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
         final List<String> otherModules = [
@@ -2268,19 +2269,16 @@ class Compiler {
           // Both states must not stay live together while compiling a large module.
           _drop(
             stateKey,
-            'module-large: a module of ${groupFromBytes >> 20} MB or more '
-            'is compiled into a state of its own',
+            'module-large: a large module is compiled into a state of its own',
           );
         }
         for (final String id in uneditedIds) {
           // Clean builds must not pile up unedited states of large modules.
-          _dropModule(
-            id,
-            'module-unedited: another module of ${groupFromBytes >> 20} MB or '
-            'more is compiled',
-          );
+          _dropModule(id, 'module-unedited: another large module is compiled');
         }
         compactHeap();
+        // What the drop frees is not part of what the module costs.
+        rssBefore = ProcessInfo.currentRss;
         timing?.lap('drop');
       }
     } else if (moduleId != null &&
@@ -3284,7 +3282,13 @@ class Compiler {
         );
         _edits.setCost(moduleId, cost);
         for (final String id in dropped) {
-          _dropModule(id, _evictedReason);
+          _dropModule(
+            id,
+            id == moduleId
+                ? 'module-unedited: the modules that are being edited fill the '
+                      'budget of ${_modules.budgetBytes >> 20} MB'
+                : _evictedReason,
+          );
           timing?.count('evicted');
         }
         timing?.fact(
@@ -5267,11 +5271,6 @@ class Compiler {
       // The entry keeps its source text. A native-assets mapping follows it
       // as a component of its own, as `frontend_server` writes it for a JIT
       // program: the VM loads the concatenation as one program.
-      if (own.any(stripped.contains)) {
-        throw _NotInGroups(
-          'the kernel of ${own.first.importUri} is to be written again',
-        );
-      }
       final bytes = BytesBuilder(copy: false)
         ..add(_serialize(component, own.toSet().contains));
       if (r.nativeAssets case final String path) {

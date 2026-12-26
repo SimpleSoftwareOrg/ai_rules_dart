@@ -14,8 +14,9 @@ typedef LruEntry<V> = ({V value, int bytes});
 ///
 /// A module taken out with [take] is the one in use: it is not in the cache
 /// while the request compiles, and [put] puts it back as the most recently
-/// used. [put] drops the least recently used modules while the sum of what
-/// they cost is over the budget, never the [atLeast] used last. With a
+/// used. [put] drops modules while the sum of what they cost is over the
+/// budget, but keeps [atLeast] of them: first those that nobody has edited, be
+/// it the one just put back, then the least recently used. With a
 /// [budgetBytes] of 0 or less the cache keeps one module, as the worker did
 /// before it had a budget.
 class ModuleLru<V> {
