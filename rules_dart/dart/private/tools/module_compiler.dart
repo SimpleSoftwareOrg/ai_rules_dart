@@ -73,15 +73,14 @@
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
-// For each flag the last one given wins, and 0 sets no budget. Two flags are
-// for modules that are being edited, which cost a whole compile once dropped:
-//
-//  * with `--kept-rss-cap-mb=N` they stay while the worker holds less than
-//    `--max-rss-mb` and what they cost together, and less than N megabytes; the
-//    states still go. It counts only after both budgets: one given later is
-//    meant.
-//  * with `--collect-before-drop` the worker collects its heap and reads its
-//    memory again before it drops anything.
+// For each flag the last one given wins, and 0 sets no budget. A module that
+// is being edited costs a whole compile once dropped, so with
+// `--kept-rss-cap-mb=N` such modules stay over both budgets while the worker
+// holds less than N megabytes; the states of other targets and environments
+// still go. At N the worker collects its heap and reads its memory again before
+// it drops one, but only after an edit of a kept module, and only when it has
+// grown by an eighth since the last collection: a build that nobody edits
+// never waits for one.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
@@ -1111,7 +1110,6 @@ class Compiler {
     this.startFlags = const [],
     this.maxRssMb,
     this.evictOthersAboveMb,
-    this.collectBeforeDrop = false,
     this.keptRssCapMb = 0,
     this.timing = false,
     this.depEditSeed = false,
@@ -1206,6 +1204,9 @@ class Compiler {
   /// same module inputs.
   bool _lastModuleEdited = false;
 
+  /// Whether the request being compiled edits a module the worker keeps.
+  bool _editsKept = false;
+
   /// Set by [_worthKeeping] to whether the last request keeps a large module
   /// that was being edited although its inputs changed.
   bool _keptAtNewKey = false;
@@ -1234,14 +1235,14 @@ class Compiler {
   /// and environments and idle kept modules are dropped, never the one in use.
   final int? evictOthersAboveMb;
 
-  /// Whether a worker that holds modules that are being edited collects its heap
-  /// and reads its memory again before it drops one over a limit (`--collect-before-drop`).
-  final bool collectBeforeDrop;
-
-  /// Up to how many megabytes the worker may hold after a request before it
-  /// drops a module that is being edited (`--kept-rss-cap-mb=N`; 0 for the limits
-  /// above). See [_hasRoomForEdited].
+  /// Below how many megabytes after a request the worker keeps the modules that
+  /// are being edited though it is over a limit above (`--kept-rss-cap-mb=N`; 0
+  /// for the limits alone).
   final int keptRssCapMb;
+
+  /// What the process held after the last collection, or the least it held after
+  /// a request since; 0 before the first.
+  int _collectedRss = 0;
 
   /// Whether each request writes its timing line to stderr.
   final bool timing;
@@ -1422,6 +1423,7 @@ class Compiler {
         ? WorkerTiming(_tool)
         : null;
     _stateKey = _rssMbForTest = _moduleInUse = null;
+    _editsKept = false;
     var code = 1;
     try {
       return code = await _compileOnce(rawArgs, digests, log);
@@ -1445,17 +1447,20 @@ class Compiler {
           ? (flag: '--evict-others-above-mb', megabytes: soft, inUse: false)
           : null;
       ({String flag, int megabytes, bool inUse})? over = overLimit();
+      if (rss < _collectedRss) _collectedRss = rss;
       if (over != null &&
-          holdsEdited &&
-          collectBeforeDrop &&
-          !_hasRoomForEdited(rss) &&
-          (over.inUse || _states.isNotEmpty || _modules.length > 1)) {
-        // Something would go, and much of what the process holds after a
+          keptRssCapMb > 0 &&
+          rss >= keptRssCapMb << 20 &&
+          _editsKept &&
+          (over.inUse || _modules.length > 1) &&
+          rss - _collectedRss >= _collectedRss >> 3) {
+        // An edited module would go, and much of what the process holds after a
         // compile is garbage.
         final watch = Stopwatch()..start();
         if (compactHeap()) {
           final int before = rss;
           rss = forTest != null ? forTest.last << 20 : ProcessInfo.currentRss;
+          _collectedRss = rss;
           over = overLimit();
           timing?.fact(
             'trim',
@@ -1481,7 +1486,7 @@ class Compiler {
         // which those edits do not use: they go when the next request still
         // finds the process over the budget. One that nobody has edited goes
         // with the shared states.
-        final bool hasRoom = holdsEdited && _hasRoomForEdited(rss);
+        final bool hasRoom = holdsEdited && rss < keptRssCapMb << 20;
         final bool statesOnly =
             hasRoom ||
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
@@ -1519,13 +1524,6 @@ class Compiler {
       }
     }
   }
-
-  /// Whether a worker that holds [rss] bytes after a request keeps the modules
-  /// that are being edited though it is over a limit: they have room for what
-  /// they cost on top of [maxRssMb], up to [keptRssCapMb].
-  bool _hasRoomForEdited(int rss) =>
-      rss >> 20 <
-      min(keptRssCapMb, (maxRssMb ?? 0) + (_modules.totalBytes >> 20));
 
   /// Drops the state the request being compiled used: its kept module's, or
   /// the shared state of [key].
@@ -2304,6 +2302,7 @@ class Compiler {
           previous != null &&
           module == null &&
           seedFrom == null;
+      if (module != null || _lastModuleEdited) _editsKept = true;
       // Nothing may hold the old state while the module is compiled again.
       taken = previous = null;
       if (timing != null) {
@@ -6748,7 +6747,6 @@ int? _moduleBudgetFromEnvironment() {
 Future<void> main(List<String> argv) async {
   int? maxRssMb;
   int? evictOthersAboveMb;
-  var collectBeforeDrop = false;
   var keptRssCapMb = 0;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
@@ -6782,14 +6780,9 @@ Future<void> main(List<String> argv) async {
       depEditRule = arg.substring('--dep-edit-rule='.length);
     } else if (arg.startsWith('--max-rss-mb=')) {
       maxRssMb = _megabytes(arg);
-      // A limit given after the rules' own is one that does not grow.
-      keptRssCapMb = 0;
     } else if (arg.startsWith('--evict-others-above-mb=')) {
       // The last one wins: a `--worker_extra_flag` comes after the rules'.
       evictOthersAboveMb = _megabytes(arg);
-      keptRssCapMb = 0;
-    } else if (arg == '--collect-before-drop') {
-      collectBeforeDrop = true;
     } else if (arg.startsWith('--kept-rss-cap-mb=')) {
       keptRssCapMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-module-min-sources=')) {
@@ -6839,7 +6832,6 @@ Future<void> main(List<String> argv) async {
     startFlags: args,
     maxRssMb: maxRssMb,
     evictOthersAboveMb: evictOthersAboveMb,
-    collectBeforeDrop: collectBeforeDrop,
     keptRssCapMb: keptRssCapMb,
     timing: timing,
     depEditSeed: depEditSeed,

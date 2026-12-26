@@ -1611,11 +1611,14 @@ Both run as persistent workers that keep state between requests:
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
   it the worker drops the state in use too, so the next request starts over.
   Edits in turn between large packages stay fast with
-  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`: up to N megabytes the
-  worker keeps the packages being edited over both budgets, as far as they cost
-  that much. Give it after the two budgets, as one given later ends it.
-  `--worker_extra_flag=DartKernel=--collect-before-drop` has the worker collect
-  its heap before it drops such a package.
+  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`: while a worker holds
+  less than N megabytes after a request, it keeps the packages that are being
+  edited though it is over a budget. From N on it drops them; after an edit of
+  one it first collects its heap, when it grew by an eighth since the last
+  time, and drops none when that is enough. N is for each worker of the pool. It
+  is no hard ceiling: a compile may pass it, and the package in use goes only
+  over `--max-rss-mb`. Of each flag the last value counts, and Bazel puts what
+  `build` lines say after what `common` lines say; `0` turns this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that
@@ -1812,6 +1815,9 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   `retry` (an internal front-end error), or `reset` (the front end started
   over: the platform or an option changed). `loaded` counts the dependency
   outlines it read again, of `outlines`.
+- `trim=2100>1300MB/900ms` says that the module compiler collected its heap
+  before it would have dropped a package that is being edited (see
+  `--kept-rss-cap-mb`): the memory before and after, and the time it took.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
   `reason`: `module-new`, `module-edited` (the second request in a row for a

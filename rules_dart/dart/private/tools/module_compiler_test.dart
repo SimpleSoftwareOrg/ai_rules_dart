@@ -1753,132 +1753,29 @@ int first((int, int) pair) {
       });
 
       group('modules that are being edited', () {
-        const collect = '--collect-before-drop';
-        const cap = '--kept-rss-cap-mb=3072';
+        const cap = '--kept-rss-cap-mb=300';
+        const limits = [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=1',
+          '--evict-others-above-mb=100',
+          '--max-rss-mb=200',
+        ];
 
-        /// Two modules edited in turn, with [rss] left in the worker after the
-        /// last edit of `kone`: what that request's timing line says, and the
-        /// state the edit of `ktwo` after it finds.
-        Future<({String next, String before})> turns(
-          String rss,
+        /// The timing line of each of [requests] to one worker: for the module
+        /// `name`, after an edit of it, with `rss` megabytes left in the
+        /// worker, and after the comma what a collection leaves.
+        Future<List<String>> edits(
           List<String> flags,
+          List<(String name, String rss)> requests,
         ) async {
-          for (final name in ['kone', 'ktwo']) {
-            _write('$name/lib/a.dart', 'int a() {\n  return 100;\n}\n');
-            _write('$name/lib/b.dart', 'int b() => 0;\n');
-          }
           final _Worker worker = await _Worker.start(
-            flags: [
-              '--worker-timing',
-              '--keep-module-min-sources=0',
-              '--keep-edited-min-sources=1',
-              '--evict-others-above-mb=100',
-              '--max-rss-mb=200',
-              ...flags,
-            ],
+            flags: [...limits, ...flags],
           );
-          for (final (int i, String name) in [
-            for (var i = 0; i < 3; i++) ...[(i, 'kone'), (i, 'ktwo')],
-          ]) {
-            _write('$name/lib/a.dart', 'int a() {\n  return 10$i;\n}\n');
-            final String held = switch ((i, name)) {
-              // Over the soft limit, so the shared state is gone after it.
-              (1, 'ktwo') => '150',
-              (2, 'kone') => rss,
-              _ => '50',
-            };
-            final ({int exitCode, String output}) result = await worker.request(
-              _moduleArgs(
-                name,
-                out: 'turns',
-                extra: ['--rss-mb-for-test', held],
-              ),
-            );
-            expect(result.exitCode, 0, reason: result.output);
-          }
-          expect(await worker.close(), 0);
-          final List<String> lines = const LineSplitter().convert(worker.log);
-          expect(lines, hasLength(6), reason: worker.log);
-          expect(lines[4], contains(' state=module-kept '));
-          return (
-            next: RegExp(r' state=(\S+)').firstMatch(lines[5])![1]!,
-            before: lines[4],
-          );
-        }
-
-        for (final (String what, String rss, List<String> flags, String next)
-            in [
-              ('go over the soft limit', '150', const [], 'fresh'),
-              ('go over the hard limit', '250', const [], 'fresh'),
-              (
-                'stay below the hard limit and the cap',
-                '150',
-                [cap],
-                'module-kept',
-              ),
-              ('go over the cap', '150', ['--kept-rss-cap-mb=120'], 'fresh'),
-              (
-                'go over the hard limit and what they cost',
-                '2500',
-                [cap],
-                'fresh',
-              ),
-              (
-                'go when a limit is given after the cap, as low-RAM set-ups do',
-                '150',
-                [cap, '--max-rss-mb=200'],
-                'fresh',
-              ),
-              (
-                'go when the soft limit is given after the cap',
-                '150',
-                [cap, '--evict-others-above-mb=100'],
-                'fresh',
-              ),
-              (
-                'stay when a collection is enough',
-                '250,50',
-                [collect],
-                'module-kept',
-              ),
-              ('go when it is not', '250,240', [collect], 'fresh'),
-            ]) {
-          test(what, () async {
-            final ({String before, String next}) seen = await turns(rss, flags);
-            expect(seen.next, next, reason: seen.before);
-            expect(
-              seen.before.contains(' trim='),
-              flags.contains(collect),
-              reason: seen.before,
-            );
-            expect(
-              seen.before.contains(' dropped='),
-              next == 'fresh',
-              reason: seen.before,
-            );
-          });
-        }
-
-        test('stay after a request for another module', () async {
-          final _Worker worker = await _Worker.start(
-            flags: [
-              '--worker-timing',
-              '--keep-module-min-sources=0',
-              '--keep-edited-min-sources=1',
-              '--evict-others-above-mb=100',
-              '--max-rss-mb=200',
-              cap,
-            ],
-          );
-          _write('kone/lib/a.dart', 'int a() => 1;\n');
-          for (final (String name, String rss) in [
-            ('kone', '50'),
-            ('kone', '50'),
-            ('ktwo', '150'),
-            ('ktwo', '150'),
-            ('kone', '50'),
-          ]) {
-            _write('ktwo/lib/a.dart', 'int a() => 1;\n');
+          for (final (int i, (String name, String rss)) in requests.indexed) {
+            _write('$name/lib/a.dart', 'int a() {\n  return ${100 + i};\n}\n');
+            final String more = name == 'klarge' ? '// More.\n' * 20 : '';
+            _write('$name/lib/b.dart', 'int b() => 0;\n$more');
             final ({int exitCode, String output}) result = await worker.request(
               _moduleArgs(
                 name,
@@ -1890,30 +1787,184 @@ int first((int, int) pair) {
           }
           expect(await worker.close(), 0);
           final List<String> lines = const LineSplitter().convert(worker.log);
-          expect(lines.last, contains(' state=module-kept '));
+          expect(lines, hasLength(requests.length), reason: worker.log);
+          return lines;
+        }
+
+        String state(String line) =>
+            RegExp(r' state=(\S+)').firstMatch(line)![1]!;
+        bool collected(String line) => line.contains(' trim=');
+        bool dropped(String line) => line.contains(' dropped=');
+
+        // Two modules that have states of their own, and no shared state.
+        const two = [
+          ('kone', '50'),
+          ('ktwo', '50'),
+          ('kone', '50'),
+          ('ktwo', '150'),
+        ];
+
+        for (final (
+              String what,
+              String rss,
+              List<String> flags,
+              bool collects,
+              bool stays,
+            )
+            in [
+              ('go over the soft limit', '150', const [], false, false),
+              ('go over the hard limit', '250', const [], false, false),
+              ('stay over the soft limit', '150', [cap], false, true),
+              ('stay over the hard limit', '299', [cap], false, true),
+              ('go at the cap', '300,300', [cap], true, false),
+              (
+                'stay when a collection is enough',
+                '400,299',
+                [cap],
+                true,
+                true,
+              ),
+              (
+                'stay without a hard limit',
+                '299',
+                ['--max-rss-mb=0', cap],
+                false,
+                true,
+              ),
+              (
+                'stay when the limits come after the cap',
+                '299',
+                [cap, '--evict-others-above-mb=100', '--max-rss-mb=200'],
+                false,
+                true,
+              ),
+              (
+                'go when the last cap is 0',
+                '150',
+                [cap, '--kept-rss-cap-mb=0'],
+                false,
+                false,
+              ),
+            ]) {
+          test(what, () async {
+            final List<String> lines = await edits(flags, [
+              ...two,
+              ('kone', rss),
+              ('ktwo', '50'),
+            ]);
+            expect(state(lines[4]), 'module-kept');
+            expect(collected(lines[4]), collects, reason: lines[4]);
+            expect(dropped(lines[4]), !stays, reason: lines[4]);
+            expect(state(lines[5]), stays ? 'module-kept' : 'fresh');
+          });
+        }
+
+        test('stay one at a time over the hard limit', () async {
+          final List<String> lines = await edits(
+            [cap],
+            [('kone', '50'), for (var i = 0; i < 4; i++) ('kone', '250')],
+          );
+          expect(lines.map(state).skip(2), everyElement('module-kept'));
+          // The shared state goes after the first edit, and nothing after it.
+          expect(lines.map(dropped), [false, true, false, false, false]);
         });
 
-        test('are none: the worker drops at once', () async {
-          final _Worker worker = await _Worker.start(
-            flags: [
-              '--worker-timing',
-              '--evict-others-above-mb=100',
-              '--max-rss-mb=200',
-              collect,
+        test('stay after a request for another module', () async {
+          final List<String> lines = await edits(
+            [cap],
+            [...two, ('kthree', '250'), ('kone', '50')],
+          );
+          expect(state(lines.last), 'module-kept');
+        });
+
+        test('are collected for only after an edit of one', () async {
+          final List<String> lines = await edits(
+            [cap],
+            [...two, ('kthree', '400,50'), ('kone', '50')],
+          );
+          expect(lines.where(collected), isEmpty);
+          expect(state(lines.last), 'module-fresh');
+        });
+
+        test('are collected for again only after the worker grew by an '
+            'eighth', () async {
+          final List<String> lines = await edits(
+            [cap, '--max-rss-mb=1000'],
+            [
+              ...two,
+              ('kone', '400,280'),
+              ('ktwo', '314,50'),
+              // `kone` went, and comes back with its second edit from here.
+              ('kone', '50'),
+              ('kone', '50'),
+              ('ktwo', '314,50'),
+              ('kone', '50'),
             ],
           );
-          for (final (String out, List<String> extra) in [
-            ('w0', ['--rss-mb-for-test', '50']),
-            ('w1', ['-Da=1', '--rss-mb-for-test', '150,50']),
-          ]) {
-            final ({int exitCode, String output}) result = await worker.request(
-              platform(out, extra),
-            );
-            expect(result.exitCode, 0, reason: result.output);
-          }
-          expect(await worker.close(), 0);
-          expect(worker.log, contains(' dropped=others '));
-          expect(worker.log, isNot(contains(' trim=')));
+          expect(lines.map(collected), [
+            for (var i = 0; i < 10; i++) i == 4 || i == 8,
+          ]);
+          expect(lines.map(dropped).skip(4), [
+            false,
+            true,
+            ...List.filled(4, false),
+          ]);
+          expect(state(lines.last), 'module-kept');
+        });
+
+        test('are not collected for when nothing would go', () async {
+          final List<String> lines = await edits(
+            [cap, '--max-rss-mb=1000'],
+            [('kone', '50'), ('kone', '150'), ('kone', '400,50')],
+          );
+          expect(state(lines.last), 'module-kept');
+          expect(lines.where(collected), isEmpty);
+        });
+
+        test('are none in a clean build of large modules', () async {
+          final List<String> lines = await edits(
+            [cap, '--keep-module-min-sources=1'],
+            [
+              ('kone', '50'),
+              ('ktwo', '400,50'),
+              ('kthree', '400,50'),
+              // The first edit.
+              ('kthree', '400,50'),
+            ],
+          );
+          expect(lines.map(state), [
+            ...List.filled(3, 'module-fresh'),
+            'module-kept',
+          ]);
+          expect(lines.map(collected), [false, false, false, true]);
+          expect(lines.map(dropped), [false, true, true, false]);
+        });
+
+        group('and those kept from their first compile', () {
+          const large = [
+            cap,
+            '--keep-large-from-first',
+            '--group-from-mb=1e-4',
+          ];
+
+          test('that nobody edited go at the limits', () async {
+            final List<String> lines = await edits(large, [('klarge', '250')]);
+            expect(lines.single, contains(' dropped=all '));
+          });
+
+          test('go before one that is being edited', () async {
+            final List<String> lines = await edits(large, [
+              ('kone', '50'),
+              ('kone', '150'),
+              ('klarge', '50'),
+              ('kone', '250'),
+              ('kone', '50'),
+              ('klarge', '50'),
+            ]);
+            expect(lines[3], contains(' dropped=others '));
+            expect(state(lines[4]), 'module-kept');
+            expect(state(lines[5]), 'module-fresh');
+          });
         });
       });
 
