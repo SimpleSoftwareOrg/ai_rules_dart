@@ -4068,6 +4068,144 @@ int pong(int n, [List<int>? seen]) {
         },
       );
 
+      test('and keeps one that was edited when a dependency changes, from the '
+          'limit on', () async {
+        void dep(int extra) => _write('kdep/lib/kdep.dart', '''
+int depVal() => 1;
+int depExtra$extra() => 2;
+''');
+        const base = 'kseq/lib/base.dart';
+        _write(
+          base,
+          "import 'package:kdep/kdep.dart';\n${_text(base)}"
+          'int fromDep() => depVal();\n',
+        );
+        final String before = _text(base);
+        var bytes = 0;
+        for (final name in ['base', 'mid', 'top']) {
+          bytes += File('${_ws.path}/kseq/lib/$name.dart').lengthSync();
+        }
+        // The limit, and one that is a byte more than the module has.
+        for (final (int limit, List<String> after) in [
+          (
+            bytes,
+            [
+              'module-fresh',
+              'module-kept',
+              'module-fresh',
+              'fresh',
+              'module-fresh',
+            ],
+          ),
+          (bytes + 1, ['kept', 'module-fresh', 'kept', 'kept', 'module-fresh']),
+        ]) {
+          dep(0);
+          _write(base, before);
+          _compile(_digestArgs('kdep', out: 'kept'));
+          final _Worker worker = await _Worker.start(
+            flags: [
+              '--worker-timing',
+              '--group-from-mb=${limit / (1 << 20)}',
+              '--group-kb=0',
+              fresh,
+              '--keep-edited-min-sources=1',
+            ],
+          );
+          final List<String> args = _digestArgs(
+            'kseq',
+            deps: ['kdep'],
+            out: 'kept',
+          );
+          var size = 0;
+          Future<void> edit() async {
+            _write(base, before.replaceFirst('* 2', '* ${++size}'));
+            expect((await worker.request(args)).exitCode, 0);
+          }
+
+          Future<void> change(int extra) async {
+            dep(extra);
+            _compile(_digestArgs('kdep', out: 'kept'));
+            expect((await worker.request(args)).exitCode, 0);
+          }
+
+          await edit();
+          await edit();
+          await change(11);
+          await edit();
+          _compile(_digestArgs('kdep', out: 'cold'));
+          _compile(_digestArgs('kseq', deps: ['kdep'], out: 'cold'));
+          for (final tree in ['kseq.kmod', 'kseq.koutline', 'kseq.klib']) {
+            expect(_sameTree('cold/$tree', 'kept/$tree'), isTrue, reason: tree);
+          }
+          // The second change without an edit between keeps nothing.
+          await change(22);
+          await change(33);
+          await edit();
+          expect(await worker.close(), 0);
+          final List<String> lines = [
+            for (final String line in worker.log.split('\n'))
+              if (line.contains('timing kept/kseq.kmod ')) line,
+          ];
+          final List<String> states = [
+            for (final line in lines)
+              RegExp(' state=([^ ]*)').firstMatch(line)![1]!,
+          ];
+          // The state for the old dependency goes before the new one is made.
+          expect(lines[2].contains(' drop='), limit == bytes, reason: lines[2]);
+          expect(states.take(2), ['fresh', 'module-fresh'], reason: '$limit');
+          expect(states.skip(2), after, reason: '$limit');
+        }
+      });
+
+      test('and drops no other module that is being edited for an edit of a '
+          'large one', () async {
+        void write(String name, int files, int classes, int size) {
+          for (var i = 0; i < files; i++) {
+            final text = StringBuffer();
+            for (var j = 0; j < classes; j++) {
+              text.writeln('''
+class C${i}_$j {
+  int m(int x) => [x, $j].map((e) => e * $size).fold(0, (s, e) => s + e);
+}''');
+            }
+            _write('$name/lib/f$i.dart', '$text');
+          }
+        }
+
+        write('kone', 1, 1, 1);
+        write('ktwo', 1, 1, 1);
+        write('klarge', 24, 700, 1);
+        final _Worker worker = await _Worker.start(
+          flags: [
+            '--worker-timing',
+            '--group-from-mb=1',
+            '--module-budget-mb=170',
+            fresh,
+            '--keep-edited-min-sources=1',
+          ],
+        );
+        Future<void> request(String name) async =>
+            expect((await worker.request(_moduleArgs(name))).exitCode, 0);
+        for (final name in ['kone', 'ktwo', 'klarge']) {
+          await request(name);
+        }
+        // The large module's own state takes the place of the shared one.
+        for (final name in ['kone', 'ktwo', 'klarge']) {
+          write(name, 1, 1, 2);
+          await request(name);
+        }
+        write('kone', 1, 1, 3);
+        await request('kone');
+        expect(await worker.close(), 0);
+        final List<String> lines = [
+          for (final String line in worker.log.split('\n'))
+            if (line.contains(' state=')) line,
+        ];
+        expect(lines[5], contains(' modules=3/'));
+        expect(lines[5], isNot(contains(' evicted=')));
+        expect(lines[6], contains(' state=module-kept '));
+      }, testOn: 'linux'); // Elsewhere freed memory may stay with the process.
+
       group('keeps a large module from its first compile with '
           '--keep-large-from-first', () {
         const keepEdited = '--keep-edited-min-sources=1';
