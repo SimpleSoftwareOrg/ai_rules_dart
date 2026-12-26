@@ -1193,6 +1193,10 @@ class Compiler {
   /// same module inputs.
   bool _lastModuleEdited = false;
 
+  /// Set by [_worthKeeping] to whether the last request keeps a large module
+  /// that was being edited although its inputs changed.
+  bool _keptAtNewKey = false;
+
   /// Whether requests come from Bazel with a digest for each input.
   final bool persistent;
 
@@ -2125,6 +2129,7 @@ class Compiler {
 
     final bool keepLarge = _keepLarge(r);
     _lastModuleEdited = false;
+    _keptAtNewKey = false;
     // A module the worker keeps (see [_ModuleState]): the request is compiled
     // on the state of its last compile when everything but the module's own
     // sources is as it was, and only the sources that changed are compiled
@@ -2140,7 +2145,8 @@ class Compiler {
     _ModuleState? module;
     var moduleBytes = 0;
     var rssBefore = 0;
-    // Whether the module had a state of its own that this compile replaces.
+    // Whether the module, large and being edited, had a state of its own that
+    // this compile replaces because its inputs changed.
     var freed = false;
     final changed = <Uri>{};
     var changedSources = 0;
@@ -2240,7 +2246,11 @@ class Compiler {
           module = previous;
         }
       }
-      freed = previous != null && module == null && seedFrom == null;
+      freed =
+          _keptAtNewKey &&
+          previous != null &&
+          module == null &&
+          seedFrom == null;
       // Nothing may hold the old state while the module is compiled again.
       taken = previous = null;
       if (timing != null) {
@@ -2301,8 +2311,8 @@ class Compiler {
         );
       }
       compactHeap();
-      // What the drop frees is not part of what the module costs.
-      rssBefore = ProcessInfo.currentRss;
+      // The old state is not part of what the new one costs.
+      if (freed) rssBefore = ProcessInfo.currentRss;
       timing?.lap('drop');
     }
     if (moduleId == null) {
@@ -4323,7 +4333,9 @@ class Compiler {
       // A module compiled in groups starts from nothing after a changed
       // dependency anyway, so its next edit can have the state for free. One
       // kept from its first compile gets its state without this.
-      keepAtNewKey: large ? null : () => _isLarge(r, groupFromBytes),
+      keepAtNewKey: large
+          ? null
+          : () => _keptAtNewKey = _isLarge(r, groupFromBytes),
     );
     _lastModuleEdited = edited;
     for (final other in dropped) {
