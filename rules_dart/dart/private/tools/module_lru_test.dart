@@ -90,6 +90,7 @@ void main() {
       ModuleLru<String> kept,
       String ids, {
       Map<String, String> keys = const {},
+      bool large = false,
     }) => [
       for (final String id in ids.split(''))
         () {
@@ -100,6 +101,7 @@ void main() {
             100 * mb,
             kept,
             [],
+            keepAtNewKey: () => large,
           );
           if (!worth) {
             kept.remove(id);
@@ -120,6 +122,26 @@ void main() {
       expect(serve(edits, kept, 'a', keys: {'a': 'other'}), '-');
       expect(kept.keys, ['b', 'c']);
       expect(serve(edits, kept, 'aaa'), '-*+');
+    });
+
+    test('once more at a new key, when it was edited and is large', () {
+      final edits = ModuleEdits();
+      final kept = ModuleLru<String>(300 * mb);
+      String at(String key, String ids, {bool large = true}) =>
+          serve(edits, kept, ids, keys: {'a': key}, large: large);
+      expect(at('1', 'aa'), '-*');
+      expect(at('2', 'a'), '+', reason: 'edited since its key was new');
+      expect(at('3', 'a'), '-', reason: 'not edited since');
+      expect(at('3', 'aa'), '*+');
+      expect(at('4', 'aa'), '++', reason: 'and an edit counts again');
+      expect(at('5', 'a'), '+');
+      expect(at('5', 'a'), '+');
+      expect(at('6', 'a', large: false), '-');
+      // One the worker dropped has nothing left to keep.
+      expect(at('6', 'a'), '*');
+      kept.remove('a');
+      edits.evicted('a');
+      expect(at('7', 'a'), '-');
     });
 
     test('but not in place of one asked for since: edits that take turns '

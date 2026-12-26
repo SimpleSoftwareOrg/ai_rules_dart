@@ -1651,6 +1651,9 @@ Both run as persistent workers that keep state between requests:
   Flutter one); from the third on it compiles only what changed, new files
   included. A changed dependency or option, or a file that is gone or renamed,
   starts that over; a build that compiles every module once keeps nothing.
+  A module of 50 MB of source or more that you were editing keeps its own state
+  through the first compile after a changed dependency too, so that your next
+  edit of it compiles only what changed.
   An error is always that of a compile of the whole
   module: when the compile of what changed reports one, the worker compiles
   the whole module in the same request and answers with that alone. A build with
