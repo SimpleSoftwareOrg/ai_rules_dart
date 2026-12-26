@@ -14,6 +14,47 @@ load("@rules_dart//dart:utils.bzl", "runfiles_path")
 
 visibility(["//flutter/..."])
 
+FlutterTestSuiteInfo = provider(
+    doc = "What `flutter_test_group` needs to compile and run several `flutter_test` targets in one `flutter_tester` process.",
+    fields = {
+        "test_import": "str: Dart import URI of the member's `main` file.",
+        "main_in_library": "bool: whether `main` is owned by a direct dependency library.",
+        "main_file": "File: the member's `main` File.",
+        "srcs": "depset[File]: the member's `srcs` Files (lazy).",
+        "test_config_file": "File or None: the member's `flutter_test_config.dart` File, or None.",
+        "dep_infos": "tuple[FlutterKernelModuleInfo]: direct dependency infos from `module_deps_of(ctx)`.",
+        "transitive_packages": "depset[DartPackageInfo]: transitive package records from `deps` (lazy).",
+        "language_version": "str: the member's `language_version` attribute.",
+        "has_flutter_test": "bool: whether the member's closure exposes `package:flutter_test`.",
+        "snapshot_dir": "File or None: the member's core framework snapshot directory.",
+        "flutter_assets": "File: the member's `flutter_assets/` tree artifact.",
+        "pubspec": "File or None: the member's `pubspec` file.",
+        "pubspec_srcs": "depset[File]: the member's `pubspec_srcs` files (lazy).",
+        "asset_transformers": "tuple[tuple[str, str]]: sorted `(label_str, transformer)` pairs (no Targets).",
+        "build_name": "str: the member's `build_name` attribute.",
+        "build_number": "str: the member's `build_number` attribute.",
+        "version_defines": "File or None: the member's version defines file.",
+        "project_dir": "str: the member's project directory (`short_path`).",
+        "enable_impeller": "bool: whether the member enables Impeller.",
+        "defines": "tuple[str]: the member's `defines` attribute.",
+        "track_widget_creation": "bool: whether the member tracks widget creation.",
+        "env": "dict[str, str]: the member's `env` attribute.",
+        "env_inherit": "tuple[str]: the member's `env_inherit` attribute.",
+        "include_tags": "tuple[str]: the member's `include_tags` attribute.",
+        "exclude_tags": "tuple[str]: the member's `exclude_tags` attribute.",
+        "dart_test_yaml": "str: the member's `dart_test_yaml` mode.",
+        "dart_test_yaml_file": "File or None: the member's `dart_test_yaml_file`.",
+        "dart_test_yaml_json": "File or None: the member's converted `dart_test.yaml` JSON.",
+        "library_tags": "File: the member's extracted `@Tags` JSON file.",
+        "has_code_assets": "bool: whether the member has native code assets.",
+        "args": "tuple[str]: the member's `args` attribute.",
+        "shard_count": "int: the member's `shard_count` attribute.",
+        "data_runfiles": "runfiles: the member's `pubspec` and `data` files/runfiles (no Targets, lazy).",
+        "package_name": "str: the member's `package_name`.",
+        "lib_root": "str: the member's `lib_root`.",
+    },
+)
+
 def make_bootstrap_content(test_relative_import, golden_comparator_import = None, test_config_import = None):
     """Generate the per-test bootstrap Dart source.
 
@@ -275,6 +316,7 @@ _RESERVED_TEST_ENV_KEYS = [
     "FLUTTER_TEST_BRANCH_COVERAGE",
     "FLUTTER_TEST_DART_TEST_YAML",
     "FLUTTER_TEST_DART_TEST_YAML_MODE",
+    "FLUTTER_TEST_SUITES",
 ]
 
 def _declare_test_executable(ctx):
@@ -304,7 +346,8 @@ def make_test_artifacts(
         coverage_generated = None,
         snapshot_dir = None,
         dart_test_yaml = None,
-        dart_test_yaml_mode = None):
+        dart_test_yaml_mode = None,
+        suites_manifest = None):
     """The files one `flutter_tester` run executes.
 
     Args:
@@ -331,6 +374,8 @@ def make_test_artifacts(
             converted to (`FLUTTER_TEST_DART_TEST_YAML`), or None.
         dart_test_yaml_mode: `"report"` or `"apply"`, how the runner uses
             `dart_test_yaml`.
+        suites_manifest: Optional JSON File naming the member files of a
+            `flutter_test_group` (`FLUTTER_TEST_SUITES`), or None.
 
     Returns:
         A struct with `dill`, `base_dill`, `part`, `snapshot_dir`, `assets_dir`,
@@ -350,6 +395,7 @@ def make_test_artifacts(
         coverage_generated = coverage_generated,
         dart_test_yaml = dart_test_yaml,
         dart_test_yaml_mode = dart_test_yaml_mode,
+        suites_manifest = suites_manifest,
     )
 
 def make_test_selection(
@@ -450,6 +496,8 @@ def _base_runner_env(ctx, flutter_sdk_info, artifacts, selection):
     if getattr(artifacts, "dart_test_yaml", None) != None:
         env["FLUTTER_TEST_DART_TEST_YAML"] = runfiles_path(artifacts.dart_test_yaml, workspace_name)
         env["FLUTTER_TEST_DART_TEST_YAML_MODE"] = artifacts.dart_test_yaml_mode or "report"
+    if getattr(artifacts, "suites_manifest", None) != None:
+        env["FLUTTER_TEST_SUITES"] = runfiles_path(artifacts.suites_manifest, workspace_name)
     return env
 
 def _merge_user_env(ctx, env, user_env):
@@ -486,7 +534,7 @@ def _assemble_test_runfiles(ctx, tool, runtime_files, data, extra_files):
         runfiles = runfiles.merge(data_target[DefaultInfo].default_runfiles)
     return runfiles
 
-def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], extra_files = []):
+def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], extra_files = [], env_inherit = []):
     """Set up the shared `flutter_tester` run: executable, env and runfiles.
 
     The one implementation of the runner contract behind `flutter_test` and
@@ -509,6 +557,8 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         data: `data` targets whose runfiles join the test's.
         extra_files: Additional Files for the test runfiles (e.g. bundled
             native-asset libraries the manifest names).
+        env_inherit: Names of environment variables the test takes from the
+            environment of the `bazel` command.
 
     Returns:
         A struct with `executable` (the test executable File), `runfiles`
@@ -553,6 +603,8 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
         runtime_files.append(artifacts.coverage_generated)
     if getattr(artifacts, "dart_test_yaml", None) != None:
         runtime_files.append(artifacts.dart_test_yaml)
+    if getattr(artifacts, "suites_manifest", None) != None:
+        runtime_files.append(artifacts.suites_manifest)
     if artifacts.base_dill != None:
         runtime_files.append(artifacts.base_dill)
     if getattr(artifacts, "part", None) != None:
@@ -564,5 +616,5 @@ def flutter_test_runner(ctx, artifacts, selection, user_env = {}, data = [], ext
     return struct(
         executable = executable,
         runfiles = runfiles,
-        env = testing.TestEnvironment(env),
+        env = testing.TestEnvironment(env, inherited_environment = env_inherit) if env_inherit else testing.TestEnvironment(env),
     )

@@ -295,6 +295,11 @@
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr pubspec LABEL default=None
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr pubspec_srcs LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_test_assets rule
+@rules_flutter//flutter:defs.bzl flutter_test_group function [experimental]
+@rules_flutter//flutter:defs.bzl flutter_test_group kwarg data LABEL_LIST default=(none) [experimental]
+@rules_flutter//flutter:defs.bzl flutter_test_group kwarg tests LABEL_LIST mandatory [experimental]
+@rules_flutter//flutter:defs.bzl flutter_test_group param **kwargs [experimental]
+@rules_flutter//flutter:defs.bzl flutter_test_group param name mandatory [experimental]
 @rules_flutter//flutter:extensions.bzl android_model module_extension
 @rules_flutter//flutter:extensions.bzl android_model tag pin
 @rules_flutter//flutter:extensions.bzl android_model tag pin attr model LABEL mandatory

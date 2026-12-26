@@ -35,6 +35,7 @@ exports_files(
         "flutter_macos_registrant.bzl",
         "flutter_plist_merge.bzl",
         "flutter_test.bzl",
+        "flutter_test_group.bzl",
         "flutter_web_application.bzl",
         "flutter_windows_application.bzl",
         "swiftpm_swift_version.bzl",
@@ -1893,6 +1894,21 @@ bzl_library(
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
         "@rules_dart//dart/internal:import_check",
+        "@rules_dart//dart/internal:utils",
+    ],
+)
+
+bzl_library(
+    name = "flutter_test_group",
+    srcs = ["flutter_test_group.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":app_entrypoint",
+        ":flutter_kernel_module",
+        ":flutter_kernel_tools",
+        ":flutter_test_common",
+        "@bazel_skylib//rules:common_settings",
+        "@rules_dart//dart:utils",
         "@rules_dart//dart/internal:utils",
     ],
 )

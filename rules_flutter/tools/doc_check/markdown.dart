@@ -85,6 +85,12 @@ const Map<String, List<ForwardedRuleSpec>> defaultFlutterForwardedRules = {
       symbolName: 'flutter_test',
     ),
   ],
+  '//flutter:defs.bzl#flutter_test_group': [
+    ForwardedRuleSpec(
+      fileLabel: '//flutter/private:flutter_test_group.bzl',
+      symbolName: 'flutter_group_test',
+    ),
+  ],
   '//flutter:defs.bzl#flutter_integration_test': [
     ForwardedRuleSpec(
       fileLabel: '//flutter/private:flutter_integration_test_linux.bzl',

@@ -1869,7 +1869,8 @@ def _compile_flutter_entry_module(
         frontend_flags = [],
         native_assets = None,
         version_defines = None,
-        closure_root_files = None):
+        closure_root_files = None,
+        env = None):
     """Compiles one Flutter entry module against dependency outlines.
 
     Shared by the built-in test/app compiles below and the public custom-kernel
@@ -1883,7 +1884,7 @@ def _compile_flutter_entry_module(
     native-assets mapping, which the entry embeds as `frontend_server --native-assets` embeds it in a whole program.
     `version_defines` is an application's version defines File (`app_version_outputs`), read after its own.
     """
-    env = _with_version_defines(entry_dart_env(ctx), version_defines)
+    env = _with_version_defines(env if env != None else entry_dart_env(ctx), version_defines)
     dep_outline_closure = depset(
         order = "postorder",
         transitive = [k.transitive_koutlines for k in dep_kernels],
@@ -2160,6 +2161,223 @@ def compile_flutter_modular_test_kernel(
         whole_output = ctx.actions.declare_file(ctx.label.name + ".whole.dill")
         _link_flutter_test_entry_module(ctx, dep_kernels, entry, whole_output)
     return base_dill, used_part, whole_output
+
+def _member_own_sources(member):
+    """Returns deduplicated own `File`s compiled by a group member."""
+    own = []
+    seen = {}
+    if not member.main_in_library:
+        own.append(member.main_file)
+        seen[member.main_file] = True
+
+    # lint-allow: depset-flatten terminal: flutter_test_group compiles member sources
+    srcs = member.srcs.to_list() if type(member.srcs) == "depset" else member.srcs
+    for f in srcs:
+        if f == member.test_config_file or f in seen:
+            continue
+        seen[f] = True
+        own.append(f)
+    return own
+
+def _connected_member_components(own_files_by_member):
+    """Partitions member indices into connected components sharing any source file."""
+    n = len(own_files_by_member)
+    file_to_members = {}
+    for i in range(n):
+        for f in own_files_by_member[i]:
+            if f not in file_to_members:
+                file_to_members[f] = []
+            file_to_members[f].append(i)
+    visited = {}
+    components = []
+    for start in range(n):
+        if start in visited:
+            continue
+        visited[start] = True
+        queue = [start]
+        comp = []
+        for _ in range(n):
+            if not queue:
+                break
+            cur = queue.pop(0)
+            comp.append(cur)
+            for f in own_files_by_member[cur]:
+                for nxt in file_to_members.get(f, []):
+                    if nxt not in visited:
+                        visited[nxt] = True
+                        queue.append(nxt)
+        components.append(sorted(comp))
+    return components
+
+def compile_flutter_test_group_kernel(
+        ctx,
+        flutter_sdk_info,
+        tools,
+        bootstrap,
+        staged_comparator,
+        packages,
+        members,
+        output,
+        defines,
+        track_widget_creation = False,
+        member_packages = None):
+    """Compiles member sources as modules + outlines under the group's name, then compiles and links the group entry.
+
+    Each member `flutter_test` stays untouched on its own; members that share
+    any compiled source file (including one member's `main` in another's
+    `srcs`) are merged into one connected-component module so each library is
+    compiled exactly once. Unrelated members keep their own modules. The
+    shared `flutter_test_config.dart` is compiled once in the entry.
+
+    Args:
+      ctx: The `flutter_group_test` rule context.
+      flutter_sdk_info: `FlutterSdkInfo` from the active Flutter toolchain.
+      tools: Kernel tools struct from `required_flutter_kernel_tools`.
+      bootstrap: The generated `<name>_bootstrap.dart` File.
+      staged_comparator: Optional staged golden comparator File.
+      packages: Merged `DartPackageInfo` list across all members.
+      members: List of `FlutterTestSuiteInfo` structs.
+      output: The linked `.dill` File to produce.
+      defines: The members' shared `defines` list.
+      track_widget_creation: Whether the members track widget creation.
+      member_packages: Optional list of per-member merged `DartPackageInfo` lists.
+
+    Returns:
+      `(base_dill, used_part)`: the `base_dill` File (or None) and the `.part`
+      output File (or None).
+    """
+    extra_defines = ctx.attr._extra_dart_defines[BuildSettingInfo].value
+    sdk_defines = _toolchain_sdk_defines(ctx)
+
+    dep_infos = []
+    seen_info = {}
+    for member in members:
+        for info in member.dep_infos:
+            key = info.kernel_info.koutline or info.kernel_info.kmod
+            if key not in seen_info:
+                seen_info[key] = True
+                dep_infos.append(info)
+
+    dep_kernels = [info.kernel_info for info in dep_infos]
+    own_files_by_member = [_member_own_sources(member) for member in members]
+    components = _connected_member_components(own_files_by_member)
+
+    member_kernels = []
+    for comp in components:
+        comp_sources = []
+        seen_src = {}
+        comp_dep_infos = []
+        seen_dep = {}
+        comp_packages = []
+        seen_pkg = {}
+        for idx in comp:
+            member = members[idx]
+            for f in own_files_by_member[idx]:
+                if f not in seen_src:
+                    seen_src[f] = True
+                    comp_sources.append(struct(
+                        uri = app_main_location(member.package_name, member.lib_root, f).uri,
+                        file = f,
+                    ))
+            for info in member.dep_infos:
+                key = info.kernel_info.koutline or info.kernel_info.kmod
+                if key not in seen_dep:
+                    seen_dep[key] = True
+                    comp_dep_infos.append(info)
+            pkgs = member_packages[idx] if member_packages != None else packages
+            for pkg in pkgs:
+                if pkg.package_name and pkg.package_name not in seen_pkg:
+                    seen_pkg[pkg.package_name] = True
+                    comp_packages.append(pkg)
+        if not comp_sources:
+            continue
+
+        lead = members[comp[0]]
+        stem = "%s.m%d" % (ctx.label.name, comp[0])
+        member_kmod = ctx.actions.declare_directory(stem + ".kmod")
+        member_koutline, member_koutline_raw = _declare_outline(ctx, stem, ctx.label)
+        member_dep_kernels = [info.kernel_info for info in comp_dep_infos]
+        member_dep_outlines = depset(
+            order = "postorder",
+            transitive = [k.transitive_koutlines for k in member_dep_kernels],
+        )
+        member_dep_kmods = depset(
+            order = "postorder",
+            transitive = [k.transitive_kmods for k in member_dep_kernels],
+        )
+        member_cross_pkg = depset(
+            transitive = [k.cross_pkg_srcs for k in member_dep_kernels],
+        )
+        member_excluded_in = depset(
+            transitive = [k.closure_excluded for k in member_dep_kernels],
+        )
+        member_env = _with_version_defines(
+            struct(defines = list(lead.defines) + list(extra_defines), flagfile = None),
+            lead.version_defines,
+        )
+        member_flags = [TRACK_WIDGET_CREATION_FLAG] if lead.track_widget_creation else []
+        member_excluded = flutter_kernel_module_action(
+            ctx = ctx,
+            tools = tools,
+            module = struct(
+                sources = _entry_point_in_lib(comp_sources, comp_packages),
+                packages = (comp_packages, depset()) if comp_packages else [],
+                dep_kmods = member_dep_outlines,
+                output = member_kmod,
+                koutline = member_koutline_raw or member_koutline,
+                extra_inputs = member_cross_pkg,
+                closure_root_files = direct_dep_root_files(comp_dep_infos),
+                closure_excluded = member_excluded_in,
+                dep_library_digests = dep_library_digests(member_dep_kernels),
+            ),
+            options = _flutter_module_options(
+                member_env,
+                flutter_sdk_info.platform_kernel_dill,
+                True,
+                member_flags,
+                sdk_defines = sdk_defines,
+                embed_sources = True,
+            ),
+        )
+        if member_koutline_raw != None:
+            _publish_outline(ctx, member_koutline_raw, member_koutline)
+        member_kernels.append(struct(
+            kmod = member_kmod,
+            koutline = member_koutline,
+            transitive_kmods = depset(order = "postorder", direct = [member_kmod], transitive = [member_dep_kmods]),
+            transitive_koutlines = depset(order = "postorder", direct = [member_koutline], transitive = [member_dep_outlines]),
+            cross_pkg_srcs = member_cross_pkg,
+            closure_excluded = depset(direct = [member_excluded], transitive = [member_excluded_in]),
+            library_digests = None,
+        ))
+
+    first = members[0]
+    sources = [struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap)]
+    if staged_comparator != None:
+        sources.append(struct(uri = app_scheme_location(staged_comparator).uri, file = staged_comparator))
+    if first.test_config_file != None:
+        sources.append(struct(
+            uri = app_main_location(first.package_name, first.lib_root, first.test_config_file).uri,
+            file = first.test_config_file,
+        ))
+
+    all_kernels = dep_kernels + member_kernels
+    entry = _compile_flutter_entry_module(
+        ctx,
+        tools,
+        sources,
+        packages,
+        all_kernels,
+        ctx.label.name + ".flutter_entry.kmod",
+        flutter_sdk_info.platform_kernel_dill,
+        [TRACK_WIDGET_CREATION_FLAG] if track_widget_creation else [],
+        version_defines = first.version_defines,
+        closure_root_files = direct_dep_root_files(dep_infos) + [k.koutline for k in member_kernels],
+        env = struct(defines = list(defines) + list(extra_defines), flagfile = None),
+    )
+    part = _shared_test_part(ctx, dep_infos)
+    part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
+    return _link_flutter_test_entry_module(ctx, all_kernels, entry, output, part = part, part_output = part_output)
 
 def flutter_closure_tracked(ctx):
     """Whether the closure of `module_deps_of(ctx)` holds `flutter`, and if so whether it tracks widget creation.

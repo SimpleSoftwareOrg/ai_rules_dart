@@ -104,6 +104,7 @@ load(
 )
 load(
     "//flutter/private:flutter_test_common.bzl",
+    _FlutterTestSuiteInfo = "FlutterTestSuiteInfo",
     _can_bootstrap = "can_bootstrap",
     _find_test_config = "find_test_config",
     _flutter_test_bootstrap_action = "flutter_test_bootstrap_action",
@@ -215,6 +216,9 @@ def _flutter_test_sources(ctx, closure):
         staged_comparator = staged_comparator,
         packages = packages,
         closure = closure,
+        test_import = test_import,
+        main_in_library = entry_point != None,
+        test_config = test_config,
     )
 
 def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
@@ -248,6 +252,7 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
         whole_kernel_dill = whole_kernel_dill,
         base_dill = base_dill,
         part = part,
+        version_defines = version_defines,
     )
 
 _NO_TEST_ASSETS = Label("//flutter/private:no_test_assets")
@@ -434,9 +439,10 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
         runfiles = runner.runfiles,
         env = runner.env,
         library_tags = library_tags,
+        dart_test_yaml = dart_test_yaml,
     )
 
-def _flutter_test_providers(ctx, sources, artifacts, runner):
+def _flutter_test_providers(ctx, sources, artifacts, runner, native_assets):
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
         source_attributes = ["srcs", "main"],
@@ -464,6 +470,54 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
             executable = runner.executable,
             files = depset([runner.executable] + generated_dart_srcs),
             runfiles = runner.runfiles,
+        ),
+        _FlutterTestSuiteInfo(
+            test_import = sources.test_import,
+            main_in_library = sources.main_in_library,
+            main_file = ctx.file.main,
+            srcs = depset(transitive = [s[DefaultInfo].files for s in ctx.attr.srcs]),
+            test_config_file = sources.test_config,
+            dep_infos = tuple([
+                dep[FlutterKernelModuleInfo]
+                for dep in module_deps_of(ctx)
+                if FlutterKernelModuleInfo in dep
+            ]),
+            transitive_packages = depset(transitive = [
+                dep[DartInfo].transitive_packages
+                for dep in module_deps_of(ctx)
+                if DartInfo in dep
+            ]),
+            language_version = ctx.attr.language_version,
+            has_flutter_test = sources.staged_comparator != None,
+            snapshot_dir = artifacts.snapshot_dir,
+            flutter_assets = artifacts.flutter_assets,
+            pubspec = ctx.file.pubspec,
+            pubspec_srcs = depset(transitive = [s[DefaultInfo].files for s in ctx.attr.pubspec_srcs]),
+            asset_transformers = tuple(sorted([(str(k.label), v) for k, v in ctx.attr.asset_transformers.items()])),
+            build_name = ctx.attr.build_name,
+            build_number = ctx.attr.build_number,
+            version_defines = artifacts.version_defines,
+            project_dir = _project_dir(ctx),
+            enable_impeller = ctx.attr.enable_impeller,
+            defines = tuple(ctx.attr.defines),
+            track_widget_creation = ctx.attr.track_widget_creation,
+            env = ctx.attr.env,
+            env_inherit = tuple(getattr(ctx.attr, "env_inherit", [])),
+            include_tags = tuple(ctx.attr.include_tags),
+            exclude_tags = tuple(ctx.attr.exclude_tags),
+            dart_test_yaml = ctx.attr.dart_test_yaml,
+            dart_test_yaml_file = ctx.file.dart_test_yaml_file,
+            dart_test_yaml_json = runner.dart_test_yaml,
+            library_tags = runner.library_tags,
+            has_code_assets = native_assets.any,
+            args = tuple(getattr(ctx.attr, "args", [])),
+            shard_count = getattr(ctx.attr, "shard_count", 1),
+            data_runfiles = ctx.runfiles(
+                files = [ctx.file.pubspec] if ctx.file.pubspec else [],
+                transitive_files = depset(transitive = [d[DefaultInfo].files for d in ctx.attr.data]),
+            ).merge_all([d[DefaultInfo].default_runfiles for d in ctx.attr.data]),
+            package_name = ctx.attr.package_name,
+            lib_root = sources.lib_root,
         ),
         runner.env,
         instrumented_files_info,
@@ -542,11 +596,12 @@ def _flutter_test_impl(ctx):
         whole_kernel_dill = kernel.whole_kernel_dill,
         base_dill = kernel.base_dill,
         part = kernel.part,
+        version_defines = kernel.version_defines,
         snapshot_dir = _test_snapshot_dir(ctx),
         flutter_assets = _flutter_test_assets(ctx, flutter_sdk_info, native_assets),
     )
     runner = _flutter_test_run(ctx, artifacts, native_assets, sources)
-    return _flutter_test_providers(ctx, sources, artifacts, runner)
+    return _flutter_test_providers(ctx, sources, artifacts, runner, native_assets)
 
 # flutter_test takes the compilation attrs plus the asset-bundle attrs: the
 # pubspec says what the test's flutter_assets/ tree holds (Material widgets

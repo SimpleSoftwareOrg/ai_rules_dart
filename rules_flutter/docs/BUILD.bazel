@@ -173,6 +173,13 @@ starlark_doc_extract(
 )
 
 starlark_doc_extract(
+    name = "flutter_test_group_rule.doc_extract",
+    src = "//flutter/private:flutter_test_group.bzl",
+    symbol_names = ["flutter_group_test"],
+    deps = ["//flutter/private:flutter_test_group"],
+)
+
+starlark_doc_extract(
     name = "flutter_integration_test_rule.doc_extract",
     src = "//flutter/private:flutter_integration_test.bzl",
     symbol_names = ["flutter_integration_test"],
@@ -313,6 +320,7 @@ filegroup(
         ":flutter_macos_registrant_rule.doc_extract",
         ":flutter_macos_rules.doc_extract",
         ":flutter_plist_merge_rules.doc_extract",
+        ":flutter_test_group_rule.doc_extract",
         ":flutter_test_rule.doc_extract",
         ":flutter_web_rules.doc_extract",
         ":flutter_windows_rules.doc_extract",

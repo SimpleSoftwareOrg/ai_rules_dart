@@ -881,6 +881,11 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `pub_packages` (attribute)
   - `pubspec` (attribute)
   - `pubspec_srcs` (attribute)
+- `flutter_test_group` (macro or function) **experimental**
+  - `name` (parameter)
+  - `**kwargs`: the other attributes of rule `flutter_group_test`
+    - `data` (attribute)
+    - `tests` (attribute) **experimental**
 
 ### `@rules_flutter//flutter:extensions.bzl`
 

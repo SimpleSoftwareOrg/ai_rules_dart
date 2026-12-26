@@ -1,0 +1,309 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_test", "flutter_test_group")
+
+_DEPS = [
+    "@deps//:flutter",
+    "@deps//:flutter_test",
+]
+
+[
+    flutter_test(
+        name = "t_" + name,
+        package_name = "test_group_e2e",
+        size = "small",
+        data = ["pubspec.yaml"],
+        main = "test/%s_test.dart" % name,
+        tags = ["manual"],
+        deps = _DEPS,
+    )
+    for name in [
+        "dirty",
+        "clean",
+        "exact",
+        "ok_a",
+        "ok_c",
+        "fail",
+        "exit0",
+        "exit1",
+        "crash",
+        "hang_async",
+        "hang_sync",
+        "empty",
+        "skip_one",
+        "skip_all",
+        "skip_group",
+        "late_err_a",
+        "slow_ok_b",
+        "plain_http_a",
+        "plain_http_b",
+        "custom_gold",
+        "default_gold_check",
+        "setupall_fail",
+        "surface_dirty",
+        "surface_check",
+        "widget_http_a",
+        "widget_http_b",
+        "widget_http_setupall_override",
+        "widget_http_main_override",
+        "mixed_unit_before",
+        "mixed_unit_after",
+        "dirty_all",
+        "probe_state",
+    ]
+]
+
+# Two tests with the same helper in `srcs`.
+[
+    flutter_test(
+        name = "t_helped_" + name,
+        package_name = "test_group_e2e",
+        size = "small",
+        srcs = ["test/helper.dart"],
+        data = ["pubspec.yaml"],
+        main = "test/helped_%s_test.dart" % name,
+        tags = ["manual"],
+        deps = _DEPS,
+    )
+    for name in [
+        "a",
+        "b",
+    ]
+]
+
+flutter_test_group(
+    name = "g_helped",
+    size = "small",
+    tests = [
+        ":t_helped_a",
+        ":t_helped_b",
+        ":t_ok_a",
+    ],
+)
+
+# The files of a group run in the order of `tests`, and these checks depend on it.
+flutter_test_group(
+    name = "g_happy",
+    size = "small",
+    tests = [
+        # do not sort
+        ":t_dirty",
+        ":t_clean",
+        ":t_exact",
+    ],
+)
+
+flutter_test_group(
+    name = "g_normal_fail",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_fail",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_exit0",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_exit0",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_exit1",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_exit1",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_crash",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_crash",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_hang_async",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_hang_async",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_hang_sync",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_hang_sync",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_empty",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_empty",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_skip",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_skip_one",
+        ":t_skip_all",
+        ":t_skip_group",
+        ":t_ok_a",
+    ],
+)
+
+flutter_test_group(
+    name = "g_late_err",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        ":t_late_err_a",
+        ":t_slow_ok_b",
+    ],
+)
+
+flutter_test_group(
+    name = "g_plain_http",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        ":t_plain_http_a",
+        ":t_plain_http_b",
+    ],
+)
+
+flutter_test_group(
+    name = "g_file_gold",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        ":t_custom_gold",
+        ":t_default_gold_check",
+    ],
+)
+
+flutter_test_group(
+    name = "g_setupall_fail",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_setupall_fail",
+        ":t_ok_c",
+    ],
+)
+
+flutter_test_group(
+    name = "g_surface_seed",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_surface_dirty",
+        ":t_surface_check",
+    ],
+)
+
+flutter_test_group(
+    name = "g_widget_http",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_widget_http_a",
+        ":t_widget_http_b",
+    ],
+)
+
+flutter_test_group(
+    name = "g_widget_http_setupall",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_widget_http_setupall_override",
+        ":t_widget_http_a",
+    ],
+)
+
+flutter_test_group(
+    name = "g_widget_http_main_override",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_widget_http_a",
+        ":t_widget_http_main_override",
+    ],
+)
+
+flutter_test_group(
+    name = "g_mixed",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_mixed_unit_before",
+        ":t_widget_http_a",
+        ":t_mixed_unit_after",
+        ":t_widget_http_b",
+    ],
+)
+
+flutter_test_group(
+    name = "g_probe_first",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_probe_state",
+        ":t_ok_a",
+    ],
+)
+
+flutter_test_group(
+    name = "g_probe_after_dirty",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_dirty_all",
+        ":t_probe_state",
+    ],
+)

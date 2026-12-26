@@ -162,6 +162,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_test`](defs.md#flutter_test) | macro | `@rules_flutter//flutter:defs.bzl` | Runs Flutter widget tests using the flutter_tester runtime. |
 | [`flutter_test_assets`](defs.md#flutter_test_assets) | rule | `@rules_flutter//flutter:defs.bzl` | Bundles the debug `flutter_assets/` tree `flutter_test` runs with, once, for tests to share via `flutter_test.test_assets` or `--@rules_flutter//flutter:test_assets=<this target>`. |
 | [`flutter_test_bootstrap`](utils.md#flutter_test_bootstrap) | function | `@rules_flutter//flutter:utils.bzl` | Write the bootstrap library a prebuilt test kernel is compiled from. |
+| [`flutter_test_group`](defs.md#flutter_test_group) | macro (experimental) | `@rules_flutter//flutter:defs.bzl` | Runs the files of several `flutter_test` targets in one `flutter_tester` process. |
 | [`flutter_toolchain`](toolchain.md#flutter_toolchain) | rule | `@rules_flutter//flutter:toolchain.bzl` | Defines a Flutter SDK toolchain. |
 | [`flutter_web_app`](web.md#flutter_web_app) | macro | `@rules_flutter//flutter:web.bzl` | Builds a Flutter web application from the project's `pubspec.yaml` and `web/`. |
 | [`flutter_web_bundle`](web.md#flutter_web_bundle) | macro | `@rules_flutter//flutter:web.bzl` | Builds a Flutter web application (WASM or JS) with all deployment artifacts. |
