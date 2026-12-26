@@ -97,6 +97,11 @@ check "not a label: skipped" test "$(calls "issue create")" -eq 0
 check "not a label: said" grep -Fq "not a test label, skipped" "$work/out"
 report '[]' '[{"label": "@@rules_x+//p/q:t_test", "rules": ["failed: TIMEOUT"], "run": "run 1, shard 2, attempt 1", "log": "x"}]'
 check "an external label is one" test "$(calls "issue create")" -eq 1
+report '[]' '[{"label": "//a:bad_analysis", "rules": ["failed: ANALYSIS_FAILURE"], "run": "analysis", "log": "Error in fail: boom"}]'
+check "an analysis failure opens an issue for the target" grep -Fq -- "--title Flake sweep: //a:bad_analysis --label flake-sweep" "$work/calls"
+check "an analysis failure records its rule" grep -Fq -- '- `failed: ANALYSIS_FAILURE`' "$work/bodies"
+check "an analysis failure records its place" grep -Fq -- "The end of the log of analysis:" "$work/bodies"
+check "an analysis failure records its traceback" grep -Fxq -- "Error in fail: boom" "$work/bodies"
 
 # --run: the run's sweep artifacts, and nothing else of it.
 echo '{"head_sha": "1111111111111111111111111111111111111111", "conclusion": "success"}' >"$work/run"

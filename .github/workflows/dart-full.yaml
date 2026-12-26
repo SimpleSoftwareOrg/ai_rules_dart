@@ -635,6 +635,7 @@ jobs:
             shift
             set +e
             bazel test //... \
+              --keep_going \
               --flaky_test_attempts=1 \
               --runs_per_test=10 \
               --runs_per_test_detects_flakes \

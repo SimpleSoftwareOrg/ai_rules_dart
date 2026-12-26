@@ -66,6 +66,7 @@ for pair in "$ci:flake-sweep:flake-sweep-push-report-part-" "$full:flake-sweep-n
   block="$(job "$f" "$j")"
   grep -q 'flake_sweep_check.py .*--report "$RUNNER_TEMP/flake-report"' <<<"$block" || bad "$j: no flake_sweep_check.py --report"
   grep -B3 'flake_sweep_check.py' <<<"$block" | grep -q 'if: ${{ !cancelled() }}' || bad "$j: the check does not run after a red sweep"
+  grep -q -- '--keep_going' <<<"$block" || bad "$j: missing --keep_going"
   grep -q "name: $art" <<<"$block" || bad "$j: no artifact $art"
   grep -q "test(\"^flake-sweep-\[a-z\]+-report(-part-\[0-9\]+)?\$\")" "$here/flake_sweep_issue.sh" || bad "flake_sweep_issue.sh downloads other artifacts"
 done
