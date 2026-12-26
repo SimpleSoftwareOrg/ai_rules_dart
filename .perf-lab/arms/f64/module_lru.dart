@@ -1,0 +1,189 @@
+// The modules a module-compiler worker keeps, as a least-recently-used cache
+// bounded by a memory budget (see `_ModuleState` in `module_compiler.dart`),
+// and the requests that say which modules are being edited.
+//
+// Neither holds a front-end type, so a test can drive them alone: what they
+// decide is which module comes, which goes for it, and what a module costs
+// is the caller's estimate, in bytes.
+import 'dart:collection';
+
+/// One kept module: what the cache holds for an id, and what it costs.
+typedef LruEntry<V> = ({V value, int bytes});
+
+/// Modules by id, least recently used first, within [budgetBytes].
+///
+/// A module taken out with [take] is the one in use: it is not in the cache
+/// while the request compiles, and [put] puts it back as the most recently
+/// used. [put] drops modules while the sum of what they cost is over the
+/// budget, but keeps [atLeast] of them: first those that nobody has edited, be
+/// it the one just put back, then the least recently used. With a
+/// [budgetBytes] of 0 or less the cache keeps one module, as the worker did
+/// before it had a budget.
+class ModuleLru<V> {
+  ModuleLru(this.budgetBytes, {int atLeast = 1})
+    : atLeast = budgetBytes > 0 ? atLeast : 1;
+
+  final int budgetBytes;
+
+  /// How many modules the cache keeps whatever they cost.
+  final int atLeast;
+  final LinkedHashMap<String, LruEntry<V>> _entries = LinkedHashMap();
+  final Set<String> _unedited = {};
+  int _total = 0;
+
+  /// The ids kept, least recently used first.
+  Iterable<String> get keys => _entries.keys;
+
+  /// Unedited ids kept, least recently used first.
+  Iterable<String> get uneditedKeys => _entries.keys.where(_unedited.contains);
+
+  /// Ids in eviction order: unedited modules go before edited ones.
+  Iterable<String> get evictionOrder => [
+    ...uneditedKeys,
+    ..._entries.keys.where((id) => !_unedited.contains(id)),
+  ];
+
+  /// Whether [id] is kept from its first compile and has not been edited yet.
+  bool isUnedited(String id) => _unedited.contains(id);
+
+  bool get isEmpty => _entries.isEmpty;
+
+  int get length => _entries.length;
+
+  /// What the kept modules cost, summed.
+  int get totalBytes => _total;
+
+  /// Whether the cache keeps the module [id].
+  bool contains(String id) => _entries.containsKey(id);
+
+  /// What the kept module [id] costs, or 0.
+  int bytesOf(String id) => _entries[id]?.bytes ?? 0;
+
+  /// Removes and returns the module [id], if kept.
+  LruEntry<V>? take(String id) {
+    final LruEntry<V>? entry = _entries.remove(id);
+    _unedited.remove(id);
+    if (entry != null) _total -= entry.bytes;
+    return entry;
+  }
+
+  /// Drops the module [id], if kept.
+  void remove(String id) => take(id);
+
+  /// Keeps [value] as the module [id], the most recently used, costing
+  /// [bytes]. Returns the ids dropped to stay within the budget, unedited
+  /// modules first and then least recently used first.
+  List<String> put(String id, V value, int bytes, {bool unedited = false}) {
+    take(id);
+    _entries[id] = (value: value, bytes: bytes);
+    if (unedited) _unedited.add(id);
+    _total += bytes;
+    final dropped = <String>[];
+    while (_entries.length > atLeast && _over) {
+      final String victim = _unedited.isNotEmpty
+          ? _entries.keys.firstWhere(_unedited.contains)
+          : _entries.keys.first;
+      take(victim);
+      dropped.add(victim);
+    }
+    return dropped;
+  }
+
+  bool get _over => budgetBytes <= 0 || _total > budgetBytes;
+}
+
+/// The last request of each module, which tells a module that is being edited
+/// from one a build compiles once.
+///
+/// A state of a module's own costs memory, and more time than a compile on the
+/// shared state, so it pays only when the module's next request finds it. A
+/// clean build asks for each module once, and an edit of a dependency changes
+/// the key of every module above it: neither is worth a state.
+class ModuleEdits {
+  /// The requests remembered, the oldest forgotten first.
+  static const _maxModules = 4096;
+
+  final LinkedHashMap<String, ({String key, int at, int bytes})> _last =
+      LinkedHashMap();
+  final Set<String> _evicted = {};
+
+  /// The modules edited since their key last changed.
+  final Set<String> _edited = {};
+  int _requests = 0;
+
+  /// Notes a request for the module [id], which depends on [key] and its own
+  /// sources, and returns whether a state of its own is worth keeping in
+  /// [kept]; the modules that have to go for it are [ModuleLru.remove]d and
+  /// added to [dropped].
+  ///
+  /// It is when the module's request before had the same key, so nothing but
+  /// its own sources changed since, and when there is room for what it costs:
+  /// what it cost last ([setCost]), or else [estimate]; [ModuleLru.atLeast]
+  /// modules always have room, unless [evicted]. Room is made only from
+  /// modules nobody asked for since that request. Else, edits that take turns
+  /// between more modules than fit would each drop the state the next one
+  /// needs, and every compile would start over.
+  ///
+  /// Where [keepAtNewKey] says so, a module kept because it was being edited is
+  /// also worth keeping when its key changes, once: somebody is likely to go on
+  /// editing it. A second new key without an edit between says otherwise.
+  bool request(
+    String id,
+    String key,
+    int estimate,
+    ModuleLru<Object?> kept,
+    List<String> dropped, {
+    bool Function()? keepAtNewKey,
+  }) {
+    final ({int at, int bytes, String key})? before = _last.remove(id);
+    final int bytes = before?.bytes ?? 0;
+    _last[id] = (key: key, at: ++_requests, bytes: bytes);
+    if (_last.length > _maxModules) {
+      final String oldest = _last.keys.first;
+      _last.remove(oldest);
+      _evicted.remove(oldest);
+      _edited.remove(oldest);
+    }
+    if (before == null || before.key != key) {
+      return _edited.remove(id) &&
+          kept.contains(id) &&
+          (keepAtNewKey?.call() ?? false);
+    }
+    if (kept.contains(id)) {
+      _edited.add(id);
+      return true;
+    }
+    final bool evicted = _evicted.contains(id);
+    final cost = bytes > 0 ? bytes : estimate;
+    final goes = <String>[];
+    int room = kept.budgetBytes - kept.totalBytes;
+    for (final String other in kept.evictionOrder) {
+      if (!evicted &&
+          (room >= cost || kept.length - goes.length < kept.atLeast)) {
+        break;
+      }
+      if (!kept.isUnedited(other) && (_last[other]?.at ?? 0) > before.at) {
+        return false;
+      }
+      goes.add(other);
+      room += kept.bytesOf(other);
+    }
+    goes.forEach(kept.remove);
+    dropped.addAll(goes);
+    _evicted.remove(id);
+    _edited.add(id);
+    return true;
+  }
+
+  /// Notes that the worker dropped the module [id] because its process had
+  /// grown too big: the next time it is let in only in place of all the
+  /// others.
+  void evicted(String id) => _evicted.add(id);
+
+  /// Notes that the module [id] costs [bytes] to keep.
+  void setCost(String id, int bytes) {
+    if (_last[id] case (:final key, :final at, bytes: _)) {
+      _last[id] = (key: key, at: at, bytes: bytes);
+    }
+  }
+}
