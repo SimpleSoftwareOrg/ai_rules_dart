@@ -2249,6 +2249,20 @@ int first((int, int) pair) {
             expect(state(lines[6]), 'module-fresh');
           });
 
+          test('go all when no fewer will do', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+                ('kmidb', '150'),
+                ('khuge', '50'),
+              ],
+            );
+            expect(lines.last, contains(' room=2 '));
+          });
+
           test('stay when the shared state can go instead', () async {
             final List<String> lines = await edits(
               [cap],
@@ -2266,18 +2280,20 @@ int first((int, int) pair) {
             expect(state(lines[6]), 'fresh');
           });
 
-          test('stay for a small one', () async {
+          test('stay for a small one, and it for them', () async {
             final List<String> lines = await edits(
               [cap],
               [
                 ('khuge', '50'),
                 ('khuge', '250'),
                 ('kone', '50'),
+                ('kone', '50'),
                 ('khuge', '50'),
+                ('kone', '50'),
               ],
             );
             expect(lines.where(madeRoom), isEmpty);
-            expect(state(lines.last), 'module-kept');
+            expect(lines.skip(4).map(state), ['module-kept', 'module-kept']);
           });
 
           test('come back only where they fit', () async {
@@ -2316,6 +2332,47 @@ int first((int, int) pair) {
             expect(lines.map(madeRoom), [
               for (var i = 0; i < 6; i++) i == 3 || i == 5,
             ]);
+          });
+
+          test('go when what a collection found leaves too little', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+                ('kmidb', '150'),
+                // 29.9 bytes for each byte of source: at 29 both would fit.
+                ('kmida', '400,299'),
+                // The most that was found counts.
+                ('kmidb', '400,60'),
+                ('kmida', '250'),
+              ],
+              otherOption: 6,
+            );
+            expect(lines.map(collected), [
+              for (var i = 0; i < 7; i++) i == 4 || i == 5,
+            ]);
+            expect(lines.getRange(4, 6).where(dropped), isEmpty);
+            expect(lines.map(madeRoom), [
+              for (var i = 0; i < 7; i++) i == 3 || i == 6,
+            ]);
+          });
+
+          test('stay when a collection found a shared state too', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmida', '50'),
+                ('kmida', '400,290'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+              ],
+            );
+            expect(lines.map(collected), [for (var i = 0; i < 5; i++) i == 2]);
+            expect(lines.where(madeRoom), isEmpty);
+            expect(state(lines.last), 'module-kept');
           });
 
           test('go at the limits without the cap', () async {
