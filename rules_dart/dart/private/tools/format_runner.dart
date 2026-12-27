@@ -345,7 +345,7 @@ class _Recall {
   /// path of each, by staged path ([_openFiles]).
   final Map<String, String> unstaged = {};
 
-  /// Bazel's digest of each file to check, by staged path.
+  /// The digest that Bazel sent for each file to check, by staged path.
   final Map<String, Uint8List> sent = {};
   int fileCount = 0;
   String stamp = '?';
@@ -353,9 +353,17 @@ class _Recall {
   /// Whether every file is clean, so that nothing was laid out.
   bool allClean = false;
 
-  /// Remembers [path] as clean with the bytes [content] is the SHA-256 of.
-  void found(String path, Uint8List? content) {
-    if (content != null) memory.put(path, content, setting: setting);
+  /// The digest that Bazel sent for the file at [path], if it is that of
+  /// [bytes], which this process read. Null says that nothing may be remembered
+  /// of them: the file was saved in between, or its digest says nothing.
+  Uint8List? digestOf(String path, Uint8List bytes) {
+    final Uint8List? digest = sent[path];
+    return isAsSent(digest, bytes) ? digest : null;
+  }
+
+  /// Remembers [path] as clean with the bytes that [digest] names, if any.
+  void found(String path, Uint8List? digest) {
+    if (digest != null) memory.put(path, digest, setting: setting);
   }
 
   /// [layout] without the files [memory] holds as clean in this setting; null
@@ -369,6 +377,21 @@ class _Recall {
       sentInputs,
       parsed.stamp,
     );
+    final Set<String> checked = checkedPaths(layout);
+    // The first file of a short path is the one laid out.
+    final pathOf = <String, String>{};
+    for (final LayoutFile f in layout.files) {
+      if (!f.isExternal) pathOf.putIfAbsent('src/${f.shortPath}', () => f.path);
+    }
+    final List<String> listed = _listedFiles(parsed.manifest);
+    final own = <({String line, String path, String staged})>[];
+    for (final line in listed) {
+      final String? path = pathOf[line];
+      if (path == null || !checked.contains(path)) continue;
+      final String staged = _join(parsed.project, line);
+      own.add((line: line, path: path, staged: staged));
+      if (inputs[path] case final Uint8List digest) sent[staged] = digest;
+    }
     final LayoutManifest? read = readBesideChecked(layout);
     if (read == null) return layout;
     setting = formatSetting(
@@ -389,28 +412,16 @@ class _Recall {
     );
     final String? known = setting;
     if (known == null) return layout;
-    final Set<String> checked = checkedPaths(layout);
-    // The first file of a short path is the one laid out.
-    final pathOf = <String, String>{};
-    for (final LayoutFile f in layout.files) {
-      if (!f.isExternal) pathOf.putIfAbsent('src/${f.shortPath}', () => f.path);
-    }
     // By staged place: a second file of the same short path must not be staged
     // where the first is written.
     final leftOut = <String>{};
-    final List<String> listed = _listedFiles(parsed.manifest);
-    for (final line in listed) {
-      final String? path = pathOf[line];
-      if (path == null || !checked.contains(path)) continue;
-      final String staged = _join(parsed.project, line);
-      if (sentDigest(inputs[path]) case final Uint8List digest) {
-        sent[staged] = digest;
-        if (memory.isClean(staged, digest, setting: known) &&
-            File(path).existsSync()) {
-          clean.add(staged);
-          leftOut.add(line);
-          continue;
-        }
+    for (final (:line, :path, :staged) in own) {
+      if (sent[staged] case final Uint8List digest
+          when memory.isClean(staged, digest, setting: known) &&
+              File(path).existsSync()) {
+        clean.add(staged);
+        leftOut.add(line);
+        continue;
       }
       if (!mode.inProcess) {
         unstaged[staged] = path;
@@ -717,27 +728,20 @@ class _FormatSession {
           ? null
           : recall?.setting;
       // Clean in another setting that gave this file the same options.
-      bool isClean(Uint8List content) {
-        if (memory == null || !memory.isClean(path, content, options: known)) {
-          return false;
-        }
-        memory.put(path, content, setting: setting, options: known);
-        recall?.clean.add(path);
-        return true;
-      }
-
-      if (recall?.sent[path] case final Uint8List sent when isClean(sent)) {
+      if (recall?.sent[path] case final Uint8List digest
+          when memory!.isClean(path, digest, options: known)) {
+        memory.put(path, digest, setting: setting, options: known);
+        recall!.clean.add(path);
         continue;
       }
       try {
         final String text;
-        Uint8List? content;
-        if (memory == null) {
+        Uint8List? digest;
+        if (recall == null) {
           text = file.readAsStringSync();
         } else {
           final Uint8List bytes = file.readAsBytesSync();
-          content = sha256Of(bytes);
-          if (isClean(content)) continue;
+          digest = recall.digestOf(path, bytes);
           text = _decode(bytes, file);
         }
         final String? probe = _probeForSdkOverride(text, sdkLanguageVersion);
@@ -751,8 +755,8 @@ class _FormatSession {
           outBuf.writeln('Changed ${file.path}');
           changedCount++;
           memory?.remove(path);
-        } else if (content != null) {
-          memory?.put(path, content, setting: setting, options: known);
+        } else if (digest != null) {
+          memory?.put(path, digest, setting: setting, options: known);
         }
       } on FormatterException catch (err) {
         errBuf.writeln(err.message(color: false));
@@ -1069,11 +1073,12 @@ int? _runSubprocessFallback(_FallbackRequest request, _Recall? recall) {
   return 0;
 }
 
-/// The files of [chunk] that `dart format` has to check, each with the
-/// SHA-256 of its bytes, or null for one that cannot be remembered.
+/// The files of [chunk] that `dart format` has to check, each with the digest
+/// that Bazel sent for it, or null for one that cannot be remembered.
 ///
 /// `dart format` reads a file after this process did. So that it reads the
-/// bytes the SHA-256 is of, those bytes are staged and not a link to the file.
+/// bytes that were compared with the digest, those are staged and not a link to
+/// the file.
 Map<String, Uint8List?> _openFiles(List<String> chunk, _Recall? recall) {
   final open = <String, Uint8List?>{};
   final folders = <String>{};
@@ -1092,14 +1097,8 @@ Map<String, Uint8List?> _openFiles(List<String> chunk, _Recall? recall) {
       Link(path).createSync(File(source).absolute.path);
       continue;
     }
-    final Uint8List content = sha256Of(bytes);
-    if (recall.memory.isClean(path, content, setting: recall.setting)) {
-      recall.clean.add(path);
-      open.remove(path);
-      continue;
-    }
     staged.writeAsBytesSync(bytes);
-    open[path] = content;
+    open[path] = recall.digestOf(path, bytes);
   }
   return open;
 }

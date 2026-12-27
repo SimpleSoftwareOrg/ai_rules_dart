@@ -1093,9 +1093,12 @@ class _Package {
   /// More files of the package, exec path and short path.
   final List<(String, String)> more = [];
 
-  /// What Bazel sends for a file instead of its SHA-256; null sends an empty
-  /// digest.
+  /// What Bazel sends for a file instead of its digest; null sends an empty
+  /// one.
   final Map<String, String?> sent = {};
+
+  /// Bazel's `--digest_function`.
+  Uint8List Function(Uint8List bytes) digestFunction = sha256Of;
 
   /// Whether Bazel sends anything at all.
   bool digests = true;
@@ -1118,8 +1121,11 @@ class _Package {
     write(short, text);
   }
 
-  static String hex(List<int> bytes) =>
-      [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')].join();
+  /// The digest of [bytes] as Bazel sends it.
+  String digestOf(Uint8List bytes) => [
+    for (final int b in digestFunction(bytes))
+      b.toRadixString(16).padLeft(2, '0'),
+  ].join();
 
   ({List<String> args, Map<String, Uint8List> inputs}) request() {
     final List<String> files = [...sources, ...options];
@@ -1148,17 +1154,17 @@ class _Package {
       for (final f in files) {
         final String? digest = sent.containsKey(f)
             ? sent[f]
-            : hex(sha256Of(File(path(f)).readAsBytesSync()));
+            : digestOf(File(path(f)).readAsBytesSync());
         inputs[path(f)] = utf8.encode(digest ?? '');
       }
       for (final (path, _) in more) {
-        inputs[path] = utf8.encode(hex(sha256Of(File(path).readAsBytesSync())));
+        inputs[path] = utf8.encode(digestOf(File(path).readAsBytesSync()));
       }
       // Bazel names the file of the arguments after the stamp.
       File('$root/stamp-0.params').writeAsStringSync(sources.join());
       for (final f in ['layout', 'manifest', 'stamp-0.params']) {
         inputs['$root/$f'] = utf8.encode(
-          hex(sha256Of(File('$root/$f').readAsBytesSync())),
+          digestOf(File('$root/$f').readAsBytesSync()),
         );
       }
     }
@@ -1375,9 +1381,7 @@ void _memoryTests(String dart, bool inProcess) {
 
   test('no file that vanished', () async {
     await package.check(memory, remembered: 0);
-    package.sent['pkg/lib/b.dart'] = _Package.hex(
-      sha256Of(utf8.encode(_clean)),
-    );
+    package.sent['pkg/lib/b.dart'] = package.digestOf(utf8.encode(_clean));
     File(package.path('pkg/lib/b.dart')).deleteSync();
     for (var i = 0; i < 2; i++) {
       await package.check(
@@ -1426,43 +1430,53 @@ void _memoryTests(String dart, bool inProcess) {
     );
   });
 
-  test('nothing by a digest that is missing, empty or not SHA-256', () async {
+  test('no file with a digest that is missing, empty or unknown', () async {
     package.digests = false;
     await package.check(memory, remembered: 0);
-    await package.check(memory, remembered: inProcess ? 3 : 0);
-    memory = FormatMemory();
+    await package.check(memory, remembered: 0);
     package
       ..digests = true
       ..sdkDigest = null;
     await package.check(memory, remembered: 0);
     await package.check(memory, remembered: inProcess ? 3 : 0);
-    // The files are read then, and known by their own SHA-256.
     memory = FormatMemory();
     package
       ..sdkDigest = '5d' * 32
       ..sent['pkg/lib/a.dart'] = null
       ..sent['pkg/lib/b.dart'] = 'ab' * 32;
     await package.check(memory, remembered: 0);
-    await package.check(memory, remembered: 3);
+    await package.check(memory, remembered: 1);
     package.write('pkg/lib/b.dart', _dirty);
-    await package.check(memory, remembered: 2, code: 1);
+    await package.check(memory, remembered: 1, code: 1);
   });
 
-  test('the bytes it checked, not those Bazel saw before', () async {
-    // The file was saved while the build ran: Bazel sends the digest of the
-    // old bytes, and the new ones are checked.
-    package.sent['pkg/lib/b.dart'] = _Package.hex(
-      sha256Of(utf8.encode(_dirty)),
-    );
-    await package.check(memory, remembered: 0);
-    package.sent.clear();
-    package.write('pkg/lib/b.dart', _dirty);
-    await package.check(
-      memory,
-      remembered: 2,
-      code: 1,
-      says: ['Changed pkg/lib/b.dart'],
-    );
+  test('files by SHA-256 or BLAKE3, none saved during the build', () async {
+    // The digest function of the server changes between two requests.
+    for (final (String name, Uint8List Function(Uint8List) digestFunction) in [
+      ('SHA-256', sha256Of),
+      ('BLAKE3', blake3Of),
+      ('SHA-256 again', sha256Of),
+    ]) {
+      printOnFailure(name);
+      package.digestFunction = digestFunction;
+      await package.check(memory, remembered: 0);
+      await package.check(memory, remembered: 3);
+      // Bazel looked at the text that is not formatted, this reads the other.
+      package
+        ..write('pkg/lib/b.dart', 'void g() {}\n')
+        ..sent['pkg/lib/b.dart'] = package.digestOf(utf8.encode(_dirty));
+      await package.check(memory, remembered: 2);
+      // The file is put back: the digest is right again.
+      package.sent.clear();
+      package.write('pkg/lib/b.dart', _dirty);
+      await package.check(
+        memory,
+        remembered: 2,
+        code: 1,
+        says: ['Changed pkg/lib/b.dart'],
+      );
+      package.write('pkg/lib/b.dart', _clean);
+    }
   });
 
   test('the first of two files with one short path', () async {
@@ -1493,9 +1507,7 @@ void _memoryTests(String dart, bool inProcess) {
     package
       ..write('pkg/lib/a.dart', '$_narrow// 1\n')
       ..write('analysis_options.yaml', _width20)
-      ..sent['analysis_options.yaml'] = _Package.hex(
-        sha256Of(utf8.encode(_width80)),
-      );
+      ..sent['analysis_options.yaml'] = package.digestOf(utf8.encode(_width80));
     await package.check(memory, remembered: 0);
     // And they are put back.
     package.sent.clear();
