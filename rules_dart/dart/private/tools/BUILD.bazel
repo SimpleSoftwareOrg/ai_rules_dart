@@ -1221,7 +1221,7 @@ dart_test(
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "saved_during_build_test.dart",
-    shard_count = 4,
+    shard_count = 9,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",

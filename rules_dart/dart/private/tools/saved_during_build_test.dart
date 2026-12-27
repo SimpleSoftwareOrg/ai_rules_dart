@@ -178,9 +178,12 @@ Future<bool> _askWhileSaved(
 }
 
 /// Runs [body] for each way and each turn, until a request has no further one.
-Future<void> _everyTurn(Future<bool> Function(_Way way, int turn) body) async {
+Future<void> _everyTurn(
+  Future<bool> Function(_Way way, int turn) body, {
+  List<_When> whens = _When.values,
+}) async {
   for (final gone in [false, true]) {
-    for (final _When when in _When.values) {
+    for (final when in whens) {
       for (var turn = 1; ; turn++) {
         printOnFailure('gone: $gone, ${when.name} look $turn');
         if (!await body((gone: gone, when: when), turn)) break;
@@ -241,6 +244,7 @@ void main() {
     required String saved,
     required String late,
     required bool opening,
+    List<_When> whens = _When.values,
   }) => _everyTurn((way, turn) async {
     final AnalysisCache cache = newCache();
     try {
@@ -269,28 +273,34 @@ void main() {
     } finally {
       await cache.clear();
     }
-  });
+  }, whens: whens);
 
   for (final opening in [true, false]) {
     final where = opening ? 'opening a session' : 'in a session';
-    for (final MapEntry(key: String what, value: c) in _lintCases.entries) {
-      test('lint, $where: $what', () async {
-        await lint(
-          () async => target('saved')
-            ..options = _options
-            ..files.addAll({
-              'a.dart': 'int a() => 1;\n',
-              'u.dart': _users,
-              'b.dart': 'int b = 1;\n',
-            }),
-          (t) async => c.file.endsWith('.yaml')
-              ? t.options = c.seen
-              : t.files[c.file] = c.seen,
-          saved: c.file,
-          late: c.late,
-          opening: opening,
-        );
-      }, timeout: longTest);
+    // In parts, and those of one case apart, as a shard gets neighbours: the
+    // worker looks at the options ten times as often as at a source, and all
+    // those turns together take minutes on Windows.
+    for (final _When when in _When.values) {
+      for (final MapEntry(key: String what, value: c) in _lintCases.entries) {
+        test('lint, $where: $what, late ${when.name} a look', () async {
+          await lint(
+            () async => target('saved')
+              ..options = _options
+              ..files.addAll({
+                'a.dart': 'int a() => 1;\n',
+                'u.dart': _users,
+                'b.dart': 'int b = 1;\n',
+              }),
+            (t) async => c.file.endsWith('.yaml')
+                ? t.options = c.seen
+                : t.files[c.file] = c.seen,
+            saved: c.file,
+            late: c.late,
+            opening: opening,
+            whens: [when],
+          );
+        }, timeout: longTest);
+      }
     }
 
     test('lint, $where: a file that names a package its pubspec did '
