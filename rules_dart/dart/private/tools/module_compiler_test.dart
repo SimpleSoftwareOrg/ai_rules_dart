@@ -1859,6 +1859,41 @@ int first((int, int) pair) {
               ('go over the hard limit', '250', [off], false, false),
               ('stay below 3072 MB', '3071', const [], false, true),
               ('go from 3072 MB on', '3072,3072', const [], true, false),
+              (
+                'go over a soft limit that a build sets',
+                '150',
+                ['--evict-others-above-mb=120'],
+                false,
+                false,
+              ),
+              (
+                'go over a hard limit that a build sets',
+                '250',
+                ['--max-rss-mb=220'],
+                false,
+                false,
+              ),
+              (
+                'stay over the soft limit when a build sets a hard one of 3072 MB',
+                '3071',
+                ['--max-rss-mb=3072'],
+                false,
+                true,
+              ),
+              (
+                'stay over the soft limit when a build sets no hard one',
+                '3071',
+                ['--max-rss-mb=0'],
+                false,
+                true,
+              ),
+              (
+                'stay when a build sets a limit and the cap',
+                '250',
+                [cap, '--max-rss-mb=220'],
+                false,
+                true,
+              ),
               ('stay over the soft limit', '150', [cap], false, true),
               ('stay over the hard limit', '299', [cap], false, true),
               ('go at the cap', '300,300', [cap], true, false),
@@ -1904,6 +1939,27 @@ int first((int, int) pair) {
             });
           });
         }
+
+        test(
+          'stay over the hard limit when a build sets a soft one of 3072 MB, '
+          'and the shared state goes',
+          () async {
+            final List<String> lines = await edits(
+              const ['--evict-others-above-mb=3072'],
+              [...two, ('kone', '3071'), ('ktwo', '50')],
+            );
+            expect(lines.map(dropped), [
+              false,
+              false,
+              false,
+              false,
+              true,
+              false,
+            ]);
+            expect(lines[4], contains(' dropped=others '));
+            expect(state(lines[5]), 'module-kept');
+          },
+        );
 
         test('are none with the flags of consumer_low_ram.bazelrc', () async {
           final List<String> lines = await edits(
