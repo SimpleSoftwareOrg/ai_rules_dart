@@ -196,6 +196,13 @@ Future<void> runPersistentWorker(
   final Map<String, String> env = environment ?? Platform.environment;
   final flags = [...startupArgs]..remove('--persistent_worker');
   final bool timing = takeWorkerTiming(flags);
+  // Bazel writes a worker's stderr to its log, not to the build's output.
+  if (flags.contains(ignoredFineDependenciesFlag)) {
+    stderr.writeln(
+      'analyzer_summary: $ignoredFineDependenciesFlag has no effect until '
+      'https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718 is closed',
+    );
+  }
   int maxRssMb = defaultAnalysisMaxRssMb;
   AnalysisCache? analysisCache;
   String? startupError;

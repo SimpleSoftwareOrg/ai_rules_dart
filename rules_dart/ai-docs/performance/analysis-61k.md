@@ -238,7 +238,9 @@ per library holds its classes and asks the index for its supertypes'), which tak
 10.2 s in the worker, against 8.5 s for the default. Against the analyzer's own hierarchy the 61k findings with the
 hub broken (18,180 lines) are the same in both modes, and so is the `api_models` summary, byte for byte.
 
-`consumer_big_module.bazelrc` turns fine-grained dependencies on for `DartAnalyzeBig`. Measured with it, same
+Up to 1.10.0 `consumer_big_module.bazelrc` turned fine-grained dependencies on for `DartAnalyzeBig`. From 1.11.0 on the
+flag above does nothing, as a warm worker could report outdated findings (#1718); the behaviour is behind
+`--experimental-analysis-fine-dependencies`, for tests and measurements. Measured with it, same
 machine, the default against fine-grained: a body edit 0.30 s and 0.30 s; adding a function to the file 18,000 use
 4.7-5.0 s and **1.3-1.6 s**; a method added to `api_models` 6.2 s and **4.1 s**; the hub's return type changed
 (18,000 errors) 4.1 s and 4.9 s; the first lint after `bazel shutdown` with `--analysis-cache-dir` 9.5 s and 15.1 s
