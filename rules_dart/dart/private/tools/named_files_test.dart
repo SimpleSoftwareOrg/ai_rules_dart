@@ -43,7 +43,7 @@ void main() {
       [text, text, other],
     ]) {
       final NamedFiles files = named(_hexOf(text));
-      for (final Uint8List? bytes in reads) {
+      for (final bytes in reads) {
         files.check(file, bytes);
       }
       expect(files.late, {'$file'}, reason: '$reads');
