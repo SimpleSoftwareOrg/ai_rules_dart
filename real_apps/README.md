@@ -138,9 +138,16 @@ launch:
   app's Dart runs in the JIT VM, not as the AOT code of a release build, and the app is not signed. Nothing here runs a
   release build's AOT snapshot or a signed app on iOS; that needs a device (#430).
 
-On a hosted Mac `simctl launch` once did not answer within 60 seconds. When that happens, an app that runs is watched
-as started, and one that does not is started a second time; the report says so. An app that had already run (its Dart VM
-service showed) and ended is not started again.
+A hosted Mac's simulator sometimes does not answer a command (#1616): its first boot alone fills the 3 cores and the 7
+GB. The launch failed with limits of 30 and 60 seconds; it now waits two minutes for each answer. For the same reason
+the Bazel server of the app ends, and the app is unpacked, before the simulator boots.
+
+A simulator that stays silent says nothing about the app: the device is removed and the app is started once more, on
+another new device, and the report says so. A failure of the app is never started again, also when the simulator fell
+silent after it: the last screen seen was blank, the app ended, or it had not drawn its first frame or was not in front
+a minute after its start. An app that runs although `simctl launch` did not answer is watched as started. One case
+cannot be told apart: an app that crashes before its Dart VM service shows, while the simulator is silent, looks like
+one that was never started, and is started once more.
 
 The first screen counts only when all of these hold at once, checked every 3 seconds for at most 150 seconds:
 
@@ -167,10 +174,11 @@ The launch builds where the build left the app: the job runs the build with `E2E
 workspace and its output base, and then
 `bazel run //tools/real_apps -- launch <app> --work=<dir> --keep=<dir> --shots=<dir> --build-report=<file>`
 (`--android-runtime=<dir>` on Linux). The artifact `real-apps-launch-<app>-<host>` holds the picture of each first
-screen (`<app>-<device>.png`), the device's log (logcat, or the app's log lines on iOS), and `launch.json` with each
-result. Look at the pictures: the check tells a drawn screen from a blank one, not the right screen from a wrong one.
-Nothing of the app is uploaded. A launch that fails makes the job red, and so does a launch step for an app with no
-`launch` on that host.
+screen (`<app>-<device>.png`), the device's log (logcat, or the app's log lines on iOS), on iOS the load and memory of
+the machine at the end (`<app>-<device>.machine.txt`), and `launch.json` with each result. A second device's files end
+in `-2` before the extension. Look at the pictures: the check tells a drawn screen from a blank one, not the right
+screen from a wrong one. Nothing of the app is uploaded. A launch that fails makes the job red, and so does a launch
+step for an app with no `launch` on that host.
 
 ## Updating an app
 
