@@ -15,7 +15,9 @@ import 'package:package_config/package_config.dart';
 class TargetAnalysis {
   /// Whether targets use what was computed for another one. If not, the
   /// analyzer reads the SDK summary from where `build_runner` puts it, not the
-  /// one given to [resolversFor].
+  /// one given to [resolversFor], and it compares files by signatures that miss
+  /// an edit in a class with a primary const constructor: a target starts over
+  /// after one (`mayDeclarePrimaryConst`).
   static const isShared = false;
 
   /// The resolvers of a target whose packages are [packages].
