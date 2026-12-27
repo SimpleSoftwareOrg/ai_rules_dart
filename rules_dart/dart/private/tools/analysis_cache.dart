@@ -144,8 +144,8 @@ const String _unlinkedSuffix = '.unlinked2';
 const String _saltFormat = 'rules_dart-analysis-cache-3';
 
 /// Precedes the keys of parsed units, which no salt does. Bumped whenever
-/// what they hold changes: 2 has the signatures of `api_signatures.dart`.
-const String _unlinkedFormat = 'rules_dart-unlinked-2';
+/// what they hold changes: 3 has the signatures of `api_signatures.dart`.
+const String _unlinkedFormat = 'rules_dart-unlinked-3';
 
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.

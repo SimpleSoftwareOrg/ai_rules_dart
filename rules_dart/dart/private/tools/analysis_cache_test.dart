@@ -1665,6 +1665,30 @@ void main() {
         },
       );
 
+      test(
+        'a new worker sees a finding where a constant of another file moved it',
+        () async {
+          for (final (int i, String declaration) in misplacedClasses.indexed) {
+            final String dir = p.join(tmp.path, 'disk-misplaced-$i');
+            for (final below in [0, 60, 90, 0]) {
+              final List<String> args = analyzeArgs(
+                'misplaced_$i',
+                misplacedConstant(declaration, below: below),
+              );
+              final cache = AnalysisCache(
+                maxBytes: 256 << 20,
+                storeMinInputs: 0,
+                disk: DiskTier(dir, maxBytes: 64 << 20),
+              );
+              final _Run cached = await run(args, cache: cache);
+              expectSame(cached, await run(args));
+              expect(cached.code, below == 0 ? 0 : 1, reason: cached.printed);
+              await cache.store.disk!.flush();
+            }
+          }
+        },
+      );
+
       test('a parsed unit an earlier version stored is not read', () {
         final store = AnalysisByteCache(maxBytes: 1 << 20)
           ..put('k.unlinked2', Uint8List(1));

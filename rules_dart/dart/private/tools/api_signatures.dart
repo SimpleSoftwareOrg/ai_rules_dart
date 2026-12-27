@@ -1,27 +1,28 @@
 /// API signatures of files that cover what the analyzer's leave out.
 ///
 /// The analyzer links a library and analyzes its users again only when the
-/// API signature of a file changed. A constant's value depends on the
-/// initializers of its class's final fields, so the signature covers them,
-/// but only (analyzer 14.5.0, `unlinked_api_signature.dart`) when a member of
-/// the class is a const constructor. A primary constructor is no member: in
-/// `class const C() { final Object o = 1; }` an edit of the 1 passes for one
-/// that no user can see.
+/// API signature of a file changed. A constant is made with the initializers
+/// of its class's final fields, and the signature (analyzer 14.5.0,
+/// `unlinked_api_signature.dart`) misses two things about them:
 ///
-/// [completeApiSignature] adds those initializers. [CompleteSignatures] has
-/// an analysis context use its signatures; whoever computes a signature
-/// apart from one has to call it as well.
+/// - In a class with a primary const constructor, their text. The signature
+///   has it only when a member of the class is a const constructor, and a
+///   primary constructor is no member.
+/// - In any class, their place, which a finding of another file can show, and
+///   that of a redirecting constructor's arguments (see
+///   `placed_initializers.dart`).
 ///
-/// The pub hub copies this file and `primary_const.dart` to
+/// [completeApiSignature] adds both. [CompleteSignatures] has an analysis
+/// context use its signatures; whoever computes a signature apart from one has
+/// to call it as well.
+///
+/// The pub hub copies this file and `placed_initializers.dart` to
 /// `build_runner/lib/` too, where they compile with each `analyzer` that
 /// `shares_analysis` in `dart/build_runner/private/versions.bzl` lists.
 library;
 
 import 'dart:typed_data';
 
-import 'package:analyzer/dart/analysis/features.dart';
-import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/src/dart/analysis/file_content_cache.dart'
     show FileContent, FileContentCache;
 import 'package:analyzer/src/dart/analysis/unlinked_data.dart'
@@ -30,42 +31,28 @@ import 'package:analyzer/src/dart/analysis/unlinked_unit_store.dart'
     show UnlinkedUnitStore, UnlinkedUnitStoreImpl;
 import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
 
-import 'primary_const.dart';
+import 'placed_initializers.dart';
 
 /// The API signature of a file of [content] whose signature the analyzer
 /// computed as [signature], or null when that one covers everything.
 Uint8List? completeApiSignature(Uint8List signature, String content) {
-  if (!mayDeclarePrimaryConst(content)) return null;
-  // The newest language version: what declares such a class at an older one is
-  // an error, and covering more than needed only analyzes more.
-  final CompilationUnit unit = parseString(
-    content: content,
-    featureSet: FeatureSet.latestLanguageVersion(),
-    throwIfDiagnostics: false,
-  ).unit;
-  ApiSignature? complete;
-  for (final ClassDeclaration declaration
-      in unit.declarations.whereType<ClassDeclaration>()) {
-    final ClassNamePart name = declaration.namePart;
-    if (name is! PrimaryConstructorDeclaration || name.constKeyword == null) {
-      continue;
-    }
-    for (final FieldDeclaration field
-        in declaration.body.members.whereType<FieldDeclaration>()) {
-      // The analyzer covers those of a field without a type, and no constant
-      // reads those of a static one that is not const.
-      final VariableDeclarationList fields = field.fields;
-      if (field.isStatic || !fields.isFinal || fields.type == null) continue;
-      for (final VariableDeclaration variable in fields.variables) {
-        final Expression? initializer = variable.initializer;
-        if (initializer == null) continue;
-        (complete ??= ApiSignature()..addBytes(signature)).addString(
-          content.substring(initializer.offset, initializer.end),
-        );
-      }
-    }
+  final List<({int start, int end})> places = placedInitializers(content);
+  return places.isEmpty ? null : _complete(signature, content, places);
+}
+
+Uint8List _complete(
+  Uint8List signature,
+  String content,
+  List<({int start, int end})> places,
+) {
+  final complete = ApiSignature()..addBytes(signature);
+  for (final (:int start, :int end) in places) {
+    // With where it starts, the text says where each part of it is.
+    complete
+      ..addInt(start)
+      ..addString(content.substring(start, end));
   }
-  return complete?.toByteList();
+  return complete.toByteList();
 }
 
 /// What to open an analysis context with, so that it takes the signatures
@@ -96,13 +83,13 @@ final class CompleteSignatures {
   /// Corrects the signature in [bytes], the parsed unit the analyzer is about
   /// to store as [key].
   void complete(String key, Uint8List bytes) {
-    if (!mayDeclarePrimaryConst(_content)) return;
+    final List<({int start, int end})> places = placedInitializers(_content);
+    if (places.isEmpty) return;
     // A view of the bytes: what is written to it is stored.
     final Uint8List signature = AnalysisDriverUnlinkedUnit.fromBytes(bytes)
         .unit
         .apiSignature;
-    final Uint8List? complete = completeApiSignature(signature, _content);
-    if (complete == null) return;
+    final Uint8List complete = _complete(signature, _content, places);
     signature.setAll(0, complete);
     _completed = (key, complete);
   }

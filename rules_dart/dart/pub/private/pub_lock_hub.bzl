@@ -28,6 +28,7 @@ _RUNNER_ANALYSIS = {
     True: {
         "build_runner/lib/analysis.dart": Label("//dart/build_runner:runner/shared_analysis.dart"),
         "build_runner/lib/api_signatures.dart": Label("//dart/private/tools:api_signatures.dart"),
+        "build_runner/lib/placed_initializers.dart": Label("//dart/private/tools:placed_initializers.dart"),
     },
     False: {
         "build_runner/lib/analysis.dart": Label("//dart/build_runner:runner/own_analysis.dart"),

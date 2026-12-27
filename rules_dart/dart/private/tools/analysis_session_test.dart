@@ -1276,6 +1276,24 @@ void main() {
     expect(cache.sessions!.length, 0);
   });
 
+  test('sees a finding where a constant of another file moved it', () async {
+    for (final (int i, String declaration) in misplacedClasses.indexed) {
+      final cache = AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+      );
+      final RequestTarget t = target('misplaced_$i');
+      for (final (int j, below) in [0, 60, 90, 0].indexed) {
+        t.files.addAll(misplacedConstant(declaration, below: below));
+        final RequestRun r = await runBoth(t, cache);
+        expect(r.timing, contains('session=${j == 0 ? 'new' : 'hit'}'));
+        expect(r.code, below == 0 ? 0 : 1, reason: r.printed);
+      }
+      await cache.clear();
+    }
+  }, timeout: longTest);
+
   for (final fine in [false, true]) {
     test('sees an edited constant of any form of class, fine: $fine', () async {
       for (final (int i, ConstantShape shape) in constantShapes.indexed) {
