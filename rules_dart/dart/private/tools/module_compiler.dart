@@ -1267,8 +1267,8 @@ class Compiler {
   final Set<String> _spared = {};
 
   /// What a package holds in the heap for each byte of its sources: at first
-  /// the least measured (21 to 26 in packages of 55 and 95 MB), then the most
-  /// that a collection found.
+  /// what the least of the packages of 55 to 95 MB held (19 to 26), then the
+  /// most that a collection found.
   int _heapPerSourceByte = 20;
 
   /// The bytes of the sources of each module in [_modules], with

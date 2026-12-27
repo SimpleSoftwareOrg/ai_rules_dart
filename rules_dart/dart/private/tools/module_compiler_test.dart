@@ -2061,6 +2061,9 @@ int first((int, int) pair) {
             [
               ...two,
               for (var i = 0; i < 3; i++) ('kone', '400,280'),
+              // Alone, it would stay over the soft limit anyway.
+              ('kone', '150'),
+              ('kone', '50'),
               // It gets a state of its own with the second edit.
               for (var i = 0; i < 3; i++) ('ktwo', '50'),
               ('kone', '400,280'),
@@ -2069,9 +2072,9 @@ int first((int, int) pair) {
           expect(lines.skip(4).map(collected), [
             true,
             true,
-            ...List.filled(5, false),
+            ...List.filled(7, false),
           ]);
-          expect(state(lines[9]), 'module-kept');
+          expect(state(lines[11]), 'module-kept');
         });
 
         test('are not collected for more often after the first edit of '
