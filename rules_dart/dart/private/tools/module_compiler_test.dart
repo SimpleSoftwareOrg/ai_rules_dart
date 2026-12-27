@@ -2165,6 +2165,25 @@ int first((int, int) pair) {
           ]);
         });
 
+        test('come back in turn after a request for another module took the '
+            'worker over the cap', () async {
+          final List<String> lines = await edits(
+            [cap],
+            [
+              ...two,
+              ('kthree', '400,50'),
+              for (var i = 0; i < 4; i++) (i.isEven ? 'kone' : 'ktwo', '50'),
+            ],
+          );
+          expect(lines[4], contains(' dropped=others freed='));
+          expect(lines.skip(5).map(state), [
+            'module-fresh',
+            'module-fresh',
+            'module-kept',
+            'module-kept',
+          ]);
+        });
+
         group('and are large', () {
           bool madeRoom(String line) => line.contains(' room=');
 
@@ -2241,6 +2260,27 @@ int first((int, int) pair) {
             );
             expect(lines.where(madeRoom), isEmpty);
             expect(state(lines.last), 'module-kept');
+          });
+
+          test('come back only where they fit', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+                ('kmidb', '150'),
+                ('kone', '400,50'),
+                ('kmidc', '50'),
+                ('kmidc', '50'),
+                ('kmida', '50'),
+                ('kmidb', '50'),
+              ],
+            );
+            expect(lines[4], contains(' dropped=others freed='));
+            expect(state(lines[7]), 'module-fresh');
+            // On the shared state.
+            expect(state(lines[8]), 'kept');
           });
 
           test('go by what a collection found', () async {

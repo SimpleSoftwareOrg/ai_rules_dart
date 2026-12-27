@@ -180,6 +180,12 @@ class ModuleEdits {
   /// others.
   void evicted(String id) => _evicted.add(id);
 
+  /// Whether the module [id] is let in only in place of all the others.
+  bool isEvicted(String id) => _evicted.contains(id);
+
+  /// Lets the module [id] in like any other again.
+  void readmit(String id) => _evicted.remove(id);
+
   /// Notes that the module [id] costs [bytes] to keep.
   void setCost(String id, int bytes) {
     if (_last[id] case (:final key, :final at, bytes: _)) {

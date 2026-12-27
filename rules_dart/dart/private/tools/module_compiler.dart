@@ -3465,7 +3465,9 @@ class Compiler {
   /// kept modules alone hold it.
   void _measureHeap(int rss) {
     final int bytes = _keptSourceBytes;
-    if (bytes > 0) _heapPerSourceByte = max(_heapPerSourceByte, rss ~/ bytes);
+    if (bytes == 0) return;
+    // Rounded up: what did not fit does not fit the next time.
+    _heapPerSourceByte = max(_heapPerSourceByte, (rss / bytes).ceil());
   }
 
   /// Drops kept modules, in the order of eviction, before the whole of [r] is
@@ -3476,14 +3478,11 @@ class Compiler {
   /// between two edits of a large one. Returns whether one went.
   bool _makeRoom(Request r) {
     if (keptRssCapMb <= 0 || _modules.isEmpty) return false;
-    final int cap = keptRssCapMb << 20;
-    final int own = _bytesOfSources(r) * _heapPerSourceByte;
-    if (own < cap >> 3) return false;
-    int held = _keptSourceBytes * _heapPerSourceByte;
+    final int own = _bytesOfSources(r);
+    if (own * _heapPerSourceByte < keptRssCapMb << 17) return false;
     var dropped = 0;
     for (final String id in _modules.evictionOrder.toList()) {
-      if (own + held < cap) break;
-      held -= (_sourceBytes[id] ?? 0) * _heapPerSourceByte;
+      if (_fits(own)) break;
       _dropModule(
         id,
         'max-rss: a package was compiled that does not fit next to it below '
@@ -3496,6 +3495,11 @@ class Compiler {
     _timing?.fact('room', '$dropped');
     return true;
   }
+
+  /// Whether a module of [bytes] bytes of source fits below [keptRssCapMb] next
+  /// to the kept ones.
+  bool _fits(int bytes) =>
+      (bytes + _keptSourceBytes) * _heapPerSourceByte < keptRssCapMb << 20;
 
   /// The bytes of the sources of all modules in [_modules].
   int get _keptSourceBytes => _modules.keys.fold(
@@ -4495,6 +4499,10 @@ class Compiler {
   bool _worthKeeping(String id, String key, Request r, {required bool large}) {
     final bool keepsFirst = _keepsFirst(r, large: large);
     if (keepsFirst && !large) return true;
+    // One that went at a limit may come back next to the others once it fits.
+    if (keptRssCapMb > 0 && _edits.isEvicted(id) && _fits(_bytesOfSources(r))) {
+      _edits.readmit(id);
+    }
     final dropped = <String>[];
     final bool edited = _edits.request(
       id,
