@@ -73,13 +73,29 @@
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
-// For each flag the last one given wins, and 0 sets no budget.
+// For each flag the last one given wins, and 0 sets no budget. A module that is
+// being edited costs a whole compile once dropped, so with
+// `--kept-rss-cap-mb=N` such modules stay over both budgets while the worker
+// holds less than N megabytes; the states of other targets and environments
+// still go. At N the worker collects its heap and reads its memory again before
+// it drops one, but only after an edit of a kept module, and only when it has
+// grown by an eighth since the last collection. After it dropped one without
+// that, it collects too, as the memory would go only with a later collection,
+// and each request until then would drop its state for it. So a build that
+// nobody edits waits for one at most once after an edit. Two collections that
+// spare no module for its next edit are followed by one in 16 edits that start
+// over. Before the whole of a large module is compiled, kept ones go that do
+// not fit next to it below N, by the size of their sources: they would go
+// afterwards, and the worker would hold all of them during the compile.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
 // `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once
 // two requests in a row differ in its own sources only, so a build that
-// compiles each module once keeps none (see `ModuleEdits`).
+// compiles each module once keeps none (see `ModuleEdits`). One that is being
+// edited keeps its place when another input changes, and is compiled whole: on
+// what its old state has of the inputs, or, with `--free-old-state-from-mb=N`
+// megabytes of source or more (default 8), after the old state is gone.
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
 // default 50) compiles in groups of about `--group-kb=N`, each after what it
@@ -258,7 +274,9 @@ class Request {
         case '--fail-kept-for-test':
           failKeptForTest = true;
         case '--rss-mb-for-test':
-          rssMbForTest = int.parse(value(++i));
+          rssMbForTest = [
+            for (final String mb in value(++i).split(',')) int.parse(mb),
+          ];
         case '--check-dummy-parents-for-test':
           checkDummyParentsForTest = true;
         case '--drop-written-for-test':
@@ -635,8 +653,9 @@ class Request {
   bool failKeptForTest = false;
 
   /// Tests only: the memory the worker holds after this request, in
-  /// megabytes, as `--max-rss-mb` sees it, in place of what it measures.
-  int? rssMbForTest;
+  /// megabytes, as `--max-rss-mb` sees it, in place of what it measures. A
+  /// second number is what is left after a collection.
+  List<int>? rssMbForTest;
 
   /// Tests only: checks at request start that every `dummyTreeNodes` entry has
   /// a null `parent`, then sets `dummyStatement.parent` before cleanup runs.
@@ -1100,6 +1119,7 @@ class Compiler {
     this.startFlags = const [],
     this.maxRssMb,
     this.evictOthersAboveMb,
+    this.keptRssCapMb = 0,
     this.timing = false,
     this.depEditSeed = false,
     this.verifyDepEdit = false,
@@ -1114,6 +1134,7 @@ class Compiler {
     this.bundleKernels = _defaultBundleKernels,
     this.groupFromBytes = defaultGroupFromMb << 20,
     this.groupBytes = defaultGroupKb << 10,
+    this.freeOldStateFromBytes = defaultFreeOldStateFromMb << 20,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
        _modules = ModuleLru<_ModuleState>(
          (moduleBudgetMb ??
@@ -1171,6 +1192,15 @@ class Compiler {
   final int groupBytes;
   static const defaultGroupKb = 16 << 10;
 
+  /// From how many bytes of source on the old state of a module that is being
+  /// edited goes before the module is compiled for a changed input, not after
+  /// (`--free-old-state-from-mb=N`; 0 from [groupFromBytes] on). The worker so
+  /// never holds both, and reads the dependency outlines again: in Flutter
+  /// packages that is 11 % more work over a change and the edits around it at
+  /// 3 MB, 5 % at 4 MB and 2 % from 9 MB on, in Dart packages next to none.
+  final int freeOldStateFromBytes;
+  static const defaultFreeOldStateFromMb = 8;
+
   /// The fewest sources a library module has for the worker to keep it
   /// (`--keep-module-min-sources=N`; 0 keeps none). See [_ModuleState].
   final int keepModuleMinSources;
@@ -1193,8 +1223,15 @@ class Compiler {
   /// same module inputs.
   bool _lastModuleEdited = false;
 
-  /// Set by [_worthKeeping] to whether the last request keeps a large module
-  /// that was being edited although its inputs changed.
+  /// Whether the request being compiled edits a module the worker keeps.
+  bool _editsKept = false;
+
+  /// The modules edited since the worker keeps them. In `DartKernelBig` it also
+  /// keeps those that a build compiled once.
+  final Set<String> _edited = {};
+
+  /// Set by [_worthKeeping] to whether the last request keeps a module that was
+  /// being edited although its inputs changed.
   bool _keptAtNewKey = false;
 
   /// Whether requests come from Bazel with a digest for each input.
@@ -1220,6 +1257,36 @@ class Compiler {
   /// Over this many megabytes after a request, the states of other targets
   /// and environments and idle kept modules are dropped, never the one in use.
   final int? evictOthersAboveMb;
+
+  /// Below how many megabytes after a request the worker keeps the modules that
+  /// are being edited though it is over a limit above (`--kept-rss-cap-mb=N`; 0
+  /// for the limits alone).
+  final int keptRssCapMb;
+
+  /// What the process held after the last collection, or the least it held after
+  /// a request since; 0 before the first.
+  int _collectedRss = 0;
+
+  /// A collection for the modules that are being edited uses up this many edits
+  /// that start over: about 5 % of one of them each, when nothing comes of it.
+  static const _editsPerCollection = 16;
+
+  /// How many such edits are left for collections. An edit of a module in
+  /// [_spared] makes it two collections again: they are worth their price.
+  int _collectable = 2 * _editsPerCollection;
+
+  /// The modules that [keptRssCapMb] or a collection kept over a limit, until
+  /// their next edit.
+  final Set<String> _spared = {};
+
+  /// What a package holds in the heap for each byte of its sources: near the
+  /// most that packages of 55 to 95 MB held (20 to 26), as a wrong guess costs
+  /// the memory of both once, then the most that a collection found.
+  int _heapPerSourceByte = 25;
+
+  /// The bytes of the sources of each module in [_modules], and of the last
+  /// request on each of [_states], with [keptRssCapMb].
+  final Map<String, int> _sourceBytes = {};
 
   /// Whether each request writes its timing line to stderr.
   final bool timing;
@@ -1275,7 +1342,7 @@ class Compiler {
 
   /// The state key of the request being compiled, and its memory for tests.
   String? _stateKey;
-  int? _rssMbForTest;
+  List<int>? _rssMbForTest;
   final List<WeakReference<Component>> _weakComponentsForTest = [];
 
   /// The `--output` of each request a kept state served, oldest first, so a
@@ -1309,8 +1376,10 @@ class Compiler {
   /// environment (see `module_env.dart`).
   EnvReads _envReads = EnvReads();
 
-  /// Why a kept module was dropped, for the timing line of its next request.
-  final Map<String, String> _droppedModules = {};
+  /// Why a kept module was dropped, for the timing line of its next request, and
+  /// the [_moduleKey] it was kept under, when it was: a request with the same key
+  /// is an edit of it.
+  final Map<String, ({String reason, String? key})> _droppedModules = {};
 
   /// The modules that cannot be kept (see [_ModuleState]), by `--output`, with
   /// the [_moduleKey] they were compiled under: they are compiled on the shared
@@ -1321,6 +1390,7 @@ class Compiler {
     _states.remove(key);
     _served.remove(key);
     _poisoned.remove(key);
+    _sourceBytes.remove(key);
     _dropped.remove(key);
     _dropped[key] = reason;
     if (_dropped.length > _maxDropped) _dropped.remove(_dropped.keys.first);
@@ -1400,25 +1470,71 @@ class Compiler {
         ? WorkerTiming(_tool)
         : null;
     _stateKey = _rssMbForTest = _moduleInUse = null;
+    _editsKept = false;
     var code = 1;
     try {
       return code = await _compileOnce(rawArgs, digests, log);
     } finally {
       _requests++;
+      // Not only after an edit of one of them: a small package edited between
+      // two large ones must not cost them their states.
+      final bool holdsEdited = _edited.any(_modules.contains);
       final int? hard = maxRssMb;
       final int? soft = evictOthersAboveMb;
-      final int? forTest = _rssMbForTest;
-      final int rss = forTest != null
-          ? forTest << 20
+      final List<int>? forTest = _rssMbForTest;
+      int rss = forTest != null
+          ? forTest.first << 20
           : hard != null || soft != null || timing != null
           ? ProcessInfo.currentRss
           : 0;
-      final ({String flag, int megabytes, bool inUse})? over =
+      ({String flag, int megabytes, bool inUse})? overLimit() =>
           hard != null && rss > hard << 20
           ? (flag: '--max-rss-mb', megabytes: hard, inUse: true)
           : soft != null && rss > soft << 20
           ? (flag: '--evict-others-above-mb', megabytes: soft, inUse: false)
           : null;
+      ({String flag, int megabytes, bool inUse})? over = overLimit();
+      bool collect(String fact) {
+        if (_collectable < _editsPerCollection) return false;
+        final watch = Stopwatch()..start();
+        if (!compactHeap()) return false;
+        _collectable -= _editsPerCollection;
+        final int before = rss;
+        rss = forTest != null ? forTest.last << 20 : ProcessInfo.currentRss;
+        _collectedRss = rss;
+        timing?.fact(
+          fact,
+          '${before >> 20}>${rss >> 20}MB/${watch.elapsedMilliseconds}ms',
+        );
+        return true;
+      }
+
+      if (rss < _collectedRss) _collectedRss = rss;
+      final found = over;
+      var trimmed = false;
+      if (over != null &&
+          keptRssCapMb > 0 &&
+          rss >= keptRssCapMb << 20 &&
+          _editsKept &&
+          (over.inUse || _modules.length > 1) &&
+          rss - _collectedRss >= _collectedRss >> 3) {
+        // An edited module would go, and much of what the process holds after a
+        // compile is garbage.
+        trimmed = collect('trim');
+        if (trimmed) over = overLimit();
+        if (trimmed && _states.isEmpty) _measureHeap(rss);
+      }
+      final bool hasRoom = holdsEdited && rss < keptRssCapMb << 20;
+      if (found != null && (over == null || hasRoom)) {
+        final List<String> idle = [
+          for (final String key in _modules.keys)
+            if (key != _moduleInUse && _edited.contains(key)) key,
+        ];
+        // The one in use goes only over the hard limit, and after the others.
+        final String? inUse = found.inUse ? _moduleInUse : null;
+        _spared.addAll(idle.isEmpty && inUse != null ? [inUse] : idle);
+      }
+      var droppedEdited = false;
       if (over != null) {
         final reason =
             'max-rss: the worker held ${rss >> 20} MB after a request, over '
@@ -1439,24 +1555,31 @@ class Compiler {
         // with the shared states.
         final bool statesOnly =
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
+        bool stays(String key) =>
+            statesOnly && !_modules.isUnedited(key) ||
+            hasRoom && _edited.contains(key);
         final List<String> otherModules = [
           for (final String key in _modules.keys)
-            if (key != module && (!statesOnly || _modules.isUnedited(key))) key,
+            if (key != module && !stays(key)) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
           _drop(key, reason);
         }
         for (final String key in otherModules) {
+          droppedEdited |= _edited.contains(key);
           _edits.evicted(key);
           _dropModule(key, reason);
         }
         _indexes = ModuleLru(_indexBudgetBytes);
-        if (alone && over.inUse) {
-          if (module != null) _dropModule(module, reason);
+        if (alone && over.inUse && !hasRoom) {
+          if (module != null) {
+            droppedEdited |= _edited.contains(module);
+            _dropModule(module, reason);
+          }
           if (inUse != null) _drop(inUse, reason);
         }
-        if (!alone || over.inUse) {
+        if (!alone || over.inUse && !hasRoom) {
           timing?.fact(
             'dropped',
             _states.isEmpty && _modules.isEmpty ? 'all' : 'others',
@@ -1464,6 +1587,9 @@ class Compiler {
         }
       }
       _clearKernelDummies();
+      // What went is still in the memory of the process: over a limit, the
+      // requests that follow would each drop a state that is not to blame.
+      if (droppedEdited && !trimmed && keptRssCapMb > 0) collect('freed');
       if (timing != null) {
         timing
           ..fact('exit', code)
@@ -2145,9 +2271,13 @@ class Compiler {
     _ModuleState? module;
     var moduleBytes = 0;
     var rssBefore = 0;
-    // Whether the module, large and being edited, had a state of its own that
-    // this compile replaces because its inputs changed.
+    // Whether the module, not small and being edited, had a state of its own
+    // that goes before this compile because its inputs changed.
     var freed = false;
+    // The state a module that starts over goes on from: for its second pass
+    // that of the first, and for the first pass of one that is being edited, is
+    // small and has other inputs now, its old one.
+    fe.InitializedCompilerState? started;
     final changed = <Uri>{};
     var changedSources = 0;
     if (moduleId != null) {
@@ -2200,7 +2330,10 @@ class Compiler {
       _ModuleState? previous = taken?.value;
       moduleBytes = taken?.bytes ?? 0;
       rssBefore = ProcessInfo.currentRss;
-      String? why = _droppedModules.remove(moduleId);
+      final ({String? key, String reason})? gone = _droppedModules.remove(
+        moduleId,
+      );
+      String? why = gone?.reason;
       final Set<Uri> uris = r.sources.toSet();
       final bool sameLeftOut =
           previous == null ||
@@ -2246,11 +2379,28 @@ class Compiler {
           module = previous;
         }
       }
-      freed =
-          _keptAtNewKey &&
+      if (_keptAtNewKey &&
           previous != null &&
           module == null &&
-          seedFrom == null;
+          seedFrom == null) {
+        freed =
+            _isLarge(r, freeOldStateFromBytes) || _isLarge(r, groupFromBytes);
+        if (!freed) {
+          // The front end has the platform and what did not change of the
+          // outlines, and compiles every source again, as on a shared state.
+          started = previous.state;
+          moduleBytes = taken!.bytes;
+        }
+      }
+      if (module != null || _lastModuleEdited || gone?.key == moduleKey) {
+        _editsKept = true;
+        _edited.add(moduleId);
+        if (module == null) {
+          _collectable = min(_collectable + 1, 2 * _editsPerCollection);
+        } else if (_spared.remove(moduleId)) {
+          _collectable = 2 * _editsPerCollection;
+        }
+      }
       // Nothing may hold the old state while the module is compiled again.
       taken = previous = null;
       if (timing != null) {
@@ -2267,6 +2417,12 @@ class Compiler {
           );
         }
       }
+    }
+    if (module == null &&
+        seedFrom == null &&
+        _makeRoom(r, moduleId == null ? stateKey : null)) {
+      rssBefore = ProcessInfo.currentRss;
+      timing?.lap('drop');
     }
     timing?.lap('read');
     final bool holdsModule = _served[stateKey]?.contains(r.output) ?? false;
@@ -2300,8 +2456,7 @@ class Compiler {
     } else if (moduleId != null &&
         module == null &&
         seedFrom == null &&
-        (freed || holdsModule) &&
-        _isLarge(r, groupFromBytes)) {
+        (freed || holdsModule && _isLarge(r, groupFromBytes))) {
       // When a module is much, its old state and the shared state that holds it
       // go before it is compiled into a state of its own, not after.
       if (holdsModule) {
@@ -2337,6 +2492,7 @@ class Compiler {
             );
         }
       }
+      if (keptRssCapMb > 0) _sourceBytes[stateKey] = _bytesOfSources(r);
       (_served[stateKey] ??= []).add(r.output!);
       if (_served[stateKey]!.length > _maxServed) {
         _served[stateKey]!.removeAt(0);
@@ -2390,8 +2546,6 @@ class Compiler {
       ];
       timing?.fact('left', leftOut.length);
     }
-    // The state of a module that starts over, for its second pass.
-    fe.InitializedCompilerState? started;
     // Whether [module] is what [_compileGroups] made of most of the module.
     var grouped = false;
     final bool unedited =
@@ -2469,15 +2623,15 @@ class Compiler {
           trackNeededDillLibraries: true,
         );
       }
-      if (moduleId == null &&
+      if (module == null &&
           leftOut.isEmpty &&
           kept != null &&
           _takesPartOfDependency(entryPoints, state, outlines)) {
-        _drop(
-          stateKey,
-          'dependency-part: a source is a part of a library that a dependency '
-          'defines',
-        );
+        const reason =
+            'dependency-part: a source is a part of a library that a '
+            'dependency defines';
+        if (moduleId != null) return await startOver(reason);
+        _drop(stateKey, reason);
         return await _compile(r, digests, log, mode: mode);
       }
       if (moduleId != null) {
@@ -3289,6 +3443,7 @@ class Compiler {
             written,
             finalUses ?? const {},
             EnvReads()..add(_envReads),
+            stateKey: stateKey,
             ownKey: ownKey ?? '',
             leftOut: leftOut,
             stripped: finalStripped,
@@ -3301,6 +3456,7 @@ class Compiler {
           unedited: unedited,
         );
         _edits.setCost(moduleId, cost);
+        if (keptRssCapMb > 0) _sourceBytes[moduleId] = _bytesOfSources(r);
         for (final String id in dropped) {
           _dropModule(
             id,
@@ -3322,14 +3478,88 @@ class Compiler {
   }
 
   /// Whether the sources of [r] have [from] bytes or more, unless that is 0.
-  bool _isLarge(Request r, int from) {
-    if (from == 0) return false;
+  bool _isLarge(Request r, int from) => from != 0 && _bytesOfSources(r) >= from;
+
+  int _bytesOfSources(Request r) {
     var bytes = 0;
     for (final String path in r.inputSources) {
       bytes += max(0, File(path).statSync().size);
     }
-    return bytes >= from;
+    return bytes;
   }
+
+  /// Learns [_heapPerSourceByte] from the [rss] after a collection, when the
+  /// kept modules alone hold it. Modules that fit below [keptRssCapMb] teach
+  /// nothing, nor do small ones: most of what the process holds is something
+  /// else then.
+  void _measureHeap(int rss) {
+    if (rss < keptRssCapMb << 20) return;
+    final int bytes = _keptSourceBytes;
+    if (!_isLargePackage(bytes)) return;
+    // Rounded up: what did not fit does not fit the next time.
+    _heapPerSourceByte = max(_heapPerSourceByte, (rss / bytes).ceil());
+  }
+
+  /// Drops what does not fit below [keptRssCapMb] next to the whole of [r],
+  /// before that is compiled: first the shared states that hold a large package
+  /// and that [r] does not use, then kept modules in the order of eviction. They
+  /// would go after the compile, and until then the worker would hold them and
+  /// it. [stateKey] is the shared state that [r] uses, if any.
+  ///
+  /// A package below an eighth of the cap drops none: many small ones come
+  /// between two edits of a large one. Nor does any without a limit below the
+  /// cap: nothing would go after the compile either. Returns whether something
+  /// went.
+  bool _makeRoom(Request r, String? stateKey) {
+    if (keptRssCapMb <= 0 || _modules.isEmpty) return false;
+    if ((maxRssMb ?? keptRssCapMb) >= keptRssCapMb &&
+        (evictOthersAboveMb ?? keptRssCapMb) >= keptRssCapMb) {
+      return false;
+    }
+    final int own = _bytesOfSources(r);
+    if (!_isLargePackage(own)) return false;
+    final idle = <String, int>{
+      for (final String key in _states.keys)
+        if (_sourceBytes[key] case final int bytes
+            when key != stateKey && _isLargePackage(bytes))
+          key: bytes,
+    };
+    int beside = idle.values.fold(own, (int sum, int bytes) => sum + bytes);
+    var dropped = 0;
+    const reason =
+        'max-rss: a package was compiled that does not fit next to it below '
+        '--kept-rss-cap-mb';
+    for (final MapEntry(:String key, value: int bytes) in idle.entries) {
+      if (_fits(beside)) break;
+      beside -= bytes;
+      _drop(key, reason);
+      dropped++;
+    }
+    for (final String id in _modules.evictionOrder.toList()) {
+      if (_fits(beside)) break;
+      _dropModule(id, reason);
+      dropped++;
+    }
+    if (dropped == 0) return false;
+    compactHeap();
+    _timing?.fact('room', '$dropped');
+    return true;
+  }
+
+  /// Whether [bytes] bytes of source take an eighth of [keptRssCapMb] or more.
+  bool _isLargePackage(int bytes) =>
+      bytes * _heapPerSourceByte >= keptRssCapMb << 17;
+
+  /// Whether a module of [bytes] bytes of source fits below [keptRssCapMb] next
+  /// to the kept ones.
+  bool _fits(int bytes) =>
+      (bytes + _keptSourceBytes) * _heapPerSourceByte < keptRssCapMb << 20;
+
+  /// The bytes of the sources of all modules in [_modules].
+  int get _keptSourceBytes => _modules.keys.fold(
+    0,
+    (int sum, String id) => sum + (_sourceBytes[id] ?? 0),
+  );
 
   /// The groups to compile the sources [entryPoints] of [r] in, but for the
   /// last: none for a module that is compiled whole.
@@ -4323,6 +4553,10 @@ class Compiler {
   bool _worthKeeping(String id, String key, Request r, {required bool large}) {
     final bool keepsFirst = _keepsFirst(r, large: large);
     if (keepsFirst && !large) return true;
+    // One that went at a limit may come back next to the others once it fits.
+    if (keptRssCapMb > 0 && _edits.isEvicted(id) && _fits(_bytesOfSources(r))) {
+      _edits.readmit(id);
+    }
     final dropped = <String>[];
     final bool edited = _edits.request(
       id,
@@ -4330,12 +4564,15 @@ class Compiler {
       r.sources.length * _moduleBytesPerSource,
       _modules,
       dropped,
-      // A module compiled in groups starts from nothing after a changed
-      // dependency anyway, so its next edit can have the state for free. One
+      // A large module starts from nothing after a changed dependency anyway,
+      // so its next edit can have the state for free. Any other goes on from
+      // the front end of its old state, unless that is for other options. One
       // kept from its first compile gets its state without this.
       keepAtNewKey: large
           ? null
-          : () => _keptAtNewKey = _isLarge(r, groupFromBytes),
+          : () => _keptAtNewKey =
+                !depEditSeed && _modules[id]?.stateKey == r.stateKey ||
+                _isLarge(r, groupFromBytes),
     );
     _lastModuleEdited = edited;
     for (final other in dropped) {
@@ -4463,9 +4700,12 @@ class Compiler {
   /// Drops the kept module [id], if the worker keeps it, and records why
   /// for the timing line of its next request.
   void _dropModule(String id, String reason) {
-    _modules.remove(id);
+    final String? key = _modules.take(id)?.value.key;
+    _edited.remove(id);
+    _spared.remove(id);
+    _sourceBytes.remove(id);
     _droppedModules.remove(id);
-    _droppedModules[id] = reason;
+    _droppedModules[id] = (reason: reason, key: key);
     if (_droppedModules.length > _maxDropped) {
       _droppedModules.remove(_droppedModules.keys.first);
     }
@@ -6695,6 +6935,7 @@ int? _moduleBudgetFromEnvironment() {
 Future<void> main(List<String> argv) async {
   int? maxRssMb;
   int? evictOthersAboveMb;
+  var keptRssCapMb = 0;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
   var keepLargeFromFirst = false;
@@ -6704,6 +6945,7 @@ Future<void> main(List<String> argv) async {
   int bundleKernels = _defaultBundleKernels;
   int groupFromBytes = Compiler.defaultGroupFromMb << 20;
   int groupBytes = Compiler.defaultGroupKb << 10;
+  int freeOldStateFromBytes = Compiler.defaultFreeOldStateFromMb << 20;
   var persistent = false;
   var depEditSeed = false;
   var verifyDepEdit = false;
@@ -6730,6 +6972,8 @@ Future<void> main(List<String> argv) async {
     } else if (arg.startsWith('--evict-others-above-mb=')) {
       // The last one wins: a `--worker_extra_flag` comes after the rules'.
       evictOthersAboveMb = _megabytes(arg);
+    } else if (arg.startsWith('--kept-rss-cap-mb=')) {
+      keptRssCapMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-module-min-sources=')) {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-edited-min-sources=')) {
@@ -6740,6 +6984,10 @@ Future<void> main(List<String> argv) async {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--group-from-mb=')) {
       groupFromBytes =
+          (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
+              .ceil();
+    } else if (arg.startsWith('--free-old-state-from-mb=')) {
+      freeOldStateFromBytes =
           (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
               .ceil();
     } else if (arg.startsWith('--group-kb=')) {
@@ -6777,6 +7025,7 @@ Future<void> main(List<String> argv) async {
     startFlags: args,
     maxRssMb: maxRssMb,
     evictOthersAboveMb: evictOthersAboveMb,
+    keptRssCapMb: keptRssCapMb,
     timing: timing,
     depEditSeed: depEditSeed,
     verifyDepEdit: verifyDepEdit,
@@ -6791,6 +7040,7 @@ Future<void> main(List<String> argv) async {
     bundleKernels: bundleKernels,
     groupFromBytes: groupFromBytes,
     groupBytes: groupBytes,
+    freeOldStateFromBytes: freeOldStateFromBytes,
   );
   if (persistent) {
     await serveWorker(
@@ -6931,6 +7181,7 @@ class _ModuleState {
     this.written,
     this.uses,
     this.env, {
+    this.stateKey = '',
     this.ownKey = '',
     this.leftOut = const {},
     this.stripped = const {},
@@ -6950,6 +7201,9 @@ class _ModuleState {
   /// What the module's compile depends on but its own sources, and which they
   /// are.
   final String key;
+
+  /// The [Request.stateKey] of the module's compiles.
+  final String stateKey;
 
   /// [key] without the dependency outlines, with the list of sources (see
   /// [_ownKey]).

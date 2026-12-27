@@ -59,6 +59,9 @@ class ModuleLru<V> {
   /// What the kept module [id] costs, or 0.
   int bytesOf(String id) => _entries[id]?.bytes ?? 0;
 
+  /// The module [id], if kept, which stays where it is in [evictionOrder].
+  V? operator [](String id) => _entries[id]?.value;
+
   /// Removes and returns the module [id], if kept.
   LruEntry<V>? take(String id) {
     final LruEntry<V>? entry = _entries.remove(id);
@@ -98,7 +101,8 @@ class ModuleLru<V> {
 /// A state of a module's own costs memory, and more time than a compile on the
 /// shared state, so it pays only when the module's next request finds it. A
 /// clean build asks for each module once, and an edit of a dependency changes
-/// the key of every module above it: neither is worth a state.
+/// the key of every module above it: neither is worth a state, but for a module
+/// that was being edited itself.
 class ModuleEdits {
   /// The requests remembered, the oldest forgotten first.
   static const _maxModules = 4096;
@@ -179,6 +183,12 @@ class ModuleEdits {
   /// grown too big: the next time it is let in only in place of all the
   /// others.
   void evicted(String id) => _evicted.add(id);
+
+  /// Whether the module [id] is let in only in place of all the others.
+  bool isEvicted(String id) => _evicted.contains(id);
+
+  /// Lets the module [id] in like any other again.
+  void readmit(String id) => _evicted.remove(id);
 
   /// Notes that the module [id] costs [bytes] to keep.
   void setCost(String id, int bytes) {

@@ -13,13 +13,19 @@ import 'dart:math' show Random;
 /// fifth uses a library of `kdep` that `kedit` may list too ([shared]). Some
 /// are not for the target, or lack a file, and are left out ([_webSources]).
 class EditSeries {
-  EditSeries(int seed, int libraries) : _random = Random(seed) {
+  EditSeries(int seed, int libraries, {this.inputsEvery = 0})
+    : _random = Random(seed) {
     for (var i = 0; i < libraries; i++) {
       _add();
     }
   }
 
   static const generatedRoot = 'gen';
+
+  /// Every how many steps the first edit is one of an input other than the
+  /// module's own sources, and no other edit is; with 0 one edit in eight is.
+  final int inputsEvery;
+  int _steps = 0;
 
   final Random _random;
   final List<_Library> _libraries = [];
@@ -126,10 +132,13 @@ class EditSeries {
       library.broken = false;
       return 'corrected';
     }
+    _steps++;
     return [
       for (var k = 0; k <= _random.nextInt(3); k++)
         _edit(
-          _random.nextInt(8) > 0
+          (inputsEvery > 0
+                  ? k > 0 || _steps % inputsEvery > 0
+                  : _random.nextInt(8) > 0)
               ? _own[_random.nextInt(_own.length)]
               : _inputs[_random.nextInt(_inputs.length)],
         ),

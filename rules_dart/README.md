@@ -1609,7 +1609,36 @@ Both run as persistent workers that keep state between requests:
   environments, never the one it is using. Set another threshold with
   `--worker_extra_flag=DartKernel=--evict-others-above-mb=N`, or none with
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
-  it the worker drops the state in use too, so the next request starts over.
+  it the worker drops the state in use too when no other is left to drop, so
+  the next request starts over.
+  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`, off by default, trades
+  memory for edits in turn between large packages: while a worker holds less
+  than N megabytes after a request, it keeps the packages that are being edited,
+  and with them the state in use, though it is over a budget, even over
+  `--max-rss-mb`. With N at 3072 the later edits of two packages of 55 MB of
+  source took 2 to 4 % of the instructions, and the worker held 2.3 GB when idle
+  instead of 1.2 GB. It is for each worker, and `dart/consumer.bazelrc` has two.
+  From N on the worker drops them; after an edit of one it first collects its
+  heap, when it grew by an eighth since the last time, and drops none when that
+  is enough. It stops collecting while that keeps no package for its next edit,
+  and tries again every 16 edits that start over. A pair that holds just under N
+  can therefore start over at every second edit.
+  Before it compiles the whole of a large package it drops kept ones that do not
+  fit next to it below N: it takes 25 bytes of memory for each byte of source,
+  or more once a collection found that kept ones did not fit. With N at 3072
+  that is 128 MB of source: two packages of 55 MB fit, two of 95 MB start over
+  at each edit, as without the flag. The estimate never comes down again within
+  a worker: after a package that takes much memory for its source, a pair that
+  would fit can start over until the worker ends. The worker drops none before a
+  compile when neither `--evict-others-above-mb` nor `--max-rss-mb` is set below
+  N.
+  N decides what a worker drops, it does not limit its memory: a compile comes
+  on top of what the worker holds, and what is dropped stays in memory until a
+  later collection. Seen with N at 3072, and no upper bound: 3.2 GB after an
+  edit, with three packages of 40 MB in turn, and 3.8 GB in the compile of a
+  package of 95 MB, as without the flag.
+  Of each flag the last value counts, and Bazel puts what `build` lines say
+  after what `common` lines say; `0` turns this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that
@@ -1631,13 +1660,22 @@ Both run as persistent workers that keep state between requests:
   `RULES_DART_MODULE_BUDGET_MB` sets it for a measurement, and the flag wins)
   and another per-source cost with `--module-kb-per-source=N` (a 20,000-file
   package held 39 KB per source).
-  `--evict-others-above-mb` leaves them, `--max-rss-mb` drops them.
+  Over `--evict-others-above-mb` the worker drops all but the one in use, over
+  `--max-rss-mb` that one too when it is alone; with
+  `--worker_extra_flag=DartKernelBig=--kept-rss-cap-mb=N` those that are being
+  edited stay below N megabytes, as in the other pool. It takes a larger
+  `--module-budget-mb` too, as that budget drops them before: 1500 for two
+  packages of 55 MB of source.
   Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
   every request for a big module to a worker that keeps big modules only. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
-  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  worker with a 2,048 MB module budget, 85 KB per source, and a 2,560 MB hard
   RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc`
-  after `consumer.bazelrc`.
+  after `consumer.bazelrc`. A package that both tests and programs need is
+  compiled in two versions, and that budget has room for both versions of one
+  package of 2,500 files. With several such packages the idle worker may hold
+  0.7 GB more than with 1,280 MB, for the same work;
+  `--worker_extra_flag=DartKernelBig=--module-budget-mb=1280` goes back.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
@@ -1649,12 +1687,21 @@ Both run as persistent workers that keep state between requests:
   module is a compile of the whole; so is the second, which also gives the
   module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
   Flutter one); from the third on it compiles only what changed, new files
-  included. A changed dependency or option, or a file that is gone or renamed,
-  starts that over; a build that compiles every module once keeps nothing.
-  A module of 50 MB of source or more that you were editing gets its new state
-  in the first compile after a changed dependency, so that your next edit of it
-  compiles only what changed; a second change without an edit between starts
-  over as above.
+  included. A changed option, or a file that is gone or renamed, starts that
+  over; a build that compiles every module once keeps nothing.
+  After a changed dependency the module is compiled whole once. When you were
+  editing it, it gets its new state in that compile, so that your next edit of
+  it compiles only what changed. That compile is 7 to 15 % more work for a package
+  of 300 to 1,100 files, and the edit after it a ninth of what it was, or less.
+  The gain ends where the worker goes over `--evict-others-above-mb`, often when
+  it compiles the dependency: it then drops the module, which starts over as
+  before. With the default limits that was between 7 and 9 MB of source for the
+  package that took the most memory for its size, and above 26 MB for sources of
+  the Dart compiler.
+  From 8 MB of source on, the old state of the module goes before that compile, so
+  that the worker does not hold both; `--free-old-state-from-mb=N` in a
+  `--worker_extra_flag` sets another size.
+  A second change without an edit between starts over as above.
   An error is always that of a compile of the whole
   module: when the compile of what changed reports one, the worker compiles
   the whole module in the same request and answers with that alone. A build with
@@ -1804,6 +1851,13 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   `retry` (an internal front-end error), or `reset` (the front end started
   over: the platform or an option changed). `loaded` counts the dependency
   outlines it read again, of `outlines`.
+- `trim=2100>1300MB/900ms` says that the module compiler collected its heap
+  before it would have dropped a package that is being edited (see
+  `--kept-rss-cap-mb`): the memory before and after, and the time it took.
+  `freed=` says the same of the collection after it dropped one, when it had not
+  collected before.
+  `room=1` says that it dropped the state of one large package before a compile
+  that would not fit next to it.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
   `reason`: `module-new`, `module-edited` (the second request in a row for a

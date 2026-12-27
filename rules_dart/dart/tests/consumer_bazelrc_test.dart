@@ -116,7 +116,7 @@ void main(List<String> args) {
       containsAll([
         'common --worker_max_instances=DartKernelBig=1',
         'common --worker_extra_flag=DartKernelBig=--max-rss-mb=2560',
-        'common --worker_extra_flag=DartKernelBig=--module-budget-mb=1280',
+        'common --worker_extra_flag=DartKernelBig=--module-budget-mb=2048',
         'common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85',
         'common --worker_max_instances=DartAnalyzeBig=1',
         'common --worker_max_instances=DartAnalyzerSummaryBig=1',
