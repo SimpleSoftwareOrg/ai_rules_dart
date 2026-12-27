@@ -157,8 +157,8 @@ class _CachedEntry<T> {
 /// per-file digest is present.
 ///
 /// What is read is kept under Bazel's digest only when it has that digest, or
-/// is an output of Bazel's: another file may have changed after Bazel looked at
-/// it (see [isAsSent]).
+/// is below `bazel-out` and older than the request: another file may have
+/// changed after Bazel looked at it (see [isOutputAsSent]).
 class KernelLinkCache {
   KernelLinkCache({
     this.maxCacheBytes = defaultMaxCacheBytes,
@@ -179,6 +179,9 @@ class KernelLinkCache {
   /// one shared hot cache across concurrent link requests instead of
   /// duplicating per-worker caches.
   static const int defaultMaxCacheBytes = 512 * 1024 * 1024;
+
+  /// When the request that is served arrived (see [isOutputAsSent]).
+  DateTime arrival = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// The parsed `index.json` manifests, and the `--base-keys` sets, may each
   /// take up to this share of the budget (an app of about 600 modules has
@@ -403,7 +406,7 @@ class KernelLinkCache {
     }
     if (entryBytes <= maxIndexCacheBytes &&
         entryBytes <= maxCacheBytes &&
-        (!hasDigest || isBazelOutput(indexPath) || isAsSent(digest, bytes))) {
+        (!hasDigest || isOutputAsSent(indexPath, digest, bytes, arrival))) {
       _makeRoomForIndex(entryBytes);
       _indexCache[normDir] = _CachedEntry(
         value: kernels,
@@ -479,7 +482,7 @@ class KernelLinkCache {
     }
     if (entryBytes <= maxBaseKeysCacheBytes &&
         entryBytes <= maxCacheBytes &&
-        (!hasDigest || isBazelOutput(path) || isAsSent(digest, bytes))) {
+        (!hasDigest || isOutputAsSent(path, digest, bytes, arrival))) {
       _makeRoomForBaseKeys(entryBytes);
       _baseKeysCache[key] = _CachedEntry(
         value: keys,
@@ -519,7 +522,7 @@ class KernelLinkCache {
     }
     if (entryBytes <= maxSingleDillBytes &&
         entryBytes <= maxCacheBytes &&
-        (!hasDigest || isBazelOutput(path) || isAsSent(digest, bytes))) {
+        (!hasDigest || isOutputAsSent(path, digest, bytes, arrival))) {
       while (_dillBytesTotal + entryBytes > maxCacheBytes &&
           _dillCache.isNotEmpty) {
         final String oldestKey = _dillCache.keys.first;
@@ -542,6 +545,9 @@ class KernelLinkCache {
 }
 
 Future<void> main(List<String> args) async {
+  // Compared with the times of files, never written to an output.
+  // ignore: no_wall_clock_in_actions
+  final started = DateTime.now();
   final List<String> expanded = expandParamFiles(args);
   final bool timing = takeWorkerTiming(expanded);
   final int? maxCacheMb = takeMaxCacheMb(expanded);
@@ -549,7 +555,7 @@ Future<void> main(List<String> args) async {
       ? KernelLinkCache()
       : KernelLinkCache(maxCacheBytes: maxCacheMb << 20);
   if (expanded.contains('--persistent_worker')) {
-    await _runPersistentWorker(cache, timing: timing);
+    await _runPersistentWorker(cache, started, timing: timing);
     return;
   }
   final WorkerTiming? timed = timing ? WorkerTiming(_tool) : null;
@@ -616,7 +622,8 @@ int? takeMaxCacheMb(List<String> args) {
 }
 
 Future<void> _runPersistentWorker(
-  KernelLinkCache cache, {
+  KernelLinkCache cache,
+  DateTime started, {
   required bool timing,
 }) async {
   var served = 0;
@@ -624,7 +631,9 @@ Future<void> _runPersistentWorker(
     input: stdin,
     output: stdout,
     maxConcurrent: 4,
-    handle: (Uint8List bytes, Future<void> _) async {
+    started: started,
+    handle: (Uint8List bytes, _, DateTime arrival) async {
+      cache.arrival = arrival;
       final request = WorkerRequest.read(bytes, copyDigests: false);
       final output = StringBuffer();
       var code = 1;

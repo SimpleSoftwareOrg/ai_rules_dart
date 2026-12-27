@@ -15,6 +15,14 @@ class NamedFiles {
   /// The digest that the worker keeps what it makes of a file under.
   final Map<Uri, List<int>> digests = {};
 
+  /// The path of each of these files that is an output of an action of these
+  /// rules (see [isOutputAsSent]).
+  final Map<Uri, String> outputs = {};
+
+  /// When the request arrived.
+  DateTime arrival = _never;
+  static final DateTime _never = DateTime.fromMillisecondsSinceEpoch(0);
+
   /// The files whose bytes had another digest, or that were not there.
   final Set<String> late = {};
 
@@ -32,8 +40,7 @@ class NamedFiles {
       final int sum = checksumOf(bytes);
       if (_sums[file] == sum) return;
       if (!_sums.containsKey(file)) {
-        hashed += bytes.length;
-        if (hasDigest(bytes, digests[file]!)) {
+        if (_isAsSent(file, bytes)) {
           _sums[file] = sum;
           return;
         }
@@ -42,9 +49,19 @@ class NamedFiles {
     late.add('$file');
   }
 
+  bool _isAsSent(Uri file, Uint8List bytes) {
+    if (outputs[file] case final String path when isTimely(path, arrival)) {
+      return true;
+    }
+    hashed += bytes.length;
+    return hasDigest(bytes, digests[file]!);
+  }
+
   /// Forgets all, for the next request.
   void clear() {
     digests.clear();
+    outputs.clear();
+    arrival = _never;
     late.clear();
     hashed = 0;
     _sums.clear();
@@ -73,7 +90,7 @@ bool _same(Uint8List a, Uint8List b) {
 int checksumOf(Uint8List bytes) {
   final data = ByteData.sublistView(bytes);
   final int words = bytes.length & ~7;
-  int sum = bytes.length;
+  var sum = 0;
   for (var i = 0; i < words; i += 8) {
     sum = (sum ^ data.getUint64(i, Endian.host)) * _factor;
     sum ^= sum >>> 32;
@@ -82,7 +99,10 @@ int checksumOf(Uint8List bytes) {
     sum = (sum ^ bytes[i]) * _factor;
     sum ^= sum >>> 32;
   }
-  return sum;
+  // The length last: added first, a change of the first byte could make up for
+  // it, and zeros at the end would go unseen.
+  sum = (sum ^ bytes.length) * _factor;
+  return sum ^ sum >>> 32;
 }
 
 /// Any large odd number will do.

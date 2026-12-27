@@ -314,6 +314,228 @@ final _sha256K = Uint32List.fromList(const [
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
+/// The BLAKE3 digest of [message], as 32 bytes: the plain hash of the
+/// specification (https://github.com/BLAKE3-team/BLAKE3-specs), without a key.
+Uint8List blake3Of(Uint8List message) {
+  final words = Uint32List(16);
+  // The chaining values of the full subtrees so far, the largest first: one of
+  // 2^n chunks for each bit n of the number of chunks before.
+  final stack = <Uint32List>[];
+  var at = 0;
+  for (var chunk = 0; ; chunk++) {
+    final bool last = message.length - at <= _blake3Chunk;
+    final int end = last ? message.length : at + _blake3Chunk;
+    var value = Uint32List.fromList(_blake3Start);
+    int flags = _blake3ChunkStart;
+    while (end - at > 64) {
+      _blake3Words(words, message, at);
+      _blake3Compress(value, words, chunk, 64, flags);
+      flags = 0;
+      at += 64;
+    }
+    final int length = end - at;
+    if (length == 64) {
+      _blake3Words(words, message, at);
+    } else {
+      _blake3Words(words, Uint8List(64)..setRange(0, length, message, at), 0);
+    }
+    at = end;
+    flags |= _blake3ChunkEnd;
+    if (last && stack.isEmpty) flags |= _blake3Root;
+    _blake3Compress(value, words, chunk, length, flags);
+    // Two subtrees of one size are a larger one; at the end all of them are.
+    for (int n = chunk + 1; last ? stack.isNotEmpty : n.isEven; n >>= 1) {
+      words
+        ..setRange(0, 8, stack.removeLast())
+        ..setRange(8, 16, value);
+      value = Uint32List.fromList(_blake3Start);
+      final bool root = last && stack.isEmpty;
+      _blake3Compress(
+        value,
+        words,
+        0,
+        64,
+        root ? _blake3Parent | _blake3Root : _blake3Parent,
+      );
+    }
+    if (last) {
+      final digest = Uint8List(32);
+      final view = ByteData.sublistView(digest);
+      for (var i = 0; i < 8; i++) {
+        view.setUint32(4 * i, value[i], Endian.little);
+      }
+      return digest;
+    }
+    stack.add(value);
+  }
+}
+
+const _blake3Chunk = 1024;
+const _blake3ChunkStart = 1;
+const _blake3ChunkEnd = 2;
+const _blake3Parent = 4;
+const _blake3Root = 8;
+
+/// The chaining value that a chunk or parent starts from: SHA-256's.
+const _blake3Start = [
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, //
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+];
+
+/// Reads the 64 bytes of [bytes] from [at] into [words].
+void _blake3Words(Uint32List words, Uint8List bytes, int at) {
+  for (var i = 0, b = at; i < 16; i++, b += 4) {
+    words[i] =
+        bytes[b] | bytes[b + 1] << 8 | bytes[b + 2] << 16 | bytes[b + 3] << 24;
+  }
+}
+
+/// Compresses the block [m] of [length] bytes into the chaining value [h].
+///
+/// Only the lower 32 bits of a variable count: what a sum carries or [_turn]
+/// leaves above them goes when a word is turned or stored.
+void _blake3Compress(
+  Uint32List h,
+  Uint32List m,
+  int counter,
+  int length,
+  int flags,
+) {
+  int m0 = m[0];
+  int m1 = m[1];
+  int m2 = m[2];
+  int m3 = m[3];
+  int m4 = m[4];
+  int m5 = m[5];
+  int m6 = m[6];
+  int m7 = m[7];
+  int m8 = m[8];
+  int m9 = m[9];
+  int m10 = m[10];
+  int m11 = m[11];
+  int m12 = m[12];
+  int m13 = m[13];
+  int m14 = m[14];
+  int m15 = m[15];
+  int v0 = h[0];
+  int v1 = h[1];
+  int v2 = h[2];
+  int v3 = h[3];
+  int v4 = h[4];
+  int v5 = h[5];
+  int v6 = h[6];
+  int v7 = h[7];
+  int v8 = _blake3Start[0];
+  int v9 = _blake3Start[1];
+  int v10 = _blake3Start[2];
+  int v11 = _blake3Start[3];
+  var v12 = counter;
+  int v13 = counter >>> 32;
+  var v14 = length;
+  var v15 = flags;
+  for (var round = 0; ; round++) {
+    v0 += v4 + m0;
+    v12 = _turn(v12 ^ v0, 16);
+    v8 += v12;
+    v4 = _turn(v4 ^ v8, 12);
+    v0 += v4 + m1;
+    v12 = _turn(v12 ^ v0, 8);
+    v8 += v12;
+    v4 = _turn(v4 ^ v8, 7);
+    v1 += v5 + m2;
+    v13 = _turn(v13 ^ v1, 16);
+    v9 += v13;
+    v5 = _turn(v5 ^ v9, 12);
+    v1 += v5 + m3;
+    v13 = _turn(v13 ^ v1, 8);
+    v9 += v13;
+    v5 = _turn(v5 ^ v9, 7);
+    v2 += v6 + m4;
+    v14 = _turn(v14 ^ v2, 16);
+    v10 += v14;
+    v6 = _turn(v6 ^ v10, 12);
+    v2 += v6 + m5;
+    v14 = _turn(v14 ^ v2, 8);
+    v10 += v14;
+    v6 = _turn(v6 ^ v10, 7);
+    v3 += v7 + m6;
+    v15 = _turn(v15 ^ v3, 16);
+    v11 += v15;
+    v7 = _turn(v7 ^ v11, 12);
+    v3 += v7 + m7;
+    v15 = _turn(v15 ^ v3, 8);
+    v11 += v15;
+    v7 = _turn(v7 ^ v11, 7);
+    v0 += v5 + m8;
+    v15 = _turn(v15 ^ v0, 16);
+    v10 += v15;
+    v5 = _turn(v5 ^ v10, 12);
+    v0 += v5 + m9;
+    v15 = _turn(v15 ^ v0, 8);
+    v10 += v15;
+    v5 = _turn(v5 ^ v10, 7);
+    v1 += v6 + m10;
+    v12 = _turn(v12 ^ v1, 16);
+    v11 += v12;
+    v6 = _turn(v6 ^ v11, 12);
+    v1 += v6 + m11;
+    v12 = _turn(v12 ^ v1, 8);
+    v11 += v12;
+    v6 = _turn(v6 ^ v11, 7);
+    v2 += v7 + m12;
+    v13 = _turn(v13 ^ v2, 16);
+    v8 += v13;
+    v7 = _turn(v7 ^ v8, 12);
+    v2 += v7 + m13;
+    v13 = _turn(v13 ^ v2, 8);
+    v8 += v13;
+    v7 = _turn(v7 ^ v8, 7);
+    v3 += v4 + m14;
+    v14 = _turn(v14 ^ v3, 16);
+    v9 += v14;
+    v4 = _turn(v4 ^ v9, 12);
+    v3 += v4 + m15;
+    v14 = _turn(v14 ^ v3, 8);
+    v9 += v14;
+    v4 = _turn(v4 ^ v9, 7);
+    if (round == 6) break;
+    // The words change places for the next round.
+    final first0 = m0;
+    m0 = m2;
+    m2 = m3;
+    m3 = m10;
+    m10 = m12;
+    m12 = m9;
+    m9 = m11;
+    m11 = m5;
+    m5 = first0;
+    final first1 = m1;
+    m1 = m6;
+    m6 = m4;
+    m4 = m7;
+    m7 = m13;
+    m13 = m14;
+    m14 = m15;
+    m15 = m8;
+    m8 = first1;
+  }
+  h[0] = v0 ^ v8;
+  h[1] = v1 ^ v9;
+  h[2] = v2 ^ v10;
+  h[3] = v3 ^ v11;
+  h[4] = v4 ^ v12;
+  h[5] = v5 ^ v13;
+  h[6] = v6 ^ v14;
+  h[7] = v7 ^ v15;
+}
+
+/// The lower 32 bits of [x], turned right by [n], with more bits above them.
+@pragma('vm:prefer-inline')
+int _turn(int x, int n) {
+  final int word = x & 0xffffffff;
+  return (word | word << 32) >>> n;
+}
+
 /// The 32 bytes of a digest as Bazel sends it (64 hexadecimal digits), or null
 /// for anything else: no digest, an empty one, or one of another length.
 Uint8List? sentDigest(Uint8List? sent) {
@@ -335,34 +557,90 @@ int _hexDigit(int c) {
 }
 
 /// Whether [bytes], read from an input, are what Bazel named by the digest it
-/// [sent]: 64 hexadecimal digits of SHA-256, as text.
+/// [sent]: 64 hexadecimal digits of SHA-256 or BLAKE3, as text.
 ///
 /// Bazel looks at a file before a worker reads it, and a file may be saved in
 /// between. A worker answers with what it read, but keeps nothing that holds
 /// those bytes under a digest that is not theirs: once the file is put back,
 /// the digest is right again and what was kept is not. No digest, or one of
 /// another function, says nothing of the bytes: that is false too.
+///
+/// A request does not name Bazel's `--digest_function`, and both functions give
+/// 32 bytes. So this tries both, first the one that matched last: it is the same
+/// for all files of a server, and only a file that was saved is hashed twice.
 bool isAsSent(Uint8List? sent, Uint8List bytes) {
   final Uint8List? digest = sentDigest(sent);
   if (digest == null) return false;
-  final Uint8List read = sha256Of(bytes);
-  for (var i = 0; i < digest.length; i++) {
-    if (digest[i] != read[i]) return false;
+  if (_isSameDigest(
+    digest,
+    _sentIsBlake3 ? blake3Of(bytes) : sha256Of(bytes),
+  )) {
+    return true;
+  }
+  if (_isSameDigest(
+    digest,
+    _sentIsBlake3 ? sha256Of(bytes) : blake3Of(bytes),
+  )) {
+    _sentIsBlake3 = !_sentIsBlake3;
+    return true;
+  }
+  return false;
+}
+
+/// Whether the last digest that matched was BLAKE3's. It is only the order in
+/// which [isAsSent] tries them.
+bool _sentIsBlake3 = false;
+
+bool _isSameDigest(Uint8List a, Uint8List b) {
+  for (var i = 0; i < 32; i++) {
+    if (a[i] != b[i]) return false;
   }
   return true;
 }
 
-/// Whether [path] is an output of an action. Nobody edits it, and to hash it
-/// would cost more than most of what is done with an outline or a kernel, so
-/// what a worker reads of these there is taken to have the digest it was sent.
+/// Whether [bytes], just read from the outline, index or kernel at [path], are
+/// what Bazel named by the digest it [sent] with a request that had arrived by
+/// [arrival].
 ///
-/// That holds while Bazel waits for the answer. A worker that goes on with a
-/// request that Bazel gave up (a stopped build with `--worker_sandboxing`, the
-/// slower branch of dynamic execution) may read what the next build writes.
+/// To hash such a file would cost more than most of what is done with it, and
+/// nobody edits it. But a worker may go on with a request that Bazel gave up (a
+/// stopped build with `--worker_sandboxing`, the slower branch of dynamic
+/// execution, a link in a multiplexed worker) while the next build writes the
+/// file again. So below `bazel-out` the time of the last change decides: Bazel
+/// sends a request once its inputs are written, and a file written later has a
+/// later time. It is taken after the read, as a change between the two would
+/// else go unseen; a change after the read only costs a hash.
 ///
-/// It does not hold for sources: one below `bazel-out` may be a link to a file
-/// that somebody edits.
-bool isBazelOutput(String path) => path.startsWith('bazel-out/');
+/// Not covered: what is written in the few milliseconds before the program
+/// starts, a clock that is set back, an output tree on a network drive with a
+/// clock of its own, and on Windows, where only the time of the last write
+/// counts, a file that is moved there with an old one.
+///
+/// Not for sources: one below `bazel-out` may be a link to a file that somebody
+/// edits, after Bazel looked at it and before the request.
+bool isOutputAsSent(
+  String path,
+  Uint8List? sent,
+  Uint8List bytes,
+  DateTime arrival,
+) => isTimely(path, arrival) || isAsSent(sent, bytes);
+
+/// Before every file: with this arrival none is [isTimely].
+final DateTime _longAgo = DateTime.fromMillisecondsSinceEpoch(0);
+
+/// Whether the file at [path] is below `bazel-out` and was last changed clearly
+/// before [arrival] (see [isOutputAsSent]).
+///
+/// The times of files come from a clock that moves in steps of up to 16 ms, so
+/// a file may look older than it is by that much.
+bool isTimely(String path, DateTime arrival) {
+  if (!path.startsWith('bazel-out/')) return false;
+  final FileStat stat = FileStat.statSync(path);
+  if (stat.type != FileSystemEntityType.file) return false;
+  final DateTime before = arrival.subtract(const Duration(milliseconds: 20));
+  return stat.modified.isBefore(before) &&
+      (Platform.isWindows || stat.changed.isBefore(before));
+}
 
 // ---------------------------------------------------------------------------
 // Bazel worker protocol (`blaze.worker.WorkRequest` / `WorkResponse`)
@@ -697,11 +975,54 @@ final class WorkerWriter {
 typedef WorkResult = ({int exitCode, String output});
 
 /// Runs the request in [frame], a raw `WorkRequest` payload. [cancelled]
-/// completes if Bazel cancels the request while it is running.
+/// completes if Bazel cancels the request while it is running. Bazel sent it at
+/// [arrival] or later (see [isOutputAsSent]).
 typedef WorkHandler = Future<WorkResult> Function(
   Uint8List frame,
   Future<void> cancelled,
+  DateTime arrival,
 );
+
+/// When the requests of a worker arrived, at the earliest.
+///
+/// A request waits unseen while the program is busy: until it reads its input
+/// for the first time, and while it works on others. One that is seen then, or
+/// right after, may have come at any time since that began. Work that follows
+/// other work without a pause is one with it: the input may not have been read
+/// in between.
+final class Arrivals {
+  /// The program is busy from when it [started] until the first request is seen.
+  Arrivals(DateTime started) : _busyFrom = started;
+
+  static const _pause = Duration(milliseconds: 20);
+
+  DateTime _busyFrom;
+  DateTime? _busyUntil;
+  int _running = 0;
+
+  bool _isBusy(DateTime now) =>
+      _running > 0 || now.difference(_busyUntil ??= now) < _pause;
+
+  /// The arrival of a request that is seen [now].
+  DateTime seen(DateTime now) => _isBusy(now) ? _busyFrom : now;
+
+  /// Notes that some work begins [now].
+  void begin(DateTime now) {
+    if (!_isBusy(now)) _busyFrom = now;
+    _running++;
+  }
+
+  /// Notes that work that had begun ends [now].
+  void end(DateTime now) {
+    _running--;
+    _busyUntil = now;
+  }
+}
+
+/// The time, to compare with the times of files. It is never written to an
+/// output.
+// ignore: no_wall_clock_in_actions
+DateTime _now() => DateTime.now();
 
 /// The `request_id` and `cancel` fields of a raw `WorkRequest` payload, read
 /// without decoding the other fields (a request with thousands of inputs is
@@ -895,16 +1216,21 @@ bool compactHeap({bool report = false}) {
 /// Once no request has been in flight for [idleDelay], [onIdle] runs, once
 /// per idle spell ([compactHeap] by default, so an idle worker gives back the
 /// heap pages its requests emptied).
+///
+/// [started] is when the program started, as its first request may wait since
+/// then. Without it that request has no known arrival.
 Future<void> serveWorker({
   required Stream<List<int>> input,
   required IOSink output,
   required WorkHandler handle,
   required int maxConcurrent,
+  DateTime? started,
   Duration idleDelay = idleCompactDelay,
   void Function() onIdle = compactHeap,
 }) async {
   final jobs = <int, _Job>{};
   final running = <Future<void>>{};
+  final arrivals = Arrivals(started ?? _longAgo);
   final _Slots slots = _createSlots(maxConcurrent);
   final Future<void> Function(WorkerResponse) send = _serialWriter(output);
   Timer? idle;
@@ -916,12 +1242,15 @@ Future<void> serveWorker({
     if (reading && jobs.isEmpty && idleDelay > Duration.zero) {
       idle?.cancel();
       idle = Timer(idleDelay, () {
-        if (jobs.isEmpty) onIdle();
+        if (jobs.isNotEmpty) return;
+        arrivals.begin(_now());
+        onIdle();
+        arrivals.end(_now());
       });
     }
   }
 
-  Future<void> serve(_Job job, Uint8List frame) async {
+  Future<void> serve(_Job job, Uint8List frame, DateTime arrival) async {
     final cancelledResponse = WorkerResponse(
       exitCode: 0,
       output: '',
@@ -934,10 +1263,12 @@ Future<void> serveWorker({
       slots.release();
       return;
     }
+    arrivals.begin(_now());
     final Future<WorkResult> work = _guarded(
       handle,
       frame,
       job.cancelled.future,
+      arrival,
     );
     try {
       final WorkResult? result = await Future.any<WorkResult?>([
@@ -957,7 +1288,12 @@ Future<void> serveWorker({
       // The slot is the handler's until it returns, also when a cancel
       // answered the request first: a handler that does not stop on cancel
       // keeps running, and the next request may not run beside it.
-      unawaited(work.whenComplete(slots.release));
+      unawaited(
+        work.whenComplete(() {
+          arrivals.end(_now());
+          slots.release();
+        }),
+      );
     }
   }
 
@@ -967,6 +1303,7 @@ Future<void> serveWorker({
   }
 
   await for (final Uint8List frame in WorkerFrames(input)) {
+    final DateTime arrival = arrivals.seen(_now());
     idle?.cancel();
     final _Header header = _peekHeader(frame);
     if (header.error != null) {
@@ -981,7 +1318,7 @@ Future<void> serveWorker({
     }
     final _Job job = _createJob(header.requestId);
     jobs[job.requestId] = job;
-    track(serve(job, frame));
+    track(serve(job, frame, arrival));
   }
   reading = false;
   idle?.cancel();
@@ -992,9 +1329,10 @@ Future<WorkResult> _guarded(
   WorkHandler handle,
   Uint8List frame,
   Future<void> cancelled,
+  DateTime arrival,
 ) async {
   try {
-    return await handle(frame, cancelled);
+    return await handle(frame, cancelled, arrival);
   } on Object catch (error, stack) {
     final report = 'worker: $error\n$stack\n';
     stderr.write(report);

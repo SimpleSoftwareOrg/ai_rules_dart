@@ -188,6 +188,55 @@ void main() {
     });
   });
 
+  group('blake3Of', () {
+    test('matches the official vectors, around the ends of blocks and chunks', () {
+      // https://github.com/BLAKE3-team/BLAKE3, test_vectors.json.
+      const vectors = {
+        0: 'af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262',
+        1: '2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213',
+        63: 'e9bc37a594daad83be9470df7f7b3798297c3d834ce80ba85d6e207627b7db7b',
+        64: '4eed7141ea4a5cd4b788606bd23f46e212af9cacebacdc7d1f4c6dc7f2511b98',
+        65: 'de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee',
+        1023:
+            '10108970eeda3eb932baac1428c7a2163b0e924c9a9e25b35bba72b28f70bd11',
+        1024:
+            '42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7',
+        1025:
+            'd00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444',
+        2048:
+            'e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a',
+        2049:
+            '5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030',
+        3072:
+            'b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2',
+        3073:
+            '7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3',
+        5121:
+            '628bd2cb2004694adaab7bbd778a25df25c47b9d4155a55f8fbd79f2fe154cff',
+        31744:
+            '62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e7abc4fb4c6cdcce94895c47',
+        102400:
+            'bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085',
+      };
+      for (final MapEntry(key: int length, value: String hex)
+          in vectors.entries) {
+        // In a larger buffer, at an odd offset too.
+        for (final offset in [0, 3]) {
+          final buffer = Uint8List(offset + length + 5);
+          final bytes = Uint8List.sublistView(buffer, offset, offset + length);
+          for (var i = 0; i < length; i++) {
+            bytes[i] = i % 251;
+          }
+          expect(
+            blake3Of(bytes),
+            sentDigest(utf8.encode(hex)),
+            reason: '$length',
+          );
+        }
+      }
+    });
+  });
+
   test('sentDigest reads 64 hexadecimal digits and nothing else', () {
     final String hex = '0f' * 32;
     expect(sentDigest(utf8.encode(hex)), Uint8List(32)..fillRange(0, 32, 15));
@@ -223,11 +272,156 @@ void main() {
       expect(isAsSent(sha256Of(bytes), bytes), isFalse);
     });
 
-    test('has an exception for the paths that only Bazel writes to', () {
-      expect(isBazelOutput('bazel-out/k8-fastbuild/bin/a.kmod/x'), isTrue);
-      for (final path in ['lib/bazel-out/a', 'bazel-outer/a', '/bazel-out/a']) {
-        expect(isBazelOutput(path), isFalse, reason: path);
+    test('takes both functions in any order, whatever was late before', () {
+      final Uint8List sha = utf8.encode(digest);
+      final Uint8List blake = utf8.encode(
+        '6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85',
+      );
+      final Uint8List saved = utf8.encode('ab');
+      for (final sent in [sha, blake, blake, sha, sha, blake, sha]) {
+        expect(isAsSent(sent, saved), isFalse);
+        expect(isAsSent(sent, bytes), isTrue);
+        expect(isAsSent(sent, saved), isFalse);
       }
+    });
+  });
+
+  group('isOutputAsSent', () {
+    const path = 'bazel-out/bin/a.kmod/k.dill';
+    final Uint8List old = utf8.encode('old');
+    final Uint8List text = utf8.encode('new');
+    final Uint8List oldSent = utf8.encode(_hexOf('old'));
+    final wrongDigest = Uint8List(64);
+    late Directory before;
+    late File file;
+
+    setUp(() {
+      before = Directory.current;
+      Directory.current = _tmp;
+      file = File(path)
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(old);
+    });
+    tearDown(() => Directory.current = before);
+
+    // Times are given to the rule, not waited for.
+    DateTime after(int milliseconds) {
+      final FileStat stat = file.statSync();
+      final DateTime last = stat.modified.isAfter(stat.changed)
+          ? stat.modified
+          : stat.changed;
+      return last.add(Duration(milliseconds: milliseconds));
+    }
+
+    test('believes a file that was written before the request', () {
+      final DateTime arrival = after(1000);
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      // It does not even look at the bytes.
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isTrue);
+    });
+
+    test('hashes one that was written just before it', () {
+      final DateTime arrival = after(10);
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isFalse);
+    });
+
+    test('hashes one that was moved there with an old write time', () {
+      file.setLastModifiedSync(DateTime(2020));
+      final DateTime arrival = after(0);
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      // Windows tells no time of the move.
+      final bool isBelieved = Platform.isWindows;
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isBelieved);
+    });
+
+    test('sees one that was written again before the read', () {
+      final DateTime arrival = after(0);
+      file.writeAsBytesSync(text);
+      final Uint8List read = file.readAsBytesSync();
+      expect(isOutputAsSent(path, oldSent, read, arrival), isFalse);
+    });
+
+    test('hashes one that was written again after the read', () {
+      final DateTime arrival = after(0);
+      final Uint8List read = file.readAsBytesSync();
+      file.writeAsBytesSync(text);
+      expect(isOutputAsSent(path, oldSent, read, arrival), isTrue);
+      expect(isOutputAsSent(path, wrongDigest, read, arrival), isFalse);
+    });
+
+    test('takes no notice of one that is written again afterwards', () {
+      final DateTime arrival = after(1000);
+      final Uint8List read = file.readAsBytesSync();
+      expect(isOutputAsSent(path, oldSent, read, arrival), isTrue);
+      // What was read is still what Bazel sent.
+      file.writeAsBytesSync(text);
+      expect(read, old);
+    });
+
+    test('hashes one that is gone after the read', () {
+      final DateTime arrival = after(1000);
+      file.deleteSync();
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isFalse);
+    });
+
+    test('hashes every file elsewhere', () {
+      Directory('lib/bazel-out').createSync(recursive: true);
+      for (final String elsewhere in ['lib/bazel-out/a', file.absolute.path]) {
+        File(elsewhere).writeAsBytesSync(old);
+        final arrival = DateTime(3000);
+        expect(isOutputAsSent(elsewhere, oldSent, old, arrival), isTrue);
+        expect(isOutputAsSent(elsewhere, wrongDigest, old, arrival), isFalse);
+      }
+    });
+  });
+
+  group('Arrivals', () {
+    final started = DateTime(2026);
+    DateTime at(int ms) => started.add(Duration(milliseconds: ms));
+
+    test('takes the first request to have come at the start', () {
+      final arrivals = Arrivals(started);
+      expect(arrivals.seen(at(5000)), started);
+      expect(arrivals.seen(at(5010)), started);
+      expect(arrivals.seen(at(5030)), at(5030));
+    });
+
+    test('takes one seen during some work to have come at its begin', () {
+      final arrivals = Arrivals(started)..seen(at(0));
+      arrivals.begin(at(1000));
+      expect(arrivals.seen(at(4000)), at(1000));
+      arrivals.end(at(5000));
+      expect(arrivals.seen(at(5010)), at(1000));
+      expect(arrivals.seen(at(5020)), at(5020));
+    });
+
+    test('takes work without a pause as one', () {
+      final arrivals = Arrivals(started)
+        ..seen(at(0))
+        ..begin(at(1000))
+        ..end(at(2000))
+        ..begin(at(2001))
+        ..end(at(3000));
+      // It may have waited since the first of them.
+      expect(arrivals.seen(at(3001)), at(1000));
+      arrivals
+        ..begin(at(4000))
+        ..end(at(5000));
+      expect(arrivals.seen(at(5001)), at(4000));
+    });
+
+    test('takes work side by side as one', () {
+      final arrivals = Arrivals(started)
+        ..seen(at(0))
+        ..begin(at(1000))
+        ..begin(at(2000))
+        ..end(at(3000));
+      expect(arrivals.seen(at(4000)), at(1000));
+      arrivals.end(at(5000));
+      expect(arrivals.seen(at(5001)), at(1000));
+      expect(arrivals.seen(at(6000)), at(6000));
     });
   });
 

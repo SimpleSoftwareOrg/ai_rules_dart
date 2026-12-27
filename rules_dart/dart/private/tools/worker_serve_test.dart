@@ -112,6 +112,7 @@ typedef _Rig = ({
 _Rig _createRig(
   WorkHandler handle, {
   int maxConcurrent = 4,
+  DateTime? started,
   Duration idleDelay = Duration.zero,
   void Function() onIdle = _noIdleStep,
 }) {
@@ -124,6 +125,7 @@ _Rig _createRig(
     output: IOSink(output),
     handle: handle,
     maxConcurrent: maxConcurrent,
+    started: started,
     idleDelay: idleDelay,
     onIdle: onIdle,
   );
@@ -164,7 +166,7 @@ void _registerIdleTests() {
     var idleSteps = 0;
     final release = Completer<void>();
     final _Rig rig = _createRig(
-      (Uint8List frame, Future<void> _) async {
+      (Uint8List frame, _, _) async {
         if (_argumentOf(frame) == 'slow') await release.future;
         return (exitCode: 0, output: '');
       },
@@ -183,6 +185,31 @@ void _registerIdleTests() {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(idleSteps, 1, reason: 'no second step without a new request');
     await rig.finish();
+  });
+
+  test('a request sent during the idle step came at its begin', () async {
+    final arrivals = <DateTime>[];
+    DateTime? idleFrom;
+    late final _Rig rig;
+    rig = _createRig(
+      (_, _, DateTime arrival) async {
+        arrivals.add(arrival);
+        return (exitCode: 0, output: '');
+      },
+      started: DateTime.now(),
+      idleDelay: const Duration(milliseconds: 50),
+      onIdle: () {
+        if (idleFrom != null) return;
+        idleFrom = DateTime.now();
+        rig.send(_request(2, ['sent while idle']));
+        // The step holds the program up: the request is seen only after it.
+        sleep(const Duration(milliseconds: 100));
+      },
+    );
+    rig.send(_request(1, ['first']));
+    await rig.waitForAnswers(2);
+    await rig.finish();
+    expect(arrivals.last.isAfter(idleFrom!), isFalse);
   });
 
   test('compactHeap runs where the runtime exports the VM function', () {
@@ -223,7 +250,7 @@ void _registerMultiplexInMemoryTests() {
   test('two interleaved requests are answered with their own ids', () async {
     final slow = Completer<void>();
     final started = <String>[];
-    final _Rig rig = _createRig((Uint8List frame, Future<void> _) async {
+    final _Rig rig = _createRig((Uint8List frame, _, _) async {
       final String name = _argumentOf(frame);
       started.add(name);
       if (name == 'slow') await slow.future;
@@ -244,7 +271,7 @@ void _registerMultiplexInMemoryTests() {
   });
 
   test('request id 0 and a throwing handler are still answered', () async {
-    final _Rig rig = _createRig((Uint8List frame, Future<void> _) async {
+    final _Rig rig = _createRig((Uint8List frame, _, _) async {
       if (_argumentOf(frame) == 'boom') throw StateError('boom');
       return (exitCode: 0, output: '');
     });
@@ -263,7 +290,7 @@ void _registerMultiplexInMemoryTests() {
 void _registerBadFrameInMemoryTests() {
   test('a truncated varint is answered, a running request kept', () async {
     final release = Completer<void>();
-    final _Rig rig = _createRig((Uint8List frame, Future<void> _) async {
+    final _Rig rig = _createRig((Uint8List frame, _, _) async {
       await release.future;
       return (exitCode: 0, output: 'out-${_argumentOf(frame)}');
     });
@@ -287,7 +314,7 @@ void _registerBadFrameInMemoryTests() {
   });
 
   test('a payload cut off at its first varint answers request id 0', () async {
-    final _Rig rig = _createRig((Uint8List frame, Future<void> _) async {
+    final _Rig rig = _createRig((Uint8List frame, _, _) async {
       return (exitCode: 0, output: '');
     });
     rig.send(_framedPayload([0x18, 0x80]));
@@ -298,7 +325,7 @@ void _registerBadFrameInMemoryTests() {
   });
 
   test('an unsupported wire type is answered with exit code 1', () async {
-    final _Rig rig = _createRig((Uint8List frame, Future<void> _) async {
+    final _Rig rig = _createRig((Uint8List frame, _, _) async {
       return (exitCode: 0, output: '');
     });
     rig.send(_framedPayload([0x18, 0x09, 0x0b]));
@@ -310,7 +337,7 @@ void _registerBadFrameInMemoryTests() {
   });
 
   test('a valid request after a bad frame is served and serve ends', () async {
-    final _Rig rig = _createRig((Uint8List frame, Future<void> _) async {
+    final _Rig rig = _createRig((Uint8List frame, _, _) async {
       return (exitCode: 0, output: 'out-${_argumentOf(frame)}');
     }, maxConcurrent: 1);
     rig.send(_framedPayload([0x18, 0x80]));
@@ -328,6 +355,7 @@ void _registerCancelInMemoryTests() {
     final _Rig rig = _createRig((
       Uint8List frame,
       Future<void> cancelled,
+      _,
     ) async {
       await Future.any([never.future, cancelled]);
       return (exitCode: 0, output: 'late');
@@ -353,7 +381,8 @@ void _registerCancelInMemoryTests() {
       var mostAtOnce = 0;
       final _Rig rig = _createRig(maxConcurrent: 1, (
         Uint8List frame,
-        Future<void> _,
+        _,
+        _,
       ) async {
         final String name = _argumentOf(frame);
         ran.add(name);
@@ -382,12 +411,44 @@ void _registerCancelInMemoryTests() {
     },
   );
 
+  test('a request that waited behind others came when they began', () async {
+    final started = DateTime(2026);
+    final arrivals = <String, DateTime>{};
+    final begun = <String, DateTime>{};
+    final _Rig rig = _createRig(maxConcurrent: 1, started: started, (
+      Uint8List frame,
+      _,
+      DateTime arrival,
+    ) async {
+      final String name = _argumentOf(frame);
+      arrivals[name] = arrival;
+      begun[name] = DateTime.now();
+      // Nothing is read meanwhile, as in a compile or a link.
+      sleep(const Duration(milliseconds: 60));
+      return (exitCode: 0, output: name);
+    });
+    rig.send(_request(1, ['first']));
+    await rig.waitForAnswers(1);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    rig
+      ..send(_request(2, ['second']))
+      ..send(_request(3, ['third']))
+      ..send(_request(4, ['fourth']));
+    await rig.finish();
+    expect(arrivals['first'], started);
+    expect(arrivals['second']!.isAfter(begun['first']!), isTrue);
+    for (final name in ['second', 'third', 'fourth']) {
+      expect(arrivals[name]!.isAfter(begun['second']!), isFalse, reason: name);
+    }
+  });
+
   test('a cancelled queued request never runs', () async {
     final release = Completer<void>();
     final ran = <String>[];
     final _Rig rig = _createRig(maxConcurrent: 1, (
       Uint8List frame,
-      Future<void> _,
+      _,
+      _,
     ) async {
       final String name = _argumentOf(frame);
       ran.add(name);

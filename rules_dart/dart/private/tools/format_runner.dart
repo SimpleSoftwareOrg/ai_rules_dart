@@ -62,7 +62,7 @@ Future<void> _runPersistentWorker({required bool timed}) async {
     input: stdin,
     output: stdout,
     maxConcurrent: 4,
-    handle: (Uint8List bytes, Future<void> _) async {
+    handle: (Uint8List bytes, _, _) async {
       final request = WorkerRequest.read(bytes, copyDigests: false);
       final output = StringBuffer();
       final WorkerTiming? timing = timed ? WorkerTiming('format_runner') : null;
