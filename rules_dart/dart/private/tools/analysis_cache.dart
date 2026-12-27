@@ -143,6 +143,10 @@ const String _unlinkedSuffix = '.unlinked2';
 /// Bumped whenever what goes into a salt changes meaning.
 const String _saltFormat = 'rules_dart-analysis-cache-3';
 
+/// Precedes the keys of parsed units, which no salt does. Bumped whenever
+/// what they hold changes: 2 has the signatures of `api_signatures.dart`.
+const String _unlinkedFormat = 'rules_dart-unlinked-2';
+
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.
 ///
@@ -630,6 +634,10 @@ final class SaltedByteStore implements ByteStore {
   Uint8List? Function({required Uint8List? was, required Uint8List now})?
   correctsLinked;
 
+  /// Given each parsed unit before it is stored, and may change its bytes; see
+  /// `api_signatures.dart`.
+  void Function(String key, Uint8List bytes)? completesUnlinked;
+
   /// What the analyzer loads now, if something says so.
   CycleLoading? loading;
 
@@ -676,7 +684,7 @@ final class SaltedByteStore implements ByteStore {
   String library = '';
 
   String _key(String key) {
-    if (key.endsWith(_unlinkedSuffix)) return key;
+    if (key.endsWith(_unlinkedSuffix)) return '$_unlinkedFormat/$key';
     final String? requirements = _requirementsPrefix;
     final String prefix = requirements != null && checksRequirements(key)
         ? requirements
@@ -725,6 +733,7 @@ final class SaltedByteStore implements ByteStore {
   @override
   Uint8List putGet(String key, Uint8List given) {
     puts++;
+    if (key.endsWith(_unlinkedSuffix)) completesUnlinked?.call(key, given);
     if (_linkedKeys case final Set<String> linked?
         when key.endsWith('.linked') && !linked.add(key)) {
       linkedAgain += given.length;

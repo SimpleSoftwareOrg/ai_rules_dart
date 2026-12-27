@@ -167,3 +167,83 @@ const Map<String, List<String>> userEditVariants = {
     "import 'package:dep/mix.dart';\nclass Ap2 extends App {\n  int x() => 2;\n}\n",
   ],
 };
+
+/// A declaration and the constant it is used in.
+typedef ConstantShape = ({String declaration, String expression});
+
+/// The places a constant's value may be written in, those of language 3.13
+/// among them: `@` stands for an expression that throws or not, and `#` for
+/// the type argument that decides it.
+const List<ConstantShape> constantShapes = [
+  (declaration: 'class const P() { final Object o = @; }', expression: 'P()'),
+  (
+    declaration: 'class const P.named() { final Object n = 1, o = @; }',
+    expression: 'P.named()',
+  ),
+  (
+    declaration:
+        'class /* of */ const P<T>([final int n = 0]) {\n'
+        '  this : assert(n == 0);\n'
+        '  final List<Object> o = @;\n'
+        '}',
+    expression: 'P<int>()',
+  ),
+  (
+    declaration:
+        'abstract class const B() { final Object o = @; }\n'
+        'class const P() extends B;',
+    expression: 'P()',
+  ),
+  (declaration: 'class const P() { final o = @; }', expression: 'P()'),
+  (
+    declaration:
+        'class const P([Object p = const <#>[]]) {\n'
+        '  this : assert(p is List<K>);\n'
+        '}',
+    expression: 'P()',
+  ),
+  (
+    declaration: 'class const P() { final Object o; this : o = @; }',
+    expression: 'P()',
+  ),
+  (
+    declaration: 'class P { const new(); final Object o = @; }',
+    expression: 'P()',
+  ),
+  (
+    declaration: 'class P { const P(); final Object o = @; }',
+    expression: 'P()',
+  ),
+  (declaration: 'enum const P() { a; final Object o = @; }', expression: 'P.a'),
+  (
+    declaration: 'extension type const P(Object o) { const P.n() : o = @; }',
+    expression: 'P.n()',
+  ),
+];
+
+/// A library of [shape], whose constant throws when [type] is `I` and does
+/// not when it is `K`.
+String constantLibrary(ConstantShape shape, String type) =>
+    '// @dart=3.13\n'
+    'class I {}\n'
+    'class K {}\n'
+    '${shape.declaration.replaceAll('@', '(const <K>[] as List<#>)').replaceAll('#', type)}\n';
+
+/// The files whose findings an edit of [shape]'s constant changes: those of
+/// [constantUsers], or for a value of an enum, which is reported where it is
+/// declared, that one.
+Iterable<String> constantReports(ConstantShape shape) =>
+    shape.declaration.startsWith('enum')
+    ? const ['c.dart']
+    : constantUsers(shape).keys;
+
+/// Matches an error the analyzer reports in [file].
+RegExp errorIn(String file) =>
+    RegExp('error - .*\\b${RegExp.escape(file)}:.*const_eval_throws_exception');
+
+/// Three libraries that each use the constant of [shape], in `c.dart`.
+Map<String, String> constantUsers(ConstantShape shape) => {
+  for (final user in ['a', 'd', 'e'])
+    '$user.dart':
+        "import 'c.dart';\nconst Object $user = ${shape.expression};\n",
+};
