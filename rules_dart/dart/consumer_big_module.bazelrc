@@ -34,10 +34,10 @@ common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
 # off the disk tier while keeping the in-memory cache enabled.
 # `DartAnalyzerSummaryBig` uses 512 MB in memory and leaves the disk tier off.
 #
-# Do not add `--analysis-fine-dependencies` to either pool until issue 1718 of
-# SimpleSoftwareOrg/ai_rules_dart is closed: after an edit the worker can report
-# outdated findings, so a lint can pass although the code has a finding. Up to
-# rules_dart 1.10.0 this file turned it on.
+# `--analysis-fine-dependencies`, which this file set up to rules_dart 1.10.0,
+# has no effect from 1.11.0 on, in a Flutter workspace from rules_flutter 1.12.0
+# on: after an edit the worker could report outdated findings (issue 1718 of
+# SimpleSoftwareOrg/ai_rules_dart).
 common --worker_max_instances=DartAnalyzeBig=1
 common --worker_max_instances=DartAnalyzerSummaryBig=1
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=1024

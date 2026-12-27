@@ -84,7 +84,16 @@ const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 /// whose files did not change keeps its diagnostics, and a cycle its link,
 /// while the API it uses did not change, not only while its dependencies' API
 /// did not.
-const String analysisFineDependenciesFlag = '--analysis-fine-dependencies';
+///
+/// Experimental, for tests and measurements: after some edits a warm worker
+/// reports outdated findings (#1718).
+const String analysisFineDependenciesFlag =
+    '--experimental-analysis-fine-dependencies';
+
+/// The name [analysisFineDependenciesFlag] had up to rules_dart 1.10.0, which
+/// `consumer_big_module.bazelrc` set. Projects keep copies of that file, so the
+/// name is still accepted, and does nothing.
+const String ignoredFineDependenciesFlag = '--analysis-fine-dependencies';
 
 /// The startup flag naming a directory (absolute, or relative to Bazel's
 /// output base) the store also keeps its entries in, so a new worker (after
@@ -1945,6 +1954,8 @@ AnalysisCache? takeAnalysisCacheFlags(
       verify = true;
     } else if (arg == analysisFineDependenciesFlag) {
       fineDependencies = true;
+    } else if (arg == ignoredFineDependenciesFlag) {
+      continue;
     } else if (arg.startsWith('$analysisCacheMbFlag=')) {
       final int? value = int.tryParse(
         arg.substring(analysisCacheMbFlag.length + 1),

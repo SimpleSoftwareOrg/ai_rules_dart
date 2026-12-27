@@ -284,7 +284,7 @@ String classifyProcess(List<String>? cmdline, {String? stderrPath}) {
       (a) =>
           a.startsWith('--analysis-cache-mb=') ||
           a.startsWith('--analysis-session-files=') ||
-          a.startsWith('--analysis-fine-dependencies'),
+          a.startsWith('--experimental-analysis-fine-dependencies'),
     );
     if (hasCacheDir) return 'DartAnalyzeBig';
     if (hasBigFlags) return 'DartAnalyzerSummaryBig';
