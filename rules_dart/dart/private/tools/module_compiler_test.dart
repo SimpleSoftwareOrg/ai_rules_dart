@@ -2035,6 +2035,64 @@ int first((int, int) pair) {
           expect(state(lines.last), isNot('module-kept'));
         });
 
+        test('are collected for as long as that keeps one below the '
+            'limits', () async {
+          final List<String> lines = await edits(
+            [cap, '--evict-others-above-mb=400', '--max-rss-mb=1000'],
+            [
+              ('kone', '50'),
+              ('ktwo', '50'),
+              ('kone', '50'),
+              ('ktwo', '450,50'),
+              for (var i = 0; i < 2; i++) ...[
+                ('kone', '450,350'),
+                ('ktwo', '450,350'),
+              ],
+            ],
+          );
+          expect(lines.skip(4).map(collected), everyElement(isTrue));
+          expect(lines.skip(4).map(state), everyElement('module-kept'));
+        });
+
+        test('are not collected for more often after one that went is '
+            'back', () async {
+          final List<String> lines = await edits(
+            [cap, '--max-rss-mb=1000'],
+            [
+              ...two,
+              for (var i = 0; i < 3; i++) ('kone', '400,280'),
+              // It gets a state of its own with the second edit.
+              for (var i = 0; i < 3; i++) ('ktwo', '50'),
+              ('kone', '400,280'),
+            ],
+          );
+          expect(lines.skip(4).map(collected), [
+            true,
+            true,
+            ...List.filled(5, false),
+          ]);
+          expect(state(lines[9]), 'module-kept');
+        });
+
+        test('are not collected for more often after the first edit of '
+            'another', () async {
+          final List<String> lines = await edits(
+            [cap, '--keep-module-min-sources=1', '--max-rss-mb=1000'],
+            [
+              ('ktwo', '50'),
+              ('kone', '50'),
+              ('kone', '400,50'),
+              ('kone', '400,50'),
+              ('ktwo', '50'),
+              ('kone', '400,50'),
+            ],
+          );
+          expect(state(lines[4]), 'module-kept');
+          expect(lines.map(collected), [
+            for (var i = 0; i < 6; i++) i == 2 || i == 3,
+          ]);
+        });
+
         test('do not count as such before an edit', () async {
           final List<String> lines = await edits(
             [cap, '--keep-module-min-sources=1'],
