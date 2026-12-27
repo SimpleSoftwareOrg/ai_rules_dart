@@ -326,6 +326,15 @@ void main() {
       expect(isOutputAsSent(path, wrongDigest, old, arrival), isFalse);
     });
 
+    test('hashes one that was moved there with an old write time', () {
+      file.setLastModifiedSync(DateTime(2020));
+      final DateTime arrival = after(0);
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      // Windows tells no time of the move.
+      final bool isBelieved = Platform.isWindows;
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isBelieved);
+    });
+
     test('sees one that was written again before the read', () {
       final DateTime arrival = after(0);
       file.writeAsBytesSync(text);

@@ -178,10 +178,10 @@ class KernelLinkCache {
   /// The default budget of all caches together: one multiplexed worker keeps
   /// one shared hot cache across concurrent link requests instead of
   /// duplicating per-worker caches.
+  static const int defaultMaxCacheBytes = 512 * 1024 * 1024;
+
   /// When the request that is served arrived (see [isOutputAsSent]).
   DateTime arrival = DateTime.fromMillisecondsSinceEpoch(0);
-
-  static const int defaultMaxCacheBytes = 512 * 1024 * 1024;
 
   /// The parsed `index.json` manifests, and the `--base-keys` sets, may each
   /// take up to this share of the budget (an app of about 600 modules has

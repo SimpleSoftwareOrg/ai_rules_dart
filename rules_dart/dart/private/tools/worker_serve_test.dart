@@ -187,6 +187,31 @@ void _registerIdleTests() {
     await rig.finish();
   });
 
+  test('a request sent during the idle step came at its begin', () async {
+    final arrivals = <DateTime>[];
+    DateTime? idleFrom;
+    late final _Rig rig;
+    rig = _createRig(
+      (_, _, DateTime arrival) async {
+        arrivals.add(arrival);
+        return (exitCode: 0, output: '');
+      },
+      started: DateTime.now(),
+      idleDelay: const Duration(milliseconds: 50),
+      onIdle: () {
+        if (idleFrom != null) return;
+        idleFrom = DateTime.now();
+        rig.send(_request(2, ['sent while idle']));
+        // The step holds the program up: the request is seen only after it.
+        sleep(const Duration(milliseconds: 100));
+      },
+    );
+    rig.send(_request(1, ['first']));
+    await rig.waitForAnswers(2);
+    await rig.finish();
+    expect(arrivals.last.isAfter(idleFrom!), isFalse);
+  });
+
   test('compactHeap runs where the runtime exports the VM function', () {
     final void Function()? compact = lookUpHeapCompaction(
       DynamicLibrary.executable(),
