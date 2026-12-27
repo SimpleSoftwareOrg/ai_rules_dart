@@ -1777,12 +1777,13 @@ Both run as persistent workers that keep state between requests:
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
   and 1,600 more per package). It writes a package's summary again only when an
   edit changed its API or when it no longer has the record of the last one:
-  after 45 seconds without a request a worker keeps only its newest record, and
-  the next edit of a small package may reach another worker of the pool, which
-  has none. The summary worker keeps a package of 1,024 or more files open the
-  same way. The analyze worker does not keep a package open that has
-  files of its own in a directory an `analyzer: exclude:` names without `/**`
-  (`lib/gen`, `**/gen`), as an edit can change which of them are reported:
+  after 45 seconds without a request, or over its memory limit, a worker keeps
+  only its newest record, and the next edit of a small package may reach another
+  worker of the pool, which has none. The summary worker keeps a package of
+  1,024 or more files open the same way. The analyze worker does not keep a
+  package open that has files of its own in a directory an `analyzer: exclude:`
+  names without `/**` (`lib/gen`, `**/gen`), as an edit can change which of them
+  are reported:
   write `lib/gen/**`, which also leaves out a part there whose library is
   elsewhere. With
   `--analysis-cache-dir=<dir>` — an absolute path, or a path relative to Bazel's

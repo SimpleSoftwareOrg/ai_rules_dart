@@ -413,6 +413,10 @@ void _trimIdleCaches(
 }
 
 /// Evicts caches and stale open sessions when RSS exceeds `--analysis-max-rss-mb`.
+/// The latest recorded summary stays, as in [_trimIdleCaches]. It counts as
+/// evicted all the same: a request answered from it leaves nothing else to
+/// evict, and closing the open package for that costs the next edit of a
+/// signature far more than the record holds.
 Future<void> _evictForRssPressure(
   SummaryByteCache summaryCache,
   AnalysisCache? analysisCache,
@@ -420,8 +424,9 @@ Future<void> _evictForRssPressure(
   int evictedBytes = summaryCache.totalBytes;
   summaryCache.clear();
   if (analysisCache == null) return;
-  evictedBytes += analysisCache.summaryRecords.bytes;
-  analysisCache.summaryRecords.clear();
+  final SummaryRecords records = analysisCache.summaryRecords;
+  evictedBytes += records.bytes;
+  records.trimToLatest();
   analysisCache.summarizeMemo.clear();
   if (analysisCache.store.disk != null) {
     evictedBytes += analysisCache.store.evictCold();

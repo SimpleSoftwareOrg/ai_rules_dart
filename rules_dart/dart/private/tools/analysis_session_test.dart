@@ -38,7 +38,7 @@ import 'package:analyzer/src/dart/element/element.dart'
 import 'package:analyzer/src/fine/library_manifest.dart' show LibraryManifest;
 import 'package:analyzer/src/fine/manifest_id.dart'
     show ManifestIdTableBuilder, ManifestItemId;
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:path/path.dart' as p;
 import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:rules_dart_worker/worker_tool_fs.dart';
@@ -2227,6 +2227,63 @@ void main() {
       },
     );
 
+    test(
+      'a worker over its limit answers a body edit from the record',
+      () async {
+        final worker = _TimedWorker(
+          tmp.createTempSync('pressed_worker').path,
+          flags: ['--analysis-max-rss-mb=100'],
+          currentRssBytes: () => 150 << 20,
+        );
+        final files = {
+          'a.dart': 'int a() => 1;\n',
+          'b.dart': 'int b() => 1;\n',
+        };
+        expect(await worker.summarize('pressed', files), contains('max-rss'));
+        for (final body in [2, 3]) {
+          files['a.dart'] = 'int a() => $body;\n';
+          final String line = await worker.summarize('pressed', files);
+          expect(line, allOf(contains('replay=hit'), contains('max-rss')));
+        }
+        files['a.dart'] = 'num a() => 3;\n';
+        expect(
+          await worker.summarize('pressed', files),
+          contains('missed=api'),
+        );
+        await worker.close();
+      },
+    );
+
+    test(
+      'a worker over its limit keeps a large package open after a replay',
+      () async {
+        final worker = _TimedWorker(
+          tmp.createTempSync('large_pressed_worker').path,
+          flags: ['--analysis-max-rss-mb=100'],
+          currentRssBytes: () => 150 << 20,
+        );
+        final files = {
+          'a.dart': 'int a() => 1;\n',
+          'large.dart': "const large = '${'x' * (17 << 20)}';\n",
+        };
+        await worker.summarize('large', files);
+        for (final body in [2, 3]) {
+          files['a.dart'] = 'int a() => $body;\n';
+          final String line = await worker.summarize('large', files);
+          expect(line, allOf(contains('replay=hit'), contains('max-rss')));
+        }
+        files['a.dart'] = 'num a() => 3;\n';
+        expect(
+          await worker.summarize('large', files),
+          allOf(contains('missed=api'), contains('session=hit')),
+        );
+        await worker.close();
+      },
+      skip: Platform.isWindows
+          ? 'summary sessions are disabled on Windows'
+          : false,
+    );
+
     test('runSingleRequest strips --analysis-max-rss-mb and rejects invalid values', () async {
       final RequestTarget cleanTarget = target('single_req_rss')
         ..files['f0.dart'] = 'int ok() => 1;\n';
@@ -3961,8 +4018,9 @@ final class _TimedWorker {
   final List<String> printed = [];
   int _requests = 0;
 
-  /// Summarizes [files] of package [name]; returns the request's timing line.
-  /// Without [digests] it sends none, as Bazel does for no input.
+  /// Summarizes [files] of package [name], expects what a run without a worker
+  /// writes, and returns the request's timing line. Without [digests] it sends
+  /// none, as Bazel does for no input.
   Future<String> summarize(
     String name,
     Map<String, String> files, {
@@ -3982,7 +4040,25 @@ final class _TimedWorker {
       _answers.current,
     );
     expect(answer.exitCode, 0, reason: answer.output);
-    return printed.lastWhere((line) => line.contains('total='));
+    final String line = printed.lastWhere((line) => line.contains('total='));
+    // Digests, as a matcher takes long for the bytes of a large summary.
+    List<Digest> written() => [
+      for (final ext in ['sum', 'digest', 'unused'])
+        sha256.convert(
+          File(p.join(tmp.path, name, 'out.$ext')).readAsBytesSync(),
+        ),
+    ];
+    final List<Digest> kept = written();
+    final out = StringBuffer();
+    final int code = await runSingleRequest(
+      request.args,
+      outSink: out,
+      errSink: out,
+      resourceProvider: PhysicalResourceProvider.INSTANCE,
+    );
+    expect(code, 0, reason: '$out');
+    expect(kept, written(), reason: line);
+    return line;
   }
 
   /// Waits until the worker trimmed what it keeps.
@@ -4028,8 +4104,8 @@ final class _TimedWorker {
     ],
     digests: {
       for (final path in [sdkSummary.path, ...files.keys.map(input)])
-        p.normalize(path): utf8.encode(
-          sha256.convert(File(path).readAsBytesSync()).toString(),
+        p.normalize(path): Uint8List.fromList(
+          sha256.convert(File(path).readAsBytesSync()).bytes,
         ),
     },
   );
@@ -4063,13 +4139,15 @@ Uint8List _encodeWorkRequest(
   }
   for (final MapEntry<String, Uint8List> e in inputs.entries) {
     final Uint8List pathBytes = utf8.encode(e.key);
+    // As Bazel sends it: in hexadecimal digits.
+    final Uint8List digest = utf8.encode('${Digest(e.value)}');
     final nested = WorkerWriter()
       ..varint((1 << 3) | 2)
       ..varint(pathBytes.length)
       ..raw(pathBytes)
       ..varint((2 << 3) | 2)
-      ..varint(e.value.length)
-      ..raw(e.value);
+      ..varint(digest.length)
+      ..raw(digest);
     final Uint8List nestedBytes = nested.takeBytes();
     body
       ..varint((2 << 3) | 2)
