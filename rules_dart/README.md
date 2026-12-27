@@ -1611,28 +1611,37 @@ Both run as persistent workers that keep state between requests:
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
   it the worker drops the state in use too when no other is left to drop, so
   the next request starts over.
-  Edits in turn between large packages stay fast with
-  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`: while a worker holds
-  less than N megabytes after a request, it keeps the packages that are being
-  edited, and with them the state in use, though it is over a budget, even over
-  `--max-rss-mb`. From N on it drops them; after an edit of one it first
-  collects its heap, when it grew by an eighth since the last time, and drops
-  none when that is enough. It stops collecting while that keeps no package for
-  its next edit, and tries again every 16 edits that start over. Before it
-  compiles the whole of a large package it drops kept ones that do not fit next
-  to it below N: it takes 25 bytes of memory for each byte of source, or more
-  once a collection found that kept ones did not fit. With N at 3072 that is 128
-  MB of source. It drops none so when neither `--evict-others-above-mb` nor
-  `--max-rss-mb` is set below N. Two packages of 95 MB of source do not fit
-  below 3072 MB, so edits in turn compile them whole, as without the flag; two
-  of 55 MB fit. N decides what a worker drops, it does not limit the memory of
-  the worker: a compile comes on top of what the worker holds, and what is
-  dropped stays in memory until a later collection. With N at 3072 a worker took
-  3.8 GB in the compile of a package of 95 MB, as without the flag; idle after
-  edits of two or three large packages it kept 1.8 to 2.5 GB, without the flag
-  at most 1.2 GB. It is for each worker, and `dart/consumer.bazelrc` has two. Of
-  each flag the last value counts, and Bazel puts what `build` lines say after
-  what `common` lines say; `0` turns this off.
+  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`, off by default, trades
+  memory for edits in turn between large packages: while a worker holds less
+  than N megabytes after a request, it keeps the packages that are being edited,
+  and with them the state in use, though it is over a budget, even over
+  `--max-rss-mb`. With N at 3072 the later edits of two packages of 55 MB of
+  source took 2 to 4 % of the instructions, and the worker held 2.3 GB when idle
+  instead of 1.2 GB. It is for each worker, and `dart/consumer.bazelrc` has two.
+  From N on the worker drops them; after an edit of one it first collects its
+  heap, when it grew by an eighth since the last time, and drops none when that
+  is enough. It stops collecting while that keeps no package for its next edit,
+  and tries again every 16 edits that start over. A pair that holds just under N
+  can therefore start over at every second edit.
+  Before it compiles the whole of a large package it drops kept ones that do not
+  fit next to it below N: it takes 25 bytes of memory for each byte of source,
+  or more once a collection found that kept ones did not fit. With N at 3072
+  that is 128 MB of source: two packages of 55 MB fit, two of 95 MB start over
+  at each edit, as without the flag. The estimate never comes down again within
+  a worker: after a package that takes much memory for its source, a pair that
+  would fit can start over until the worker ends. The worker drops none before a
+  compile when neither `--evict-others-above-mb` nor `--max-rss-mb` is set below
+  N.
+  N decides what a worker drops, it does not limit its memory: a compile comes
+  on top of what the worker holds, and what is dropped stays in memory until a
+  later collection. Seen with N at 3072, and no upper bound: 3.2 GB after an
+  edit, with three packages of 40 MB in turn, and 3.8 GB in the compile of a
+  package of 95 MB, as without the flag. A package below 50 MB is compiled on
+  its old state after a changed dependency, and the worker does not count that
+  state when it makes room: one of 40 MB of dense code took 4.8 GB in that
+  compile.
+  Of each flag the last value counts, and Bazel puts what `build` lines say
+  after what `common` lines say; `0` turns this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that

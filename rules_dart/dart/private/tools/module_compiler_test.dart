@@ -2544,6 +2544,22 @@ int first((int, int) pair) {
             expect(lines.single, contains(' dropped=all '));
           });
 
+          test('that nobody edited go with an idle shared state', () async {
+            final List<String> lines = await edits(
+              large.sublist(1),
+              const [
+                ('kone', '50'),
+                ('klarge', '50'),
+                ('ktwo', '150'),
+                ('klarge', '50'),
+              ],
+              // `ktwo` compiles on another shared state than `kone`.
+              otherOption: 1,
+            );
+            expect(lines[2], contains(' dropped=others '));
+            expect(state(lines[3]), 'module-fresh');
+          });
+
           test('go before one that is being edited', () async {
             final List<String> lines = await edits(large, [
               ('kone', '50'),
