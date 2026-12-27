@@ -113,6 +113,7 @@ load(
     "library_vm_product",
     "shared_test_part_enabled",
 )
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility(["//dart/..."])
 
@@ -1453,14 +1454,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         mnemonic = mnemonic,
         progress_message = "Compiling Dart kernel module %s" % outputs.output.short_path,
         env = writable_home_env(tools.dartaotruntime, outputs.output),
-        # Not multiplexed: the front end compiles one module at a time, so Bazel
-        # runs as many worker processes as `--worker_max_instances` allows, each
-        # with its own loaded platform and outlines.
-        execution_requirements = {
-            "supports-workers": "1",
-            "requires-worker-protocol": "proto",
-            "supports-path-mapping": "1",
-        },
+        execution_requirements = worker_requirements(mnemonic),
         # `tools` come from the exec tools toolchain (`kernel_tools_for`). A rule
         # that resolves none hands over tools of its own, from no toolchain.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_tc != None else None,
@@ -1607,14 +1601,7 @@ def kernel_link_action(
         mnemonic = "DartKernelLink",
         progress_message = "Linking Dart kernel %s" % ctx.label,
         env = writable_home_env(exec_sdk.dart if exec_sdk != None else executable, output),
-        # Multiplexed: `linkOne()` is synchronous, so one worker answers up to
-        # 4 concurrent link requests while sharing a single hot cache.
-        execution_requirements = {
-            "supports-workers": "1",
-            "supports-multiplex-workers": "1",
-            "requires-worker-protocol": "proto",
-            "supports-path-mapping": "1",
-        },
+        execution_requirements = worker_requirements("DartKernelLink"),
         # Without the exec SDK the executable is the implicit `_kernel_link`.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_sdk != None else None,
     )

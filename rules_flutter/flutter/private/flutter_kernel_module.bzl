@@ -840,6 +840,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         progress_message = "Compiling Dart kernel module %s" % module.output.short_path,
         env = writable_home_env(tools.dartaotruntime),
         execution_requirements = {} if _is_manual(ctx) else {
+            # lint-allow: worker-table these are the workers of rules_dart
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
             "supports-path-mapping": "1",

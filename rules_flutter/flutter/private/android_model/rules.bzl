@@ -52,7 +52,9 @@ _ORIGINS_ATTR = attr.string_list(doc = """Where each of `srcs` comes from, in th
 
 ANDROID_WORKER_EXECUTION_REQUIREMENTS = {
     "requires-worker-protocol": "json",
+    # lint-allow: worker-table the Android tool does not look at the digests of a request
     "supports-multiplex-workers": "1",
+    # lint-allow: worker-table the Android tool does not look at the digests of a request
     "supports-workers": "1",
     "worker-key-mnemonic": "AndroidTool",
 }

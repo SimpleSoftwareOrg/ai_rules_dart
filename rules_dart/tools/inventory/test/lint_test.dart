@@ -95,6 +95,27 @@ void main() {
       expect(findings.single.rule, 'maven-lock-unpinned');
       expect(findings.single.file, 'rules_flutter/e2e/app/MODULE.bazel');
     });
+
+    test('worker-table', () {
+      const worker = 'x = {\n    "supports-workers": "1",\n}\n';
+      final List<Finding> findings = _lint({
+        'rules_dart/dart/private/worker_requirements.bzl': worker,
+        'rules_flutter/flutter/private/new.bzl': worker,
+        'rules_flutter/flutter/private/multiplex.bzl': worker.replaceFirst(
+          'workers',
+          'multiplex-workers',
+        ),
+      });
+      expect(
+        [for (final f in findings) f.display],
+        [
+          startsWith(
+            'rules_flutter/flutter/private/multiplex.bzl:2: [worker-table]',
+          ),
+          startsWith('rules_flutter/flutter/private/new.bzl:2: [worker-table]'),
+        ],
+      );
+    });
   });
 
   test('a rule whose scope has no files is a setup error, not a pass', () {

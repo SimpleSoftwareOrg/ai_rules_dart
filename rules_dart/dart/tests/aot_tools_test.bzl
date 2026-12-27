@@ -12,8 +12,9 @@ load("@rules_testing//lib:analysis_test.bzl", "analysis_test")
 load("@rules_testing//lib:util.bzl", "util")
 load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS")
-load("//dart/private:dart_analyze_aspect.bzl", "FORMAT_EXECUTION_REQUIREMENTS", "dart_analyze")
+load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":summaries_flag_test_lib.bzl", "SUMMARIES_FLAG")
 
@@ -195,7 +196,7 @@ def _format_is_singleplex_worker_test_impl(env, target):
     """
     found = [a for a in target.actions if a.mnemonic == "DartFormat"]
     env.expect.that_int(len(found)).is_greater_than(0)
-    env.expect.that_dict(FORMAT_EXECUTION_REQUIREMENTS).contains_exactly({
+    env.expect.that_dict(worker_requirements("DartFormat")).contains_exactly({
         "supports-workers": "1",
         "requires-worker-protocol": "proto",
         "supports-path-mapping": "1",

@@ -92,6 +92,7 @@ RUN_HOME_ENTRIES=(
   # --- public but not runnable: `bazel run` must refuse each one ---
   '@rules_dart//dart:ide_lib||n/a|refuse'
   '@rules_dart//dart/private/init:init_lib||n/a|refuse'
+  '@rules_dart//dart/private/late_read:late_read_driver||n/a|refuse'
   '@rules_dart//dart/internal:ide_path||n/a|refuse'
   '@rules_dart//dart/internal:ide_test||n/a|refuse'
   '@rules_dart//dart/internal:init_args||n/a|refuse'

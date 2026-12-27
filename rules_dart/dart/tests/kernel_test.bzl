@@ -56,7 +56,6 @@ load(
 load(
     "//dart/private:dart_analyzer_summary.bzl",
     "BIG_ANALYSIS_MIN_SOURCES",
-    "analysis_execution_requirements",
     "analysis_mnemonic",
 )
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect")
@@ -83,6 +82,7 @@ load(
     "library_module_inputs",
 )
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":small_suite.bzl", "small_unittest_suite")
 
@@ -135,25 +135,25 @@ def _analysis_mnemonic_test_impl(ctx):
     asserts.equals(
         env,
         "DartAnalyze",
-        analysis_execution_requirements("DartAnalyzerSummary").get("worker-key-mnemonic"),
+        worker_requirements("DartAnalyzerSummary").get("worker-key-mnemonic"),
         "small summary actions share the DartAnalyze worker pool",
     )
     asserts.equals(
         env,
         "1",
-        analysis_execution_requirements("DartAnalyzerSummary").get("supports-path-mapping"),
+        worker_requirements("DartAnalyzerSummary").get("supports-path-mapping"),
         "DartAnalyzerSummary declares supports-path-mapping",
     )
     for separate in ["DartAnalyzerSummaryBig", "DartAnalyze", "DartAnalyzeBig"]:
         asserts.false(
             env,
-            "worker-key-mnemonic" in analysis_execution_requirements(separate),
+            "worker-key-mnemonic" in worker_requirements(separate),
             separate + " keeps its own separate worker pool",
         )
         asserts.equals(
             env,
             "1",
-            analysis_execution_requirements(separate).get("supports-path-mapping"),
+            worker_requirements(separate).get("supports-path-mapping"),
             separate + " declares supports-path-mapping",
         )
     return unittest.end(env)
