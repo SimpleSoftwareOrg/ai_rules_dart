@@ -167,6 +167,7 @@ import 'package:vm/native_assets/json_to_kernel_constant.dart';
 import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'lib/layering_message.dart';
+import 'lib/named_files.dart';
 import 'lib/worker_protocol.dart';
 import 'lib/worker_timing.dart';
 import 'library_names.dart';
@@ -177,7 +178,6 @@ import 'module_lru.dart';
 import 'module_outline.dart';
 import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
-import 'named_files.dart';
 import 'package_config.dart' show materializePackageConfig;
 
 const _tool = 'module_compiler';

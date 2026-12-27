@@ -481,13 +481,17 @@ bool _isUnder(String shortPath, String root) =>
 final RegExp _packageUriName = RegExp('package:([A-Za-z_][A-Za-z0-9_]*)/');
 
 /// Package names in a `package:` URI anywhere in [paths] (a superset of
-/// those their directives import), or null when one cannot be read.
-Set<String>? mentionedLayoutPackages(Iterable<String> paths) {
+/// those their directives import), or null when one cannot be read. [read]
+/// reads a file.
+Set<String>? mentionedLayoutPackages(
+  Iterable<String> paths, {
+  Uint8List Function(String path) read = _readFile,
+}) {
   final names = <String>{};
   for (final path in paths) {
     final String text;
     try {
-      text = latin1.decode(File(path).readAsBytesSync());
+      text = latin1.decode(read(path));
     } on FileSystemException {
       return null;
     }
@@ -588,7 +592,13 @@ String _workspacePath(String shortPath) => shortPath.startsWith('../')
 /// Returns the package names found in `manifest.own` when summary-mode stub
 /// pruning ran, or null when every package was listed (source mode or an
 /// unreadable `own` file).
-Set<String>? layOutProject(LayoutManifest manifest, String project) {
+///
+/// [read] reads the inputs whose text the layout depends on.
+Set<String>? layOutProject(
+  LayoutManifest manifest,
+  String project, {
+  Uint8List Function(String path) read = _readFile,
+}) {
   removeLayout(project);
   final String proj = _trimSlash(project);
   final String extDir = _extpkgsDir(proj);
@@ -612,7 +622,7 @@ Set<String>? layOutProject(LayoutManifest manifest, String project) {
   // stub lists only the packages those files mention (plus its own package for
   // languageVersion), avoiding parsing the full transitive closure YAML.
   final Set<String>? mentioned = manifest.allPackagesNamed
-      ? mentionedLayoutPackages(manifest.own.map((f) => f.path))
+      ? mentionedLayoutPackages(manifest.own.map((f) => f.path), read: read)
       : null;
   List<LayoutPackage> stubPackages(String name) {
     if (mentioned == null) return packages;
@@ -675,7 +685,7 @@ Set<String>? layOutProject(LayoutManifest manifest, String project) {
       _place('$proj/src/${f.shortPath}', f);
     }
   } else {
-    final placed = _Placed();
+    final placed = _Placed(read);
     for (final f in srcFiles) {
       if (f.isDirectory) {
         _linkDirectory(f, '$proj/src/${f.shortPath}', placed);
@@ -716,7 +726,7 @@ Set<String>? layOutProject(LayoutManifest manifest, String project) {
   extFilesByPkg.forEach((pkgName, files) {
     final String mangled = mangleLayoutPackageDir(pkgName);
     if (files.any((f) => f.isDirectory)) {
-      final placed = _Placed();
+      final placed = _Placed(read);
       for (final f in files) {
         final dest = '$extDir/$mangled/${_workspacePath(f.shortPath)}';
         if (f.isDirectory) {
@@ -832,6 +842,9 @@ void _link(String link, String target) {
 /// input, so a second input landing on a destination is checked as
 /// `copy_tree` checked it.
 final class _Placed {
+  _Placed(this._read);
+
+  final Uint8List Function(String path) _read;
   final _byDest = <String, (String, String)>{};
 
   bool has(String dest) => _byDest.containsKey(dest);
@@ -848,7 +861,9 @@ final class _Placed {
       return;
     }
     final (String firstShort, String firstPath) = first;
-    if (firstShort == shortPath && _sameBytes(firstPath, path)) return;
+    if (firstShort == shortPath && _sameBytes(_read(firstPath), _read(path))) {
+      return;
+    }
     throw LayoutException(
       'Two inputs would be staged at `$dest`:\n'
       '  - $firstPath (short path $firstShort)\n'
@@ -859,9 +874,9 @@ final class _Placed {
   }
 }
 
-bool _sameBytes(String a, String b) {
-  final List<int> x = File(a).readAsBytesSync();
-  final List<int> y = File(b).readAsBytesSync();
+Uint8List _readFile(String path) => File(path).readAsBytesSync();
+
+bool _sameBytes(Uint8List x, Uint8List y) {
   if (x.length != y.length) return false;
   for (var i = 0; i < x.length; i++) {
     if (x[i] != y[i]) return false;

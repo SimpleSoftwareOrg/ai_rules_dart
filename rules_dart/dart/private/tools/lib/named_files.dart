@@ -4,7 +4,9 @@ library;
 
 import 'dart:typed_data';
 
-import 'lib/worker_protocol.dart';
+// The module compiler is built from these files as a package of its own.
+// ignore: always_use_package_imports
+import 'worker_protocol.dart';
 
 /// The files that the worker may keep something of what it reads in them, for
 /// one request, and whether it read the bytes that Bazel looked at: a file may
@@ -40,6 +42,7 @@ class NamedFiles {
     late.add('$file');
   }
 
+  /// Forgets all, for the next request.
   void clear() {
     digests.clear();
     late.clear();

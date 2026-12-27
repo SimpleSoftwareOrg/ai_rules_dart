@@ -128,7 +128,10 @@ dart_test(
 dart_library(
     name = "worker_protocol",
     package_name = "rules_dart_worker",
-    srcs = ["lib/worker_protocol.dart"],
+    srcs = [
+        "lib/named_files.dart",
+        "lib/worker_protocol.dart",
+    ],
     visibility = ["//dart:__subpackages__"],
 )
 
@@ -260,12 +263,11 @@ dart_test(
 dart_test(
     name = "named_files_test",
     size = "small",
-    srcs = [
-        "lib/worker_protocol.dart",
-        "named_files.dart",
-    ],
     main = "named_files_test.dart",
-    deps = ["@ext_pub_deps//:test"],
+    deps = [
+        ":worker_protocol",
+        "@ext_pub_deps//:test",
+    ],
 )
 
 # The worker loop the module compiler serves with: concurrent requests keep
@@ -442,6 +444,7 @@ dart_binary(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     code_assets_from_deps = False,
@@ -488,6 +491,7 @@ dart_binary(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     code_assets_from_deps = False,
@@ -947,6 +951,7 @@ filegroup(
         "front_end_compat/sdk_3_12/front_end_compat.dart",
         "front_end_compat/sdk_3_13/front_end_compat.dart",
         "lib/layering_message.dart",
+        "lib/named_files.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
         "library_names.dart",
@@ -958,7 +963,6 @@ filegroup(
         "module_outline.dart",
         "module_prebuilt.dart",
         "module_uri_cache.dart",
-        "named_files.dart",
         "package_config.dart",
     ],
     visibility = ["//visibility:public"],
@@ -1153,6 +1157,7 @@ dart_test(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
@@ -1187,6 +1192,50 @@ dart_test(
     ],
 )
 
+# A file saved between Bazel's look at it and the worker's read, and put back:
+# nothing of what was read is kept for a later request.
+dart_test(
+    name = "saved_during_build_test",
+    size = "medium",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analysis_session_test_support.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "api_signatures.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "primary_const.dart",
+        "project_layout.dart",
+        "sent_files.dart",
+        "summary_offsets.dart",
+    ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
+    main = "saved_during_build_test.dart",
+    shard_count = 4,
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
 dart_test(
     name = "analysis_session_test",
     size = "medium",
@@ -1209,6 +1258,7 @@ dart_test(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
@@ -1254,6 +1304,7 @@ dart_test(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
@@ -1299,6 +1350,7 @@ dart_test(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
@@ -1340,6 +1392,7 @@ dart_test(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
@@ -1380,6 +1433,7 @@ dart_test(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
         "worker_test_encode.dart",
     ],
@@ -1420,6 +1474,7 @@ dart_test(
         "library_requirements.dart",
         "primary_const.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     args = [
@@ -1472,6 +1527,7 @@ dart_test(
         "primary_const.dart",
         "private_home.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
@@ -1521,6 +1577,7 @@ dart_test(
         "primary_const.dart",
         "private_home.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     args = [

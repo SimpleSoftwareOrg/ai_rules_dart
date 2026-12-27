@@ -54,6 +54,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// The multi-root scheme every compile resolves its inputs through.
 const defaultMultiRootPrefix = 'org-dartlang-root:///';
@@ -1391,7 +1392,13 @@ List<FileSystemEntity> listTreeSync(String root, {bool followLinks = false}) {
 /// spell the root as the caller gave it. On Windows the tree is listed and read
 /// under the extended-length spelling of each root ([windowsExtendedPath]), so
 /// a staged path past 260 characters is scanned like any other, never skipped.
-Map<String, String> readStagedDartSources(Iterable<String> roots) {
+///
+/// [onRead] is called with the path and the bytes of each file, as listed, or
+/// with null when it was gone.
+Map<String, String> readStagedDartSources(
+  Iterable<String> roots, {
+  void Function(String path, Uint8List? bytes)? onRead,
+}) {
   final contents = <String, String>{};
   final bool windows = Platform.isWindows;
   for (final root in roots) {
@@ -1418,11 +1425,11 @@ Map<String, String> readStagedDartSources(Iterable<String> roots) {
       try {
         // Malformed sequences become U+FFFD, never a skipped file: the front
         // end accepts the file, so the guard scans what it can.
-        contents[key] = utf8.decode(
-          File(entity.path).readAsBytesSync(),
-          allowMalformed: true,
-        );
+        final Uint8List bytes = File(entity.path).readAsBytesSync();
+        onRead?.call(entity.path, bytes);
+        contents[key] = utf8.decode(bytes, allowMalformed: true);
       } on FileSystemException {
+        onRead?.call(entity.path, null);
         // Gone between listing and reading; the compiler reports it.
       }
     }

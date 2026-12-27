@@ -4,10 +4,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:rules_dart_worker/named_files.dart';
+import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:test/test.dart';
-
-import 'lib/worker_protocol.dart';
-import 'named_files.dart';
 
 Uint8List _hexOf(Uint8List bytes) => utf8.encode(
   [
