@@ -1871,7 +1871,12 @@ int first((int, int) pair) {
             expect(dropped(lines[4]), !stays, reason: lines[4]);
             // One collection is enough for a request.
             expect(freed(lines[4]), isFalse, reason: lines[4]);
-            expect(state(lines[5]), stays ? 'module-kept' : 'fresh');
+            expect(state(lines[5]), switch ((stays, collects)) {
+              (true, _) => 'module-kept',
+              // Small ones fit below the cap, so it comes back at once.
+              (false, true) => 'module-fresh',
+              (false, false) => 'fresh',
+            });
           });
         }
 
@@ -2280,6 +2285,52 @@ int first((int, int) pair) {
             expect(state(lines[6]), 'fresh');
           });
 
+          test('leave an idle shared state that fits too', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kone', '50'),
+                ('kone', '50'),
+                ('kmida', '50'),
+                ('kmida', '50'),
+                ('kmidb', '50'),
+              ],
+            );
+            expect(lines.where(madeRoom), isEmpty);
+            expect(state(lines.last), 'kept');
+          });
+
+          test('leave a shared state that is in use, and a small '
+              'one', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmida', '50'),
+                // On the shared state, which holds `kmida` too.
+                ('kmidb', '50'),
+              ],
+            );
+            expect(lines.where(madeRoom), isEmpty);
+            expect(state(lines.last), 'kept');
+
+            final List<String> small = await edits(
+              [cap],
+              [
+                ('kbiga', '50'),
+                ('kbiga', '50'),
+                ('kbigb', '50'),
+                ('kone', '50'),
+                ('kbiga', '50'),
+                // The shared state holds `kone`.
+                ('kbigb', '50'),
+                ('ktwo', '50'),
+              ],
+            );
+            expect(small[5], contains(' room=1 '));
+            expect(state(small.last), 'kept');
+          });
+
           test('stay for a small one, and it for them', () async {
             final List<String> lines = await edits(
               [cap],
@@ -2334,7 +2385,28 @@ int first((int, int) pair) {
             ]);
           });
 
-          test('go when what a collection found leaves too little', () async {
+          test(
+            'go when a collection found that they just do not fit',
+            () async {
+              final List<String> lines = await edits(
+                [cap],
+                [
+                  ('kmida', '50'),
+                  ('kmidb', '50'),
+                  ('kmida', '50'),
+                  ('kmidb', '150'),
+                  // 29.99 bytes for each byte of source: at 29 both would fit.
+                  ('kmida', '400,300'),
+                  ('kmidb', '250'),
+                ],
+              );
+              expect(lines.map(madeRoom), [
+                for (var i = 0; i < 6; i++) i == 3 || i == 5,
+              ]);
+            },
+          );
+
+          test('go by the most that a collection found', () async {
             final List<String> lines = await edits(
               [cap],
               [
@@ -2342,38 +2414,111 @@ int first((int, int) pair) {
                 ('kmidb', '50'),
                 ('kmida', '50'),
                 ('kmidb', '150'),
-                // 29.9 bytes for each byte of source: at 29 both would fit.
-                ('kmida', '400,299'),
-                // The most that was found counts.
-                ('kmidb', '400,60'),
-                ('kmida', '250'),
+                ('kmida', '400,340'),
+                ('khuge', '50'),
+                ('khuge', '250'),
+                // 19 bytes for each byte of source.
+                ('khuge', '400,300'),
+                for (var i = 0; i < 2; i++) ...[
+                  ('kmida', '50'),
+                  ('kmidb', '50'),
+                ],
               ],
-              otherOption: 6,
             );
             expect(lines.map(collected), [
-              for (var i = 0; i < 7; i++) i == 4 || i == 5,
+              for (var i = 0; i < 12; i++) i == 4 || i == 7,
             ]);
-            expect(lines.getRange(4, 6).where(dropped), isEmpty);
-            expect(lines.map(madeRoom), [
-              for (var i = 0; i < 7; i++) i == 3 || i == 6,
-            ]);
+            expect(lines.skip(8).where(madeRoom), isNotEmpty);
           });
+
+          test('stay when a collection found that they fit', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+                ('kmidb', '150'),
+                ('kmida', '400,299'),
+                ('kmidb', '50'),
+              ],
+              otherOption: 5,
+            );
+            expect(lines[4], contains(' trim='));
+            expect(lines.map(madeRoom), [for (var i = 0; i < 6; i++) i == 3]);
+          });
+
+          for (final left in ['50', '300']) {
+            test('stay after a collection next to a small one left $left '
+                'MB', () async {
+              final List<String> lines = await edits(
+                [cap],
+                [
+                  ('kone', '50'),
+                  ('kone', '250'),
+                  ('kone', '400,$left'),
+                  for (final name in ['kmida', 'kmidb']) ...[
+                    (name, '50'),
+                    (name, '50'),
+                  ],
+                  ('kmida', '50'),
+                ],
+              );
+              expect(lines[2], contains(' trim='));
+              expect(state(lines.last), 'module-kept');
+            });
+          }
 
           test('stay when a collection found a shared state too', () async {
             final List<String> lines = await edits(
               [cap],
               [
                 ('kmida', '50'),
+                ('kmidb', '50'),
                 ('kmida', '50'),
-                ('kmida', '400,290'),
+                ('kmidb', '150'),
+                // On a shared state.
+                ('kone', '50'),
+                ('kmida', '400,310'),
                 ('kmidb', '50'),
                 ('kmida', '50'),
               ],
             );
-            expect(lines.map(collected), [for (var i = 0; i < 5; i++) i == 2]);
-            expect(lines.where(madeRoom), isEmpty);
+            expect(lines.map(collected), [for (var i = 0; i < 8; i++) i == 5]);
+            expect(lines.map(madeRoom), [for (var i = 0; i < 8; i++) i == 3]);
             expect(state(lines.last), 'module-kept');
           });
+
+          for (final (String what, int soft, int hard) in [
+            ('no limit is below the cap', 300, 400),
+            ('there is no limit', 0, 0),
+          ]) {
+            test('stay when $what', () async {
+              final List<String> lines = await edits(
+                [cap, '--evict-others-above-mb=$soft', '--max-rss-mb=$hard'],
+                [
+                  ('kbiga', '50'),
+                  for (var i = 0; i < 2; i++) ...[
+                    ('kbiga', '50'),
+                    ('kbigb', '50'),
+                  ],
+                  ('kbiga', '50'),
+                ],
+              );
+              expect(lines.where(madeRoom), isEmpty);
+              expect(state(lines.last), 'module-kept');
+            });
+          }
+
+          for (final flag in ['--evict-others-above-mb', '--max-rss-mb']) {
+            test('go before a compile without $flag', () async {
+              final List<String> lines = await edits(
+                [cap, '$flag=0'],
+                const [('kbiga', '50'), ('kbiga', '50'), ('kbigb', '50')],
+              );
+              expect(lines.map(madeRoom), [false, false, true]);
+            });
+          }
 
           test('go at the limits without the cap', () async {
             final List<String> lines = await edits(const [], [

@@ -3466,10 +3466,13 @@ class Compiler {
   }
 
   /// Learns [_heapPerSourceByte] from the [rss] after a collection, when the
-  /// kept modules alone hold it.
+  /// kept modules alone hold it. Modules that fit below [keptRssCapMb] teach
+  /// nothing, nor do small ones: most of what the process holds is something
+  /// else then.
   void _measureHeap(int rss) {
+    if (rss < keptRssCapMb << 20) return;
     final int bytes = _keptSourceBytes;
-    if (bytes == 0) return;
+    if (!_isLargePackage(bytes)) return;
     // Rounded up: what did not fit does not fit the next time.
     _heapPerSourceByte = max(_heapPerSourceByte, (rss / bytes).ceil());
   }
@@ -3481,16 +3484,21 @@ class Compiler {
   /// it. [stateKey] is the shared state that [r] uses, if any.
   ///
   /// A package below an eighth of the cap drops none: many small ones come
-  /// between two edits of a large one. Returns whether something went.
+  /// between two edits of a large one. Nor does any without a limit below the
+  /// cap: nothing would go after the compile either. Returns whether something
+  /// went.
   bool _makeRoom(Request r, String? stateKey) {
     if (keptRssCapMb <= 0 || _modules.isEmpty) return false;
-    bool isLarge(int bytes) => bytes * _heapPerSourceByte >= keptRssCapMb << 17;
+    if ((maxRssMb ?? keptRssCapMb) >= keptRssCapMb &&
+        (evictOthersAboveMb ?? keptRssCapMb) >= keptRssCapMb) {
+      return false;
+    }
     final int own = _bytesOfSources(r);
-    if (!isLarge(own)) return false;
+    if (!_isLargePackage(own)) return false;
     final idle = <String, int>{
       for (final String key in _states.keys)
         if (_sourceBytes[key] case final int bytes
-            when key != stateKey && isLarge(bytes))
+            when key != stateKey && _isLargePackage(bytes))
           key: bytes,
     };
     int beside = idle.values.fold(own, (int sum, int bytes) => sum + bytes);
@@ -3514,6 +3522,10 @@ class Compiler {
     _timing?.fact('room', '$dropped');
     return true;
   }
+
+  /// Whether [bytes] bytes of source take an eighth of [keptRssCapMb] or more.
+  bool _isLargePackage(int bytes) =>
+      bytes * _heapPerSourceByte >= keptRssCapMb << 17;
 
   /// Whether a module of [bytes] bytes of source fits below [keptRssCapMb] next
   /// to the kept ones.
