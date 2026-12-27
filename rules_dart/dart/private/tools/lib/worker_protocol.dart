@@ -125,11 +125,10 @@ Uint8List sha256Of(Uint8List message) {
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, //
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
   ]);
-  final words = Uint32List(64);
   // The whole blocks of the message, then its rest with the padding.
   final int whole = message.length & ~63;
   final int rest = message.length - whole;
-  _sha256Blocks(state, words, message, whole);
+  _sha256Blocks(state, message, whole);
   final tail = Uint8List(rest + 9 > 64 ? 128 : 64)
     ..setRange(0, rest, message, whole);
   tail[rest] = 0x80;
@@ -137,7 +136,7 @@ Uint8List sha256Of(Uint8List message) {
   ByteData.sublistView(tail)
     ..setUint32(tail.length - 8, bits ~/ 0x100000000)
     ..setUint32(tail.length - 4, bits & 0xffffffff);
-  _sha256Blocks(state, words, tail, tail.length);
+  _sha256Blocks(state, tail, tail.length);
   final out = Uint8List(32);
   final view = ByteData.sublistView(out);
   for (var i = 0; i < 8; i++) {
@@ -146,63 +145,159 @@ Uint8List sha256Of(Uint8List message) {
   return out;
 }
 
-/// Adds the first [length] bytes of [bytes], a multiple of 64, to [h].
+/// Adds the first [length] bytes of [bytes], a multiple of 64, to [state].
 ///
-/// A rotation of a 32-bit word is a shift of the word written twice in 64
-/// bits, so the three rotations of a sum share one doubling. Bits above the
-/// 32nd do not reach the ones below in a sum; they go when a word is stored or
-/// masked.
-void _sha256Blocks(Uint32List h, Uint32List w, Uint8List bytes, int length) {
+/// Sixteen rounds are written out on local variables, which the compiler holds
+/// in registers: the letters of the specification change places from round to
+/// round in place of their values, and `w0` to `w15` are the last 16 words of
+/// the message schedule.
+void _sha256Blocks(Uint32List state, Uint8List bytes, int length) {
   final Uint32List k = _sha256K;
+  final data = ByteData.sublistView(bytes);
+  int a = state[0], b = state[1], c = state[2], d = state[3];
+  int e = state[4], f = state[5], g = state[6], hh = state[7];
   for (var block = 0; block < length; block += 64) {
-    for (var i = 0, at = block; i < 16; i++, at += 4) {
-      w[i] =
-          bytes[at] << 24 |
-          bytes[at + 1] << 16 |
-          bytes[at + 2] << 8 |
-          bytes[at + 3];
+    int w0 = data.getUint32(block);
+    int w1 = data.getUint32(block + 4);
+    int w2 = data.getUint32(block + 8);
+    int w3 = data.getUint32(block + 12);
+    int w4 = data.getUint32(block + 16);
+    int w5 = data.getUint32(block + 20);
+    int w6 = data.getUint32(block + 24);
+    int w7 = data.getUint32(block + 28);
+    int w8 = data.getUint32(block + 32);
+    int w9 = data.getUint32(block + 36);
+    int w10 = data.getUint32(block + 40);
+    int w11 = data.getUint32(block + 44);
+    int w12 = data.getUint32(block + 48);
+    int w13 = data.getUint32(block + 52);
+    int w14 = data.getUint32(block + 56);
+    int w15 = data.getUint32(block + 60);
+    // `a ^ b` and `b ^ c`, which is the first of the round before.
+    int ab;
+    int bc = b ^ c;
+    for (var i = 0; ; i += 16) {
+      hh += _sum1(e) + (g ^ e & (f ^ g)) + k[i] + w0;
+      d = (d + hh) & _word;
+      ab = a ^ b;
+      hh = (hh + _sum0(a) + (b ^ ab & bc)) & _word;
+      g += _sum1(d) + (f ^ d & (e ^ f)) + k[i + 1] + w1;
+      c = (c + g) & _word;
+      bc = hh ^ a;
+      g = (g + _sum0(hh) + (a ^ bc & ab)) & _word;
+      f += _sum1(c) + (e ^ c & (d ^ e)) + k[i + 2] + w2;
+      b = (b + f) & _word;
+      ab = g ^ hh;
+      f = (f + _sum0(g) + (hh ^ ab & bc)) & _word;
+      e += _sum1(b) + (d ^ b & (c ^ d)) + k[i + 3] + w3;
+      a = (a + e) & _word;
+      bc = f ^ g;
+      e = (e + _sum0(f) + (g ^ bc & ab)) & _word;
+      d += _sum1(a) + (c ^ a & (b ^ c)) + k[i + 4] + w4;
+      hh = (hh + d) & _word;
+      ab = e ^ f;
+      d = (d + _sum0(e) + (f ^ ab & bc)) & _word;
+      c += _sum1(hh) + (b ^ hh & (a ^ b)) + k[i + 5] + w5;
+      g = (g + c) & _word;
+      bc = d ^ e;
+      c = (c + _sum0(d) + (e ^ bc & ab)) & _word;
+      b += _sum1(g) + (a ^ g & (hh ^ a)) + k[i + 6] + w6;
+      f = (f + b) & _word;
+      ab = c ^ d;
+      b = (b + _sum0(c) + (d ^ ab & bc)) & _word;
+      a += _sum1(f) + (hh ^ f & (g ^ hh)) + k[i + 7] + w7;
+      e = (e + a) & _word;
+      bc = b ^ c;
+      a = (a + _sum0(b) + (c ^ bc & ab)) & _word;
+      hh += _sum1(e) + (g ^ e & (f ^ g)) + k[i + 8] + w8;
+      d = (d + hh) & _word;
+      ab = a ^ b;
+      hh = (hh + _sum0(a) + (b ^ ab & bc)) & _word;
+      g += _sum1(d) + (f ^ d & (e ^ f)) + k[i + 9] + w9;
+      c = (c + g) & _word;
+      bc = hh ^ a;
+      g = (g + _sum0(hh) + (a ^ bc & ab)) & _word;
+      f += _sum1(c) + (e ^ c & (d ^ e)) + k[i + 10] + w10;
+      b = (b + f) & _word;
+      ab = g ^ hh;
+      f = (f + _sum0(g) + (hh ^ ab & bc)) & _word;
+      e += _sum1(b) + (d ^ b & (c ^ d)) + k[i + 11] + w11;
+      a = (a + e) & _word;
+      bc = f ^ g;
+      e = (e + _sum0(f) + (g ^ bc & ab)) & _word;
+      d += _sum1(a) + (c ^ a & (b ^ c)) + k[i + 12] + w12;
+      hh = (hh + d) & _word;
+      ab = e ^ f;
+      d = (d + _sum0(e) + (f ^ ab & bc)) & _word;
+      c += _sum1(hh) + (b ^ hh & (a ^ b)) + k[i + 13] + w13;
+      g = (g + c) & _word;
+      bc = d ^ e;
+      c = (c + _sum0(d) + (e ^ bc & ab)) & _word;
+      b += _sum1(g) + (a ^ g & (hh ^ a)) + k[i + 14] + w14;
+      f = (f + b) & _word;
+      ab = c ^ d;
+      b = (b + _sum0(c) + (d ^ ab & bc)) & _word;
+      a += _sum1(f) + (hh ^ f & (g ^ hh)) + k[i + 15] + w15;
+      e = (e + a) & _word;
+      bc = b ^ c;
+      a = (a + _sum0(b) + (c ^ bc & ab)) & _word;
+      if (i == 48) break;
+      w0 = (w0 + w9 + _next0(w1) + _next1(w14)) & _word;
+      w1 = (w1 + w10 + _next0(w2) + _next1(w15)) & _word;
+      w2 = (w2 + w11 + _next0(w3) + _next1(w0)) & _word;
+      w3 = (w3 + w12 + _next0(w4) + _next1(w1)) & _word;
+      w4 = (w4 + w13 + _next0(w5) + _next1(w2)) & _word;
+      w5 = (w5 + w14 + _next0(w6) + _next1(w3)) & _word;
+      w6 = (w6 + w15 + _next0(w7) + _next1(w4)) & _word;
+      w7 = (w7 + w0 + _next0(w8) + _next1(w5)) & _word;
+      w8 = (w8 + w1 + _next0(w9) + _next1(w6)) & _word;
+      w9 = (w9 + w2 + _next0(w10) + _next1(w7)) & _word;
+      w10 = (w10 + w3 + _next0(w11) + _next1(w8)) & _word;
+      w11 = (w11 + w4 + _next0(w12) + _next1(w9)) & _word;
+      w12 = (w12 + w5 + _next0(w13) + _next1(w10)) & _word;
+      w13 = (w13 + w6 + _next0(w14) + _next1(w11)) & _word;
+      w14 = (w14 + w7 + _next0(w15) + _next1(w12)) & _word;
+      w15 = (w15 + w8 + _next0(w0) + _next1(w13)) & _word;
     }
-    for (var i = 16; i < 64; i++) {
-      final int x = w[i - 15];
-      final int y = w[i - 2];
-      final int xx = x | x << 32;
-      final int yy = y | y << 32;
-      w[i] =
-          w[i - 16] +
-          w[i - 7] +
-          (xx >>> 7 ^ xx >>> 18 ^ x >>> 3) +
-          (yy >>> 17 ^ yy >>> 19 ^ y >>> 10);
-    }
-    int a = h[0], b = h[1], c = h[2], d = h[3];
-    int e = h[4], f = h[5], g = h[6], hh = h[7];
-    for (var i = 0; i < 64; i++) {
-      final int ee = e | e << 32;
-      final int t1 =
-          hh +
-          (ee >>> 6 ^ ee >>> 11 ^ ee >>> 25) +
-          (g ^ e & (f ^ g)) +
-          k[i] +
-          w[i];
-      final int aa = a | a << 32;
-      final int t2 = (aa >>> 2 ^ aa >>> 13 ^ aa >>> 22) + (a & b | c & (a | b));
-      hh = g;
-      g = f;
-      f = e;
-      e = (d + t1) & 0xffffffff;
-      d = c;
-      c = b;
-      b = a;
-      a = (t1 + t2) & 0xffffffff;
-    }
-    h[0] += a;
-    h[1] += b;
-    h[2] += c;
-    h[3] += d;
-    h[4] += e;
-    h[5] += f;
-    h[6] += g;
-    h[7] += hh;
+    state[0] = a = (a + state[0]) & _word;
+    state[1] = b = (b + state[1]) & _word;
+    state[2] = c = (c + state[2]) & _word;
+    state[3] = d = (d + state[3]) & _word;
+    state[4] = e = (e + state[4]) & _word;
+    state[5] = f = (f + state[5]) & _word;
+    state[6] = g = (g + state[6]) & _word;
+    state[7] = hh = (hh + state[7]) & _word;
   }
+}
+
+const _word = 0xffffffff;
+
+// The four sums of rotations. A rotation of a 32-bit word is a shift of the
+// word written twice in 64 bits, so those of a sum share one doubling. Bits
+// above the 32nd do not reach the ones below in a sum; they go with [_word].
+
+@pragma('vm:prefer-inline')
+int _sum0(int x) {
+  final int twice = x | x << 32;
+  return twice >>> 2 ^ twice >>> 13 ^ twice >>> 22;
+}
+
+@pragma('vm:prefer-inline')
+int _sum1(int x) {
+  final int twice = x | x << 32;
+  return twice >>> 6 ^ twice >>> 11 ^ twice >>> 25;
+}
+
+@pragma('vm:prefer-inline')
+int _next0(int x) {
+  final int twice = x | x << 32;
+  return twice >>> 7 ^ twice >>> 18 ^ x >>> 3;
+}
+
+@pragma('vm:prefer-inline')
+int _next1(int x) {
+  final int twice = x | x << 32;
+  return twice >>> 17 ^ twice >>> 19 ^ x >>> 10;
 }
 
 final _sha256K = Uint32List.fromList(const [
@@ -238,6 +333,36 @@ int _hexDigit(int c) {
   if (c >= 0x61 && c <= 0x66) return c - 0x57;
   return -1;
 }
+
+/// Whether [bytes], read from an input, are what Bazel named by the digest it
+/// [sent]: 64 hexadecimal digits of SHA-256, as text.
+///
+/// Bazel looks at a file before a worker reads it, and a file may be saved in
+/// between. A worker answers with what it read, but keeps nothing that holds
+/// those bytes under a digest that is not theirs: once the file is put back,
+/// the digest is right again and what was kept is not. No digest, or one of
+/// another function, says nothing of the bytes: that is false too.
+bool isAsSent(Uint8List? sent, Uint8List bytes) {
+  final Uint8List? digest = sentDigest(sent);
+  if (digest == null) return false;
+  final Uint8List read = sha256Of(bytes);
+  for (var i = 0; i < digest.length; i++) {
+    if (digest[i] != read[i]) return false;
+  }
+  return true;
+}
+
+/// Whether [path] is an output of an action. Nobody edits it, and to hash it
+/// would cost more than most of what is done with an outline or a kernel, so
+/// what a worker reads of these there is taken to have the digest it was sent.
+///
+/// That holds while Bazel waits for the answer. A worker that goes on with a
+/// request that Bazel gave up (a stopped build with `--worker_sandboxing`, the
+/// slower branch of dynamic execution) may read what the next build writes.
+///
+/// It does not hold for sources: one below `bazel-out` may be a link to a file
+/// that somebody edits.
+bool isBazelOutput(String path) => path.startsWith('bazel-out/');
 
 // ---------------------------------------------------------------------------
 // Bazel worker protocol (`blaze.worker.WorkRequest` / `WorkResponse`)

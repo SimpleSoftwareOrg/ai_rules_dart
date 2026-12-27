@@ -429,6 +429,26 @@ ProcessResult _run(List<String> args, {Map<String, String>? environment}) {
   );
 }
 
+/// The digest of each file below [tops] as Bazel sends it, by its path.
+Map<String, Uint8List> _sent(List<String> tops) => {
+  for (final top in tops)
+    for (final FileSystemEntity entity in [
+      if (FileSystemEntity.isFileSync('${_ws.path}/$top'))
+        File('${_ws.path}/$top')
+      else if (Directory('${_ws.path}/$top') case final directory
+          when directory.existsSync())
+        ...directory.listSync(recursive: true),
+    ])
+      if (entity is File)
+        entity.path.substring('${_ws.path}/'.length).replaceAll(r'\', '/'): utf8
+            .encode(
+              [
+                for (final int byte in sha256Of(entity.readAsBytesSync()))
+                  byte.toRadixString(16).padLeft(2, '0'),
+              ].join(),
+            ),
+};
+
 void _compile(List<String> args) {
   final ProcessResult result = _run(args);
   expect(result.exitCode, 0, reason: '${result.stderr}');
@@ -1417,23 +1437,29 @@ int first((int, int) pair) {
     test('reads a dependency index once per digest', () async {
       final _Worker worker = await _Worker.start();
       const index = 'x/plugin.koutline/index.json';
-      Future<({int exitCode, String output})> request(String out, int digest) =>
-          worker.request(
-            _moduleArgs(
-              'platform',
-              deps: ['plugin'],
-              out: out,
-              inputs: {'plugin': 'x/plugin.koutline'},
-            ),
-            inputs: {index: Uint8List(32)..fillRange(0, 32, digest)},
-          );
-      final ({int exitCode, String output}) first = await request('w0', 1);
+      Future<({int exitCode, String output})> request(
+        String out,
+        Uint8List digest,
+      ) => worker.request(
+        _moduleArgs(
+          'platform',
+          deps: ['plugin'],
+          out: out,
+          inputs: {'plugin': 'x/plugin.koutline'},
+        ),
+        inputs: {index: digest},
+      );
+      final Uint8List digest = _sent([index])[index]!;
+      final ({int exitCode, String output}) first = await request('w0', digest);
       expect(first.exitCode, 0, reason: first.output);
       _write(index, '{');
-      final ({int exitCode, String output}) same = await request('w1', 1);
+      final ({int exitCode, String output}) same = await request('w1', digest);
       expect(same.exitCode, 0, reason: same.output);
       expect(_sameTree('w1/platform.kmod', 'x/platform.kmod'), isTrue);
-      final ({int exitCode, String output}) changed = await request('w2', 2);
+      final ({int exitCode, String output}) changed = await request(
+        'w2',
+        _sent([index])[index]!,
+      );
       expect(changed.exitCode, isNot(0));
       expect(await worker.close(), 0);
     });
@@ -1557,34 +1583,34 @@ int first((int, int) pair) {
           matches(
             RegExp(
               '^${phases('w0')} state=fresh outlines=1 passes=1 loaded=1 '
-              'exit=0 $rss '
+              'hashed=\\d+ exit=0 $rss '
               r'reason=cold-start: the first request of this worker$',
             ),
           ),
           matches(
             RegExp(
               '^${phases('w1')} state=kept outlines=1 passes=1 loaded=0 '
-              'exit=0 $rss\$',
+              'hashed=\\d+ exit=0 $rss\$',
             ),
           ),
           matches(
             RegExp(
               '^${phases('w2')} state=fresh outlines=1 passes=1 loaded=1 '
-              'exit=0 $rss reason=new: the first request for this target '
+              'hashed=\\d+ exit=0 $rss reason=new: the first request for this target '
               r'and environment \(the worker keeps 2\)$',
             ),
           ),
           matches(
             RegExp(
               '^${phases('w3')} state=fresh outlines=1 evicted=1 passes=1 '
-              'loaded=1 exit=0 $rss reason=new: ',
+              'loaded=1 hashed=\\d+ exit=0 $rss reason=new: ',
             ),
           ),
           matches(
             RegExp(
               '^${phases('w4')} state=fresh outlines=1 evicted=1 passes=1 '
-              'loaded=1 exit=0 $rss reason=evicted: requests for 2 other '
-              'targets or environments came since '
+              'loaded=1 hashed=\\d+ exit=0 $rss reason=evicted: '
+              'requests for 2 other targets or environments came since '
               r'\(the worker keeps 2\)$',
             ),
           ),
@@ -1686,12 +1712,14 @@ int first((int, int) pair) {
           // Over it with only the state in use: that one stays.
           matches(
             RegExp(
-              '^${phases('w2')} state=kept .* loaded=0 exit=0 rss=150MB\$',
+              '^${phases('w2')} state=kept .* loaded=0 '
+              r'hashed=\d+ exit=0 rss=150MB$',
             ),
           ),
           matches(
             RegExp(
-              '^${phases('w3')} state=kept .* loaded=0 exit=0 rss=150MB\$',
+              '^${phases('w3')} state=kept .* loaded=0 '
+              r'hashed=\d+ exit=0 rss=150MB$',
             ),
           ),
           matches(
@@ -2888,6 +2916,167 @@ class UsesM with M {}
       await step('again', kept(1, 10, outline: false), between: true);
       expect(await worker.close(), 0);
       expect(bigLines(worker), expected);
+    });
+
+    /// Files that somebody saves while the worker compiles `kbig`, by name:
+    /// after Bazel looked at them, and back again before the next request.
+    /// Each returns how it puts them back.
+    void Function() replace(Map<String, String?> texts) {
+      final before = <String, Uint8List>{
+        for (final String path in texts.keys)
+          path: File('${_ws.path}/$path').readAsBytesSync(),
+      };
+      texts.forEach((path, text) {
+        final file = File('${_ws.path}/$path');
+        text == null ? file.deleteSync() : file.writeAsStringSync(text);
+      });
+      return () => before.forEach(
+        (path, bytes) => File('${_ws.path}/$path').writeAsBytesSync(bytes),
+      );
+    }
+
+    final saves = <String, void Function() Function()>{
+      'a source': () => replace({
+        'kbig/lib/src/f0.dart': _text('kbig/lib/src/f0.dart')
+            .replaceFirst('i * 0]', 'i * 5]'),
+      }),
+      'a part': () => replace({
+        'kbig/lib/src/p2.dart': _text('kbig/lib/src/p2.dart')
+            .replaceFirst('return 7;', 'return 8;'),
+      }),
+      'a source that is gone for a moment': () =>
+          replace({'kbig/lib/src/alone.dart': null}),
+      'the outline of a dependency': () {
+        final void Function() back = replace({
+          'out/kdep.koutline/outline.dill': '',
+        });
+        File('${_ws.path}/other/kdep.koutline/outline.dill')
+            .copySync('${_ws.path}/out/kdep.koutline/outline.dill');
+        return back;
+      },
+      'the index of a dependency': () => replace({
+        'out/kdep.koutline/index.json': _text('out/kdep.koutline/index.json')
+            .replaceFirst('outline.dill', 'other.dill'),
+      }),
+    };
+    for (final MapEntry(key: String name, value: save) in saves.entries) {
+      for (final own in [true, false]) {
+        test('keeps nothing of $name that was saved after Bazel looked, on '
+            '${own ? 'a state of its own' : 'the shared state'}', () async {
+          _write('kbig/lib/src/alone.dart', 'int alone() => 1;\n');
+          // Another `kdep`, beside the one that Bazel knows.
+          _edit('kdep/lib/src/shape.dart', "tag = 'shape'", "tag = 'other'");
+          _compile(_digestArgs('kdep', out: 'other'));
+          _edit('kdep/lib/src/shape.dart', "tag = 'other'", "tag = 'shape'");
+          final _Worker worker = await _Worker.start(
+            flags: ['--worker-timing', if (own) keep],
+          );
+          Map<String, Uint8List> sent() => _sent(['kbig', 'out']);
+          var edits = 0;
+          void edit() => _write(
+            'kbig/lib/src/f3.dart',
+            _text('kbig/lib/src/f3.dart')
+                .replaceFirst(RegExp(r'i \* \d+\]'), 'i * ${100 + edits++}]'),
+          );
+          Future<void> compare(String why) async {
+            _compile(big('cold'));
+            final ({int exitCode, String output}) result = await worker.request(
+              big('kept'),
+              inputs: sent(),
+            );
+            expect(result.exitCode, 0, reason: '$why: ${result.output}');
+            expect(outputDifferences(), isEmpty, reason: why);
+          }
+
+          await compare('first');
+          edit();
+          await compare('edit');
+          // The file has been edited too, so the worker reads it.
+          for (final path in ['f0.dart', 'p2.dart', 'alone.dart']) {
+            _write('kbig/lib/src/$path', '${_text('kbig/lib/src/$path')}\n');
+          }
+          if (name.contains('dependency')) {
+            _edit('kdep/lib/src/shape.dart', "tag = 'shape'", "tag = 'new'");
+            _compile(_digestArgs('kdep'));
+            _write(
+              'out/kdep.koutline/index.json',
+              '${_text('out/kdep.koutline/index.json')}\n',
+            );
+            File('${_ws.path}/other/kdep.koutline/outline.dill')
+                .copySync('${_ws.path}/out/kdep.koutline/other.dill');
+          }
+          final Map<String, Uint8List> before = sent();
+          final List<String> args = big('kept');
+          final void Function() back = save();
+          await worker.request(args, inputs: before);
+          back();
+          for (final why in ['put back', 'and again']) {
+            edit();
+            await compare(why);
+          }
+          expect(await worker.close(), 0);
+          final List<String> lines = bigLines(worker);
+          final late = RegExp(r' late=\d+ ');
+          // The shared state reads the sources of each request again.
+          final bool matters = own || name.contains('dependency');
+          expect(
+            [for (final line in lines) late.hasMatch(line)],
+            [
+              for (var i = 0; i < lines.length - 3; i++) false,
+              matters,
+              false,
+              false,
+            ],
+            reason: lines.join('\n'),
+          );
+          expect(
+            lines[lines.length - 2],
+            matters
+                ? contains(' reason=late: a file was saved after Bazel looked ')
+                : contains(' state=kept '),
+          );
+          expect(
+            lines.last,
+            contains(own ? ' state=module-kept ' : ' state=kept '),
+          );
+        });
+      }
+    }
+
+    test('hashes only what a request reads', () async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--worker-timing', keep],
+      );
+      Future<void> request() async {
+        final ({int exitCode, String output}) result = await worker.request(
+          big('kept'),
+          inputs: _sent(['kbig', 'out/kdep.koutline', 'out/kdep.klib']),
+        );
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      int size(String path) => File('${_ws.path}/$path').lengthSync();
+      await request();
+      await request();
+      _edit('kbig/lib/src/f3.dart', 'i * 3]', 'i * 33]');
+      await request();
+      expect(await worker.close(), 0);
+      final int sources = Directory('${_ws.path}/kbig/lib')
+          .listSync(recursive: true)
+          .whereType<File>()
+          .fold(0, (sum, file) => sum + file.lengthSync());
+      expect(
+        [
+          for (final String line in bigLines(worker))
+            int.parse(RegExp(r' hashed=(\d+) ').firstMatch(line)![1]!),
+        ],
+        [
+          sources - 1 + size('out/kdep.koutline/outline.dill'),
+          0,
+          // The front end reads a changed file twice, to compare outlines.
+          size('kbig/lib/src/f3.dart'),
+        ],
+      );
     });
 
     test('releases kept modules, outline Expandos, and dummy roots on '
@@ -7476,7 +7665,10 @@ base class User with Sized {}
       int seed, {
       bool inGroups = false,
       int inputsEvery = 0,
+      bool savesLate = false,
     }) async {
+      final random = Random(seed);
+      var late = 0;
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(
         seed,
@@ -7495,6 +7687,7 @@ base class User with Sized {}
             '--keep-module-min-sources=0',
             '--keep-edited-min-sources=1',
           ],
+          ...?Platform.environment['RDF_EDIT_FLAGS']?.split(' '),
         ],
       );
       var before = <String, String>{};
@@ -7548,11 +7741,75 @@ base class User with Sized {}
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
         final List<String> listed = [...files.keys, ...series.shared];
+        Map<String, Uint8List> sent() => savesLate
+            ? _sent([...listed, 'out/kdep.koutline', 'out/kdep.klib'])
+            : const {};
+        if (savesLate && i > 0) {
+          // The worker compiles the step first with some files saved after
+          // Bazel looked, which are then put back or stay as they are.
+          final Map<String, Uint8List> before = sent();
+          final saved = <String, Uint8List>{};
+          void save(String path, List<int> bytes) {
+            final file = File('${_ws.path}/$path');
+            saved[path] = file.readAsBytesSync();
+            file.writeAsBytesSync(bytes);
+          }
+
+          for (int k = random.nextInt(3); k >= 0; k--) {
+            final String path = listed[random.nextInt(listed.length)];
+            if (saved.containsKey(path)) continue;
+            save(
+              path,
+              utf8.encode(
+                _text(path).replaceAllMapped(
+                  RegExp(r'\b\d+;'),
+                  (match) => '1${match[0]}',
+                ),
+              ),
+            );
+          }
+          final stays = random.nextInt(3) == 0;
+          if (!stays && random.nextInt(3) == 0) {
+            final String text = _text('kdep/lib/kdep.dart');
+            _write(
+              'kdep/lib/kdep.dart',
+              text.replaceAllMapped(
+                RegExp(r'\b\d+;'),
+                (match) => '1${match[0]}',
+              ),
+            );
+            _compile(
+              versioned(_digestArgs('kdep', out: 'late'), {
+                'kdep': series.dependencyVersion,
+              }),
+            );
+            _write('kdep/lib/kdep.dart', text);
+            for (final name in ['index.json', 'outline.dill']) {
+              save(
+                'out/kdep.koutline/$name',
+                _read('late/kdep.koutline/$name'),
+              );
+            }
+          }
+          await worker.request(
+            versioned(request('kept', listed, flag: series.flag), versions),
+            inputs: before,
+          );
+          Directory('${_ws.path}/kept').deleteSync(recursive: true);
+          late++;
+          if (!stays) {
+            saved.forEach(
+              (path, bytes) =>
+                  File('${_ws.path}/$path').writeAsBytesSync(bytes),
+            );
+          }
+        }
         final ProcessResult cold = _run(
           versioned(request('cold', listed, flag: series.flag), versions),
         );
         final ({int exitCode, String output}) kept = await worker.request(
           versioned(request('kept', listed, flag: series.flag), versions),
+          inputs: sent(),
         );
         expect(
           cold.exitCode,
@@ -7586,6 +7843,11 @@ base class User with Sized {}
         'edits seed=$seed steps=$steps compared, from a kept state: '
         '${all.where((state) => state == 'module-kept').length}',
       );
+      if (savesLate) {
+        final int seen = RegExp(r' late=\d+ ').allMatches(worker.log).length;
+        stderr.writeln('saved late: $late, noticed: $seen');
+        expect(seen, greaterThan(steps ~/ 8));
+      }
       if (inGroups) {
         final int whole = RegExp('reason=groups:')
             .allMatches(worker.log)
@@ -7623,6 +7885,10 @@ base class User with Sized {}
       test(
         'and one whose other inputs change every third time, seed $seed',
         () => compareSeries(seed, inputsEvery: 3),
+      );
+      test(
+        'and one whose files are saved while the worker compiles, seed $seed',
+        () => compareSeries(seed, inputsEvery: 3, savesLate: true),
       );
     }
   });

@@ -155,6 +155,10 @@ class _CachedEntry<T> {
 /// directory itself. Cache lookups therefore match exact or normalized file
 /// paths in `WorkRequest.inputs` and fall back to reading from disk when no
 /// per-file digest is present.
+///
+/// What is read is kept under Bazel's digest only when it has that digest, or
+/// is an output of Bazel's: another file may have changed after Bazel looked at
+/// it (see [isAsSent]).
 class KernelLinkCache {
   KernelLinkCache({
     this.maxCacheBytes = defaultMaxCacheBytes,
@@ -397,7 +401,9 @@ class KernelLinkCache {
     if (entryBytes > maxIndexCacheBytes || entryBytes > maxCacheBytes) {
       _uncacheable++;
     }
-    if (entryBytes <= maxIndexCacheBytes && entryBytes <= maxCacheBytes) {
+    if (entryBytes <= maxIndexCacheBytes &&
+        entryBytes <= maxCacheBytes &&
+        (!hasDigest || isBazelOutput(indexPath) || isAsSent(digest, bytes))) {
       _makeRoomForIndex(entryBytes);
       _indexCache[normDir] = _CachedEntry(
         value: kernels,
@@ -471,7 +477,9 @@ class KernelLinkCache {
     if (entryBytes > maxBaseKeysCacheBytes || entryBytes > maxCacheBytes) {
       _uncacheable++;
     }
-    if (entryBytes <= maxBaseKeysCacheBytes && entryBytes <= maxCacheBytes) {
+    if (entryBytes <= maxBaseKeysCacheBytes &&
+        entryBytes <= maxCacheBytes &&
+        (!hasDigest || isBazelOutput(path) || isAsSent(digest, bytes))) {
       _makeRoomForBaseKeys(entryBytes);
       _baseKeysCache[key] = _CachedEntry(
         value: keys,
@@ -509,7 +517,9 @@ class KernelLinkCache {
     if (entryBytes > maxSingleDillBytes || entryBytes > maxCacheBytes) {
       _uncacheable++;
     }
-    if (entryBytes <= maxSingleDillBytes && entryBytes <= maxCacheBytes) {
+    if (entryBytes <= maxSingleDillBytes &&
+        entryBytes <= maxCacheBytes &&
+        (!hasDigest || isBazelOutput(path) || isAsSent(digest, bytes))) {
       while (_dillBytesTotal + entryBytes > maxCacheBytes &&
           _dillCache.isNotEmpty) {
         final String oldestKey = _dillCache.keys.first;

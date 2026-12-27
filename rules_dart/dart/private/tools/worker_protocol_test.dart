@@ -7,8 +7,10 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:rules_dart_worker/worker_tool_fs.dart';
@@ -154,6 +156,36 @@ void main() {
         'a005ec9668b486a33c66974b6e5f8444',
       );
     });
+
+    test('matches the standard vector of a million bytes', () {
+      expect(
+        _hexOf('a' * 1000000),
+        'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0',
+      );
+    });
+
+    test('matches package:crypto, from 0 bytes to some megabytes', () {
+      final random = Random(1);
+      final data = Uint8List.fromList([
+        for (var i = 0; i < 3 << 20; i++) random.nextInt(256),
+      ]);
+      final lengths = <int>[
+        for (var length = 0; length <= 300; length++) length,
+        for (var i = 0; i < 40; i++) random.nextInt(512 << i % 13),
+        data.length - 7,
+      ];
+      for (final length in lengths) {
+        // A view into a larger buffer, at odd offsets too.
+        for (final int offset in {0, length % 7}) {
+          final bytes = Uint8List.sublistView(data, offset, offset + length);
+          expect(
+            sha256Of(bytes),
+            sha256.convert(bytes).bytes,
+            reason: '$length bytes at $offset',
+          );
+        }
+      }
+    });
   });
 
   test('sentDigest reads 64 hexadecimal digits and nothing else', () {
@@ -164,6 +196,39 @@ void main() {
     expect(sentDigest(Uint8List(32)), isNull);
     expect(sentDigest(utf8.encode('0g' * 32)), isNull);
     expect(sentDigest(utf8.encode('${hex}0f')), isNull);
+  });
+
+  group('isAsSent', () {
+    final Uint8List bytes = utf8.encode('abc');
+    const digest =
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+
+    test('is true for the SHA-256 of the bytes, as text', () {
+      expect(isAsSent(utf8.encode(digest), bytes), isTrue);
+    });
+
+    test('is false for another digest, and for what is none', () {
+      for (final String sent in [
+        '',
+        digest.substring(1),
+        '${digest}0',
+        digest.replaceFirst('b', 'c'),
+        '${digest.substring(0, 63)}e',
+        '${digest.substring(0, 62)}bd',
+        'x' * 64,
+      ]) {
+        expect(isAsSent(utf8.encode(sent), bytes), isFalse, reason: sent);
+      }
+      expect(isAsSent(null, bytes), isFalse);
+      expect(isAsSent(sha256Of(bytes), bytes), isFalse);
+    });
+
+    test('has an exception for the paths that only Bazel writes to', () {
+      expect(isBazelOutput('bazel-out/k8-fastbuild/bin/a.kmod/x'), isTrue);
+      for (final path in ['lib/bazel-out/a', 'bazel-outer/a', '/bazel-out/a']) {
+        expect(isBazelOutput(path), isFalse, reason: path);
+      }
+    });
   });
 
   group('worker codec', () {
