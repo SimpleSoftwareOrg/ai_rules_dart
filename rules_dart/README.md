@@ -1636,10 +1636,7 @@ Both run as persistent workers that keep state between requests:
   on top of what the worker holds, and what is dropped stays in memory until a
   later collection. Seen with N at 3072, and no upper bound: 3.2 GB after an
   edit, with three packages of 40 MB in turn, and 3.8 GB in the compile of a
-  package of 95 MB, as without the flag. A package below 50 MB is compiled on
-  its old state after a changed dependency, and the worker does not count that
-  state when it makes room: one of 40 MB of dense code took 4.8 GB in that
-  compile.
+  package of 95 MB, as without the flag.
   Of each flag the last value counts, and Bazel puts what `build` lines say
   after what `common` lines say; `0` turns this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
