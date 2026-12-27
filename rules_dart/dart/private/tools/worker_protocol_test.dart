@@ -132,6 +132,28 @@ void main() {
         '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
       );
     });
+
+    test('is right for every length around the ends of the blocks', () {
+      // The digest of the digests, as Python's hashlib gives it.
+      final digests = BytesBuilder();
+      for (var n = 0; n <= 200; n++) {
+        digests.add(
+          sha256Of(
+            Uint8List.fromList([
+              for (var i = 0; i < n; i++) (i * 7 + n * 13) & 0xff,
+            ]),
+          ),
+        );
+      }
+      expect(
+        [
+          for (final int b in sha256Of(digests.toBytes()))
+            b.toRadixString(16).padLeft(2, '0'),
+        ].join(),
+        '703892042c6d867d7804448af2e72a02'
+        'a005ec9668b486a33c66974b6e5f8444',
+      );
+    });
   });
 
   group('worker codec', () {
