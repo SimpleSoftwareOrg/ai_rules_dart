@@ -23,7 +23,13 @@ class Workspace {
     this.inputPackages = const ['JSON_ANNOTATION'],
     List<String> extraPkgArgs = const [],
   }) : extraPkgArgs = List.of(extraPkgArgs),
-       root = Directory.systemTemp.createTempSync('build_runner_worker'),
+       // The temporary directory of macOS is behind a link. The runner's current
+       // directory, which it compares paths with, is named without it.
+       root = Directory(
+         Directory.systemTemp
+             .createTempSync('build_runner_worker')
+             .resolveSymbolicLinksSync(),
+       ),
        _runfiles = Runfiles.create();
 
   final Directory root;

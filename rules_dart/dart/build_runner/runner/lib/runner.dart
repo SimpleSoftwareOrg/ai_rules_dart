@@ -390,7 +390,12 @@ class _Runner {
   _Runner(this.factories, this.buildYamls);
 
   Directory _makeScratch() {
-    final dir = Directory.systemTemp.createTempSync('dart_build_runner');
+    // The temporary directory of macOS is behind a link. A builder must find its
+    // package under one path, by the package config and as current directory.
+    final made = Directory.systemTemp.createTempSync('dart_build_runner');
+    final dir = Platform.isMacOS
+        ? Directory(made.resolveSymbolicLinksSync())
+        : made;
     // What the parent `build_runner` process hands its child: the package
     // config. Only the SDK summary check reads it (for where `analyzer` and
     // `build_runner` are); every build gets its own package config.
