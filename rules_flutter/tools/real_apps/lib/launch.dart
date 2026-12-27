@@ -1110,7 +1110,7 @@ const String launcherAvdConfig =
 /// install 5, log stream, launch and pid 6, the watch 15 (its budget 2.5, the
 /// commands after it 8, the questions to the app 4), picture and machine 2,
 /// shutdown and delete 4. Two take 86, after a build of 20 to 30, in a job of
-/// 120 (real-apps.yaml).
+/// 150 (real-apps.yaml).
 const simulatorAnswersIn = Duration(minutes: 2);
 
 /// Runs `xcrun simctl [args]`. No answer in [timeout] is the simulator's
