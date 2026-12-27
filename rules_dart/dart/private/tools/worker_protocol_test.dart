@@ -222,12 +222,135 @@ void main() {
       expect(isAsSent(null, bytes), isFalse);
       expect(isAsSent(sha256Of(bytes), bytes), isFalse);
     });
+  });
 
-    test('has an exception for the paths that only Bazel writes to', () {
-      expect(isBazelOutput('bazel-out/k8-fastbuild/bin/a.kmod/x'), isTrue);
-      for (final path in ['lib/bazel-out/a', 'bazel-outer/a', '/bazel-out/a']) {
-        expect(isBazelOutput(path), isFalse, reason: path);
+  group('isOutputAsSent', () {
+    const path = 'bazel-out/bin/a.kmod/k.dill';
+    final Uint8List old = utf8.encode('old');
+    final Uint8List text = utf8.encode('new');
+    final Uint8List oldSent = utf8.encode(_hexOf('old'));
+    final wrongDigest = Uint8List(64);
+    late Directory before;
+    late File file;
+
+    setUp(() {
+      before = Directory.current;
+      Directory.current = _tmp;
+      file = File(path)
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(old);
+    });
+    tearDown(() => Directory.current = before);
+
+    // Times are given to the rule, not waited for.
+    DateTime after(int milliseconds) {
+      final FileStat stat = file.statSync();
+      final DateTime last = stat.modified.isAfter(stat.changed)
+          ? stat.modified
+          : stat.changed;
+      return last.add(Duration(milliseconds: milliseconds));
+    }
+
+    test('believes a file that was written before the request', () {
+      final DateTime arrival = after(1000);
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      // It does not even look at the bytes.
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isTrue);
+    });
+
+    test('hashes one that was written just before it', () {
+      final DateTime arrival = after(10);
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isFalse);
+    });
+
+    test('sees one that was written again before the read', () {
+      final DateTime arrival = after(0);
+      file.writeAsBytesSync(text);
+      final Uint8List read = file.readAsBytesSync();
+      expect(isOutputAsSent(path, oldSent, read, arrival), isFalse);
+    });
+
+    test('hashes one that was written again after the read', () {
+      final DateTime arrival = after(0);
+      final Uint8List read = file.readAsBytesSync();
+      file.writeAsBytesSync(text);
+      expect(isOutputAsSent(path, oldSent, read, arrival), isTrue);
+      expect(isOutputAsSent(path, wrongDigest, read, arrival), isFalse);
+    });
+
+    test('takes no notice of one that is written again afterwards', () {
+      final DateTime arrival = after(1000);
+      final Uint8List read = file.readAsBytesSync();
+      expect(isOutputAsSent(path, oldSent, read, arrival), isTrue);
+      // What was read is still what Bazel sent.
+      file.writeAsBytesSync(text);
+      expect(read, old);
+    });
+
+    test('hashes one that is gone after the read', () {
+      final DateTime arrival = after(1000);
+      file.deleteSync();
+      expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isFalse);
+    });
+
+    test('hashes every file elsewhere', () {
+      Directory('lib/bazel-out').createSync(recursive: true);
+      for (final String elsewhere in ['lib/bazel-out/a', file.absolute.path]) {
+        File(elsewhere).writeAsBytesSync(old);
+        final arrival = DateTime(3000);
+        expect(isOutputAsSent(elsewhere, oldSent, old, arrival), isTrue);
+        expect(isOutputAsSent(elsewhere, wrongDigest, old, arrival), isFalse);
       }
+    });
+  });
+
+  group('Arrivals', () {
+    final started = DateTime(2026);
+    DateTime at(int ms) => started.add(Duration(milliseconds: ms));
+
+    test('takes the first request to have come at the start', () {
+      final arrivals = Arrivals(started);
+      expect(arrivals.seen(at(5000)), started);
+      expect(arrivals.seen(at(5010)), started);
+      expect(arrivals.seen(at(5030)), at(5030));
+    });
+
+    test('takes one seen during some work to have come at its begin', () {
+      final arrivals = Arrivals(started)..seen(at(0));
+      arrivals.begin(at(1000));
+      expect(arrivals.seen(at(4000)), at(1000));
+      arrivals.end(at(5000));
+      expect(arrivals.seen(at(5010)), at(1000));
+      expect(arrivals.seen(at(5020)), at(5020));
+    });
+
+    test('takes work without a pause as one', () {
+      final arrivals = Arrivals(started)
+        ..seen(at(0))
+        ..begin(at(1000))
+        ..end(at(2000))
+        ..begin(at(2001))
+        ..end(at(3000));
+      // It may have waited since the first of them.
+      expect(arrivals.seen(at(3001)), at(1000));
+      arrivals
+        ..begin(at(4000))
+        ..end(at(5000));
+      expect(arrivals.seen(at(5001)), at(4000));
+    });
+
+    test('takes work side by side as one', () {
+      final arrivals = Arrivals(started)
+        ..seen(at(0))
+        ..begin(at(1000))
+        ..begin(at(2000))
+        ..end(at(3000));
+      expect(arrivals.seen(at(4000)), at(1000));
+      arrivals.end(at(5000));
+      expect(arrivals.seen(at(5001)), at(1000));
+      expect(arrivals.seen(at(6000)), at(6000));
     });
   });
 

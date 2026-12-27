@@ -2770,12 +2770,16 @@ class UsesM with M {}
     });
 
     /// The request for `kbig` into [out], against `out`'s `kdep`.
-    List<String> big(String out, [List<String> extra = const []]) => [
+    List<String> big(
+      String out, [
+      List<String> extra = const [],
+      String dep = 'out',
+    ]) => [
       ..._moduleArgs(
         'kbig',
         deps: ['kdep'],
         out: out,
-        inputs: {'kdep': 'out/kdep.koutline'},
+        inputs: {'kdep': '$dep/kdep.koutline'},
         extra: extra,
       ),
       '--output-library-digests',
@@ -2790,8 +2794,8 @@ class UsesM with M {}
           entity.path.substring('${_ws.path}/'.length),
         ],
       '--input-library-digests',
-      'out/kdep.koutline',
-      'out/kdep.klib',
+      '$dep/kdep.koutline',
+      '$dep/kdep.klib',
     ];
 
     /// The outputs of `kbig` in `kept` that are not what `cold` has.
@@ -2935,111 +2939,131 @@ class UsesM with M {}
       );
     }
 
-    final saves = <String, void Function() Function()>{
-      'a source': () => replace({
+    final saves = <String, void Function() Function(String dep)>{
+      'a source': (_) => replace({
         'kbig/lib/src/f0.dart': _text('kbig/lib/src/f0.dart')
             .replaceFirst('i * 0]', 'i * 5]'),
       }),
-      'a part': () => replace({
+      'a part': (_) => replace({
         'kbig/lib/src/p2.dart': _text('kbig/lib/src/p2.dart')
             .replaceFirst('return 7;', 'return 8;'),
       }),
-      'a source that is gone for a moment': () =>
+      'a source that is gone for a moment': (_) =>
           replace({'kbig/lib/src/alone.dart': null}),
-      'the outline of a dependency': () {
+      'the outline of a dependency': (dep) {
         final void Function() back = replace({
-          'out/kdep.koutline/outline.dill': '',
+          '$dep/kdep.koutline/outline.dill': '',
         });
         File('${_ws.path}/other/kdep.koutline/outline.dill')
-            .copySync('${_ws.path}/out/kdep.koutline/outline.dill');
+            .copySync('${_ws.path}/$dep/kdep.koutline/outline.dill');
         return back;
       },
-      'the index of a dependency': () => replace({
-        'out/kdep.koutline/index.json': _text('out/kdep.koutline/index.json')
+      'the index of a dependency': (dep) => replace({
+        '$dep/kdep.koutline/index.json': _text('$dep/kdep.koutline/index.json')
             .replaceFirst('outline.dill', 'other.dill'),
       }),
     };
     for (final MapEntry(key: String name, value: save) in saves.entries) {
-      for (final own in [true, false]) {
-        test('keeps nothing of $name that was saved after Bazel looked, on '
-            '${own ? 'a state of its own' : 'the shared state'}', () async {
-          _write('kbig/lib/src/alone.dart', 'int alone() => 1;\n');
-          // Another `kdep`, beside the one that Bazel knows.
-          _edit('kdep/lib/src/shape.dart', "tag = 'shape'", "tag = 'other'");
-          _compile(_digestArgs('kdep', out: 'other'));
-          _edit('kdep/lib/src/shape.dart', "tag = 'other'", "tag = 'shape'");
-          final _Worker worker = await _Worker.start(
-            flags: ['--worker-timing', if (own) keep],
-          );
-          Map<String, Uint8List> sent() => _sent(['kbig', 'out']);
-          var edits = 0;
-          void edit() => _write(
-            'kbig/lib/src/f3.dart',
-            _text('kbig/lib/src/f3.dart')
-                .replaceFirst(RegExp(r'i \* \d+\]'), 'i * ${100 + edits++}]'),
-          );
-          Future<void> compare(String why) async {
-            _compile(big('cold'));
-            final ({int exitCode, String output}) result = await worker.request(
-              big('kept'),
-              inputs: sent(),
+      for (final (bool own, String dep) in [
+        (true, 'out'),
+        (false, 'out'),
+        if (name.contains('dependency')) ...[
+          (true, 'bazel-out/bin'),
+          (false, 'bazel-out/bin'),
+        ],
+      ]) {
+        test(
+          'keeps nothing of $name that was saved after Bazel looked, on '
+          '${own ? 'a state of its own' : 'the shared state'}, in $dep',
+          () async {
+            if (dep != 'out') _compile(_digestArgs('kdep', out: dep));
+            _write('kbig/lib/src/alone.dart', 'int alone() => 1;\n');
+            // Another `kdep`, beside the one that Bazel knows.
+            _edit('kdep/lib/src/shape.dart', "tag = 'shape'", "tag = 'other'");
+            _compile(_digestArgs('kdep', out: 'other'));
+            _edit('kdep/lib/src/shape.dart', "tag = 'other'", "tag = 'shape'");
+            final _Worker worker = await _Worker.start(
+              flags: ['--worker-timing', if (own) keep],
             );
-            expect(result.exitCode, 0, reason: '$why: ${result.output}');
-            expect(outputDifferences(), isEmpty, reason: why);
-          }
+            Map<String, Uint8List> sent() => _sent(['kbig', dep]);
+            var edits = 0;
+            void edit() => _write(
+              'kbig/lib/src/f3.dart',
+              _text('kbig/lib/src/f3.dart')
+                  .replaceFirst(RegExp(r'i \* \d+\]'), 'i * ${100 + edits++}]'),
+            );
+            Future<void> compare(String why) async {
+              _compile(big('cold', const [], dep));
+              final ({int exitCode, String output}) result = await worker
+                  .request(big('kept', const [], dep), inputs: sent());
+              expect(result.exitCode, 0, reason: '$why: ${result.output}');
+              expect(outputDifferences(), isEmpty, reason: why);
+            }
 
-          await compare('first');
-          edit();
-          await compare('edit');
-          // The file has been edited too, so the worker reads it.
-          for (final path in ['f0.dart', 'p2.dart', 'alone.dart']) {
-            _write('kbig/lib/src/$path', '${_text('kbig/lib/src/$path')}\n');
-          }
-          if (name.contains('dependency')) {
-            _edit('kdep/lib/src/shape.dart', "tag = 'shape'", "tag = 'new'");
-            _compile(_digestArgs('kdep'));
-            _write(
-              'out/kdep.koutline/index.json',
-              '${_text('out/kdep.koutline/index.json')}\n',
-            );
-            File('${_ws.path}/other/kdep.koutline/outline.dill')
-                .copySync('${_ws.path}/out/kdep.koutline/other.dill');
-          }
-          final Map<String, Uint8List> before = sent();
-          final List<String> args = big('kept');
-          final void Function() back = save();
-          await worker.request(args, inputs: before);
-          back();
-          for (final why in ['put back', 'and again']) {
+            await compare('first');
             edit();
-            await compare(why);
-          }
-          expect(await worker.close(), 0);
-          final List<String> lines = bigLines(worker);
-          final late = RegExp(r' late=\d+ ');
-          // The shared state reads the sources of each request again.
-          final bool matters = own || name.contains('dependency');
-          expect(
-            [for (final line in lines) late.hasMatch(line)],
-            [
-              for (var i = 0; i < lines.length - 3; i++) false,
-              matters,
-              false,
-              false,
-            ],
-            reason: lines.join('\n'),
-          );
-          expect(
-            lines[lines.length - 2],
-            matters
-                ? contains(' reason=late: a file was saved after Bazel looked ')
-                : contains(' state=kept '),
-          );
-          expect(
-            lines.last,
-            contains(own ? ' state=module-kept ' : ' state=kept '),
-          );
-        });
+            await compare('edit');
+            // The file has been edited too, so the worker reads it.
+            for (final path in ['f0.dart', 'p2.dart', 'alone.dart']) {
+              _write('kbig/lib/src/$path', '${_text('kbig/lib/src/$path')}\n');
+            }
+            if (name.contains('dependency')) {
+              _edit('kdep/lib/src/shape.dart', "tag = 'shape'", "tag = 'new'");
+              _compile(_digestArgs('kdep', out: dep));
+              _write(
+                '$dep/kdep.koutline/index.json',
+                '${_text('$dep/kdep.koutline/index.json')}\n',
+              );
+              File('${_ws.path}/other/kdep.koutline/outline.dill')
+                  .copySync('${_ws.path}/$dep/kdep.koutline/other.dill');
+            }
+            final Map<String, Uint8List> before = sent();
+            final List<String> args = big('kept', const [], dep);
+            final void Function() back = save(dep);
+            if (dep != 'out') {
+              // After the request, whenever the worker looks.
+              for (final file in ['index.json', 'outline.dill']) {
+                File('${_ws.path}/$dep/kdep.koutline/$file')
+                    .setLastModifiedSync(
+                      DateTime.now().add(const Duration(hours: 1)),
+                    );
+              }
+            }
+            await worker.request(args, inputs: before);
+            back();
+            for (final why in ['put back', 'and again']) {
+              edit();
+              await compare(why);
+            }
+            expect(await worker.close(), 0);
+            final List<String> lines = bigLines(worker);
+            final late = RegExp(r' late=\d+ ');
+            // The shared state reads the sources of each request again.
+            final bool matters = own || name.contains('dependency');
+            expect(
+              [for (final line in lines) late.hasMatch(line)],
+              [
+                for (var i = 0; i < lines.length - 3; i++) false,
+                matters,
+                false,
+                false,
+              ],
+              reason: lines.join('\n'),
+            );
+            expect(
+              lines[lines.length - 2],
+              matters
+                  ? contains(
+                      ' reason=late: a file was saved after Bazel looked ',
+                    )
+                  : contains(' state=kept '),
+            );
+            expect(
+              lines.last,
+              contains(own ? ' state=module-kept ' : ' state=kept '),
+            );
+          },
+        );
       }
     }
 

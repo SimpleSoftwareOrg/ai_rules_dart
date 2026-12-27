@@ -352,17 +352,49 @@ bool isAsSent(Uint8List? sent, Uint8List bytes) {
   return true;
 }
 
-/// Whether [path] is an output of an action. Nobody edits it, and to hash it
-/// would cost more than most of what is done with an outline or a kernel, so
-/// what a worker reads of these there is taken to have the digest it was sent.
+/// Whether [bytes], just read from the outline, index or kernel at [path], are
+/// what Bazel named by the digest it [sent] with a request that had arrived by
+/// [arrival].
 ///
-/// That holds while Bazel waits for the answer. A worker that goes on with a
-/// request that Bazel gave up (a stopped build with `--worker_sandboxing`, the
-/// slower branch of dynamic execution) may read what the next build writes.
+/// To hash such a file would cost more than most of what is done with it, and
+/// nobody edits it. But a worker may go on with a request that Bazel gave up (a
+/// stopped build with `--worker_sandboxing`, the slower branch of dynamic
+/// execution, a link in a multiplexed worker) while the next build writes the
+/// file again. So below `bazel-out` the time of the last change decides: Bazel
+/// sends a request once its inputs are written, and a file written later has a
+/// later time. It is taken after the read, as a change between the two would
+/// else go unseen; a change after the read only costs a hash.
 ///
-/// It does not hold for sources: one below `bazel-out` may be a link to a file
-/// that somebody edits.
-bool isBazelOutput(String path) => path.startsWith('bazel-out/');
+/// Not covered: what is written in the few milliseconds before the program
+/// starts, a clock that is set back, an output tree on a network drive with a
+/// clock of its own, and on Windows, where only the time of the last write
+/// counts, a file that is moved there with an old one.
+///
+/// Not for sources: one below `bazel-out` may be a link to a file that somebody
+/// edits, after Bazel looked at it and before the request.
+bool isOutputAsSent(
+  String path,
+  Uint8List? sent,
+  Uint8List bytes,
+  DateTime arrival,
+) => isTimely(path, arrival) || isAsSent(sent, bytes);
+
+/// Before every file: with this arrival none is [isTimely].
+final DateTime _longAgo = DateTime.fromMillisecondsSinceEpoch(0);
+
+/// Whether the file at [path] is below `bazel-out` and was last changed clearly
+/// before [arrival] (see [isOutputAsSent]).
+///
+/// The times of files come from a clock that moves in steps of up to 16 ms, so
+/// a file may look older than it is by that much.
+bool isTimely(String path, DateTime arrival) {
+  if (!path.startsWith('bazel-out/')) return false;
+  final FileStat stat = FileStat.statSync(path);
+  if (stat.type != FileSystemEntityType.file) return false;
+  final DateTime before = arrival.subtract(const Duration(milliseconds: 20));
+  return stat.modified.isBefore(before) &&
+      (Platform.isWindows || stat.changed.isBefore(before));
+}
 
 // ---------------------------------------------------------------------------
 // Bazel worker protocol (`blaze.worker.WorkRequest` / `WorkResponse`)
@@ -697,11 +729,54 @@ final class WorkerWriter {
 typedef WorkResult = ({int exitCode, String output});
 
 /// Runs the request in [frame], a raw `WorkRequest` payload. [cancelled]
-/// completes if Bazel cancels the request while it is running.
+/// completes if Bazel cancels the request while it is running. Bazel sent it at
+/// [arrival] or later (see [isOutputAsSent]).
 typedef WorkHandler = Future<WorkResult> Function(
   Uint8List frame,
   Future<void> cancelled,
+  DateTime arrival,
 );
+
+/// When the requests of a worker arrived, at the earliest.
+///
+/// A request waits unseen while the program is busy: until it reads its input
+/// for the first time, and while it works on others. One that is seen then, or
+/// right after, may have come at any time since that began. Work that follows
+/// other work without a pause is one with it: the input may not have been read
+/// in between.
+final class Arrivals {
+  /// The program is busy from when it [started] until the first request is seen.
+  Arrivals(DateTime started) : _busyFrom = started;
+
+  static const _pause = Duration(milliseconds: 20);
+
+  DateTime _busyFrom;
+  DateTime? _busyUntil;
+  int _running = 0;
+
+  bool _isBusy(DateTime now) =>
+      _running > 0 || now.difference(_busyUntil ??= now) < _pause;
+
+  /// The arrival of a request that is seen [now].
+  DateTime seen(DateTime now) => _isBusy(now) ? _busyFrom : now;
+
+  /// Notes that some work begins [now].
+  void begin(DateTime now) {
+    if (!_isBusy(now)) _busyFrom = now;
+    _running++;
+  }
+
+  /// Notes that work that had begun ends [now].
+  void end(DateTime now) {
+    _running--;
+    _busyUntil = now;
+  }
+}
+
+/// The time, to compare with the times of files. It is never written to an
+/// output.
+// ignore: no_wall_clock_in_actions
+DateTime _now() => DateTime.now();
 
 /// The `request_id` and `cancel` fields of a raw `WorkRequest` payload, read
 /// without decoding the other fields (a request with thousands of inputs is
@@ -895,16 +970,21 @@ bool compactHeap({bool report = false}) {
 /// Once no request has been in flight for [idleDelay], [onIdle] runs, once
 /// per idle spell ([compactHeap] by default, so an idle worker gives back the
 /// heap pages its requests emptied).
+///
+/// [started] is when the program started, as its first request may wait since
+/// then. Without it that request has no known arrival.
 Future<void> serveWorker({
   required Stream<List<int>> input,
   required IOSink output,
   required WorkHandler handle,
   required int maxConcurrent,
+  DateTime? started,
   Duration idleDelay = idleCompactDelay,
   void Function() onIdle = compactHeap,
 }) async {
   final jobs = <int, _Job>{};
   final running = <Future<void>>{};
+  final arrivals = Arrivals(started ?? _longAgo);
   final _Slots slots = _createSlots(maxConcurrent);
   final Future<void> Function(WorkerResponse) send = _serialWriter(output);
   Timer? idle;
@@ -916,12 +996,15 @@ Future<void> serveWorker({
     if (reading && jobs.isEmpty && idleDelay > Duration.zero) {
       idle?.cancel();
       idle = Timer(idleDelay, () {
-        if (jobs.isEmpty) onIdle();
+        if (jobs.isNotEmpty) return;
+        arrivals.begin(_now());
+        onIdle();
+        arrivals.end(_now());
       });
     }
   }
 
-  Future<void> serve(_Job job, Uint8List frame) async {
+  Future<void> serve(_Job job, Uint8List frame, DateTime arrival) async {
     final cancelledResponse = WorkerResponse(
       exitCode: 0,
       output: '',
@@ -934,10 +1017,12 @@ Future<void> serveWorker({
       slots.release();
       return;
     }
+    arrivals.begin(_now());
     final Future<WorkResult> work = _guarded(
       handle,
       frame,
       job.cancelled.future,
+      arrival,
     );
     try {
       final WorkResult? result = await Future.any<WorkResult?>([
@@ -957,7 +1042,12 @@ Future<void> serveWorker({
       // The slot is the handler's until it returns, also when a cancel
       // answered the request first: a handler that does not stop on cancel
       // keeps running, and the next request may not run beside it.
-      unawaited(work.whenComplete(slots.release));
+      unawaited(
+        work.whenComplete(() {
+          arrivals.end(_now());
+          slots.release();
+        }),
+      );
     }
   }
 
@@ -967,6 +1057,7 @@ Future<void> serveWorker({
   }
 
   await for (final Uint8List frame in WorkerFrames(input)) {
+    final DateTime arrival = arrivals.seen(_now());
     idle?.cancel();
     final _Header header = _peekHeader(frame);
     if (header.error != null) {
@@ -981,7 +1072,7 @@ Future<void> serveWorker({
     }
     final _Job job = _createJob(header.requestId);
     jobs[job.requestId] = job;
-    track(serve(job, frame));
+    track(serve(job, frame, arrival));
   }
   reading = false;
   idle?.cancel();
@@ -992,9 +1083,10 @@ Future<WorkResult> _guarded(
   WorkHandler handle,
   Uint8List frame,
   Future<void> cancelled,
+  DateTime arrival,
 ) async {
   try {
-    return await handle(frame, cancelled);
+    return await handle(frame, cancelled, arrival);
   } on Object catch (error, stack) {
     final report = 'worker: $error\n$stack\n';
     stderr.write(report);

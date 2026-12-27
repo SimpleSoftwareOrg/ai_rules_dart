@@ -1504,7 +1504,7 @@ class Compiler {
     }
     final Uint8List bytes = File(path).readAsBytesSync();
     final index = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    if (isBazelOutput(path) || hasDigest(bytes, digest)) {
+    if (isTimely(path, _named.arrival) || hasDigest(bytes, digest)) {
       _indexes.put(key, index, _indexCost(bytes.length));
     } else {
       _named.late.add(path);
@@ -1526,12 +1526,15 @@ class Compiler {
   /// idle kept modules are dropped, and the one in use stays. Over [maxRssMb]
   /// they are dropped too, and the request's own when it is the only one kept:
   /// a worker over that budget with one state starts over. With [timing] the
-  /// request's timing line goes to stderr.
+  /// request's timing line goes to stderr. Without the [arrival] of the request
+  /// every file it reads to keep is hashed.
   Future<int> compile(
     List<String> rawArgs,
     Map<String, Uint8List> digests,
-    StringBuffer log,
-  ) async {
+    StringBuffer log, {
+    DateTime? arrival,
+  }) async {
+    if (arrival != null) _named.arrival = arrival;
     final WorkerTiming? timing = _timing = this.timing
         ? WorkerTiming(_tool)
         : null;
@@ -2324,9 +2327,10 @@ class Compiler {
     // build, and larger than most modules.
     if (persistent) {
       for (final (int i, Uri dill) in outlines.indexed) {
-        if (!isBazelOutput(outlinePaths[i])) {
-          _named.digests[_collapseSlashes(dill)] = inputDigests[dill]!;
-        }
+        final Uri file = _collapseSlashes(dill);
+        _named
+          ..digests[file] = inputDigests[dill]!
+          ..outputs[file] = outlinePaths[i];
       }
     }
     // A staged source comes first, as the copy its own module compiled from.
@@ -6102,10 +6106,10 @@ String _lines(Set<String> lines) =>
 String _hex(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-List<int> _unhex(String hex) => [
+Uint8List _unhex(String hex) => Uint8List.fromList([
   for (var i = 0; i < hex.length; i += 2)
     int.parse(hex.substring(i, i + 2), radix: 16),
-];
+]);
 
 /// Collects, over the trees it visits, the library of the class of each
 /// instance constant, nested ones included, and of every class in that
@@ -7033,6 +7037,9 @@ int? _moduleBudgetFromEnvironment() {
 }
 
 Future<void> main(List<String> argv) async {
+  // Compared with the times of files, never written to an output.
+  // ignore: no_wall_clock_in_actions
+  final started = DateTime.now();
   int? maxRssMb;
   int? evictOthersAboveMb;
   var keptRssCapMb = 0;
@@ -7150,7 +7157,8 @@ Future<void> main(List<String> argv) async {
       onIdle: () {
         compactHeap(report: timing);
       },
-      handle: (Uint8List frame, _) async {
+      started: started,
+      handle: (Uint8List frame, _, DateTime arrival) async {
         final request = WorkerRequest.read(frame);
         final log = StringBuffer();
         try {
@@ -7158,6 +7166,7 @@ Future<void> main(List<String> argv) async {
             request.arguments,
             request.inputs,
             log,
+            arrival: arrival,
           );
           return (exitCode: code, output: log.toString());
         } finally {

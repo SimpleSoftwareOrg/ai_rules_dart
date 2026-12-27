@@ -78,6 +78,18 @@ void main() {
     expect(files.hashed, other.length);
   });
 
+  test('the checksum tells zeros at the end, whatever the first byte', () {
+    for (var length = 1; length < 40; length++) {
+      final sums = <int>{};
+      for (var more = 0; more < 16; more++) {
+        for (var first = 0; first < 256; first++) {
+          sums.add(checksumOf(Uint8List(length + more)..[0] = first));
+        }
+      }
+      expect(sums, hasLength(16 * 256));
+    }
+  });
+
   test('the checksum tells one changed byte at each place', () {
     for (var length = 0; length < 40; length++) {
       final bytes = Uint8List(length);
