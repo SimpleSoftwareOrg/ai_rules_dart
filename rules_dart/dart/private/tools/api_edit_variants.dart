@@ -74,6 +74,20 @@ const Map<String, List<String>> apiEditVariants = {
     "import 'leaf.dart';\ntypedef Fn = Leaf Function(Leaf);\nFn? fn;\n",
     "import 'leaf.dart';\ntypedef Fn = Leaf? Function(Leaf);\nFn? fn;\n",
   ],
+  // What the constants of valued.dart are worth depends on whether a K is an I,
+  // which nothing says but the initializers of the fields.
+  'valued_type.dart': [
+    'class I {}\nclass K implements I {}\n',
+    'class I {}\nclass K {}\n',
+  ],
+  'valued_class.dart': [
+    "import 'valued_type.dart';\nclass Valued {\n  final Object i = const <K>[] as List<I>;\n  const Valued();\n}\nclass Sub extends Valued {\n  const Sub();\n}\n",
+    "import 'valued_type.dart';\nclass Valued {\n  final Object i = const <I>[] as List<K>;\n  const Valued();\n}\nclass Sub extends Valued {\n  const Sub();\n}\n",
+    'class Valued {\n  const Valued();\n}\nclass Sub extends Valued {\n  const Sub();\n}\n',
+  ],
+  'valued.dart': [
+    "import 'valued_class.dart';\nconst Object made = Sub();\nconst Object valued = made;\n",
+  ],
   'clash.dart': [
     "import 'base.dart';\nclass Clash extends Base {}\n",
     "import 'base.dart';\nclass Clash extends Base {}\nint Clash() => 1;\n",
@@ -127,6 +141,15 @@ const Map<String, List<String>> userEditVariants = {
   's_barrel_use.dart': [
     "import 's_barrel.dart';\nint barrelUse(Base x) => x.e + a;\n",
     "import 's_barrel.dart';\nimport 's_own.dart';\nint barrelUse() => own() + a;\n",
+  ],
+  's_valued.dart': [
+    "import 'package:dep/valued.dart';\nconst values = {valued: 1, valued: 2};\n",
+    "import 's_valued_own.dart';\nconst values = {ownValued: 1, ownValued: 2};\n",
+  ],
+  's_valued_own.dart': [
+    "import 'package:dep/valued_type.dart';\nclass Own {\n  final Object i = const <K>[] as List<I>;\n  const Own();\n}\nconst Object ownValued = Own();\n",
+    "import 'package:dep/valued_type.dart';\nclass Own {\n  final Object i = const <I>[] as List<K>;\n  const Own();\n}\nconst Object ownValued = Own();\n",
+    'class Own {\n  const Own();\n}\nconst Object ownValued = Own();\n',
   ],
   's_own.dart': ['int own() => 1;\n', 'int own() => 1;\nint a = 2;\n'],
   's_lib.dart': [
@@ -246,4 +269,17 @@ Map<String, String> constantUsers(ConstantShape shape) => {
   for (final user in ['a', 'd', 'e'])
     '$user.dart':
         "import 'c.dart';\nconst Object $user = ${shape.expression};\n",
+};
+
+/// [files] and two copies of each library among them.
+///
+/// The analyzer keeps what it works out of a dependency, such as the value of
+/// a constant, so only the first library that uses it asks for all of what it
+/// is made from. An error in what the others ask for shows with several only.
+Map<String, String> severalUsers(Map<String, String> files) => {
+  for (final MapEntry(key: name, value: text) in files.entries) ...{
+    name: text,
+    if (!text.contains(RegExp('^part ', multiLine: true)))
+      for (final n in [2, 3]) name.replaceFirst('.dart', '_$n.dart'): text,
+  },
 };

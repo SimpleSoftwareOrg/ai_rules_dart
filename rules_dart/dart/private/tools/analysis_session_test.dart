@@ -399,6 +399,8 @@ void main() {
       final List<String> names = apiEditVariants.keys.toList();
       for (var step = 0; step < 30; step++) {
         final edits = <String>[];
+        // While it declares a name twice, all are built.
+        now['clash.dart'] = apiEditVariants['clash.dart']!.first;
         for (var n = random.nextInt(4) == 0 ? 2 : 1; n > 0; n--) {
           final String name = names[random.nextInt(names.length)];
           final List<String> variants = apiEditVariants[name]!;
@@ -434,10 +436,13 @@ void main() {
           for (var i = 0; i < 24; i++) 'z$i.dart': 'class Z$i {}\n',
         };
         await summarizeLibraries(dep, now);
+        final Map<String, String> users = {
+          for (final MapEntry(:key, :value) in userEditVariants.entries)
+            key: value[0],
+        };
         final RequestTarget t = target('suser$fine$seed')
           ..files.addAll({
-            for (final MapEntry(:key, :value) in userEditVariants.entries)
-              key: value[0],
+            ...severalUsers(users),
             for (var i = 0; i < 12; i++)
               'z$i.dart': "import 'package:dep/z$i.dart';\nZ$i z = Z$i();\n",
           })
@@ -459,15 +464,15 @@ void main() {
         }
 
         var few = 0;
-        _Sources beforeLast = (libraries: {...now}, files: {...t.files});
+        _Sources beforeLast = (libraries: {...now}, files: {...users});
         for (var step = 0; step < 30; step++) {
           final edits = <String>[];
           final int kind = random.nextInt(6);
-          final _Sources last = (libraries: {...now}, files: {...t.files});
+          final _Sources last = (libraries: {...now}, files: {...users});
           if (kind == 5) {
             edits.add('undo');
             now.addAll(beforeLast.libraries);
-            t.files.addAll(beforeLast.files);
+            users.addAll(beforeLast.files);
             await summarizeLibraries(dep, now);
           }
           beforeLast = last;
@@ -476,9 +481,10 @@ void main() {
             await summarizeLibraries(dep, now);
           }
           if (kind > 1 && kind < 5) {
-            edits.add(edit(userEditVariants, t.files));
+            edits.add(edit(userEditVariants, users));
           }
-          if (kind == 4) edits.add(edit(userEditVariants, t.files));
+          if (kind == 4) edits.add(edit(userEditVariants, users));
+          t.files.addAll(severalUsers(users));
           printOnFailure('step $step\n${edits.join('\n')}');
           final RequestRun r = await runBoth(t, cache);
           if (RegExp(r'\bloaded=(\d+)').firstMatch(r.timing)
@@ -2359,23 +2365,52 @@ void main() {
         fineDependencies: true,
         disk: DiskTier(diskDir, maxBytes: 64 << 20),
       );
+      slotInstanceForTesting = 0;
       AnalysisCache cache = make();
+      Map<String, String>? dirs;
       try {
         for (final step in steps) {
           if (step.endsWith('new worker')) {
             await cache.store.disk?.flush();
+            dirs = cache.sessions!.dirsForTesting;
             await cache.clear();
             cache = make();
           }
           final RequestTarget t = await prepare(step);
           printOnFailure('step $step');
           await runBoth(t, cache);
+          // Elsewhere it would find nothing, and be right without a check.
+          if (dirs != null) expect(cache.sessions!.dirsForTesting, dirs);
         }
       } finally {
+        slotInstanceForTesting = null;
         await cache.store.disk?.flush();
         await cache.clear();
       }
     }
+
+    test('a new worker finds all that an earlier one stored', () async {
+      final RequestTarget t = target('chain_found')
+        ..files.addAll(chain('d', 10));
+      AnalysisCache make() => AnalysisCache(
+        maxBytes: 256 << 20,
+        sessionMinFiles: 1,
+        storeMinInputs: 0,
+        fineDependencies: true,
+        disk: DiskTier(p.join(tmp.path, 'chain_found'), maxBytes: 64 << 20),
+      );
+      slotInstanceForTesting = 0;
+      addTearDown(() => slotInstanceForTesting = null);
+      final AnalysisCache first = make();
+      final RequestRun was = await run(t, cache: first);
+      await first.store.disk!.flush();
+      await first.clear();
+      final AnalysisCache second = make();
+      final RequestRun now = await run(t, cache: second);
+      await second.clear();
+      expect(now.printed, was.printed);
+      expect(now.timing, contains(' misses=1 '));
+    });
 
     Future<void> checkDep(
       String id, {
@@ -2386,7 +2421,7 @@ void main() {
       final dep = Directory(p.join(tmp.path, 'chain_dep_$id'))
         ..createSync(recursive: true);
       final RequestTarget t = target('chain_u_$id')
-        ..files.addAll(users)
+        ..files.addAll(severalUsers(users))
         ..summaries.add(p.join(dep.path, 'dep.sum'))
         ..digests.add(p.join(dep.path, 'dep.digest'));
       await runSteps(id, (step) async {
@@ -2431,7 +2466,218 @@ void main() {
         change: {'x.dart': fut('String')},
         users: {'m.dart': useDep.replaceAll('d.dart', 'z.dart')},
       );
-    });
+    }, timeout: longTest);
+
+    // Each has the texts of k.dart and b.dart before and after.
+    const kIsI = "import 'i.dart';\nclass K implements I {}\n";
+    const kAlone = 'class K {}\n';
+    const field =
+        "import 'i.dart';\nimport 'k.dart';\nclass Base {\n"
+        '  final Object i = const <K>[] as List<I>;\n  const Base();\n}\n';
+    // Neither is a list of I, which the first of them reports.
+    String twoFields(List<String> fields) =>
+        "import 'i.dart';\nimport 'k.dart';\nclass Base {\n"
+        '${fields.join()}  const Base();\n}\n';
+    const cast = '  final Object a = const <K>[] as List<I>;\n';
+    const typed = '  final List<I> b = const <K>[] as dynamic;\n';
+    const constructor =
+        "import 'i.dart';\nimport 'k.dart';\nclass Base {\n  final Object i;\n"
+        '  const Base() : i = const <K>[] as List<I>;\n}\n';
+    String generic(String of) => of.replaceFirst('class Base', 'class Base<T>');
+    const noField = 'class Base {\n  const Base();\n}\n';
+    for (final (String what, List<String> before, List<String> after) in [
+      ('a type a field names', [kIsI, field], [kAlone, field]),
+      ('a type a field names, and back', [kAlone, field], [kIsI, field]),
+      (
+        'an initializer of a field',
+        [kAlone, field],
+        [kAlone, field.replaceFirst('const <K>', 'const <I>')],
+      ),
+      (
+        'an initializer of a field of a generic class',
+        [kAlone, generic(field)],
+        [kAlone, generic(field).replaceFirst('const <K>', 'const <I>')],
+      ),
+      (
+        'an initializer in the constructor of a generic class',
+        [kAlone, generic(constructor)],
+        [kAlone, generic(constructor).replaceFirst('const <K>', 'const <I>')],
+      ),
+      (
+        'an initializer in the constructor',
+        [kAlone, constructor],
+        [kAlone, constructor.replaceFirst('const <K>', 'const <I>')],
+      ),
+      (
+        'the order of the fields',
+        [
+          kAlone,
+          twoFields([cast, typed]),
+        ],
+        [
+          kAlone,
+          twoFields([typed, cast]),
+        ],
+      ),
+      ('a field that is gone', [kAlone, field], [kAlone, noField]),
+      ('a field that is new', [kAlone, noField], [kAlone, field]),
+    ]) {
+      final String id = what.replaceAll(RegExp(r'\W+'), '_');
+      // The constant of App has a library of its own: its ID is new whenever its
+      // manifest is built, and would have the others checked with it.
+      Map<String, String> made(List<String> texts) => {
+        'i.dart': 'abstract class I {}\n',
+        'k.dart': texts[0],
+        'b.dart': texts[1],
+        'sub.dart':
+            "import 'b.dart';\nclass Sub extends Base {\n  const Sub();\n}\n",
+        'app.dart': "import 'b.dart';\nmixin M {}\nclass App = Base with M;\n",
+        'r.dart': "import 'b.dart';\nconst Object r = Base();\n",
+        's.dart': "import 'sub.dart';\nconst Object s = Sub();\n",
+        'a.dart': "import 'app.dart';\nconst Object a = App();\n",
+      };
+      Map<String, String> users(String dep) => {
+        for (final name in ['r', 's', 'a'])
+          'm_$name.dart':
+              "import '$dep$name.dart';\nconst z = {$name: 1, $name: 2};\n",
+      };
+
+      test(
+        "follows what a dependency's constant is made from: $what",
+        () async {
+          await checkDep(
+            'made_$id',
+            before: made(before),
+            change: made(after),
+            users: users('package:dep/'),
+          );
+        },
+        timeout: longTest,
+      );
+
+      test(
+        'follows what a constant in own files is made from: $what',
+        () async {
+          await checkOwn(
+            'made_$id',
+            before: {...severalUsers(users('')), ...made(before)},
+            change: made(after),
+          );
+        },
+        timeout: longTest,
+      );
+    }
+
+    // The constant is `r` of r.dart, in each a value before and an error after.
+    const impl =
+        "import 'f.dart';\nimport 'k.dart';\nclass Impl<T> implements F {\n"
+        '  final Object o;\n'
+        '  const Impl([Object p = const <K>[]]) : o = p as List<T>;\n}\n';
+    const ofK =
+        "import 'g.dart';\nimport 'k.dart';\nabstract class F {\n"
+        '  const factory F() = Impl<K>;\n}\n';
+    const old = "import 'k.dart';\nconst Object c = K() == K();\n";
+    const two =
+        "import 'g.dart';\nimport 'k.dart';\nconst Object c = Two(<K>[]);\n";
+    for (final (
+          String what,
+          Map<String, String> before,
+          Map<String, String> after,
+        )
+        in [
+          (
+            'the type argument a factory redirects with',
+            {
+              'i.dart': 'class I {}\n',
+              'k.dart': kAlone,
+              'g.dart': impl,
+              'f.dart': ofK,
+              'r.dart': "import 'f.dart';\nconst Object r = F();\n",
+            },
+            {
+              'f.dart': ofK
+                  .replaceFirst("'k.dart'", "'i.dart'")
+                  .replaceFirst('<K>', '<I>'),
+            },
+          ),
+          (
+            'the supertype of a type a factory redirects with',
+            {
+              'i.dart': 'class I {}\n',
+              'k.dart': kIsI,
+              'g.dart':
+                  "import 'f.dart';\nclass Impl<T> implements F {\n"
+                  '  const Impl();\n}\n',
+              'f.dart': ofK,
+              'd.dart': "import 'f.dart';\nconst dynamic d = F();\n",
+              'r.dart':
+                  "import 'd.dart';\nimport 'g.dart';\nimport 'i.dart';\n"
+                  'const Object r = d as Impl<I>;\n',
+            },
+            {'k.dart': kAlone},
+          ),
+          (
+            'the language version of its library',
+            {
+              'k.dart': 'class K {\n  const K();\n}\n',
+              'c.dart': '// @dart=3.10\n$old',
+              'r.dart': "import 'c.dart';\nconst Object r = c;\n",
+            },
+            {'c.dart': '// @dart=2.19\n$old'},
+          ),
+          (
+            'the language version its type arguments are inferred with',
+            {
+              'k.dart': kAlone,
+              'g.dart': 'class Two<X extends Iterable<Y>, Y> {\n  const Two(X x);\n}\n',
+              'c.dart': '// @dart=3.7\n$two',
+              'r.dart':
+                  "import 'c.dart';\nimport 'g.dart';\nimport 'k.dart';\n"
+                  'const Object r = c as Two<List<K>, K>;\n',
+            },
+            {'c.dart': '// @dart=3.6\n$two'},
+          ),
+        ]) {
+      final String id = what.replaceAll(RegExp(r'\W+'), '_');
+      Map<String, String> users(String dep) => {
+        'm_r.dart': "import '${dep}r.dart';\nconst z = {r: 1, r: 2};\n",
+      };
+      for (final (String way, Map<String, String> from, Map<String, String> to)
+          in [
+            ('', before, after),
+            (
+              ', and back',
+              {...before, ...after},
+              {for (final String name in after.keys) name: before[name]!},
+            ),
+          ]) {
+        final name = '${way.isEmpty ? '' : 'back_'}$id';
+        test(
+          "follows what a dependency's constant is made from: $what$way",
+          () async {
+            await checkDep(
+              'made_$name',
+              before: from,
+              change: to,
+              users: users('package:dep/'),
+            );
+          },
+          timeout: longTest,
+        );
+
+        test(
+          'follows what a constant in own files is made from: $what$way',
+          () async {
+            await checkOwn(
+              'made_$name',
+              before: {...severalUsers(users('')), ...from},
+              change: to,
+            );
+          },
+          timeout: longTest,
+        );
+      }
+    }
 
     test('follows a supertype change in own files with and without an import '
         'cycle', () async {
