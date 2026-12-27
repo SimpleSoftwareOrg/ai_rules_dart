@@ -85,8 +85,8 @@ const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 /// while the API it uses did not change, not only while its dependencies' API
 /// did not.
 ///
-/// Experimental, for tests and measurements: after some edits a warm worker
-/// reports outdated findings (#1718).
+/// Experimental, for tests and measurements: an ambiguous name in a dependency
+/// can fail every lint that depends on it (#1738).
 const String analysisFineDependenciesFlag =
     '--experimental-analysis-fine-dependencies';
 
@@ -996,7 +996,7 @@ final class AnalysisSessions {
   bool _cleaned = false;
 
   // Tells apart the registries of one process (tests make several).
-  final int _instance = _slotInstances++;
+  final int _instance = slotInstanceForTesting ?? _slotInstances++;
 
   /// The number of open sessions.
   int get length => _byProject.length;
@@ -1097,7 +1097,7 @@ final class AnalyzeShortDir {
 
   _LockedSlot? _slot;
   bool _cleaned = false;
-  final int _instance = _slotInstances++;
+  final int _instance = slotInstanceForTesting ?? _slotInstances++;
 
   /// The resolved path of this worker's scratch directory, acquiring and
   /// locking it on first call.
@@ -1136,6 +1136,11 @@ void Function(String slotDir)? afterSlotLockForTesting;
 /// Called after a slot's entries are listed and before its leftover entries are
 /// removed; tests delete the marker or slot to exercise losing that race.
 void Function(String slotDir)? afterSlotListForTesting;
+
+/// The number of the registries made while it is set. Those of one process each
+/// get their own, and so other directories; one that stands for the worker
+/// after another needs the other's, or it finds nothing stored by path.
+int? slotInstanceForTesting;
 
 const int _slotAcquireAttempts = 10;
 const Duration _slotGuardStaleAge = Duration(minutes: 1);

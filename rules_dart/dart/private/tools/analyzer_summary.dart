@@ -200,8 +200,8 @@ Future<void> runPersistentWorker(
   // Bazel writes a worker's stderr to its log, not to the build's output.
   if (flags.contains(ignoredFineDependenciesFlag)) {
     stderr.writeln(
-      'analyzer_summary: $ignoredFineDependenciesFlag has no effect until '
-      'https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718 is closed',
+      'analyzer_summary: $ignoredFineDependenciesFlag has no effect in this '
+      'version, see https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718',
     );
   }
   int maxRssMb = defaultAnalysisMaxRssMb;
@@ -3106,10 +3106,12 @@ String _analyzeSalt(
   // do not say all they depend on (see `_InterfacesOfChecked`). The 3: older
   // entries may hold stale findings from single-pass manifest invalidation.
   // The 4: or from what no manifest says (see `_Unsaid`).
+  // The 5: or from what a constant is made of (see `_Unsaid`), and a mixin
+  // application's or a generic class's constructor.
   // Those of versions before /analyze3 depend on the order the files were
   // checked in (see `restoreDefaultValues`); those before /analyze4 may be of
   // a linked cycle that loses an error (see `CycleLoading`).
-  return '$base/analyze4${fine ? '/fine4' : ''}';
+  return '$base/analyze4${fine ? '/fine5' : ''}';
 }
 
 /// What an analyze request opened, for a session to keep.
