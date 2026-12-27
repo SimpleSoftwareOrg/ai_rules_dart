@@ -1762,6 +1762,9 @@ Both run as persistent workers that keep state between requests:
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` (or pass
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=0` to turn off the
   store altogether).
+- `format_runner` keeps the digest of each file it found formatted, with the
+  options and the SDK it was checked with, and gives the formatter only the
+  other files. That takes about 0.5 MB for 1,000 files, and stops at 50,000.
 
 A build is slow when that state is dropped, so the workers can say when and
 why:
@@ -1774,11 +1777,12 @@ build:worker_timing --worker_extra_flag=DartKernelLink=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyze=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzeBig=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing
+build:worker_timing --worker_extra_flag=DartFormat=--worker-timing
 ```
 
 `bazel build --config=worker_timing //app` then writes one line per request to
 each worker's log, `$(bazel info output_base)/bazel-workers/worker-<n>-DartKernel.log`
-(plus `-DartKernelBig.log`, `-DartKernelLink.log`, `-DartAnalyze.log`, `-DartAnalyzeBig.log`, and `-DartAnalyzerSummaryBig.log`):
+(plus `-DartKernelBig.log`, `-DartKernelLink.log`, `-DartAnalyze.log`, `-DartAnalyzeBig.log`, `-DartAnalyzerSummaryBig.log`, and `-DartFormat.log`):
 
 ```
 module_compiler: timing //lib:util total=412ms read=1ms init=38ms compile=350ms check=2ms write=21ms state=fresh outlines=12 passes=1 loaded=12 exit=0 rss=610MB reason=evicted: requests for 2 other targets or environments came since (the worker keeps 2)
@@ -1819,6 +1823,8 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   `swap:<error>`); `replay` (`hit` or `miss`) and `memo` (`hit` or `miss`) for
   its summary replay and summary memo caches; plus the shared cache store's
   `hits`, `misses`, `puts`, `storeMb`, and `storeEntries`, and `rss`.
+- `format_runner` counts the `files` of a format check, how many of them it
+  `remembered` as formatted, and how many the formatter `checked`.
 
 The flag is not part of any action key, so turning it on or off rebuilds
 nothing, but Bazel starts new worker processes for new flags: the first request

@@ -343,9 +343,14 @@ int countManifestOwnDartFiles(String text) {
 /// carry no `--layout`). `--layout-closure <file>` is removed too, unless
 /// [keepClosure]: a tool that lists the inputs it did not read needs to name
 /// that file.
+///
+/// [narrow] may name a smaller manifest to lay out, given the whole one and the
+/// remaining arguments, or null when nothing needs the project: then none is
+/// laid out.
 ({List<String> args, String? project}) applyLayoutArgs(
   List<String> rawArgs, {
   bool keepClosure = false,
+  LayoutManifest? Function(LayoutManifest layout, List<String> args)? narrow,
 }) {
   final ({List<String> args, List<String> gen}) taken = takeLayoutGen(rawArgs);
   final List<String> args = taken.args;
@@ -365,10 +370,12 @@ int countManifestOwnDartFiles(String text) {
     throw const FormatException('`--layout` needs `--project`');
   }
   final String project = rest[projectAt + 1];
-  layOutProject(
-    LayoutManifest.parse(readLayoutText(args, manifest, gen: taken.gen)),
-    project,
+  final whole = LayoutManifest.parse(
+    readLayoutText(args, manifest, gen: taken.gen),
   );
+  final LayoutManifest? layout = narrow == null ? whole : narrow(whole, rest);
+  if (layout == null) return (args: rest, project: null);
+  layOutProject(layout, project);
   return (args: rest, project: project);
 }
 

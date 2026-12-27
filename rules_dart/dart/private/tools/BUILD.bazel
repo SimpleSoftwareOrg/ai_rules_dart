@@ -793,7 +793,9 @@ dart_binary(
 dart_binary(
     name = "format_runner",
     srcs = [
+        "format_memory.dart",
         "format_options.dart",
+        "lib/worker_timing.dart",
         "private_home.dart",
         "project_layout.dart",
     ],
@@ -1680,8 +1682,10 @@ dart_test(
     name = "format_runner_test",
     size = "medium",
     srcs = [
+        "format_memory.dart",
         "format_options.dart",
         "format_runner.dart",
+        "lib/worker_timing.dart",
         "private_home.dart",
         "project_layout.dart",
     ],

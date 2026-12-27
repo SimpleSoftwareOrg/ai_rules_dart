@@ -8,9 +8,11 @@ import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'format_memory.dart';
 import 'format_options.dart' show extractFormatOptionsBytes;
 import 'format_runner.dart'
-    show FormatCleanCache, FormatMode, resolveFormatMode, runFormatRequest;
+    show FormatMode, resolveFormatMode, runFormatRequest;
+import 'lib/worker_timing.dart';
 
 /// The `dart` of every SDK the rules list, one each.
 late List<String> _sdkDartPaths;
@@ -365,6 +367,7 @@ void main(List<String> args) {
       final manifest = File('${_tmp.path}/repeat/manifest.txt')
         ..writeAsStringSync('src/pkg/lib/a.dart\nsrc/pkg/lib/b.dart\n');
       final stamp = File('${_tmp.path}/repeat/stamp');
+      final memory = FormatMemory();
       Future<(int, String)> check() async {
         final out = StringBuffer();
         final int code = await runFormatRequest(
@@ -384,6 +387,7 @@ void main(List<String> args) {
           ],
           outSink: out,
           errSink: out,
+          memory: memory,
         );
         return (code, out.toString());
       }
@@ -480,26 +484,71 @@ void main(List<String> args) {
     },
   );
 
-  test('FormatCleanCache stores bounded LRU entries by digest', () {
-    final cache = FormatCleanCache(maxEntries: 2);
+  test('FormatMemory holds a bounded number of files, the last used ones', () {
+    final memory = FormatMemory(maxEntries: 2);
     final Uint8List d1 = sha256Of(Uint8List.fromList([1]));
     final Uint8List d2 = sha256Of(Uint8List.fromList([2]));
     final Uint8List d3 = sha256Of(Uint8List.fromList([3]));
-    final Uint8List d1Edited = sha256Of(Uint8List.fromList([9]));
 
-    cache.put('a.dart', d1);
-    cache.put('b.dart', d2);
-    // Hitting a.dart refreshes it to MRU so b.dart is evicted next.
-    expect(cache.hit('a.dart', d1), isTrue);
-    expect(cache.hit('a.dart', d1Edited), isFalse);
+    memory
+      ..put('a.dart', d1, setting: 's')
+      ..put('b.dart', d2, setting: 's');
+    // Asking for a.dart refreshes it, so b.dart goes next.
+    expect(memory.isClean('a.dart', d1, setting: 's'), isTrue);
+    expect(memory.isClean('a.dart', d3, setting: 's'), isFalse);
+    expect(memory.isClean('a.dart', d1, setting: 'other'), isFalse);
+    expect(memory.isClean('a.dart', d1, options: 's'), isFalse);
+    expect(memory.isClean('a.dart', d1), isFalse);
 
-    cache.put('c.dart', d3);
-    expect(cache.hit('b.dart', d2), isFalse);
-    expect(cache.hit('a.dart', d1), isTrue);
-    expect(cache.hit('c.dart', d3), isTrue);
+    memory.put('c.dart', d3, options: 'o');
+    expect(memory.length, 2);
+    expect(memory.isClean('b.dart', d2, setting: 's'), isFalse);
+    expect(memory.isClean('a.dart', d1, setting: 's'), isTrue);
+    expect(memory.isClean('c.dart', d3, options: 'o'), isTrue);
 
-    cache.remove('a.dart');
-    expect(cache.hit('a.dart', d1), isFalse);
+    memory.remove('a.dart');
+    expect(memory.isClean('a.dart', d1, setting: 's'), isFalse);
+    // Nothing known of what decided the verdict: nothing to remember.
+    memory.put('a.dart', d1);
+    expect(memory.length, 1);
+  });
+
+  test('inputsAsNamed finds the inputs of arguments with stripped paths', () {
+    final Uint8List one = utf8.encode('1');
+    final Uint8List two = utf8.encode('2');
+    final sent = {
+      'bazel-out/k8-fastbuild/bin/a.dart': one,
+      'bazel-out/k8-fastbuild/bin/b.dart': one,
+      'bazel-out/k8-opt/bin/b.dart': one,
+      'bazel-out/k8-fastbuild/bin/c.dart': one,
+      'bazel-out/k8-opt/bin/c.dart': two,
+      'lib/d.dart': two,
+    };
+    expect(inputsAsNamed(sent, 'bazel-out/k8-fastbuild/bin/x'), same(sent));
+    expect(inputsAsNamed(sent, 'bazel-out/cfg/bin/x'), {
+      'bazel-out/cfg/bin/a.dart': one,
+      'bazel-out/cfg/bin/b.dart': one,
+      'bazel-out/cfg/bin/c.dart': isEmpty,
+      'lib/d.dart': two,
+    });
+  });
+
+  test('sentDigest reads 64 hexadecimal digits and nothing else', () {
+    final String hex = '0f' * 32;
+    expect(sentDigest(utf8.encode(hex)), Uint8List(32)..fillRange(0, 32, 15));
+    expect(sentDigest(null), isNull);
+    expect(sentDigest(Uint8List(0)), isNull);
+    expect(sentDigest(Uint8List(32)), isNull);
+    expect(sentDigest(utf8.encode('0g' * 32)), isNull);
+    expect(sentDigest(utf8.encode('${hex}0f')), isNull);
+  });
+
+  group('a worker remembers', timeout: const Timeout(Duration(minutes: 3)), () {
+    for (final String dart in _sdkDartPaths) {
+      final String version = _sdkVersionOf(dart);
+      final bool inProcess = resolveFormatMode(version, 'latest').inProcess;
+      group('with SDK $version', () => _memoryTests(dart, inProcess));
+    }
   });
 
   test(
@@ -531,6 +580,73 @@ void main(List<String> args) {
       await proc.stdin.close();
       expect(await proc.exitCode, 0);
       expect(await stderrFuture, contains('unhandled exception'));
+    },
+  );
+
+  test(
+    'a worker process takes the digests of its requests',
+    timeout: const Timeout(Duration(minutes: 3)),
+    skip: _toolDillPath.isEmpty ? 'format_runner worker not in runfiles' : null,
+    () async {
+      final Process proc = await Process.start(_defaultAotRuntime(), [
+        _toolDillPath,
+        '--persistent_worker',
+        '--worker-timing',
+      ], workingDirectory: _tmp.path);
+      final answers = StreamIterator<Uint8List>(WorkerFrames(proc.stdout));
+      final Future<String> log = proc.stderr.transform(utf8.decoder).join();
+      // As the worker sees it from its working directory; with stripped paths
+      // Bazel names the inputs by another folder than the arguments.
+      String relative(String path) => path.replaceAll('${_tmp.path}/', '');
+      var id = 0;
+      for (final String dart in _sdkDartPaths) {
+        for (final configuration in ['k8-fastbuild', 'cfg']) {
+          final folder = 'bazel-out/$configuration/bin/p${id + 1}';
+          final package = _Package('p${id + 1}', dart, folder: folder)
+            ..option('analysis_options.yaml', '{}\n')
+            ..source('pkg/lib/a.dart', _clean)
+            ..source('pkg/lib/b.dart', _clean);
+          for (final String b in [_clean, 'void g() {}\n']) {
+            package.write('pkg/lib/b.dart', b);
+            final ({List<String> args, Map<String, Uint8List> inputs}) asked =
+                package.request();
+            final layout = File('${package.root}/layout');
+            layout.writeAsStringSync(relative(layout.readAsStringSync()));
+            proc.stdin.add(
+              _requestFrameForTest(
+                [for (final String arg in asked.args) relative(arg)],
+                ++id,
+                inputs: {
+                  for (final MapEntry(key: path, value: digest)
+                      in asked.inputs.entries)
+                    relative(path).replaceFirst('/cfg/', '/k8-fastbuild/'):
+                        digest,
+                },
+              ),
+            );
+            await proc.stdin.flush();
+            // One answer before the next edit.
+            expect(await answers.moveNext(), isTrue);
+          }
+        }
+      }
+      await proc.stdin.close();
+      expect(await answers.moveNext(), isFalse);
+      expect(await proc.exitCode, 0);
+      expect(
+        [
+          for (final RegExpMatch m in RegExp(
+            r'files=(\d+) remembered=(\d+) checked=(\d+) exit=(\d+)',
+          ).allMatches(await log))
+            m[0],
+        ],
+        [
+          for (var i = 0; i < 2 * _sdkDartPaths.length; i++) ...[
+            'files=2 remembered=0 checked=2 exit=0',
+            'files=2 remembered=1 checked=1 exit=0',
+          ],
+        ],
+      );
     },
   );
 
@@ -951,6 +1067,503 @@ analyzer:
   });
 }
 
+const _clean = 'void f() {}\n';
+const _dirty = 'void  f( ) { }\n';
+const _wide = "void f() {\n  print('a moderately long string literal');\n}\n";
+const _commas = 'void f(\n  int a,\n) {}\n';
+
+/// A package as Bazel hands it to a `DartFormat` worker: sources and options
+/// files somewhere, a layout manifest, and a digest for every input.
+class _Package {
+  _Package(this.name, this.dart, {String? folder})
+    : root = '${_tmp.path}/${folder ?? name}' {
+    Directory(root).createSync(recursive: true);
+  }
+
+  final String name;
+  final String root;
+  String dart;
+  String languageVersion = 'latest';
+  String? sdkVersion;
+
+  /// The digest of the SDK, which every package has among its inputs.
+  String? sdkDigest = '5d' * 32;
+
+  /// The files to check and the options files, by short path.
+  final Set<String> sources = {};
+  final Set<String> options = {};
+
+  /// Where an options file is staged, if not at its short path.
+  final Map<String, String> staged = {};
+
+  /// More files of the package, exec path and short path.
+  final List<(String, String)> more = [];
+
+  /// What Bazel sends for a file instead of its SHA-256; null sends an empty
+  /// digest.
+  final Map<String, String?> sent = {};
+
+  /// Whether Bazel sends anything at all.
+  bool digests = true;
+
+  String path(String short) => '$root/in/$short';
+
+  void write(String short, String text) {
+    File(path(short))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(text);
+  }
+
+  void source(String short, String text) {
+    sources.add(short);
+    write(short, text);
+  }
+
+  void option(String short, String text) {
+    options.add(short);
+    write(short, text);
+  }
+
+  static String hex(List<int> bytes) =>
+      [for (final b in bytes) b.toRadixString(16).padLeft(2, '0')].join();
+
+  ({List<String> args, Map<String, Uint8List> inputs}) request() {
+    final List<String> files = [...sources, ...options];
+    File('$root/layout').writeAsStringSync(
+      [
+        'name\t$name',
+        'sdk\t3.13.0',
+        'named\t0',
+        'origin\ttest',
+        'pkg\t$name\tpkg\t3.0\t\t',
+        for (final f in files) 'file\t${path(f)}\t${staged[f] ?? f}\t\t0',
+        for (final f in sources) 'own\t${path(f)}\t$f',
+        for (final f in options) 'options\t${path(f)}\t${staged[f] ?? f}',
+        for (final (path, f) in more) ...[
+          'file\t$path\t$f\t\t0',
+          'own\t$path\t$f',
+        ],
+        '',
+      ].join('\n'),
+    );
+    File('$root/manifest')
+        .writeAsStringSync([for (final f in sources) 'src/$f\n'].join());
+    final inputs = <String, Uint8List>{};
+    if (digests) {
+      inputs['external/sdk/dart'] = utf8.encode(sdkDigest ?? '');
+      for (final f in files) {
+        final String? digest = sent.containsKey(f)
+            ? sent[f]
+            : hex(sha256Of(File(path(f)).readAsBytesSync()));
+        inputs[path(f)] = utf8.encode(digest ?? '');
+      }
+      for (final (path, _) in more) {
+        inputs[path] = utf8.encode(hex(sha256Of(File(path).readAsBytesSync())));
+      }
+      // Bazel names the file of the arguments after the stamp.
+      File('$root/stamp-0.params').writeAsStringSync(sources.join());
+      for (final f in ['layout', 'manifest', 'stamp-0.params']) {
+        inputs['$root/$f'] = utf8.encode(
+          hex(sha256Of(File('$root/$f').readAsBytesSync())),
+        );
+      }
+    }
+    return (
+      args: [
+        '--dart',
+        dart,
+        '--sdk-version',
+        sdkVersion ?? _sdkVersionOf(dart),
+        '--layout',
+        '$root/layout',
+        '--project',
+        '$root/stage/$name.proj',
+        '--manifest',
+        '$root/manifest',
+        '--stamp',
+        '$root/stamp',
+        '--language-version',
+        languageVersion,
+      ],
+      inputs: inputs,
+    );
+  }
+
+  /// The exit code, what was printed (without the time it took) and whether
+  /// the stamp was written.
+  Future<(int, String, bool)> _run(
+    FormatMemory? memory,
+    WorkerTiming? timing,
+  ) async {
+    final stamp = File('$root/stamp');
+    if (stamp.existsSync()) stamp.deleteSync();
+    final ({List<String> args, Map<String, Uint8List> inputs}) asked =
+        request();
+    final out = StringBuffer();
+    final int code = await runFormatRequest(
+      asked.args,
+      outSink: out,
+      errSink: out,
+      memory: memory,
+      inputs: asked.inputs,
+      timing: timing,
+    );
+    expect(Directory('$root/stage/$name.proj').existsSync(), isFalse);
+    final String said = out.toString().replaceAll(
+      RegExp('in [0-9.]+ seconds'),
+      'in some seconds',
+    );
+    return (code, said, stamp.existsSync());
+  }
+
+  /// Checks the package with [memory] and expects just what a check without
+  /// any memory gives, [remembered] files taken from it, the exit code [code]
+  /// and [says] in the output.
+  Future<void> check(
+    FormatMemory memory, {
+    required int remembered,
+    int code = 0,
+    List<String> says = const [],
+  }) async {
+    final (int, String, bool) whole = await _run(null, null);
+    final timing = WorkerTiming('test');
+    final (int, String, bool) answer = await _run(memory, timing);
+    expect(answer, whole);
+    expect(answer.$1, code, reason: answer.$2);
+    for (final text in says) {
+      expect(answer.$2, contains(text));
+    }
+    expect(timing.line(), contains(' files=${sources.length} '));
+    expect(timing.line(), contains(' remembered=$remembered '));
+  }
+}
+
+void _memoryTests(String dart, bool inProcess) {
+  late _Package package;
+  late FormatMemory memory;
+  setUp(() {
+    memory = FormatMemory();
+    package = _Package('p', dart)
+      ..option('analysis_options.yaml', '{}\n')
+      ..source('pkg/lib/a.dart', _clean)
+      ..source('pkg/lib/b.dart', _clean)
+      ..source('pkg/lib/sub/c.dart', _clean);
+  });
+
+  test('clean files, and checks an edited and a new one only', () async {
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: 3);
+    package.write('pkg/lib/b.dart', 'void g() {}\n');
+    await package.check(memory, remembered: 2);
+    package.source('pkg/lib/d.dart', _clean);
+    await package.check(memory, remembered: 3);
+    await package.check(memory, remembered: 4);
+  });
+
+  test('no file that is not formatted, asked twice in a row', () async {
+    await package.check(memory, remembered: 0);
+    package.write('pkg/lib/b.dart', _dirty);
+    for (var i = 0; i < 2; i++) {
+      await package.check(
+        memory,
+        remembered: 2,
+        code: 1,
+        says: ['Changed pkg/lib/b.dart', 'Formatted 3 files (1 changed)'],
+      );
+    }
+    package.write('pkg/lib/b.dart', _clean);
+    await package.check(memory, remembered: inProcess ? 2 : 3);
+  });
+
+  test('without changing the order or the numbers of what is said', () async {
+    // Enough files for several calls of `dart format`.
+    for (var i = 100; i < 260; i++) {
+      package.source('pkg/lib/a_name_of_some_length_$i.dart', _clean);
+    }
+    await package.check(memory, remembered: 0);
+    for (final i in [101, 180, 181, 259]) {
+      package.write('pkg/lib/a_name_of_some_length_$i.dart', _dirty);
+    }
+    package.write('pkg/lib/a_name_of_some_length_182.dart', 'void f( {\n');
+    await package.check(memory, remembered: 158, code: 1);
+    await package.check(memory, remembered: 158, code: 1);
+  });
+
+  test('the page width, trailing commas and a nearer options file', () async {
+    package
+      ..write('pkg/lib/a.dart', _wide)
+      ..write('pkg/lib/sub/c.dart', _commas)
+      ..write(
+        'analysis_options.yaml',
+        'formatter: {trailing_commas: preserve}',
+      );
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: 3);
+
+    package.write('analysis_options.yaml', '{}');
+    await package.check(
+      memory,
+      remembered: 0,
+      code: 1,
+      says: ['Changed pkg/lib/sub/c.dart'],
+    );
+    package.write('analysis_options.yaml', 'formatter: {page_width: 20}');
+    await package.check(
+      memory,
+      remembered: 0,
+      code: 1,
+      says: ['Changed pkg/lib/a.dart'],
+    );
+    package
+      ..write('pkg/lib/sub/c.dart', _clean)
+      ..write('analysis_options.yaml', '{}');
+    await package.check(memory, remembered: 0);
+    package.option(
+      'pkg/lib/analysis_options.yaml',
+      '{"formatter": {"page_width": 20}}',
+    );
+    await package.check(
+      memory,
+      remembered: 0,
+      code: 1,
+      says: ['Changed pkg/lib/a.dart'],
+    );
+  });
+
+  test('the language version, and that of a comment', () async {
+    package
+      ..write('pkg/lib/a.dart', _commas)
+      ..languageVersion = '3.6';
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: 3);
+    package.languageVersion = 'latest';
+    await package.check(
+      memory,
+      remembered: 0,
+      code: 1,
+      says: ['Changed pkg/lib/a.dart'],
+    );
+    package.write('pkg/lib/a.dart', '// @dart=3.6\n$_commas');
+    await package.check(memory, remembered: inProcess ? 2 : 0);
+    package.write('pkg/lib/a.dart', '// @dart=3.8\n$_commas');
+    await package.check(memory, remembered: 2, code: 1);
+  });
+
+  test('nothing across another SDK', () async {
+    await package.check(memory, remembered: 0);
+    // The same version, built again.
+    package.sdkDigest = '5e' * 32;
+    await package.check(memory, remembered: inProcess ? 3 : 0);
+    package.sdkVersion = '3.11.0';
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: 3);
+    // With the same language version, and nothing else to tell them apart.
+    package.languageVersion = '3.8';
+    await package.check(memory, remembered: 0);
+    package.sdkVersion = '3.12.0';
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: 3);
+  });
+
+  test('nothing when an options file is staged elsewhere', () async {
+    package
+      ..write('pkg/lib/a.dart', _wide)
+      ..option('pkg/lib/narrow.yaml', 'formatter: {page_width: 20}');
+    await package.check(memory, remembered: 0);
+    package.staged['pkg/lib/narrow.yaml'] = 'pkg/lib/analysis_options.yaml';
+    await package.check(
+      memory,
+      remembered: 0,
+      code: 1,
+      says: ['Changed pkg/lib/a.dart'],
+    );
+  });
+
+  test('no file that vanished', () async {
+    await package.check(memory, remembered: 0);
+    package.sent['pkg/lib/b.dart'] = _Package.hex(
+      sha256Of(utf8.encode(_clean)),
+    );
+    File(package.path('pkg/lib/b.dart')).deleteSync();
+    for (var i = 0; i < 2; i++) {
+      await package.check(
+        memory,
+        remembered: 2,
+        // `dart format` reports a missing file and succeeds.
+        code: inProcess ? 1 : 0,
+        says: ['No file or directory found at'],
+      );
+    }
+  });
+
+  test('no file with a syntax error', () async {
+    package.write('pkg/lib/b.dart', 'void f( {\n');
+    for (var i = 0; i < 2; i++) {
+      await package.check(
+        memory,
+        remembered: inProcess && i > 0 ? 2 : 0,
+        code: 1,
+        says: ['Could not format', 'pkg/lib/b.dart'],
+      );
+    }
+  });
+
+  test('no file whose options warn', () async {
+    // Two directories read the same options and miss the same file, which is
+    // named once.
+    package
+      ..option('pkg/lib/analysis_options.yaml', 'include: ../../gone.yaml\n')
+      ..source('pkg/test/d.dart', _clean);
+    for (var i = 0; i < 2; i++) {
+      await package.check(
+        memory,
+        // In process, one is known by its options, once they are read.
+        remembered: inProcess && i > 0 ? 4 : 0,
+        code: 1,
+        says: ['Warning: '],
+      );
+    }
+    package.sources.removeAll(['pkg/lib/a.dart', 'pkg/lib/b.dart']);
+    await package.check(
+      memory,
+      remembered: inProcess ? 2 : 0,
+      code: 1,
+      says: ['Warning: '],
+    );
+  });
+
+  test('nothing by a digest that is missing, empty or not SHA-256', () async {
+    package.digests = false;
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: inProcess ? 3 : 0);
+    memory = FormatMemory();
+    package
+      ..digests = true
+      ..sdkDigest = null;
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: inProcess ? 3 : 0);
+    // The files are read then, and known by their own SHA-256.
+    memory = FormatMemory();
+    package
+      ..sdkDigest = '5d' * 32
+      ..sent['pkg/lib/a.dart'] = null
+      ..sent['pkg/lib/b.dart'] = 'ab' * 32;
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: 3);
+    package.write('pkg/lib/b.dart', _dirty);
+    await package.check(memory, remembered: 2, code: 1);
+  });
+
+  test('the bytes it checked, not those Bazel saw before', () async {
+    // The file was saved while the build ran: Bazel sends the digest of the
+    // old bytes, and the new ones are checked.
+    package.sent['pkg/lib/b.dart'] = _Package.hex(
+      sha256Of(utf8.encode(_dirty)),
+    );
+    await package.check(memory, remembered: 0);
+    package.sent.clear();
+    package.write('pkg/lib/b.dart', _dirty);
+    await package.check(
+      memory,
+      remembered: 2,
+      code: 1,
+      says: ['Changed pkg/lib/b.dart'],
+    );
+  });
+
+  test('the first of two files with one short path', () async {
+    // A generated file beside a source of the same name: only the first one
+    // listed is in the project, and neither is written to.
+    final generated = File('${package.root}/gen/b.dart')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(_dirty);
+    package.more.add((generated.path, 'pkg/lib/b.dart'));
+    await package.check(memory, remembered: 0);
+    await package.check(memory, remembered: 3);
+    package.write('pkg/lib/b.dart', 'void g() {}\n');
+    await package.check(memory, remembered: 2);
+    expect(generated.readAsStringSync(), _dirty);
+  });
+
+  test('each package on its own', () async {
+    final other = _Package('q', dart)
+      ..option('analysis_options.yaml', 'formatter: {page_width: 20}')
+      ..source('pkg/lib/a.dart', _clean)
+      ..source('pkg/lib/b.dart', _wide);
+    await package.check(memory, remembered: 0);
+    await other.check(memory, remembered: 0, code: 1);
+    package.write('pkg/lib/b.dart', _wide);
+    await package.check(memory, remembered: 2);
+    await package.check(memory, remembered: 3);
+  });
+
+  group('when `dart format`', () {
+    /// A `dart` that runs [before] and then the real one.
+    String script(String before) {
+      final file = File('${_tmp.path}/sdk/bin/dart')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('#!/bin/sh\n$before\nexec "$dart" "\$@"\n');
+      Process.runSync('chmod', ['+x', file.path]);
+      return file.path;
+    }
+
+    test('fails without a summary, says what a whole check says', () async {
+      final fail = File('${_tmp.path}/fail');
+      package
+        ..sdkVersion = '3.11.0'
+        ..languageVersion = _latestOf(dart)
+        ..dart = script(
+          '[ ! -e "${fail.path}" ] || { echo "out of \$# arguments"; exit 3; }',
+        );
+      await package.check(memory, remembered: 0);
+      await package.check(memory, remembered: 3);
+      package.write('pkg/lib/b.dart', 'void g() {}\n');
+      fail.writeAsStringSync('');
+      for (var i = 0; i < 2; i++) {
+        // The two that are known were checked again all the same.
+        await package.check(
+          memory,
+          remembered: 2,
+          code: 1,
+          says: ['out of 7 arguments'],
+        );
+      }
+      fail.deleteSync();
+      await package.check(memory, remembered: 2);
+    });
+
+    test('reads a file that changes, remembers what it read', () async {
+      final String b = package.path('pkg/lib/b.dart');
+      package
+        ..sdkVersion = '3.11.0'
+        ..languageVersion = _latestOf(dart)
+        ..write('pkg/lib/b.dart', _dirty)
+        ..dart = script("printf 'void f() {}\\n' > '$b'");
+      final ({List<String> args, Map<String, Uint8List> inputs}) asked = package
+          .request();
+      final out = StringBuffer();
+      final int code = await runFormatRequest(
+        asked.args,
+        outSink: out,
+        errSink: out,
+        memory: memory,
+        inputs: asked.inputs,
+      );
+      expect(code, 1, reason: '$out');
+      expect(File(b).readAsStringSync(), _clean);
+      expect(
+        memory.length,
+        0,
+        reason: 'the bytes named by the digest are not formatted',
+      );
+    });
+  }, skip: Platform.isWindows ? 'needs a shell script' : null);
+}
+
+/// The `<major>.<minor>` of the SDK whose `dart` is [dart].
+String _latestOf(String dart) =>
+    resolveFormatMode(_sdkVersionOf(dart), 'latest').languageVersion;
+
 void _writeVarintForTest(BytesBuilder out, int value) {
   var rest = value;
   while (rest >= 0x80) {
@@ -961,13 +1574,26 @@ void _writeVarintForTest(BytesBuilder out, int value) {
 }
 
 /// One framed `WorkRequest` carrying [arguments] as request [requestId].
-Uint8List _requestFrameForTest(List<String> arguments, int requestId) {
+Uint8List _requestFrameForTest(
+  List<String> arguments,
+  int requestId, {
+  Map<String, Uint8List> inputs = const {},
+}) {
   final message = BytesBuilder();
+  void field(BytesBuilder out, int tag, List<int> bytes) {
+    out.addByte(tag);
+    _writeVarintForTest(out, bytes.length);
+    out.add(bytes);
+  }
+
   for (final argument in arguments) {
-    message.addByte(0x0a);
-    final Uint8List bytes = utf8.encode(argument);
-    _writeVarintForTest(message, bytes.length);
-    message.add(bytes);
+    field(message, 0x0a, utf8.encode(argument));
+  }
+  for (final MapEntry(key: path, value: digest) in inputs.entries) {
+    final input = BytesBuilder();
+    field(input, 0x0a, utf8.encode(path));
+    field(input, 0x12, digest);
+    field(message, 0x12, input.toBytes());
   }
   message.addByte(0x18);
   _writeVarintForTest(message, requestId);
