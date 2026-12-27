@@ -119,6 +119,8 @@ def dart_test_group(name, concurrency = 4, tags = None, **kwargs):
     A file that calls `exit()` or changes `Directory.current` affects the
     others. An edit of one file reruns every file of the group, so keep the
     separate targets for editing: the members stay targets of their own.
+    Use `dart_test_group` only where the suite host does not apply and most runs
+    repeat all the tests; otherwise separate `dart_test` targets cost less.
 
     Args:
       name: The target's name.
