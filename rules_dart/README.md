@@ -1618,13 +1618,16 @@ Both run as persistent workers that keep state between requests:
   `--max-rss-mb`. From N on it drops them; after an edit of one it first
   collects its heap, when it grew by an eighth since the last time, and drops
   none when that is enough. It stops collecting while that keeps no package for
-  its next edit, and tries again every 16 edits that start over. So between
-  requests a worker may keep N megabytes or `--max-rss-mb`, whichever is more. A
-  compile may pass that, and what a worker drops stays in its memory until a
-  later collection. It is for each worker: the two of `dart/consumer.bazelrc`
-  may keep twice as much. To bound the memory of a worker, set both flags. Of
-  each flag the last value counts, and Bazel puts what `build` lines say after
-  what `common` lines say; `0` turns this off.
+  its next edit, and tries again every 16 edits that start over. N decides what
+  a worker drops, it does not limit the memory of the worker: a compile comes on
+  top of what the worker holds, the package in use stays when there is another
+  one to drop, and what is dropped stays in memory until a later collection.
+  With N at 3072, a worker that got edits in turn for two packages of 95 MB of
+  source, which do not fit together, took 6.1 GB in a compile and held 4.9 GB
+  after it; without the flag it took 3.8 GB and held 2.9 GB. It is for each
+  worker, and `dart/consumer.bazelrc` has two. Of each flag the last value
+  counts, and Bazel puts what `build` lines say after what `common` lines say;
+  `0` turns this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that
