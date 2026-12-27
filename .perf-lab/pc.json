@@ -1,0 +1,89 @@
+{
+ "configVersion": 2,
+ "packages": [
+  {
+   "name": "_fe_analyzer_shared",
+   "rootUri": "file:///set-by-build/_fe_analyzer_shared",
+   "packageUri": "lib/",
+   "languageVersion": "3.11"
+  },
+  {
+   "name": "build_integration",
+   "rootUri": "file:///set-by-build/build_integration",
+   "packageUri": "lib/",
+   "languageVersion": "3.13"
+  },
+  {
+   "name": "front_end",
+   "rootUri": "file:///set-by-build/front_end",
+   "packageUri": "lib/",
+   "languageVersion": "3.13"
+  },
+  {
+   "name": "kernel",
+   "rootUri": "file:///set-by-build/kernel",
+   "packageUri": "lib/",
+   "languageVersion": "3.13"
+  },
+  {
+   "name": "vm",
+   "rootUri": "file:///set-by-build/vm",
+   "packageUri": "lib/",
+   "languageVersion": "3.12"
+  },
+  {
+   "name": "collection",
+   "rootUri": "file:///set-by-build/collection",
+   "packageUri": "lib/",
+   "languageVersion": "3.4"
+  },
+  {
+   "name": "meta",
+   "rootUri": "file:///set-by-build/meta",
+   "packageUri": "lib/",
+   "languageVersion": "3.5"
+  },
+  {
+   "name": "package_config",
+   "rootUri": "file:///set-by-build/package_config",
+   "packageUri": "lib/",
+   "languageVersion": "3.11"
+  },
+  {
+   "name": "path",
+   "rootUri": "file:///set-by-build/path",
+   "packageUri": "lib/",
+   "languageVersion": "3.4"
+  },
+  {
+   "name": "source_span",
+   "rootUri": "file:///set-by-build/source_span",
+   "packageUri": "lib/",
+   "languageVersion": "3.1"
+  },
+  {
+   "name": "string_scanner",
+   "rootUri": "file:///set-by-build/string_scanner",
+   "packageUri": "lib/",
+   "languageVersion": "3.1"
+  },
+  {
+   "name": "term_glyph",
+   "rootUri": "file:///set-by-build/term_glyph",
+   "packageUri": "lib/",
+   "languageVersion": "3.1"
+  },
+  {
+   "name": "yaml",
+   "rootUri": "file:///set-by-build/yaml",
+   "packageUri": "lib/",
+   "languageVersion": "3.4"
+  },
+  {
+   "name": "front_end_compat",
+   "rootUri": "file:///set-by-build/front_end_compat",
+   "packageUri": "./",
+   "languageVersion": "3.11"
+  }
+ ]
+}
