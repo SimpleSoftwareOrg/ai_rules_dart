@@ -14,10 +14,20 @@ import 'dart:io' show ProcessInfo;
 import 'dart:math' show max;
 
 import 'package:analyzer/dart/ast/ast.dart'
-    show AstNode, ConstructorInitializer, ExtensionOverride2;
+    show
+        AstNode,
+        ConstructorInitializer,
+        ConstructorInvocation,
+        DotShorthandConstructorInvocation2,
+        ExtensionOverride2,
+        GenericFunctionType,
+        NamedType,
+        TypeParameterList,
+        TypedLiteral;
+import 'package:analyzer/dart/ast/token.dart' show TokenType;
 import 'package:analyzer/dart/ast/visitor.dart' show UnifyingAstVisitor2;
 import 'package:analyzer/dart/element/element.dart'
-    show Element, MultiplyDefinedElement;
+    show Element, MultiplyDefinedElement, TypeParameterElement;
 import 'package:analyzer/dart/element/type.dart' show InvalidType;
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
 import 'package:analyzer/src/dart/analysis/driver.dart' show AnalysisDriver;
@@ -32,16 +42,22 @@ import 'package:analyzer/src/dart/ast/ast.dart'
         AstNodeImpl,
         AwaitExpressionImpl,
         BooleanLiteralImpl,
+        ConstantContextForExpressionImpl,
         DoubleLiteralImpl,
         ExpressionImpl,
+        FormalParameterListImpl,
         FunctionInvocationImpl,
+        GenericFunctionTypeImpl,
         ImportPrefixedNameExpressionImpl,
         IntegerLiteralImpl,
         InvalidInvocationResolutionImpl,
+        NamedTypeImpl,
         NullLiteralImpl,
         SimpleStringLiteralImpl,
         ThrowExpressionImpl,
+        TypeArgumentListImpl,
         UnqualifiedNameExpressionImpl;
+import 'package:analyzer/src/dart/ast/token.dart' show StringToken;
 import 'package:analyzer/src/dart/constant/compute.dart' show computeConstants;
 import 'package:analyzer/src/dart/constant/evaluation.dart'
     show ConstantEvaluationConfiguration, ConstantEvaluationTarget;
@@ -53,6 +69,7 @@ import 'package:analyzer/src/dart/element/element.dart'
         ExecutableElementImpl,
         ExecutableFragmentImpl,
         FormalParameterElementImpl,
+        FormalParameterFragmentImpl,
         FragmentImpl,
         InstanceElementImpl,
         InstanceFragmentImpl,
@@ -68,6 +85,7 @@ import 'package:analyzer/src/dart/element/element.dart'
         TypeParameterFragmentImpl,
         VariableElementImpl,
         VariableFragmentImpl;
+import 'package:analyzer/src/dart/element/type.dart' show VoidTypeImpl;
 import 'package:analyzer/src/fine/requirements.dart'
     show globalResultRequirements;
 import 'package:analyzer/src/summary2/linked_element_factory.dart'
@@ -184,34 +202,47 @@ final class _Loading implements CycleLoading {
 /// read back all that it writes of a constant or an annotation (see
 /// [_Unreadable]).
 ///
-/// What is changed is no constant before and after, and that is all a user of
-/// it is told: why it is none is for the findings of the library itself.
+/// A type stays the same type, without its parts. All else that is changed is
+/// no constant before and after, and that is all a user of it is told: why it
+/// is none is for the findings of the library itself.
 void makeReadable(LibraryElementImpl library) =>
     (_Unreadable()..visitLibrary(library)).replace();
 
-/// All that the analyzer (14.5.0) reads back wrongly, or not at all. All of it
-/// is an error in the library, so one without errors is always stored.
+/// What the analyzer (14.5.0) is known to read back wrongly, or not at all. All
+/// of it but [genericTypes] is an error in the library.
 ///
 /// It goes over each declaration of each library that is linked, and so makes
 /// no lists of them, as [FragmentImpl.children] does.
 final class _Unreadable extends UnifyingAstVisitor2<void> {
   /// The calls of a name that two imports declare. Such a name is written as a
   /// mark of its own among the candidates of the call, and read back as null.
-  final List<FunctionInvocationImpl> ambiguousCalls = [];
+  final Set<FunctionInvocationImpl> ambiguousCalls = Set.identity();
 
   /// The `await`s, inner ones first, each with the variable whose whole value
   /// it is. The type written with it is not read, and all after it is taken
   /// for something else.
-  final List<(AwaitExpressionImpl, VariableFragmentImpl?)> awaits = [];
+  ///
+  /// Variables declared together share their annotations, so each may be
+  /// visited more than once.
+  final Map<AwaitExpressionImpl, VariableFragmentImpl?> awaits = Map.identity();
+
+  /// The function types with type parameters, `int Function<T>(T)`, or with a
+  /// parameter that has some. What names such a type parameter in them is not
+  /// found when they are read back.
+  final Set<GenericFunctionTypeImpl> genericTypes = Set.identity();
 
   /// Whether a type alias refers to itself. That is only in the linked element:
   /// read back, the alias has no error, and a use of it another type.
   bool refersToItself = false;
 
-  /// Whether a constant applies an extension by its name. The place of that name
-  /// is not read back, and those after it are taken for the ones before: what is
-  /// wrong with the constant would be reported elsewhere.
+  /// Whether a constant applies an extension by its name. The place of that
+  /// name is not read back, and those after it are taken for the ones before:
+  /// what is wrong with the constant would be reported elsewhere.
   bool misplacesNames = false;
+
+  /// Whether a default value leaves out a `const` that it needs. It is taken
+  /// for constant when it is linked, and not when it is read back.
+  bool losesConst = false;
 
   /// The variable whose value is visited.
   VariableFragmentImpl? _variable;
@@ -219,10 +250,13 @@ final class _Unreadable extends UnifyingAstVisitor2<void> {
   bool get isEmpty =>
       ambiguousCalls.isEmpty &&
       awaits.isEmpty &&
+      genericTypes.isEmpty &&
       !refersToItself &&
-      !misplacesNames;
+      !misplacesNames &&
+      !losesConst;
 
-  /// Puts in place of the calls and the `await`s what can be read back.
+  /// Puts in place of the calls, the types and the `await`s what can be read
+  /// back.
   void replace() {
     for (final FunctionInvocationImpl call in ambiguousCalls) {
       final invalid = call.resolution! as InvalidInvocationResolutionImpl;
@@ -235,8 +269,47 @@ final class _Unreadable extends UnifyingAstVisitor2<void> {
         type: invalid.type,
       );
     }
-    for (final (AwaitExpressionImpl node, VariableFragmentImpl? variable)
-        in awaits) {
+    // Only the type counts in a constant, and that is written well. What tells
+    // one constant from another for fine-grained dependencies are its words and
+    // the elements it names, so the return type, which nothing evaluates, holds
+    // those of the whole type.
+    for (final GenericFunctionTypeImpl node in genericTypes) {
+      final parts = _TypeParts();
+      node.accept2(parts);
+      final instead = GenericFunctionTypeImpl(
+        returnType: NamedTypeImpl(
+          importPrefix: null,
+          name: StringToken(TokenType.STRING, '${node.type}', -1),
+          typeArguments: TypeArgumentListImpl(
+            leftBracket: node.functionKeyword,
+            arguments: [
+              for (final Element element in parts.named)
+                NamedTypeImpl(
+                    importPrefix: null,
+                    name: StringToken(TokenType.STRING, '${element.name}', -1),
+                    typeArguments: null,
+                    question: null,
+                  )
+                  ..element = element
+                  ..type = VoidTypeImpl.instance,
+            ],
+            rightBracket: node.functionKeyword,
+          ),
+          question: null,
+        )..type = VoidTypeImpl.instance,
+        functionKeyword: node.functionKeyword,
+        typeParameters: null,
+        parameters: FormalParameterListImpl(
+          leftParenthesis: node.parameters.leftParenthesis,
+          requiredPositionalFormalParameters: [],
+          delimitedFormalParameters: null,
+          rightParenthesis: node.parameters.rightParenthesis,
+        ),
+        question: node.question,
+      )..type = node.type;
+      node.parent2!.replaceChild(node, instead);
+    }
+    for (final MapEntry(key: node, value: variable) in awaits.entries) {
       final AstNodeImpl? parent = node.parent2;
       final instead = ThrowExpressionImpl(
         throwKeyword: node.awaitKeyword,
@@ -332,18 +405,66 @@ final class _Unreadable extends UnifyingAstVisitor2<void> {
   };
 
   @override
+  void visitGenericFunctionType(GenericFunctionType node) {
+    final parts = _TypeParts();
+    node.accept2(parts);
+    if (parts.declareTypeParameters) {
+      genericTypes.add(node as GenericFunctionTypeImpl);
+    } else {
+      super.visitGenericFunctionType(node);
+    }
+  }
+
+  @override
   void visitNode(AstNode node) {
     super.visitNode(node);
     if (node is ExtensionOverride2) misplacesNames = true;
+    if (node is ExpressionImpl &&
+        (node is ConstructorInvocation ||
+            node is DotShorthandConstructorInvocation2 ||
+            node is TypedLiteral)) {
+      if (node.constantContext2(includeSelf: true)?.$1
+          case ConstantContextForExpressionImpl(
+            variable: FormalParameterFragmentImpl(),
+          )) {
+        losesConst = true;
+      }
+    }
     if (node is AwaitExpressionImpl) {
       final VariableFragmentImpl? of = _variable;
-      awaits.add((node, identical(of?.constantInitializer2, node) ? of : null));
+      awaits[node] = identical(of?.constantInitializer2, node) ? of : null;
     }
     if (node is! FunctionInvocationImpl) return;
     if (node.resolution case final InvalidInvocationResolutionImpl invalid
         when invalid.candidates.any((of) => of is MultiplyDefinedElement)) {
       ambiguousCalls.add(node);
     }
+  }
+}
+
+/// What a type is written with.
+final class _TypeParts extends UnifyingAstVisitor2<void> {
+  /// Whether it declares type parameters, itself or in a parameter.
+  bool declareTypeParameters = false;
+
+  /// What it names and can be read back, in order.
+  final List<Element> named = [];
+
+  @override
+  void visitTypeParameterList(TypeParameterList node) {
+    declareTypeParameters = true;
+    super.visitTypeParameterList(node);
+  }
+
+  @override
+  void visitNamedType(NamedType node) {
+    final Element? element = node.element;
+    if (element != null &&
+        element is! TypeParameterElement &&
+        element is! MultiplyDefinedElement) {
+      named.add(element);
+    }
+    super.visitNamedType(node);
   }
 }
 

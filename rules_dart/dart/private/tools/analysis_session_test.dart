@@ -63,7 +63,7 @@ typedef _Ask = Future<RequestRun> Function({
   Map<String, String> files,
 });
 
-/// Where a constant may stand, for [_randomConstant] in place of the `#`.
+/// Where a constant may stand, for [_randomConstant] in place of each `#`.
 const _constantPlaces = [
   'const c = #;',
   'const Object? c = #;',
@@ -85,6 +85,7 @@ enum Z {
 }
 const c = Z.q;''',
   '@K(#)\nint z(@K(#) int a) => 1;\nconst c = 1;',
+  '@K(#)\nconst c = 1, d = 2;',
 ];
 
 /// An expression as it may be written for a constant, right or wrong. `X` and
@@ -104,11 +105,12 @@ String _randomConstant(Random random, [int depth = 3]) {
       'y()',
       'E(1).g',
       'K()',
+      '<int Function<T>(T)>{}',
     ]);
   }
   String next() => _randomConstant(random, depth - 1);
   String call() => '${pick(const ['K', 'p.K', 'X', 'y', 'E'])}(${next()})';
-  return switch (random.nextInt(11)) {
+  return switch (random.nextInt(12)) {
     0 || 1 => call(),
     2 || 3 => '${call()}.${pick(const ['g', 'o', 'hashCode'])}',
     4 => '(await ${call()})${pick(const ['', '.g', '.hashCode'])}',
@@ -117,6 +119,7 @@ String _randomConstant(Random random, [int depth = 3]) {
     7 => '{${next()}: ${next()}}',
     8 => '(${next()}, q: ${next()})',
     9 => "'\${${next()}}'",
+    10 => '<int Function<T>(T)>[${next()}]',
     _ => '(${next()}) as ${pick(const ['int', 'K', 'X'])}',
   };
 }
@@ -3338,6 +3341,9 @@ int f<@A(X(36)) S>(@A(X(37)) int i, {Object o = const X(38)}) => 1;
 @A(await X(39))
 const Object v = {1: A(await X(40)), 2: await X(48)};
 
+@A(await X(49))
+const Object j = 1, k = X(50);
+
 @A(X(41))
 int get h => 1;
 
@@ -3414,8 +3420,106 @@ set h(@A(X(43)) int i) {}
               .toSet()
               .toList()
             ..sort();
-      expect(found, [for (var i = 1; i <= 48; i++) i]);
+      expect(found, [for (var i = 1; i <= 50; i++) i]);
     });
+
+    for (final fine in [false, true]) {
+      test('a function type with type parameters in a constant is the same '
+          'read back (fine-grained dependencies: $fine)', () async {
+        const own = 'int Function<T>(T)';
+        const nested = 'void Function(int Function<S>(S) g)';
+        Map<String, String> library(String type) => {
+          'c.dart':
+              'class G<T> {\n  const G();\n}\n'
+              'const Object c = G<$type>();\nconst Object n = G<$nested>();\n'
+              'int f<T>(T a) => 1;\nconst int i = f is $type ? 1 : 0;\n',
+        };
+        // The last three are wrong, if the type is the one written.
+        String user(String at) =>
+            "import '${at}c.dart';\n"
+            'const c1 = c as G<$own>;\nconst n1 = n as G<$nested>;\n'
+            'const c2 = c as G<int>;\nconst n2 = n as G<int>;\n'
+            'const i1 = 1 ~/ (i - 1);\n';
+        final dep = Directory(p.join(tmp.path, 'dep_generic$fine'))
+          ..createSync();
+        final RequestTarget inside = target('generic_own_$fine')
+          ..files['u.dart'] = user('');
+        final RequestTarget outside = target('generic_user_$fine')
+          ..summaries.add(p.join(dep.path, 'dep.sum'))
+          ..digests.add(p.join(dep.path, 'dep.digest'))
+          ..files['u.dart'] = user('package:dep/');
+        final cache = AnalysisCache(
+          maxBytes: 64 << 20,
+          sessionMinFiles: 1,
+          storeMinInputs: 0,
+          fineDependencies: fine,
+        );
+        addTearDown(cache.clear);
+        for (final (String type, Set<String> wrong) in [
+          (own, {'4', '5', '6'}),
+          ('String Function<T>(T)', {'2', '4', '5'}),
+        ]) {
+          await summarizeLibraries(dep, library(type));
+          inside.files.addAll(library(type));
+          for (final t in [inside, outside]) {
+            for (var body = 0; body < 2; body++) {
+              final RequestRun r = await runBoth(t, cache);
+              final Set<String?> places = {
+                for (final Match m in RegExp(
+                  r'u\.dart:(\d+):',
+                ).allMatches(r.printed))
+                  m[1],
+              };
+              expect(places, wrong, reason: r.printed);
+              expect(r.timing, isNot(contains('again=')));
+              t.files['u.dart'] = '${t.files['u.dart']!}// An edit.\n';
+            }
+          }
+        }
+      });
+    }
+
+    for (final fine in [false, true]) {
+      test('an edit of a function type with type parameters in a constant '
+          'reaches who uses it through another library '
+          '(fine-grained dependencies: $fine)', () async {
+        Map<String, String> library(String type, String from) => {
+          'a.dart': 'class A {}\n',
+          'b.dart': 'class A {}\n',
+          'c.dart':
+              "import '$from';\nimport 'a.dart' as p;\n"
+              'p.A f<T>(T a) => p.A();\nconst int i = f is $type ? 1 : 0;\n',
+          'd.dart': "import 'c.dart';\nconst int k = i;\n",
+        };
+        const user = "import 'package:dep/d.dart';\nconst a = 1 ~/ k;\n";
+        final dep = Directory(p.join(tmp.path, 'dep_edited$fine'))
+          ..createSync();
+        final RequestTarget t = target('edited_$fine')
+          ..summaries.add(p.join(dep.path, 'dep.sum'))
+          ..digests.add(p.join(dep.path, 'dep.digest'))
+          ..files['u.dart'] = user;
+        final cache = AnalysisCache(
+          maxBytes: 64 << 20,
+          sessionMinFiles: 1,
+          storeMinInputs: 0,
+          fineDependencies: fine,
+        );
+        addTearDown(cache.clear);
+        for (final (String type, String from, bool wrong) in [
+          ('A Function<T>(T)', 'a.dart', false),
+          // The same words, but another class.
+          ('A Function<T>(T)', 'b.dart', true),
+          // Other words, but the same class.
+          ('Object Function<T>(T)', 'a.dart', false),
+          ('Function<T>(T, Object)', 'a.dart', true),
+        ]) {
+          await summarizeLibraries(dep, library(type, from));
+          final RequestRun r = await runBoth(t, cache);
+          expect(r.printed.contains('u.dart:2:'), wrong, reason: r.printed);
+          expect(r.timing, isNot(contains('again=')));
+        }
+      });
+    }
 
     for (final fine in [false, true]) {
       test('a new worker finds a wrong constant where it stands '
@@ -3432,7 +3536,11 @@ set h(@A(X(43)) int i) {}
           'c.dart':
               'Future<int> f() async => $body;\n'
               'const c = await f();\n',
-          'd.dart': 'int d() => 1;\n',
+          // Evaluates the constant of d.dart before that is checked.
+          'c1.dart': "import 'd.dart';\nconst c1 = d;\nint g() => $body;\n",
+          'd.dart':
+              'class D {\n  final Object? o;\n  const D([this.o = D()]);\n}\n'
+              'const d = D();\nint f() => $body;\n',
         };
         final RequestTarget t = target('stands_$fine');
         addTearDown(() => slotInstanceForTesting = null);
@@ -3447,7 +3555,12 @@ set h(@A(X(43)) int i) {}
             disk: DiskTier(p.join(tmp.path, 'stands$fine'), maxBytes: 64 << 20),
           );
           final RequestRun r = await runBoth(t, cache);
-          for (final place in ['a.dart:4:11', 'b.dart:5:15', 'c.dart:2:11']) {
+          for (final place in [
+            'a.dart:4:11',
+            'b.dart:5:15',
+            'c.dart:2:11',
+            'd.dart:3:9',
+          ]) {
             expect(r.printed, contains(place));
           }
           // Else it found nothing to read back.
@@ -3461,10 +3574,10 @@ set h(@A(X(43)) int i) {}
     for (final fine in [false, true]) {
       test('random constants are found the same again by a new worker '
           '(fine-grained dependencies: $fine)', () async {
-        final random = Random(1);
+        final random = Random(4);
         final List<String> places = [
           for (var i = 0; i < 40; i++)
-            _constantPlaces[i % _constantPlaces.length].replaceFirst(
+            _constantPlaces[i % _constantPlaces.length].replaceAll(
               '#',
               _randomConstant(random),
             ),
@@ -3489,7 +3602,7 @@ set h(@A(X(43)) int i) {}
           ..createSync();
         await summarizeLibraries(dep, libraries);
         String user(String at, int i) =>
-            "import '${at}x$i.dart';\nfinal d = c;\n";
+            "import '${at}x$i.dart';\n${i.isEven ? 'final' : 'const'} d = c;\n";
         final RequestTarget own = target('random_own_$fine')
           ..files.addAll(libraries);
         final RequestTarget other = target('random_user_$fine')
@@ -3518,6 +3631,8 @@ set h(@A(X(43)) int i) {}
             );
             final RequestRun r = await runBoth(t, cache);
             expect(r.printed, isNot(contains('analyzer failed')));
+            // Nor may it have failed with the store and been right without.
+            expect(r.timing, isNot(contains('again=')));
           }
           await cache.store.disk!.flush();
           await cache.clear();

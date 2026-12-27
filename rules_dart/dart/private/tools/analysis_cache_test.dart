@@ -19,7 +19,7 @@ import 'lib/worker_timing.dart';
 
 final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
 
-/// Constants the analyzer cannot read back, in a library that imports `X` twice.
+/// What the analyzer cannot read back of a constant, in a library that imports `X` twice.
 const _unreadConstants = {
   'an ambiguous call': 'const Object c = X(1);',
   'an ambiguous call before a dot': 'const Object c = X(1).i;',
@@ -30,6 +30,12 @@ const _unreadConstants = {
       'class C {\n  final int i;\n'
       '  const C([this.i = (await f()).sign]) : assert(i == 1);\n}\n'
       'const Object c = C();',
+  'an await two constants share':
+      '@X(await f())\nconst Object c = 1, other = 2;',
+  'a function type with type parameters':
+      'const Object c = <int Function<T>(T)>[];',
+  'a function type with such a parameter':
+      'const Object c = <int Function(int g<T>(T a))>[];',
 };
 
 /// A package with [constant] in one library, which another uses.
