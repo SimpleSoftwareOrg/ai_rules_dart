@@ -107,7 +107,7 @@ if [ "$PERF" = 1 ]; then
     [ "$top" -lt "$host_cpus" ] || die "--perf-cpuset names CPU $top but this host has $host_cpus CPUs"
 fi
 [ "$(id -u)" -ne 0 ] || die "run as the host user, not root: the image user must own the state directory"
-for t in docker python3 sudo systemctl; do command -v "$t" >/dev/null 2>&1 || die "$t is not installed or not on PATH"; done
+for t in docker python3 curl sudo systemctl; do command -v "$t" >/dev/null 2>&1 || die "$t is not installed or not on PATH"; done
 userns="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)"
 [ "$userns" = 0 ] || die "kernel.apparmor_restrict_unprivileged_userns is $userns; set it to 0 (see README, Host requirements)"
 python3 pins.py check >/dev/null || die "pins.json is not usable; see the error above"

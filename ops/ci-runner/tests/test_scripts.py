@@ -30,10 +30,57 @@ def fake_meminfo(avail_gb):
 PLENTY_MEM = fake_meminfo(64)
 
 
+def fake_proc():
+    """A /proc with a quiet disk: the warm-up's pressure check must not read the test host."""
+    d = Path(tempfile.mkdtemp())
+    atexit.register(shutil.rmtree, str(d), True)
+    (d / "pressure").mkdir()
+    (d / "pressure" / "io").write_text("some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
+    return str(d)
+
+
+QUIET_PROC = fake_proc()
+
+
+def fake_cache_curl(directory):
+    """A `curl` that is the remote cache: it answers cache_probe.py's two calls. FAKE_CACHE names a file whose text is
+    the server's state, read on every call: ok (also: no file), down, blip (down once), refuse (no write is taken) or forget."""
+    (directory / "curl").write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, pathlib, sys\n"
+        f"sys.path.insert(0, {str(OPS)!r})\n"
+        "sys.dont_write_bytecode = True\n"
+        "from cache_probe import field, fields, varint\n"
+        "args = sys.argv[1:]\n"
+        "opt = lambda name: pathlib.Path(args[args.index(name) + 1])\n"
+        "state = pathlib.Path(os.environ.get('FAKE_CACHE', '/nonexistent'))\n"
+        "mode = state.read_text().strip() if state.exists() else 'ok'\n"
+        "if mode == 'blip':\n"
+        "    state.write_text('ok\\n')\n"
+        "if mode in ('down', 'blip'):\n"
+        "    sys.exit('curl: (7) Failed to connect')\n"
+        "request = fields(sys.stdin.buffer.read()[5:])\n"
+        "assert request[1] == [b'aird']\n"
+        f"store = pathlib.Path({str(directory / 'blobs')!r})\n"
+        "if args[-1].endswith('/BatchUpdateBlobs'):\n"
+        "    blob = fields(request[2][0])\n"
+        "    if mode != 'refuse':\n"
+        "        store.write_bytes(blob[2][0])\n"
+        "    status = varint(1 << 3) + varint(8) if mode == 'refuse' else b''\n"
+        "    reply = field(1, field(1, blob[1][0]) + field(2, status))\n"
+        "else:\n"
+        "    data = b'' if mode == 'forget' else store.read_bytes()\n"
+        "    reply = field(1, field(1, request[2][0]) + field(2, data) + field(3, b''))\n"
+        "opt('-D').write_text('HTTP/2 200\\n\\ngrpc-status: 0\\n')\n"
+        "opt('-o').write_bytes(b'\\0' + len(reply).to_bytes(4, 'big') + reply)\n")
+    (directory / "curl").chmod(0o755)
+
+
 def sh(cmd, env=None, **kw):
     # The disk and memory gates measure the machine the tests run on: pinned to fixed numbers unless a test sets them.
     full = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "AIRD_SEED_MIN_FREE_MB": "0", "AIRD_WARM_MIN_FREE_GB": "0",
-            "AIRD_WARM_MEMINFO": PLENTY_MEM, "AIRD_WARM_NOW": "1200"}
+            "AIRD_WARM_MEMINFO": PLENTY_MEM, "AIRD_WARM_NOW": "1200", "AIRD_WARM_PROC": QUIET_PROC,
+            "AIRD_WARM_STOP_FREE_GB": "0"}
     full.update(env or {})
     return subprocess.run(cmd, env=full, capture_output=True, text=True, **kw)
 
@@ -835,6 +882,7 @@ class WarmPublishTest(unittest.TestCase):
         fake.mkdir()
         (fake / "docker").write_text(
             "#!/usr/bin/env bash\n"
+            'case "$*" in "volume ls"*aird-warm-work*|"volume rm"*|"ps "*|"rm "*) exit 0;; esac\n'
             'if [ "$1" = volume ]; then [ -z "${FAKE_VOLUME_FAIL:-}" ] || exit 1; [ "$2" = ls ] && { [ -z "${FAKE_VOLUME_OPTS:-}" ] || echo aird-repos-job; exit 0; };'
             ' echo "${FAKE_VOLUME_OPTS:-}"; exit 0; fi\n'
             '[ -z "${FAKE_LOG:-}" ] || echo "$@" >> "$FAKE_LOG"\n'
@@ -843,6 +891,7 @@ class WarmPublishTest(unittest.TestCase):
             " esac; done\n"
             'exit "${FAKE_RC:-0}"\n')
         (fake / "docker").chmod(0o755)
+        fake_cache_curl(fake)
         self.fake = fake
 
     def warm(self, rc, **extra):
@@ -887,10 +936,10 @@ class WarmPublishTest(unittest.TestCase):
         # The zone is named (the perf timers name it too), a missed run is not made up at boot, the container dies with
         # the script, and the inner timeout ends the run before systemd does.
         self.assertNotRegex(timer, r"(?m)^Persistent=true")
-        self.assertIn("ExecStopPost=-/usr/bin/docker kill aird-warm", service)
+        self.assertIn("ExecStopPost=-/usr/bin/docker rm -f -v aird-warm", service)
         script = (OPS / "warm_cache.sh").read_text()
         self.assertIn("docker run --rm --init --name", script)
-        self.assertIn("trap 'docker kill \"$name\"", script)
+        self.assertIn("trap cleanup EXIT", script)
         inner = int(re.search(r"timeout --kill-after=(\d+) (\d+) ", script).group(2))
         grace = int(re.search(r"timeout --kill-after=(\d+) ", script).group(1))
         self.assertLess(inner + grace, int(timeout.group(1)) * 3600, "the inner timeout must end the run before the unit's")

@@ -36,7 +36,8 @@
 # job (mode ro or warm) without it fails with ::error::. Every cold path adds a line to $GITHUB_STEP_SUMMARY.
 #
 # If the cache endpoint does not answer a TCP connect within 5 s, no cache flag is written, the job runs cold and
-# a ::warning:: names the endpoint. `--remote_local_fallback` covers a cache that fails later.
+# a ::warning:: names the endpoint. `--remote_local_fallback` covers a cache that fails later. The host's warm-up
+# (AIRD_CACHE_MODE=warm) ends with exit 69 instead: a cold warm-up fills nothing.
 set -euo pipefail
 
 module="${1:?usage: ci_remote_cache.sh <rules_dart|rules_flutter>}"
@@ -180,6 +181,12 @@ port="${endpoint##*:}"
 # shellcheck disable=SC2016  # $1 and $2 belong to the inner shell
 if ! timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port" 2>/dev/null; then
     strip_block
+    if [ "${AIRD_CACHE_MODE:-}" = warm ]; then
+        # The host's warm-up exists to fill the cache: running cold would only load the machine (ops/ci-runner).
+        echo "::error::ci_remote_cache.sh: remote cache ${endpoint} does not answer; the warm-up ends here"
+        summary "Remote cache: NOT USED, ${endpoint} did not answer a TCP connect within 5 s; the warm-up ended"
+        exit 69
+    fi
     echo "::warning::ci_remote_cache.sh: remote cache ${endpoint} does not answer; this job runs without it (cold)"
     summary "Remote cache: NOT USED, ${endpoint} did not answer a TCP connect within 5 s; this job ran cold"
     exit 0

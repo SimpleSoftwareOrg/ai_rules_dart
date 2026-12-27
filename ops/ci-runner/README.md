@@ -17,7 +17,7 @@ repository settings or edits a workflow**: the manager does those steps (below).
 | `install.sh`, `systemd/*` | host installer and units: N slots, firewall, weekly maintenance, nightly warm-up |
 | `cache/` | the dedicated NativeLink cache (`server.json5`, `install_cache.sh`): port 47093, instance `aird`, 40 GB |
 | `maintain.sh` | weekly image rebuild and prune |
-| `warm_cache.sh`, `warm_in_container.sh`, `publish_seed.sh`, `dedupe_seed.py`, `sweep_overlays.sh` | CI-16: run the main workloads with cache upload on; CI-NET: publish the repository-cache seed |
+| `warm_cache.sh`, `cache_probe.py`, `warm_in_container.sh`, `publish_seed.sh`, `dedupe_seed.py`, `sweep_overlays.sh` | CI-16: run the main workloads with cache upload on; CI-NET: publish the repository-cache seed |
 | `SECURITY.md` | CI-13: the security model, with the settings the owner must make |
 | `tests/` | offline tests: `python3 -m unittest discover -s ops/ci-runner/tests -p 'test_*.py'` |
 
@@ -91,6 +91,7 @@ the warm remote cache (CI-17) and an unloaded host are what should change that.
 (`slot.py --cache-endpoint`, which starts each job container with `-e AIRD_CACHE_ENDPOINT=HOST:PORT`; the actions runner
 passes its environment to every step) and the warm-up unit (`Environment=AIRD_CACHE_ENDPOINT=`). `ci_remote_cache.sh` has
 no default address: without the variable a job runs cold with a `::warning::`, and `warm_cache.sh` refuses to start.
+The warm-up also refuses a server that does not take writes (below).
 
 ## Downloads (CI-NET)
 
@@ -113,7 +114,7 @@ things changed, both in `.github/scripts/ci_remote_cache.sh` (Xeon runners only,
   711), and `ci_remote_cache.sh` proves the overlay writable before Bazel starts (`::error::`, exit 1). A slot with
   no seed passes `AIRD_REPO_OVERLAY_MISSING=1`, and the job prints `::warning::` and a COLD line in its summary; a
   seed older than `AIRD_SEED_MAX_AGE_DAYS` (3) does the same (STALE SEED), because the warm-up skips itself below 16 GB
-  available memory or `AIRD_WARM_MIN_FREE_GB` (45) free disk. At start a slot removes the volumes and directories of
+  available memory or `AIRD_WARM_MIN_FREE_GB` (90) free disk. At start a slot removes the volumes and directories of
   its own earlier jobs (`<slot>-*`); the weekly `sweep_overlays.sh` (from `maintain.sh`) removes any older than the
   longest job plus an hour, never a younger one (a volume removed between `docker volume create` and `docker run`
   would be replaced by an empty plain volume, and the job would run cold without a word). A volume that cannot be
@@ -185,7 +186,51 @@ hosted) and wait for the remote cache (CI-17); `free-disk`, Docker, Windows and 
 later that has a `free-disk`, swap or KVM-udev step needs `if: runner.environment == 'github-hosted'` on a step the
 shim does not answer.
 
-**The nightly warm-up** (`aird-ci-warm.timer`, `warm_cache.sh`) starts at 23:30 EET (up to 15 minutes later), runs in a container pinned to CPUs 46-55 with 16 GB (`AIRD_WARM_CPUSET`, `AIRD_WARM_CPUS`, `AIRD_WARM_MEMORY` in the unit change that; an empty `AIRD_WARM_CPUSET` leaves it unpinned) and the unit's `TimeoutStartSec=2h` ends it before the 02:00 perf61k window. It ran 74+ minutes at 12 unpinned CPUs / 24 GB, which collided with the window and with the PR slots. A killed run publishes nothing (the old seed stays). `tests/test_scripts.py` pins the flags and that the timer plus timeout end before 02:00.
+**The nightly warm-up** (`aird-ci-warm.timer`, `warm_cache.sh`) starts at 23:30 EET (up to 15 minutes later), runs in a container pinned to CPUs 46-55 with 16 GB (`AIRD_WARM_CPUSET`, `AIRD_WARM_CPUS`, `AIRD_WARM_MEMORY` in the unit change that; an empty `AIRD_WARM_CPUSET` leaves it unpinned) and the unit's `TimeoutStartSec=2h` ends it before the 02:00 perf61k window. What else ends it: the next section. It ran 74+ minutes at 12 unpinned CPUs / 24 GB, which collided with the window and with the PR slots. A killed run publishes nothing (the old seed stays). `tests/test_scripts.py` pins the flags and that the timer plus timeout end before 02:00.
+
+### The nightly warm-up gives way
+
+The warm-up is the least urgent work on a shared host. `warm_cache.sh` (settings are environment variables; set them
+with `Environment=` in the unit):
+
+| What | When | Setting (default) | Exit |
+|---|---|---|---|
+| The remote cache takes writes: `cache_probe.py` stores a new blob and reads it back | before the start; then every 60 s, three failures in a row end the run | `AIRD_WARM_CACHE_CHECK_SECONDS` (60) | 69 |
+| The remote cache answers a TCP connect (`ci_remote_cache.sh`, inside the container, through the firewall) | before each of the two modules | | 69 |
+| Free space on the state directory's disk and on docker's: enough to start | before the start | `AIRD_WARM_MIN_FREE_GB` (90) | 0, skipped |
+| the same: not below the floor | every 15 s, the publishing of the seed included | `AIRD_WARM_STOP_FREE_GB` (30) | 75 |
+| Disk pressure, `some avg60` of `/proc/pressure/io` | before the start | `AIRD_WARM_MAX_IO_PRESSURE` (40) | 0, skipped |
+| the same, without a break for this long | every 15 s, the publishing included | `AIRD_WARM_IO_PRESSURE_SECONDS` (180) | 75 |
+| Bytes the container has written to disk (`wbytes` of its cgroup's `io.stat`); also ends a run where this cannot be read | every 15 s (`AIRD_WARM_CHECK_SECONDS`) | `AIRD_WARM_MAX_WRITE_GB` (150) | 75 |
+
+A run that ends early publishes nothing and removes its unfinished seed; the previous seed stays. However the script
+ends (done, a failure, the time limit, TERM, INT, HUP), it removes the container `aird-warm` and the volume
+`aird-warm-work`. A script that is killed outright cannot: the unit's `ExecStopPost=` lines do it then, and the next
+run does it before it starts.
+
+Why these limits:
+
+- **90 GB to start, 30 GB floor.** The 30 GB stay for the job slots and the other users of the disk. The 60 GB above
+  them are an estimate of what a run needs: the new seed was 38 GB before deduplication (27 December 2026), and the
+  container's own files come on top. No healthy run's peak has been measured; the floor ends a run that needs more.
+- **Pressure 40 % for 3 minutes.** `some` counts the time in which at least one task waited for the disk. One look at
+  the two hosts while other work ran showed less than 4 %. `full` would need every task to wait at once, which a busy host with many
+  cores hardly shows. The 3 minutes let a burst (a checkout, the unpacking of an SDK) pass.
+- **150 GB written.** A runaway bound, not a budget: far above the 38 GB seed and the 43 GB of the run of issue 1713
+  together. Each run prints what it wrote (`the container wrote N GB`); lower the limit once healthy runs show the figure.
+  The bytes of the deduplication and pruning of the seed are written by the host and not counted.
+
+How it gives way: the script and everything it starts on the host, and everything in the container, run in the idle I/O
+class (`ionice -c 3`); the host side also runs at nice 19, and the container has `--cpu-shares 2` (`cpu.weight` 1,
+against 100 for another container). Limits of this:
+
+- The idle class orders the requests a process issues itself (reads, direct and synchronous writes) under the
+  `mq-deadline` scheduler of the two hosts. Buffered writes reach the disk from the kernel later and without the class,
+  so a flood of them is not slowed: the pressure, space and byte limits are what end it.
+- There is no I/O weight: `io.weight` and `docker --blkio-weight` work only with the BFQ scheduler or with `io.cost`
+  configured, and the hosts have neither.
+- The CPU weight is relative to the container's neighbours in `system.slice` (other containers and services), not to
+  processes of logged-in users.
 
 ## The perf61k night slot (PERF-GATE-61k-b)
 

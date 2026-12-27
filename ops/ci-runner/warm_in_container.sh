@@ -19,7 +19,7 @@ workspaces="$(yq -r '.jobs.e2e-linux-small.steps[].run // ""' "$dir/.github/work
     || { echo "warm: cannot read the e2e-linux-small workspaces from flutter-ci.yaml" >&2; exit 1; }
 
 # --- rules_dart ---
-AIRD_CACHE_MODE=warm "$dir/.github/scripts/ci_remote_cache.sh" rules_dart || exit 1
+AIRD_CACHE_MODE=warm "$dir/.github/scripts/ci_remote_cache.sh" rules_dart || exit $?
 ws="$dir/rules_dart"
 runner_base="$HOME/.aird-warm/_e2e_runner"
 ( cd "$ws/tools" && bazel --output_base="$runner_base" build //e2e_runner:e2e_runner ) > "$report/dart_e2e_runner.log" 2>&1 \
@@ -37,7 +37,7 @@ done <<< "$folders"
 ( cd "$ws/tools" && bazel --output_base="$runner_base" shutdown ) > /dev/null 2>&1 || echo "warm: bazel shutdown failed for the e2e runner server" >&2
 
 # --- rules_flutter ---
-AIRD_CACHE_MODE=warm "$dir/.github/scripts/ci_remote_cache.sh" rules_flutter || exit 1
+AIRD_CACHE_MODE=warm "$dir/.github/scripts/ci_remote_cache.sh" rules_flutter || exit $?
 ws="$dir/rules_flutter"
 while IFS= read -r w; do
     [ -n "$w" ] || continue
