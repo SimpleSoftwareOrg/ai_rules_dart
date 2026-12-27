@@ -288,6 +288,7 @@ dart_test(
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
+        "@ext_pub_deps//:crypto",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
     ],
