@@ -1664,6 +1664,9 @@ Both run as persistent workers that keep state between requests:
   before. With the default limits that was between 7 and 9 MB of source for the
   package that took the most memory for its size, and above 26 MB for sources of
   the Dart compiler.
+  From 8 MB of source on, the old state of the module goes before that compile, so
+  that the worker does not hold both; `--free-old-state-from-mb=N` in a
+  `--worker_extra_flag` sets another size.
   A second change without an edit between starts over as above.
   An error is always that of a compile of the whole
   module: when the compile of what changed reports one, the worker compiles

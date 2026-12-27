@@ -108,6 +108,7 @@ const _memoryFlags = {
   '--keep-module-min-sources',
   '--keep-edited-min-sources',
   '--keep-large-from-first',
+  '--free-old-state-from-mb',
 };
 
 final _plainText = RegExp(r'^[ -~]+$');
