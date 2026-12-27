@@ -198,6 +198,39 @@ void main() {
     expect(sentDigest(utf8.encode('${hex}0f')), isNull);
   });
 
+  group('isAsSent', () {
+    final Uint8List bytes = utf8.encode('abc');
+    const digest =
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+
+    test('is true for the SHA-256 of the bytes, as text', () {
+      expect(isAsSent(utf8.encode(digest), bytes), isTrue);
+    });
+
+    test('is false for another digest, and for what is none', () {
+      for (final String sent in [
+        '',
+        digest.substring(1),
+        '${digest}0',
+        digest.replaceFirst('b', 'c'),
+        '${digest.substring(0, 63)}e',
+        '${digest.substring(0, 62)}bd',
+        'x' * 64,
+      ]) {
+        expect(isAsSent(utf8.encode(sent), bytes), isFalse, reason: sent);
+      }
+      expect(isAsSent(null, bytes), isFalse);
+      expect(isAsSent(sha256Of(bytes), bytes), isFalse);
+    });
+
+    test('has an exception for the paths that only Bazel writes to', () {
+      expect(isBazelOutput('bazel-out/k8-fastbuild/bin/a.kmod/x'), isTrue);
+      for (final path in ['lib/bazel-out/a', 'bazel-outer/a', '/bazel-out/a']) {
+        expect(isBazelOutput(path), isFalse, reason: path);
+      }
+    });
+  });
+
   group('worker codec', () {
     test('round-trips arguments, inputs, and the request id', () {
       final Uint8List payload = _encodeRequest(

@@ -59,11 +59,13 @@
 // request declares, so a compile cannot read a file Bazel does not track.
 //
 // With `--persistent_worker` this is a Bazel persistent worker. It keeps the
-// front end's state between requests: the platform, and each dependency
-// outline by the digest Bazel sent. The front end compiles one module at a
-// time, so the worker is not multiplexed. The state of the last two targets
-// and environments stays loaded, within two memory budgets, each checked
-// after a request:
+// front end's state between requests: the platform, and each dependency outline
+// by the digest Bazel sent. A file may be saved after Bazel looked at it and
+// before the worker reads it, so the worker hashes the sources it reads for a
+// module it keeps: when a digest is another one, it answers and drops the state
+// it used. The front end compiles one module at a time, so the worker is not
+// multiplexed. The state of the last two targets and environments stays loaded,
+// within two memory budgets, each checked after a request:
 //
 //  * over `--evict-others-above-mb=N` megabytes, the worker drops the states
 //    of the other targets and environments and idle kept modules, never the
@@ -175,6 +177,7 @@ import 'module_lru.dart';
 import 'module_outline.dart';
 import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
+import 'named_files.dart';
 import 'package_config.dart' show materializePackageConfig;
 
 const _tool = 'module_compiler';
@@ -1014,9 +1017,10 @@ Uri _collapseSlashes(Uri uri) {
 
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
-  _DeclaredFileSystem(this.declared);
+  _DeclaredFileSystem(this.declared, this.named);
 
   final Set<Uri> declared;
+  final NamedFiles named;
   final Set<Uri> read = {};
 
   /// Files that exist in memory only (the kernels of a seed).
@@ -1030,8 +1034,59 @@ class _DeclaredFileSystem implements FileSystem {
     }
     if (!declared.contains(canonical)) return MissingFileSystemEntity(uri);
     read.add(canonical);
-    return fe.StandardFileSystem.instance.entityForUri(canonical);
+    final FileSystemEntity entity = fe.StandardFileSystem.instance.entityForUri(
+      canonical,
+    );
+    return named.digests.containsKey(canonical)
+        ? _NamedEntity(entity, (bytes) => named.check(canonical, bytes))
+        : entity;
   }
+}
+
+/// Shows [_check] all that is read of [_entity], and null when it is not there.
+class _NamedEntity implements FileSystemEntity {
+  _NamedEntity(this._entity, this._check);
+
+  final FileSystemEntity _entity;
+  final void Function(Uint8List? bytes) _check;
+
+  Future<bool> _found(Future<bool> exists) async {
+    final bool found = await exists;
+    if (!found) _check(null);
+    return found;
+  }
+
+  Future<Uint8List> _checked(Future<Uint8List> Function() read) async {
+    final Uint8List bytes;
+    try {
+      bytes = await read();
+    } on Object {
+      _check(null);
+      rethrow;
+    }
+    _check(bytes);
+    return bytes;
+  }
+
+  @override
+  Uri get uri => _entity.uri;
+
+  @override
+  Future<bool> exists() => _found(_entity.exists());
+
+  @override
+  Future<bool> existsAsyncIfPossible() =>
+      _found(_entity.existsAsyncIfPossible());
+
+  @override
+  Future<Uint8List> readAsBytes() => _checked(_entity.readAsBytes);
+
+  @override
+  Future<Uint8List> readAsBytesAsyncIfPossible() =>
+      _checked(_entity.readAsBytesAsyncIfPossible);
+
+  @override
+  Future<String> readAsString() async => utf8.decode(await readAsBytes());
 }
 
 class _MemoryEntity implements FileSystemEntity {
@@ -1372,6 +1427,13 @@ class Compiler {
   /// The module of the request being compiled, when the worker keeps it.
   String? _moduleInUse;
 
+  /// The files of the request being compiled that the worker may keep something
+  /// of. Empty between requests: a kept state holds its last file system.
+  final NamedFiles _named = NamedFiles();
+
+  /// The `--output` of the request being compiled.
+  String? _output;
+
   /// What the compiles of the request being compiled read of the
   /// environment (see `module_env.dart`).
   EnvReads _envReads = EnvReads();
@@ -1442,7 +1504,11 @@ class Compiler {
     }
     final Uint8List bytes = File(path).readAsBytesSync();
     final index = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    _indexes.put(key, index, _indexCost(bytes.length));
+    if (isBazelOutput(path) || hasDigest(bytes, digest)) {
+      _indexes.put(key, index, _indexCost(bytes.length));
+    } else {
+      _named.late.add(path);
+    }
     return (index: index, key: key);
   }
 
@@ -1469,13 +1535,15 @@ class Compiler {
     final WorkerTiming? timing = _timing = this.timing
         ? WorkerTiming(_tool)
         : null;
-    _stateKey = _rssMbForTest = _moduleInUse = null;
+    _stateKey = _rssMbForTest = _moduleInUse = _output = null;
     _editsKept = false;
     var code = 1;
     try {
       return code = await _compileOnce(rawArgs, digests, log);
     } finally {
       _requests++;
+      if (_named.late.isNotEmpty) _forgetLate(_named.late);
+      _named.clear();
       // Not only after an edit of one of them: a small package edited between
       // two large ones must not cost them their states.
       final bool holdsEdited = _edited.any(_modules.contains);
@@ -1600,6 +1668,21 @@ class Compiler {
     }
   }
 
+  /// Drops what the request that ended made of [late] files: the state it used,
+  /// and what it found out about keeping the module.
+  void _forgetLate(Set<String> late) {
+    final String first = late.reduce((a, b) => a.compareTo(b) < 0 ? a : b);
+    _timing?.fact('late', late.length);
+    if (_stateKey case final String key) {
+      _dropUsed(
+        key,
+        'late: a file was saved after Bazel looked at it, or its digest is no '
+        'SHA-256, so nothing made of it was kept ($first)',
+      );
+    }
+    _unkeepable.remove(_output);
+  }
+
   /// Drops the state the request being compiled used: its kept module's, or
   /// the shared state of [key].
   void _dropUsed(String key, String reason) {
@@ -1666,6 +1749,7 @@ class Compiler {
       _timing?.subject = request.label.isNotEmpty
           ? request.label
           : '${request.output}';
+      _output = request.output;
       final String key = _stateKey = request.stateKey;
       _rssMbForTest = request.rssMbForTest;
       final List<String> served = [...?_served[key]];
@@ -2047,7 +2131,7 @@ class Compiler {
     _timing
       ?..fact('state', 'module-kept')
       ..fact('again', 'error');
-    if (code == 0) {
+    if (code == 0 && _named.late.isEmpty) {
       final List<String> sorted = codes.toList()..sort();
       stderr.writeln(
         '$_tool: ${request.label.isEmpty ? request.output : request.label}: '
@@ -2235,7 +2319,16 @@ class Compiler {
     final List<Uri> outlines = [
       for (final String path in outlinePaths) _fileUri(path, base),
     ];
-    final files = _DeclaredFileSystem(declared);
+    final files = _DeclaredFileSystem(declared, _named);
+    // Not the platform: it is a file of the SDK, which does not change during a
+    // build, and larger than most modules.
+    if (persistent) {
+      for (final (int i, Uri dill) in outlines.indexed) {
+        if (!isBazelOutput(outlinePaths[i])) {
+          _named.digests[_collapseSlashes(dill)] = inputDigests[dill]!;
+        }
+      }
+    }
     // A staged source comes first, as the copy its own module compiled from.
     FileSystem fileSystem = MultiRootFileSystem(r.scheme, [
       ...stagedRoots,
@@ -2322,10 +2415,15 @@ class Compiler {
     }
 
     if (moduleId != null) {
-      sourceDigests = {
-        for (final String path in r.inputSources)
-          _posix(path): _hex(_digest(path, digests)),
-      };
+      // Only here: the shared state reads every source of a request again.
+      sourceDigests = {};
+      for (final String path in r.inputSources) {
+        final List<int> digest = _digest(path, digests);
+        sourceDigests[_posix(path)] = _hex(digest);
+        if (persistent) {
+          _named.digests[_collapseSlashes(_fileUri(path, base))] = digest;
+        }
+      }
       LruEntry<_ModuleState>? taken = _modules.take(moduleId);
       _ModuleState? previous = taken?.value;
       moduleBytes = taken?.bytes ?? 0;
@@ -3472,7 +3570,9 @@ class Compiler {
           '${_modules.length}/${_modules.totalBytes >> 20}MB',
         );
       }
-      timing?.lap('write');
+      timing
+        ?..lap('write')
+        ..fact('hashed', _named.hashed);
       return 0;
     }
   }

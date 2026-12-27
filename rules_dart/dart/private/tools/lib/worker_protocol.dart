@@ -334,6 +334,36 @@ int _hexDigit(int c) {
   return -1;
 }
 
+/// Whether [bytes], read from an input, are what Bazel named by the digest it
+/// [sent]: 64 hexadecimal digits of SHA-256, as text.
+///
+/// Bazel looks at a file before a worker reads it, and a file may be saved in
+/// between. A worker answers with what it read, but keeps nothing that holds
+/// those bytes under a digest that is not theirs: once the file is put back,
+/// the digest is right again and what was kept is not. No digest, or one of
+/// another function, says nothing of the bytes: that is false too.
+bool isAsSent(Uint8List? sent, Uint8List bytes) {
+  final Uint8List? digest = sentDigest(sent);
+  if (digest == null) return false;
+  final Uint8List read = sha256Of(bytes);
+  for (var i = 0; i < digest.length; i++) {
+    if (digest[i] != read[i]) return false;
+  }
+  return true;
+}
+
+/// Whether [path] is an output of an action. Nobody edits it, and to hash it
+/// would cost more than most of what is done with an outline or a kernel, so
+/// what a worker reads of these there is taken to have the digest it was sent.
+///
+/// That holds while Bazel waits for the answer. A worker that goes on with a
+/// request that Bazel gave up (a stopped build with `--worker_sandboxing`, the
+/// slower branch of dynamic execution) may read what the next build writes.
+///
+/// It does not hold for sources: one below `bazel-out` may be a link to a file
+/// that somebody edits.
+bool isBazelOutput(String path) => path.startsWith('bazel-out/');
+
 // ---------------------------------------------------------------------------
 // Bazel worker protocol (`blaze.worker.WorkRequest` / `WorkResponse`)
 // ---------------------------------------------------------------------------
