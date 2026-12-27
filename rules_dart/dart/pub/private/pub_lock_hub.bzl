@@ -20,6 +20,7 @@ _RUNNER_SOURCES = {
     "build_runner/lib/declared_paths.dart": Label("//dart/build_runner:runner/declared_paths.dart"),
     "build_runner/lib/primary_const.dart": Label("//dart/private/tools:primary_const.dart"),
     "build_runner/lib/runner.dart": Label("//dart/build_runner:runner/lib/runner.dart"),
+    "build_runner/lib/worker_protocol.dart": Label("//dart/private/tools:lib/worker_protocol.dart"),
 }
 
 # The runner's `lib/analysis.dart` and what it needs of the analyzer, by whether

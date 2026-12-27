@@ -73,8 +73,12 @@ dart_binary(
             "SDK_SUMMARY": "$(rlocationpath @%s//build_runner:sdk_summary)" % hub,
         },
         main = main,
+        # On Windows its cases take longer together than one test may.
+        shard_count = 4 if main == "kept_state_test.dart" else None,
         deps = [
+            "@pub_deps//:crypto",
             "@pub_deps//:test",
+            "@pub_deps//build_runner:runner_lib",
             "@rules_dart//dart/runfiles",
         ],
     )
@@ -111,6 +115,7 @@ dart_test(
     },
     main = "package_on_disk_test.dart",
     deps = [
+        "@pub_deps//:crypto",
         "@pub_deps//:path",
         "@pub_deps//:test",
         "@rules_dart//dart/runfiles",

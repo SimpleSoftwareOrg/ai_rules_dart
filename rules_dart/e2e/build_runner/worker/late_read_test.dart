@@ -62,17 +62,12 @@ void main(List<String> arguments) {
         final kept = await ask();
         final fresh = await replay.askFresh();
         expect(fresh.exitCode, 0, reason: fresh.log);
-        // This worker still has the fault. With its cure all outputs are equal.
-        expect(_generated(kept), isNot(_generated(fresh)));
+        expect(kept.exitCode, 0, reason: kept.log);
+        expect(kept.outputs, fresh.outputs, reason: kept.log);
       }
       await replay.close();
     });
   }
 }
-
-/// What was generated for [_model], which is not edited.
-String _generated(Answer answer) => answer.outputs.entries
-    .singleWhere((output) => output.key.endsWith('/model.g.dart'))
-    .value;
 
 String _comment(String path) => path.endsWith('.dart') ? '//' : '#';

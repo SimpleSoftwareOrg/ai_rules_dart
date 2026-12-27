@@ -251,6 +251,7 @@ _RUNNER_DEPS = [
     "build",
     "build_runner",
     "built_collection",
+    "crypto",
     "glob",
     "logging",
     "package_config",
