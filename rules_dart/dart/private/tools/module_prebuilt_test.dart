@@ -169,6 +169,7 @@ const _memory = [
   '--module-kb-per-source=85',
   '--keep-module-min-sources=256',
   '--keep-edited-min-sources=0',
+  '--free-old-state-from-mb=0',
   '--keep-large-from-first',
 ];
 
