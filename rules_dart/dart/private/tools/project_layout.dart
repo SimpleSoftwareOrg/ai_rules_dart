@@ -46,6 +46,7 @@
 // This file uses `dart:io` alone, so every runner can list it in `srcs`.
 import 'dart:convert' show latin1;
 import 'dart:io';
+import 'dart:typed_data';
 
 /// The layout flag every runner accepts before its own arguments.
 const String layoutFlag = '--layout';
@@ -151,12 +152,21 @@ final class LayoutPackage {
 
 /// One file record of the manifest.
 final class LayoutFile {
-  LayoutFile(this.path, this.shortPath, this.ownerWorkspace, this.isDirectory);
+  LayoutFile(
+    this.path,
+    this.shortPath,
+    this.ownerWorkspace,
+    this.isDirectory, {
+    this.bytes,
+  });
 
   final String path;
   final String shortPath;
   final String ownerWorkspace;
   final bool isDirectory;
+
+  /// What to stage instead of a link to [path], where the caller has read it.
+  final Uint8List? bytes;
 
   /// Whether the file is outside the main repository.
   bool get isExternal =>
@@ -257,6 +267,17 @@ final class LayoutManifest {
   final List<LayoutFile> files;
   final List<LayoutFile> own;
   final List<LayoutFile> options;
+
+  /// This manifest with [files] in place of its own.
+  LayoutManifest withFiles(List<LayoutFile> files) => LayoutManifest(
+    name: name,
+    sdkVersion: sdkVersion,
+    allPackagesNamed: allPackagesNamed,
+    packages: packages,
+    files: files,
+    own: own,
+    options: options,
+  );
 }
 
 const _versionRemedy = '''
@@ -343,9 +364,14 @@ int countManifestOwnDartFiles(String text) {
 /// carry no `--layout`). `--layout-closure <file>` is removed too, unless
 /// [keepClosure]: a tool that lists the inputs it did not read needs to name
 /// that file.
+///
+/// [narrow] may name a smaller manifest to lay out, given the whole one and the
+/// remaining arguments, or null when nothing needs the project: then none is
+/// laid out.
 ({List<String> args, String? project}) applyLayoutArgs(
   List<String> rawArgs, {
   bool keepClosure = false,
+  LayoutManifest? Function(LayoutManifest layout, List<String> args)? narrow,
 }) {
   final ({List<String> args, List<String> gen}) taken = takeLayoutGen(rawArgs);
   final List<String> args = taken.args;
@@ -365,10 +391,12 @@ int countManifestOwnDartFiles(String text) {
     throw const FormatException('`--layout` needs `--project`');
   }
   final String project = rest[projectAt + 1];
-  layOutProject(
-    LayoutManifest.parse(readLayoutText(args, manifest, gen: taken.gen)),
-    project,
+  final whole = LayoutManifest.parse(
+    readLayoutText(args, manifest, gen: taken.gen),
   );
+  final LayoutManifest? layout = narrow == null ? whole : narrow(whole, rest);
+  if (layout == null) return (args: rest, project: null);
+  layOutProject(layout, project);
   return (args: rest, project: project);
 }
 
@@ -644,7 +672,7 @@ Set<String>? layOutProject(LayoutManifest manifest, String project) {
     }
     for (final f in srcFiles) {
       if (!occupied.add(f.shortPath)) continue;
-      _link('$proj/src/${f.shortPath}', f.path);
+      _place('$proj/src/${f.shortPath}', f);
     }
   } else {
     final placed = _Placed();
@@ -706,7 +734,7 @@ Set<String>? layOutProject(LayoutManifest manifest, String project) {
       if (!seen.add(workspacePath)) continue;
       final rel = '$mangled/$workspacePath';
       extEntries.add(rel);
-      _link('$extDir/$rel', f.path);
+      _place('$extDir/$rel', f);
     }
   });
   _write(
@@ -781,6 +809,15 @@ void _write(String path, String content) {
   final file = File(path);
   file.parent.createSync(recursive: true);
   file.writeAsStringSync(content);
+}
+
+/// Stages [file] at [dest]: the bytes the caller read, or a link to it.
+void _place(String dest, LayoutFile file) {
+  final Uint8List? bytes = file.bytes;
+  if (bytes == null) return _link(dest, file.path);
+  File(dest)
+    ..parent.createSync(recursive: true)
+    ..writeAsBytesSync(bytes);
 }
 
 /// Links [link] to the input at exec path [target], by absolute path: the

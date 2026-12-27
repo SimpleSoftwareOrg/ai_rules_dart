@@ -121,39 +121,70 @@ String normalizePath(String path) {
 
 /// The SHA-256 digest of `message`, as 32 bytes.
 Uint8List sha256Of(Uint8List message) {
-  final h = [
+  final state = Uint32List.fromList(const [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, //
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-  ];
-  final int paddedLength = ((message.length + 9 + 63) ~/ 64) * 64;
-  final padded = Uint8List(paddedLength)..setRange(0, message.length, message);
-  padded[message.length] = 0x80;
+  ]);
+  final words = Uint32List(64);
+  // The whole blocks of the message, then its rest with the padding.
+  final int whole = message.length & ~63;
+  final int rest = message.length - whole;
+  _sha256Blocks(state, words, message, whole);
+  final tail = Uint8List(rest + 9 > 64 ? 128 : 64)
+    ..setRange(0, rest, message, whole);
+  tail[rest] = 0x80;
   final int bits = message.length * 8;
-  final view = ByteData.sublistView(padded);
-  view.setUint32(paddedLength - 8, bits ~/ 0x100000000);
-  view.setUint32(paddedLength - 4, bits & 0xffffffff);
+  ByteData.sublistView(tail)
+    ..setUint32(tail.length - 8, bits ~/ 0x100000000)
+    ..setUint32(tail.length - 4, bits & 0xffffffff);
+  _sha256Blocks(state, words, tail, tail.length);
+  final out = Uint8List(32);
+  final view = ByteData.sublistView(out);
+  for (var i = 0; i < 8; i++) {
+    view.setUint32(i * 4, state[i]);
+  }
+  return out;
+}
 
-  final w = List<int>.filled(64, 0);
-  for (var block = 0; block < paddedLength; block += 64) {
-    for (var i = 0; i < 16; i++) {
-      w[i] = view.getUint32(block + i * 4);
+/// Adds the first [length] bytes of [bytes], a multiple of 64, to [h].
+///
+/// A rotation of a 32-bit word is a shift of the word written twice in 64
+/// bits, so the three rotations of a sum share one doubling. Bits above the
+/// 32nd do not reach the ones below in a sum; they go when a word is stored or
+/// masked.
+void _sha256Blocks(Uint32List h, Uint32List w, Uint8List bytes, int length) {
+  final Uint32List k = _sha256K;
+  for (var block = 0; block < length; block += 64) {
+    for (var i = 0, at = block; i < 16; i++, at += 4) {
+      w[i] =
+          bytes[at] << 24 |
+          bytes[at + 1] << 16 |
+          bytes[at + 2] << 8 |
+          bytes[at + 3];
     }
     for (var i = 16; i < 64; i++) {
-      final int s0 =
-          _rotr(w[i - 15], 7) ^ _rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-      final int s1 =
-          _rotr(w[i - 2], 17) ^ _rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+      final int x = w[i - 15];
+      final int y = w[i - 2];
+      final int xx = x | x << 32;
+      final int yy = y | y << 32;
+      w[i] =
+          w[i - 16] +
+          w[i - 7] +
+          (xx >>> 7 ^ xx >>> 18 ^ x >>> 3) +
+          (yy >>> 17 ^ yy >>> 19 ^ y >>> 10);
     }
     int a = h[0], b = h[1], c = h[2], d = h[3];
     int e = h[4], f = h[5], g = h[6], hh = h[7];
     for (var i = 0; i < 64; i++) {
-      final int s1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
-      final int ch = (e & f) ^ ((~e) & g);
-      final int t1 = (hh + s1 + ch + _sha256K[i] + w[i]) & 0xffffffff;
-      final int s0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
-      final int maj = (a & b) ^ (a & c) ^ (b & c);
-      final int t2 = (s0 + maj) & 0xffffffff;
+      final int ee = e | e << 32;
+      final int t1 =
+          hh +
+          (ee >>> 6 ^ ee >>> 11 ^ ee >>> 25) +
+          (g ^ e & (f ^ g)) +
+          k[i] +
+          w[i];
+      final int aa = a | a << 32;
+      final int t2 = (aa >>> 2 ^ aa >>> 13 ^ aa >>> 22) + (a & b | c & (a | b));
       hh = g;
       g = f;
       f = e;
@@ -163,25 +194,18 @@ Uint8List sha256Of(Uint8List message) {
       b = a;
       a = (t1 + t2) & 0xffffffff;
     }
-    h[0] = (h[0] + a) & 0xffffffff;
-    h[1] = (h[1] + b) & 0xffffffff;
-    h[2] = (h[2] + c) & 0xffffffff;
-    h[3] = (h[3] + d) & 0xffffffff;
-    h[4] = (h[4] + e) & 0xffffffff;
-    h[5] = (h[5] + f) & 0xffffffff;
-    h[6] = (h[6] + g) & 0xffffffff;
-    h[7] = (h[7] + hh) & 0xffffffff;
+    h[0] += a;
+    h[1] += b;
+    h[2] += c;
+    h[3] += d;
+    h[4] += e;
+    h[5] += f;
+    h[6] += g;
+    h[7] += hh;
   }
-  final out = ByteData(32);
-  for (var i = 0; i < 8; i++) {
-    out.setUint32(i * 4, h[i]);
-  }
-  return out.buffer.asUint8List();
 }
 
-int _rotr(int x, int n) => ((x >> n) | (x << (32 - n))) & 0xffffffff;
-
-const _sha256K = <int>[
+final _sha256K = Uint32List.fromList(const [
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, //
   0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
   0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
@@ -193,7 +217,27 @@ const _sha256K = <int>[
   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
   0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-];
+]);
+
+/// The 32 bytes of a digest as Bazel sends it (64 hexadecimal digits), or null
+/// for anything else: no digest, an empty one, or one of another length.
+Uint8List? sentDigest(Uint8List? sent) {
+  if (sent == null || sent.length != 64) return null;
+  final out = Uint8List(32);
+  for (var i = 0; i < 32; i++) {
+    final int high = _hexDigit(sent[2 * i]);
+    final int low = _hexDigit(sent[2 * i + 1]);
+    if (high < 0 || low < 0) return null;
+    out[i] = high << 4 | low;
+  }
+  return out;
+}
+
+int _hexDigit(int c) {
+  if (c >= 0x30 && c <= 0x39) return c - 0x30;
+  if (c >= 0x61 && c <= 0x66) return c - 0x57;
+  return -1;
+}
 
 // ---------------------------------------------------------------------------
 // Bazel worker protocol (`blaze.worker.WorkRequest` / `WorkResponse`)

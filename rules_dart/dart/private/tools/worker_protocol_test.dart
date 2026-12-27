@@ -132,6 +132,38 @@ void main() {
         '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
       );
     });
+
+    test('is right for every length around the ends of the blocks', () {
+      // The digest of the digests, as Python's hashlib gives it.
+      final digests = BytesBuilder();
+      for (var n = 0; n <= 200; n++) {
+        digests.add(
+          sha256Of(
+            Uint8List.fromList([
+              for (var i = 0; i < n; i++) (i * 7 + n * 13) & 0xff,
+            ]),
+          ),
+        );
+      }
+      expect(
+        [
+          for (final int b in sha256Of(digests.toBytes()))
+            b.toRadixString(16).padLeft(2, '0'),
+        ].join(),
+        '703892042c6d867d7804448af2e72a02'
+        'a005ec9668b486a33c66974b6e5f8444',
+      );
+    });
+  });
+
+  test('sentDigest reads 64 hexadecimal digits and nothing else', () {
+    final String hex = '0f' * 32;
+    expect(sentDigest(utf8.encode(hex)), Uint8List(32)..fillRange(0, 32, 15));
+    expect(sentDigest(null), isNull);
+    expect(sentDigest(Uint8List(0)), isNull);
+    expect(sentDigest(Uint8List(32)), isNull);
+    expect(sentDigest(utf8.encode('0g' * 32)), isNull);
+    expect(sentDigest(utf8.encode('${hex}0f')), isNull);
   });
 
   group('worker codec', () {
