@@ -754,6 +754,38 @@ void main() {
       expect(await both('version', files, cache), contains('replay=miss'));
     });
 
+    test(
+      'an edit of a constant of any form of class summarizes again',
+      () async {
+        final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+        for (final (int i, ConstantShape shape) in constantShapes.indexed) {
+          Map<String, String> files(String type) => {
+            ...chain('c', 3),
+            'c.dart': constantLibrary(shape, type),
+          };
+          for (final (int j, type) in ['K', 'I', 'K'].indexed) {
+            expect(
+              await both('constant$i', files(type), cache),
+              contains('replay=miss'),
+              reason: '$shape, request $j',
+            );
+          }
+        }
+      },
+    );
+
+    test('a body edit in a class with a primary const constructor writes the recorded outputs', () async {
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+      Map<String, String> files(int body) => {
+        ...chain('p', 3),
+        'c.dart':
+            '// @dart=3.13\n'
+            'class const P() { final int f = 1; int m() => $body; }\n',
+      };
+      expect(await both('primary', files(1), cache), contains('replay=miss'));
+      expect(await both('primary', files(2), cache), contains('replay=hit'));
+    });
+
     test('a request without input digests is not recorded', () async {
       final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final ({List<String> args, Map<String, Uint8List> digests, String stage})
@@ -1596,6 +1628,48 @@ void main() {
           }
         },
       );
+
+      test(
+        'a new worker sees an edited constant of any form of class',
+        () async {
+          for (final (int i, ConstantShape shape) in constantShapes.indexed) {
+            final String dir = p.join(tmp.path, 'disk-constant$i');
+            AnalysisCache worker() => AnalysisCache(
+              maxBytes: 256 << 20,
+              storeMinInputs: 0,
+              disk: DiskTier(dir, maxBytes: 64 << 20),
+            );
+            final printed = <String>[];
+            for (final type in ['K', 'I', 'K']) {
+              final List<String> args = analyzeArgs('constant_own$i', {
+                'c.dart': constantLibrary(shape, type),
+                ...constantUsers(shape),
+              });
+              final AnalysisCache cache = worker();
+              final _Run cached = await run(args, cache: cache);
+              final _Run fresh = await run(args);
+              expectSame(cached, fresh);
+              await cache.store.disk!.flush();
+              printed.add(fresh.printed);
+            }
+            // The edit is one every user sees.
+            for (final String user in constantReports(shape)) {
+              expect(
+                printed[0],
+                isNot(contains(errorIn(user))),
+                reason: '$shape',
+              );
+              expect(printed[1], contains(errorIn(user)), reason: '$shape');
+            }
+          }
+        },
+      );
+
+      test('a parsed unit an earlier version stored is not read', () {
+        final store = AnalysisByteCache(maxBytes: 1 << 20)
+          ..put('k.unlinked2', Uint8List(1));
+        expect(SaltedByteStore(store, 's').get('k.unlinked2'), isNull);
+      });
 
       test('relative --analysis-cache-dir persists across unsandboxed and sandboxed worker CWDs with --verify-analysis-cache', () async {
         final String ob = p.join(tmp.path, 'ob-relative');

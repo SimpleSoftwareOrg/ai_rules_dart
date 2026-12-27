@@ -1270,6 +1270,37 @@ void main() {
     expect(cache.sessions!.length, 0);
   });
 
+  for (final fine in [false, true]) {
+    test('sees an edited constant of any form of class, fine: $fine', () async {
+      for (final (int i, ConstantShape shape) in constantShapes.indexed) {
+        final cache = AnalysisCache(
+          maxBytes: 256 << 20,
+          sessionMinFiles: 1,
+          storeMinInputs: 0,
+          fineDependencies: fine,
+        );
+        final RequestTarget t = target('constant_${fine}_$i')
+          ..files.addAll(constantUsers(shape));
+        for (final (int j, type) in ['K', 'I', 'K'].indexed) {
+          t.files['c.dart'] = constantLibrary(shape, type);
+          final RequestRun r = await runBoth(t, cache);
+          expect(r.timing, contains('session=${j == 0 ? 'new' : 'hit'}'));
+          // The edit is one every user sees.
+          for (final String user in constantReports(shape)) {
+            expect(
+              r.printed,
+              type == 'I'
+                  ? contains(errorIn(user))
+                  : isNot(contains(errorIn(user))),
+              reason: '$shape',
+            );
+          }
+        }
+        await cache.clear();
+      }
+    }, timeout: longTest);
+  }
+
   group('AnalysisSessions', () {
     test(
       'closes the least recently used sessions over its file bound',
