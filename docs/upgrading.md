@@ -50,6 +50,42 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: Module compiler workers keep large packages that you edit, up to 3 GB each (rules_dart, rules_flutter)
+
+**Who is affected:** workspaces where large packages of fewer than 2,048 files are edited: two or
+more in turn, or one that alone takes a worker over its budget (seen with 40 MB of dense code).
+Nothing breaks, and no output changes: a `DartKernel` worker holds more memory after such edits. A
+build that nobody edits, on workers that hold no edited package, takes what it took before. So does
+`DartKernelBig`, and a workspace that imports `dart/consumer_low_ram.bazelrc` or sets `--max-rss-mb`
+or `--evict-others-above-mb` for `DartKernel` below 3072 itself. A Flutter workspace compiles with
+the worker that its rules_flutter ships, so there this begins with the rules_flutter release.
+
+**Before / after:** a worker dropped the packages being edited when it held more than 1,024 or 1,536
+MB after a request, so each edit compiled a whole package. It now keeps them below 3,072 MB. With
+two packages of 55 MB of source the later edits take 3 to 4 % of the instructions, and the idle
+worker holds 2.3 GB instead of 1.2 GB. A package of 40 MB, made for the measurement of dense
+generated classes and edited alone, took a whole compile at almost every edit; its later edits now
+take 1 to 4 % of that, and the idle worker holds 1.8 GB instead of 0.04 GB. In all, an idle worker
+held 0.7 to 1.8 GB more after edits of such packages, up to 2.4 GB more with two of 95 MB, and
+nothing more after edits of a package of 300 files. That is for each worker: `dart/consumer.bazelrc`
+allows two, and two that each held a pair of 55 MB packages held 4.7 GB together (an older count,
+from before this was the default).
+
+If you set `--experimental_total_worker_memory_limit_mb`, Bazel may stop such a worker when it is
+idle, and the next edit starts over. With `--experimental_worker_memory_limit_mb`, a limit for a
+single worker, Bazel may stop one that is at work, which can fail the build: if yours is below 3 GB,
+set `--max-rss-mb` for `DartKernel` to the same number or less, or turn this off.
+
+While a worker holds an edited package, the whole compile of another large one takes more: for 55 MB
+of source next to 55 MB that is 15 % more instructions, and a peak of 2.9 GB instead of 1.7 GB (an
+older count too).
+
+**What to do:** nothing, or turn it off with one line in `.bazelrc`:
+
+```
+common --worker_extra_flag=DartKernel=--kept-rss-cap-mb=0
+```
+
 ### Unreleased: `flutter_test` coverage writes workspace paths and obeys `--instrumentation_filter` (rules_flutter)
 
 **Who is affected:** scripts or CI checks that parse `SF:` paths from `flutter_test` LCOV reports, or coverage runs that expected the test entrypoint itself or external packages to appear without `--instrument_test_targets=true` (`#523`).

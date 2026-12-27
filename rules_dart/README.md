@@ -1611,13 +1611,20 @@ Both run as persistent workers that keep state between requests:
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
   it the worker drops the state in use too when no other is left to drop, so
   the next request starts over.
-  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`, off by default, trades
-  memory for edits in turn between large packages: while a worker holds less
-  than N megabytes after a request, it keeps the packages that are being edited,
-  and with them the state in use, though it is over a budget, even over
-  `--max-rss-mb`. With N at 3072 the later edits of two packages of 55 MB of
-  source took 2 to 4 % of the instructions, and the worker held 2.3 GB when idle
-  instead of 1.2 GB. It is for each worker, and `dart/consumer.bazelrc` has two.
+  Packages that are being edited stay over both budgets, and with them the state
+  in use, while a worker holds less than 3072 MB after a request. Edits in turn
+  between large packages then compile only what changed: the later edits of two
+  packages of 55 MB of source take 3 to 4 % of the instructions, and the worker
+  holds 2.3 GB when idle instead of 1.2 GB. One package that alone takes a
+  worker over 1536 MB stays too, where it starts over at almost every edit with
+  `0`: seen from about 25 MB of source on with dense generated classes and from
+  58 MB on with sources of the Dart compiler, but not with 61 MB of Flutter
+  widgets or the 130 MB of `aws_client`. All this is for each worker, and
+  `dart/consumer.bazelrc` has two.
+  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N` sets another N, and `0`
+  turns this off. So does a limit below 3072 that you set yourself with one of
+  the two flags above, unless you set N too, and
+  `dart/consumer_low_ram.bazelrc`, which keeps no edited package.
   From N on the worker drops them; after an edit of one it first collects its
   heap, when it grew by an eighth since the last time, and drops none when that
   is enough. It stops collecting while that keeps no package for its next edit,
@@ -1627,8 +1634,8 @@ Both run as persistent workers that keep state between requests:
   fit next to it below N: it takes 25 bytes of memory for each byte of source,
   or more once a collection found that kept ones did not fit. With N at 3072
   that is 128 MB of source: two packages of 55 MB fit, two of 95 MB start over
-  at each edit, as without the flag. The estimate never comes down again within
-  a worker: after a package that takes much memory for its source, a pair that
+  at each edit, as with `0`. The estimate never comes down again within a
+  worker: after a package that takes much memory for its source, a pair that
   would fit can start over until the worker ends. The worker drops none before a
   compile when neither `--evict-others-above-mb` nor `--max-rss-mb` is set below
   N.
@@ -1636,9 +1643,9 @@ Both run as persistent workers that keep state between requests:
   on top of what the worker holds, and what is dropped stays in memory until a
   later collection. Seen with N at 3072, and no upper bound: 3.2 GB after an
   edit, with three packages of 40 MB in turn, and 3.8 GB in the compile of a
-  package of 95 MB, as without the flag.
+  package of 95 MB, where a worker with `0` reached up to 6.4 GB.
   Of each flag the last value counts, and Bazel puts what `build` lines say
-  after what `common` lines say; `0` turns this off.
+  after what `common` lines say.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that
@@ -1663,9 +1670,9 @@ Both run as persistent workers that keep state between requests:
   Over `--evict-others-above-mb` the worker drops all but the one in use, over
   `--max-rss-mb` that one too when it is alone; with
   `--worker_extra_flag=DartKernelBig=--kept-rss-cap-mb=N` those that are being
-  edited stay below N megabytes, as in the other pool. It takes a larger
-  `--module-budget-mb` too, as that budget drops them before: 1500 for two
-  packages of 55 MB of source.
+  edited stay below N megabytes, as in the other pool (`0` by default here). It
+  takes a larger `--module-budget-mb` too, as that budget drops them before:
+  1500 for two packages of 55 MB of source.
   Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
   every request for a big module to a worker that keeps big modules only. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
@@ -1693,11 +1700,12 @@ Both run as persistent workers that keep state between requests:
   editing it, it gets its new state in that compile, so that your next edit of
   it compiles only what changed. That compile is 7 to 15 % more work for a package
   of 300 to 1,100 files, and the edit after it a ninth of what it was, or less.
-  The gain ends where the worker goes over `--evict-others-above-mb`, often when
-  it compiles the dependency: it then drops the module, which starts over as
-  before. With the default limits that was between 7 and 9 MB of source for the
-  package that took the most memory for its size, and above 26 MB for sources of
-  the Dart compiler.
+  The gain ends where the worker reaches `--kept-rss-cap-mb` (3072, see above),
+  often when it compiles the dependency: it then drops the module, which starts
+  over as before. With that at `0` it ends at `--evict-others-above-mb`: with
+  the default limit that was between 7 and 9 MB of source for the package that
+  took the most memory for its size, and above 26 MB for sources of the Dart
+  compiler.
   From 8 MB of source on, the old state of the module goes before that compile, so
   that the worker does not hold both; `--free-old-state-from-mb=N` in a
   `--worker_extra_flag` sets another size.
