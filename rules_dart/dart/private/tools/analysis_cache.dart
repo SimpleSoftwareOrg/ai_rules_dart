@@ -1797,6 +1797,16 @@ final class AnalysisCache {
   /// it loaded; `0` never does.
   final int letGoMb;
 
+  /// Drops what requests are found again by, but not the results in [store].
+  Future<void> forgetRequests() async {
+    summarizeMemo.clear();
+    librariesRead.clear();
+    summaryRecords.clear();
+    if (sessions case final AnalysisSessions open) {
+      while (await open.evictOldest()) {}
+    }
+  }
+
   /// Drops everything kept.
   Future<void> clear() async {
     store.clear();
