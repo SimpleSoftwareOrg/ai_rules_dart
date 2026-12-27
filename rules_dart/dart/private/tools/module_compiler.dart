@@ -77,18 +77,19 @@
 //
 // For each flag the last one given wins, and 0 sets no budget. A module that is
 // being edited costs a whole compile once dropped, so with
-// `--kept-rss-cap-mb=N` such modules stay over both budgets while the worker
-// holds less than N megabytes; the states of other targets and environments
-// still go. At N the worker collects its heap and reads its memory again before
-// it drops one, but only after an edit of a kept module, and only when it has
-// grown by an eighth since the last collection. After it dropped one without
-// that, it collects too, as the memory would go only with a later collection,
-// and each request until then would drop its state for it. So a build that
-// nobody edits waits for one at most once after an edit. Two collections that
-// spare no module for its next edit are followed by one in 16 edits that start
-// over. Before the whole of a large module is compiled, kept ones go that do
-// not fit next to it below N, by the size of their sources: they would go
-// afterwards, and the worker would hold all of them during the compile.
+// `--kept-rss-cap-mb=N` (3072 by default, 0 with `--keep-module-min-sources`)
+// such modules stay over both budgets while the worker holds less than N
+// megabytes; the states of other targets and environments still go. At N the
+// worker collects its heap and reads its memory again before it drops one, but
+// only after an edit of a kept module, and only when it has grown by an eighth
+// since the last collection. After it dropped one without that, it collects
+// too, as the memory would go only with a later collection, and each request
+// until then would drop its state for it. So a build that nobody edits waits
+// for one at most once after an edit. Two collections that spare no module for
+// its next edit are followed by one in 16 edits that start over. Before the
+// whole of a large module is compiled, kept ones go that do not fit next to it
+// below N, by the size of their sources: they would go afterwards, and the
+// worker would hold all of them during the compile.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
@@ -1317,6 +1318,10 @@ class Compiler {
   /// are being edited though it is over a limit above (`--kept-rss-cap-mb=N`; 0
   /// for the limits alone).
   final int keptRssCapMb;
+
+  /// The same for a worker that no flag tells, unless it keeps modules from
+  /// their first compile (`DartKernelBig`): its module budget drops them before.
+  static const defaultKeptRssCapMb = 3072;
 
   /// What the process held after the last collection, or the least it held after
   /// a request since; 0 before the first.
@@ -7035,7 +7040,7 @@ int? _moduleBudgetFromEnvironment() {
 Future<void> main(List<String> argv) async {
   int? maxRssMb;
   int? evictOthersAboveMb;
-  var keptRssCapMb = 0;
+  int? keptRssCapMb;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
   var keepLargeFromFirst = false;
@@ -7120,6 +7125,7 @@ Future<void> main(List<String> argv) async {
       rest.add(arg);
     }
   }
+  keptRssCapMb ??= keepModuleMinSources > 0 ? 0 : Compiler.defaultKeptRssCapMb;
   final compiler = Compiler(
     persistent: persistent,
     startFlags: args,

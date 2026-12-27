@@ -1782,6 +1782,7 @@ int first((int, int) pair) {
 
       group('modules that are being edited', () {
         const cap = '--kept-rss-cap-mb=300';
+        const off = '--kept-rss-cap-mb=0';
         const limits = [
           '--worker-timing',
           '--keep-module-min-sources=0',
@@ -1854,8 +1855,10 @@ int first((int, int) pair) {
               bool stays,
             )
             in [
-              ('go over the soft limit', '150', const [], false, false),
-              ('go over the hard limit', '250', const [], false, false),
+              ('go over the soft limit', '150', [off], false, false),
+              ('go over the hard limit', '250', [off], false, false),
+              ('stay below 3072 MB', '3071', const [], false, true),
+              ('go from 3072 MB on', '3072,3072', const [], true, false),
               ('stay over the soft limit', '150', [cap], false, true),
               ('stay over the hard limit', '299', [cap], false, true),
               ('go at the cap', '300,300', [cap], true, false),
@@ -1880,13 +1883,7 @@ int first((int, int) pair) {
                 false,
                 true,
               ),
-              (
-                'go when the last cap is 0',
-                '150',
-                [cap, '--kept-rss-cap-mb=0'],
-                false,
-                false,
-              ),
+              ('go when the last cap is 0', '150', [cap, off], false, false),
             ]) {
           test(what, () async {
             final List<String> lines = await edits(flags, [
@@ -1907,6 +1904,40 @@ int first((int, int) pair) {
             });
           });
         }
+
+        test('are none with the flags of consumer_low_ram.bazelrc', () async {
+          final List<String> lines = await edits(
+            const [
+              '--max-rss-mb=1536',
+              '--evict-others-above-mb=1024',
+              '--module-budget-mb=512',
+              '--keep-edited-min-sources=0',
+            ],
+            [...two, ('kone', '1100,900'), ('ktwo', '1600,900')],
+          );
+          expect(lines.map(state), everyElement(isNot(contains('module'))));
+          expect(lines.where(collected), isEmpty);
+          expect(lines.last, contains(' dropped=all '));
+        });
+
+        test('go at the limits where a build keeps every module', () async {
+          final List<String> lines = await edits(
+            const ['--keep-module-min-sources=1'],
+            [
+              ('kone', '50'),
+              ('kone', '50'),
+              ('ktwo', '50'),
+              ('ktwo', '150,50'),
+              ('ktwo', '250,50'),
+            ],
+          );
+          expect(lines[3], contains(' dropped=others '));
+          expect(lines[4], contains(' dropped=all '));
+          expect(
+            lines.where((line) => collected(line) || freed(line)),
+            isEmpty,
+          );
+        });
 
         test('stay one at a time over the hard limit', () async {
           final List<String> lines = await edits(
@@ -7626,6 +7657,7 @@ base class User with Sized {}
           '--keep-module-min-sources=0',
           '--keep-edited-min-sources=1',
           '--evict-others-above-mb=100',
+          '--kept-rss-cap-mb=0',
         ],
       );
       for (final (String out, String rss) in const [
