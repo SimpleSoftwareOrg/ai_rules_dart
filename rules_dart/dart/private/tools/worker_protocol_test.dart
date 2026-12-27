@@ -156,6 +156,16 @@ void main() {
     });
   });
 
+  test('sentDigest reads 64 hexadecimal digits and nothing else', () {
+    final String hex = '0f' * 32;
+    expect(sentDigest(utf8.encode(hex)), Uint8List(32)..fillRange(0, 32, 15));
+    expect(sentDigest(null), isNull);
+    expect(sentDigest(Uint8List(0)), isNull);
+    expect(sentDigest(Uint8List(32)), isNull);
+    expect(sentDigest(utf8.encode('0g' * 32)), isNull);
+    expect(sentDigest(utf8.encode('${hex}0f')), isNull);
+  });
+
   group('worker codec', () {
     test('round-trips arguments, inputs, and the request id', () {
       final Uint8List payload = _encodeRequest(

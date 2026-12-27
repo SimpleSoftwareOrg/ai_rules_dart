@@ -181,26 +181,6 @@ bool _sameBytes(Uint8List a, Uint8List b) {
   return true;
 }
 
-/// The 32 bytes of a digest as Bazel sends it (64 hexadecimal digits), or null
-/// for anything else: no digest, an empty one, or one of another length.
-Uint8List? sentDigest(Uint8List? sent) {
-  if (sent == null || sent.length != 64) return null;
-  final out = Uint8List(32);
-  for (var i = 0; i < 32; i++) {
-    final int high = _hexDigit(sent[2 * i]);
-    final int low = _hexDigit(sent[2 * i + 1]);
-    if (high < 0 || low < 0) return null;
-    out[i] = high << 4 | low;
-  }
-  return out;
-}
-
-int _hexDigit(int c) {
-  if (c >= 0x30 && c <= 0x39) return c - 0x30;
-  if (c >= 0x61 && c <= 0x66) return c - 0x57;
-  return -1;
-}
-
 /// The digests in [inputs] by the paths the arguments use, of which [output]
 /// is one.
 ///
