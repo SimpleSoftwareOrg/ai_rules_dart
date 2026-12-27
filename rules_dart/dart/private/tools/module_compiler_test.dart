@@ -1764,11 +1764,13 @@ int first((int, int) pair) {
 
         /// The timing line of each of [requests] to one worker: for the module
         /// `name`, after an edit of it, with `rss` megabytes left in the
-        /// worker, and after the comma what a collection leaves.
+        /// worker, and after the comma what a collection leaves. From the
+        /// request [otherOption] on, an option differs too.
         Future<List<String>> edits(
           List<String> flags,
-          List<(String name, String rss)> requests,
-        ) async {
+          List<(String name, String rss)> requests, {
+          int? otherOption,
+        }) async {
           final _Worker worker = await _Worker.start(
             flags: [...limits, ...flags],
           );
@@ -1780,7 +1782,11 @@ int first((int, int) pair) {
               _moduleArgs(
                 name,
                 out: 'turns',
-                extra: ['--rss-mb-for-test', rss],
+                extra: [
+                  '--rss-mb-for-test',
+                  rss,
+                  if (otherOption != null && i >= otherOption) '-Dother=1',
+                ],
               ),
             );
             expect(result.exitCode, 0, reason: result.output);
@@ -1856,9 +1862,8 @@ int first((int, int) pair) {
             expect(state(lines[4]), 'module-kept');
             expect(collected(lines[4]), collects, reason: lines[4]);
             expect(dropped(lines[4]), !stays, reason: lines[4]);
-            // What went is collected, but not without a cap.
-            final bool frees = !stays && flags.length == 1;
-            expect(freed(lines[4]), frees, reason: lines[4]);
+            // One collection is enough for a request.
+            expect(freed(lines[4]), isFalse, reason: lines[4]);
             expect(state(lines[5]), stays ? 'module-kept' : 'fresh');
           });
         }
@@ -1897,11 +1902,13 @@ int first((int, int) pair) {
             [
               ('kone', '50'),
               ('kone', '150'),
-              ('kone', '400,350'),
+              ('kone', '400,280'),
+              ('kone', '310,50'),
               ('kone', '50'),
             ],
           );
-          expect(lines[2], contains(' dropped=all freed=350>350MB/'));
+          expect(lines[2], contains(' trim=400>280MB/'));
+          expect(lines[3], contains(' dropped=all freed=310>50MB/'));
           expect(lines.where(freed), hasLength(1));
           expect(state(lines.last), 'module-fresh');
         });
@@ -1970,22 +1977,73 @@ int first((int, int) pair) {
           expect(lines.where(freed), isEmpty);
         });
 
-        test('do not count as such before an edit', () async {
+        test('are collected for once in 16 edits while none finds its module '
+            'kept', () async {
           final List<String> lines = await edits(
             [cap, '--keep-module-min-sources=1'],
             [
-              ('kone', '250'),
+              for (var i = 0; i < 18; i++) ('kone', '400,300'),
               ('kone', '50'),
-              // An edit, and one that costs it its state.
-              ('kone', '250'),
-              ('kone', '400'),
-              ('kone', '250'),
+              ('kone', '50'),
+              ('kone', '400,300'),
             ],
           );
-          expect(lines.map(dropped), [true, false, false, true, true]);
-          expect(lines.map(freed), [false, false, false, true, false]);
-          expect(state(lines[2]), 'module-kept');
-          expect(state(lines[4]), 'module-fresh');
+          expect(lines.take(18).map(state), everyElement('module-fresh'));
+          expect(
+            [
+              for (final (int i, String line) in lines.indexed)
+                if (collected(line)) i,
+            ],
+            [1, 2, 17, 20],
+          );
+          expect(lines.where(freed), isEmpty);
+        });
+
+        test('do not count as such before an edit', () async {
+          final List<String> lines = await edits(
+            [cap, '--keep-module-min-sources=1'],
+            [('kone', '250'), ('kone', '250'), ('kone', '250')],
+          );
+          expect(lines.map(state), [
+            'module-fresh',
+            'module-fresh',
+            'module-kept',
+          ]);
+          expect(lines.map(dropped), [true, false, false]);
+          expect(lines.where(freed), isEmpty);
+        });
+
+        test('do not count as such with other inputs', () async {
+          final List<String> lines = await edits(
+            [cap, '--keep-module-min-sources=1'],
+            [
+              ('kone', '50'),
+              ('kone', '250'),
+              ('kone', '400,300'),
+              ('kone', '250'),
+            ],
+            otherOption: 3,
+          );
+          expect(lines.map(dropped), [false, false, true, true]);
+          expect(state(lines[1]), 'module-kept');
+          expect(state(lines[3]), 'module-fresh');
+        });
+
+        test('stay in turn where a build keeps every module', () async {
+          final List<String> lines = await edits(
+            [cap, '--keep-module-min-sources=1'],
+            [
+              ('kone', '50'),
+              for (var i = 0; i < 3; i++) ...[('ktwo', '150'), ('kone', '150')],
+            ],
+          );
+          expect(lines.map(state), [
+            ...List.filled(4, 'module-fresh'),
+            ...List.filled(3, 'module-kept'),
+          ]);
+          expect(lines.map(dropped), [
+            for (var i = 0; i < 7; i++) i == 1 || i == 2,
+          ]);
         });
 
         test('stay alone where a build keeps every module', () async {

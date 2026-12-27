@@ -1609,16 +1609,21 @@ Both run as persistent workers that keep state between requests:
   environments, never the one it is using. Set another threshold with
   `--worker_extra_flag=DartKernel=--evict-others-above-mb=N`, or none with
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
-  it the worker drops the state in use too, so the next request starts over.
+  it the worker drops the state in use too when no other is left to drop, so
+  the next request starts over.
   Edits in turn between large packages stay fast with
   `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N`: while a worker holds
   less than N megabytes after a request, it keeps the packages that are being
-  edited though it is over a budget. From N on it drops them; after an edit of
-  one it first collects its heap, when it grew by an eighth since the last
-  time, and drops none when that is enough. N is for each worker of the pool. It
-  is no hard ceiling: a compile may pass it, and the package in use goes only
-  over `--max-rss-mb`. Of each flag the last value counts, and Bazel puts what
-  `build` lines say after what `common` lines say; `0` turns this off.
+  edited, and the state in use, though it is over a budget, `--max-rss-mb` too.
+  From N on it drops them; after an edit of one it first collects its heap, when
+  it grew by an eighth since the last time, and drops none when that is enough.
+  It stops collecting while no edit finds its package kept, and tries again
+  every 16 edits. So what a worker may hold between requests is N or
+  `--max-rss-mb`, whichever is more, and a compile may pass that. It is for each
+  worker: the two of `dart/consumer.bazelrc` may hold twice as much. To bound
+  the memory of a worker, set both flags. Of each flag the last value counts,
+  and Bazel puts what `build` lines say after what `common` lines say; `0` turns
+  this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that
@@ -1640,7 +1645,10 @@ Both run as persistent workers that keep state between requests:
   `RULES_DART_MODULE_BUDGET_MB` sets it for a measurement, and the flag wins)
   and another per-source cost with `--module-kb-per-source=N` (a 20,000-file
   package held 39 KB per source).
-  `--evict-others-above-mb` leaves them, `--max-rss-mb` drops them.
+  Over `--evict-others-above-mb` the worker drops all but the one in use, over
+  `--max-rss-mb` that one too when it is alone; with
+  `--worker_extra_flag=DartKernelBig=--kept-rss-cap-mb=N` those that are being
+  edited stay below N megabytes, as in the other pool.
   Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
   every request for a big module to a worker that keeps big modules only. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
@@ -1818,7 +1826,8 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
 - `trim=2100>1300MB/900ms` says that the module compiler collected its heap
   before it would have dropped a package that is being edited (see
   `--kept-rss-cap-mb`): the memory before and after, and the time it took.
-  `freed=` says the same of the collection after it dropped one.
+  `freed=` says the same of the collection after it dropped one, when it had not
+  collected before.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
   `reason`: `module-new`, `module-edited` (the second request in a row for a

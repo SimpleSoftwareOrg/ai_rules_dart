@@ -79,10 +79,12 @@
 // holds less than N megabytes; the states of other targets and environments
 // still go. At N the worker collects its heap and reads its memory again before
 // it drops one, but only after an edit of a kept module, and only when it has
-// grown by an eighth since the last collection. After it dropped one it
-// collects too, as the memory would go only with a later collection, and each
-// request until then would drop its state for it. So a build that nobody edits
-// waits for one at most once after an edit.
+// grown by an eighth since the last collection. After it dropped one without
+// that, it collects too, as the memory would go only with a later collection,
+// and each request until then would drop its state for it. So a build that
+// nobody edits waits for one at most once after an edit. Where edits find
+// nothing kept, as the modules do not fit, two collections are followed by one
+// in 16 edits.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
@@ -1250,6 +1252,14 @@ class Compiler {
   /// a request since; 0 before the first.
   int _collectedRss = 0;
 
+  /// A collection for the modules that are being edited uses up this many edits
+  /// that start over: about 5 % of one of them each, when nothing comes of it.
+  static const _editsPerCollection = 16;
+
+  /// How many such edits are left for collections. One that finds its module
+  /// kept makes it two collections again: they are worth their price.
+  int _collectable = 2 * _editsPerCollection;
+
   /// Whether each request writes its timing line to stderr.
   final bool timing;
 
@@ -1338,8 +1348,10 @@ class Compiler {
   /// environment (see `module_env.dart`).
   EnvReads _envReads = EnvReads();
 
-  /// Why a kept module was dropped, for the timing line of its next request.
-  final Map<String, String> _droppedModules = {};
+  /// Why a kept module was dropped, for the timing line of its next request, and
+  /// the [_moduleKey] it was kept under, when it was: a request with the same key
+  /// is an edit of it.
+  final Map<String, ({String reason, String? key})> _droppedModules = {};
 
   /// The modules that cannot be kept (see [_ModuleState]), by `--output`, with
   /// the [_moduleKey] they were compiled under: they are compiled on the shared
@@ -1454,8 +1466,10 @@ class Compiler {
           : null;
       ({String flag, int megabytes, bool inUse})? over = overLimit();
       bool collect(String fact) {
+        if (_collectable < _editsPerCollection) return false;
         final watch = Stopwatch()..start();
         if (!compactHeap()) return false;
+        _collectable -= _editsPerCollection;
         final int before = rss;
         rss = forTest != null ? forTest.last << 20 : ProcessInfo.currentRss;
         _collectedRss = rss;
@@ -1467,6 +1481,7 @@ class Compiler {
       }
 
       if (rss < _collectedRss) _collectedRss = rss;
+      var trimmed = false;
       if (over != null &&
           keptRssCapMb > 0 &&
           rss >= keptRssCapMb << 20 &&
@@ -1475,7 +1490,8 @@ class Compiler {
           rss - _collectedRss >= _collectedRss >> 3) {
         // An edited module would go, and much of what the process holds after a
         // compile is garbage.
-        if (collect('trim')) over = overLimit();
+        trimmed = collect('trim');
+        if (trimmed) over = overLimit();
       }
       var droppedEdited = false;
       if (over != null) {
@@ -1533,7 +1549,7 @@ class Compiler {
       _clearKernelDummies();
       // What went is still in the memory of the process: over a limit, the
       // requests that follow would each drop a state that is not to blame.
-      if (droppedEdited && keptRssCapMb > 0) collect('freed');
+      if (droppedEdited && !trimmed && keptRssCapMb > 0) collect('freed');
       if (timing != null) {
         timing
           ..fact('exit', code)
@@ -2270,7 +2286,10 @@ class Compiler {
       _ModuleState? previous = taken?.value;
       moduleBytes = taken?.bytes ?? 0;
       rssBefore = ProcessInfo.currentRss;
-      String? why = _droppedModules.remove(moduleId);
+      final ({String? key, String reason})? gone = _droppedModules.remove(
+        moduleId,
+      );
+      String? why = gone?.reason;
       final Set<Uri> uris = r.sources.toSet();
       final bool sameLeftOut =
           previous == null ||
@@ -2321,9 +2340,12 @@ class Compiler {
           previous != null &&
           module == null &&
           seedFrom == null;
-      if (module != null || _lastModuleEdited) {
+      if (module != null || _lastModuleEdited || gone?.key == moduleKey) {
         _editsKept = true;
         _edited.add(moduleId);
+        _collectable = module != null
+            ? 2 * _editsPerCollection
+            : min(_collectable + 1, 2 * _editsPerCollection);
       }
       // Nothing may hold the old state while the module is compiled again.
       taken = previous = null;
@@ -4537,10 +4559,10 @@ class Compiler {
   /// Drops the kept module [id], if the worker keeps it, and records why
   /// for the timing line of its next request.
   void _dropModule(String id, String reason) {
-    _modules.remove(id);
+    final String? key = _modules.take(id)?.value.key;
     _edited.remove(id);
     _droppedModules.remove(id);
-    _droppedModules[id] = reason;
+    _droppedModules[id] = (reason: reason, key: key);
     if (_droppedModules.length > _maxDropped) {
       _droppedModules.remove(_droppedModules.keys.first);
     }
