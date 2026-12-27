@@ -171,6 +171,7 @@ bzl_library(
         ":format_mode",
         ":project_layout",
         ":source_set",
+        ":worker_requirements",
         "//dart:providers",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -196,6 +197,7 @@ bzl_library(
         ":dart_analyzer_summary",
         ":prebuilt_tools",
         ":project_layout",
+        ":worker_requirements",
     ],
 )
 
@@ -210,6 +212,7 @@ bzl_library(
         ":prebuilt_tools",
         ":project_staging",
         ":source_set",
+        ":worker_requirements",
         "//dart:providers",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -358,6 +361,7 @@ bzl_library(
         ":kernel_exec_link",
         ":kernel_library_state",
         ":kernel_params",
+        ":worker_requirements",
         "//dart:providers",
         "@bazel_skylib//rules:common_settings",
     ],
@@ -861,6 +865,12 @@ bzl_library(
     srcs = ["versions.bzl"],
     visibility = ["//visibility:public"],
     deps = [":semver"],
+)
+
+bzl_library(
+    name = "worker_requirements",
+    srcs = ["worker_requirements.bzl"],
+    visibility = ["//dart:__subpackages__"],
 )
 
 dart_analysis_config(

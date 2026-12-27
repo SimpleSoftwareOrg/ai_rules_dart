@@ -26,6 +26,7 @@ load(
 )
 load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:project_layout.bzl", "add_layout_args", "layout_directory")
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility(["//dart/..."])
 
@@ -155,10 +156,7 @@ def analyze_summaries(ctx, name, layout, summaries, digests, sdk_summary, own_pa
         mnemonic = mnemonic,
         progress_message = "Analyzing Dart sources of %{label} against summaries",
         env = analysis_worker_env(dart_sdk_info, stamp, mnemonic),
-        execution_requirements = {
-            "supports-workers": "1",
-            "requires-worker-protocol": "proto",
-        } | ({"supports-path-mapping": "1"} if supports_layout_gen else {}),
+        execution_requirements = worker_requirements(mnemonic, path_mapping = supports_layout_gen),
         toolchain = _TOOLCHAIN,
     )
     return stamp

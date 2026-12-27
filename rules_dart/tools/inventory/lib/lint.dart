@@ -9,6 +9,7 @@ import 'package:inventory/rules/floors.dart';
 import 'package:inventory/rules/maven.dart';
 import 'package:inventory/rules/pub_fetch.dart';
 import 'package:inventory/rules/toolchain.dart';
+import 'package:inventory/rules/worker_table.dart';
 import 'package:inventory/source_tree.dart';
 import 'package:inventory/subsystems.dart';
 
@@ -21,6 +22,7 @@ const List<String> ruleNames = [
   sdkFilesRule,
   bazelDepFloorRule,
   mavenLockRule,
+  workerTableRule,
 ];
 
 /// What a lint run found.
@@ -54,6 +56,11 @@ LintResult runLint(SourceTree tree, SubsystemTable table) {
       table: 'flutter/tests/dependency_floors.json',
     )),
     ...checkMavenLocks(tree, module: 'rules_flutter'),
+    ...checkWorkerTable(
+      tree,
+      table.isProductionSource,
+      table: 'rules_dart/dart/private/worker_requirements.bzl',
+    ),
   ];
   findings.sort((a, b) {
     final int byFile = a.file.compareTo(b.file);
