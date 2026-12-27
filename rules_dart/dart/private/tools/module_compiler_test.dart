@@ -1932,6 +1932,15 @@ int first((int, int) pair) {
           expect(state(lines.last), 'module-kept');
         });
 
+        test('are collected for again after the worker held less', () async {
+          final List<String> lines = await edits(
+            [cap, '--max-rss-mb=1000'],
+            [...two, ('kone', '400,280'), ('ktwo', '50'), ('kone', '314,50')],
+          );
+          expect(lines.map(collected).skip(4), [true, false, true]);
+          expect(lines.skip(4).where(dropped), isEmpty);
+        });
+
         test('are not collected for when nothing would go', () async {
           final List<String> lines = await edits(
             [cap, '--max-rss-mb=1000'],
@@ -1959,6 +1968,24 @@ int first((int, int) pair) {
           expect(lines.map(collected), [false, false, false, true]);
           expect(lines.map(dropped), [false, true, true, false]);
           expect(lines.where(freed), isEmpty);
+        });
+
+        test('do not count as such before an edit', () async {
+          final List<String> lines = await edits(
+            [cap, '--keep-module-min-sources=1'],
+            [
+              ('kone', '250'),
+              ('kone', '50'),
+              // An edit, and one that costs it its state.
+              ('kone', '250'),
+              ('kone', '400'),
+              ('kone', '250'),
+            ],
+          );
+          expect(lines.map(dropped), [true, false, false, true, true]);
+          expect(lines.map(freed), [false, false, false, true, false]);
+          expect(state(lines[2]), 'module-kept');
+          expect(state(lines[4]), 'module-fresh');
         });
 
         test('stay alone where a build keeps every module', () async {
