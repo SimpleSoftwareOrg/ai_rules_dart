@@ -1756,12 +1756,12 @@ Both run as persistent workers that keep state between requests:
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
   `--analysis-fine-dependencies` has no effect from rules_dart 1.11.0 on, in a
-  Flutter workspace from rules_flutter 1.12.0 on, until
-  [issue 1718](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718) is
-  closed: after an edit the worker could report outdated findings, so a lint could
-  pass although the code had a finding. A `.bazelrc` that still sets it, such as
-  your copy of an older `consumer_big_module.bazelrc`, goes on working; take it
-  out while you use an older version.
+  Flutter workspace from rules_flutter 1.12.0 on: after an edit the worker could
+  report outdated findings, so a lint could pass although the code had a finding
+  ([issue 1718](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718)).
+  A `.bazelrc` that still sets it, such as your copy of an older
+  `consumer_big_module.bazelrc`, goes on working; take it out while you use an
+  older version.
   `consumer_big_module.bazelrc` gives the big pools one worker each with
   bounded budgets (`--analysis-cache-mb=1024` for `DartAnalyzeBig`, `512` for
   `DartAnalyzerSummaryBig`, and `--analysis-session-files=40000` for both), and

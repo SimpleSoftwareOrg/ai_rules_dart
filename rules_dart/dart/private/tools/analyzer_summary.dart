@@ -200,8 +200,8 @@ Future<void> runPersistentWorker(
   // Bazel writes a worker's stderr to its log, not to the build's output.
   if (flags.contains(ignoredFineDependenciesFlag)) {
     stderr.writeln(
-      'analyzer_summary: $ignoredFineDependenciesFlag has no effect until '
-      'https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718 is closed',
+      'analyzer_summary: $ignoredFineDependenciesFlag has no effect in this '
+      'version, see https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718',
     );
   }
   int maxRssMb = defaultAnalysisMaxRssMb;

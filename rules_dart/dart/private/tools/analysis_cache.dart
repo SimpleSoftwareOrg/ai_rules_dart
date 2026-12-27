@@ -85,8 +85,8 @@ const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 /// while the API it uses did not change, not only while its dependencies' API
 /// did not.
 ///
-/// Experimental, for tests and measurements: after some edits a warm worker
-/// reports outdated findings (#1718).
+/// Experimental, for tests and measurements: an ambiguous name in a dependency
+/// can fail every lint that depends on it (#1738).
 const String analysisFineDependenciesFlag =
     '--experimental-analysis-fine-dependencies';
 
