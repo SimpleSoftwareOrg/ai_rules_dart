@@ -19,6 +19,28 @@ import 'lib/worker_timing.dart';
 
 final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
 
+/// Constants the analyzer cannot read back, in a library that imports `X` twice.
+const _unreadConstants = {
+  'an ambiguous call': 'const Object c = X(1);',
+  'an ambiguous call before a dot': 'const Object c = X(1).i;',
+  'an await':
+      'class C {\n  const C() : assert(await f() == 1);\n}\n'
+      'const Object c = C();',
+  'an await before a dot':
+      'class C {\n  final int i;\n'
+      '  const C([this.i = (await f()).sign]) : assert(i == 1);\n}\n'
+      'const Object c = C();',
+};
+
+/// A package with [constant] in one library, which another uses.
+Map<String, String> _withUnread(String constant) => {
+  'a.dart': 'class X {\n  const X(int i);\n}\n',
+  'b.dart': 'class X {\n  const X(int i);\n}\nint f() => 1;\n',
+  'c.dart': "import 'a.dart';\nimport 'b.dart';\n$constant\n",
+  'd.dart': "import 'c.dart';\nconst Object d = c;\n",
+  'e.dart': 'int e() => 1;\n',
+};
+
 /// One request's result.
 typedef _Run = ({int code, String printed, Map<String, Uint8List?> files});
 
@@ -723,6 +745,33 @@ void main() {
       return timing.line();
     }
 
+    for (final MapEntry(key: what, value: constant)
+        in _unreadConstants.entries) {
+      test('$what is no error from the store', () async {
+        final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+        final ({
+          List<String> args,
+          Map<String, Uint8List> digests,
+          String stage,
+        })
+        r = stagedSummarize('stored', _withUnread(constant));
+        for (final memo in ['miss', 'hit']) {
+          // Else the recorded outputs are the answer.
+          cache.summaryRecords.clear();
+          final timing = WorkerTiming('t');
+          final _Run cached = await run(
+            r.args,
+            cache: cache,
+            timing: timing,
+            digests: r.digests,
+          );
+          expect(cached.code, 0, reason: cached.printed);
+          expect(timing.line(), contains('memo=$memo'));
+          expectSame(cached, await run(r.args));
+        }
+      });
+    }
+
     test('a body edit writes the recorded outputs', () async {
       final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('s', 10);
@@ -893,6 +942,20 @@ void main() {
         expect(cache.sessions!.length, 1);
         await cache.clear();
       });
+
+      for (final MapEntry(key: what, value: constant)
+          in _unreadConstants.entries) {
+        test('links a library with $what again', () async {
+          final AnalysisCache cache = sessionCache();
+          final Map<String, String> files = _withUnread(constant);
+          expect(await both('unread', files, cache), contains('session=new'));
+          for (final name in ['e.dart', 'd.dart', 'c.dart', 'a.dart']) {
+            files[name] = '${files[name]!}\nint added() => 1;\n';
+            expect(await both('unread', files, cache), contains('session=hit'));
+          }
+          await cache.clear();
+        });
+      }
 
       test('lists as used a summary its package stopped using', () async {
         final String depSum = p.join(tmp.path, 'sdep', 'sdep.sum');
@@ -2183,7 +2246,7 @@ void main() {
           (key: referenceSaltPath(raw), abs: p.normalize(p.absolute(raw))),
       ]..sort((a, b) => a.key.compareTo(b.key));
       final lines = <String>[
-        'rules_dart-analysis-cache-3',
+        'rules_dart-analysis-cache-4',
         'sdk\t${referenceSaltPath(sdkPath)}',
         'sdk-summary\t${referenceInputDigest(sdkSummaryPath, inputDigests)}',
         for (final s in summaries)
