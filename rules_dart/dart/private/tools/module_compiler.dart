@@ -79,7 +79,8 @@
 // request compiles only the sources that changed: from its first request with
 // `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once
 // two requests in a row differ in its own sources only, so a build that
-// compiles each module once keeps none (see `ModuleEdits`).
+// compiles each module once keeps none (see `ModuleEdits`). One that is being
+// edited keeps its place when another input changes, and is compiled whole.
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
 // default 50) compiles in groups of about `--group-kb=N`, each after what it
@@ -1193,8 +1194,8 @@ class Compiler {
   /// same module inputs.
   bool _lastModuleEdited = false;
 
-  /// Set by [_worthKeeping] to whether the last request keeps a large module
-  /// that was being edited although its inputs changed.
+  /// Set by [_worthKeeping] to whether the last request keeps a module that was
+  /// being edited although its inputs changed.
   bool _keptAtNewKey = false;
 
   /// Whether requests come from Bazel with a digest for each input.
@@ -2148,6 +2149,10 @@ class Compiler {
     // Whether the module, large and being edited, had a state of its own that
     // this compile replaces because its inputs changed.
     var freed = false;
+    // The state a module that starts over goes on from: for its second pass
+    // that of the first, and for the first pass of one that is being edited, is
+    // not large and has other inputs now, its old one.
+    fe.InitializedCompilerState? started;
     final changed = <Uri>{};
     var changedSources = 0;
     if (moduleId != null) {
@@ -2246,11 +2251,18 @@ class Compiler {
           module = previous;
         }
       }
-      freed =
-          _keptAtNewKey &&
+      if (_keptAtNewKey &&
           previous != null &&
           module == null &&
-          seedFrom == null;
+          seedFrom == null) {
+        freed = _isLarge(r, groupFromBytes);
+        if (!freed) {
+          // The front end has the platform and what did not change of the
+          // outlines, and compiles every source again, as on a shared state.
+          started = previous.state;
+          moduleBytes = taken!.bytes;
+        }
+      }
       // Nothing may hold the old state while the module is compiled again.
       taken = previous = null;
       if (timing != null) {
@@ -2300,8 +2312,7 @@ class Compiler {
     } else if (moduleId != null &&
         module == null &&
         seedFrom == null &&
-        (freed || holdsModule) &&
-        _isLarge(r, groupFromBytes)) {
+        (freed || holdsModule && _isLarge(r, groupFromBytes))) {
       // When a module is much, its old state and the shared state that holds it
       // go before it is compiled into a state of its own, not after.
       if (holdsModule) {
@@ -2390,8 +2401,6 @@ class Compiler {
       ];
       timing?.fact('left', leftOut.length);
     }
-    // The state of a module that starts over, for its second pass.
-    fe.InitializedCompilerState? started;
     // Whether [module] is what [_compileGroups] made of most of the module.
     var grouped = false;
     final bool unedited =
@@ -2469,15 +2478,15 @@ class Compiler {
           trackNeededDillLibraries: true,
         );
       }
-      if (moduleId == null &&
+      if (module == null &&
           leftOut.isEmpty &&
           kept != null &&
           _takesPartOfDependency(entryPoints, state, outlines)) {
-        _drop(
-          stateKey,
-          'dependency-part: a source is a part of a library that a dependency '
-          'defines',
-        );
+        const reason =
+            'dependency-part: a source is a part of a library that a '
+            'dependency defines';
+        if (moduleId != null) return await startOver(reason);
+        _drop(stateKey, reason);
         return await _compile(r, digests, log, mode: mode);
       }
       if (moduleId != null) {
@@ -3289,6 +3298,7 @@ class Compiler {
             written,
             finalUses ?? const {},
             EnvReads()..add(_envReads),
+            stateKey: stateKey,
             ownKey: ownKey ?? '',
             leftOut: leftOut,
             stripped: finalStripped,
@@ -4330,12 +4340,15 @@ class Compiler {
       r.sources.length * _moduleBytesPerSource,
       _modules,
       dropped,
-      // A module compiled in groups starts from nothing after a changed
-      // dependency anyway, so its next edit can have the state for free. One
+      // A large module starts from nothing after a changed dependency anyway,
+      // so its next edit can have the state for free. Any other goes on from
+      // the front end of its old state, unless that is for other options. One
       // kept from its first compile gets its state without this.
       keepAtNewKey: large
           ? null
-          : () => _keptAtNewKey = _isLarge(r, groupFromBytes),
+          : () => _keptAtNewKey =
+                !depEditSeed && _modules[id]?.stateKey == r.stateKey ||
+                _isLarge(r, groupFromBytes),
     );
     _lastModuleEdited = edited;
     for (final other in dropped) {
@@ -6931,6 +6944,7 @@ class _ModuleState {
     this.written,
     this.uses,
     this.env, {
+    this.stateKey = '',
     this.ownKey = '',
     this.leftOut = const {},
     this.stripped = const {},
@@ -6950,6 +6964,9 @@ class _ModuleState {
   /// What the module's compile depends on but its own sources, and which they
   /// are.
   final String key;
+
+  /// The [Request.stateKey] of the module's compiles.
+  final String stateKey;
 
   /// [key] without the dependency outlines, with the list of sources (see
   /// [_ownKey]).

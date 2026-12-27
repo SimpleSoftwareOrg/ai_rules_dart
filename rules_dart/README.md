@@ -1649,12 +1649,18 @@ Both run as persistent workers that keep state between requests:
   module is a compile of the whole; so is the second, which also gives the
   module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
   Flutter one); from the third on it compiles only what changed, new files
-  included. A changed dependency or option, or a file that is gone or renamed,
-  starts that over; a build that compiles every module once keeps nothing.
-  A module of 50 MB of source or more that you were editing gets its new state
-  in the first compile after a changed dependency, so that your next edit of it
-  compiles only what changed; a second change without an edit between starts
-  over as above.
+  included. A changed option, or a file that is gone or renamed, starts that
+  over; a build that compiles every module once keeps nothing.
+  After a changed dependency the module is compiled whole once. When you were
+  editing it, it gets its new state in that compile, so that your next edit of
+  it compiles only what changed. That compile is 7 to 15 % more work for a package
+  of 300 to 1,100 files, and the edit after it a ninth of what it was, or less.
+  The gain ends where the worker goes over `--evict-others-above-mb`, often when
+  it compiles the dependency: it then drops the module, which starts over as
+  before. With the default limits that was between 7 and 9 MB of source for the
+  package that took the most memory for its size, and above 26 MB for sources of
+  the Dart compiler.
+  A second change without an edit between starts over as above.
   An error is always that of a compile of the whole
   module: when the compile of what changed reports one, the worker compiles
   the whole module in the same request and answers with that alone. A build with

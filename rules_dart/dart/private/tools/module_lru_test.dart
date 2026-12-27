@@ -56,8 +56,10 @@ void main() {
     final lru = ModuleLru<String>(1000 * mb);
     lru.put('a', 'A', mb);
     lru.put('b', 'B', mb);
+    expect(lru['b'], 'B', reason: 'and looking at it takes nothing');
     expect(lru.take('b')?.value, 'B');
     expect(lru.take('b'), isNull);
+    expect(lru['b'], isNull);
     expect(lru.take('c'), isNull);
     expect(lru.take('a')?.value, 'A');
     expect(lru.isEmpty, isTrue);
