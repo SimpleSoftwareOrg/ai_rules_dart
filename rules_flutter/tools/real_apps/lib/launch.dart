@@ -92,6 +92,7 @@ class LaunchOptions {
     this.androidRuntime,
     this.build,
     this.tools,
+    this.answersIn = simulatorAnswersIn,
   });
 
   /// The app.
@@ -122,6 +123,9 @@ class LaunchOptions {
   /// A directory whose `xcrun` and `unzip` are used instead of the machine's:
   /// the test's.
   final String? tools;
+
+  /// How long the simulator may take for an answer.
+  final Duration answersIn;
 
   String _tool(String name) => tools == null ? name : p.join(tools!, name);
 }
@@ -274,6 +278,7 @@ Future<LaunchResult> _launchOne(
         : _Simulator(
             name: 'real-apps-$name',
             xcrun: options._tool('xcrun'),
+            answersIn: options.answersIn,
             scratch: scratch,
             logs: p.join(options.shotsDir, name),
           ),
@@ -313,7 +318,7 @@ Future<LaunchResult> launchOn(
       started = true;
       result = await watch(launch, on, picture(name));
     } on DeviceSilentException catch (error) {
-      await on.collectLogs();
+      await _quietly(on.collectLogs);
       if (first == null) {
         first = error;
         stderr.writeln('real_apps: $error: once more, on a new device');
@@ -323,7 +328,7 @@ Future<LaunchResult> launchOn(
     } on Object catch (error) {
       result = failed(started ? '$error' : 'before the start: $error');
     } finally {
-      await on.dispose();
+      await _quietly(on.dispose);
     }
     return first == null ? result : result.after(first);
   }
@@ -379,6 +384,39 @@ abstract class LaunchDevice {
   Future<void> dispose();
 }
 
+/// What the app [id] still lacks for a first screen, or null: its first frame,
+/// then the front. For a [device] that does not answer. The app and the log are
+/// asked instead, every [poll] for as long as [patience], as a whole machine
+/// that stalls makes a good app slow too.
+Future<String?> missing(
+  LaunchDevice device,
+  String id, {
+  Duration patience = simulatorAnswersIn,
+  Duration poll = const Duration(seconds: 3),
+}) async {
+  final clock = Stopwatch()..start();
+  while (true) {
+    String? lacks = await device.firstFrame(id);
+    if (lacks == null) {
+      final String? front = await device.foreground(id);
+      if (front == null) return null;
+      lacks = 'the app is not in front: $front';
+    }
+    if (clock.elapsed >= patience) return lacks;
+    await Future<void>.delayed(poll);
+  }
+}
+
+/// Runs [step], which only informs or cleans up: whatever it fails with is
+/// logged and decides nothing.
+Future<void> _quietly(Future<void> Function() step) async {
+  try {
+    await step();
+  } on Object catch (error) {
+    stderr.writeln('real_apps: $error');
+  }
+}
+
 /// Starts the app on [device] and looks at it every [poll], for at most
 /// [budget]. The first screen counts when, all at once:
 ///
@@ -394,9 +432,11 @@ abstract class LaunchDevice {
 /// After it, the same process must still run, in front, [after] later.
 ///
 /// A device that is silent at the end is at fault ([DeviceSilentException])
-/// only when nothing speaks against the app: not the last screen seen, which
-/// was blank, not an app that ended, and not one that drew nothing or was not
-/// in front [slow] after its start.
+/// only when nothing speaks against the app: the last screen seen was not blank
+/// and the app did not end. An app that [LaunchDevice.spoke] is then asked for
+/// [patience] what is [missing]. One that did not counts as failed when the
+/// device had seen it without a first frame, or not in front, [slow] after its
+/// start.
 Future<LaunchResult> watchLaunch(
   LaunchTarget launch,
   LaunchDevice device,
@@ -407,6 +447,7 @@ Future<LaunchResult> watchLaunch(
   Duration after = const Duration(seconds: 5),
   Duration gone = const Duration(seconds: 20),
   Duration slow = const Duration(minutes: 1),
+  Duration patience = simulatorAnswersIn,
   double maxChange = 0.02,
 }) async {
   final clock = Stopwatch()..start();
@@ -420,17 +461,21 @@ Future<LaunchResult> watchLaunch(
   String? waiting;
   String? fatal;
   DeviceSilentException? silent;
-  // What the device's last answers say against the app.
-  String? against;
+  // What the device's last answers say against the app: it ended, or it was
+  // late.
+  String? ended;
+  String? late;
   var ok = false;
 
   // Whether [silence] is the device's fault, else what the app did.
   Future<String> appFault(DeviceSilentException silence) async {
-    var fault = against;
+    var fault = ended;
     if (verdict?.blank ?? false) {
       fault ??= 'the screen is blank ($verdict)';
     }
-    if (device.spoke) fault ??= await device.firstFrame(launch.id);
+    fault ??= device.spoke
+        ? await missing(device, launch.id, patience: patience, poll: poll)
+        : late;
     if (fault == null) {
       try {
         final int? now = await device.pid(launch.id);
@@ -460,9 +505,9 @@ Future<LaunchResult> watchLaunch(
       previous = null;
       continue;
     }
-    against = null;
+    ended = late = null;
     if (now == null) {
-      against = waiting = 'the app does not run (it ended, or never started)';
+      ended = waiting = 'the app does not run (it ended, or never started)';
       previous = null;
       if (clock.elapsed > gone) break;
       continue;
@@ -474,14 +519,14 @@ Future<LaunchResult> watchLaunch(
     final String? front = await device.foreground(launch.id);
     if (front != null) {
       waiting = 'the app is not in front: $front';
-      if (clock.elapsed >= slow) against = waiting;
+      if (clock.elapsed >= slow) late = waiting;
       previous = null;
       continue;
     }
     final String? frame = await device.firstFrame(launch.id);
     if (frame != null) {
       waiting = frame;
-      if (clock.elapsed >= slow) against = waiting;
+      if (clock.elapsed >= slow) late = waiting;
       previous = null;
       continue;
     }
@@ -549,7 +594,7 @@ Future<LaunchResult> watchLaunch(
     ok = fatal == null;
   }
   await device.picture(picture);
-  await device.collectLogs();
+  await _quietly(device.collectLogs);
   return LaunchResult(
     device: launch.device,
     status: ok ? LaunchStatus.started : LaunchStatus.failed,
@@ -1061,18 +1106,19 @@ const String launcherAvdConfig =
 /// well on a hosted Mac (3 cores, 7 GB, both full after the boot) answers took
 /// up to 46 seconds, and `bootstatus` up to 139 (#1616).
 ///
-/// At worst a device takes 39 minutes: list, create and boot 6, bootstatus 5,
-/// install 5, log stream, launch and pid 6, the watch 11 (its budget and the
-/// commands after it), picture and machine 2, shutdown and delete 4. Two take
-/// 78, after a build of 20 to 30, in a job of 120 (real-apps.yaml).
-const _answersIn = Duration(minutes: 2);
+/// At worst a device takes 43 minutes: list, create and boot 6, bootstatus 5,
+/// install 5, log stream, launch and pid 6, the watch 15 (its budget 2.5, the
+/// commands after it 8, the questions to the app 4), picture and machine 2,
+/// shutdown and delete 4. Two take 86, after a build of 20 to 30, in a job of
+/// 120 (real-apps.yaml).
+const simulatorAnswersIn = Duration(minutes: 2);
 
 /// Runs `xcrun simctl [args]`. No answer in [timeout] is the simulator's
 /// fault, an error is not. A slow answer is noted in the job's log.
 Future<String> simctl(
   List<String> args, {
   String xcrun = 'xcrun',
-  Duration timeout = _answersIn,
+  Duration timeout = simulatorAnswersIn,
 }) async {
   final clock = Stopwatch()..start();
   final CommandResult r = await runCommand(xcrun, [
@@ -1102,12 +1148,14 @@ class _Simulator implements LaunchDevice {
   _Simulator({
     required this.name,
     required this.xcrun,
+    required this.answersIn,
     required this.scratch,
     required this.logs,
   });
 
   final String name;
   final String xcrun;
+  final Duration answersIn;
   final String scratch;
   final String logs;
   String? _udid;
@@ -1122,10 +1170,8 @@ class _Simulator implements LaunchDevice {
   @override
   bool get spoke => _log?.vmService != null;
 
-  Future<String> _simctl(
-    List<String> args, {
-    Duration timeout = _answersIn,
-  }) => simctl(args, xcrun: xcrun, timeout: timeout);
+  Future<String> _simctl(List<String> args, {Duration? timeout}) =>
+      simctl(args, xcrun: xcrun, timeout: timeout ?? answersIn);
 
   @override
   Future<void> boot() async {
@@ -1174,15 +1220,14 @@ class _Simulator implements LaunchDevice {
       includeParentEnvironment: false,
     );
     _logStream = stream;
-    unawaited(stream.stderr.drain<void>());
-    final log = SimulatorLog(stream.stdout, '$logs.log.txt');
+    final log = SimulatorLog(stream.stdout, stream.stderr, '$logs.log.txt');
     _log = log;
     // `log stream` prints its filter first: from then on it sees every line.
     await log.started.timeout(
-      _answersIn,
+      answersIn,
       onTimeout: () => throw DeviceSilentException(
         'the log stream of the simulator did not start in '
-        '${_answersIn.inSeconds}s',
+        '${answersIn.inSeconds}s',
       ),
     );
     final ({int pid, String? note}) app = await startSimulatorApp(
@@ -1190,7 +1235,7 @@ class _Simulator implements LaunchDevice {
       launch: () => _simctl(['launch', _id, id]),
       pid: () => pid(id),
       ran: () => spoke,
-      firstFrame: () => firstFrame(id),
+      missing: () => missing(this, id, patience: answersIn),
     );
     startNote = app.note;
     return app.pid;
@@ -1304,15 +1349,11 @@ class _Simulator implements LaunchDevice {
 
   @override
   Future<void> dispose() async {
-    _logStream?.kill();
-    await _log?.close();
+    _logStream?.kill(ProcessSignal.sigkill);
+    await _quietly(() async => await _log?.close());
     if (_udid == null) return;
     for (final command in ['shutdown', 'delete']) {
-      try {
-        await _simctl([command, _id]);
-      } on RealAppException catch (error) {
-        stderr.writeln('real_apps: $error');
-      }
+      await _quietly(() => _simctl([command, _id]));
     }
   }
 }
@@ -1383,14 +1424,14 @@ Future<String> unpackIpa(
 /// Starts the app [id] in the simulator. [launch] is `simctl launch`: its
 /// output. When it does not answer in time, an app that runs ([pid]) is taken
 /// as started, with a `note` for the report. One that already [ran] and ended
-/// failed: a crash stays a failure, and so does one that [ran] and has no
-/// [firstFrame] by then. Else the simulator is at fault.
+/// failed: a crash stays a failure, and so does one that [ran] and for which
+/// something is [missing]. Else the simulator is at fault.
 Future<({int pid, String? note})> startSimulatorApp(
   String id, {
   required Future<String> Function() launch,
   required Future<int?> Function() pid,
   required bool Function() ran,
-  required Future<String?> Function() firstFrame,
+  required Future<String?> Function() missing,
 }) async {
   final String out;
   try {
@@ -1403,8 +1444,8 @@ Future<({int pid, String? note})> startSimulatorApp(
       if (!ran()) {
         throw DeviceSilentException('$silent; $error; the app said nothing');
       }
-      final String? frame = await firstFrame();
-      if (frame != null) throw RealAppException('$frame; $silent; $error');
+      final String? lacks = await missing();
+      if (lacks != null) throw RealAppException('$lacks; $silent; $error');
       throw DeviceSilentException('$silent; $error; the app had drawn');
     }
     if (running != null) {
@@ -1426,17 +1467,22 @@ Future<({int pid, String? note})> startSimulatorApp(
 /// The log stream of a simulator: what it says about the app, and the app's
 /// lines in a file.
 class SimulatorLog {
-  /// Reads [stream] into the file at [path].
-  SimulatorLog(Stream<List<int>> stream, String path)
-    : _file = (File(path)..parent.createSync(recursive: true)).openWrite() {
+  /// Reads [stream] into the file at [path], and [errors] into nothing.
+  SimulatorLog(
+    Stream<List<int>> stream,
+    Stream<List<int>> errors,
+    String path,
+  ) : _file = (File(path)..parent.createSync(recursive: true)).openWrite() {
     _reading = stream
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_read);
+    _errors = errors.listen((_) {});
   }
 
   final IOSink _file;
   late final StreamSubscription<String> _reading;
+  late final StreamSubscription<List<int>> _errors;
   final _started = Completer<void>();
 
   /// RunningBoard's last role of each app.
@@ -1464,9 +1510,11 @@ class SimulatorLog {
   }
 
   /// Stops to read, then closes the file: a line that came after it was closed
-  /// ended the tool with "StreamSink is closed" (#1616).
+  /// ended the tool with "StreamSink is closed" (#1616). What the stream left
+  /// running then holds no pipe that keeps the tool alive.
   Future<void> close() async {
     await _reading.cancel();
+    await _errors.cancel();
     await _file.close();
   }
 }
