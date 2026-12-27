@@ -1264,6 +1264,15 @@ class Compiler {
   /// their next edit.
   final Set<String> _spared = {};
 
+  /// What a package holds in the heap for each byte of its sources: at first
+  /// the least measured (21 to 26 in packages of 55 and 95 MB), then the most
+  /// that a collection found.
+  int _heapPerSourceByte = 20;
+
+  /// The bytes of the sources of each module in [_modules], with
+  /// [keptRssCapMb].
+  final Map<String, int> _sourceBytes = {};
+
   /// Whether each request writes its timing line to stderr.
   final bool timing;
 
@@ -1497,6 +1506,7 @@ class Compiler {
         // compile is garbage.
         trimmed = collect('trim');
         if (trimmed) over = overLimit();
+        if (trimmed && _states.isEmpty) _measureHeap(rss);
       }
       final bool hasRoom = holdsEdited && rss < keptRssCapMb << 20;
       if (found != null && (over == null || hasRoom)) {
@@ -2379,6 +2389,10 @@ class Compiler {
           );
         }
       }
+    }
+    if (module == null && seedFrom == null && _makeRoom(r)) {
+      rssBefore = ProcessInfo.currentRss;
+      timing?.lap('drop');
     }
     timing?.lap('read');
     final bool holdsModule = _served[stateKey]?.contains(r.output) ?? false;
@@ -3413,6 +3427,7 @@ class Compiler {
           unedited: unedited,
         );
         _edits.setCost(moduleId, cost);
+        if (keptRssCapMb > 0) _sourceBytes[moduleId] = _bytesOfSources(r);
         for (final String id in dropped) {
           _dropModule(
             id,
@@ -3434,14 +3449,57 @@ class Compiler {
   }
 
   /// Whether the sources of [r] have [from] bytes or more, unless that is 0.
-  bool _isLarge(Request r, int from) {
-    if (from == 0) return false;
+  bool _isLarge(Request r, int from) => from != 0 && _bytesOfSources(r) >= from;
+
+  int _bytesOfSources(Request r) {
     var bytes = 0;
     for (final String path in r.inputSources) {
       bytes += max(0, File(path).statSync().size);
     }
-    return bytes >= from;
+    return bytes;
   }
+
+  /// Learns [_heapPerSourceByte] from the [rss] after a collection, when the
+  /// kept modules alone hold it.
+  void _measureHeap(int rss) {
+    final int bytes = _keptSourceBytes;
+    if (bytes > 0) _heapPerSourceByte = max(_heapPerSourceByte, rss ~/ bytes);
+  }
+
+  /// Drops kept modules, in the order of eviction, before the whole of [r] is
+  /// compiled, when they and it would not fit below [keptRssCapMb]: they would
+  /// go after the compile, and until then the worker would hold them and it.
+  ///
+  /// A package below an eighth of the cap drops none: many small ones come
+  /// between two edits of a large one. Returns whether one went.
+  bool _makeRoom(Request r) {
+    if (keptRssCapMb <= 0 || _modules.isEmpty) return false;
+    final int cap = keptRssCapMb << 20;
+    final int own = _bytesOfSources(r) * _heapPerSourceByte;
+    if (own < cap >> 3) return false;
+    int held = _keptSourceBytes * _heapPerSourceByte;
+    var dropped = 0;
+    for (final String id in _modules.evictionOrder.toList()) {
+      if (own + held < cap) break;
+      held -= (_sourceBytes[id] ?? 0) * _heapPerSourceByte;
+      _dropModule(
+        id,
+        'max-rss: a package was compiled that does not fit next to it below '
+        '--kept-rss-cap-mb=$keptRssCapMb',
+      );
+      dropped++;
+    }
+    if (dropped == 0) return false;
+    compactHeap();
+    _timing?.fact('room', '$dropped');
+    return true;
+  }
+
+  /// The bytes of the sources of all modules in [_modules].
+  int get _keptSourceBytes => _modules.keys.fold(
+    0,
+    (int sum, String id) => sum + (_sourceBytes[id] ?? 0),
+  );
 
   /// The groups to compile the sources [entryPoints] of [r] in, but for the
   /// last: none for a module that is compiled whole.
@@ -4578,6 +4636,7 @@ class Compiler {
     final String? key = _modules.take(id)?.value.key;
     _edited.remove(id);
     _spared.remove(id);
+    _sourceBytes.remove(id);
     _droppedModules.remove(id);
     _droppedModules[id] = (reason: reason, key: key);
     if (_droppedModules.length > _maxDropped) {

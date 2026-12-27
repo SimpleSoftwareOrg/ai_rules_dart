@@ -1776,7 +1776,14 @@ int first((int, int) pair) {
           );
           for (final (int i, (String name, String rss)) in requests.indexed) {
             _write('$name/lib/a.dart', 'int a() {\n  return ${100 + i};\n}\n');
-            final String more = name == 'klarge' ? '// More.\n' * 20 : '';
+            final String more = switch (name) {
+              'klarge' => '// More.\n' * 20,
+              // Below a cap of 300 MB two of 6 MB fit, and two of 8 do not, nor one of 16.
+              'khuge' => '// ${'x' * 1020}\n' * 16384,
+              _ when name.startsWith('kbig') => '// ${'x' * 1020}\n' * 8192,
+              _ when name.startsWith('kmid') => '// ${'x' * 1020}\n' * 6144,
+              _ => '',
+            };
             _write('$name/lib/b.dart', 'int b() => 0;\n$more');
             final ({int exitCode, String output}) result = await worker.request(
               _moduleArgs(
@@ -2095,6 +2102,111 @@ int first((int, int) pair) {
           expect(lines.map(dropped), [
             for (var i = 0; i < 7; i++) i == 1 || i == 4,
           ]);
+        });
+
+        group('and are large', () {
+          bool madeRoom(String line) => line.contains(' room=');
+
+          test('go before one is compiled that does not fit too', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kbiga', '50'),
+                ('kbiga', '250'),
+                // One that nobody edits yet, then edits in turn.
+                ('kbigb', '50'),
+                ('kbiga', '250'),
+                ('kbigb', '250'),
+                ('kbiga', '250'),
+              ],
+            );
+            expect(lines.map(madeRoom), [
+              false,
+              false,
+              true,
+              false,
+              true,
+              true,
+            ]);
+            expect(state(lines[3]), 'module-fresh');
+            expect(lines[3], contains('does not fit next to it'));
+            // The shared state of `kbigb` goes, and nothing after that.
+            expect(lines.skip(4).where(dropped), isEmpty);
+          });
+
+          test('stay when both fit', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmida', '250'),
+                ('kmidb', '250'),
+                ('kmidb', '250'),
+                ('kmida', '250'),
+              ],
+            );
+            expect(lines.where(madeRoom), isEmpty);
+            expect(state(lines.last), 'module-kept');
+          });
+
+          test('go least recently used first, and no more than need '
+              'be', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+                ('kmidb', '150'),
+                ('kmidc', '50'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+              ],
+            );
+            expect(lines[4], contains(' room=1 '));
+            expect(state(lines[5]), 'module-kept');
+            expect(state(lines[6]), 'module-fresh');
+          });
+
+          test('stay for a small one', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('khuge', '50'),
+                ('khuge', '250'),
+                ('kone', '50'),
+                ('khuge', '50'),
+              ],
+            );
+            expect(lines.where(madeRoom), isEmpty);
+            expect(state(lines.last), 'module-kept');
+          });
+
+          test('go by what a collection found', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                ('kmida', '50'),
+                ('kmidb', '50'),
+                ('kmida', '50'),
+                ('kmidb', '150'),
+                ('kmida', '400,340'),
+                ('kmidb', '250'),
+              ],
+            );
+            expect(lines.where(madeRoom), [lines.last]);
+          });
+
+          test('go at the limits without the cap', () async {
+            final List<String> lines = await edits(const [], [
+              ('kbiga', '50'),
+              ('kbiga', '50'),
+              ('kbigb', '50'),
+              ('kbiga', '50'),
+            ]);
+            expect(lines.where(madeRoom), isEmpty);
+            expect(state(lines.last), 'module-kept');
+          });
         });
 
         group('and those kept from their first compile', () {
