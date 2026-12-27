@@ -88,6 +88,7 @@ import 'package:build_runner/src/io/reader_writer.dart';
 import 'package:build_runner/src/logging/build_log.dart';
 import 'package:build_runner/src/logging/build_log_logger.dart';
 import 'package:built_collection/built_collection.dart';
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:glob/glob.dart';
 import 'package:logging/logging.dart';
 import 'package:package_config/package_config.dart';
@@ -100,6 +101,7 @@ import 'analysis.dart';
 import 'compat.dart';
 import 'declared_paths.dart';
 import 'primary_const.dart';
+import 'worker_protocol.dart' show blake3Of, sentDigest;
 
 /// Entry point called by the generated `entry.dart`.
 ///
@@ -273,13 +275,89 @@ Future<List<String>> _expandArgs(List<String> args) async {
 }
 
 /// Whether the analysis a target kept may miss that the file at [path], now of
-/// these [bytes], was edited; see `own_analysis.dart`.
-bool _missesEdit(String path, [List<int>? bytes]) =>
+/// the bytes [read] gives, was edited; see `own_analysis.dart`.
+bool _missesEdit(String path, List<int> Function() read) =>
     !TargetAnalysis.isShared &&
     path.endsWith('.dart') &&
-    mayDeclarePrimaryConst(
-      utf8.decode(bytes ?? File(path).readAsBytesSync(), allowMalformed: true),
-    );
+    mayDeclarePrimaryConst(utf8.decode(read(), allowMalformed: true));
+
+/// The inputs one request reads, and whether each had the digest Bazel sent.
+///
+/// Bazel looks at a file before the worker reads it, and the file may be saved
+/// in between. The request is answered with what was read, as a run without a
+/// worker would answer it. But the next request finds a target's state by the
+/// digests: a state built from another text would be taken for one of the text
+/// Bazel saw. So a target keeps its state only if [asSent].
+class _SentInputs {
+  _SentInputs(this._digests);
+
+  /// The digests by input path, or null without a worker, which keeps nothing.
+  final Map<String, String>? _digests;
+
+  /// The length and hashes of each input whose first read had its digest.
+  final _seen = <String, (int, int, int)>{};
+
+  /// Whether every input had its digest. A missing digest, or one of another
+  /// function than SHA-256 and BLAKE3, tells nothing: then it is false.
+  bool asSent = true;
+
+  Uint8List read(String path) {
+    final Uint8List bytes;
+    try {
+      bytes = File(path).readAsBytesSync();
+    } on FileSystemException {
+      asSent = false;
+      rethrow;
+    }
+    if (_digests != null && asSent) {
+      final hashes = _digestBytes(bytes);
+      final seen = _seen[path];
+      asSent = seen == null
+          // The JSON protocol has the bytes of the hexadecimal digest in base64.
+          ? _isAsSent(base64.decode(_digests[path] ?? ''), bytes)
+          : seen == hashes;
+      _seen[path] = hashes;
+    }
+    return bytes;
+  }
+
+  String readText(String path) => utf8.decode(read(path));
+}
+
+/// What `isAsSent` of the other workers says, with the SHA-256 of `crypto`. The
+/// runner is a JIT kernel by default, and the JIT gives up optimizing the one
+/// written out for compiled workers: it takes four times the instructions there.
+bool _isAsSent(Uint8List sent, Uint8List bytes) {
+  final digest = sentDigest(sent);
+  if (digest == null) return false;
+  bool matches({required bool blake3}) {
+    final own = blake3 ? blake3Of(bytes) : sha256.convert(bytes).bytes;
+    for (var i = 0; i < digest.length; i++) {
+      if (own[i] != digest[i]) return false;
+    }
+    return true;
+  }
+
+  if (matches(blake3: _sentIsBlake3)) return true;
+  if (!matches(blake3: !_sentIsBlake3)) return false;
+  _sentIsBlake3 = !_sentIsBlake3;
+  return true;
+}
+
+/// Whether the digest that matched last was a BLAKE3 one.
+bool _sentIsBlake3 = false;
+
+/// The length of [bytes] and two hashes, to tell a changed file.
+(int, int, int) _digestBytes(List<int> bytes) {
+  var h1 = 0x811c9dc5;
+  var h2 = 0x9e3779b9;
+  for (var i = 0; i < bytes.length; i++) {
+    final b = bytes[i];
+    h1 = ((h1 ^ b) * 0x01000193) & 0x7fffffff;
+    h2 = ((h2 * 33 + b) ^ (i & 0xff)) & 0x7fffffff;
+  }
+  return (bytes.length, h1, h2);
+}
 
 class _Runner {
   final BuilderFactories factories;
@@ -431,7 +509,8 @@ class _Runner {
     Map<String, String>? digests,
     StringBuffer log,
   ) async {
-    final model = _PackageModel.load(request, buildYamls);
+    final sent = _SentInputs(digests);
+    final model = _PackageModel.load(request, buildYamls, sent);
     final root = model.root;
 
     final records = <LogRecord>[];
@@ -462,7 +541,7 @@ class _Runner {
           _targetDirs.remove(request.target);
           state = null;
         } else {
-          updates = await state.updatesFor(request, digests, model);
+          updates = await state.updatesFor(request, digests, model, sent);
           if (updates == null) {
             Directory.current = previousDir;
             await state.close();
@@ -487,6 +566,7 @@ class _Runner {
         state = await _TargetState.create(
           request: request,
           model: model,
+          sent: sent,
           factories: factories,
           scratch: scratch,
           deleteScratchOnClose: digests == null,
@@ -662,19 +742,26 @@ class _Runner {
     // disk, so leftover files on disk cannot leak into subsequent builds and
     // skipped incremental steps cannot omit disk-written files. Nor when the
     // analyzer would miss that the next build generates a file differently.
-    if (digests != null &&
-        allPlanned &&
-        !readFromDisk &&
-        !state.fs.written.entries.any((e) => _missesEdit(e.key, e.value))) {
+    if (digests == null ||
+        !allPlanned ||
+        readFromDisk ||
+        state.fs.written.entries.any(
+          (e) => _missesEdit(e.key, () => e.value),
+        )) {
+      await state.close(deleteScratch: true);
+      _targetDirs.remove(request.target);
+    } else if (!sent.asSent) {
+      // The state is of another text than its digests name. Its directory
+      // stays, as when a state is built anew (see [_targetDirs]).
+      await state.close();
+    } else {
+      if (request.timings) log.writeln('dart_build_runner: state kept');
       state.digests = digests;
       _targets[request.target!] = state;
       while (_targets.length > _maxTargets) {
         final oldest = _targets.keys.first;
         await _targets.remove(oldest)!.close();
       }
-    } else {
-      await state.close(deleteScratch: true);
-      _targetDirs.remove(request.target);
     }
     return true;
   }
@@ -755,8 +842,10 @@ class _PackageModel {
   static _PackageModel load(
     _Request request,
     Map<String, String> builderYamls,
+    _SentInputs sent,
   ) {
-    final pubspec = _readYaml(request.pubspec!);
+    final pubspec =
+        loadYaml(sent.readText(request.pubspec!)) as Map<Object?, Object?>;
     final root = pubspec['name'] as String;
     final rootDir = p.dirname(request.pubspec!);
 
@@ -805,14 +894,14 @@ class _PackageModel {
     String? inputText(String package, String path) {
       for (final e in assets.entries) {
         if (e.value.package == package && e.value.path == path) {
-          return File(e.key).readAsStringSync();
+          return sent.readText(e.key);
         }
       }
       return null;
     }
 
     final graph = json.decode(
-      File(request.packageGraph!).readAsStringSync(),
+      sent.readText(request.packageGraph!),
     ) as Map<String, Object?>;
     final dependencies = <String, List<String>>{};
     for (final entry in (graph['packages'] as List? ?? const []).cast<Map>()) {
@@ -866,7 +955,7 @@ class _PackageModel {
       for (final e in assets.entries)
         if (e.value.package == root &&
             RegExp(r'^build\.[^/]+\.yaml$').hasMatch(e.value.path))
-          e.value.path: File(e.key).readAsStringSync(),
+          e.value.path: sent.readText(e.key),
     };
 
     return _PackageModel._(
@@ -940,9 +1029,6 @@ void _reachAll(
   }
 }
 
-Map<Object?, Object?> _readYaml(String path) =>
-    loadYaml(File(path).readAsStringSync()) as Map<Object?, Object?>;
-
 /// The language version pub gives a package: the lower bound of its SDK
 /// constraint.
 LanguageVersion? _languageVersionOf(Map<Object?, Object?> pubspec) {
@@ -1015,6 +1101,7 @@ class _TargetState {
   static Future<_TargetState> create({
     required _Request request,
     required _PackageModel model,
+    required _SentInputs sent,
     required BuilderFactories factories,
     required String scratch,
     required bool deleteScratchOnClose,
@@ -1023,7 +1110,7 @@ class _TargetState {
     required void Function(String rootPath) beforeLoad,
   }) async {
     final root = model.root;
-    final fs = _DeclaredFilesystem();
+    final fs = _DeclaredFilesystem(sent);
     final packages = <String, BuildPackage>{};
     final packagePaths = <String, String>{};
     final configPackages = <Package>[];
@@ -1087,7 +1174,7 @@ class _TargetState {
     // Stage the root package's declared files and `.dart_tool/package_config.json`
     // before `BuildSpec.load` runs builder factories, which may read them via
     // `dart:io`.
-    diskStage.sync(request, model, null, null);
+    diskStage.sync(request, model, sent, null, null);
     beforeLoad(rootPath);
 
     final assetsByPackage = <String, Set<AssetId>>{};
@@ -1238,11 +1325,13 @@ class _TargetState {
     _Request request,
     Map<String, String> newDigests,
     _PackageModel model,
+    _SentInputs sent,
   ) async {
-    final changes = _changesTo(request, newDigests, model);
+    final changes = _changesTo(request, newDigests, model, sent);
     if (changes == null) return null;
 
-    diskStage.sync(request, model, digests, newDigests);
+    fs.sent = sent;
+    diskStage.sync(request, model, sent, digests, newDigests);
 
     if (changes.any((c) => c.type != ChangeType.MODIFY) &&
         _buildExtensionsChanged()) {
@@ -1318,6 +1407,7 @@ class _TargetState {
     _Request request,
     Map<String, String> newDigests,
     _PackageModel model,
+    _SentInputs sent,
   ) {
     if (request.signature != signature || model.root != rootName) return null;
     final changes = <AssetChange>[];
@@ -1336,7 +1426,9 @@ class _TargetState {
           RegExp(r'^build(\.[^/]+)?\.yaml$').hasMatch(id.path)) {
         return null;
       }
-      if (after != null && _missesEdit(path)) return null;
+      if (after != null && _missesEdit(path, () => sent.read(path))) {
+        return null;
+      }
       changes.add(
         AssetChange(
           id,
@@ -1421,6 +1513,7 @@ class _RootDiskStage {
   void sync(
     _Request request,
     _PackageModel model,
+    _SentInputs sent,
     Map<String, String>? prevDigests,
     Map<String, String>? newDigests,
   ) {
@@ -1463,7 +1556,7 @@ class _RootDiskStage {
       // Write raw bytes rather than copying or linking: Bazel inputs are
       // read-only, a copy keeps the read-only mode, and a symlink would allow
       // mutating builders to modify the source tree.
-      final bytes = File(inputPath).readAsBytesSync();
+      final bytes = sent.read(inputPath);
       _writeWritableBytesSync(diskPath, bytes);
       final (len, h1, h2) = _digestBytes(bytes);
       _staged[assetPath] = _StagedInput(inputPath, len, h1, h2);
@@ -1586,17 +1679,6 @@ class _RootDiskStage {
       if (Directory(dir).existsSync()) return dir;
     }
     return candidates.first;
-  }
-
-  static (int, int, int) _digestBytes(List<int> bytes) {
-    var h1 = 0x811c9dc5;
-    var h2 = 0x9e3779b9;
-    for (var i = 0; i < bytes.length; i++) {
-      final b = bytes[i];
-      h1 = ((h1 ^ b) * 0x01000193) & 0x7fffffff;
-      h2 = ((h2 * 33 + b) ^ (i & 0xff)) & 0x7fffffff;
-    }
-    return (bytes.length, h1, h2);
   }
 }
 
@@ -1776,6 +1858,11 @@ void _deleteEntityAndPruneParents(String path, String stopAtDir) {
 /// Declared inputs, read from disk on demand, plus an in-memory overlay for
 /// everything the build writes or deletes.
 class _DeclaredFilesystem implements Filesystem {
+  _DeclaredFilesystem(this.sent);
+
+  /// Takes note of the inputs the current request reads.
+  _SentInputs sent;
+
   final Map<String, String> _disk = {};
   final Map<String, Uint8List> written = {};
   final Set<String> _deleted = {};
@@ -1842,7 +1929,8 @@ class _DeclaredFilesystem implements Filesystem {
       throw FileSystemException('not a declared input', path);
     }
     touchedDiskPaths.add(d);
-    return File(d).readAsBytesSync();
+    // The other files are those the runner put there itself.
+    return d == path ? File(d).readAsBytesSync() : sent.read(d);
   }
 
   @override
