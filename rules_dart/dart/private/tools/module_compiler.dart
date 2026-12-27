@@ -1679,8 +1679,8 @@ class Compiler {
     if (_stateKey case final String key) {
       _dropUsed(
         key,
-        'late: a file was saved after Bazel looked at it, or its digest is no '
-        'SHA-256, so nothing made of it was kept ($first)',
+        'late: a file was saved after Bazel looked at it, or its digest is '
+        'neither SHA-256 nor BLAKE3, so nothing made of it was kept ($first)',
       );
     }
     _unkeepable.remove(_output);
