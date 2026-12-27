@@ -1742,6 +1742,11 @@ Both run as persistent workers that keep state between requests:
   summary does not let go.
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
+  Do not use `--analysis-fine-dependencies` until
+  [issue 1718](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718) is
+  closed: after an edit the worker can report outdated findings, so a lint can
+  pass although the code has a finding. Up to rules_dart 1.10.0
+  `consumer_big_module.bazelrc` turned it on for both big pools.
   `--worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies` turns on the
   analyzer's fine-grained dependencies in analyze requests: a library keeps its
   diagnostics while the declarations it uses did not change, so an edit that
@@ -1752,16 +1757,14 @@ Both run as persistent workers that keep state between requests:
   API edit in a dependency of 9,000 files takes 1.1 s instead of 6 s. It opens a
   package about 20% slower (10.2 s instead of 8.5 s in the worker for 20,000
   files; 15 s after `bazel shutdown` with `--analysis-cache-dir`, against 9.5 s),
-  so it pays where workers live long; `consumer_big_module.bazelrc` turns on
-  both.
+  so it would pay only where workers live long.
   `consumer_big_module.bazelrc` gives the big pools one worker each with
   bounded budgets (`--analysis-cache-mb=1024` for `DartAnalyzeBig`, `512` for
   `DartAnalyzerSummaryBig`, and `--analysis-session-files=40000` for both), and
   enables `--analysis-cache-dir=rules_dart_analysis_cache` by default for
   `DartAnalyzeBig` (about 25 KB per analyzed file on disk, bounded by the
   4096 MB default of `--analysis-cache-dir-mb`; `DartAnalyzerSummaryBig` leaves
-  the disk tier off because its fine-grained summary links stay in memory
-  only). Override the directory or disk budget
+  the disk tier off). Override the directory or disk budget
   with later `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>` or
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir-mb=N` flags; to
   disable the disk tier while keeping memory caching, pass
