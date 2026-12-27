@@ -94,6 +94,22 @@ const _repeated = {
 
 const Set<String> _ofThePack = {prebuiltPackFlag, packOutputFlag};
 
+/// The start flags the key leaves out, by name: they say how much a worker
+/// keeps between requests and when it lets go, which changes no byte of a
+/// module. So a project that gives its workers more or less memory still takes
+/// what a worker with the default flags filled in. Every other start flag
+/// counts, one that nobody thought of here too.
+const _memoryFlags = {
+  '--max-rss-mb',
+  '--evict-others-above-mb',
+  '--kept-rss-cap-mb',
+  '--module-budget-mb',
+  '--module-kb-per-source',
+  '--keep-module-min-sources',
+  '--keep-edited-min-sources',
+  '--keep-large-from-first',
+};
+
 final _plainText = RegExp(r'^[ -~]+$');
 final _sha256Text = RegExp(r'^[0-9a-f]{64}$');
 
@@ -106,8 +122,8 @@ final class _NoKey implements Exception {
 /// The key of a worker request, or null, with the reason to [whyNot].
 ///
 /// The key is the SHA-256 over the digests of the running compiler and
-/// runtime, the worker's [startFlags], every argument in order, and the path
-/// and digest of every input. The configuration of `--output` counts as `CFG`
+/// runtime, the worker's [startFlags] but for [_memoryFlags], every argument in
+/// order, and the path and digest of every input. The configuration of `--output` counts as `CFG`
 /// in the paths of the outputs, the closure file and the modules it names. A
 /// request that names it anywhere else, or another one, has no key.
 ///
@@ -289,7 +305,10 @@ PrebuiltRequest _request(
 
   final key = BytesBuilder();
   for (final List<String> part in [
-    startFlags.map(text).toList(),
+    [
+      for (final flag in startFlags)
+        if (!_memoryFlags.contains(flag.split('=').first)) text(flag),
+    ],
     counted,
     sorted,
     contents,

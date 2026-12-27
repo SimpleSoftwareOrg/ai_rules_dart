@@ -159,6 +159,21 @@ final _edits = <String, String Function(String)>{
   ),
 };
 
+/// The start flags that change no module, each with another value than the
+/// recorded request has.
+const _memory = [
+  '--max-rss-mb=3072',
+  '--evict-others-above-mb=2048',
+  '--kept-rss-cap-mb=2048',
+  '--module-budget-mb=512',
+  '--module-kb-per-source=85',
+  '--keep-module-min-sources=256',
+  '--keep-edited-min-sources=0',
+  '--keep-large-from-first',
+];
+
+String _name(String flag) => flag.split('=').first;
+
 void main(List<String> args) {
   final List<String> files = args.isNotEmpty
       ? args.map(Runfiles.create().rlocation).toList()
@@ -169,6 +184,11 @@ void main(List<String> args) {
   final whole = _Request.recorded(files.first, files.last);
   final _Request recorded = whole.cut();
   final String base = recorded.key!;
+
+  /// [recorded] with start flags that all count.
+  _Request counted() => recorded.copy()
+    ..start.removeWhere((flag) => _memory.map(_name).contains(_name(flag)))
+    ..start.addAll(['--group-kb=1024', '--new-flag']);
 
   group('prebuiltRequest', () {
     test('has a key for the request as Bazel sent it', () {
@@ -192,6 +212,8 @@ void main(List<String> args) {
     });
 
     test('any change gives another key or none', () {
+      final _Request recorded = counted();
+      final String base = recorded.key!;
       final seen = <String, String>{base: '$recorded'};
       var keys = 0;
       void differs(String what, _Request changed) {
@@ -305,6 +327,48 @@ void main(List<String> args) {
       expect(flags.key, isNotNull);
       expect(arguments.key, isNotNull);
       expect(flags.key, isNot(arguments.key));
+    });
+
+    test('how much a worker keeps in memory does not count', () {
+      expect(recorded.start, hasLength(4));
+      final _Request none = recorded.copy()
+        ..start.removeWhere((flag) => _memory.map(_name).contains(_name(flag)));
+      expect(none.start, ['--persistent_worker']);
+      expect(none.key, base);
+      for (final String flag in _memory) {
+        expect((none.copy()..start.add(flag)).key, base, reason: flag);
+        expect((recorded.copy()..start.insert(0, flag)).key, base);
+      }
+      expect((recorded.copy()..start.addAll(_memory)).key, base);
+    });
+
+    test('every other start flag counts, one of no known name too', () {
+      final keys = {base};
+      for (final String flag in [
+        '--group-from-mb=0',
+        '--group-from-mb=50',
+        '--group-kb=0',
+        '--bundle-min-kernels=0',
+        '--bundle-kernels=1',
+        '--dep-edit-seed',
+        '--dep-edit-rule=used',
+        '--dep-edit-closure-percent=50',
+        '--verify-dep-edit',
+        '--persistent_worker',
+        '--new-flag',
+        // Names that only look like the ones that do not count.
+        for (final String memory in _memory) ...[
+          memory.replaceFirst('--', '-'),
+          memory.replaceFirst('--', '--x-'),
+          '${_name(memory)}s=1',
+        ],
+      ]) {
+        final _Request r = recorded.copy()..start.add(flag);
+        expect(r.key, isNotNull, reason: flag);
+        expect(keys.add(r.key!), isTrue, reason: flag);
+      }
+      final _Request none = recorded.copy()..start.clear();
+      expect(keys.add(none.key!), isTrue);
     });
 
     test('an option counts by its name, not only by its value', () {
