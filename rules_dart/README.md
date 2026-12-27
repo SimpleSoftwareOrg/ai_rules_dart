@@ -1618,13 +1618,16 @@ Both run as persistent workers that keep state between requests:
   `--max-rss-mb`. From N on it drops them; after an edit of one it first
   collects its heap, when it grew by an eighth since the last time, and drops
   none when that is enough. It stops collecting while that keeps no package for
-  its next edit, and tries again every 16 edits that start over. N decides what
-  a worker drops, it does not limit the memory of the worker: a compile comes on
-  top of what the worker holds, the package in use stays when there is another
-  one to drop, and what is dropped stays in memory until a later collection.
-  With N at 3072, a worker that got edits in turn for two packages of 95 MB of
-  source, which do not fit together, took 6.1 GB in a compile and held 4.9 GB
-  after it; without the flag it took 3.8 GB and held 2.9 GB. It is for each
+  its next edit, and tries again every 16 edits that start over. Before it
+  compiles the whole of a large package it drops kept ones that do not fit next
+  to it below N: it takes 20 bytes of memory for each byte of source, or what a
+  collection found when that was more. Two packages of 95 MB of source do not
+  fit below 3072 MB, so edits in turn compile them whole, as without the flag;
+  two of 55 MB fit. N decides what a worker drops, it does not limit the memory
+  of the worker: a compile comes on top of what the worker holds, and what is
+  dropped stays in memory until a later collection. With N at 3072 a worker took
+  3.8 GB in the compile of a package of 95 MB, as without the flag, and 3.6 GB
+  with three packages of 55 MB, against 3.2 GB without it. It is for each
   worker, and `dart/consumer.bazelrc` has two. Of each flag the last value
   counts, and Bazel puts what `build` lines say after what `common` lines say;
   `0` turns this off.
@@ -1834,6 +1837,8 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   `--kept-rss-cap-mb`): the memory before and after, and the time it took.
   `freed=` says the same of the collection after it dropped one, when it had not
   collected before.
+  `room=1` says that it dropped one kept package before a compile that would not
+  fit next to it.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
   `reason`: `module-new`, `module-edited` (the second request in a row for a

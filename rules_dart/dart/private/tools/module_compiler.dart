@@ -84,7 +84,9 @@
 // and each request until then would drop its state for it. So a build that
 // nobody edits waits for one at most once after an edit. Two collections that
 // spare no module for its next edit are followed by one in 16 edits that start
-// over.
+// over. Before the whole of a large module is compiled, kept ones go that do
+// not fit next to it below N, by the size of their sources: they would go
+// afterwards, and the worker would hold all of them during the compile.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
