@@ -56,11 +56,13 @@ void setUpRequests(Directory Function() create) {
 RequestTarget target(String name) =>
     RequestTarget(name, p.join(tmp.path, name), sdkSummary.path);
 
-/// Runs [t]'s request, with [cache] when given.
+/// Runs [t]'s request, with [cache] when given. [digests] are given for inputs
+/// in place of their own.
 Future<RequestRun> run(
   RequestTarget t, {
   AnalysisCache? cache,
   fs.ResourceProvider? resourceProvider,
+  Map<String, Uint8List> digests = const {},
 }) async {
   final ({List<String> args, Map<String, Uint8List> digests}) r = t.write();
   if (File(t.stamp).existsSync()) File(t.stamp).deleteSync();
@@ -72,7 +74,7 @@ Future<RequestRun> run(
     errSink: printed,
     resourceProvider: resourceProvider ?? PhysicalResourceProvider.INSTANCE,
     analysisCache: cache,
-    inputDigests: r.digests,
+    inputDigests: {...r.digests, ...digests},
     timing: timing,
   );
   return (
@@ -108,8 +110,9 @@ Map<String, String> chain(String prefix, int n, {String body = '1'}) => {
 /// summarizes them to `dep.sum` and `dep.digest` there.
 Future<void> summarizeLibraries(
   Directory dep,
-  Map<String, String> libraries,
-) async {
+  Map<String, String> libraries, {
+  String languageVersion = '3.3',
+}) async {
   for (final MapEntry(:key, :value) in libraries.entries) {
     File(p.join(dep.path, 'lib', key))
       ..parent.createSync(recursive: true)
@@ -123,7 +126,7 @@ Future<void> summarizeLibraries(
           'name': 'dep',
           'rootUri': p.toUri(dep.path).toString(),
           'packageUri': 'lib/',
-          'languageVersion': '3.3',
+          'languageVersion': languageVersion,
         },
       ],
     }),
@@ -242,6 +245,7 @@ final class RequestTarget {
   final List<String> digests = [];
   final List<String> extraPackages = [];
   bool named = false;
+  String languageVersion = '3.0';
   String? unusedOut;
 
   String get project => p.join(dir, 'out', '$name.stage', '$name.proj');
@@ -260,7 +264,7 @@ final class RequestTarget {
       'name\t$name',
       'sdk\t${Platform.version.split(' ').first}',
       'named\t${named ? '1' : '0'}',
-      'pkg\t$name\tpkg/$name\t3.0\t',
+      'pkg\t$name\tpkg/$name\t$languageVersion\t',
       ...extraPackages,
     ];
     for (final MapEntry(key: String rel, value: String text) in files.entries) {

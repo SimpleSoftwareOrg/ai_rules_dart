@@ -658,6 +658,11 @@ jobs:
           sweep dart --test_lang_filters=dart --test_arg=--test-randomize-ordering-seed=random
           sweep other --test_lang_filters=-dart
           exit "$failed"
+      # Once is enough: it takes long and draws nothing at random. The small set of it is in the sweep above.
+      - name: Lint and summarize every form of declaration, edited
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bazel test //dart/private/tools:declaration_edits_all_test --flaky_test_attempts=1 --test_tag_filters= --test_output=errors
       # Runs after a failed sweep too, so a night with a failing test still reports the FLAKY tests and timings beside it.
       - name: Fail on any FLAKY or failed test, or a p95 over its size or shard_count
         if: ${{ !cancelled() }}
