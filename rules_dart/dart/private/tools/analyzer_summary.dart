@@ -102,6 +102,7 @@ import 'lib/worker_timing.dart';
 import 'library_loading.dart';
 import 'library_requirements.dart';
 import 'project_layout.dart';
+import 'sent_files.dart';
 import 'summary_offsets.dart';
 
 const _optionsBasename = 'analysis_options.yaml';
@@ -637,6 +638,7 @@ Future<int> runSingleRequest(
           cache: effectiveCache,
           inputDigests: inputDigests,
           timing: timing,
+          sent: SentFiles(inputDigests),
         ),
       );
       if (code != null) return code;
@@ -751,7 +753,12 @@ Future<int> _runLaidOut(
       outSink: outSink,
       errSink: errSink,
       resourceProvider: resourceProvider,
-      cache: (cache: analysisCache, inputDigests: inputDigests, timing: timing),
+      cache: (
+        cache: analysisCache,
+        inputDigests: inputDigests,
+        timing: timing,
+        sent: null,
+      ),
     );
   } finally {
     if (laidOut.project case final String project) removeLayout(project);
@@ -763,7 +770,19 @@ typedef _RequestCache = ({
   AnalysisCache? cache,
   Map<String, Uint8List> inputDigests,
   WorkerTiming? timing,
+
+  /// What was read of the sources, for a request that may be kept.
+  SentFiles? sent,
 });
+
+/// Whether what a request read may be kept under the digests Bazel sent.
+bool _readAsSent(_RequestCache cache) {
+  final SentFiles? sent = cache.sent;
+  if (sent == null) return true;
+  cache.timing?.fact('hashed', sent.hashed);
+  if (!sent.asSent) cache.timing?.fact('late', 'true');
+  return sent.asSent;
+}
 
 Future<int> _runMode(
   List<String> args, {
@@ -1022,8 +1041,14 @@ Future<int> _summarize(
     rawArgs,
     cache,
   );
+  final _RequestCache noted = (
+    cache: cache.cache,
+    inputDigests: cache.inputDigests,
+    timing: cache.timing,
+    sent: identity == null ? null : SentFiles(cache.inputDigests),
+  );
   if (identity != null) {
-    final bool replayed = _replaySummary(args, identity.key, stageDir, cache);
+    final bool replayed = _replaySummary(args, identity.key, stageDir, noted);
     cache.timing?.fact('replay', replayed ? 'hit' : 'miss');
     if (replayed) return 0;
     final AnalysisSessions? sessions = cache.cache?.sessions;
@@ -1037,7 +1062,7 @@ Future<int> _summarize(
         sessions: sessions,
         errSink: errSink,
         resourceProvider: resourceProvider,
-        cache: cache,
+        cache: noted,
       );
       if (code != null) {
         // Bazel expects the stage directory, as a request that stages
@@ -1055,11 +1080,11 @@ Future<int> _summarize(
       args,
       errSink: errSink,
       resourceProvider: resourceProvider,
-      cache: cache,
+      cache: noted,
       onApiSignatures: identity == null
           ? null
           : (Map<String, Uint8List> byStaged) =>
-                _recordSummary(args, identity.key, byStaged, cache),
+                _recordSummary(args, identity.key, byStaged, noted),
     );
   } finally {
     _emptyDirectory(stageDir);
@@ -1300,10 +1325,12 @@ Future<int> _summarizeFromSession(
     final List<String> files = [
       for (final input in changed) session.staged[input]!,
     ];
+    final SentFiles sent = cache.sent!;
+    session.opened.provider.sent = sent;
     final List<String> violations = stagedDirectiveViolationsIn(
       {
         for (final path in files)
-          path: utf8.decode(File(path).readAsBytesSync(), allowMalformed: true),
+          path: utf8.decode(sent.read(path), allowMalformed: true),
       },
       [session.opened.sourceRoot],
       tool: 'analyzer_summary',
@@ -1353,7 +1380,7 @@ Future<int> _summarizeFromSession(
     );
     if (code == 0) {
       session.digests = cache.inputDigests;
-      keep = true;
+      keep = _readAsSent(cache);
     }
     return code;
   } finally {
@@ -1472,6 +1499,7 @@ bool _replaySummary(
   final SummaryRecord? record = analysisCache.summaryRecords.get(key);
   if (record == null) return false;
   final Map<String, Uint8List> digests = cache.inputDigests;
+  final SentFiles sent = cache.sent!;
   final List<String> inputs = args.all('stage-from');
   final List<String> uris = args.all('uri');
   final allInputs = <String>[
@@ -1488,7 +1516,7 @@ bool _replaySummary(
     if (_sameDigest(was.digest, now)) continue;
     // A dependency source has no `--uri` to place it in its package.
     if (i >= inputs.length || i >= uris.length) return false;
-    final Uint8List? api = _fileApiSignature(from, uris[i], args);
+    final Uint8List? api = _fileApiSignature(from, uris[i], args, sent);
     if (api == null || !_sameDigest(api, was.api)) return false;
     updated[from] = (digest: now, api: api);
   }
@@ -1503,7 +1531,7 @@ bool _replaySummary(
   File(args.single('out')).writeAsBytesSync(record.out);
   if (digestOut != null) File(digestOut).writeAsStringSync(record.digest!);
   if (unusedOut != null) File(unusedOut).writeAsStringSync(record.unused!);
-  record.sources.addAll(updated);
+  if (_readAsSent(cache)) record.sources.addAll(updated);
   cache.timing?.fact('changed', updated.length);
   return true;
 }
@@ -1516,6 +1544,7 @@ void _recordSummary(
   Map<String, Uint8List> byStaged,
   _RequestCache cache,
 ) {
+  if (!_readAsSent(cache)) return;
   final String packagesDir = p.dirname(
     p.normalize(p.absolute(args.single('packages'))),
   );
@@ -1556,11 +1585,18 @@ void _recordSummary(
 /// [completeApiSignature] adds. Null when it cannot be read. A feature set
 /// other than the analyzer's makes a different signature (it is part of the
 /// hash), so a wrong one only stops a replay.
-Uint8List? _fileApiSignature(String path, String uri, AnalyzerArgs args) {
+Uint8List? _fileApiSignature(
+  String path,
+  String uri,
+  AnalyzerArgs args,
+  SentFiles sent,
+) {
   final String content;
   try {
-    content = File(path).readAsStringSync();
+    content = utf8.decode(sent.read(path));
   } on FileSystemException {
+    return null;
+  } on FormatException {
     return null;
   }
   var featureSet = FeatureSet.latestLanguageVersion();
@@ -1773,7 +1809,9 @@ Future<int> _summarizeStaged(
       onApiSignatures: onApiSignatures,
       dispose: keep == null,
     );
-    if (keep != null) kept = code == 0 && keep(opened);
+    if (keep != null) {
+      kept = code == 0 && _readAsSent(cache) && keep(opened);
+    }
     return code;
   } finally {
     if (keep != null && !kept) {
@@ -1855,7 +1893,7 @@ typedef _SummaryOpened = ({
     normSourceSet: normSourceSet,
     normDepSources: normDepSources,
   );
-  if (!_checkSummarizeDirectives(sourceRoot, errSink)) {
+  if (!_checkSummarizeDirectives(sourceRoot, errSink, cache.sent)) {
     return (opened: null, code: _failed);
   }
   final BoundedResourceProvider boundedProvider = _summarizeResourceProvider((
@@ -1870,7 +1908,7 @@ typedef _SummaryOpened = ({
     normDepSources: normDepSources,
     libRoot: libRoot,
     depLibRoots: depLibRoots,
-  ));
+  ))..sent = cache.sent;
   final AnalysisCache? analysisCache = cache.cache;
   // Linked bundles are read from the store only once the request knows its
   // unused-inputs list does not depend on what linking loads (see
@@ -2146,8 +2184,21 @@ void _pruneSummarizeTree({
   }
 }
 
+/// What the guard finds in the staged sources below [roots].
+List<String> _stagedViolations(List<String> roots, SentFiles? sent) =>
+    stagedDirectiveViolationsIn(
+      readStagedDartSources(roots, onRead: sent?.saw),
+      roots,
+      tool: 'analyzer_summary',
+      requireTargetsExist: false,
+    );
+
 /// Refuses staged sources that read outside their declared inputs.
-bool _checkSummarizeDirectives(String sourceRoot, StringSink errSink) {
+bool _checkSummarizeDirectives(
+  String sourceRoot,
+  StringSink errSink,
+  SentFiles? sent,
+) {
   // No staged source may read the host: a `file:` URI (in any spelling), any
   // other non-`dart:`/`package:` directive URI, a `package:` URI climbing
   // above its package, or a relative URI climbing out of the staged tree
@@ -2157,11 +2208,7 @@ bool _checkSummarizeDirectives(String sourceRoot, StringSink errSink) {
   // sources arrive through summaries, not the staged tree, so a relative
   // target with no staged file resolves against a declared summary (or fails
   // in the analyzer with `uri_does_not_exist` — both closed).
-  final List<String> stagedViolations = findStagedDirectiveViolations(
-    [sourceRoot],
-    tool: 'analyzer_summary',
-    requireTargetsExist: false,
-  );
+  final List<String> stagedViolations = _stagedViolations([sourceRoot], sent);
   if (stagedViolations.isNotEmpty) {
     for (final violation in stagedViolations) {
       errSink.writeln(violation);
@@ -2677,6 +2724,7 @@ Future<int> _analyze(
       cache: null,
       inputDigests: cache.inputDigests,
       timing: cache.timing,
+      sent: null,
     ),
     known: known,
     knownAnalyzed: knownAnalyzed,
@@ -2701,7 +2749,8 @@ Future<int?> _analyzeOnce(
   FileContentCache? knownContents,
   BoundedResourceProvider? knownProvider,
 }) async {
-  final _Prepared? prepared = known ?? _prepareProject(args, errSink: errSink);
+  final _Prepared? prepared =
+      known ?? _prepareProject(args, errSink: errSink, sent: cache.sent);
   cache.timing?.lap('prepare');
   if (prepared == null) return _failed;
   final String project = prepared.project;
@@ -2735,6 +2784,7 @@ Future<int?> _analyzeOnce(
             ? null
             : allowedSrcPaths,
       );
+  boundedProvider.sent = cache.sent;
   // Kept by a session, the contents of the files it read: a relink reads
   // again only what changed.
   final FileContentCache contents =
@@ -2920,7 +2970,8 @@ Future<int?> _analyzeOnce(
         store != null &&
         findings.complete &&
         !files.dependsOnLibraries &&
-        collection.contexts.length == 1) {
+        collection.contexts.length == 1 &&
+        _readAsSent(cache)) {
       keep((
         collection: collection,
         context: context,
@@ -3267,7 +3318,11 @@ bool _sameDigest(Uint8List a, Uint8List b) {
 
 /// Whether any changed `own` file mentions a closure package omitted from
 /// [session]'s pruned summary-mode pubspec stubs (or cannot be read).
-bool _needsStubReopen(_AnalyzeSession session, List<String> changed) {
+bool _needsStubReopen(
+  _AnalyzeSession session,
+  List<String> changed,
+  SentFiles sent,
+) {
   final Set<String>? stubPackages = session.stubPackages;
   if (stubPackages == null || changed.isEmpty) return false;
   final changedOwn = <String>[
@@ -3275,7 +3330,7 @@ bool _needsStubReopen(_AnalyzeSession session, List<String> changed) {
       if (session.ownPaths.contains(path)) path,
   ];
   if (changedOwn.isEmpty) return false;
-  final Set<String>? now = mentionedLayoutPackages(changedOwn);
+  final Set<String>? now = mentionedLayoutPackages(changedOwn, read: sent.read);
   if (now == null) return true;
   for (final String name in now) {
     if (session.closurePackages.contains(name) &&
@@ -3368,7 +3423,8 @@ Future<int?> _analyzeInSession(
           : (changed: null, relink: false, why: 'key');
       final List<String>? rawChanged = check.changed;
       final bool stubStale =
-          rawChanged != null && _needsStubReopen(session, rawChanged);
+          rawChanged != null &&
+          _needsStubReopen(session, rawChanged, cache.sent!);
       final List<String>? changed = stubStale ? null : rawChanged;
       if (changed == null) {
         cache.timing?.fact('reopen', stubStale ? 'pubspec_stubs' : check.why!);
@@ -3413,8 +3469,7 @@ Future<int?> _analyzeInSession(
           digests: digests,
           outSink: out,
           errSink: err,
-          timing: cache.timing,
-          cache: cache.cache,
+          cache: cache,
           reloadAll: true,
         );
         if (code != null) return code;
@@ -3458,8 +3513,7 @@ Future<int?> _analyzeInSession(
           digests: digests,
           outSink: out,
           errSink: err,
-          timing: cache.timing,
-          cache: cache.cache,
+          cache: cache,
         );
         if (code != null) return code;
         out.clear();
@@ -3508,7 +3562,11 @@ Future<int> _openSession(
   final Set<String>? stubPackages;
   try {
     manifest = LayoutManifest.parse(manifestText);
-    stubPackages = layOutProject(manifest, sessionProject);
+    stubPackages = layOutProject(
+      manifest,
+      sessionProject,
+      read: cache.sent!.read,
+    );
   } on LayoutException catch (e) {
     removeLayout(sessionProject);
     errSink.writeln(e.message);
@@ -3586,7 +3644,7 @@ Future<int> _relinkSession(
   await disposeContextCollection(session.opened.collection);
   _Opened? opened;
   try {
-    _recheckGuard(session, changed);
+    _recheckGuard(session, changed, cache.sent!);
     if (session.violations.isNotEmpty) {
       _writeViolations(session, errSink);
       return _failed;
@@ -3833,19 +3891,18 @@ void Function(String path)? askingForTesting;
 
 /// Tells [session]'s guard findings about the staged files of the [changed]
 /// inputs.
-void _recheckGuard(_AnalyzeSession session, List<String> changed) {
+void _recheckGuard(
+  _AnalyzeSession session,
+  List<String> changed,
+  SentFiles sent,
+) {
   for (final input in changed) {
     for (final String path in session.staged[input]!) {
       // Spelled as readStagedDartSources spells it for a run without a
       // session: with `/` on Windows too.
       final String spelled = path.replaceAll(r'\', '/');
       final List<String> found = stagedDirectiveViolationsIn(
-        {
-          spelled: utf8.decode(
-            File(path).readAsBytesSync(),
-            allowMalformed: true,
-          ),
-        },
+        {spelled: utf8.decode(sent.read(path), allowMalformed: true)},
         session.opened.roots,
         tool: 'analyzer_summary',
         requireTargetsExist: false,
@@ -3883,13 +3940,14 @@ Future<int?> _answerFromSession(
   required Map<String, Uint8List> digests,
   required StringSink outSink,
   required StringSink errSink,
-  required WorkerTiming? timing,
-  required AnalysisCache? cache,
+  required _RequestCache cache,
   bool reloadAll = false,
 }) async {
+  final WorkerTiming? timing = cache.timing;
   var keep = false;
   try {
     final _Opened o = session.opened;
+    o.provider.sent = cache.sent;
     final AnalysisDriver driver = o.context.driver;
     final List<String> changedFiles = [
       for (final input in changed) ...session.staged[input]!.map(p.normalize),
@@ -3899,13 +3957,13 @@ Future<int?> _answerFromSession(
         path: driver.fsState.getExistingFromPath(path)?.apiSignature,
     };
     changedFiles.forEach(driver.changeFile);
-    _recheckGuard(session, changed);
+    _recheckGuard(session, changed, cache.sent!);
     final List<String> affected = await driver.applyPendingFileChanges();
     // Applying changes gives the element factory a new session.
     _prepareLibraryContext(driver);
     if (driver.withFineDependencies) _ensureBundleManifests(driver);
     session.digests = digests;
-    final LettingGo? lettingGo = _lettingGo(cache, o.store, () {
+    final LettingGo? lettingGo = _lettingGo(cache.cache, o.store, () {
       // One the driver made since [_swapSummaries] is found below.
       if (session.swappedInto != null &&
           !identical(driver.libraryContext, session.swappedInto)) {
@@ -4085,7 +4143,7 @@ Future<int?> _answerFromSession(
     keep = false;
     return null;
   } finally {
-    if (keep) {
+    if (keep && _readAsSent(cache)) {
       await sessions.put(requestProject, session);
     } else {
       await session.dispose();
@@ -4346,7 +4404,11 @@ String? _requestCwd;
 /// The staged project an analyze request checks, after pruning and guarding.
 ///
 /// Returns null after reporting staged sources that read off-host.
-_Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
+_Prepared? _prepareProject(
+  AnalyzerArgs args, {
+  required StringSink errSink,
+  required SentFiles? sent,
+}) {
   final String project = p.normalize(p.absolute(args.single('project')));
   final explicitSources = <String>[
     for (final s in args.all('source')) resolveProjectSource(project, s),
@@ -4365,10 +4427,9 @@ _Prepared? _prepareProject(AnalyzerArgs args, {required StringSink errSink}) {
   // dependency sources arrive through summaries, so a relative target with
   // no staged file resolves against a declared summary (or fails with
   // `uri_does_not_exist` — both closed).
-  final List<String> stagedViolations = findStagedDirectiveViolations(
+  final List<String> stagedViolations = _stagedViolations(
     projectStagedRoots(project),
-    tool: 'analyzer_summary',
-    requireTargetsExist: false,
+    sent,
   );
   if (stagedViolations.isNotEmpty) {
     stagedViolations.forEach(errSink.writeln);
@@ -4923,7 +4984,7 @@ List<AnalysisFinding> _optionsFindings(
   );
   final LineInfo lines =
       result.content?.lineInfo ??
-      LineInfo.fromContent(File(path).readAsStringSync());
+      LineInfo.fromContent(resourceProvider.getFile(path).readAsStringSync());
   return [
     for (final d in result.diagnostics)
       _finding(project, path, lines, options, d),
@@ -5122,6 +5183,13 @@ final class BoundedResourceProvider implements fs.ResourceProvider {
   final Set<String> restrictedRoots;
   final Set<String>? allowedUnderRestrictedRoot;
   final bool blockAnalysisOptions;
+
+  /// Takes note of what the analyzer reads, but of the summaries.
+  SentFiles? sent;
+
+  void _saw(String path, Uint8List? bytes) {
+    if (!directFiles.contains(path)) sent?.saw(path, bytes);
+  }
 
   SymlinkResolutionCache get _symlinkCache {
     final SymlinkResolutionCache? explicit = _explicitSymlinkCache;
@@ -5368,7 +5436,9 @@ final class _BoundedFile with BoundedFileForwards implements fs.File {
   @override
   bool get exists {
     if (_isBlocked) return false;
-    return _delegate.exists;
+    final bool exists = _delegate.exists;
+    if (!exists) _provider._saw(_delegate.path, null);
+    return exists;
   }
 
   @override
@@ -5395,15 +5465,30 @@ final class _BoundedFile with BoundedFileForwards implements fs.File {
     if (_isBlocked) {
       throw fs.FileSystemException(path, 'File does not exist');
     }
-    return _delegate.readAsBytesSync();
+    final Uint8List bytes;
+    try {
+      bytes = _delegate.readAsBytesSync();
+    } on Object {
+      _provider._saw(_delegate.path, null);
+      rethrow;
+    }
+    _provider._saw(_delegate.path, bytes);
+    return bytes;
   }
 
   @override
   String readAsStringSync() {
-    if (_isBlocked) {
-      throw fs.FileSystemException(path, 'File does not exist');
+    if (_provider.sent == null) {
+      if (_isBlocked) {
+        throw fs.FileSystemException(path, 'File does not exist');
+      }
+      return _delegate.readAsStringSync();
     }
-    return _delegate.readAsStringSync();
+    try {
+      return utf8.decode(readAsBytesSync());
+    } on FormatException catch (e) {
+      throw fs.FileSystemException(path, e.message);
+    }
   }
 
   @override
