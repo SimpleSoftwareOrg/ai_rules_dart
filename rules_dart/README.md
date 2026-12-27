@@ -1635,9 +1635,13 @@ Both run as persistent workers that keep state between requests:
   Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
   every request for a big module to a worker that keeps big modules only. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
-  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  worker with a 2,048 MB module budget, 85 KB per source, and a 2,560 MB hard
   RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc`
-  after `consumer.bazelrc`.
+  after `consumer.bazelrc`. A package that both tests and programs need is
+  compiled in two versions, and that budget has room for both versions of one
+  package of 2,500 files. With several such packages the idle worker may hold
+  0.7 GB more than with 1,280 MB, for the same work;
+  `--worker_extra_flag=DartKernelBig=--module-budget-mb=1280` goes back.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
@@ -1649,12 +1653,21 @@ Both run as persistent workers that keep state between requests:
   module is a compile of the whole; so is the second, which also gives the
   module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
   Flutter one); from the third on it compiles only what changed, new files
-  included. A changed dependency or option, or a file that is gone or renamed,
-  starts that over; a build that compiles every module once keeps nothing.
-  A module of 50 MB of source or more that you were editing gets its new state
-  in the first compile after a changed dependency, so that your next edit of it
-  compiles only what changed; a second change without an edit between starts
-  over as above.
+  included. A changed option, or a file that is gone or renamed, starts that
+  over; a build that compiles every module once keeps nothing.
+  After a changed dependency the module is compiled whole once. When you were
+  editing it, it gets its new state in that compile, so that your next edit of
+  it compiles only what changed. That compile is 7 to 15 % more work for a package
+  of 300 to 1,100 files, and the edit after it a ninth of what it was, or less.
+  The gain ends where the worker goes over `--evict-others-above-mb`, often when
+  it compiles the dependency: it then drops the module, which starts over as
+  before. With the default limits that was between 7 and 9 MB of source for the
+  package that took the most memory for its size, and above 26 MB for sources of
+  the Dart compiler.
+  From 8 MB of source on, the old state of the module goes before that compile, so
+  that the worker does not hold both; `--free-old-state-from-mb=N` in a
+  `--worker_extra_flag` sets another size.
+  A second change without an edit between starts over as above.
   An error is always that of a compile of the whole
   module: when the compile of what changed reports one, the worker compiles
   the whole module in the same request and answers with that alone. A build with
