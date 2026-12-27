@@ -4162,6 +4162,9 @@ void uPrint() {
 
     late List<int> passes;
 
+    /// What the timing line of each of the compiles of `kseq` says of a fact.
+    late List<String> Function(String fact) facts;
+
     /// How the worker's compiles of `kseq` went in groups (`--group-from-mb`):
     /// how many groups there were, how many files were kept for the last, and
     /// why the module was compiled whole after all, or null.
@@ -4174,7 +4177,8 @@ void uPrint() {
     /// after each of [edits]: in a worker that keeps it from the first compile,
     /// and from scratch. Expects the same outputs, or that both fail, and
     /// returns the state of each of the worker's requests, and leaves in
-    /// [passes] how often each compiled. [options] gives the request's other
+    /// [passes] how often each compiled and in [facts] what it says of itself. [options]
+    /// gives the request's other
     /// options, for each compile anew.
     Future<List<String>> compareEdits(
       List<void Function()> edits, {
@@ -4236,6 +4240,12 @@ void uPrint() {
           r'timing kept/kseq\.kmod .* passes=(\d+)',
         ).allMatches(worker.log))
           int.parse(match[1]!),
+      ];
+      facts = (fact) => [
+        for (final RegExpMatch match in RegExp(
+          'timing kept/kseq\\.kmod .* $fact=(\\S+)',
+        ).allMatches(worker.log))
+          match[1]!,
       ];
       grouped = [
         for (final RegExpMatch match in RegExp(
@@ -4905,7 +4915,16 @@ int depExtra$extra() => 2;
               'module-fresh',
             ],
           ),
-          (bytes + 1, ['kept', 'module-fresh', 'kept', 'kept', 'module-fresh']),
+          (
+            bytes + 1,
+            [
+              'module-fresh',
+              'module-kept',
+              'module-fresh',
+              'kept',
+              'module-fresh',
+            ],
+          ),
         ]) {
           dep(0);
           _write(base, before);
@@ -5839,6 +5858,360 @@ const fromOption = String.fromEnvironment('NAME');
           'module-kept',
           'module-fresh',
         ]);
+      });
+
+      group('a changed input of a small package that is being edited:', () {
+        const kept = 'module-kept';
+        const fresh = 'module-fresh';
+        const kdep = 'kdep/lib/kdep.dart';
+        const user = 'kseq/lib/user.dart';
+        const flags = [
+          '--keep-module-min-sources=0',
+          '--keep-edited-min-sources=1',
+        ];
+        late List<String> deps;
+        late List<String> options;
+        late int edits;
+
+        void compile() {
+          for (final name in ['kdep', 'kother']) {
+            _compile(_digestArgs(name));
+          }
+        }
+
+        void change(String path, String from, String to) {
+          _edit(path, from, to);
+          compile();
+        }
+
+        void own() => _edit(user, 'own = $edits', 'own = ${++edits}');
+
+        Future<List<String>> compare(
+          List<void Function()> steps, {
+          List<String> also = const [],
+        }) => compareEdits(
+          steps,
+          deps: deps,
+          options: () => options,
+          flags: [...flags, ...also],
+        );
+
+        setUp(() {
+          _write(kdep, '''
+class Shape {
+  const Shape([this.size = 1]);
+  final int size;
+  num area() => size;
+}
+
+mixin Named {
+  String name() => 'dep';
+}
+
+const int depConst = 1;
+''');
+          _write('kother/lib/kother.dart', 'int other() => 1;\n');
+          _write('kseq/lib/base.dart', '''
+import 'package:kdep/kdep.dart';
+
+class Base extends Shape with Named {
+  const Base([super.size]);
+}
+
+const base = Base();
+final area = base.area();
+''');
+          _write(user, '''
+import 'package:kdep/kdep.dart';
+import 'package:kother/kother.dart';
+import 'base.dart';
+
+class User extends Base {
+  const User([super.size]);
+}
+
+const user = [User(), base, depConst];
+final sum = area + other();
+
+int own() {
+  const own = 0;
+  return own;
+}
+''');
+          edits = 0;
+          deps = ['kdep', 'kother'];
+          options = const [];
+          compile();
+        });
+
+        for (final (String what, void Function() edit) in [
+          (
+            'the value of a constant',
+            () => change(kdep, 'depConst = 1', 'depConst = 2'),
+          ),
+          (
+            'a default value that is taken over',
+            () => change(kdep, 'size = 1', 'size = 2'),
+          ),
+          (
+            'a member of a mixin',
+            () => change(kdep, "'dep';", "'dep';\n  int more() => 1;"),
+          ),
+          (
+            'a type that is inferred',
+            () => change(kdep, 'num area', 'int area'),
+          ),
+          (
+            'and a file of its own with it',
+            () {
+              change(kdep, 'depConst = 1', 'depConst = 2');
+              own();
+            },
+          ),
+          (
+            'and a file more and one that is gone',
+            () {
+              change(kdep, 'depConst = 1', 'depConst = 2');
+              _edit(user, "'base.dart'", "'moved.dart'");
+              final base = File('${_ws.path}/kseq/lib/base.dart');
+              base.renameSync('${_ws.path}/kseq/lib/moved.dart');
+            },
+          ),
+        ]) {
+          test('$what, compiled on what the front end has', () async {
+            expect(await compare([own, own, edit, own]), [
+              'fresh',
+              fresh,
+              kept,
+              fresh,
+              kept,
+            ]);
+            // The changed one of the two, not both as from nothing.
+            expect(facts('loaded')[3], '1');
+          });
+        }
+
+        test('a dependency more, and one less', () async {
+          _edit(user, 'area + other()', 'area');
+          _edit(user, "import 'package:kother/kother.dart';\n", '');
+          deps.remove('kother');
+          expect(
+            await compare([
+              own,
+              own,
+              () => deps.add('kother'),
+              own,
+              () => deps.remove('kother'),
+              own,
+            ]),
+            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+          );
+        });
+
+        test('one that starts and stops to define a source', () async {
+          const file = 'kdep/lib/both.dart';
+          const text = "String both() => 'both';\n";
+          _edit(user, 'import', "import 'package:kdep/both.dart';\nimport");
+          _edit(user, 'area + ', 'area + both().length + ');
+          void define({required bool defined}) {
+            if (defined) _write(file, text);
+            compile();
+            _write(file, text);
+          }
+
+          define(defined: false);
+          options = const [
+            '--source',
+            'package:kdep/both.dart',
+            '--input-source',
+            file,
+            '--library-digest',
+            file,
+          ];
+          expect(
+            await compare([
+              own,
+              own,
+              () => define(defined: true),
+              own,
+              () {
+                File('${_ws.path}/$file').deleteSync();
+                define(defined: false);
+              },
+              own,
+            ]),
+            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+          );
+        });
+
+        // A part has no library from scratch, and a front end that has the other
+        // dependency already would take its library.
+        test('beside one that has a source as its part', () async {
+          const part = 'kdep/lib/m_p.dart';
+          const whole = 'kdep/lib/m.dart';
+          _write(part, "part of 'm.dart';\n");
+          _write(whole, "part 'm_p.dart';\n");
+          compile();
+          _edit(user, 'import', "import 'package:kdep/m.dart';\nimport");
+          options = const [
+            '--source',
+            'package:kdep/m_p.dart',
+            '--input-source',
+            part,
+            '--library-digest',
+            part,
+          ];
+          expect(
+            await compare([
+              own,
+              own,
+              () => change('kother/lib/kother.dart', 'int other', 'num other'),
+              own,
+            ]),
+            ['fresh', fresh, kept, fresh, kept],
+          );
+          expect(_text('kept/kseq.excluded'), contains('m_p.dart'));
+        });
+
+        test('that leaves a file out, or no longer', () async {
+          _write(
+            'kseq/lib/lacks.dart',
+            "import 'package:kdep/more.dart';\nint lacks = more;\n",
+          );
+          expect(
+            await compare([
+              own,
+              own,
+              () {
+                _write('kdep/lib/more.dart', 'int more = 0;\n');
+                compile();
+              },
+              own,
+              () {
+                File('${_ws.path}/kdep/lib/more.dart').deleteSync();
+                compile();
+              },
+              own,
+            ]),
+            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+          );
+          expect(_text('kept/kseq.excluded'), contains('lacks.dart'));
+        });
+
+        test('one that makes an error, and its correction', () async {
+          expect(
+            await compare([
+              own,
+              own,
+              () => change(kdep, 'num area()', 'num area2()'),
+              () => change(kdep, 'num area2()', 'num area()'),
+              own,
+              own,
+            ]),
+            ['fresh', fresh, kept, fresh, 'kept', fresh, kept],
+          );
+        });
+
+        test('once, and not again without an edit between', () async {
+          void next(int value) =>
+              change(kdep, 'depConst = $value', 'depConst = ${value + 1}');
+          expect(
+            await compare([
+              own,
+              own,
+              () => next(1),
+              () => next(2),
+              () => next(3),
+              own,
+              own,
+            ]),
+            ['fresh', fresh, kept, fresh, 'kept', 'kept', fresh, kept],
+          );
+        });
+
+        test('an option, which has a front end of its own', () async {
+          expect(
+            await compare([
+              own,
+              own,
+              () => options = ['-DNAME=one'],
+              () => options = const [],
+              own,
+            ]),
+            ['fresh', fresh, kept, 'fresh', 'kept', fresh],
+          );
+        });
+
+        test('and a package that is no longer large, and is again', () async {
+          final large = '// ${'large ' * 200}\n';
+          final int small = Directory('${_ws.path}/kseq/lib')
+              .listSync()
+              .whereType<File>()
+              .fold(0, (bytes, file) => bytes + file.lengthSync());
+          _write(user, '$large${_text(user)}');
+          expect(
+            await compare(
+              [
+                own,
+                own,
+                () {
+                  change(kdep, 'depConst = 1', 'depConst = 2');
+                  _edit(user, large, '');
+                },
+                own,
+                () {
+                  change(kdep, 'depConst = 2', 'depConst = 3');
+                  _write(user, '$large${_text(user)}');
+                },
+                own,
+              ],
+              also: [
+                '--group-from-mb=${(small + 600) / (1 << 20)}',
+                '--group-kb=0',
+              ],
+            ),
+            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+          );
+          // The large one starts from nothing.
+          expect(facts('loaded')[3], '1');
+          expect(facts('loaded')[5], '2');
+        });
+
+        test('and costs as much of the budget as before', () async {
+          await compare([
+            own,
+            own,
+            () => change(kdep, 'depConst = 1', 'depConst = 2'),
+            own,
+          ]);
+          expect(facts('modules'), hasLength(4));
+          expect(facts('modules').toSet(), hasLength(1));
+        });
+
+        test('but starts over later where a large one is seeded', () async {
+          expect(
+            await compare(
+              [
+                own,
+                own,
+                () => change(kdep, 'depConst = 1', 'depConst = 2'),
+                own,
+              ],
+              also: ['--dep-edit-seed'],
+            ),
+            ['fresh', fresh, kept, 'kept', fresh],
+          );
+        });
+
+        test('nothing is kept with --keep-edited-min-sources=0', () async {
+          expect(
+            await compare(
+              [own, () => change(kdep, 'depConst = 1', 'depConst = 2'), own],
+              also: ['--keep-edited-min-sources=0'],
+            ),
+            ['fresh', 'kept', 'kept', 'kept'],
+          );
+        });
       });
 
       group('an edit that takes the last import of a dependency away', () {
@@ -7048,9 +7421,17 @@ base class User with Sized {}
     int setting(String name, int otherwise) =>
         int.tryParse(Platform.environment[name] ?? '') ?? otherwise;
 
-    Future<void> compareSeries(int seed, {bool inGroups = false}) async {
+    Future<void> compareSeries(
+      int seed, {
+      bool inGroups = false,
+      int inputsEvery = 0,
+    }) async {
       final int steps = setting('RDF_EDIT_STEPS', 16);
-      final series = EditSeries(seed, setting('RDF_EDIT_LIBS', 60));
+      final series = EditSeries(
+        seed,
+        setting('RDF_EDIT_LIBS', 60),
+        inputsEvery: inputsEvery,
+      );
       final _Worker worker = await _Worker.start(
         flags: [
           '--worker-timing',
@@ -7166,6 +7547,14 @@ base class User with Sized {}
       } else {
         expect(all, contains('module-kept'));
       }
+      if (inputsEvery > 0) {
+        final int goesOn = [
+          for (var i = 1; i < all.length; i++)
+            if (all[i] == 'module-fresh' && all[i - 1] == 'module-kept') i,
+        ].length;
+        stderr.writeln('kept over another input: $goesOn');
+        expect(goesOn, greaterThan(steps ~/ 16));
+      }
     }
 
     final int only = setting('RDF_EDIT_SEED', 0);
@@ -7179,6 +7568,10 @@ base class User with Sized {}
       test(
         'and one that compiles the package in groups each time, seed $seed',
         () => compareSeries(seed, inGroups: true),
+      );
+      test(
+        'and one whose other inputs change every third time, seed $seed',
+        () => compareSeries(seed, inputsEvery: 3),
       );
     }
   });

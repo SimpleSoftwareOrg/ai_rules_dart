@@ -96,6 +96,7 @@ import 'analysis_model.dart';
 import 'analysis_plugins.dart';
 import 'analyzed_files.dart';
 import 'analyzer_summary_lints.dart';
+import 'api_signatures.dart';
 import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
 import 'library_loading.dart';
@@ -196,6 +197,13 @@ Future<void> runPersistentWorker(
   final Map<String, String> env = environment ?? Platform.environment;
   final flags = [...startupArgs]..remove('--persistent_worker');
   final bool timing = takeWorkerTiming(flags);
+  // Bazel writes a worker's stderr to its log, not to the build's output.
+  if (flags.contains(ignoredFineDependenciesFlag)) {
+    stderr.writeln(
+      'analyzer_summary: $ignoredFineDependenciesFlag has no effect until '
+      'https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718 is closed',
+    );
+  }
   int maxRssMb = defaultAnalysisMaxRssMb;
   AnalysisCache? analysisCache;
   String? startupError;
@@ -1544,10 +1552,10 @@ void _recordSummary(
 
 /// The API signature of the source at [path], whose library URI is [uri],
 /// computed as the analyzer computes a file's: the unlinked API of the unit
-/// parsed with its package's feature set, and that the file exists. Null
-/// when it cannot be read. A feature set other than the analyzer's makes a
-/// different signature (it is part of the hash), so a wrong one only stops a
-/// replay.
+/// parsed with its package's feature set, and that the file exists, with what
+/// [completeApiSignature] adds. Null when it cannot be read. A feature set
+/// other than the analyzer's makes a different signature (it is part of the
+/// hash), so a wrong one only stops a replay.
 Uint8List? _fileApiSignature(String path, String uri, AnalyzerArgs args) {
   final String content;
   try {
@@ -1573,12 +1581,14 @@ Uint8List? _fileApiSignature(String path, String uri, AnalyzerArgs args) {
     featureSet: featureSet,
     throwIfDiagnostics: false,
   );
-  return (ApiSignature()
-        ..addBytes(
-          computeUnlinkedApiSignature(parsed.unit as CompilationUnitImpl),
-        )
-        ..addBool(true))
-      .toByteList();
+  final Uint8List signature =
+      (ApiSignature()
+            ..addBytes(
+              computeUnlinkedApiSignature(parsed.unit as CompilationUnitImpl),
+            )
+            ..addBool(true))
+          .toByteList();
+  return completeApiSignature(signature, content) ?? signature;
 }
 
 /// Deletes everything inside [dir], keeping [dir].
@@ -1884,6 +1894,10 @@ typedef _SummaryOpened = ({
     boundedProvider,
     summaryPaths,
   );
+  final signatures = CompleteSignatures(
+    FileContentCache.ephemeral(boundedProvider),
+  );
+  store?.completesUnlinked = signatures.complete;
   final collection = AnalysisContextCollectionImpl(
     resourceProvider: boundedProvider,
     includedPaths: [normSources.first],
@@ -1895,6 +1909,8 @@ typedef _SummaryOpened = ({
     // summary that readSummariesWithOffsets replaces at once. The resolver of
     // the summaries' URIs is put in by _installFileAwareSummaryResolver instead.
     byteStore: store,
+    fileContentCache: signatures.contents,
+    unlinkedUnitStore: signatures.units,
     withFineDependencies: fine,
   );
   _installFileAwareSummaryResolver(
@@ -4092,9 +4108,16 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     boundedProvider,
     summaryPaths,
   );
+  final signatures = CompleteSignatures(
+    fileContentCache ?? FileContentCache.ephemeral(boundedProvider),
+  );
+  if (byteStore is SaltedByteStore) {
+    byteStore.completesUnlinked = signatures.complete;
+  }
   final collection = AnalysisContextCollectionImpl(
     byteStore: byteStore,
-    fileContentCache: fileContentCache,
+    fileContentCache: signatures.contents,
+    unlinkedUnitStore: signatures.units,
     resourceProvider: boundedProvider,
     includedPaths: [project],
     sdkPath: sdkPath,

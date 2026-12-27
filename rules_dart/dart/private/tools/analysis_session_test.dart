@@ -1270,6 +1270,37 @@ void main() {
     expect(cache.sessions!.length, 0);
   });
 
+  for (final fine in [false, true]) {
+    test('sees an edited constant of any form of class, fine: $fine', () async {
+      for (final (int i, ConstantShape shape) in constantShapes.indexed) {
+        final cache = AnalysisCache(
+          maxBytes: 256 << 20,
+          sessionMinFiles: 1,
+          storeMinInputs: 0,
+          fineDependencies: fine,
+        );
+        final RequestTarget t = target('constant_${fine}_$i')
+          ..files.addAll(constantUsers(shape));
+        for (final (int j, type) in ['K', 'I', 'K'].indexed) {
+          t.files['c.dart'] = constantLibrary(shape, type);
+          final RequestRun r = await runBoth(t, cache);
+          expect(r.timing, contains('session=${j == 0 ? 'new' : 'hit'}'));
+          // The edit is one every user sees.
+          for (final String user in constantReports(shape)) {
+            expect(
+              r.printed,
+              type == 'I'
+                  ? contains(errorIn(user))
+                  : isNot(contains(errorIn(user))),
+              reason: '$shape',
+            );
+          }
+        }
+        await cache.clear();
+      }
+    }, timeout: longTest);
+  }
+
   group('AnalysisSessions', () {
     test(
       'closes the least recently used sessions over its file bound',
@@ -1389,7 +1420,7 @@ void main() {
       );
       expect(takeAnalysisCacheFlags([])!.fineDependencies, isFalse);
       expect(
-        takeAnalysisCacheFlags(['--analysis-fine-dependencies'])!
+        takeAnalysisCacheFlags(['--experimental-analysis-fine-dependencies'])!
             .fineDependencies,
         isTrue,
       );
@@ -1403,7 +1434,7 @@ void main() {
       expect(
         takeAnalysisCacheFlags([
           '--analysis-cache-dir=$dir',
-          '--analysis-fine-dependencies',
+          '--experimental-analysis-fine-dependencies',
         ])!.store.disk,
         isNotNull,
       );
@@ -2161,6 +2192,138 @@ void main() {
         ]),
         1,
       );
+    });
+  });
+
+  group('--analysis-fine-dependencies does nothing (#1718):', () {
+    const old = '--analysis-fine-dependencies';
+    AnalysisCache start(String dir, [List<String> flags = const []]) =>
+        takeAnalysisCacheFlags([
+          ...flags,
+          '--analysis-session-min-files=1',
+          '--analysis-store-min-inputs=0',
+          '--analysis-cache-dir=$dir',
+        ])!;
+    Future<void> stop(AnalysisCache cache) async {
+      await cache.store.disk!.flush();
+      await cache.clear();
+    }
+
+    // `r` has a value while the initializer names `K`, and none once it names
+    // `N`. Each user reports two equal keys only while it has one.
+    Map<String, String> constant({required bool valid}) => {
+      'b.dart':
+          'class I {}\n'
+          'class K implements I {}\n'
+          'class N {}\n'
+          'class Base {\n'
+          '  final Object i = const <${valid ? 'K' : 'N'}>[] as List<I>;\n'
+          '  const Base();\n'
+          '}\n',
+      'r.dart': "import 'b.dart';\nconst Object r = Base();\n",
+    };
+    Map<String, String> users(String import) => {
+      for (var i = 0; i < 3; i++)
+        'u$i.dart': "import '$import';\nconst Object u$i = {r: 1, r: 2};\n",
+    };
+
+    for (final inDependency in [false, true]) {
+      test('a warm worker follows the initializer of a field, '
+          '${inDependency ? 'in a dependency' : 'in the package'}', () async {
+        final id = 'ignored_$inDependency';
+        final dep = Directory(p.join(tmp.path, '${id}_dep'))
+          ..createSync(recursive: true);
+        final RequestTarget t = target(id);
+        if (inDependency) {
+          t
+            ..files.addAll(users('package:dep/r.dart'))
+            ..summaries.add(p.join(dep.path, 'dep.sum'))
+            ..digests.add(p.join(dep.path, 'dep.digest'));
+        } else {
+          t.files.addAll(users('r.dart'));
+        }
+        Future<void> edit({required bool valid}) async {
+          final Map<String, String> libraries = constant(valid: valid);
+          if (inDependency) {
+            await summarizeLibraries(dep, libraries);
+          } else {
+            t.files.addAll(libraries);
+          }
+        }
+
+        final AnalysisCache cache = start(p.join(tmp.path, '${id}_disk'), [
+          old,
+        ]);
+        for (final valid in [true, false, true, false]) {
+          await edit(valid: valid);
+          final RequestRun answer = await runBoth(t, cache);
+          expect(
+            'equal_keys_in_const_map'.allMatches(answer.printed),
+            hasLength(valid ? 3 : 0),
+            reason: answer.printed,
+          );
+        }
+        await stop(cache);
+      });
+    }
+
+    test(
+      'a worker reads no entry of the store that was found with it',
+      () async {
+        final RequestTarget t = target('ignored_store')
+          ..files.addAll({...constant(valid: true), ...users('r.dart')});
+        Future<int> putsAfter(List<String> flags) async {
+          final String dir = p.join(tmp.path, 'store_${flags.length}');
+          final AnalysisCache before = start(dir, flags);
+          await runBoth(t, before);
+          await stop(before);
+          final AnalysisCache cache = start(dir, [old]);
+          final RequestRun answer = await runBoth(t, cache);
+          await stop(cache);
+          return timingCount(answer.timing, 'puts');
+        }
+
+        expect(
+          await putsAfter([]),
+          0,
+          reason: 'one without the flag wrote them',
+        );
+        expect(
+          await putsAfter(['--experimental-analysis-fine-dependencies']),
+          greaterThan(0),
+        );
+      },
+    );
+
+    test('a worker accepts it and says so once, in its log', () async {
+      final ({List<String> args, Map<String, Uint8List> digests}) r = (target(
+        'ignored_worker',
+      )..files.addAll(chain('i', 2))).write();
+      final log = <String>[];
+      final output = StreamController<List<int>>();
+      final sink = IOSink(output.sink);
+      final Future<List<Uint8List>> answers = WorkerFrames(output.stream)
+          .toList();
+      await IOOverrides.runZoned(
+        () => runPersistentWorker(
+          ['--persistent_worker', old, old],
+          input: Stream.fromIterable([
+            for (final id in [1, 2]) _encodeWorkRequest(id, r.args, r.digests),
+          ]),
+          output: sink,
+          sessionTempDir: tmp.path,
+          idleTrimDelay: Duration.zero,
+        ),
+        stderr: () => _Log(log),
+      );
+      await sink.close();
+      await output.close();
+      expect(
+        (await answers).map(_decodeWorkResponse),
+        everyElement((exitCode: 0, output: '')),
+      );
+      expect(await answers, hasLength(2));
+      expect(log, [contains('$old has no effect')]);
     });
   });
 
@@ -2929,6 +3092,19 @@ void _expectSameManifests(
     ],
     ids: ids,
   );
+}
+
+/// The lines written to it as a process's stderr.
+final class _Log implements Stdout {
+  _Log(this._lines);
+
+  final List<String> _lines;
+
+  @override
+  void writeln([Object? object = '']) => _lines.add('$object');
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Uint8List _encodeWorkRequest(

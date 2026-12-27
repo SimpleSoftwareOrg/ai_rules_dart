@@ -32,16 +32,18 @@ common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
 # override with `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>`
 # or pass `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` to turn
 # off the disk tier while keeping the in-memory cache enabled.
-# `DartAnalyzerSummaryBig` uses 512 MB in memory and leaves the disk tier off
-# because with fine-grained dependencies its linked cycles stay in memory only.
+# `DartAnalyzerSummaryBig` uses 512 MB in memory and leaves the disk tier off.
+#
+# `--analysis-fine-dependencies`, which this file set up to rules_dart 1.10.0,
+# has no effect from 1.11.0 on, in a Flutter workspace from rules_flutter 1.12.0
+# on: after an edit the worker could report outdated findings (issue 1718 of
+# SimpleSoftwareOrg/ai_rules_dart).
 common --worker_max_instances=DartAnalyzeBig=1
 common --worker_max_instances=DartAnalyzerSummaryBig=1
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=1024
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=512
 common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=40000
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=40000
-common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies
-common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache
 #
 # A package of 50 MB of source or more in fewer than 2,048 files is kept from its
