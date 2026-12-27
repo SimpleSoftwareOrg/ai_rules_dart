@@ -283,3 +283,39 @@ Map<String, String> severalUsers(Map<String, String> files) => {
       for (final n in [2, 3]) name.replaceFirst('.dart', '_$n.dart'): text,
   },
 };
+
+/// Classes `C` with a constant `C()` that fails, whose finding for another
+/// file is at the offset the failing `[const <int>[]].length` has in theirs.
+const misplacedClasses = [
+  'class C { const C(); final Object o = [const <int>[]].length; }',
+  'class const C() { final Object o = [const <int>[]].length; }',
+  '''
+class C { const C._(Object o); const C() : this._(const [const <int>[]].length); }''',
+];
+
+/// A library with [declaration], one of [misplacedClasses], [below] blank
+/// lines from the top, and `user.dart`, which makes a `C()`.
+///
+/// With nothing above the class, the offset of what fails is on a line of the
+/// user with an `// ignore:`, and the two pass.
+Map<String, String> misplacedConstant(
+  String declaration, {
+  required int below,
+}) {
+  const code = 'const_eval_property_access';
+  String library(int below) =>
+      '// @dart=3.13\n'
+      '// ignore_for_file: $code\n'
+      '// ignore_for_file: const_constructor_with_field_initialized_by_non_const\n'
+      '// ignore_for_file: invalid_constant\n'
+      '${'\n' * below}$declaration\n';
+  final int place = library(0).indexOf('[const');
+  final user = StringBuffer("import 'c.dart';\nconst c = C();\n");
+  while (user.length < place - 20) {
+    user.write('//\n');
+  }
+  user
+    ..write('int a = 1; // ignore: $code\n')
+    ..write('//\n' * 100);
+  return {'c.dart': library(below), 'user.dart': '$user'};
+}

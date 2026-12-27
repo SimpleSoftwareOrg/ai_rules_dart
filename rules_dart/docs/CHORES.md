@@ -410,9 +410,12 @@ workspace's lock moves to a version that is not listed.
 
    The API signature lacks the initializers of final fields in a class with a
    primary `const` constructor, so the runner adds them
-   (`dart/private/tools/api_signatures.dart`; see #1719). Once
-   `unlinked_api_signature.dart` there covers them itself in every listed
-   version, take that out.
+   (`dart/private/tools/api_signatures.dart`; see #1719). For every class with a
+   `const` constructor it also adds where they and the arguments of `this(...)`
+   stand. `_checkFields` and `_checkInitializers` in
+   `lib/src/dart/constant/evaluation.dart` report one that fails there in another
+   file, at that offset (#1731). Once the analyzer does both itself in every
+   listed version, take that out.
 
 2. Compare the new `build_runner`'s `lib/src/build/resolver/resolvers_impl.dart`
    with the newest listed version's. `runner/shared_analysis.dart` repeats what
