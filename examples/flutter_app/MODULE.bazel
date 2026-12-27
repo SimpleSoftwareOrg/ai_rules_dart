@@ -2,7 +2,7 @@
 
 module(name = "flutter_app_example")
 
-bazel_dep(name = "ai_rules_flutter", version = "1.11.0", repo_name = "rules_flutter")
+bazel_dep(name = "ai_rules_flutter", version = "1.12.0", repo_name = "rules_flutter")
 bazel_dep(name = "ai_rules_dart", version = "1.11.0", repo_name = "rules_dart")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "platforms", version = "1.1.0")
@@ -11,9 +11,9 @@ bazel_dep(name = "rules_java", version = "9.9.0")
 
 archive_override(
     module_name = "ai_rules_flutter",
-    integrity = "sha256-MQd0G52du8QMo67EriRdTLS37rcja++Z2iuR1QvHz7k=",
-    strip_prefix = "rules_flutter-1.11.0",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.11.0/rules_flutter-v1.11.0.tar.gz"],
+    integrity = "sha256-mJUkA1QPU9gW1tk6UEqnZcDfLXAw40l4qYrq7TszE6Q=",
+    strip_prefix = "rules_flutter-1.12.0",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.12.0/rules_flutter-v1.12.0.tar.gz"],
 )
 
 archive_override(
