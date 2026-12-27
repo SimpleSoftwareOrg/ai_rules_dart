@@ -6007,6 +6007,41 @@ int own() {
           });
         }
 
+        test('after the old state is gone, from the size that '
+            '--free-old-state-from-mb says', () async {
+          final int bytes = [
+            for (final name in ['base', 'user'])
+              File('${_ws.path}/kseq/lib/$name.dart').lengthSync(),
+          ].fold(0, (int sum, int size) => sum + size);
+          // The size of the module, and a byte more.
+          for (final (int from, bool first) in [
+            (bytes, true),
+            (bytes + 1, false),
+          ]) {
+            expect(
+              await compare(
+                [
+                  own,
+                  own,
+                  () => change(kdep, 'depConst = 1', 'depConst = 2'),
+                  own,
+                  () => change(kdep, 'depConst = 2', 'depConst = 1'),
+                ],
+                also: ['--free-old-state-from-mb=${from / (1 << 20)}'],
+              ),
+              ['fresh', fresh, kept, fresh, kept, fresh],
+              reason: '$from',
+            );
+            expect(
+              [dropsFirst[3], dropsFirst[5]],
+              [first, first],
+              reason: '$from',
+            );
+            // Of the two dependencies, what the state it goes on from lacks.
+            expect(facts('loaded')[3], first ? '2' : '1', reason: '$from');
+          }
+        });
+
         test('a dependency more, and one less', () async {
           _edit(user, 'area + other()', 'area');
           _edit(user, "import 'package:kother/kother.dart';\n", '');

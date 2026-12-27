@@ -93,7 +93,9 @@
 // `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once
 // two requests in a row differ in its own sources only, so a build that
 // compiles each module once keeps none (see `ModuleEdits`). One that is being
-// edited keeps its place when another input changes, and is compiled whole.
+// edited keeps its place when another input changes, and is compiled whole: on
+// what its old state has of the inputs, or, with `--free-old-state-from-mb=N`
+// megabytes of source or more (default 8), after the old state is gone.
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
 // default 50) compiles in groups of about `--group-kb=N`, each after what it
@@ -1132,6 +1134,7 @@ class Compiler {
     this.bundleKernels = _defaultBundleKernels,
     this.groupFromBytes = defaultGroupFromMb << 20,
     this.groupBytes = defaultGroupKb << 10,
+    this.freeOldStateFromBytes = defaultFreeOldStateFromMb << 20,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
        _modules = ModuleLru<_ModuleState>(
          (moduleBudgetMb ??
@@ -1188,6 +1191,15 @@ class Compiler {
   static const defaultGroupFromMb = 50;
   final int groupBytes;
   static const defaultGroupKb = 16 << 10;
+
+  /// From how many bytes of source on the old state of a module that is being
+  /// edited goes before the module is compiled for a changed input, not after
+  /// (`--free-old-state-from-mb=N`; 0 from [groupFromBytes] on). The worker so
+  /// never holds both, and reads the dependency outlines again: in Flutter
+  /// packages that is 11 % more work over a change and the edits around it at
+  /// 3 MB, 5 % at 4 MB and 2 % from 9 MB on, in Dart packages next to none.
+  final int freeOldStateFromBytes;
+  static const defaultFreeOldStateFromMb = 8;
 
   /// The fewest sources a library module has for the worker to keep it
   /// (`--keep-module-min-sources=N`; 0 keeps none). See [_ModuleState].
@@ -2259,12 +2271,12 @@ class Compiler {
     _ModuleState? module;
     var moduleBytes = 0;
     var rssBefore = 0;
-    // Whether the module, large and being edited, had a state of its own that
-    // this compile replaces because its inputs changed.
+    // Whether the module, not small and being edited, had a state of its own
+    // that goes before this compile because its inputs changed.
     var freed = false;
     // The state a module that starts over goes on from: for its second pass
     // that of the first, and for the first pass of one that is being edited, is
-    // not large and has other inputs now, its old one.
+    // small and has other inputs now, its old one.
     fe.InitializedCompilerState? started;
     final changed = <Uri>{};
     var changedSources = 0;
@@ -2371,7 +2383,8 @@ class Compiler {
           previous != null &&
           module == null &&
           seedFrom == null) {
-        freed = _isLarge(r, groupFromBytes);
+        freed =
+            _isLarge(r, freeOldStateFromBytes) || _isLarge(r, groupFromBytes);
         if (!freed) {
           // The front end has the platform and what did not change of the
           // outlines, and compiles every source again, as on a shared state.
@@ -6932,6 +6945,7 @@ Future<void> main(List<String> argv) async {
   int bundleKernels = _defaultBundleKernels;
   int groupFromBytes = Compiler.defaultGroupFromMb << 20;
   int groupBytes = Compiler.defaultGroupKb << 10;
+  int freeOldStateFromBytes = Compiler.defaultFreeOldStateFromMb << 20;
   var persistent = false;
   var depEditSeed = false;
   var verifyDepEdit = false;
@@ -6970,6 +6984,10 @@ Future<void> main(List<String> argv) async {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--group-from-mb=')) {
       groupFromBytes =
+          (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
+              .ceil();
+    } else if (arg.startsWith('--free-old-state-from-mb=')) {
+      freeOldStateFromBytes =
           (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
               .ceil();
     } else if (arg.startsWith('--group-kb=')) {
@@ -7022,6 +7040,7 @@ Future<void> main(List<String> argv) async {
     bundleKernels: bundleKernels,
     groupFromBytes: groupFromBytes,
     groupBytes: groupBytes,
+    freeOldStateFromBytes: freeOldStateFromBytes,
   );
   if (persistent) {
     await serveWorker(
