@@ -1983,7 +1983,8 @@ int first((int, int) pair) {
             [cap, '--keep-module-min-sources=1'],
             [
               for (var i = 0; i < 18; i++) ('kone', '400,300'),
-              ('kone', '50'),
+              // It stays, and the next edit finds it.
+              ('kone', '250'),
               ('kone', '50'),
               ('kone', '400,300'),
             ],
@@ -1997,6 +1998,34 @@ int first((int, int) pair) {
             [1, 2, 17, 20],
           );
           expect(lines.where(freed), isEmpty);
+        });
+
+        test('are not collected for again and again to keep one that nobody '
+            'edits any more', () async {
+          final List<String> lines = await edits(
+            [cap, '--max-rss-mb=1000'],
+            [
+              ...two,
+              for (var i = 0; i < 4; i++) ('kone', '400,280'),
+              ('ktwo', '50'),
+            ],
+          );
+          expect(lines.skip(4).map(collected), [
+            true,
+            true,
+            false,
+            false,
+            false,
+          ]);
+          expect(lines.skip(4).map(dropped), [
+            false,
+            false,
+            true,
+            false,
+            false,
+          ]);
+          expect(lines.skip(4).take(4).map(state), everyElement('module-kept'));
+          expect(state(lines.last), isNot('module-kept'));
         });
 
         test('do not count as such before an edit', () async {

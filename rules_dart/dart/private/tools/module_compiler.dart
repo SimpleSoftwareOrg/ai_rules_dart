@@ -82,9 +82,9 @@
 // grown by an eighth since the last collection. After it dropped one without
 // that, it collects too, as the memory would go only with a later collection,
 // and each request until then would drop its state for it. So a build that
-// nobody edits waits for one at most once after an edit. Where edits find
-// nothing kept, as the modules do not fit, two collections are followed by one
-// in 16 edits.
+// nobody edits waits for one at most once after an edit. Two collections that
+// spare no module for its next edit are followed by one in 16 edits that start
+// over.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
@@ -1256,9 +1256,13 @@ class Compiler {
   /// that start over: about 5 % of one of them each, when nothing comes of it.
   static const _editsPerCollection = 16;
 
-  /// How many such edits are left for collections. One that finds its module
-  /// kept makes it two collections again: they are worth their price.
+  /// How many such edits are left for collections. An edit of a module in
+  /// [_spared] makes it two collections again: they are worth their price.
   int _collectable = 2 * _editsPerCollection;
+
+  /// The modules that [keptRssCapMb] or a collection kept over a limit, until
+  /// their next edit.
+  final Set<String> _spared = {};
 
   /// Whether each request writes its timing line to stderr.
   final bool timing;
@@ -1481,6 +1485,7 @@ class Compiler {
       }
 
       if (rss < _collectedRss) _collectedRss = rss;
+      final found = over;
       var trimmed = false;
       if (over != null &&
           keptRssCapMb > 0 &&
@@ -1492,6 +1497,16 @@ class Compiler {
         // compile is garbage.
         trimmed = collect('trim');
         if (trimmed) over = overLimit();
+      }
+      final bool hasRoom = holdsEdited && rss < keptRssCapMb << 20;
+      if (found != null && (over == null || hasRoom)) {
+        final List<String> idle = [
+          for (final String key in _modules.keys)
+            if (key != _moduleInUse && _edited.contains(key)) key,
+        ];
+        // The one in use goes only over the hard limit, and after the others.
+        final String? inUse = found.inUse ? _moduleInUse : null;
+        _spared.addAll(idle.isEmpty && inUse != null ? [inUse] : idle);
       }
       var droppedEdited = false;
       if (over != null) {
@@ -1512,7 +1527,6 @@ class Compiler {
         // which those edits do not use: they go when the next request still
         // finds the process over the budget. One that nobody has edited goes
         // with the shared states.
-        final bool hasRoom = holdsEdited && rss < keptRssCapMb << 20;
         final bool statesOnly =
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
         bool stays(String key) =>
@@ -2343,9 +2357,11 @@ class Compiler {
       if (module != null || _lastModuleEdited || gone?.key == moduleKey) {
         _editsKept = true;
         _edited.add(moduleId);
-        _collectable = module != null
-            ? 2 * _editsPerCollection
-            : min(_collectable + 1, 2 * _editsPerCollection);
+        if (module == null) {
+          _collectable = min(_collectable + 1, 2 * _editsPerCollection);
+        } else if (_spared.remove(moduleId)) {
+          _collectable = 2 * _editsPerCollection;
+        }
       }
       // Nothing may hold the old state while the module is compiled again.
       taken = previous = null;
@@ -4561,6 +4577,7 @@ class Compiler {
   void _dropModule(String id, String reason) {
     final String? key = _modules.take(id)?.value.key;
     _edited.remove(id);
+    _spared.remove(id);
     _droppedModules.remove(id);
     _droppedModules[id] = (reason: reason, key: key);
     if (_droppedModules.length > _maxDropped) {
