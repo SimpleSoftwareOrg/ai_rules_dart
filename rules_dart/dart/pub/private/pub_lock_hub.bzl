@@ -18,14 +18,20 @@ visibility(["//dart/..."])
 _RUNNER_SOURCES = {
     "build_runner/bin/gen_entry.dart": Label("//dart/build_runner:runner/bin/gen_entry.dart"),
     "build_runner/lib/declared_paths.dart": Label("//dart/build_runner:runner/declared_paths.dart"),
+    "build_runner/lib/primary_const.dart": Label("//dart/private/tools:primary_const.dart"),
     "build_runner/lib/runner.dart": Label("//dart/build_runner:runner/lib/runner.dart"),
 }
 
-# The runner's `lib/analysis.dart`, by whether the lock's versions are known to
-# share it between targets.
+# The runner's `lib/analysis.dart` and what it needs of the analyzer, by whether
+# the lock's versions are known to share it between targets.
 _RUNNER_ANALYSIS = {
-    True: Label("//dart/build_runner:runner/shared_analysis.dart"),
-    False: Label("//dart/build_runner:runner/own_analysis.dart"),
+    True: {
+        "build_runner/lib/analysis.dart": Label("//dart/build_runner:runner/shared_analysis.dart"),
+        "build_runner/lib/api_signatures.dart": Label("//dart/private/tools:api_signatures.dart"),
+    },
+    False: {
+        "build_runner/lib/analysis.dart": Label("//dart/build_runner:runner/own_analysis.dart"),
+    },
 }
 
 # The runner's `lib/compat.dart`, by the locked `build_runner` version line.
@@ -67,8 +73,7 @@ def _runner_sources(package_graph, build_runner_version):
     versions = {p["name"]: p["version"] for p in json.decode(package_graph)["packages"]}
     shared = shares_analysis(build_runner_version, versions.get("analyzer", ""))
     compat = compat_for_build_runner(build_runner_version)
-    return _RUNNER_SOURCES | {
-        "build_runner/lib/analysis.dart": _RUNNER_ANALYSIS[shared],
+    return _RUNNER_SOURCES | _RUNNER_ANALYSIS[shared] | {
         "build_runner/lib/compat.dart": _RUNNER_COMPAT[compat],
     }
 

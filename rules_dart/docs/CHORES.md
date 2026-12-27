@@ -402,10 +402,17 @@ workspace's lock moves to a version that is not listed.
      language version, the content hash and `exists`
    - `driver.dart`: the salts have `DATA_VERSION`, and `_getResolvedUnitSignature`
      has the library's signature, the options and the content hash
-   - `../../clients/build_resolvers/build_resolvers.dart`: `createAnalysisDriver`
-     still takes a `byteStore` and passes `withFineDependencies: false`
+   - `../../clients/build_resolvers/build_resolvers.dart`:
+     `runner/shared_analysis.dart` repeats `createAnalysisDriver`, because that
+     takes no store for parsed units; bring it up to date
 
    If a key lost one of these, do not list the version.
+
+   The API signature lacks the initializers of final fields in a class with a
+   primary `const` constructor, so the runner adds them
+   (`dart/private/tools/api_signatures.dart`; see #1719). Once
+   `unlinked_api_signature.dart` there covers them itself in every listed
+   version, take that out.
 
 2. Compare the new `build_runner`'s `lib/src/build/resolver/resolvers_impl.dart`
    with the newest listed version's. `runner/shared_analysis.dart` repeats what

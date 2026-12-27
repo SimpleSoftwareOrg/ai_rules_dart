@@ -99,6 +99,7 @@ import 'package:yaml/yaml.dart';
 import 'analysis.dart';
 import 'compat.dart';
 import 'declared_paths.dart';
+import 'primary_const.dart';
 
 /// Entry point called by the generated `entry.dart`.
 ///
@@ -270,6 +271,15 @@ Future<List<String>> _expandArgs(List<String> args) async {
     args.single.substring(1),
   ).readAsLines()).where((l) => l.isNotEmpty).toList();
 }
+
+/// Whether the analysis a target kept may miss that the file at [path], now of
+/// these [bytes], was edited; see `own_analysis.dart`.
+bool _missesEdit(String path, [List<int>? bytes]) =>
+    !TargetAnalysis.isShared &&
+    path.endsWith('.dart') &&
+    mayDeclarePrimaryConst(
+      utf8.decode(bytes ?? File(path).readAsBytesSync(), allowMalformed: true),
+    );
 
 class _Runner {
   final BuilderFactories factories;
@@ -650,8 +660,12 @@ class _Runner {
 
     // Never keep worker state when a target ran unfiltered or read outputs from
     // disk, so leftover files on disk cannot leak into subsequent builds and
-    // skipped incremental steps cannot omit disk-written files.
-    if (digests != null && allPlanned && !readFromDisk) {
+    // skipped incremental steps cannot omit disk-written files. Nor when the
+    // analyzer would miss that the next build generates a file differently.
+    if (digests != null &&
+        allPlanned &&
+        !readFromDisk &&
+        !state.fs.written.entries.any((e) => _missesEdit(e.key, e.value))) {
       state.digests = digests;
       _targets[request.target!] = state;
       while (_targets.length > _maxTargets) {
@@ -1322,6 +1336,7 @@ class _TargetState {
           RegExp(r'^build(\.[^/]+)?\.yaml$').hasMatch(id.path)) {
         return null;
       }
+      if (after != null && _missesEdit(path)) return null;
       changes.add(
         AssetChange(
           id,

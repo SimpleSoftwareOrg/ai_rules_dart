@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:test/test.dart';
 
 import 'api_signatures.dart';
+import 'primary_const.dart';
 
 void main() {
   final signature = Uint8List(16);

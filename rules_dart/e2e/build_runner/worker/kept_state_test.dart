@@ -153,6 +153,49 @@ class Item with Core, Extra {}
     },
   );
 
+  test('an edited annotation of a primary const class counts', () async {
+    // The value of the annotation is an initializer that no member with
+    // `const` in front stands beside.
+    String core(String name) =>
+        "import 'package:json_annotation/json_annotation.dart';\n"
+        'class const Renamed() extends JsonKey {\n'
+        '  @override\n'
+        "  final String name = '$name';\n"
+        '}\n';
+    for (final target in ['model', 'other']) {
+      workspace.write('$target/lib/item.dart', '''
+import 'package:json_annotation/json_annotation.dart';
+import 'package:mid/mid.dart';
+
+part 'item.g.dart';
+
+@JsonSerializable()
+class Item {
+  @Renamed()
+  int? own;
+}
+''');
+    }
+    workspace.write('mid/lib/mid.dart', "export 'package:core/core.dart';\n");
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+
+    for (final (name, targets) in [
+      ('one', ['model']),
+      ('two', ['model', 'other']),
+      ('one', ['other', 'model']),
+      ('three', ['other', 'model']),
+    ]) {
+      workspace.write('core/lib/core.dart', core(name));
+      for (final target in targets) {
+        final fresh = workspace.buildWithoutWorker(target);
+        expect(fresh.exitCode, 0, reason: fresh.log);
+        expect(fresh.generated, contains("json['$name']"));
+        await check(worker, target, fresh, '"$name" for $target');
+      }
+    }
+  });
+
   test('a fixed random sequence of changes', () async {
     final random = _Random(_seed);
     String field(String prefix) => '$prefix${random.below(3)}';
