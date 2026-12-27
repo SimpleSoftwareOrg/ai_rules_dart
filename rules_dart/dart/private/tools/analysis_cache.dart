@@ -1702,6 +1702,15 @@ final class SummaryRecords {
     }
   }
 
+  /// Evicts every record but the most recently used one; returns how many.
+  int trimToLatest() {
+    final int before = _records.length;
+    while (_records.length > 1) {
+      _bytes -= _records.remove(_records.keys.first)!.bytes;
+    }
+    return before - _records.length;
+  }
+
   void clear() {
     _records.clear();
     _bytes = 0;

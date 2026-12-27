@@ -388,6 +388,11 @@ String timingSubject(List<String> args) {
 /// Drops transient byte caches during worker idle windows without closing active
 /// analysis sessions, then compacts the heap so the pages they held go back to
 /// the system ([compactHeap]).
+///
+/// The latest recorded summary stays: it is small beside the session of its
+/// package, and without it the next edit of a body links the package again. The
+/// summary worker of a large package is idle for longer than the delay while
+/// the package is still being linted.
 void _trimIdleCaches(
   SummaryByteCache summaryCache,
   AnalysisCache? analysisCache, {
@@ -395,8 +400,7 @@ void _trimIdleCaches(
 }) {
   summaryCache.clear();
   if (analysisCache != null) {
-    final int records = analysisCache.summaryRecords.length;
-    analysisCache.summaryRecords.trimTo(0);
+    final int records = analysisCache.summaryRecords.trimToLatest();
     if (report && records > 0) {
       stderr.writeln('idle-trim: recorded summaries dropped: $records');
     }

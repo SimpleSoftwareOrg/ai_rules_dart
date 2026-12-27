@@ -2199,7 +2199,7 @@ void main() {
       await worker.idled();
       expect(
         worker.printed,
-        contains('idle-trim: recorded summaries dropped: 2'),
+        contains('idle-trim: recorded summaries dropped: 1'),
       );
       expect(
         await worker.summarize('named', files),
@@ -2207,6 +2207,25 @@ void main() {
       );
       await worker.close();
     });
+
+    test(
+      'a body edit after an idle spell is answered from the record',
+      () async {
+        final worker = _TimedWorker(tmp.createTempSync('idle_worker').path);
+        final files = {
+          'a.dart': 'int a() => 1;\n',
+          'b.dart': 'int b() => 1;\n',
+        };
+        await worker.summarize('idle', files);
+        await worker.idled();
+        files['a.dart'] = 'int a() => 2;\n';
+        expect(await worker.summarize('idle', files), contains('replay=hit'));
+        await worker.idled();
+        files['a.dart'] = 'num a() => 2;\n';
+        expect(await worker.summarize('idle', files), contains('missed=api'));
+        await worker.close();
+      },
+    );
 
     test('runSingleRequest strips --analysis-max-rss-mb and rejects invalid values', () async {
       final RequestTarget cleanTarget = target('single_req_rss')
