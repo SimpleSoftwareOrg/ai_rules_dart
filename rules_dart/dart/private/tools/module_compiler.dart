@@ -1266,10 +1266,10 @@ class Compiler {
   /// their next edit.
   final Set<String> _spared = {};
 
-  /// What a package holds in the heap for each byte of its sources: at first
-  /// what the least of the packages of 55 to 95 MB held (19 to 26), then the
-  /// most that a collection found.
-  int _heapPerSourceByte = 20;
+  /// What a package holds in the heap for each byte of its sources: near the
+  /// most that packages of 55 to 95 MB held (20 to 26), as a wrong guess costs
+  /// the memory of both once, then the most that a collection found.
+  int _heapPerSourceByte = 25;
 
   /// The bytes of the sources of each module in [_modules], with
   /// [keptRssCapMb].

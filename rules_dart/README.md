@@ -1620,17 +1620,17 @@ Both run as persistent workers that keep state between requests:
   none when that is enough. It stops collecting while that keeps no package for
   its next edit, and tries again every 16 edits that start over. Before it
   compiles the whole of a large package it drops kept ones that do not fit next
-  to it below N: it takes 20 bytes of memory for each byte of source, or what a
-  collection found when that was more. Two packages of 95 MB of source do not
-  fit below 3072 MB, so edits in turn compile them whole, as without the flag;
-  two of 55 MB fit. N decides what a worker drops, it does not limit the memory
-  of the worker: a compile comes on top of what the worker holds, and what is
-  dropped stays in memory until a later collection. With N at 3072 a worker took
-  3.8 GB in the compile of a package of 95 MB, as without the flag, and 3.6 GB
-  with three packages of 55 MB, against 3.2 GB without it. It is for each
-  worker, and `dart/consumer.bazelrc` has two. Of each flag the last value
-  counts, and Bazel puts what `build` lines say after what `common` lines say;
-  `0` turns this off.
+  to it below N: it takes 25 bytes of memory for each byte of source, or what a
+  collection found when that was more. With N at 3072 that is 128 MB of source.
+  Two packages of 95 MB of source do not fit below 3072 MB, so edits in turn
+  compile them whole, as without the flag; two of 55 MB fit. N decides what a
+  worker drops, it does not limit the memory of the worker: a compile comes on
+  top of what the worker holds, and what is dropped stays in memory until a
+  later collection. With N at 3072 a worker took 3.8 GB in the compile of a
+  package of 95 MB, as without the flag, and 3.6 GB with three packages of 55
+  MB, against 3.2 GB without it. It is for each worker, and
+  `dart/consumer.bazelrc` has two. Of each flag the last value counts, and Bazel
+  puts what `build` lines say after what `common` lines say; `0` turns this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that

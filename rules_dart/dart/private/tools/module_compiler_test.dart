@@ -1778,10 +1778,10 @@ int first((int, int) pair) {
             _write('$name/lib/a.dart', 'int a() {\n  return ${100 + i};\n}\n');
             final String more = switch (name) {
               'klarge' => '// More.\n' * 20,
-              // Below a cap of 300 MB two of 6 MB fit, and two of 8 do not, nor one of 16.
+              // Below a cap of 300 MB two of 5 MB fit, and two of 8 do not, nor one of 16.
               'khuge' => '// ${'x' * 1020}\n' * 16384,
               _ when name.startsWith('kbig') => '// ${'x' * 1020}\n' * 8192,
-              _ when name.startsWith('kmid') => '// ${'x' * 1020}\n' * 6144,
+              _ when name.startsWith('kmid') => '// ${'x' * 1020}\n' * 5120,
               _ => '',
             };
             _write('$name/lib/b.dart', 'int b() => 0;\n$more');
