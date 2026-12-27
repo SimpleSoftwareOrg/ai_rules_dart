@@ -1883,7 +1883,11 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   (`hit`, `new`, `swapped`, `relinked`, or `none`) and `reopen` when a kept
   session had to reopen (`inputs`, `key`, `stale`, `changed:<file>`, or
   `swap:<error>`); `replay` (`hit` or `miss`) and `memo` (`hit` or `miss`) for
-  its summary replay and summary memo caches; plus the shared cache store's
+  its summary replay and summary memo caches; `missed`, why nothing was
+  replayed (`no-record`, `api`, `sources`, `dep-source`, or `outputs`);
+  `record`, what became of the new record (`kept`, `late`, `too-large`,
+  `sources`, `no-digest`, `dep-dir`, `no-store`, or `no-unused`), and
+  `records`, how many the worker holds; plus the shared cache store's
   `hits`, `misses`, `puts`, `storeMb`, and `storeEntries`, and `rss`.
 - `format_runner` counts the `files` of a format check, how many of them it
   `remembered` as formatted, and how many the formatter `checked`.
