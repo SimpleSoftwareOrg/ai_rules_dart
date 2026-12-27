@@ -14,7 +14,7 @@ import 'dart:io' show ProcessInfo;
 import 'dart:math' show max;
 
 import 'package:analyzer/dart/ast/ast.dart'
-    show AstNode, ConstructorInitializer;
+    show AstNode, ConstructorInitializer, ExtensionOverride2;
 import 'package:analyzer/dart/ast/visitor.dart' show UnifyingAstVisitor2;
 import 'package:analyzer/dart/element/element.dart'
     show Element, MultiplyDefinedElement;
@@ -208,11 +208,19 @@ final class _Unreadable extends UnifyingAstVisitor2<void> {
   /// read back, the alias has no error, and a use of it another type.
   bool refersToItself = false;
 
+  /// Whether a constant applies an extension by its name. The place of that name
+  /// is not read back, and those after it are taken for the ones before: what is
+  /// wrong with the constant would be reported elsewhere.
+  bool misplacesNames = false;
+
   /// The variable whose value is visited.
   VariableFragmentImpl? _variable;
 
   bool get isEmpty =>
-      ambiguousCalls.isEmpty && awaits.isEmpty && !refersToItself;
+      ambiguousCalls.isEmpty &&
+      awaits.isEmpty &&
+      !refersToItself &&
+      !misplacesNames;
 
   /// Puts in place of the calls and the `await`s what can be read back.
   void replace() {
@@ -310,7 +318,7 @@ final class _Unreadable extends UnifyingAstVisitor2<void> {
   }
 
   /// Most only name something, such as `@override`, or are `0` or `true`. An
-  /// `a().b` is also a [NameExpressionImpl], but has more in it.
+  /// `a().b` is also a `NameExpressionImpl`, but has more in it.
   void _visitValue(ExpressionImpl? value) => switch (value) {
     null ||
     ImportPrefixedNameExpressionImpl() ||
@@ -326,6 +334,7 @@ final class _Unreadable extends UnifyingAstVisitor2<void> {
   @override
   void visitNode(AstNode node) {
     super.visitNode(node);
+    if (node is ExtensionOverride2) misplacesNames = true;
     if (node is AwaitExpressionImpl) {
       final VariableFragmentImpl? of = _variable;
       awaits.add((node, identical(of?.constantInitializer2, node) ? of : null));

@@ -63,6 +63,64 @@ typedef _Ask = Future<RequestRun> Function({
   Map<String, String> files,
 });
 
+/// Where a constant may stand, for [_randomConstant] in place of the `#`.
+const _constantPlaces = [
+  'const c = #;',
+  'const Object? c = #;',
+  'class Z {\n  static const s = #;\n}\nconst c = Z.s;',
+  '''
+class Z {
+  final Object? o;
+  const Z([this.o = #]);
+}
+const c = Z();''',
+  'class Z {\n  const Z() : assert(#);\n}\nconst c = Z();',
+  'class Z extends K {\n  const Z() : super(#);\n}\nconst c = Z();',
+  '''
+enum Z {
+  q(#);
+
+  final Object? o;
+  const Z(this.o);
+}
+const c = Z.q;''',
+  '@K(#)\nint z(@K(#) int a) => 1;\nconst c = 1;',
+];
+
+/// An expression as it may be written for a constant, right or wrong. `X` and
+/// `y` are names that two imports have, `E` is an extension.
+String _randomConstant(Random random, [int depth = 3]) {
+  String pick(List<String> of) => of[random.nextInt(of.length)];
+  if (depth == 0 || random.nextInt(6) == 0) {
+    return pick(const [
+      '1',
+      "'a'",
+      'true',
+      'n',
+      'p.n',
+      'V.a',
+      'X.s',
+      'X()',
+      'y()',
+      'E(1).g',
+      'K()',
+    ]);
+  }
+  String next() => _randomConstant(random, depth - 1);
+  String call() => '${pick(const ['K', 'p.K', 'X', 'y', 'E'])}(${next()})';
+  return switch (random.nextInt(11)) {
+    0 || 1 => call(),
+    2 || 3 => '${call()}.${pick(const ['g', 'o', 'hashCode'])}',
+    4 => '(await ${call()})${pick(const ['', '.g', '.hashCode'])}',
+    5 => '(${next()}) ? (${next()}) : (${next()})',
+    6 => '[${next()}, ${next()}]',
+    7 => '{${next()}: ${next()}}',
+    8 => '(${next()}, q: ${next()})',
+    9 => "'\${${next()}}'",
+    _ => '(${next()}) as ${pick(const ['int', 'K', 'X'])}',
+  };
+}
+
 void main() {
   setUpRequests(
     () => Directory.systemTemp.createTempSync('analysis_session_test'),
@@ -3358,6 +3416,114 @@ set h(@A(X(43)) int i) {}
             ..sort();
       expect(found, [for (var i = 1; i <= 48; i++) i]);
     });
+
+    for (final fine in [false, true]) {
+      test('a new worker finds a wrong constant where it stands '
+          '(fine-grained dependencies: $fine)', () async {
+        // Each in a library of its own: one is enough to link it again.
+        Map<String, String> texts(int body) => {
+          'a.dart':
+              'extension E on Object {\n  int get g => $body;\n}\n'
+              'const a = E(1).g;\n',
+          'b.dart':
+              'extension E on Object {\n  int get g => $body;\n}\n'
+              'int n = 1;\n'
+              'const b = [1, E(1).g, n];\n',
+          'c.dart':
+              'Future<int> f() async => $body;\n'
+              'const c = await f();\n',
+          'd.dart': 'int d() => 1;\n',
+        };
+        final RequestTarget t = target('stands_$fine');
+        addTearDown(() => slotInstanceForTesting = null);
+        for (var body = 1; body < 4; body++) {
+          t.files.addAll(texts(body));
+          slotInstanceForTesting = 0;
+          final cache = AnalysisCache(
+            maxBytes: 64 << 20,
+            sessionMinFiles: 1,
+            storeMinInputs: 0,
+            fineDependencies: fine,
+            disk: DiskTier(p.join(tmp.path, 'stands$fine'), maxBytes: 64 << 20),
+          );
+          final RequestRun r = await runBoth(t, cache);
+          for (final place in ['a.dart:4:11', 'b.dart:5:15', 'c.dart:2:11']) {
+            expect(r.printed, contains(place));
+          }
+          // Else it found nothing to read back.
+          if (body > 1) expect(timingCount(r.timing, 'hits'), greaterThan(0));
+          await cache.store.disk!.flush();
+          await cache.clear();
+        }
+      });
+    }
+
+    for (final fine in [false, true]) {
+      test('random constants are found the same again by a new worker '
+          '(fine-grained dependencies: $fine)', () async {
+        final random = Random(1);
+        final List<String> places = [
+          for (var i = 0; i < 40; i++)
+            _constantPlaces[i % _constantPlaces.length].replaceFirst(
+              '#',
+              _randomConstant(random),
+            ),
+        ];
+        const twice =
+            'class X {\n  final Object? o;\n  const X([this.o]);\n'
+            '  static const s = 1;\n}\nint y([Object? o]) => 1;\n';
+        final libraries = <String, String>{
+          'a.dart': twice,
+          'b.dart': twice,
+          'k.dart':
+              'class K {\n  final Object? o;\n  const K([this.o]);\n}\n'
+              'enum V { a }\nconst n = 1;\n'
+              'extension E on Object? {\n  int get g => 1;\n}\n',
+          // Each in a library of its own: one is enough to link it again.
+          for (final (int i, String place) in places.indexed)
+            'x$i.dart':
+                "import 'a.dart';\nimport 'b.dart';\nimport 'k.dart';\n"
+                "import 'k.dart' as p;\n$place\n",
+        };
+        final dep = Directory(p.join(tmp.path, 'dep_random$fine'))
+          ..createSync();
+        await summarizeLibraries(dep, libraries);
+        String user(String at, int i) =>
+            "import '${at}x$i.dart';\nfinal d = c;\n";
+        final RequestTarget own = target('random_own_$fine')
+          ..files.addAll(libraries);
+        final RequestTarget other = target('random_user_$fine')
+          ..summaries.add(p.join(dep.path, 'dep.sum'))
+          ..digests.add(p.join(dep.path, 'dep.digest'));
+        for (var i = 0; i < places.length; i++) {
+          own.files['u$i.dart'] = user('', i);
+          other.files['u$i.dart'] = user('package:dep/', i);
+        }
+        addTearDown(() => slotInstanceForTesting = null);
+        for (var body = 1; body < 3; body++) {
+          slotInstanceForTesting = 0;
+          final cache = AnalysisCache(
+            maxBytes: 64 << 20,
+            sessionMinFiles: 1,
+            storeMinInputs: 0,
+            fineDependencies: fine,
+            disk: DiskTier(p.join(tmp.path, 'random$fine'), maxBytes: 64 << 20),
+          );
+          for (final t in [own, other]) {
+            // Edits each body, so that nothing is taken as it was.
+            t.files.updateAll(
+              (_, text) =>
+                  '${text.split('int body').first}'
+                  'int body() {\n  return $body;\n}\n',
+            );
+            final RequestRun r = await runBoth(t, cache);
+            expect(r.printed, isNot(contains('analyzer failed')));
+          }
+          await cache.store.disk!.flush();
+          await cache.clear();
+        }
+      }, timeout: longTest);
+    }
 
     test('plain body edit runs no second manifest pass', () async {
       final cache = AnalysisCache(
