@@ -1146,8 +1146,11 @@ def _kmod_args(args, request):
 # Over these megabytes after a request, a module compiler worker drops
 # idle kept modules and the front-end states of other targets and environments,
 # never the one in use (`--evict-others-above-mb`), or drops even the active
-# state when over the hard limit (`--max-rss-mb`). `dartaotruntime` gets no
-# old-generation heap cap: the VM grows the old generation as the work needs.
+# state when over the hard limit (`--max-rss-mb`). Modules that are being edited
+# stay in the small pool until 3 GB (`--kept-rss-cap-mb`, whose default is in
+# the worker): the worker takes a limit that is given again for the workspace's
+# own, so pass each once. `dartaotruntime` gets no old-generation heap cap: the
+# VM grows the old generation as the work needs.
 _SMALL_EVICT_OTHERS_ABOVE_MB = 1024
 _SMALL_MAX_RSS_MB = 1536
 
