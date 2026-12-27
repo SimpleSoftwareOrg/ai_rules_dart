@@ -138,11 +138,16 @@ launch:
   app's Dart runs in the JIT VM, not as the AOT code of a release build, and the app is not signed. Nothing here runs a
   release build's AOT snapshot or a signed app on iOS; that needs a device (#430).
 
-A hosted Mac's simulator sometimes does not answer a command in two minutes (#1616): its first boot alone fills the 3
-cores and the 7 GB. That says nothing about the app: the device is removed and the app is started once more, on another
-new device, and the report says so. An app that runs although `simctl launch` did not answer is watched as started. An
-app that ran and ended, shows no first screen or fails in any other way is not started again. For the same reason the
-Bazel server of the app ends, and the app is unpacked, before the simulator boots.
+A hosted Mac's simulator sometimes does not answer a command (#1616): its first boot alone fills the 3 cores and the 7
+GB. The launch failed with limits of 30 and 60 seconds; it now waits two minutes for each answer. For the same reason
+the Bazel server of the app ends, and the app is unpacked, before the simulator boots.
+
+A simulator that stays silent says nothing about the app: the device is removed and the app is started once more, on
+another new device, and the report says so. A failure of the app is never started again, also when the simulator fell
+silent after it: the last screen seen was blank, the app ended, or it had not drawn its first frame or was not in front
+a minute after its start. An app that runs although `simctl launch` did not answer is watched as started. One case
+cannot be told apart: an app that crashes before its Dart VM service shows, while the simulator is silent, looks like
+one that was never started, and is started once more.
 
 The first screen counts only when all of these hold at once, checked every 3 seconds for at most 150 seconds:
 
