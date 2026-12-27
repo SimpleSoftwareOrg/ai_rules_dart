@@ -1271,8 +1271,8 @@ class Compiler {
   /// the memory of both once, then the most that a collection found.
   int _heapPerSourceByte = 25;
 
-  /// The bytes of the sources of each module in [_modules], with
-  /// [keptRssCapMb].
+  /// The bytes of the sources of each module in [_modules], and of the last
+  /// request on each of [_states], with [keptRssCapMb].
   final Map<String, int> _sourceBytes = {};
 
   /// Whether each request writes its timing line to stderr.
@@ -1377,6 +1377,7 @@ class Compiler {
     _states.remove(key);
     _served.remove(key);
     _poisoned.remove(key);
+    _sourceBytes.remove(key);
     _dropped.remove(key);
     _dropped[key] = reason;
     if (_dropped.length > _maxDropped) _dropped.remove(_dropped.keys.first);
@@ -2392,7 +2393,9 @@ class Compiler {
         }
       }
     }
-    if (module == null && seedFrom == null && _makeRoom(r)) {
+    if (module == null &&
+        seedFrom == null &&
+        _makeRoom(r, moduleId == null ? stateKey : null)) {
       rssBefore = ProcessInfo.currentRss;
       timing?.lap('drop');
     }
@@ -2465,6 +2468,7 @@ class Compiler {
             );
         }
       }
+      if (keptRssCapMb > 0) _sourceBytes[stateKey] = _bytesOfSources(r);
       (_served[stateKey] ??= []).add(r.output!);
       if (_served[stateKey]!.length > _maxServed) {
         _served[stateKey]!.removeAt(0);
@@ -3470,24 +3474,39 @@ class Compiler {
     _heapPerSourceByte = max(_heapPerSourceByte, (rss / bytes).ceil());
   }
 
-  /// Drops kept modules, in the order of eviction, before the whole of [r] is
-  /// compiled, when they and it would not fit below [keptRssCapMb]: they would
-  /// go after the compile, and until then the worker would hold them and it.
+  /// Drops what does not fit below [keptRssCapMb] next to the whole of [r],
+  /// before that is compiled: first the shared states that hold a large package
+  /// and that [r] does not use, then kept modules in the order of eviction. They
+  /// would go after the compile, and until then the worker would hold them and
+  /// it. [stateKey] is the shared state that [r] uses, if any.
   ///
   /// A package below an eighth of the cap drops none: many small ones come
-  /// between two edits of a large one. Returns whether one went.
-  bool _makeRoom(Request r) {
+  /// between two edits of a large one. Returns whether something went.
+  bool _makeRoom(Request r, String? stateKey) {
     if (keptRssCapMb <= 0 || _modules.isEmpty) return false;
+    bool isLarge(int bytes) => bytes * _heapPerSourceByte >= keptRssCapMb << 17;
     final int own = _bytesOfSources(r);
-    if (own * _heapPerSourceByte < keptRssCapMb << 17) return false;
+    if (!isLarge(own)) return false;
+    final idle = <String, int>{
+      for (final String key in _states.keys)
+        if (_sourceBytes[key] case final int bytes
+            when key != stateKey && isLarge(bytes))
+          key: bytes,
+    };
+    int beside = idle.values.fold(own, (int sum, int bytes) => sum + bytes);
     var dropped = 0;
-    for (final String id in _modules.evictionOrder.toList()) {
-      if (_fits(own)) break;
-      _dropModule(
-        id,
+    const reason =
         'max-rss: a package was compiled that does not fit next to it below '
-        '--kept-rss-cap-mb=$keptRssCapMb',
-      );
+        '--kept-rss-cap-mb';
+    for (final MapEntry(:String key, value: int bytes) in idle.entries) {
+      if (_fits(beside)) break;
+      beside -= bytes;
+      _drop(key, reason);
+      dropped++;
+    }
+    for (final String id in _modules.evictionOrder.toList()) {
+      if (_fits(beside)) break;
+      _dropModule(id, reason);
       dropped++;
     }
     if (dropped == 0) return false;

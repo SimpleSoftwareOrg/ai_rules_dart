@@ -1627,10 +1627,11 @@ Both run as persistent workers that keep state between requests:
   worker drops, it does not limit the memory of the worker: a compile comes on
   top of what the worker holds, and what is dropped stays in memory until a
   later collection. With N at 3072 a worker took 3.8 GB in the compile of a
-  package of 95 MB, as without the flag, and 3.6 GB with three packages of 55
-  MB, against 3.2 GB without it. It is for each worker, and
-  `dart/consumer.bazelrc` has two. Of each flag the last value counts, and Bazel
-  puts what `build` lines say after what `common` lines say; `0` turns this off.
+  package of 95 MB, as without the flag; idle after edits of two or three large
+  packages it kept 1.8 to 2.5 GB, without the flag at most 1.2 GB. It is for
+  each worker, and `dart/consumer.bazelrc` has two. Of each flag the last value
+  counts, and Bazel puts what `build` lines say after what `common` lines say;
+  `0` turns this off.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that
@@ -1837,8 +1838,8 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   `--kept-rss-cap-mb`): the memory before and after, and the time it took.
   `freed=` says the same of the collection after it dropped one, when it had not
   collected before.
-  `room=1` says that it dropped one kept package before a compile that would not
-  fit next to it.
+  `room=1` says that it dropped the state of one large package before a compile
+  that would not fit next to it.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
   `reason`: `module-new`, `module-edited` (the second request in a row for a

@@ -2225,7 +2225,8 @@ int first((int, int) pair) {
                 ('kmida', '250'),
               ],
             );
-            expect(lines.where(madeRoom), isEmpty);
+            // The shared state holds `kmidb` too, and goes.
+            expect(lines.map(madeRoom), [false, false, false, true, false]);
             expect(state(lines.last), 'module-kept');
           });
 
@@ -2246,6 +2247,23 @@ int first((int, int) pair) {
             expect(lines[4], contains(' room=1 '));
             expect(state(lines[5]), 'module-kept');
             expect(state(lines[6]), 'module-fresh');
+          });
+
+          test('stay when the shared state can go instead', () async {
+            final List<String> lines = await edits(
+              [cap],
+              [
+                for (final name in ['kmida', 'kmidb', 'kmidc', 'kmida'])
+                  (name, '50'),
+                // The shared state holds `kmidc`.
+                ('kmidb', '50'),
+                ('kmida', '50'),
+                ('kone', '50'),
+              ],
+            );
+            expect(lines.map(madeRoom), [for (var i = 0; i < 7; i++) i == 4]);
+            expect(state(lines[5]), 'module-kept');
+            expect(state(lines[6]), 'fresh');
           });
 
           test('stay for a small one', () async {
@@ -2279,8 +2297,8 @@ int first((int, int) pair) {
             );
             expect(lines[4], contains(' dropped=others freed='));
             expect(state(lines[7]), 'module-fresh');
-            // On the shared state.
-            expect(state(lines[8]), 'kept');
+            // On a shared state.
+            expect(state(lines[8]), 'fresh');
           });
 
           test('go by what a collection found', () async {
@@ -2295,7 +2313,9 @@ int first((int, int) pair) {
                 ('kmidb', '250'),
               ],
             );
-            expect(lines.where(madeRoom), [lines.last]);
+            expect(lines.map(madeRoom), [
+              for (var i = 0; i < 6; i++) i == 3 || i == 5,
+            ]);
           });
 
           test('go at the limits without the cap', () async {
