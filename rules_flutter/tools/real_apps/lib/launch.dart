@@ -1104,7 +1104,7 @@ const String launcherAvdConfig =
 
 /// How long the simulator may take to answer a command. In launches that went
 /// well on a hosted Mac (3 cores, 7 GB, both full after the boot) answers took
-/// up to 46 seconds, and `bootstatus` up to 139 (#1616).
+/// up to 71 seconds, and `bootstatus` up to 139 (#1616).
 ///
 /// At worst a device takes 43 minutes: list, create and boot 6, bootstatus 5,
 /// install 5, log stream, launch and pid 6, the watch 15 (its budget 2.5, the
