@@ -15,15 +15,26 @@ import 'dart:typed_data';
 import 'package:analyzer/dart/ast/ast.dart' show AstNode;
 import 'package:analyzer/dart/ast/token.dart' show Token;
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/type.dart'
+    show
+        DartType,
+        FunctionType,
+        InstantiatedTypeAliasElement,
+        InterfaceType,
+        RecordType,
+        RecordTypeField;
 import 'package:analyzer/src/binary/binary_reader.dart' show BinaryReader;
 import 'package:analyzer/src/binary/binary_writer.dart' show BinaryWriter;
 import 'package:analyzer/src/dart/analysis/byte_store.dart' show ByteStore;
+import 'package:analyzer/src/dart/analysis/experiments.dart'
+    show ExperimentStatus;
 import 'package:analyzer/src/dart/element/element.dart'
     show
         ConstructorElementImpl,
         ElementAnnotationImpl,
         ElementImpl,
         ExecutableElementImpl,
+        FieldElementImpl,
         InstanceElementImpl,
         InterfaceElementImpl,
         LibraryElementImpl,
@@ -34,7 +45,8 @@ import 'package:analyzer/src/dart/element/element.dart'
 import 'package:analyzer/src/fine/library_manifest.dart'
     show LibraryManifest, LibraryManifestBuilder, LibraryManifestHandle;
 import 'package:analyzer/src/fine/lookup_name.dart' show LookupName;
-import 'package:analyzer/src/fine/manifest_context.dart' show MatchContext;
+import 'package:analyzer/src/fine/manifest_context.dart'
+    show LinkedElementFactoryExtension, MatchContext;
 import 'package:analyzer/src/fine/manifest_id.dart'
     show ManifestIdTableBuilder, ManifestItemId;
 import 'package:analyzer/src/fine/manifest_item.dart';
@@ -410,16 +422,15 @@ final class _GoneDeclarations {
   /// Adds those [was], the manifest of library [uri], has and [now] does
   /// not; false when one of them is a type.
   bool add(Uri uri, LibraryManifest was, LibraryManifest now) {
-    final Map<ManifestItemId, _Declaration> had = _declarationsOf(was);
-    final Map<ManifestItemId, _Declaration> has = _declarationsOf(now);
-    for (final MapEntry(key: id, value: declaration) in had.entries) {
+    final Map<ManifestItemId, List<_Declaration>> had = _declarationsOf(was);
+    final Map<ManifestItemId, List<_Declaration>> has = _declarationsOf(now);
+    for (final MapEntry(key: id, value: declarations) in had.entries) {
       if (has.containsKey(id)) continue;
-      if (declaration.isType) return false;
+      if (declarations.any((d) => d.isType)) return false;
       _ids.add(id);
-      _names.putIfAbsent('$uri', () => []).add((
-        declaration.name,
-        declaration.member,
-      ));
+      _names.putIfAbsent('$uri', () => []).addAll([
+        for (final d in declarations) (d.name, d.member),
+      ]);
     }
     return true;
   }
@@ -464,16 +475,22 @@ final class _GoneDeclarations {
 
 typedef _Declaration = ({String name, String? member, bool isType});
 
-/// The IDs [manifest] gives to the declarations of its library.
-Map<ManifestItemId, _Declaration> _declarationsOf(LibraryManifest manifest) {
-  final ids = <ManifestItemId, _Declaration>{};
+/// The IDs [manifest] gives to the declarations of its library. A constructor
+/// that a mixin application inherits has the ID of the one it inherits, and
+/// constants name it as the application's.
+Map<ManifestItemId, List<_Declaration>> _declarationsOf(
+  LibraryManifest manifest,
+) {
+  final ids = <ManifestItemId, List<_Declaration>>{};
+  void addId(ManifestItemId id, _Declaration declaration) =>
+      (ids[id] ??= []).add(declaration);
   void add(Map<LookupName, ManifestItem> items, {bool types = false}) {
     for (final MapEntry(key: name, value: item) in items.entries) {
       final String top = name.asString;
-      ids[item.id] = (name: top, member: null, isType: types);
+      addId(item.id, (name: top, member: null, isType: types));
       if (item is! InstanceItem) continue;
       void addMember(LookupName name, ManifestItemId id) =>
-          ids[id] = (name: top, member: name.asString, isType: false);
+          addId(id, (name: top, member: name.asString, isType: false));
       for (final Map<LookupName, ManifestItem> members in [
         item.declaredFields,
         item.declaredGetters,
@@ -484,6 +501,7 @@ Map<ManifestItemId, _Declaration> _declarationsOf(LibraryManifest manifest) {
         members.forEach((name, member) => addMember(name, member.id));
       }
       if (item is InterfaceItem) {
+        item.inheritedConstructors.forEach(addMember);
         // Members it inherits under more than one signature, whose IDs are
         // its own; the name is in its interface.
         final Set<ManifestItemId> combined = item.interface.combinedIds.values
@@ -516,10 +534,16 @@ Map<ManifestItemId, _Declaration> _declarationsOf(LibraryManifest manifest) {
 ///
 /// * the loop of inheritance a class is in. It breaks the loop by taking away
 ///   the supertypes, so a class that had none looks as before;
-/// * that a constant names something by a deferred import, and so has no value.
+/// * that a constant names something by a deferred import, and so has no value;
+/// * the fields with an initializer that a constant constructor's class has, in
+///   order: the constructor sets them, and the first bad one is its error;
+/// * the type arguments a constant factory redirects with, and which classes
+///   they are: the constructor there gets them.
 ///
-/// Either is an error, so there is hardly ever one.
+/// The first two are errors, so there is hardly ever one.
 typedef _Unsaid = Map<Uri, Map<String, String>>;
+
+const _unsaidKinds = ['loop', 'deferred', 'fields', 'target'];
 
 /// The manifests of some libraries and what they do not say.
 typedef _Built = ({Map<Uri, LibraryManifestHandle> manifests, _Unsaid unsaid});
@@ -542,13 +566,40 @@ _Unsaid _readUnsaid(BinaryReader reader) => reader.readMap(
   ),
 );
 
-_Unsaid _unsaidOf(Iterable<LibraryElementImpl> libraries) => {
-  for (final library in libraries)
-    if (!library.isInSdk)
-      if ({..._loopsIn(library), ..._deferredIn(library)} case final of
-          when of.isNotEmpty)
-        library.uri: of,
-};
+_Unsaid _unsaidOf(
+  LinkedElementFactory factory,
+  List<LibraryElementImpl> libraries,
+) {
+  final Set<LibraryElement> built = Set.identity()..addAll(libraries);
+  // One that is built too is a use the builder follows, as of any other.
+  String idOf(Element element) => built.contains(element.library)
+      ? ''
+      : switch (factory.getElementId(element)) {
+          final ManifestItemId id => '${id.hi32}.${id.lo32}',
+          null => '',
+        };
+  return {
+    for (final library in libraries)
+      if (!library.isInSdk)
+        if ({
+              ..._loopsIn(library),
+              ..._deferredIn(library),
+              ..._fieldsIn(library),
+              ..._targetsIn(library, idOf),
+            }
+            case final of when of.isNotEmpty)
+          library.uri: of,
+  };
+}
+
+bool _sameUnsaid(_Unsaid a, _Unsaid b) =>
+    a.length == b.length &&
+    a.entries.every((of) {
+      final Map<String, String>? other = b[of.key];
+      return other != null &&
+          of.value.length == other.length &&
+          of.value.entries.every((e) => other[e.key] == e.value);
+    });
 
 Map<String, String> _loopsIn(LibraryElementImpl library) {
   final loops = <String, String>{};
@@ -589,6 +640,86 @@ Map<String, String> _deferredIn(LibraryElementImpl library) {
               for (final name in used) '$name ${prefixes[name]}',
             ].join(', '),
   };
+}
+
+Map<String, String> _fieldsIn(LibraryElementImpl library) => {
+  for (final InterfaceElementImpl element
+      in library.children.whereType<InterfaceElementImpl>())
+    for (final ConstructorElementImpl constructor in element.constructors)
+      if (constructor.isConst)
+        if ([
+              for (final FieldElementImpl field in element.fields)
+                if (!field.isStatic && field.constantInitializer2 != null)
+                  field.name,
+            ]
+            case final fields when fields.isNotEmpty)
+          'fields ${_nameOf(constructor)}': fields.join(' '),
+};
+
+/// What the constant factories of [library] redirect to. Their items name the
+/// constructor there, which is the same one for every type argument.
+Map<String, String> _targetsIn(
+  LibraryElementImpl library,
+  String Function(Element) idOf,
+) => {
+  for (final InterfaceElementImpl element
+      in library.children.whereType<InterfaceElementImpl>())
+    for (final ConstructorElementImpl constructor in element.constructors)
+      if (constructor.isConst)
+        if (constructor.redirectedConstructor?.returnType
+            case final InterfaceType type when type.typeArguments.isNotEmpty)
+          'target ${_nameOf(constructor)}': [
+            type.getDisplayString(),
+            for (final Element named in _namedIn(type))
+              '${named.library?.uri} ${named.name} ${idOf(named)}',
+          ].join(', '),
+};
+
+/// The classes and aliases that [type] names.
+Iterable<Element> _namedIn(DartType type) sync* {
+  if (type.alias case final InstantiatedTypeAliasElement alias) {
+    yield alias.element;
+    yield* alias.typeArguments.expand(_namedIn);
+  }
+  switch (type) {
+    case InterfaceType():
+      yield type.element;
+      yield* type.typeArguments.expand(_namedIn);
+    case RecordType():
+      for (final RecordTypeField field in [
+        ...type.positionalFields,
+        ...type.namedFields,
+      ]) {
+        yield* _namedIn(field.type);
+      }
+    case FunctionType():
+      yield* _namedIn(type.returnType);
+      for (final FormalParameterElement parameter in type.formalParameters) {
+        yield* _namedIn(parameter.type);
+      }
+      for (final TypeParameterElement parameter in type.typeParameters) {
+        if (parameter.bound case final DartType bound) yield* _namedIn(bound);
+      }
+  }
+}
+
+/// Whether [library] is of the language it was of as [manifest] was built.
+///
+/// What a declaration means depends on it without a word of it in any item:
+/// the type arguments of `C([])`, which 3.7 infers from the bounds of C, or
+/// what `==` compares in a constant, which is less before 3.0.
+bool _sameLanguage(LibraryManifest manifest, LibraryElementImpl library) {
+  if (manifest.languageVersion !=
+      ManifestLibraryLanguageVersion.encode(library.languageVersion)) {
+    return false;
+  }
+  final Uint8List was = manifest.featureSet;
+  final Uint8List now = (library.featureSet as ExperimentStatus).toStorage();
+  if (was.length != now.length) return false;
+  for (var i = 0; i < was.length; i++) {
+    if (was[i] != now[i]) return false;
+  }
+  return true;
 }
 
 /// What tells [element] from the others of its library.
@@ -653,8 +784,16 @@ Iterable<(ElementImpl, List<ElementImpl>)> _declarationsIn(
 /// and what `B` implements is edited, `a` keeps its ID, and with it every
 /// library that asked for `a` its findings.
 ///
+/// It does not find `C<int>()` among the uses of the constructor of C either.
+///
+/// It also takes a constant constructor for unchanged when a field of its class
+/// has another initializer or type. What `const C()` is worth is made from
+/// those, yet only the first library that needs the value asks for them: the
+/// analyzer keeps the value, and the others ask for the constructor alone. The
+/// same holds of the types a constant factory redirects with.
+///
 /// It also leaves their ID to those that differ only in what no item says (see
-/// [_Unsaid]).
+/// [_Unsaid] and [_sameLanguage]).
 class _ManifestBuilder extends LibraryManifestBuilder {
   _ManifestBuilder(
     LinkedElementFactory factory,
@@ -672,7 +811,7 @@ class _ManifestBuilder extends LibraryManifestBuilder {
   /// What was not said as the input manifests were built.
   final _Unsaid _wasUnsaid;
 
-  late final _Unsaid _unsaid = _unsaidOf(_libraries);
+  late final _Unsaid _unsaid = _unsaidOf(elementFactory, _libraries);
 
   @override
   List<LibraryElementImpl> get libraryElements => _libraries;
@@ -715,14 +854,16 @@ class _ManifestBuilder extends LibraryManifestBuilder {
     for (final LibraryElementImpl library in _libraries) {
       final Map<String, String> was = _wasUnsaid[library.uri] ?? const {};
       final Map<String, String> now = _unsaid[library.uri] ?? const {};
-      if (was.isEmpty && now.isEmpty) continue;
-      bool same(ElementImpl e) => const ['loop', 'deferred'].every((kind) {
+      final LibraryManifest? before = inputManifests[library.uri];
+      final bool isOther = before != null && !_sameLanguage(before, library);
+      if (was.isEmpty && now.isEmpty && !isOther) continue;
+      bool same(ElementImpl e) => _unsaidKinds.every((kind) {
         final key = '$kind ${_nameOf(e)}';
         return was[key] == now[key];
       });
       for (final (ElementImpl element, List<ElementImpl> members)
           in _declarationsIn(library)) {
-        final bool all = !same(element);
+        final bool all = isOther || !same(element);
         for (final e in [element, ...members]) {
           if (!all && same(e)) continue;
           if (declaredItems.remove(e) != null) removed = true;
@@ -756,7 +897,8 @@ class _ManifestBuilder extends LibraryManifestBuilder {
       final ManifestItem? item = declaredItems[element];
       if (item == null || !item.match(context, element)) return null;
       for (final Element used in context.elements) {
-        (users[used] ??= []).add(element);
+        // `C<int>()` names a constructor of its own, made from the one of C.
+        (users[used.baseElement] ??= []).add(element);
       }
       return context;
     }
@@ -769,6 +911,18 @@ class _ManifestBuilder extends LibraryManifestBuilder {
         for (final member in members) {
           if (look(member, context) == null) continue;
           (users[element] ??= []).add(member);
+          if (member is ConstructorElementImpl && member.isConst) {
+            for (final FieldElementImpl field
+                in member.enclosingElement.fields) {
+              if (!field.isStatic) (users[field] ??= []).add(member);
+            }
+            if (member.redirectedConstructor?.returnType
+                case final InterfaceType type) {
+              for (final Element named in _namedIn(type)) {
+                (users[named] ??= []).add(member);
+              }
+            }
+          }
         }
       }
     }
@@ -893,20 +1047,19 @@ Uint8List? correctLinked(
   final List<LibraryElementImpl> libraries = [
     for (final Uri uri in entry.manifests.keys) factory.libraryOfUri2(uri),
   ];
-  final _Unsaid unsaid = _unsaidOf(libraries);
+  final _Unsaid unsaid = _unsaidOf(factory, libraries);
   final Uint8List? right = unsaid.isEmpty
       ? null
       : _writeLinked(entry, entry.manifests, unsaid);
   if (was == null) return right;
   final _LinkedEntry before = _readLinked(was);
-  if (unsaid.isEmpty &&
-      before.unsaid.isEmpty &&
+  if (_sameUnsaid(unsaid, before.unsaid) &&
       entry.manifests.entries.every(
         (e) =>
             before.manifests[e.key]?.hashForRequirements ==
             e.value.hashForRequirements,
       )) {
-    return null;
+    return right;
   }
   // A reference within the cycle has no ID, as when the analyzer builds them.
   final Map<Uri, LibraryManifestHandle> theirs = {
