@@ -8,13 +8,17 @@
 // each clean file's bytes with the setting ([formatSetting]) it was clean in.
 //
 // Bazel sends the digest of every input with a worker request, so a file whose
-// digest is the remembered one is not read again. A digest from Bazel is only
-// ever compared: what is remembered is the SHA-256 this process computed from
-// the very bytes it checked. A file edited while the build runs therefore never
-// puts a verdict on bytes nobody checked, and a digest of another function
+// digest is the remembered one is not read again. For the files checked and
+// what they are checked with, that digest is only compared: what is remembered
+// is the SHA-256 this process computed from the very bytes it gave the
+// formatter. A file saved while the build runs therefore never puts a verdict
+// on bytes nobody checked, and a digest of another function
 // (`--digest_function=blake3`) matches nothing: the file is read and hashed.
+// Only the SDK and this tool are named by Bazel's digest ([formatSetting] says
+// why that is enough).
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:rules_dart_worker/worker_protocol.dart';
@@ -73,12 +77,53 @@ final class FormatMemory {
   void remove(String path) => _entries.remove(path);
 }
 
-/// Names everything but a checked file's own path and bytes that decides what
-/// the formatter says of it, or null when something in it has no digest.
+/// [layout] with the bytes of every file that is not checked, as they are now:
+/// the options files and the rulesets they include. Null when one is a
+/// directory or cannot be read.
 ///
-/// That is [tool] (the formatter, the SDK, the language version), the package
-/// records, which file of the project is staged where, and the digest of every
-/// input that is not a file being checked: options files, rulesets, the SDK.
+/// These bytes name the setting ([formatSetting]) and are staged for the
+/// formatter, so a file saved after Bazel looked at it, or after this process
+/// did, never decides a verdict that is remembered under other bytes.
+LayoutManifest? readBesideChecked(LayoutManifest layout) {
+  final Set<String> own = checkedPaths(layout);
+  final files = <LayoutFile>[];
+  for (final LayoutFile f in layout.files) {
+    if (own.contains(f.path)) {
+      files.add(f);
+      continue;
+    }
+    if (f.isDirectory) return null;
+    final Uint8List bytes;
+    try {
+      bytes = File(f.path).readAsBytesSync();
+    } on FileSystemException {
+      return null;
+    }
+    files.add(
+      LayoutFile(f.path, f.shortPath, f.ownerWorkspace, false, bytes: bytes),
+    );
+  }
+  return layout.withFiles(files);
+}
+
+/// Names everything but a checked file's own path and bytes that decides what
+/// the formatter says of it, or null when something in it is not known.
+///
+/// - [tool]: the formatter, the SDK's path and version and the language
+///   version, all from the arguments this request runs with.
+/// - The package records, and where each file is staged, from the [layout] the
+///   project is built from; the manifest is read once.
+/// - The options files and rulesets, by the SHA-256 of the bytes that are
+///   staged ([readBesideChecked]).
+/// - The other [inputs], by the digest Bazel sent: the SDK and this tool. They
+///   are too large to read for every request (`dart format` alone starts from
+///   tens of megabytes), and they do not change during a build: they are files
+///   of a fetched repository or the output of an action. An SDK that is a
+///   source of the workspace could, so nothing is remembered with one. Not
+///   covered is an SDK in a repository on this machine
+///   (`local_path_override`), written anew while a build uses it: its path is
+///   that of a fetched one.
+///
 /// The inputs that only list the request ([isRequestFile]: the arguments, the
 /// layout manifest, the list of files) are left out: what counts of them is
 /// named by the other parts, and a new file in the package changes them.
@@ -88,34 +133,45 @@ String? formatSetting({
   required Map<String, Uint8List> inputs,
   required bool Function(String path) isRequestFile,
 }) {
-  final Set<String> own = checkedPaths(layout);
+  if (inputs.isEmpty) return null;
+  final Set<String> named = checkedPaths(layout);
   final lines = <String>[
     ...tool,
     'named ${layout.allPackagesNamed}',
     for (final LayoutPackage p in layout.packages)
       'pkg\t${p.name}\t${p.libRoot}\t${p.languageVersion}\t${p.workspace}',
   ];
-  for (final (String kind, List<LayoutFile> files) in [
-    ('file', layout.files),
-    ('options', layout.options),
-  ]) {
-    for (final f in files) {
-      if (own.contains(f.path)) continue;
-      if (f.isDirectory || !inputs.containsKey(f.path)) return null;
-      lines.add('$kind\t${f.path}\t${f.shortPath}\t${f.ownerWorkspace}');
-    }
+  for (final LayoutFile f in layout.files) {
+    final Uint8List? bytes = f.bytes;
+    if (bytes == null) continue;
+    named.add(f.path);
+    lines.add(
+      'file\t${f.path}\t${f.shortPath}\t${f.ownerWorkspace}\t'
+      '${base64.encode(sha256Of(bytes))}',
+    );
+  }
+  for (final LayoutFile f in layout.options) {
+    lines.add('options\t${f.path}\t${f.shortPath}');
   }
   final List<String> others = [
     for (final String path in inputs.keys)
-      if (!own.contains(path) && !isRequestFile(path)) path,
+      if (!named.contains(path) && !isRequestFile(path)) path,
   ]..sort();
   for (final path in others) {
     final Uint8List digest = inputs[path]!;
-    if (digest.isEmpty) return null;
+    if (digest.isEmpty || !_isExternalOrBuilt(path)) return null;
     lines.add('input\t$path\t${latin1.decode(digest)}');
   }
   return latin1.decode(sha256Of(utf8.encode(lines.join('\n'))));
 }
+
+/// Whether the exec path [path] is in another repository, fetched or local
+/// (`../` with `--experimental_sibling_repository_layout`), or an output, and
+/// not a source of the main repository.
+bool _isExternalOrBuilt(String path) =>
+    path.startsWith('external/') ||
+    path.startsWith('../') ||
+    path.startsWith('bazel-out/');
 
 bool _sameBytes(Uint8List a, Uint8List b) {
   if (a.length != b.length) return false;

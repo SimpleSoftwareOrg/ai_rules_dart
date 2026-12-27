@@ -1071,6 +1071,9 @@ const _clean = 'void f() {}\n';
 const _dirty = 'void  f( ) { }\n';
 const _wide = "void f() {\n  print('a moderately long string literal');\n}\n";
 const _commas = 'void f(\n  int a,\n) {}\n';
+const _narrow = 'void f(\n  int first,\n  int second,\n) {}\n';
+const _width80 = 'formatter: {page_width: 80}\n';
+const _width20 = 'formatter: {page_width: 20}\n';
 
 /// A package as Bazel hands it to a `DartFormat` worker: sources and options
 /// files somewhere, a layout manifest, and a digest for every input.
@@ -1086,7 +1089,8 @@ class _Package {
   String languageVersion = 'latest';
   String? sdkVersion;
 
-  /// The digest of the SDK, which every package has among its inputs.
+  /// The SDK, which every package has among its inputs, and its digest.
+  String sdkPath = 'external/sdk/dart';
   String? sdkDigest = '5d' * 32;
 
   /// The files to check and the options files, by short path.
@@ -1150,7 +1154,7 @@ class _Package {
         .writeAsStringSync([for (final f in sources) 'src/$f\n'].join());
     final inputs = <String, Uint8List>{};
     if (digests) {
-      inputs['external/sdk/dart'] = utf8.encode(sdkDigest ?? '');
+      inputs[sdkPath] = utf8.encode(sdkDigest ?? '');
       for (final f in files) {
         final String? digest = sent.containsKey(f)
             ? sent[f]
@@ -1485,6 +1489,45 @@ void _memoryTests(String dart, bool inProcess) {
     expect(generated.readAsStringSync(), _dirty);
   });
 
+  test('nothing under options saved after Bazel looked at them', () async {
+    package
+      ..option('analysis_options.yaml', _width80)
+      ..source('pkg/lib/a.dart', _narrow);
+    await package.check(
+      memory,
+      remembered: 0,
+      code: 1,
+      says: ['Changed pkg/lib/a.dart'],
+    );
+    // The options change while the build runs: Bazel sends the old digest.
+    package
+      ..write('pkg/lib/a.dart', '$_narrow// 1\n')
+      ..write('analysis_options.yaml', _width20)
+      ..sent['analysis_options.yaml'] = _Package.hex(
+        sha256Of(utf8.encode(_width80)),
+      );
+    await package.check(memory, remembered: 0);
+    // And they are put back.
+    package.sent.clear();
+    package.write('analysis_options.yaml', _width80);
+    for (var i = 0; i < 2; i++) {
+      package.write('pkg/lib/b.dart', '$_clean// $i\n');
+      await package.check(
+        memory,
+        remembered: inProcess && i > 0 ? 1 : 0,
+        code: 1,
+        says: ['Changed pkg/lib/a.dart'],
+      );
+    }
+  });
+
+  test('nothing with an SDK that is a source of the workspace', () async {
+    package.sdkPath = 'tools/sdk/dart';
+    await package.check(memory, remembered: 0);
+    // In process, the options tell that the formatter would do the same.
+    await package.check(memory, remembered: inProcess ? 3 : 0);
+  });
+
   test('each package on its own', () async {
     final other = _Package('q', dart)
       ..option('analysis_options.yaml', 'formatter: {page_width: 20}')
@@ -1530,6 +1573,30 @@ void _memoryTests(String dart, bool inProcess) {
       }
       fail.deleteSync();
       await package.check(memory, remembered: 2);
+    });
+
+    test('reads options that change, gets the ones that were read', () async {
+      final String options = package.path('analysis_options.yaml');
+      package
+        ..sdkVersion = '3.11.0'
+        ..languageVersion = _latestOf(dart)
+        ..option('analysis_options.yaml', _width80)
+        ..write('pkg/lib/b.dart', _narrow)
+        ..dart = script("printf '$_width20' > '$options'");
+      final ({List<String> args, Map<String, Uint8List> inputs}) asked = package
+          .request();
+      final out = StringBuffer();
+      final int code = await runFormatRequest(
+        asked.args,
+        outSink: out,
+        errSink: out,
+        memory: memory,
+        inputs: asked.inputs,
+      );
+      expect(File(options).readAsStringSync(), _width20);
+      expect(code, 1, reason: '$out');
+      expect('$out', contains('Changed pkg/lib/b.dart'));
+      expect(memory.length, 0);
     });
 
     test('reads a file that changes, remembers what it read', () async {

@@ -369,6 +369,8 @@ class _Recall {
       sentInputs,
       parsed.stamp,
     );
+    final LayoutManifest? read = readBesideChecked(layout);
+    if (read == null) return layout;
     setting = formatSetting(
       tool: [
         if (mode.inProcess) 'in process' else 'dart format',
@@ -376,7 +378,7 @@ class _Recall {
         sdk,
         mode.languageVersion,
       ],
-      layout: layout,
+      layout: read,
       inputs: inputs,
       isRequestFile: (path) =>
           path == layoutPath ||
@@ -420,19 +422,10 @@ class _Recall {
       removeLayout(parsed.project);
       return null;
     }
-    if (leftOut.isEmpty) return layout;
-    return LayoutManifest(
-      name: layout.name,
-      sdkVersion: layout.sdkVersion,
-      allPackagesNamed: layout.allPackagesNamed,
-      packages: layout.packages,
-      files: [
-        for (final f in layout.files)
-          if (f.isExternal || !leftOut.contains('src/${f.shortPath}')) f,
-      ],
-      own: layout.own,
-      options: layout.options,
-    );
+    return read.withFiles([
+      for (final LayoutFile f in read.files)
+        if (f.isExternal || !leftOut.contains('src/${f.shortPath}')) f,
+    ]);
   }
 }
 
