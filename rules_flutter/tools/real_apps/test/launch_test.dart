@@ -2,6 +2,8 @@
 /// pictures of a screen, and when a launch is skipped.
 library;
 
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -739,6 +741,19 @@ launch:
         expect(device.logs, 1);
       },
     );
+
+    test('a device silent to the end is at fault, not the app', () async {
+      const silent = DeviceSilentException('no picture in 60s');
+      await expectLater(
+        watch(_FakeDevice(screens: [silent])),
+        throwsA(same(silent)),
+      );
+      // One late picture is waited out.
+      final LaunchResult r = await watch(
+        _FakeDevice(screens: [silent, page]),
+      );
+      expect(r.status, LaunchStatus.started, reason: r.message);
+    });
   });
 
   group('unpackIpa', () {
@@ -767,48 +782,186 @@ launch:
     });
   });
 
+  group('launchOn', () {
+    const launch = LaunchTarget(
+      device: 'ios_simulator',
+      target: '//:ios',
+      flags: [],
+      id: 'com.example.app',
+    );
+    const silent = DeviceSilentException('no answer in 60s');
+    const crash = RealAppException('the app ran and ended');
+
+    /// Launches on devices whose boot or start fails with [boots] and
+    /// [starts], one entry a device. Returns what happened to them.
+    Future<({LaunchResult result, List<String> events})> run({
+      List<Exception?> boots = const [null, null],
+      List<Exception?> starts = const [null, null],
+      LaunchStatus status = LaunchStatus.started,
+    }) async {
+      final events = <String>[];
+      final LaunchResult result = await launchOn(
+        launch,
+        'app.ipa',
+        (name) {
+          final int n = events.where((e) => e.startsWith('boot')).length;
+          return _FakeDevice(
+            screens: const [],
+            name: name,
+            events: events,
+            bootError: boots[n],
+            startError: starts[n],
+          );
+        },
+        (name) => '$name.png',
+        'zulip',
+        watch: (launch, device, picture) async {
+          await device.start(launch.id);
+          return LaunchResult(
+            device: launch.device,
+            status: status,
+            message: 'seen',
+            screenshot: picture,
+          );
+        },
+      );
+      return (result: result, events: events);
+    }
+
+    const both = [
+      'boot zulip',
+      'logs zulip',
+      'dispose zulip',
+      'boot zulip-2',
+      'dispose zulip-2',
+    ];
+
+    test('an app that starts needs one device', () async {
+      final ({LaunchResult result, List<String> events}) r = await run();
+      expect(r.events, ['boot zulip', 'dispose zulip']);
+      expect(r.result.message, 'seen');
+    });
+
+    test('a silent device is removed before a second one boots', () async {
+      for (final ({LaunchResult result, List<String> events}) r in [
+        await run(boots: [silent, null]),
+        await run(starts: [silent, null]),
+      ]) {
+        expect(r.events, both);
+        expect(r.result.status, LaunchStatus.started);
+        expect(
+          r.result.message,
+          'on a second device (no answer in 60s); seen',
+        );
+        expect(r.result.screenshot, 'zulip-2.png');
+      }
+    });
+
+    test('two silent devices fail, without a third', () async {
+      final ({LaunchResult result, List<String> events}) r = await run(
+        starts: [silent, silent],
+      );
+      expect(r.events, [...both.take(4), 'logs zulip-2', both.last]);
+      expect(r.result.status, LaunchStatus.failed);
+    });
+
+    test('an app that fails is not started again', () async {
+      for (final ({LaunchResult result, List<String> events}) r in [
+        await run(starts: [crash, null]),
+        await run(boots: [crash, null]),
+        await run(status: LaunchStatus.failed),
+      ]) {
+        expect(r.events, ['boot zulip', 'dispose zulip']);
+        expect(r.result.status, LaunchStatus.failed);
+      }
+    });
+
+    test('an app that fails on the second device fails', () async {
+      final ({LaunchResult result, List<String> events}) r = await run(
+        starts: [silent, crash],
+      );
+      expect(r.events, both);
+      expect(r.result.status, LaunchStatus.failed);
+      expect(r.result.message, contains('the app ran and ended'));
+    });
+  });
+
   group('startSimulatorApp', () {
+    const silent = DeviceSilentException('no answer in 60s');
     Future<({int pid, String? note})> start(
-      List<String?> answers, {
+      String? answer, {
       int? running,
       bool ran = false,
     }) => startSimulatorApp(
       'a.b',
-      launch: () async => answers.removeAt(0),
+      launch: () async => answer ?? (throw silent),
       pid: () async => running,
       ran: () => ran,
     );
 
-    test('an answer in time is one start, without a note', () async {
-      expect(await start(['a.b: 12\n']), (pid: 12, note: null));
+    test('an answer in time is a start without a note', () async {
+      expect(await start('a.b: 12\n'), (pid: 12, note: null));
     });
 
-    test('a start that did not answer is tried again and noted', () async {
-      final ({int pid, String? note}) app = await start([null, 'a.b: 13\n']);
-      expect(app.pid, 13);
-      expect(app.note, contains('started on a second try'));
-    });
-
-    test('an app that runs is not started again', () async {
-      final ({int pid, String? note}) app = await start([null], running: 7);
+    test('an app that runs has started', () async {
+      final ({int pid, String? note}) app = await start(null, running: 7);
       expect(app.pid, 7);
       expect(app.note, contains('but the app runs'));
     });
 
-    test('an app that ran and ended stays a failure', () async {
-      final answers = <String?>[null, 'a.b: 13\n'];
+    test('an app that never ran is the fault of the simulator', () async {
       await expectLater(
-        start(answers, ran: true),
-        throwsA(isA<RealAppException>()),
+        start(null),
+        throwsA(isA<DeviceSilentException>()),
       );
-      expect(answers, hasLength(1));
     });
 
-    test('no answer twice fails', () async {
+    test('an app that ran and ended is a failure of the app', () async {
       await expectLater(
-        start([null, null]),
-        throwsA(isA<RealAppException>()),
+        start(null, ran: true),
+        throwsA(
+          isA<RealAppException>()
+              .having((e) => e, 'type', isNot(isA<DeviceSilentException>()))
+              .having((e) => e.message, 'message', contains('ran and ended')),
+        ),
       );
+    });
+  });
+
+  group('SimulatorLog', () {
+    test('reads what is in front and where the VM service is', () async {
+      final stream = StreamController<List<int>>();
+      final file = File(p.join(tmp.path, 'shots', 'log.txt'));
+      final log = SimulatorLog(stream.stream, file.path);
+      stream.add(
+        utf8.encode(
+          'Calculated state for app<a.b((null))>: running-active '
+          '(role: UserInteractiveFocal)\n'
+          'The Dart VM service is listening on http://127.0.0.1:1/x=/\n',
+        ),
+      );
+      await log.started;
+      await pumpEventQueue();
+      expect(log.front, 'a.b');
+      expect(log.vmService, Uri.parse('http://127.0.0.1:1/x=/'));
+      await log.close();
+      await stream.close();
+      expect(file.readAsStringSync(), startsWith('The Dart VM service'));
+    });
+
+    test('a line after the end is left out, not an error', () async {
+      final stream = StreamController<List<int>>();
+      final file = File(p.join(tmp.path, 'log.txt'));
+      final log = SimulatorLog(stream.stream, file.path);
+      stream.add(utf8.encode('first\n'));
+      await log.started;
+      final Future<void> closed = log.close();
+      stream.add(utf8.encode('second\n'));
+      await closed;
+      stream.add(utf8.encode('third\n'));
+      await pumpEventQueue();
+      await stream.close();
+      expect(file.readAsStringSync(), 'first\n');
     });
   });
 
@@ -930,9 +1083,17 @@ class _FakeDevice implements LaunchDevice {
     this.pids = const [100],
     this.front,
     this.frame,
+    this.name = '',
+    this.events,
+    this.bootError,
+    this.startError,
   }) : pidsThen = pids.last;
 
   final List<Object> screens;
+  final String name;
+  final List<String>? events;
+  final Exception? bootError;
+  final Exception? startError;
   final List<int> pids;
   int? pidsThen;
   final String? front;
@@ -944,11 +1105,19 @@ class _FakeDevice implements LaunchDevice {
   int screenCalls = 0;
 
   @override
-  Future<void> boot() async {}
+  Future<void> boot() async {
+    events?.add('boot $name');
+    if (bootError case final Exception error) throw error;
+  }
+
   @override
   Future<void> install(String built) async {}
   @override
-  Future<int> start(String id) async => pids.first;
+  Future<int> start(String id) async {
+    if (startError case final Exception error) throw error;
+    return pids.first;
+  }
+
   @override
   String? startNote;
   @override
@@ -970,7 +1139,11 @@ class _FakeDevice implements LaunchDevice {
   @override
   Future<void> picture(String path) async => pictures++;
   @override
-  Future<void> collectLogs() async => logs++;
+  Future<void> collectLogs() async {
+    logs++;
+    events?.add('logs $name');
+  }
+
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async => events?.add('dispose $name');
 }
