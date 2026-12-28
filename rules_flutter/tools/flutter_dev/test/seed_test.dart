@@ -367,6 +367,42 @@ void main() {
       );
     });
 
+    test('written again when a newer file was left without text', () {
+      // `embed_sources=false`: the kernel has no text to compare the file with.
+      final file = File('$flutter/lib/src/fetched.dart')
+        ..writeAsStringSync('// fetched during the build\n')
+        ..setLastModifiedSync(DateTime.now());
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/hub__flutter/lib/src/fetched.dart',
+          lines: <int>[0],
+        ),
+      ]);
+      String text(String seed) => readComponent(
+        File(seed).readAsBytesSync(),
+      ).sources.single.text;
+      expect(text(write(k).path), '');
+      expect(write(k).stats, isNotNull, reason: 'still without text');
+      start = file.lastModifiedSync().add(const Duration(seconds: 1));
+      final ({String path, Object? stats}) next = write(k);
+      expect(next.stats, isNotNull);
+      expect(text(next.path), '// fetched during the build\n');
+      expect(write(k).stats, isNull);
+    });
+
+    test('written again when an older flutter_dev wrote the seed', () {
+      final SeedKernel k = kernel(<Source>[
+        Source('org-dartlang-app:///lib/old.dart'),
+      ]);
+      final stamp = File('${File(write(k).path).parent.path}/seed.json');
+      // Version 2 cleared the text of every newer file for good.
+      final old = jsonDecode(stamp.readAsStringSync()) as Map<String, Object?>
+        ..['version'] = 2;
+      stamp.writeAsStringSync(jsonEncode(old));
+      expect(write(k).stats, isNotNull);
+      expect(write(k).stats, isNull);
+    });
+
     test('kept while the kernel and the stock config are the same', () {
       final SeedKernel k = kernel(<Source>[
         Source('org-dartlang-app:///lib/old.dart'),

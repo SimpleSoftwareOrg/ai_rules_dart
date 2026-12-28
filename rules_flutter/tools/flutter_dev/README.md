@@ -91,7 +91,8 @@ there. Its own options:
    that changed since the build began and for `package:flutter/src/dart_plugin_registrant.dart` (even when the
    incoming kernel embeds source text via `@rules_flutter//flutter:embed_sources`), so the stock
    compiler recompiles them with its own defines (including `-Dflutter.dart_plugin_registrant` for
-   hot restart). On first launch from the seed, the compiled constant in
+   hot restart). A seed that left such a newer file without text is written again in the next session.
+   On first launch from the seed, the compiled constant in
    `dart_plugin_registrant.dart` still runs Bazel's registrant. It is only used when the stock tool
    would compile the same: no
    `--dart-define` that changes a define of the app's or adds one, widget tracking as the rule

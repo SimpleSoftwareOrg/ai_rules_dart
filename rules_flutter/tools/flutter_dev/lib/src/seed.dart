@@ -83,7 +83,9 @@ DateTime markBuildStart(String dir) {
 /// A file gets its text in the seed only when it is older than [buildStart]: Bazel compiled what
 /// the seed then holds. A newer file keeps the text the kernel has of it when that is still the
 /// file's: Bazel fetches the Flutter SDK's packages during the first build. Any other newer file,
-/// and the registrant lookup library, get none, so the stock compiler recompiles them.
+/// and the registrant lookup library, get none, so the stock compiler recompiles them. A seed with
+/// such a newer file is written again the next time, when the file may be older than the build: a
+/// kernel without source text (`embed_sources=false`) says nothing about the file.
 ({String path, SeedStats? stats}) writeSeed({
   required SeedKernel kernel,
   required String dir,
@@ -109,6 +111,7 @@ DateTime markBuildStart(String dir) {
   if (stamp.existsSync()) stamp.deleteSync();
   Directory(dir).createSync(recursive: true);
   final String? registrant = stockFileUri(stockConfig, registrantLookupLibrary);
+  var complete = true;
   final SeedStats stats = writeKernelSeed(
     kernel.path,
     seed,
@@ -118,9 +121,12 @@ DateTime markBuildStart(String dir) {
       if (uri == registrant) return true;
       final file = File.fromUri(Uri.parse(uri));
       final FileStat s = file.statSync();
-      return s.type != FileSystemEntityType.notFound &&
+      final bool drop =
+          s.type != FileSystemEntityType.notFound &&
           !s.modified.isBefore(buildStart) &&
           !_same(file.readAsBytesSync(), text);
+      if (drop) complete = false;
+      return drop;
     },
     sourceOf: (String uri) {
       if (!uri.startsWith('file:') || uri == registrant) return null;
@@ -134,7 +140,7 @@ DateTime markBuildStart(String dir) {
       return bytes;
     },
   );
-  stamp.writeAsStringSync(key);
+  if (complete) stamp.writeAsStringSync(key);
   return (path: seed, stats: stats);
 }
 
