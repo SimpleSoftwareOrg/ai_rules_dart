@@ -261,6 +261,33 @@ Next commands:
     );
   });
 
+  test('takes the Flutter targets out of a BUILD file and leaves the rest', () {
+    expect(
+      withoutFlutterTargets('''
+load("@gazelle//:def.bzl", "gazelle")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+
+flutter_application(
+    name = "a",
+    deps = [":b"],
+)
+
+flutter_android_pin(name = "pin")
+
+gazelle(
+    name = "gazelle",
+)
+'''),
+      '''
+load("@gazelle//:def.bzl", "gazelle")
+
+gazelle(
+    name = "gazelle",
+)
+''',
+    );
+  });
+
   test('accepts a printed build check when init has no tests', () {
     const output = '''
 Next commands:

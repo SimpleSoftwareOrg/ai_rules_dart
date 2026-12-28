@@ -324,6 +324,11 @@ void _printNextCommands(
       : '//...';
   if (plan.hasTests) {
     out.writeln('  ${options.bazel} test $checkTarget');
+  } else if (plan.application != null) {
+    // The wildcard passes over the app, so the check names it.
+    out.writeln(
+      '  ${options.bazel} build -c dbg ${plan.application} $checkTarget',
+    );
   } else {
     out.writeln('  ${options.bazel} build $checkTarget');
   }

@@ -24,6 +24,8 @@ class PlatformTargetsPlan {
     required this.pinCommands,
     required this.buildCommands,
     required this.releaseBuildCommands,
+    this.application,
+    this.addsApplication = false,
   });
 
   /// Map of Starlark bzl label to sorted symbol names to load.
@@ -43,6 +45,12 @@ class PlatformTargetsPlan {
 
   /// Arguments of the release builds, each a compile of the whole app.
   final List<String> releaseBuildCommands;
+
+  /// Label of the `flutter_application`, or null when the project is no app.
+  final String? application;
+
+  /// Whether [blocks] has the `flutter_application`.
+  final bool addsApplication;
 
   /// Renders [loads] and [blocks] as a Starlark snippet (omitting already loaded symbols).
   String renderSnippet({String? existingStripped}) {
@@ -341,8 +349,10 @@ PlatformTargetsPlan planPlatformTargets(
   // Gazelle keeps the tags of this target and fills in the rest. The one it
   // writes itself has no tags, so `bazel test //...` compiles it for release.
   // An existing file that needs no target of ours is left alone.
-  if (!_hasRuleCall(existing, 'flutter_application') &&
-      (existingBuildStripped == null || blocks.isNotEmpty)) {
+  final bool addsApplication =
+      !_hasRuleCall(existing, 'flutter_application') &&
+      (existingBuildStripped == null || blocks.isNotEmpty);
+  if (addsApplication) {
     addLoad('@rules_flutter//flutter:defs.bzl', 'flutter_application');
     blocks.insert(
       0,
@@ -366,6 +376,8 @@ PlatformTargetsPlan planPlatformTargets(
     pinCommands: pinCommands,
     buildCommands: buildCommands,
     releaseBuildCommands: releaseBuildCommands,
+    application: labelFor(appTarget),
+    addsApplication: addsApplication,
   );
 }
 

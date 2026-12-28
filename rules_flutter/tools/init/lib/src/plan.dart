@@ -46,6 +46,7 @@ class InitPlan {
     required this.pinCommands,
     required this.buildCommands,
     required this.releaseBuildCommands,
+    required this.application,
     required this.hasTests,
   });
 
@@ -64,7 +65,8 @@ class InitPlan {
   /// Whether `bazel run <rules>//flutter:pub -- get` can execute right away.
   final bool canRunPubGet;
 
-  /// Whether existing `MODULE.bazel` and `BUILD.bazel` already satisfy `gazelle`.
+  /// Whether existing `MODULE.bazel` and `BUILD.bazel` already satisfy `gazelle`,
+  /// and no printed snippet has to go in first.
   final bool gazellePreconditionsMet;
 
   /// Root `gazelle` target label (always `//:gazelle`).
@@ -87,6 +89,9 @@ class InitPlan {
 
   /// Release build arguments (`//:<app>_android_release`, `//:<app>_linux`, ...).
   final List<String> releaseBuildCommands;
+
+  /// Label of the `flutter_application`, or null when the project is no app.
+  final String? application;
 
   /// Whether the project has at least one `test/**/*_test.dart` file.
   final bool hasTests;
@@ -225,8 +230,16 @@ InitPlan buildInitPlan(ProjectLayout layout) {
       moduleInfo.hasFlutterExtension &&
       moduleInfo.hasFlutterToolchains;
 
+  // Gazelle would write the `flutter_application` that the printed snippet for
+  // an existing BUILD file has too. It runs after the snippet is in the file.
+  final bool snippetAddsApplication =
+      layout.projectBuildContent != null && platformTargets.addsApplication;
+
   final bool gazellePreconditionsMet =
-      !moduleCreated && moduleInfo.readyForGazelle && rootBuildHasGazelle;
+      !moduleCreated &&
+      moduleInfo.readyForGazelle &&
+      rootBuildHasGazelle &&
+      !snippetAddsApplication;
 
   final bool hasTests = _dartTestFiles(layout.projectDir).isNotEmpty;
 
@@ -254,6 +267,7 @@ InitPlan buildInitPlan(ProjectLayout layout) {
     pinCommands: pinCommands,
     buildCommands: buildCommands,
     releaseBuildCommands: platformTargets.releaseBuildCommands,
+    application: platformTargets.application,
     hasTests: hasTests,
   );
 }

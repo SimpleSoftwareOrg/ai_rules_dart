@@ -226,32 +226,97 @@ void main() {
     },
   );
 
-  test('prints bazel build //... when the app has no test files', () async {
-    createFlutterProject(tempRoot, withTests: false);
+  test(
+    'the check of an app without tests names the app in debug mode',
+    () async {
+      const check = 'bazel build -c dbg //:counter_app_application //...\n';
+      createFlutterProject(tempRoot, withTests: false);
 
-    final dryOut = StringBuffer();
-    final dryErr = StringBuffer();
-    final int dryCode = await runInit(
-      <String>['--cwd=${tempRoot.path}', '--dry-run'],
-      out: dryOut,
-      err: dryErr,
-    );
-    expect(dryCode, 0, reason: dryErr.toString());
-    expect(dryOut.toString(), contains('bazel build //...'));
-    expect(dryOut.toString(), isNot(contains('bazel test //...')));
+      final dryOut = StringBuffer();
+      final dryErr = StringBuffer();
+      final int dryCode = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--dry-run'],
+        out: dryOut,
+        err: dryErr,
+      );
+      expect(dryCode, 0, reason: dryErr.toString());
+      expect(dryOut.toString(), contains(check));
+      expect(dryOut.toString(), isNot(contains('bazel test //...')));
 
-    final out = StringBuffer();
-    final err = StringBuffer();
-    final int code = await runInit(
-      <String>['--cwd=${tempRoot.path}'],
-      out: out,
-      err: err,
-    );
-    expect(code, 0, reason: err.toString());
-    expect(err.toString(), isEmpty);
-    expect(out.toString(), contains('bazel build //...'));
-    expect(out.toString(), isNot(contains('bazel test //...')));
-  });
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+      expect(err.toString(), isEmpty);
+      expect(out.toString(), contains(check));
+      expect(out.toString(), isNot(contains('bazel test //...')));
+    },
+  );
+
+  test(
+    'leaves Gazelle to the user when the printed snippet has the flutter_application',
+    () async {
+      createFlutterProject(tempRoot, platforms: const <String>['linux']);
+      writeFile(
+        tempRoot,
+        'MODULE.bazel',
+        moduleWithGazelle('bazel_dep(name = "gazelle", version = "0.54.0")'),
+      );
+      final String gazelleOnly = buildWithDirectives(
+        const <String>['# gazelle:dart_flutter_rules on'],
+      );
+      Future<(String, List<String>)> init() async {
+        final ran = <String>[];
+        final out = StringBuffer();
+        final err = StringBuffer();
+        final int code = await runInit(
+          <String>['--cwd=${tempRoot.path}'],
+          out: out,
+          err: err,
+          commandRunner:
+              (
+                String executable,
+                List<String> arguments, {
+                required String workingDirectory,
+              }) {
+                ran.add(arguments.last);
+                return Future<CommandResult>.value(
+                  const CommandResult(exitCode: 0),
+                );
+              },
+        );
+        expect(code, 0, reason: err.toString());
+        return (out.toString(), ran);
+      }
+
+      // Gazelle would write a second `counter_app_application`, without tag.
+      writeFile(tempRoot, 'BUILD.bazel', gazelleOnly);
+      final (String printed, List<String> ran) = await init();
+      expect(ran, isEmpty);
+      expect(
+        printed,
+        stringContainsInOrder(<String>[
+          'flutter_application(\n    name = "counter_app_application",\n',
+          '# Apply the snippets above to: ',
+          'bazel run //:gazelle\n',
+        ]),
+      );
+
+      // With the target in the file, it runs as before.
+      writeFile(
+        tempRoot,
+        'BUILD.bazel',
+        '$gazelleOnly\n'
+            'flutter_application(name = "mine", main = "lib/main.dart")\n',
+      );
+      final (_, List<String> ranAgain) = await init();
+      expect(ranAgain, <String>['//:gazelle']);
+    },
+  );
 
   test(
     'a new .bazelrc has no fast_tests config, and an old one keeps it',

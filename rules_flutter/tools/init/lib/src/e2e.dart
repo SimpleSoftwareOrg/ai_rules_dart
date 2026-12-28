@@ -571,19 +571,20 @@ List<String>? initFallbackCheckArgs(InitRunPlan plan) {
 
 /// Applies `init`'s printed additions to the project in [projectDir].
 ///
-/// Only `MODULE.bazel` is appended to; suggestions for every other existing
-/// file are left unapplied and reported as skipped.
+/// Only the files of [paths] are appended to; suggestions for every other
+/// existing file are left unapplied and reported as skipped.
 void applyInitAdditions({
   required InitOutput initOutput,
   required String projectDir,
+  Set<String> paths = const <String>{'MODULE.bazel'},
   StringSink? out,
 }) {
   for (final InitFileAddition addition in initOutput.additions.values) {
-    if (addition.path == 'MODULE.bazel') {
+    if (paths.contains(addition.path)) {
       final file = File(p.join(projectDir, addition.path));
       final String existing = file.readAsStringSync();
       if (existing.contains(addition.snippet)) {
-        out?.writeln('init_e2e: MODULE.bazel additions already applied');
+        out?.writeln('init_e2e: ${addition.path} additions already applied');
         continue;
       }
       final separator = existing.isEmpty || existing.endsWith('\n') ? '' : '\n';
@@ -591,7 +592,7 @@ void applyInitAdditions({
       file.writeAsStringSync(
         '$existing$separator${addition.snippet}$trailer',
       );
-      out?.writeln('init_e2e: applied additions to MODULE.bazel');
+      out?.writeln('init_e2e: applied additions to ${addition.path}');
     } else {
       out?.writeln(
         'init_e2e: skipped additions to ${addition.path} (left unchanged)',
@@ -599,6 +600,21 @@ void applyInitAdditions({
     }
   }
 }
+
+/// [build] without the Flutter targets: a BUILD file that was set up for Gazelle
+/// before the project had any.
+String withoutFlutterTargets(String build) => build
+    .replaceAll(
+      RegExp(r'^flutter_\w+\((?:.*\)|\n(?:.*\n)*?\))\n+', multiLine: true),
+      '',
+    )
+    .replaceAll(
+      RegExp(
+        r'^load\("@(?:rules_flutter|android_model)//.*\n',
+        multiLine: true,
+      ),
+      '',
+    );
 
 /// Returns the platforms whose `init`-written build target is missing from
 /// [builds] for [template].
@@ -1091,6 +1107,111 @@ Future<int> _runGit(
   );
 }
 
+Future<String> _mustRunBazel(
+  InitE2eOptions options,
+  List<String> args, {
+  required String projectDir,
+  required String outputBase,
+  required Map<String, String> environment,
+  required List<String> repoEnvFlags,
+  required StringSink out,
+}) async {
+  out.writeln('+ bazel ${args.join(' ')}');
+  final ProcessResult result = await _captureBazel(
+    options,
+    args,
+    workingDirectory: projectDir,
+    outputBase: outputBase,
+    environment: environment,
+    repoEnvFlags: repoEnvFlags,
+  );
+  if (result.exitCode != 0) {
+    throw InitE2eException(
+      '`bazel ${args.join(' ')}` failed (exit ${result.exitCode}):\n'
+      '${result.stdout}${result.stderr}',
+    );
+  }
+  return result.stdout as String;
+}
+
+/// `flutter_dev ide --all` finds the app of every platform `init` wrote.
+Future<void> _checkIdeFindsApps(
+  InitE2eOptions options, {
+  required String projectDir,
+  required String outputBase,
+  required Map<String, String> environment,
+  required List<String> repoEnvFlags,
+  required StringSink out,
+}) async {
+  await _mustRunBazel(
+    options,
+    <String>['run', '@rules_flutter//tools/flutter_dev', '--', 'ide', '--all'],
+    projectDir: projectDir,
+    outputBase: outputBase,
+    environment: environment,
+    repoEnvFlags: repoEnvFlags,
+    out: out,
+  );
+  final String launch = File(
+    p.join(projectDir, '.vscode', 'launch.json'),
+  ).readAsStringSync();
+  final missing = <String>[
+    for (final String platform in initBuildPlatformsForTemplate('app'))
+      if (!launch.contains('//:${options.projectName}_$platform')) platform,
+  ];
+  if (missing.isNotEmpty) {
+    throw InitE2eException(
+      '`flutter_dev ide --all` found no app for: ${missing.join(', ')}',
+    );
+  }
+}
+
+/// In a project whose BUILD file has Gazelle but no Flutter target, the printed
+/// snippet and the next commands give a package that loads, with one tagged
+/// `flutter_application`.
+Future<void> _checkExistingBuildFile(
+  InitE2eOptions options, {
+  required String projectDir,
+  required String outputBase,
+  required Map<String, String> environment,
+  required List<String> repoEnvFlags,
+  required StringSink out,
+}) async {
+  out.writeln('==> init on a BUILD file with Gazelle and no Flutter target');
+  Future<String> bazel(List<String> args) => _mustRunBazel(
+    options,
+    args,
+    projectDir: projectDir,
+    outputBase: outputBase,
+    environment: environment,
+    repoEnvFlags: repoEnvFlags,
+    out: out,
+  );
+  final build = File(p.join(projectDir, 'BUILD.bazel'));
+  build.writeAsStringSync(withoutFlutterTargets(build.readAsStringSync()));
+  final InitOutput printed = parseInitOutput(
+    await bazel(<String>['run', '@rules_flutter//tools/init']),
+  );
+  applyInitAdditions(
+    initOutput: printed,
+    projectDir: projectDir,
+    paths: const <String>{'BUILD.bazel'},
+    out: out,
+  );
+  for (final InitCommand command in printed.commands) {
+    if (command.raw.endsWith('//:gazelle')) {
+      await bazel(command.tokens.sublist(1));
+    }
+  }
+  final String apps = await bazel(<String>[
+    'query',
+    r'attr(tags, "\bmanual\b", kind("flutter_application", //...))',
+  ]);
+  if (apps.trim() != '//:${options.projectName}_application') {
+    throw InitE2eException('the tagged flutter_application targets are: $apps');
+  }
+}
+
 /// Runs the end-to-end init proof selected by [args].
 Future<int> runInitE2e(
   List<String> args, {
@@ -1453,6 +1574,24 @@ Future<int> runInitE2e(
     if (statusResult.exitCode != 0 || status.isNotEmpty) {
       throw InitE2eException(
         'second init changed project files:\n$status',
+      );
+    }
+    if (options.template == 'app') {
+      await _checkIdeFindsApps(
+        options,
+        projectDir: projectDir,
+        outputBase: projectOutputBase,
+        environment: sdkEnv,
+        repoEnvFlags: repoEnvFlags,
+        out: stdoutSink,
+      );
+      await _checkExistingBuildFile(
+        options,
+        projectDir: projectDir,
+        outputBase: projectOutputBase,
+        environment: sdkEnv,
+        repoEnvFlags: repoEnvFlags,
+        out: stdoutSink,
       );
     }
     stdoutSink.writeln(
