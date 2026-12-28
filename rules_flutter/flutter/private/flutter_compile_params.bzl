@@ -135,11 +135,12 @@ def flutter_kernel_options(
         web).
       vm_flags: Optional Dart VM flags placed right after `dartaotruntime`,
         before the `frontend_server` snapshot (e.g.
-        `--old-gen-heap-size=1073741824`). Only side-effect-free tuning is
+        `--old-gen-heap-size=4096`). Only side-effect-free tuning is
         allowed: heap/GC sizing (`--old-gen-heap-size`,
-        `--new-gen-semi-initial-size`, `--new-gen-semi-max-size`,
-        `--new-gen-garbage-threshold`, `--new-gen-growth-factor`, each
-        `--name=<bytes>`) and bare diagnostics (`--enable-asserts`,
+        `--new-gen-semi-initial-size` and `--new-gen-semi-max-size` in
+        megabytes, `--new-gen-garbage-threshold` in percent,
+        `--new-gen-growth-factor`, each `--name=<integer>`; the VM takes a
+        size beyond the address space as no limit) and bare diagnostics (`--enable-asserts`,
         `--verbose-gc`, `--concurrent-mark`, `--concurrent-sweep`). Every
         entry must be a `--flag` from that list (a bare `--` or anything else
         fails the build); flags naming files or side effects (`--packages`,

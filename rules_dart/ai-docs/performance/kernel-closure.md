@@ -36,6 +36,11 @@ whether it becomes the default.
    `package:flutter` and merged cycles without `path` members). When such a package changes version or commit, every
    dependant that reads its outline reruns because the whole outline decides instead of per-library digests. Workspace
    libraries, `path` packages and overridden packages with a BUILD file of their own keep their digests.
+   A debug application's modules still say per library what they used of such a package, in their environment record
+   (`module_env.dart`), so its flavour or version, which changes a constant of `package:flutter`, copies the modules that
+   do not use that constant. A module that leaves a library out (one that imports `dart:js_interop`, say) names no unused
+   input to Bazel, because an edit of any input may make that library fit. A flavour cannot, so its record still says what
+   it used.
 2. **Declaring less, soundly: closed outlines.** Built and measured below. Rejected shapes are listed after it.
 3. **Gates:** byte identity, an edit that must rebuild a dependent, the deletion of a used symbol, and an empty or unknown
    list meaning "all inputs used" are covered (see "Checked").

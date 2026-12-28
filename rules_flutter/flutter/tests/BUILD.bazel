@@ -29,6 +29,7 @@ load(":android_tool_jdk_test.bzl", "android_tool_jdk_test_suite")
 load(":android_worker_test.bzl", "android_worker_test_suite")
 load(":aot_flags_test.bzl", "aot_flags_test_suite")
 load(":aot_kernel_flags_test.bzl", "aot_kernel_flags_test_suite")
+load(":aot_memory_test.bzl", "aot_memory_test_suite")
 load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
@@ -42,6 +43,7 @@ load(":architecture_fixtures.bzl", "architecture_fixtures")
 load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
 load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
+load(":build_mode_test.bzl", "build_mode_test_suite")
 load(":build_version_defines_test.bzl", "build_version_defines_test_suite")
 load(":bundle_info_test.bzl", "bundle_info_test_suite")
 load(":cc_runner_compile_test.bzl", "cc_runner_compile_test_suite")
@@ -226,6 +228,8 @@ dart_test(
 action_inputs_test_suite(name = "action_inputs_test")
 
 application_info_test_suite(name = "application_info_test")
+
+build_mode_test_suite(name = "build_mode_test")
 
 build_version_defines_test_suite(name = "build_version_defines_test")
 
@@ -692,6 +696,8 @@ dart_test(
 )
 
 aot_flags_test_suite(name = "aot_flags_test")
+
+aot_memory_test_suite(name = "aot_memory_test")
 
 aot_kernel_flags_test_suite(name = "aot_kernel_flags_test")
 

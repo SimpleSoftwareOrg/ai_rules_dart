@@ -44,6 +44,9 @@ FLUTTER_VERSIONS = {
 }
 ''';
 
+/// [path] as this system writes it: on Windows, one without a drive is on the current drive.
+String _host(String path) => p.normalize(p.absolute(path));
+
 void main() {
   test('resolves each line from the SDK tables to its highest patch', () {
     final List<FlutterLineRelease> releases = parseFlutterLineReleases(
@@ -171,10 +174,13 @@ Next commands:
   bazel run //:android_pin
   bazel run //:gazelle
   bazel build //:init_e2e_android
+  bazel build -c dbg //:init_e2e_linux
+  bazel build -c dbg //:init_e2e_web
+  bazel test //...
+  # Release builds, only when you want one: each compiles the whole app
   bazel build //:init_e2e_android_release
   bazel build //:init_e2e_linux
   bazel build //:init_e2e_web
-  bazel test //...
 ''';
     final InitOutput parsed = parseInitOutput(output);
     expect(parsed.additions.keys.toList(), <String>[
@@ -198,16 +204,18 @@ Next commands:
       'bazel run //:android_pin',
       'bazel run //:gazelle',
       'bazel build //:init_e2e_android',
+      'bazel build -c dbg //:init_e2e_linux',
+      'bazel build -c dbg //:init_e2e_web',
+      'bazel test //...',
       'bazel build //:init_e2e_android_release',
       'bazel build //:init_e2e_linux',
       'bazel build //:init_e2e_web',
-      'bazel test //...',
     ]);
     expect(parsed.commands.first.tokens, <String>['flutter', 'pub', 'get']);
     expect(parsed.commands.first.isFlutterCommand, isTrue);
     expect(parsed.commands[1].isBazelRun, isTrue);
     expect(parsed.commands[3].isBazelBuild, isTrue);
-    expect(parsed.commands.last.isBazelTest, isTrue);
+    expect(parsed.commands[6].isBazelTest, isTrue);
 
     final InitRunPlan plan = planInitRun(parsed);
     expect(
@@ -226,6 +234,8 @@ Next commands:
       plan.builds.map((InitCommand c) => c.raw).toList(),
       <String>[
         'bazel build //:init_e2e_android',
+        'bazel build -c dbg //:init_e2e_linux',
+        'bazel build -c dbg //:init_e2e_web',
         'bazel build //:init_e2e_android_release',
         'bazel build //:init_e2e_linux',
         'bazel build //:init_e2e_web',
@@ -233,8 +243,51 @@ Next commands:
     );
     expect(missingInitBuildPlatforms(plan.builds), isEmpty);
     expect(
-      missingInitBuildPlatforms(plan.builds.sublist(0, 3)),
+      missingInitBuildPlatforms(plan.builds.sublist(0, 2)),
       <String>['web'],
+    );
+  });
+
+  test('keeps `-c dbg` together when it adds flags to a printed command', () {
+    expect(
+      withRepoEnv(
+        <String>['build', '-c', 'dbg', '//:init_e2e_linux'],
+        <String>['--repo_env=ANDROID_HOME=/sdk'],
+      ),
+      <String>[
+        'build',
+        '--repo_env=ANDROID_HOME=/sdk',
+        '-c',
+        'dbg',
+        '//:init_e2e_linux',
+      ],
+    );
+  });
+
+  test('takes the Flutter targets out of a BUILD file and leaves the rest', () {
+    expect(
+      withoutFlutterTargets('''
+load("@gazelle//:def.bzl", "gazelle")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application")
+
+flutter_application(
+    name = "a",
+    deps = [":b"],
+)
+
+flutter_android_pin(name = "pin")
+
+gazelle(
+    name = "gazelle",
+)
+'''),
+      '''
+load("@gazelle//:def.bzl", "gazelle")
+
+gazelle(
+    name = "gazelle",
+)
+''',
     );
   });
 
@@ -423,9 +476,9 @@ FAIL: //:widget_test (see /another/missing/test.log)
       fallbackCwd: '/elsewhere',
     );
     expect(options.line, '3.47');
-    expect(options.outDir, '/tmp/init-e2e-3.47');
-    expect(options.rulesFlutter, '/repo/rules_flutter');
-    expect(options.rulesDart, '/repo/rules_dart');
+    expect(options.outDir, _host('/tmp/init-e2e-3.47'));
+    expect(options.rulesFlutter, _host('/repo/rules_flutter'));
+    expect(options.rulesDart, _host('/repo/rules_dart'));
     expect(options.bazel, 'bazel');
     expect(options.org, 'dev.rdf');
     expect(options.projectName, 'init_e2e');
@@ -461,8 +514,8 @@ FAIL: //:widget_test (see /another/missing/test.log)
       fallbackCwd: '/elsewhere',
     );
     expect(explicit.matrix, isTrue);
-    expect(explicit.rulesFlutter, '/a/rf');
-    expect(explicit.rulesDart, '/b/rd');
+    expect(explicit.rulesFlutter, _host('/a/rf'));
+    expect(explicit.rulesDart, _host('/b/rd'));
     expect(explicit.bazel, '/bin/bazel');
     expect(explicit.line, isNull);
     expect(explicit.template, 'app');
@@ -528,6 +581,64 @@ FAIL: //:widget_test (see /another/missing/test.log)
       throwsArgumentError,
     );
   });
+
+  test(
+    'a second run ends the servers of the first and deletes its read-only tree',
+    () async {
+      final Directory dir = Directory.systemTemp.createTempSync(
+        'init_e2e_again_',
+      );
+      addTearDown(() {
+        Process.runSync('chmod', <String>['-R', 'u+rwx', dir.path]);
+        dir.deleteSync(recursive: true);
+      });
+      void write(String path, String content) => File(p.join(dir.path, path))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(content);
+      write('rules_flutter/flutter/private/sdk_lines.bzl', _sdkLines);
+      write('rules_flutter/flutter/private/versions.bzl', _versions);
+      write(
+        'rules_flutter/MODULE.bazel',
+        'bazel_dep(name = "ai_rules_dart", version = "1.3.0")\n',
+      );
+      // Notes each call and fails, so the run ends at its first `bazel run`.
+      write('bazel', '#!/bin/sh\necho "\$*" >> "${dir.path}/calls"\nexit 1\n');
+      Process.runSync('chmod', <String>['+x', p.join(dir.path, 'bazel')]);
+
+      final String out = p.join(dir.path, 'out');
+      write('out/.init_e2e', '');
+      write('out/_app_ob/server/server.pid.txt', '1');
+      write('out/_app_ob/external/repo/old', '');
+      Process.runSync('chmod', <String>[
+        '-R',
+        'a-w',
+        p.join(out, '_app_ob', 'external'),
+      ]);
+
+      final err = StringBuffer();
+      final int code = await runInitE2e(
+        <String>[
+          '--line=3.47',
+          '--out=$out',
+          '--rules-flutter=${dir.path}/rules_flutter',
+          '--rules-dart=${dir.path}/rules_dart',
+          '--bazel=${dir.path}/bazel',
+        ],
+        out: StringBuffer(),
+        err: err,
+        environment: Platform.environment,
+      );
+      expect(code, 1);
+      expect(err.toString(), contains('fetching Flutter 3.47.9 failed'));
+      expect(Directory(p.join(out, '_app_ob')).existsSync(), isFalse);
+      final List<String> calls = File(
+        p.join(dir.path, 'calls'),
+      ).readAsLinesSync();
+      expect(calls.first, '--output_base=$out/_app_ob shutdown');
+      expect(calls[1], startsWith('--output_base=$out/_bootstrap_ob run '));
+    },
+    skip: Platform.isWindows ? 'a POSIX script and POSIX modes' : false,
+  );
 
   test('requires build platforms per template', () {
     const android = InitCommand(

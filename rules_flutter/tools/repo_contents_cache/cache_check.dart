@@ -60,7 +60,11 @@ List<String> findUnsafeLinks(String root) {
     followLinks: false,
   )) {
     if (entity is! Link) continue;
-    final String relative = entity.path.substring(base.length + 1);
+    final String path = entity.path.substring(base.length + 1);
+    // The names of a path have a backslash between them on Windows only.
+    final String relative = Platform.isWindows
+        ? path.replaceAll(r'\', '/')
+        : path;
     final String target = entity.targetSync();
     if (isAbsoluteTarget(target)) {
       problems.add('$relative -> $target (absolute symlink)');

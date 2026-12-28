@@ -1,0 +1,10 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Reads a define.
+flutter_library(
+    name = "defined",
+    package_name = "defined",
+    srcs = ["lib/defined.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)

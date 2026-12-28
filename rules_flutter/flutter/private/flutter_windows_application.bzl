@@ -59,9 +59,8 @@ def _flutter_windows_runner_lib_impl(ctx):
         runner_hdrs = ctx.files.hdrs + [f for f in ctx.files._runner_sources if f.path.endswith(".h")]
         runner_hdrs = runner_hdrs + [f for f in ctx.files._runner_hdrs if f.path.endswith(".h")]
 
-    # Determine debug vs release for the NDEBUG define.
-    # We infer from the application target if available, otherwise from
-    # the compilation mode.
+    # `NDEBUG` belongs to the C++ code, whose compiler options follow Bazel's `-c`.
+    # lint-allow: flutter-build-mode the C++ mode, not Flutter's
     is_debug = ctx.var.get("COMPILATION_MODE", "fastbuild") != "opt"
 
     # Gather Windows plugin source bundles from the application's
@@ -460,6 +459,8 @@ def _compile_windows_runner(
 
     # Include registrant, runner, and plugin header directories.
     all_header_files = header_files + registrant.hdrs + runner.hdrs + plugins.hdrs
+
+    # lint-allow: flutter-build-mode the C++ mode, not Flutter's
     mode_options = windows_runner_mode_options(ctx.var.get("COMPILATION_MODE", "fastbuild"))
 
     return compile_and_link_runner(

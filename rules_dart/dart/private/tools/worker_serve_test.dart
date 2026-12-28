@@ -113,7 +113,9 @@ _Rig _createRig(
   WorkHandler handle, {
   int maxConcurrent = 4,
   DateTime? started,
+  WorkerSandbox? sandbox,
   Duration idleDelay = Duration.zero,
+  void Function()? onWrite,
   void Function() onIdle = _noIdleStep,
 }) {
   final input = StreamController<List<int>>();
@@ -122,10 +124,13 @@ _Rig _createRig(
   output.stream.listen(bytes.addAll);
   final Future<void> done = serveWorker(
     input: input.stream,
-    output: IOSink(output),
+    output: onWrite == null
+        ? IOSink(output)
+        : _WatchedSink(IOSink(output), onWrite),
     handle: handle,
     maxConcurrent: maxConcurrent,
     started: started,
+    sandbox: sandbox,
     idleDelay: idleDelay,
     onIdle: onIdle,
   );
@@ -151,6 +156,32 @@ _Rig _createRig(
 
 void _noIdleStep() {}
 
+/// Calls [_onWrite] when an answer is written, before it is.
+final class _WatchedSink implements IOSink {
+  _WatchedSink(this._sink, this._onWrite);
+
+  final IOSink _sink;
+  final void Function() _onWrite;
+
+  @override
+  void add(List<int> data) {
+    _onWrite();
+    _sink.add(data);
+  }
+
+  @override
+  Future<void> flush() => _sink.flush();
+
+  @override
+  Never noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName}');
+}
+
+/// The place of a worker that runs in no sandbox.
+final _noSandbox = WorkerSandbox.at(
+  Directory(['base', 'execroot', 'main'].join(Platform.pathSeparator)),
+);
+
 String _argumentOf(Uint8List frame) =>
     WorkerRequest.read(frame).arguments.single;
 
@@ -159,6 +190,75 @@ void main() {
   _registerCancelInMemoryTests();
   _registerBadFrameInMemoryTests();
   _registerIdleTests();
+  _registerSandboxTests();
+}
+
+void _registerSandboxTests() {
+  test('in a sandbox a request came after the answer before it', () async {
+    final Directory folder = Directory.systemTemp.createTempSync('sandbox');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final DateTime made = folder.statSync().modified;
+    final arrivals = <DateTime>[];
+    final writes = <DateTime>[];
+    final _Rig rig = _createRig(
+      (_, _, DateTime arrival) async {
+        arrivals.add(arrival);
+        return (exitCode: 0, output: '');
+      },
+      started: DateTime.now(),
+      sandbox: WorkerSandbox.at(folder),
+      onWrite: () {
+        writes.add(DateTime.now());
+        // The program is held up while it writes.
+        sleep(const Duration(milliseconds: 50));
+      },
+    );
+    // Each is seen long after it was sent. The third is not even a request.
+    for (final (int index, Uint8List sent) in [
+      _request(0, ['first']),
+      _request(0, ['second']),
+      _framedPayload([0xff]),
+      _request(0, ['third']),
+    ].indexed) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      rig.send(sent);
+      await rig.waitForAnswers(index + 1);
+    }
+    await rig.finish();
+    if (Platform.isWindows) {
+      expect(arrivals, everyElement(DateTime.fromMillisecondsSinceEpoch(0)));
+      return;
+    }
+    expect(arrivals.first, made);
+    expect(arrivals[1].isAfter(writes[0]), isFalse);
+    expect(arrivals[1].isBefore(made), isFalse);
+    expect(arrivals[2].isAfter(writes[2]), isFalse);
+    expect(arrivals[2].isAfter(writes[1]), isTrue);
+  });
+
+  test('a cancelled request that ends late moves nothing', () async {
+    final Directory folder = Directory.systemTemp.createTempSync('sandbox');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final release = Completer<void>();
+    final arrivals = <String, DateTime>{};
+    final _Rig rig = _createRig((Uint8List frame, _, DateTime arrival) async {
+      arrivals[_argumentOf(frame)] = arrival;
+      if (_argumentOf(frame) == 'given up') await release.future;
+      return (exitCode: 0, output: '');
+    }, sandbox: WorkerSandbox.at(folder));
+    rig
+      ..send(_request(1, ['given up']))
+      ..send(_request(1, [], cancel: true));
+    await rig.waitForAnswers(1);
+    final sent = DateTime.now();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    release.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    rig.send(_request(2, ['next']));
+    await rig.waitForAnswers(2);
+    await rig.finish();
+    expect(arrivals['next']!.isAfter(sent), isFalse);
+  });
 }
 
 void _registerIdleTests() {
@@ -219,6 +319,7 @@ void _registerIdleTests() {
         return (exitCode: 0, output: '');
       },
       started: DateTime.now(),
+      sandbox: _noSandbox,
       idleDelay: const Duration(milliseconds: 50),
       onIdle: () {
         if (idleFrom != null) return;
@@ -437,18 +538,19 @@ void _registerCancelInMemoryTests() {
     final started = DateTime(2026);
     final arrivals = <String, DateTime>{};
     final begun = <String, DateTime>{};
-    final _Rig rig = _createRig(maxConcurrent: 1, started: started, (
-      Uint8List frame,
-      _,
-      DateTime arrival,
-    ) async {
-      final String name = _argumentOf(frame);
-      arrivals[name] = arrival;
-      begun[name] = DateTime.now();
-      // Nothing is read meanwhile, as in a compile or a link.
-      sleep(const Duration(milliseconds: 60));
-      return (exitCode: 0, output: name);
-    });
+    final _Rig rig = _createRig(
+      maxConcurrent: 1,
+      started: started,
+      sandbox: _noSandbox,
+      (Uint8List frame, _, DateTime arrival) async {
+        final String name = _argumentOf(frame);
+        arrivals[name] = arrival;
+        begun[name] = DateTime.now();
+        // Nothing is read meanwhile, as in a compile or a link.
+        sleep(const Duration(milliseconds: 60));
+        return (exitCode: 0, output: name);
+      },
+    );
     rig.send(_request(1, ['first']));
     await rig.waitForAnswers(1);
     await Future<void>.delayed(const Duration(milliseconds: 100));

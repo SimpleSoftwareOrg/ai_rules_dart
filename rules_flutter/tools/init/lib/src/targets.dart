@@ -11,6 +11,9 @@ const String _iosMinimumOsVersion = '15.0';
 /// Minimum macOS deployment target accepted by `flutter_macos_app`.
 const String _macosMinimumOsVersion = '12.0';
 
+/// Keeps a target that compiles the whole app for release out of `//...`.
+const String _manualTag = '    tags = ["manual"],\n';
+
 /// Planned platform targets, loads, diagnostics, and follow-up commands.
 class PlatformTargetsPlan {
   /// Creates a [PlatformTargetsPlan].
@@ -20,6 +23,9 @@ class PlatformTargetsPlan {
     required this.warnings,
     required this.pinCommands,
     required this.buildCommands,
+    required this.releaseBuildCommands,
+    this.application,
+    this.addsApplication = false,
   });
 
   /// Map of Starlark bzl label to sorted symbol names to load.
@@ -34,8 +40,17 @@ class PlatformTargetsPlan {
   /// Pin commands (`bazel run //...`) needed before building, in order.
   final List<String> pinCommands;
 
-  /// Build commands (`bazel build //...`) for the project's active platforms.
+  /// Arguments of the debug build of each active platform's app.
   final List<String> buildCommands;
+
+  /// Arguments of the release builds, each a compile of the whole app.
+  final List<String> releaseBuildCommands;
+
+  /// Label of the `flutter_application`, or null when the project is no app.
+  final String? application;
+
+  /// Whether [blocks] has the `flutter_application`.
+  final bool addsApplication;
 
   /// Renders [loads] and [blocks] as a Starlark snippet (omitting already loaded symbols).
   String renderSnippet({String? existingStripped}) {
@@ -76,6 +91,7 @@ PlatformTargetsPlan planPlatformTargets(
   final warnings = <String>[];
   final pinCommands = <String>[];
   final buildCommands = <String>[];
+  final releaseBuildCommands = <String>[];
 
   for (final String missing in layout.missingRequestedPlatforms) {
     warnings.add(
@@ -132,6 +148,7 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln('flutter_android_app(');
       buf.writeln('    name = "$releaseName",');
       buf.writeln('    application = ":$appTarget",');
+      buf.write(_manualTag);
       buf.writeln('    variant = "release",');
       buf.writeln(')');
       blocks.add(buf.toString());
@@ -145,12 +162,13 @@ PlatformTargetsPlan planPlatformTargets(
         'flutter_android_app(\n'
         '    name = "$releaseName",\n'
         '    application = ":$appTarget",\n'
+        '$_manualTag'
         '    variant = "release",\n'
         ')',
       );
     }
     buildCommands.add(labelFor(appName));
-    buildCommands.add(labelFor(releaseName));
+    releaseBuildCommands.add(labelFor(releaseName));
   }
 
   if (cfg.ios != null) {
@@ -234,7 +252,8 @@ PlatformTargetsPlan planPlatformTargets(
         ),
       );
     }
-    buildCommands.add(labelFor(appName));
+    buildCommands.add('-c dbg ${labelFor(appName)}');
+    releaseBuildCommands.add(labelFor(appName));
   }
 
   if (cfg.linux != null) {
@@ -269,10 +288,12 @@ PlatformTargetsPlan planPlatformTargets(
           'Linux: could not read APPLICATION_ID ($issue); added TODO.',
         );
       }
+      buf.write(_manualTag);
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add(labelFor(appName));
+    buildCommands.add('-c dbg ${labelFor(appName)}');
+    releaseBuildCommands.add(labelFor(appName));
   }
 
   if (cfg.windows != null) {
@@ -298,10 +319,12 @@ PlatformTargetsPlan planPlatformTargets(
         );
       }
       buf.writeln('    application = ":$appTarget",');
+      buf.write(_manualTag);
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add(labelFor(appName));
+    buildCommands.add('-c dbg ${labelFor(appName)}');
+    releaseBuildCommands.add(labelFor(appName));
   }
 
   if (cfg.webPresent) {
@@ -314,11 +337,33 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln(
         '    package_name = "${_escapeStarlark(layout.packageName)}",',
       );
+      buf.write(_manualTag);
       buf.writeln('    deps = [":$libTarget"],');
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add(labelFor(appName));
+    buildCommands.add('-c dbg ${labelFor(appName)}');
+    releaseBuildCommands.add(labelFor(appName));
+  }
+
+  // Gazelle keeps the tags of this target and fills in the rest. It tags a new
+  // one itself, but the Gazelle of an older rules_dart (up to 1.12) does not.
+  // An existing file that needs no target of ours is left alone.
+  final bool addsApplication =
+      !_hasRuleCall(existing, 'flutter_application') &&
+      (existingBuildStripped == null || blocks.isNotEmpty);
+  if (addsApplication) {
+    addLoad('@rules_flutter//flutter:defs.bzl', 'flutter_application');
+    blocks.insert(
+      0,
+      'flutter_application(\n'
+      '    name = "$appTarget",\n'
+      '    package_name = "${_escapeStarlark(layout.packageName)}",\n'
+      '    main = "lib/main.dart",\n'
+      '$_manualTag'
+      '    deps = [":$libTarget"],\n'
+      ')',
+    );
   }
 
   return PlatformTargetsPlan(
@@ -330,6 +375,9 @@ PlatformTargetsPlan planPlatformTargets(
     warnings: warnings,
     pinCommands: pinCommands,
     buildCommands: buildCommands,
+    releaseBuildCommands: releaseBuildCommands,
+    application: labelFor(appTarget),
+    addsApplication: addsApplication,
   );
 }
 

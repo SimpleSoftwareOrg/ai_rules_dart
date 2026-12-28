@@ -112,6 +112,7 @@ def _check_ios_simulator_aot(ctx, app_info, is_device):
             ("The iOS simulator runs debug builds only, and this is a %s " +
              "build. Build it with -c dbg, or for a device with " +
              "--ios_multi_cpus=arm64. A build test of a simulator app can " +
+             # lint-allow: flutter-build-mode the text of a message
              "use flutter_ios_simulator_build_test.") % ctx.var["COMPILATION_MODE"],
         )
 

@@ -1,0 +1,13 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Folds `appFlavor`, which `barrel` re-exports.
+flutter_library(
+    name = "through_barrel",
+    package_name = "through_barrel",
+    srcs = ["lib/through_barrel.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//flavour_copies/barrel",
+        "@deps//:flutter",
+    ],
+)

@@ -1,6 +1,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_flag")
 load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emulator_snapshot")
+load(":build_mode.bzl", "flutter_build_mode_flag")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
 
@@ -136,11 +137,18 @@ constraint_value(
     visibility = ["//visibility:public"],
 )
 
-# Compilation mode config_settings for select() in macros.
-# compilation_mode is preserved across platform transitions (e.g. iOS).
+# Flutter's build mode in a configuration (`build_mode.bzl`): what rules read, and `select()` through `:dbg` and
+# `:android_dbg`.
+flutter_build_mode_flag(
+    name = "flutter_mode",
+    visibility = ["//visibility:public"],
+)
+
+# Flutter's debug mode, for select() in macros and in the generated engine repositories.
+# The mode is preserved across platform transitions (e.g. iOS).
 config_setting(
     name = "dbg",
-    values = {"compilation_mode": "dbg"},
+    flag_values = {":flutter_mode": "debug"},
     visibility = ["//visibility:public"],
 )
 
@@ -150,6 +158,7 @@ config_setting(
 config_setting(
     name = "profile",
     flag_values = {"//flutter:profile": "true"},
+    # lint-allow: flutter-build-mode profile is `-c opt` with the flag, by definition
     values = {"compilation_mode": "opt"},
     visibility = ["//visibility:public"],
 )
@@ -161,6 +170,7 @@ config_setting(
         "@platforms//os:ios",
         "@apple_support//constraints:device",
     ],
+    # lint-allow: flutter-build-mode release and profile are both `-c opt`
     values = {"compilation_mode": "opt"},
     visibility = ["//visibility:public"],
 )
@@ -174,7 +184,7 @@ config_setting(
 config_setting(
     name = "android_dbg",
     constraint_values = ["@platforms//os:android"],
-    values = {"compilation_mode": "dbg"},
+    flag_values = {":flutter_mode": "debug"},
     visibility = ["//visibility:public"],
 )
 
@@ -243,6 +253,12 @@ bzl_library(
         ":artifact_urls",
         ":download",
     ],
+)
+
+bzl_library(
+    name = "aot_memory",
+    srcs = ["aot_memory.bzl"],
+    visibility = ["//visibility:public"],
 )
 
 bzl_library(
@@ -322,6 +338,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":app_entrypoint",
+        ":build_mode",
         ":flutter_compile",
         ":flutter_defines_files",
         ":flutter_info",
@@ -330,7 +347,6 @@ bzl_library(
         ":plugin_registrant",
         ":validation",
         "//flutter:providers",
-        "@bazel_skylib//rules:common_settings",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
         "@rules_dart//dart/internal:utils",
@@ -342,6 +358,13 @@ bzl_library(
     srcs = ["asset_catalog.bzl"],
     visibility = ["//visibility:public"],
     deps = ["@bazel_skylib//rules:write_file"],
+)
+
+bzl_library(
+    name = "build_mode",
+    srcs = ["build_mode.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["@bazel_skylib//rules:common_settings"],
 )
 
 bzl_library(
@@ -454,6 +477,7 @@ bzl_library(
     srcs = ["flutter_bundle_info.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
         ":common",
         "//flutter:providers",
         "@rules_apple//apple",
@@ -465,7 +489,7 @@ bzl_library(
     srcs = ["flutter_dist.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":common",
+        ":build_mode",
         ":flutter_bundle_info",
         "//flutter:providers",
         "@platforms//host:constraints_lib",
@@ -490,7 +514,7 @@ bzl_library(
     srcs = ["flutter_desktop_export.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":common",
+        ":build_mode",
         ":flutter_bundle_info",
         "//flutter:providers",
         "@rules_apple//apple",
@@ -515,6 +539,7 @@ bzl_library(
     name = "flutter_aot_compile",
     srcs = ["flutter_aot_compile.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":aot_memory"],
 )
 
 bzl_library(
@@ -635,7 +660,9 @@ bzl_library(
     srcs = ["flutter_compile.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_memory",
         ":app_entrypoint",
+        ":build_mode",
         ":flutter_compile_params",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
@@ -676,6 +703,7 @@ bzl_library(
     srcs = ["flutter_defines_files.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
         ":validation",
         "@bazel_skylib//rules:common_settings",
         "@rules_dart//dart/internal:utils",
@@ -1075,6 +1103,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":app_entrypoint",
+        ":build_mode",
         ":flutter_defines_files",
         ":flutter_kernel_tools",
         ":flutter_pub_package_helpers",

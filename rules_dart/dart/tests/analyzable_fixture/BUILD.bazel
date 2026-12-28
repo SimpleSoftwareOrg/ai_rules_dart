@@ -1,5 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
-load("//dart:defs.bzl", "dart_binary", "dart_fix", "dart_js_binary", "dart_library", "dart_test")
+load("//dart:defs.bzl", "dart_binary", "dart_fix", "dart_js_binary", "dart_library", "dart_test", "dart_test_group")
+load("//dart/tests:analyze_group_test.bzl", "group_checks_test", "tests_holder")
 load(
     "//dart/tests:analyze_test.bzl",
     "analyzable_provider_test",
@@ -169,4 +170,61 @@ summaries_off_mode_test(
     size = "small",
     expect_summaries = False,
     target_under_test = ":gen_web_bin",
+)
+
+# The members of a group are often `manual`, so the group is what brings their checks into `//...`.
+# Never run: neither has a case, which a group refuses at run time.
+[
+    dart_test(
+        name = name,
+        size = "small",
+        srcs = srcs,
+        main = main,
+        tags = ["manual"],
+        deps = [
+            ":dep",
+            "@ext_pub_deps//:test",
+        ],
+    )
+    for name, main, srcs in [
+        ("grouped_main_test", "main.dart", []),
+        (
+            "grouped_gen_test",
+            "gen_main.dart",
+            [":gen_greeting"],
+        ),
+    ]
+]
+
+_GROUPED = [
+    ":grouped_gen_test",
+    ":grouped_main_test",
+]
+
+dart_test_group(
+    name = "grouped_test",
+    size = "small",
+    tags = ["manual"],
+    tests = _GROUPED,
+)
+
+group_checks_test(
+    name = "group_checks_test",
+    size = "small",
+    expected_checks = 2,
+    members = _GROUPED,
+    target_under_test = ":grouped_test",
+)
+
+tests_holder(
+    name = "holder",
+    testonly = True,
+    tests = _GROUPED,
+)
+
+group_checks_test(
+    name = "holder_checks_nothing_test",
+    size = "small",
+    expected_checks = 0,
+    target_under_test = ":holder",
 )

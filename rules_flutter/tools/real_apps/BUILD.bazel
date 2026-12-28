@@ -48,6 +48,7 @@ dart_test(
     deps = [
         ":lib",
         "//tools/e2e_runner:lib",
+        "@rules_dart//dart/runfiles",
         "@tool_deps//:path",
         "@tool_deps//:test",
     ],

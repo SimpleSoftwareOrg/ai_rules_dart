@@ -79,8 +79,8 @@ relative `"../" * depth` climb keeps working — URI resolution drops excess
 as `e2e/hello_world/custom_test_kernel.bzl` exercises.
 
 Allowed `vm_flags` (Dart VM flags before the snapshot): heap/GC sizing, each
-spelled `--name=<bytes>` with a plain integer (`--old-gen-heap-size`,
-`--new-gen-semi-initial-size`, `--new-gen-semi-max-size`,
+spelled `--name=<integer>` (`--old-gen-heap-size`,
+`--new-gen-semi-initial-size` and `--new-gen-semi-max-size` in megabytes,
 `--new-gen-garbage-threshold`, `--new-gen-growth-factor`), and bare
 diagnostics (`--enable-asserts`, `--verbose-gc`, `--concurrent-mark`,
 `--concurrent-sweep`). Anything else — notably `--packages`, `--platform`,
@@ -204,7 +204,7 @@ to a kernel .dill file using Flutter's patched platform SDK.
 | `outputs` | Yes | — | The struct from `flutter_kernel_outputs`: what the compile produces. |
 | `options` | Yes | — | The struct from `flutter_kernel_options`: how the compile runs. |
 | `dills` | Yes | — | The struct from `flutter_kernel_dills`: the precompiled dills the compile builds on, if any. |
-| `resource_set` | No | `None` | Optional value passed to `ctx.actions.run(resource_set = ...)` constraining the compile action's host resources. Unset by default, so existing callers keep byte-identical actions. |
+| `resource_set` | No | `None` | Optional value passed to `ctx.actions.run(resource_set = ...)`: the CPU and memory that Bazel counts for the compile. By default an AOT compile books 400 MB and 0.3 MB per input, and any other has Bazel's own default. |
 
 ## `flutter_kernel_compile_tools`
 
@@ -280,7 +280,7 @@ How a Flutter kernel compile runs.
 | `define_flagfiles` | No | `[]` | Files of environment declarations, each line an already-spelled `-Dname=value` argument. Each `File` is added to the compiler argv as `@<path>` before the `defines` flags, so a `-D` of the same key wins, and is declared as an action input; its contents are never read at analysis. `kernel_filter` and the incremental worker expand the files recursively and refuse a line that is not a `-D` argument. |
 | `extra_flags` | No | `[]` | Additional `frontend_server` flags: `--incremental`, `--track-widget-creation`, `--target-os <os>` (for `android`, `ios`, `linux`, `macos`, `windows`), and `--delete-tostring-package-uri=<uri>` (with a `dart:` or `package:` URI), which read no file and cannot change which files the compile reads. Any other flag fails the build at analysis — with a more specific message for a flag naming a file the compile does not declare (`--packages`, `--platform`, `--filesystem-root`, `--source`, `--native-assets`, `--recorded-uses`, `--from-dill`, `--import-dill`, `--output-dill` and similar) and for any spelling of `--[no-]print-incremental-dependencies` (the compile controls the dependency report it verifies). Each entry must be single-line, like every other argv-bound string. |
 | `target` | No | `"flutter"` | Frontend server target model (`"flutter"` or `"dartdevc"` for web). |
-| `vm_flags` | No | `[]` | Optional Dart VM flags placed right after `dartaotruntime`, before the `frontend_server` snapshot (e.g. `--old-gen-heap-size=1073741824`). Only side-effect-free tuning is allowed: heap/GC sizing (`--old-gen-heap-size`, `--new-gen-semi-initial-size`, `--new-gen-semi-max-size`, `--new-gen-garbage-threshold`, `--new-gen-growth-factor`, each `--name=<bytes>`) and bare diagnostics (`--enable-asserts`, `--verbose-gc`, `--concurrent-mark`, `--concurrent-sweep`). Every entry must be a `--flag` from that list (a bare `--` or anything else fails the build); flags naming files or side effects (`--packages`, `--*-dill`, `--platform`, `--native-assets`, `--timeline-recorder`, `--snapshot*` and similar) fail at analysis. The allow-list is enforced here, and `kernel_filter` additionally takes every allowed read from its manifest — never from the argv — so a smuggled flag cannot widen what the compile may read. |
+| `vm_flags` | No | `[]` | Optional Dart VM flags placed right after `dartaotruntime`, before the `frontend_server` snapshot (e.g. `--old-gen-heap-size=4096`). Only side-effect-free tuning is allowed: heap/GC sizing (`--old-gen-heap-size`, `--new-gen-semi-initial-size` and `--new-gen-semi-max-size` in megabytes, `--new-gen-garbage-threshold` in percent, `--new-gen-growth-factor`, each `--name=<integer>`; the VM takes a size beyond the address space as no limit) and bare diagnostics (`--enable-asserts`, `--verbose-gc`, `--concurrent-mark`, `--concurrent-sweep`). Every entry must be a `--flag` from that list (a bare `--` or anything else fails the build); flags naming files or side effects (`--packages`, `--*-dill`, `--platform`, `--native-assets`, `--timeline-recorder`, `--snapshot*` and similar) fail at analysis. The allow-list is enforced here, and `kernel_filter` additionally takes every allowed read from its manifest — never from the argv — so a smuggled flag cannot widen what the compile may read. |
 
 ### Returns
 
