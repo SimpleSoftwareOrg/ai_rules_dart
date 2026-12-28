@@ -4,7 +4,7 @@ library;
 
 import 'dart:math' show Random, min;
 
-import 'late_read.dart' show Answer;
+import 'package:late_read_driver/late_read.dart' show Answer;
 
 /// A request to a worker, with everything that decides its answer.
 typedef Request = ({
@@ -102,7 +102,7 @@ final class KeptStateFailure implements Exception {
 typedef _Step = ({int seed, Event event});
 
 /// Of [_cards] steps, how many have each event but [Event.none].
-const _events = {
+const Map<Event, int> _events = {
   Event.idle: 6,
   Event.late: 6,
   Event.lateUnseen: 6,
@@ -203,14 +203,14 @@ Future<void> sameAsFresh({
   );
 }
 
-/// What was wrong after the first [length] steps, and what these did.
+/// What was wrong after the first `length` steps, and what these did.
 typedef _Difference = ({int length, List<String> steps, String what});
 
 final class _Counts {
-  var steps = 0;
-  var changed = 0;
-  var served = 0;
-  var failed = 0;
+  int steps = 0;
+  int changed = 0;
+  int served = 0;
+  int failed = 0;
   final Map<Event, int> servedAfter = {};
 
   /// Why these counts prove too little, or null when they do not.
@@ -253,12 +253,12 @@ Future<_Difference?> _run(
   var length = 0;
   try {
     Edits state = edits();
-    Edits before = state;
+    var before = state;
     Answer kept = await worker.ask(state.now);
     Answer fresh = await worker.fresh(state.now);
     String? wrong = _difference(kept, fresh);
     if (fresh.exitCode != 0) wrong ??= 'the request fails: ${fresh.log}';
-    for (final _Step step in series) {
+    for (final step in series) {
       if (wrong != null) break;
       length++;
       final Request asked = state.now;
@@ -266,7 +266,7 @@ Future<_Difference?> _run(
       final Set<String> skipped = unused == null
           ? const {}
           : {...?kept.outputs[unused]?.split('\n')};
-      final Answer last = fresh;
+      final last = fresh;
 
       final random = Random(step.seed);
       Event event = step.event;
@@ -290,7 +290,7 @@ Future<_Difference?> _run(
             break;
           }
           final int drawn = random.nextInt(3);
-          final int first = drawn == 1 && !restarts ? 2 : drawn;
+          final first = drawn == 1 && !restarts ? 2 : drawn;
           if (first == 0) await worker.idle();
           if (first == 1) await worker.restart();
           if (first < 2) {
@@ -301,7 +301,7 @@ Future<_Difference?> _run(
             seen: state.now,
             old: step.event == Event.lateUnseen,
           );
-          final bool stays = random.nextInt(3) == 0;
+          final stays = random.nextInt(3) == 0;
           steps.add('  ${stays ? 'and stays' : 'put back'}: ${late.what}');
           if (stays) state = late;
         case Event.none || Event.again || Event.undo:
@@ -320,7 +320,7 @@ Future<_Difference?> _run(
         wrong ??= 'the worker still has what it kept before its restart';
       }
       if (fresh.exitCode != 0) counts.failed++;
-      final bool changed = _difference(last, fresh, except: unused) != null;
+      final changed = _difference(last, fresh, except: unused) != null;
       if (changed && wrong == null && _isSkipped(asked, state.now, skipped)) {
         wrong =
             'Bazel would not even ask: the list of unused inputs of the '

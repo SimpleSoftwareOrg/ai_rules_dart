@@ -6,8 +6,8 @@ import 'dart:convert' show utf8;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'kept_state.dart';
-import 'late_read.dart';
+import 'package:late_read_driver/kept_state.dart';
+import 'package:late_read_driver/late_read.dart';
 
 /// Runs a program of the rules as a worker with requests that a test makes up.
 final class ProcessWorker implements KeptWorker {
@@ -145,8 +145,10 @@ final class ProcessWorker implements KeptWorker {
         _replay.write(path, text);
       }
       if (seen[path] != text && !looksOld) {
-        File('${_replay.root.path}/$path')
-            .setLastModifiedSync(DateTime.now().add(const Duration(hours: 1)));
+        // A file's time, not an output's.
+        // ignore: no_wall_clock_in_actions
+        final DateTime later = DateTime.now().add(const Duration(hours: 1));
+        File('${_replay.root.path}/$path').setLastModifiedSync(later);
       }
     });
     _saved = files;
