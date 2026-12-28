@@ -154,9 +154,9 @@ def _merge_packages(ctx, members):
         pkgs = _member_packages(label, suite)
         per_member.append(pkgs)
 
-        # `synthesize_app_package` puts the member's own package last.
-        if pkgs[-1].language_version:
-            member_of_version.setdefault(pkgs[-1].language_version, label)
+        # `synthesize_app_package` puts the member's own package last. No version means the SDK's own.
+        version = pkgs[-1].language_version
+        member_of_version.setdefault("has the language version " + version if version else "states no language version", label)
         for pkg in pkgs:
             if not pkg.package_name:
                 continue
@@ -175,7 +175,7 @@ def _merge_packages(ctx, members):
                 ))
     if len(member_of_version) > 1:
         (version, label), (other_version, other_label) = member_of_version.items()[:2]
-        fail(("%s: %s has the language version %s and %s has %s, but a group compiles the files its members share once. " +
+        fail(("%s: %s %s and %s %s, but a group compiles the files its members share once. " +
               "Set the same `language_version` on both or put them in separate groups. " +
               "A single file can keep another version with `// @dart = X.Y` as its first line.") %
              (ctx.label, label, version, other_label, other_version))
