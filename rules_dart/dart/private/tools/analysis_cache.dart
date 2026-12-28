@@ -141,8 +141,9 @@ const int defaultSessionOverheadFiles = 1600;
 const String _unlinkedSuffix = '.unlinked2';
 
 /// Bumped whenever what goes into a salt changes meaning, or entries of before
-/// must not be read: up to 3 some held a call the analyzer cannot read back.
-const String _saltFormat = 'rules_dart-analysis-cache-4';
+/// must not be read: up to 3 some held a call the analyzer cannot read back, up
+/// to 4 some could hold the findings of other sources (#1770).
+const String _saltFormat = 'rules_dart-analysis-cache-5';
 
 /// Precedes the keys of parsed units, which no salt does. Bumped whenever
 /// what they hold changes: 3 has the signatures of `api_signatures.dart`.

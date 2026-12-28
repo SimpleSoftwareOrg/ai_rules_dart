@@ -301,6 +301,7 @@ void main() {
       file = File(path)
         ..createSync(recursive: true)
         ..writeAsBytesSync(old);
+      _leaveWholeSecond(file);
     });
     tearDown(() => Directory.current = before);
 
@@ -327,13 +328,56 @@ void main() {
     });
 
     test('hashes one that was moved there with an old write time', () {
-      file.setLastModifiedSync(DateTime(2020));
+      file.setLastModifiedSync(
+        DateTime(2020).add(const Duration(milliseconds: 500)),
+      );
       final DateTime arrival = after(0);
       expect(isOutputAsSent(path, oldSent, old, arrival), isTrue);
       // Windows tells no time of the move.
       final bool isBelieved = Platform.isWindows;
       expect(isOutputAsSent(path, wrongDigest, old, arrival), isBelieved);
     });
+
+    test('hashes one with a time of whole seconds', () {
+      final whole = DateTime(2020);
+      file.setLastModifiedSync(whole);
+      final arrival = DateTime(3000);
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isFalse);
+      file.setLastModifiedSync(whole.add(const Duration(milliseconds: 500)));
+      _leaveWholeSecond(file, change: false);
+      expect(isOutputAsSent(path, wrongDigest, old, arrival), isTrue);
+    });
+
+    for (final (String how, void Function(File from) bring) in _ways) {
+      test('in a sandbox, hashes a late one with an old time, $how', () {
+        // It was made long before the worker's sandbox.
+        final made = File('elsewhere/k.dill')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(text)
+          ..setLastModifiedSync(
+            DateTime(2020).add(const Duration(milliseconds: 500)),
+          );
+        sleep(const Duration(milliseconds: 100));
+        final sandbox = WorkerSandbox.at(Directory('sandbox')..createSync());
+        final DateTime first = sandbox.sentAfter!;
+        file.deleteSync();
+        bring(made);
+        expect(file.readAsBytesSync(), text);
+        expect(file.statSync().modified.year, 2020);
+        expect(isOutputAsSent(path, wrongDigest, text, first), isFalse);
+        sandbox.answering(DateTime.now());
+        file.deleteSync();
+        made
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(text)
+          ..setLastModifiedSync(
+            DateTime(2020).add(const Duration(milliseconds: 500)),
+          );
+        bring(made);
+        final DateTime next = sandbox.sentAfter!;
+        expect(isOutputAsSent(path, wrongDigest, text, next), isFalse);
+      });
+    }
 
     test('sees one that was written again before the read', () {
       final DateTime arrival = after(0);
@@ -374,6 +418,59 @@ void main() {
         expect(isOutputAsSent(elsewhere, oldSent, old, arrival), isTrue);
         expect(isOutputAsSent(elsewhere, wrongDigest, old, arrival), isFalse);
       }
+    });
+  });
+
+  test('a file looks less than 20 ms older than it is', () {
+    // What [isTimely] leaves between a file and a request.
+    final file = File(p.join(_tmp.path, 'a'));
+    Duration most = Duration.zero;
+    for (var i = 0; i < 2000; i++) {
+      final before = DateTime.now();
+      file.writeAsStringSync('$i');
+      final FileStat stat = file.statSync();
+      for (final DateTime time in [
+        stat.modified,
+        if (!Platform.isWindows) stat.changed,
+      ]) {
+        final Duration older = before.difference(time);
+        if (older > most) most = older;
+      }
+    }
+    printOnFailure('$most');
+    stdout.writeln(
+      'A file looks up to ${most.inMicroseconds} us older than it is.',
+    );
+    expect(most, lessThan(const Duration(milliseconds: 20)));
+  });
+
+  group('WorkerSandbox', () {
+    test('is none in the folder where Bazel starts other workers', () {
+      final sandbox = WorkerSandbox.at(
+        Directory(p.join(_tmp.path, 'execroot', '_main')),
+      );
+      expect(sandbox.sentAfter, isNull);
+      sandbox.answering(DateTime(2026));
+      expect(sandbox.sentAfter, isNull);
+    });
+
+    test('is any other folder, from when it was made', () {
+      final folder = Directory(
+        p.join(_tmp.path, 'bazel-workers', 'worker-1-DartKernel', '_main'),
+      )..createSync(recursive: true);
+      final sandbox = WorkerSandbox.at(folder);
+      final answer = DateTime(2026);
+      if (Platform.isWindows) {
+        // Before every file, also after an answer.
+        final longAgo = DateTime.fromMillisecondsSinceEpoch(0);
+        expect(sandbox.sentAfter, longAgo);
+        sandbox.answering(answer);
+        expect(sandbox.sentAfter, longAgo);
+        return;
+      }
+      expect(sandbox.sentAfter, folder.statSync().modified);
+      sandbox.answering(answer);
+      expect(sandbox.sentAfter, answer);
     });
   });
 
@@ -693,3 +790,43 @@ Map<int, List<List<int>>> _decodeFields(Uint8List payload) {
   }
   return fields;
 }
+
+/// Writes [file] again until its times have a fraction of a second, as the
+/// rule for whole seconds is a case of its own.
+void _leaveWholeSecond(File file, {bool change = true}) {
+  while (true) {
+    final FileStat stat = file.statSync();
+    if (stat.modified.millisecond != 0 &&
+        (Platform.isWindows || stat.changed.millisecond != 0)) {
+      return;
+    }
+    sleep(const Duration(milliseconds: 3));
+    if (change) {
+      file.writeAsBytesSync(file.readAsBytesSync());
+    } else {
+      file.setLastModifiedSync(stat.modified);
+    }
+  }
+}
+
+/// How an old file can come to its place late.
+final List<(String, void Function(File from))> _ways = [
+  ('moved there', (from) => from.renameSync('bazel-out/bin/a.kmod/k.dill')),
+  (
+    'copied there with its time',
+    (from) => from
+        .copySync('bazel-out/bin/a.kmod/k.dill')
+        .setLastModifiedSync(from.lastModifiedSync()),
+  ),
+  if (!Platform.isWindows)
+    (
+      'linked there',
+      (from) {
+        final ProcessResult result = Process.runSync('ln', [
+          from.path,
+          'bazel-out/bin/a.kmod/k.dill',
+        ]);
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+      },
+    ),
+];

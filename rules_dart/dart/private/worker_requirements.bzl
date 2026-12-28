@@ -47,4 +47,8 @@ def worker_requirements(mnemonic, path_mapping = True):
     requirements = {"supports-workers": "1", "requires-worker-protocol": "proto"} | WORKERS[mnemonic]
     if not path_mapping:
         requirements.pop("supports-path-mapping")
+    if "supports-multiplex-sandboxing" in requirements:
+        # It would get requests side by side in a sandbox, and `WorkerSandbox` of
+        # worker_protocol.dart could no longer tell when each was sent (#1770).
+        fail("%s: a worker may not be both sandboxed and multiplexed" % mnemonic)
     return requirements
