@@ -84,6 +84,8 @@ const formsWithMissedValue = {
   'final class const P(), no constructor, field',
   'class const P<T>(), no constructor, field',
   'class /* c */ const P(), no constructor, field',
+  'second field',
+  'field of a second class',
   'field reads a parameter',
   'abstract superclass',
   'sealed superclass',
@@ -194,6 +196,10 @@ const _whole = {
   'default of a variable': 'class P([var Object a = @]);',
   'default before a body': 'class const P([final Object a = @]) { }',
   'annotated parameter': 'class const P([# final Object? a]);',
+  'second field': 'class const P() { final Object n = 1; final Object o = @; }',
+  'field of a second class':
+      'class const Q() { final Object n = 1; } '
+      'class const P() { final Object o = @; }',
   'field reads a parameter':
       'class const P([Object? a]) { final Object o = [a, @].length; }',
   'initializer': 'class const P() { final Object o; this : o = @; }',
