@@ -168,24 +168,26 @@ class Bazel {
     return <String>[for (final r in rows) r.label];
   }
 
-  /// Queries [scope] for launchable Flutter app targets, falling back to `flutter_application`
-  /// when no platform app wrapper exists, and filters out internal Android helper APKs and targets
-  /// incompatible with [operatingSystem].
+  /// Queries [scope] for launchable Flutter app targets, without helper targets and targets
+  /// incompatible with [operatingSystem]. Falls back to `flutter_application` when none is left:
+  /// an iOS app on Linux, or only the apps that `flutter_integration_test` makes.
   Future<List<String>> appTargets(
     String scope, {
     String? operatingSystem,
     void Function(String)? log,
   }) async {
     final String os = operatingSystem ?? Platform.operatingSystem;
-    List<({String kind, String label})> rows = await _queryLabelKind(
-      appTargetsQuery(scope),
+    final List<String> platformApps = filterQueriedAppTargets(
+      await _queryLabelKind(appTargetsQuery(scope)),
+      operatingSystem: os,
+      log: log,
     );
-    if (rows.isEmpty) {
-      rows = await _queryLabelKind(
-        flutterApplicationTargetsQuery(scope),
-      );
-    }
-    return filterQueriedAppTargets(rows, operatingSystem: os, log: log);
+    if (platformApps.isNotEmpty) return platformApps;
+    return filterQueriedAppTargets(
+      await _queryLabelKind(flutterApplicationTargetsQuery(scope)),
+      operatingSystem: os,
+      log: log,
+    );
   }
 
   Future<List<({String kind, String label})>> _queryLabelKind(

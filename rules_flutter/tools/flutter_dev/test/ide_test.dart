@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_dev/src/bazel.dart';
 import 'package:flutter_dev/src/ide.dart';
 import 'package:flutter_dev/src/jsonc.dart';
+import 'package:flutter_dev/src/options.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -352,4 +354,109 @@ void main() {
       expect(skipped.length, 3);
     });
   });
+
+  group('appTargets', () {
+    late Directory tmp;
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('app_targets_test');
+    });
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    /// The targets found on [os] in a workspace whose platform apps are [platformApps] and whose
+    /// `flutter_application` targets are [applications], as `bazel query` prints them.
+    Future<List<String>> find(
+      String os, {
+      required List<String> platformApps,
+      required List<String> applications,
+    }) {
+      final bazel = File('${tmp.path}/bazel')
+        ..writeAsStringSync('''
+#!/bin/sh
+case "\$3" in
+  *flutter_application*) cat <<'END'
+${applications.join('\n')}
+END
+  ;;
+  *) cat <<'END'
+${platformApps.join('\n')}
+END
+  ;;
+esac
+''');
+      Process.runSync('chmod', <String>['+x', bazel.path]);
+      return Bazel(
+        executable: bazel.path,
+        workspace: tmp.path,
+        mode: Mode.debug,
+        extraArgs: const <String>[],
+        terminal: false,
+        environment: Platform.environment,
+        scratch: tmp.path,
+      ).appTargets('//...', operatingSystem: os);
+    }
+
+    test('takes the platform apps that this system can build', () async {
+      expect(
+        await find(
+          'linux',
+          platformApps: <String>[
+            'ios_application rule //:myapp_ios',
+            'flutter_linux_bundle_rule rule //:myapp_linux',
+          ],
+          applications: <String>[
+            '_flutter_application_rule rule //:myapp_application',
+          ],
+        ),
+        <String>['//:myapp_linux'],
+      );
+    });
+
+    for (final kind in <String>['ios_application', 'macos_application']) {
+      test(
+        'takes the flutter_application when the only app is $kind',
+        () async {
+          final platformApps = <String>['$kind rule //:myapp_apple'];
+          final applications = <String>[
+            '_flutter_application_rule rule //:myapp_application',
+          ];
+          expect(
+            await find(
+              'linux',
+              platformApps: platformApps,
+              applications: applications,
+            ),
+            <String>['//:myapp_application'],
+          );
+          expect(
+            await find(
+              'macos',
+              platformApps: platformApps,
+              applications: applications,
+            ),
+            <String>['//:myapp_apple'],
+          );
+        },
+      );
+    }
+
+    test(
+      'takes the flutter_application when only flutter_integration_test makes apps',
+      () async {
+        expect(
+          await find(
+            'linux',
+            platformApps: <String>[
+              'rdf_apk rule //:__login_test_android_apk',
+              'ios_application rule //:__login_test_ios',
+            ],
+            applications: <String>[
+              '_flutter_application_rule rule //:__login_test_app',
+              '_flutter_application_rule rule //:myapp_application',
+            ],
+          ),
+          <String>['//:myapp_application'],
+        );
+      },
+    );
+  }, skip: Platform.isWindows ? 'needs a POSIX script as Bazel' : false);
 }
