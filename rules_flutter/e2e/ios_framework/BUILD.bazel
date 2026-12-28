@@ -1,6 +1,6 @@
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
-load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION", "flutter_ios_xcframeworks")
+load("@rules_flutter//flutter:ios.bzl", "IOS_MINIMUM_OS_VERSION", "flutter_ios_simulator_build", "flutter_ios_xcframeworks")
 
 # One plain application. Its only dependency is the small first-party plugin
 # in //plugin, so the xcframework set has a native plugin to prove.
@@ -29,6 +29,26 @@ dart_test(
     name = "verify_ios_xcframeworks_test",
     data = [
         ":app_xcframeworks",
+        "@flutter_ios_engine//:Flutter_xcframework",
+    ],
+    main = "test/verify_ios_xcframeworks_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
+    deps = ["@rules_flutter//flutter/private/tools:macho_reader"],
+)
+
+# The same set asked for with `-c dbg`. It is a release set too: a debug engine beside the AOT slices would
+# start no Dart code. The test compares its engine with the pinned release one, byte for byte.
+flutter_ios_simulator_build(
+    name = "app_xcframeworks_dbg",
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [":app_xcframeworks"],
+)
+
+dart_test(
+    name = "verify_ios_xcframeworks_dbg_test",
+    data = [
+        ":app_xcframeworks_dbg",
         "@flutter_ios_engine//:Flutter_xcframework",
     ],
     main = "test/verify_ios_xcframeworks_test.dart",

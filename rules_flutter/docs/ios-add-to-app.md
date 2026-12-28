@@ -83,13 +83,10 @@ JIT-only simulator engine cannot load AOT code.
 
 ### `Flutter.xcframework`
 
-This is the pinned iOS engine the rules already select for the compilation
-configuration (`@flutter_ios_engine` for release and debug,
-`@flutter_ios_engine_profile` for profile; see `ios_engine_xcframework()` in
-`flutter/private/constants.bzl`).
-`@flutter_ios_engine` is a hub of aliases to a private release repository and a
-private debug repository, so a debug-only build fetches only the debug engine;
-the one `use_repo` entry is unchanged.
+This is the pinned release iOS engine, `@flutter_ios_engine//:Flutter_xcframework`.
+The slices of `App.xcframework` are release AOT code whatever `-c` and
+`--@rules_flutter//flutter:profile` say, and only the release engine runs them,
+so the engine does not follow the command line either.
 The rule writes the xcframework layout by symlinking every engine file at its
 existing relative path, so the slice binaries are the pinned engine's own
 files, never copied or rewritten.
