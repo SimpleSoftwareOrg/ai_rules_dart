@@ -306,7 +306,12 @@ pkg_files(
     attributes = pkg_attributes(mode = "0755"),
     prefix = "/opt/linux-example",
     strip_prefix = strip_prefix.from_pkg("app/app"),
-    target_compatible_with = ["@platforms//os:linux"],
+    # Not of a debug app, which a build without `-c` makes. What packages these
+    # files (`:app_tar`, `:app_deb`) follows.
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
 )
 
 pkg_mklink(
@@ -341,11 +346,7 @@ pkg_tar(
         ":hicolor_icon_256",
     ],
     extension = "tar.gz",
-    # Not of a debug app, which a build without `-c` makes. `:app_deb` follows.
-    target_compatible_with = ["@platforms//os:linux"] + select({
-        "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
-        "//conditions:default": [],
-    }),
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 pkg_deb(
@@ -403,6 +404,12 @@ pkg_rpm(
 )
 ```
 
+Build it with `-c opt`. Like the `.deb`, it refuses a debug app, because `:app_bundle_files` does:
+
+```sh
+bazel build -c opt //:app_rpm
+```
+
 ### AppImage (`rules_appimage` or `appimagetool`)
 
 `flutter_linux_app` supports `bazel run` (launcher script added in [`#542`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/542)) and produces a bundle directory `bazel-bin/<pkg>/my_app_linux/my_app_linux/`. **Untested — neither `rules_appimage` nor `appimagetool` has yet been executed against `flutter_linux_app` on this host**; whichever recipe packs the bundle is the one to keep:
@@ -416,7 +423,16 @@ pkg_rpm(
   appimage(
       name = "app_appimage",
       binary = ":my_app_linux",
+      # Not of a debug app, which a build without `-c` makes.
+      target_compatible_with = ["@platforms//os:linux"] + select({
+          "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+          "//conditions:default": [],
+      }),
   )
+  ```
+
+  ```sh
+  bazel build -c opt //:app_appimage
   ```
 
 - Option B (**pinned `appimagetool` over a staged `AppDir`**): If `rules_appimage` does not pack the bundle directory, pin an `appimagetool` release (version and SHA-256) in a repository rule / `http_file` and call it from a `genrule` over an `AppDir/` staged from the bundle (`bazel run -c opt //:export_linux` writes the writable copy to `build/linux/<cpu>/<mode>/bundle/`). The `AppDir/` needs `AppRun`, the `.desktop` file, and the icon beside the bundle files, then run `appimagetool AppDir/ MyApp-x86_64.AppImage`.

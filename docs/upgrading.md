@@ -50,7 +50,7 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
-### Unreleased: A build without `-c` is a debug build of a Flutter app (rules_flutter)
+### Unreleased: A build without `-c` is now a debug build: add `-c opt` to what you ship (rules_flutter)
 
 **Who is affected:** everybody who builds a Flutter app without `-c`, also through `bazel test //...`, and
 takes the result for a release. An Android app is not affected: its `variant` decides. Nor are builds with
@@ -66,6 +66,15 @@ and prints one line that says so. The same holds for macOS, Windows, web and iOS
 bazel build -c opt //:my_app_linux
 ```
 
+`bazel-bin` points to the output of the last command. A `bazel test //...` after the release build points it back
+to the debug app. So copy from `bazel-bin` directly after the `-c opt` build, or ask for the path:
+
+```sh
+bazel cquery -c opt --output=files //:my_app_linux
+```
+
+If your `.bazelrc` turns on the lint checks, their files are listed too.
+
 Look above all at rules that are not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web
 folder): they cannot refuse a debug app. The README shows a guard for them. To keep the old meaning, add this
 line to `.bazelrc`:
@@ -76,11 +85,17 @@ common --@rules_flutter//flutter:fastbuild_mode=release
 
 With `fastbuild_mode=debug` in its place you take the new meaning and the printed line goes away.
 
+**What costs more:** a debug desktop app is about four times as large as a release, so a CI that uploads it or fills
+a remote cache with it moves more. And the app that you ship with `-c opt` takes little from a plain
+`bazel test //...` that ran before it.
+
 These need a change even when nothing is shipped:
 
 - **A web app** has WebAssembly only in a debug build, no JavaScript. It starts in current versions of Chrome, Edge,
   Firefox and Safari. A browser without WebAssembly garbage collection or WebGL shows a sentence that says so in
-  place of the app. For such a browser build with `-c opt`, which has JavaScript too.
+  place of the app. For such a browser build with `-c opt`, which has JavaScript too. All of this needs the
+  `flutter.js` of the bundle: a page that loads another one, from a CDN for example, stays blank in Firefox and
+  Safari.
 - **An iOS app for a real device** does not build without `-c`: say `-c dbg` or `-c opt`. If `.bazelrc` has
   `--ios_multi_cpus=arm64` and the app has `tags` without `"manual"`, `bazel test //...` fails on it. Give it
   `tags = ["manual"]`. The simulator now works without `-c`.
@@ -130,9 +145,10 @@ A single `flutter_test` does not change.
   `attrs`, but copies of single attributes.
 
 **Before / after:** a build without `-c` is a debug build of the app, but Bazel's `compilation_mode` is still
-`fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app its release side. A rule with `FLUTTER_KERNEL_COMPILE_ATTRS` follows the mode of the app, also when it
-compiles ahead of time: the code then has its asserts on, as with `-c dbg`. A rule without them cannot see
-the mode: as before, only `-c dbg` turns the asserts on.
+`fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app its release side. A rule with
+`FLUTTER_KERNEL_COMPILE_ATTRS` follows the mode of the app, also when it compiles ahead of time: the code then has
+its asserts on, as with `-c dbg`. A rule without them cannot see the mode: as before, only `-c dbg` turns the
+asserts on.
 
 **What to do:** in a `select()`, use the setting of the rules in place of your own:
 

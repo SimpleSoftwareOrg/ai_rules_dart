@@ -34,6 +34,13 @@ commands:
   - name: release bundle runner is PIE with build-id and clean RUNPATH
     run: bazel test -c opt //:verify_linux_bundle_test //:app_deb --test_env=EXPECTED_MODE=release --test_output=errors
     min_tests_executed: 1
+  # The .tar, the .deb and an RPM take these files, so all of them refuse.
+  - name: the files of a package refuse a debug app
+    os: [linux]
+    run: bazel build --nobuild //:app_bundle_files
+    expect:
+      non_zero: true
+      output_contains: "//:app_bundle_files is incompatible and cannot be built"
   # Quick-start configuration: strip @llvm so Bazel uses the host GCC toolchain
   # (`local_config_cc`) with GNU ld.bfd against the Chromium GTK3 sysroot.
   - name: stock host gcc without llvm links and verifies linux bundles

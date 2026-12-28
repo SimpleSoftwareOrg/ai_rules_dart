@@ -501,6 +501,14 @@ bazel build //:my_app_android            # debug: an Android app's `variant` dec
 bazel build //:my_app_android_release    # release, with `variant = "release"`
 ```
 
+`bazel-bin` points to the output of the last command. After `bazel build -c opt //:my_app_linux`, a `bazel test //...` can point the same path to the debug app. Copy a release from `bazel-bin` directly after its `-c opt` build, or ask for the path, which stays the same:
+
+```sh
+bazel cquery -c opt --output=files //:my_app_linux
+```
+
+If your `.bazelrc` turns on the lint checks, their files are listed too.
+
 `bazel test //...` builds every target that the pattern matches, not only the tests. Some of them compile the whole app even without `-c opt`: a web app, an Android app whose `variant` is a release, an AAR and an XCFramework. Tag these `manual`, and patterns pass over them. A desktop app needs the tag only if you do not want to link it in every run:
 
 ```starlark
@@ -2149,7 +2157,7 @@ Unlike the other platforms, the web macro takes `main` and `deps` directly rathe
 | `pubspec`, `pubspec_srcs`, `pub_packages` | As on `flutter_application`. `pubspec` defaults to the package's `pubspec.yaml`, and the macro adds the files under `web/` to `pubspec_srcs`. See [Assets](docs/assets.md). |
 | `base_href` | Substituted for `$FLUTTER_BASE_HREF` in `web/index.html`. Defaults to `"/"`. |
 | `web_defines` | Values for `{{NAME}}` placeholders in `web/index.html` and `web/flutter_bootstrap.js`, as `flutter build web --web-define` takes them. |
-| `js_fallback` | Whether the dart2js fallback for browsers without WasmGC is compiled beside the WASM build. `"auto"` (default) compiles it in profile and release and skips it in a debug build, `-c dbg` or no `-c`, as `flutter run -d chrome --wasm` does; `"true"` and `"false"` hold in every mode. The fallback is a second whole-program compile, as costly in time and memory as the WASM one. Without it the app starts in current versions of Chrome, Edge, Firefox and Safari; where it cannot start, the page of a debug build says why. |
+| `js_fallback` | Whether the dart2js fallback for browsers without WasmGC is compiled beside the WASM build. `"auto"` (default) compiles it in profile and release and skips it in a debug build, `-c dbg` or no `-c`, as `flutter run -d chrome --wasm` does; `"true"` and `"false"` hold in every mode. The fallback is a second whole-program compile, as costly in time and memory as the WASM one. Without it the app starts in current versions of Chrome, Edge, Firefox and Safari; where it cannot start, the page of a debug build says why. Both need the `flutter.js` of the bundle: in a debug build, a page that loads another one, from a CDN for example, stays blank in Firefox and Safari. |
 | `pwa` | Ship `flutter_service_worker.js` and register it. Defaults to `True`. The worker adds no offline caching. Like `flutter build web`, which [deprecated its caching worker](https://github.com/flutter/flutter/issues/156910), it unregisters itself and reloads its clients, which frees visitors still holding a caching worker from an older deployment. |
 
 The macro always compiles with dart2wasm and renders with skwasm. Compiler settings such as `optimization_level_wasm` and `minify_wasm` pass through to `flutter_web_bundle`. For dart2js or CanvasKit, use `flutter_web_bundle` directly.
