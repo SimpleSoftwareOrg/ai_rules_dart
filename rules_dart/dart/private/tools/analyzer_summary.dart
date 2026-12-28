@@ -439,9 +439,9 @@ Future<void> _evictForRssPressure(
 /// [verifyAnalysisCacheFlag].
 const _outputFlags = ['stamp', 'out', 'digest-out', 'unused-inputs-out'];
 
-/// Runs one request with [analysisCache] (see [_runVerified]), or again without
-/// it when one of the dependency [summaries] it read was not what Bazel saw: then
-/// nothing of the request is kept.
+/// Runs one request with [analysisCache], if any (see [_runVerified]), or again
+/// without it when one of the dependency [summaries] it read was not what Bazel
+/// saw: then nothing of the request is kept.
 Future<int> runCachedRequest(
   List<String> args, {
   required StringSink outSink,
@@ -463,7 +463,7 @@ Future<int> runCachedRequest(
     timing: timing,
     shortDir: shortDir,
   );
-  if (summaries == null || analysisCache == null) {
+  if (summaries == null) {
     return await request(outSink, errSink);
   }
   final out = StringBuffer();
@@ -486,8 +486,9 @@ Future<int> runCachedRequest(
     }
   }
   timing?.fact('late', 'summary');
-  // A second guard: what read a late summary has ended without being kept.
-  await analysisCache.forgetRequests();
+  // Two second guards: what read a late summary has ended without being kept,
+  // and before it wrote an output.
+  await analysisCache?.forgetRequests();
   for (final String path in _requestOutputs(args)) {
     if (File(path).existsSync()) File(path).deleteSync();
   }
@@ -497,7 +498,7 @@ Future<int> runCachedRequest(
     errSink: errSink,
     resourceProvider: PhysicalResourceProvider.INSTANCE,
     timing: timing,
-    shortDir: shortDir ?? analysisCache.shortDir,
+    shortDir: shortDir ?? analysisCache?.shortDir,
   );
 }
 
@@ -5727,7 +5728,15 @@ final class SummaryByteCache {
       _totalBytes -= existing.bytes.length;
     }
 
-    final Uint8List bytes = _unpin(read());
+    final Uint8List bytes;
+    try {
+      bytes = _unpin(read());
+    } on Object {
+      // Bazel removes an output before it is written again.
+      if (_arrival == null || !_sentPaths.containsKey(path)) rethrow;
+      _isLate = true;
+      throw LateSummaryException(path);
+    }
     _check(path, bytes);
     if (bytes.length <= maxCacheBytes) {
       while (_totalBytes + bytes.length > maxCacheBytes &&

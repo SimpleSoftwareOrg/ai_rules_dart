@@ -1263,6 +1263,7 @@ dart_test(
         "project_layout.dart",
         "sent_files.dart",
         "summary_offsets.dart",
+        "worker_test_encode.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "late_summary_test.dart",
