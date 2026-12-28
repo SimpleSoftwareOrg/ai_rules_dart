@@ -485,7 +485,11 @@ bool _isSourceExecutable(File srcFile) {
   return (stat.mode & 0x49) != 0; // any of user/group/other +x
 }
 
-List<String> _copyDirectoryTree(Directory srcRoot, Directory dstRoot) {
+List<String> _copyDirectoryTree(
+  Directory srcRoot,
+  Directory dstRoot, {
+  bool move = false,
+}) {
   final String srcPrefix = _normalizeForwardSlashes(
     srcRoot.path,
   ).replaceAll(RegExp(r'/+$'), '');
@@ -516,7 +520,7 @@ List<String> _copyDirectoryTree(Directory srcRoot, Directory dstRoot) {
       _ensureSafeDirectoryChain(dstRoot.path, rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
       final bool exec = _isSourceExecutable(entity);
-      entity.copySync(dstPath);
+      move ? entity.renameSync(dstPath) : entity.copySync(dstPath);
       _makeWritableFile(dstPath, executable: exec);
       written.add(rel);
     }
@@ -635,16 +639,14 @@ List<String> _exportZipArchive({
   final Directory staging = parent.createTempSync('.flutter_export_');
   try {
     final Directory app = unpackApp(bytes, staging);
-    final Set<String> planned = _collectRelativeFilesAndLinks(app).toSet();
-    _removeStaleTrackedEntries(destDir, previousEntries, planned);
-    final List<String> written = _copyDirectoryTree(app, Directory(destDir));
+    // The app that was exported before stays until the new one is complete.
     checkUnpacked(
       bytes,
-      (name) => isMacMetadata(name)
-          ? null
-          : _joinPaths(destDir, name.split('/').skip(1).join('/')),
+      (name) => isMacMetadata(name) ? null : _joinPaths(staging.path, name),
     );
-    return written;
+    final Set<String> planned = _collectRelativeFilesAndLinks(app).toSet();
+    _removeStaleTrackedEntries(destDir, previousEntries, planned);
+    return _copyDirectoryTree(app, Directory(destDir), move: true);
   } on FormatException catch (e) {
     throw FormatException('refusing to unpack ${zipFile.path}: ${e.message}');
   } finally {
@@ -721,11 +723,12 @@ Future<void> main(List<String> args) async {
       dryRun: dryRun,
       out: stdout,
     );
-  } on FormatException catch (e) {
-    stderr.writeln('flutter_desktop_export: ${e.message}');
-    exit(1);
-  } on IOException catch (e) {
-    stderr.writeln('flutter_desktop_export: $e');
+  } on Exception catch (e) {
+    final String why = '$e'.replaceFirst(RegExp(r'^\w+Exception: '), '');
+    stderr.writeln(
+      'flutter_desktop_export: could not export $bundlePath: $why\n'
+      'The target folder may be incomplete. Export again before you use it.',
+    );
     exit(1);
   }
 }

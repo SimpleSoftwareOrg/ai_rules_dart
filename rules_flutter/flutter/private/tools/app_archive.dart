@@ -89,7 +89,7 @@ String _checkNames(List<ZipRawEntry> entries) {
     if (!app.endsWith('.app') || !'$path/'.startsWith('$app/')) {
       refuse('is not in the folder of the app');
     }
-    if (entry.isDirectory && (entry.isSymlink || entry.uncompressedSize > 0)) {
+    if (entry.isDirectory && entry.uncompressedSize > 0) {
       refuse('is a folder and something else');
     }
     // One name on a Mac, whatever the case of its letters.

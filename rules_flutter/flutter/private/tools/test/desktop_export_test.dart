@@ -496,26 +496,31 @@ void main() {
       expect(File('$dest/Contents/large').lengthSync(), large.length);
     });
 
-    test('fails when a file is not what the archive lists', () {
-      final zipFile = File('${tmpDir.path}/app.zip')
-        ..writeAsBytesSync(
+    test('keeps the app when a file is not what the archive lists', () {
+      final zipFile = File('${tmpDir.path}/app.zip');
+      String export(String content, {int? crc}) {
+        zipFile.writeAsBytesSync(
           encodeDeterministicZip([
             ZipEntry(
               path: 'my_app.app/Contents/file',
-              data: utf8.encode('content'),
-              crc32Override: 1,
+              data: utf8.encode(content),
+              crc32Override: crc,
             ),
           ]),
         );
-      expect(
-        () => executeExport(
+        return executeExport(
           config: _config(platform: 'macos'),
           bundlePath: zipFile.path,
           workspaceDir: wsDir.path,
           manifestDir: manifestDir,
-        ),
-        throwsA(isA<IOException>()),
-      );
+        );
+      }
+
+      final String dest = export('good');
+      expect(() => export('damaged', crc: 1), throwsA(isA<IOException>()));
+      expect(File('$dest/Contents/file').readAsStringSync(), 'good');
+      export('new');
+      expect(File('$dest/Contents/file').readAsStringSync(), 'new');
     });
 
     test('names the archive that it refuses, and leaves nothing behind', () {

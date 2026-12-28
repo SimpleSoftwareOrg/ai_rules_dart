@@ -306,7 +306,10 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
       err: err,
     );
     expect(code, 1);
-    expect(err.toString(), contains('points outside the app'));
+    expect(
+      err.toString(),
+      contains('MyApp.zip: ZIP link points outside the app'),
+    );
     expect(commands, isEmpty);
   });
 

@@ -121,6 +121,9 @@ void main() {
         isSymlink: true,
       ),
     ], 'a folder and something else');
+    refused('a link without a target that is a folder too', [
+      ZipEntry(path: 'My.app/a/', data: Uint8List(0), isSymlink: true),
+    ], 'no target');
     refused('a folder with content', [
       ZipEntry(path: 'My.app/a/', data: utf8.encode('b'), isDirectory: true),
     ], 'a folder and something else');
