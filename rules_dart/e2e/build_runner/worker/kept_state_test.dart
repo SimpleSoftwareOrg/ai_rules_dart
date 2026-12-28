@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:rules_dart_build_runner/worker_protocol.dart' show blake3Of;
 import 'package:test/test.dart';
@@ -204,6 +205,45 @@ class Extra { var shade = Color().shade; }
         expect(fresh.generated, contains("json['shade'] as $type?"));
         await check(worker, target, fresh, '$type for $target');
       }
+    }
+  });
+
+  test('an SDK summary saved while a build runs is read again', () async {
+    workspace.write('extra/lib/extra.dart', '''
+import 'dart:ui';
+
+class Extra { var shade = Color().shade; }
+''');
+    for (final target in ['model', 'other']) {
+      workspace.write('$target/lib/item.dart', _item('extra'));
+    }
+    final summary = File('${workspace.root.path}/sdk.sum');
+    Uint8List summaryWith(String type) {
+      workspace.writeSdkSummary(
+        summary,
+        'library dart.ui;\n\nclass Color { $type? shade; }\n',
+      );
+      return summary.readAsBytesSync();
+    }
+
+    final late = summaryWith('bool');
+    final seen = summaryWith('String');
+    workspace.sdkSummary = summary;
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+
+    final sent = worker.digests();
+    summary.writeAsBytesSync(late);
+    final during = await worker.build('model', sent);
+    expect(during.generated, contains("json['shade'] as bool?"));
+    expect(during.log, isNot(contains('state kept')));
+    summary.writeAsBytesSync(seen);
+
+    for (final target in ['model', 'other', 'model']) {
+      final fresh = workspace.buildWithoutWorker(target);
+      expect(fresh.exitCode, 0, reason: fresh.log);
+      expect(fresh.generated, contains("json['shade'] as String?"));
+      await check(worker, target, fresh, target);
     }
   });
 
