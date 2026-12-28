@@ -32,7 +32,7 @@ commands:
     run: bazel test //:kernel_consistency_test --test_output=errors
     min_tests_executed: 1
   - name: release bundle runner is PIE with build-id and clean RUNPATH
-    run: bazel test -c opt //:verify_linux_bundle_test --test_output=errors
+    run: bazel test -c opt //:verify_linux_bundle_test --test_env=EXPECTED_MODE=release --test_output=errors
     min_tests_executed: 1
   # Quick-start configuration: strip @llvm so Bazel uses the host GCC toolchain
   # (`local_config_cc`) with GNU ld.bfd against the Chromium GTK3 sysroot.

@@ -43,7 +43,7 @@ commands:
   # sqlite3's, signed, and launched it calls both.
   - name: a macOS app with build hooks runs
     os: [macos]
-    run: bazel test //:verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+    run: bazel test -c opt //:verify_macos_hooks_app_test --test_env=EXPECTED_MODE=release --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
     min_tests_executed: 1
   - name: obfuscated macOS release stack trace decodes with app_release_symbols
     os: [macos]

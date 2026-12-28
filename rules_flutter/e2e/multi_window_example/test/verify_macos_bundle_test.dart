@@ -226,6 +226,17 @@ void main() {
     check('FontManifest.json exists', '$assetsPath/FontManifest.json');
     check('shaders/ directory exists', '$assetsPath/shaders');
 
+    // A release step says so: without its `-c opt` it gets a debug one.
+    final isDebug = Directory(bundlePath)
+        .listSync(recursive: true, followLinks: false)
+        .any((entity) => entity.path.endsWith('/kernel_blob.bin'));
+    if (isDebug && Platform.environment['EXPECTED_MODE'] == 'release') {
+      stderr.writeln(
+        'FAIL: this step wants the release, but the app is a debug one',
+      );
+      failed = true;
+    }
+
     if (failed) {
       stderr.writeln('Bundle contents:');
       _listRecursive(bundlePath, '');

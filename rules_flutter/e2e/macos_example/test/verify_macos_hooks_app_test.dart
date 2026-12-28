@@ -13,7 +13,7 @@
 /// (the macro's Release.entitlements), so its temporary directory is its
 /// container's, whatever TMPDIR says. It needs a GUI session, so it is
 /// `manual` and `exclusive`; the macOS CI leg runs it by name. Run:
-///   bazel test :verify_macos_hooks_app_test --test_tag_filters= \
+///   bazel test -c opt :verify_macos_hooks_app_test --test_tag_filters= \
 ///     --strategy=TestRunner=standalone
 library;
 
@@ -87,6 +87,13 @@ Future<void> main() async {
       print('OK: codesign --verify --deep --strict');
     } else {
       fail('codesign --verify --deep --strict: ${codesign.stderr}');
+    }
+    // A release step says so: without its `-c opt` it gets a debug one.
+    final isDebug = Directory(appPath)
+        .listSync(recursive: true, followLinks: false)
+        .any((entity) => entity.path.endsWith('/kernel_blob.bin'));
+    if (isDebug && Platform.environment['EXPECTED_MODE'] == 'release') {
+      fail('this step wants the release, but the app is a debug one');
     }
     if (failed) exit(1);
 
