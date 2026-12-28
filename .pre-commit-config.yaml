@@ -229,6 +229,12 @@ repos:
         language: system
         files: ^(\.github/tool_tests.*|rules_(dart|flutter)/(.*/)?BUILD\.bazel)$
         pass_filenames: false
+      - id: check-test
+        name: the check before a push (`check`) tests
+        entry: python3 -I .github/check_test.py
+        language: system
+        files: ^(check|\.github/((check(_test)?|ci_gate|tool_tests)\.py|ci-(inputs|owners)\.json|runner-budget\.sh)|rules_(dart|flutter)/e2e/run_home/run_home_test\.sh)$
+        pass_filenames: false
       - id: ci-part-times-test
         name: slow CI jobs report tests
         entry: python3 -I .github/scripts/ci_part_times.py --selftest
