@@ -72,3 +72,15 @@ commands:
       non_zero: true
       output_contains:
         - "a group does not run in shards"
+  - name: a group's member is analyzed though it is manual
+    run: bazel test --output_groups=-dart_analyze,-dart_format,+dart_analyze //:group_lint_test
+    expect:
+      non_zero: true
+      output_regex:
+        - "test/lint_finding_test.dart:5:11 .*unused_local_variable"
+  - name: a group's member is format-checked though it is manual
+    run: bazel test --output_groups=-dart_analyze,-dart_format,+dart_format //:group_lint_test
+    expect:
+      non_zero: true
+      output_contains:
+        - Changed test/lint_finding_test.dart

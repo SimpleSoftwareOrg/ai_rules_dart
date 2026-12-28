@@ -477,12 +477,32 @@ The iOS and macOS apps are `manual` unless you set `tags`. A target that depends
     tags = ["manual"],
 ```
 
+If the target has `tags`, add `"manual"` to them. If a macro of your own makes the app, the tag goes to the app inside the macro.
+
+**To see which apps `bazel test //...` compiles whole in your project**, ask Bazel, with the flags of your test command:
+
+```sh
+bazel aquery --noinclude_commandline --noinclude_artifacts \
+  'mnemonic("Flutter(KernelCompile|Aot.*|Dart2.*)", deps(//... except attr("tags", "[\[ ]manual[,\]]", //...)))'
+```
+
+The lines with `Target:` name the apps. An empty answer means none, an error means that Bazel could not look. The command compiles nothing. In a large project it takes as long as the analysis of a build, and the next build with the same flags reuses that analysis.
+
+- **A tagged app is still listed** when a target without the tag needs it, such as a `build_test` or a package. This names the targets to look at (an Android app of the debug variant among them does no harm):
+
+  ```sh
+  bazel query 'rdeps(//..., //:my_app) except attr("tags", "[\[ ]manual[,\]]", //...)'
+  ```
+
+- **`aquery` reads the `build` lines of `.bazelrc`, not the `test` lines.** If your `.bazelrc` says `test -c dbg`, pass `-c dbg`.
+- **Test filters do not count.** An app that only `--build_tests_only` or a tag filter keeps out of your test command can be listed.
+
 **If `bazel test //...` was your only check that the app builds**, name the app in CI from now on:
 
 - On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build -c dbg //:my_app_linux`. It finds an app that no longer compiles or bundles.
 - In the merge queue or once a night, the release builds you ship. Only they find what goes wrong in AOT compilation, R8 or signing.
 
-**Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, so keep the app's code in a `flutter_library`.
+**Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, unless it is a member of a test group that the command builds, so keep the app's code in a `flutter_library`.
 
 ### `package:flutter` compiled in advance
 
@@ -1229,8 +1249,9 @@ The target's files are four kinds of xcframework:
   device and `ios-arm64_x86_64-simulator/App.framework` for the simulator.
   Both carry an AOT snapshot; the simulator slice is universal arm64 +
   x86_64.
-- **`Flutter.xcframework`** is the pinned engine the rules already select for
-  the configuration. Its files are links to that engine, not copies.
+- **`Flutter.xcframework`** is the pinned release engine, whatever `-c` and
+  `--@rules_flutter//flutter:profile` say: the set is always a release build.
+  Its files are links to that engine, not copies.
 - **`FlutterPluginRegistrant.xcframework`** links the application's generated
   `GeneratedPluginRegistrant.swift`.
 - **One `<Plugin>.xcframework` per native iOS plugin** in the application's
@@ -1381,7 +1402,7 @@ bazel build -c opt --ios_multi_cpus=arm64 --apple_generate_dsym \
 
 This emits `.dSYM` bundles for the runner executable, `App.framework`, `Flutter.framework`, dynamic plugin frameworks, and `native_deps` / `code_assets` native frameworks (`flutter_ios_native_frameworks`, skipping binaries matched by `allow_non_macho`), and propagates them through `AppleDsymBundleInfo` into `rules_apple` `xcarchive` targets (`dSYMs/`). Under `--apple_generate_dsym`, `gen_snapshot` writes DWARF into an intermediate Mach-O object (`--macho-object`), `xcrun dsymutil` produces `App.framework.dSYM`, and `App.framework/App` is stripped afterward (removing locals, stabs, and any `__DWARF` segment, including under `obfuscate = True`) so shipped binaries keep matching UUIDs with no extra local or stab symbols. Without `--apple_generate_dsym`, no `dsymutil` actions run.
 
-For Dart-level stack-trace symbolication (`flutter symbolize`), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file exposed by `:my_app_ios_symbols` (and `:my_app_macos_symbols`, `:my_app_linux_symbols`, `:my_app_windows_symbols` for macOS, Linux, and Windows; output groups `debug_info` and `obfuscation_map`). See [Crash symbols for Crashlytics and Sentry](docs/crash-symbols.md).
+To [decode Dart stack traces](docs/crash-symbols.md#decode-a-stack-trace-by-hand), `split_debug_info = True` on `flutter_application` also emits the `.symbols` file exposed by `:my_app_ios_symbols` (and `:my_app_macos_symbols`, `:my_app_linux_symbols`, `:my_app_windows_symbols` for macOS, Linux, and Windows; output groups `debug_info` and `obfuscation_map`). See [Crash symbols for Crashlytics and Sentry](docs/crash-symbols.md).
 
 For distribution signing, packaging an `.xcarchive`, and uploading to TestFlight or App Store Connect, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md), [Release pipelines](docs/release-pipelines.md), and [iOS signing on a CI machine](docs/ios-signing-ci.md) for headless macOS keychains, `.p12` certificates, `fastlane match`, and CI signing errors.
 
@@ -2656,7 +2677,52 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
 - **Speed** (hosted machines, seconds after an edit in the large package that reruns all tests, medians of runs [51870052603](https://github.com/SimpleSoftwareOrg/ai_rules_dart/actions/runs/51870052603) and [51880173589](https://github.com/SimpleSoftwareOrg/ai_rules_dart/actions/runs/51880173589)):
   - Linux (4 cores, 250 widget tests, 2,000 files, three machines): single 29.1, 37.6 and 34.4 s; groups of 10: 10.4, 13.3 and 11.6 s; groups of 20: 9.1, 12.3 and 10.7 s.
   - macOS (3 cores, 100 tests, 1,000 files, two machines): single 47.5 and 48.1 s; groups of 10: 12.1 and 13.4 s; groups of 20: 11.2 and 11.6 s.
-- **When not to use it:** scattered small edits. Changing any file in a group reruns the entire group, so keep separate `flutter_test` targets for editing. `--debug`, `bazel coverage`, and `--update-goldens` are refused with a message naming the member targets.
+- **One group per module.** Put the tests of one module in one group and tag them `manual`; without the tag `bazel test //...` runs every file twice, alone and in the group:
+
+  ```starlark
+  load("@rules_flutter//flutter:defs.bzl", "flutter_test", "flutter_test_group")
+
+  [flutter_test(
+      name = name,
+      size = "small",
+      package_name = "my_module",
+      main = "test/%s.dart" % name,
+      tags = ["manual"],
+      deps = [":my_module", "@deps//:flutter", "@deps//:flutter_test"],
+  ) for name in ["a_test", "b_test"]]
+
+  flutter_test_group(
+      name = "all_tests",
+      size = "medium",
+      tests = [":a_test", ":b_test"],
+  )
+  ```
+
+  An edit in the module's `lib/` reruns most of its tests anyway. An edit of one test file reruns the whole group, so a group with files from several modules is slower when an edit touches only a few of them.
+- **What `manual` costs.** `//...` no longer matches the members.
+  - Name a member to run it alone. A group refuses `--debug` and `--update-goldens` and names its members:
+
+    ```sh
+    bazel test //my_module:a_test
+    bazel run //my_module:a_test -- --debug
+    bazel run //my_module:a_test -- --update-goldens
+    ```
+
+  - A new `flutter_test` tagged `manual` runs nowhere until you add it to a group.
+  - `dart_analyze` and `dart_format` of rules_dart 1.13.0 and older do not check `manual` members, and nothing says so: list them in a `dart_analysis_test` (from `@rules_dart//dart:defs.bzl`) there. Newer versions of rules_dart check them through the group. rules_flutter has version numbers of its own.
+  - `bazel coverage //...` stops with an error at the first group. Give it all tests except the groups, and the tests in the groups. The flag skips tests for other platforms, as `//...` does:
+
+    ```sh
+    bazel coverage --skip_incompatible_explicit_targets $(bazel query 'let groups = kind("^flutter_group_test rule$", //...) in
+        tests(//...) except attr(tags, manual, //...) except $groups + labels(tests, $groups)')
+    ```
+- **A test in a group can pass although it fails alone.** It may use what an earlier file left behind. You find this only when you run each test alone, so do not use groups without such a run. Run this every night; then you learn of such a failure within a day:
+
+  ```sh
+  bazel test $(bazel query 'labels(tests, kind("^flutter_group_test rule$", //...))')
+  ```
+
+  Take a test that fails there out of its group and remove its `manual` tag until it is repaired. A test that fails in the group and passes alone also depends on what another file does. Before you make a group, run its tests alone and in the group, and compare.
 - **Order:** the files run in the order of `tests`, which buildifier sorts. With `--test-randomize-ordering-seed=<seed>`, both the order of the files and the order of tests and groups inside each file are shuffled (same seed gives the same order). Tests that need another order depend on each other: repair them or keep them apart.
 - **Plain unit tests vs mixed groups:** the between-file reset (`_resetBetweenFiles`, called from each file's generated `setUpAll`) only resets `TestWidgetsFlutterBinding` state (including `setSurfaceSize(null)`) when a `TestWidgetsFlutterBinding` already exists, so a group with no widget tests stays without a binding and real `HttpClient` calls work. In a mixed group (plain unit tests and widget tests together), all members' `main()` functions run before the first test, so the binding exists for all files (including earlier plain unit tests) and `HttpClient` answers 400 for all. Files that make real network calls belong in a group of their own.
 - **What is reset between files:**

@@ -795,13 +795,15 @@ The target's `DefaultInfo.files` are the xcframework bundle:
 - `App.xcframework` with exactly two slices, `ios-arm64/App.framework` and
   `ios-arm64_x86_64-simulator/App.framework`. Both carry an AOT snapshot;
   the simulator slice is universal arm64 + x86_64.
-- `Flutter.xcframework`, built from the pinned iOS engine the rules already
-  select for the configuration. Its files are symlinks to that engine, not
-  copies.
+- `Flutter.xcframework`, the pinned release iOS engine. Its files are
+  symlinks to that engine, not copies.
 - `FlutterPluginRegistrant.xcframework`, a dynamic framework linked from
   the application's generated `GeneratedPluginRegistrant.swift`.
 - One `<Plugin>.xcframework` per native iOS plugin in the application's
   transitive graph, named after the plugin's pub package.
+
+The set is a release build whatever `-c` and
+`--@rules_flutter//flutter:profile` say.
 
 The layout and every `Info.plist` are written by the rule, so no
 `xcodebuild -create-xcframework` runs. Drag the xcframework directories
@@ -840,7 +842,7 @@ Forwards keyword arguments to `flutter_ios_xcframework`.
 | --- | --- | --- | --- | --- |
 | `device_app_framework` | `LABEL` | Yes | — | The device arm64 App.framework target, built through the device transition. |
 | `device_registrant` | `LABEL` | Yes | — | The device arm64 linked GeneratedPluginRegistrant dynamic library. |
-| `engine` | `LABEL` | Yes | — | The pinned Flutter.xcframework filegroup for the active configuration. |
+| `engine` | `LABEL` | Yes | — | The pinned release Flutter.xcframework filegroup. |
 | `sim_arm64_app_framework` | `LABEL` | Yes | — | The simulator arm64 App.framework target, built through the simulator transition. |
 | `sim_arm64_application` | `LABEL` | Yes | — | The same flutter_application target, read in the simulator arm64 configuration so its simulator plugin archives are selected. |
 | `sim_arm64_registrant` | `LABEL` | Yes | — | The simulator arm64 linked GeneratedPluginRegistrant dynamic library. |

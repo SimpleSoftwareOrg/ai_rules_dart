@@ -12,8 +12,9 @@ Enable it in `.bazelrc`, with one `--output_groups` line per check you want:
     common --@rules_dart//dart:analysis_config=//:analysis_config
 
 `//:analysis_config` is a `dart_analysis_config` listing every
-`dart_analysis_options` in the repository. Each target named on the command line
-has its own hand-written files checked under the nearest listed
+`dart_analysis_options` in the repository. Each target named on the command line,
+and each member of a `dart_test_group` or `flutter_test_group` named there (its
+`manual` members too), has its own hand-written files checked under the nearest listed
 `analysis_options.yaml`: `dart_analyze` runs the analyzer, and any finding fails
 the build (configurable via `fatal_infos` and `fatal_warnings` on
 `dart_analysis_config`); `dart_format` runs `dart format --set-exit-if-changed` with that
@@ -22,7 +23,8 @@ package. The flag goes under `common` so `dart_fix` and `dart_format` see the
 same options under `bazel run`.
 
 Tag a target `no-dart-analyze` to skip its analysis, `no-dart-format` to skip
-its format check. To check a target `bazel test //...` cannot reach (tagged
+its format check. For a test group the tags go on its members; on the group
+itself they do nothing. To check a target `bazel test //...` cannot reach (tagged
 `manual`), list it in a `dart_analysis_test`.
 
 ## Contents

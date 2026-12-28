@@ -11,10 +11,10 @@ import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 
+import 'app_archive.dart';
 import 'chmod.dart' as chmodlib;
 import 'sha256.dart' as sha256lib;
-import 'zip_reader.dart' as zipreader;
-import 'zip_writer.dart' show ZipEntry;
+import 'zip_unpack.dart';
 
 const Set<String> _supportedPlatforms = {'linux', 'windows', 'macos'};
 const Set<String> _supportedModes = {'debug', 'profile', 'release'};
@@ -277,33 +277,25 @@ String resolveExportDest({
   final String resolved = _canonicalizeWithExistingAncestor(unresolved);
 
   if (_isFilesystemRoot(resolved)) {
-    throw ArgumentError.value(
-      rawDest,
-      'dest',
+    throw FormatException(
       'Refusing to export into filesystem root "$resolved".',
     );
   }
   if (isSamePath(resolved, canonicalWorkspace)) {
-    throw ArgumentError.value(
-      rawDest,
-      'dest',
+    throw FormatException(
       'Refusing to export directly into workspace root "$canonicalWorkspace".',
     );
   }
   final String gitDir = _joinPaths(canonicalWorkspace, '.git');
   if (_isWithinDirectory(resolved, gitDir)) {
-    throw ArgumentError.value(
-      rawDest,
-      'dest',
+    throw FormatException(
       'Refusing to export into .git directory "$resolved".',
     );
   }
   if (!hasCliDest && !_isWithinDirectory(resolved, canonicalWorkspace)) {
-    throw ArgumentError.value(
-      rawDest,
-      'dest',
+    throw FormatException(
       'Refusing destination "$resolved" outside workspace "$canonicalWorkspace". '
-          'Pass --dest on the command line to export outside the workspace.',
+      'Pass --dest on the command line to export outside the workspace.',
     );
   }
   return resolved;
@@ -330,22 +322,13 @@ List<String> _readPreviousTrackedEntries(File manifestFile, String destDir) {
     final List<String> safe = [];
     for (final Object? item in rawEntries) {
       if (item is! String) continue;
-      if (!_isSafeRelativePath(item)) continue;
+      if (!isSafeRelativePath(item)) continue;
       safe.add(item);
     }
     return safe;
   } on FormatException {
     return const [];
   }
-}
-
-bool _isSafeRelativePath(String rel) {
-  if (rel.isEmpty || rel.startsWith('/') || rel.startsWith(r'\')) return false;
-  if (RegExp('^[A-Za-z]:').hasMatch(rel)) return false;
-  for (final String seg in _normalizeForwardSlashes(rel).split('/')) {
-    if (seg.isEmpty || seg == '.' || seg == '..') return false;
-  }
-  return true;
 }
 
 void _writeManifestAtomic(
@@ -492,34 +475,6 @@ void _ensureSafeDirectoryChain(
   }
 }
 
-void _validateZipSymlinkTarget(String entryRel, String target) {
-  if (target.isEmpty || target.contains('\x00')) {
-    throw FormatException('Invalid ZIP symlink target for "$entryRel"');
-  }
-  if (target.startsWith('/') ||
-      target.startsWith(r'\') ||
-      RegExp('^[A-Za-z]:').hasMatch(target)) {
-    throw FormatException(
-      'Absolute ZIP symlink target is not allowed: "$entryRel" -> "$target"',
-    );
-  }
-  final String parentRel = _parentRelativeDir(entryRel);
-  final List<String> stack = parentRel.isEmpty ? [] : parentRel.split('/');
-  for (final String seg in target.replaceAll(r'\', '/').split('/')) {
-    if (seg.isEmpty || seg == '.') continue;
-    if (seg == '..') {
-      if (stack.isEmpty) {
-        throw FormatException(
-          'ZIP symlink target escapes destination: "$entryRel" -> "$target"',
-        );
-      }
-      stack.removeLast();
-    } else {
-      stack.add(seg);
-    }
-  }
-}
-
 void _makeWritableFile(String dstPath, {required bool executable}) {
   if (Platform.isWindows) return;
   chmodlib.chmodFile(dstPath, executable ? 0x1ED : 0x1A4); // 0755 : 0644
@@ -531,22 +486,70 @@ bool _isSourceExecutable(File srcFile) {
   return (stat.mode & 0x49) != 0; // any of user/group/other +x
 }
 
-List<String> _copyDirectoryTree(Directory srcRoot, Directory dstRoot) {
+/// The path of [entity] below [root]. No file is left out in silence.
+String _relativePath(FileSystemEntity entity, String root) {
+  final String path = _normalizeForwardSlashes(entity.path);
+  final String rel = path.startsWith('$root/')
+      ? path.substring(root.length + 1)
+      : '';
+  if (!isSafeRelativePath(rel)) {
+    throw FormatException('Cannot export a file of this name: "$path"');
+  }
+  return rel;
+}
+
+/// Moves [file] to [path], where nothing is.
+void _moveFile(File file, String path) {
+  try {
+    file.renameSync(path);
+  } on FileSystemException {
+    // A folder of the target can be on another disk.
+    file.copySync(path);
+  }
+}
+
+/// Moves [app] to [destDir] and compares what is there with the archive
+/// [zipBytes].
+List<String> _moveApp(Directory app, String destDir, Uint8List zipBytes) {
+  final written = <String>[];
+  try {
+    _copyDirectoryTree(app, Directory(destDir), move: true, written: written);
+    final prefix = '${_normalizeForwardSlashes(app.path).split('/').last}/';
+    final Set<String> wanted = written.toSet();
+    checkUnpacked(zipBytes, (name) {
+      if (!name.startsWith(prefix)) return null;
+      final String rel = name.substring(prefix.length);
+      return wanted.contains(rel) ? _joinPaths(destDir, rel) : null;
+    });
+  } on Exception {
+    // An export that failed leaves no links behind.
+    for (final rel in written) {
+      final link = Link(_joinPaths(destDir, rel));
+      if (link.existsSync()) link.deleteSync();
+    }
+    rethrow;
+  }
+  return written;
+}
+
+/// Adds each file and link to [written] as soon as it is there.
+List<String> _copyDirectoryTree(
+  Directory srcRoot,
+  Directory dstRoot, {
+  bool move = false,
+  List<String>? written,
+}) {
   final String srcPrefix = _normalizeForwardSlashes(
     srcRoot.path,
   ).replaceAll(RegExp(r'/+$'), '');
-  final List<String> written = [];
+  written ??= [];
   dstRoot.createSync(recursive: true);
 
   for (final FileSystemEntity entity in srcRoot.listSync(
     recursive: true,
     followLinks: false,
   )) {
-    final String entityNorm = _normalizeForwardSlashes(entity.path);
-    final String rel = entityNorm.startsWith('$srcPrefix/')
-        ? entityNorm.substring(srcPrefix.length + 1)
-        : '';
-    if (!_isSafeRelativePath(rel)) continue;
+    final String rel = _relativePath(entity, srcPrefix);
     final String dstPath = _joinPaths(
       dstRoot.path,
       rel.replaceAll('/', Platform.pathSeparator),
@@ -562,39 +565,12 @@ List<String> _copyDirectoryTree(Directory srcRoot, Directory dstRoot) {
       _ensureSafeDirectoryChain(dstRoot.path, rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
       final bool exec = _isSourceExecutable(entity);
-      entity.copySync(dstPath);
+      move ? _moveFile(entity, dstPath) : entity.copySync(dstPath);
       _makeWritableFile(dstPath, executable: exec);
       written.add(rel);
     }
   }
   return written;
-}
-
-String _stripLeadingAppBundleDir(String entryPath, String expectedAppDir) {
-  final String norm = _normalizeForwardSlashes(entryPath).replaceAll(
-    RegExp('^/+'),
-    '',
-  );
-  final prefix = '$expectedAppDir/';
-  if (norm.startsWith(prefix)) return norm.substring(prefix.length);
-  final int firstSlash = norm.indexOf('/');
-  if (firstSlash > 0 && norm.substring(0, firstSlash).endsWith('.app')) {
-    return norm.substring(firstSlash + 1);
-  }
-  return norm;
-}
-
-Directory _findExtractedMacAppDir(Directory stagingDir, String expectedAppDir) {
-  final direct = Directory(
-    _joinPaths(stagingDir.path, expectedAppDir),
-  );
-  if (direct.existsSync()) return direct;
-  for (final FileSystemEntity e in stagingDir.listSync(followLinks: false)) {
-    if (e is Directory && e.path.endsWith('.app')) {
-      return e;
-    }
-  }
-  return stagingDir;
 }
 
 List<String> _collectRelativeFilesAndLinks(Directory rootDir) {
@@ -607,15 +583,14 @@ List<String> _collectRelativeFilesAndLinks(Directory rootDir) {
     followLinks: false,
   )) {
     if (entity is Directory) continue;
-    final String norm = _normalizeForwardSlashes(entity.path);
-    if (!norm.startsWith('$prefix/')) continue;
-    final String rel = norm.substring(prefix.length + 1);
-    if (_isSafeRelativePath(rel)) entries.add(rel);
+    entries.add(_relativePath(entity, prefix));
   }
   return entries;
 }
 
 /// Runs the desktop export end to end and returns the resolved destination path.
+///
+/// Calls [onChange] before the first change of the target.
 String executeExport({
   required ExportConfig config,
   required String bundlePath,
@@ -625,6 +600,7 @@ String executeExport({
   String? manifestDir,
   bool dryRun = false,
   StringSink? out,
+  void Function()? onChange,
 }) {
   final String destDir = resolveExportDest(
     config: config,
@@ -682,14 +658,16 @@ String executeExport({
     }
     final srcDir = Directory(resolvedBundlePath);
     final Set<String> planned = _collectRelativeFilesAndLinks(srcDir).toSet();
+    onChange?.call();
     _removeStaleTrackedEntries(destDir, previousEntries, planned);
     newEntries = _copyDirectoryTree(srcDir, Directory(destDir));
   } else {
     newEntries = _exportZipArchive(
       zipFile: File(resolvedBundlePath),
       destDir: destDir,
-      config: config,
       previousEntries: previousEntries,
+      out: out,
+      onChange: onChange,
     );
   }
 
@@ -701,178 +679,46 @@ String executeExport({
 List<String> _exportZipArchive({
   required File zipFile,
   required String destDir,
-  required ExportConfig config,
   required List<String> previousEntries,
+  StringSink? out,
+  void Function()? onChange,
 }) {
-  final String stem = config.appName.isNotEmpty ? config.appName : 'app';
-  final expectedAppDir = stem.endsWith('.app') ? stem : '$stem.app';
-
-  if (Platform.isMacOS) {
-    final Directory destParent = Directory(destDir).parent;
-    destParent.createSync(recursive: true);
-    final staging = Directory(
-      _joinPaths(destParent.path, '.flutter_export_tmp_$pid'),
-    );
-    final FileSystemEntityType stagingType = FileSystemEntity.typeSync(
-      staging.path,
-      followLinks: false,
-    );
-    if (stagingType == FileSystemEntityType.directory) {
-      staging.deleteSync(recursive: true);
-    } else if (stagingType == FileSystemEntityType.link) {
-      Link(staging.path).deleteSync();
-    } else if (stagingType != FileSystemEntityType.notFound) {
-      File(staging.path).deleteSync();
-    }
-    staging.createSync(recursive: true);
-    try {
-      final ProcessResult unpack = Process.runSync(
-        'ditto',
-        ['-x', '-k', zipFile.path, staging.path],
-        environment: Platform.environment,
-        includeParentEnvironment: false,
-      );
-      if (unpack.exitCode != 0) {
-        throw ProcessException(
-          'ditto',
-          ['-x', '-k', zipFile.path, staging.path],
-          unpack.stderr.toString(),
-          unpack.exitCode,
-        );
-      }
-      final Directory unpackedApp = _findExtractedMacAppDir(
-        staging,
-        expectedAppDir,
-      );
-      final List<String> entries = _collectRelativeFilesAndLinks(unpackedApp);
-      _removeStaleTrackedEntries(destDir, previousEntries, entries.toSet());
-      Directory(destDir).createSync(recursive: true);
-      final ProcessResult merge = Process.runSync(
-        'ditto',
-        [unpackedApp.path, destDir],
-        environment: Platform.environment,
-        includeParentEnvironment: false,
-      );
-      if (merge.exitCode != 0) {
-        throw ProcessException(
-          'ditto',
-          [unpackedApp.path, destDir],
-          merge.stderr.toString(),
-          merge.exitCode,
-        );
-      }
-      for (final rel in entries) {
-        final String dstPath = _joinPaths(
-          destDir,
-          rel.replaceAll('/', Platform.pathSeparator),
-        );
-        final FileSystemEntityType t = FileSystemEntity.typeSync(
-          dstPath,
-          followLinks: false,
-        );
-        if (t == FileSystemEntityType.file) {
-          final int mode = File(dstPath).statSync().mode;
-          chmodlib.chmodFile(dstPath, (mode & 0x1FF) | 0x80); // ensure u+w
-        }
-      }
-      return entries;
-    } finally {
-      if (FileSystemEntity.typeSync(staging.path, followLinks: false) ==
-          FileSystemEntityType.directory) {
-        staging.deleteSync(recursive: true);
-      }
-    }
-  }
-
-  // Pure-Dart ZIP fallback (used when exporting or testing macOS .zip bundles
-  // on Linux/Windows hosts without macOS `ditto`).
   final Uint8List bytes = zipFile.readAsBytesSync();
-  final List<ZipEntry> entries = zipreader.readZipEntries(bytes);
-  final List<({ZipEntry entry, String rel})> mapped = [];
-  for (final e in entries) {
-    final String rel = _stripLeadingAppBundleDir(
-      e.path,
-      expectedAppDir,
-    ).replaceAll(RegExp(r'/+$'), '');
-    if (rel.isEmpty) continue;
-    if (e.isDirectory &&
-        (rel == expectedAppDir ||
-            (!rel.contains('/') && rel.endsWith('.app')))) {
-      continue;
-    }
-    if (!_isSafeRelativePath(rel)) {
-      throw FormatException('Unsafe ZIP entry path: "${e.path}"');
-    }
-    mapped.add((entry: e, rel: rel));
-  }
-  final Set<String> seenNonDirs = {};
-  final Set<String> seenDirs = {};
-  for (final m in mapped) {
-    final String relKey = canonicalPathKey(m.rel);
-    String parent = _parentRelativeDir(m.rel);
-    while (parent.isNotEmpty) {
-      seenDirs.add(canonicalPathKey(parent));
-      parent = _parentRelativeDir(parent);
-    }
-    if (m.entry.isDirectory) {
-      seenDirs.add(relKey);
-      continue;
-    }
-    if (!seenNonDirs.add(relKey)) {
-      throw FormatException('Duplicate or colliding ZIP entry: "${m.rel}"');
-    }
-    if (m.entry.isSymlink) {
-      _validateZipSymlinkTarget(m.rel, utf8.decode(m.entry.data));
-    }
-  }
-  for (final m in mapped) {
-    final String relKey = canonicalPathKey(m.rel);
-    if (!m.entry.isDirectory && seenDirs.contains(relKey)) {
-      throw FormatException(
-        'ZIP entry collides with directory path: "${m.rel}"',
-      );
-    }
-    if (m.entry.isDirectory && seenNonDirs.contains(relKey)) {
-      throw FormatException(
-        'ZIP directory collides with file or symlink entry: "${m.rel}"',
-      );
-    }
-  }
-
-  final Set<String> planned = {
-    for (final m in mapped)
-      if (!m.entry.isDirectory) m.rel,
-  };
-  _removeStaleTrackedEntries(destDir, previousEntries, planned);
-  Directory(destDir).createSync(recursive: true);
-
-  final List<String> written = [];
-  for (final m in mapped) {
-    final String dstPath = _joinPaths(
-      destDir,
-      m.rel.replaceAll('/', Platform.pathSeparator),
+  final Directory staging = _createStaging(Directory(destDir).parent);
+  try {
+    // The app that was exported before stays until the new one is complete.
+    final Directory app = unpackApp(
+      bytes,
+      staging,
+      note: (line) => out?.writeln('flutter_desktop_export: $line'),
     );
-    if (m.entry.isDirectory) {
-      _ensureSafeDirectoryChain(destDir, m.rel, includeLast: true);
-    } else if (m.entry.isSymlink) {
-      _ensureSafeDirectoryChain(destDir, m.rel, includeLast: false);
-      _deleteExistingEntityIfAny(dstPath);
-      Link(dstPath).createSync(utf8.decode(m.entry.data));
-      written.add(m.rel);
-    } else {
-      _ensureSafeDirectoryChain(destDir, m.rel, includeLast: false);
-      _deleteExistingEntityIfAny(dstPath);
-      File(dstPath).writeAsBytesSync(m.entry.data);
-      _makeWritableFile(dstPath, executable: m.entry.isExecutable);
-      written.add(m.rel);
-    }
+    final Set<String> planned = _collectRelativeFilesAndLinks(app).toSet();
+    onChange?.call();
+    _removeStaleTrackedEntries(destDir, previousEntries, planned);
+    return _moveApp(app, destDir, bytes);
+  } on FormatException catch (e) {
+    throw FormatException('refusing to unpack ${zipFile.path}: ${e.message}');
+  } finally {
+    staging.deleteSync(recursive: true);
   }
-  return written;
+}
+
+/// A private folder in [parent], where files can be moved to the target.
+Directory _createStaging(Directory parent) {
+  parent.createSync(recursive: true);
+  try {
+    return parent.createTempSync('.flutter_export_');
+  } on FileSystemException {
+    // Only the target itself can be written.
+    // ignore: no_wall_clock_in_actions — bazel run launcher scratch directory
+    return Directory.systemTemp.createTempSync('flutter_export_');
+  }
 }
 
 Future<void> main(List<String> args) async {
   String? configPath;
-  String? configRlocation;
+  final String? configRlocation =
+      Platform.environment['FLUTTER_DESKTOP_EXPORT_CONFIG'];
   String? cliDest;
   var dryRun = false;
 
@@ -880,8 +726,6 @@ Future<void> main(List<String> args) async {
     final String arg = args[i];
     if (arg == '--config' && i + 1 < args.length) {
       configPath = args[++i];
-    } else if (arg == '--config-rlocation' && i + 1 < args.length) {
-      configRlocation = args[++i];
     } else if (arg == '--dest' && i + 1 < args.length) {
       cliDest = args[++i];
     } else if (arg.startsWith('--dest=')) {
@@ -930,13 +774,28 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
-  executeExport(
-    config: config,
-    bundlePath: bundlePath,
-    workspaceDir: workspaceDir,
-    workingDir: Platform.environment['BUILD_WORKING_DIRECTORY'],
-    cliDest: cliDest,
-    dryRun: dryRun,
-    out: stdout,
-  );
+  var changed = false;
+  try {
+    executeExport(
+      config: config,
+      bundlePath: bundlePath,
+      workspaceDir: workspaceDir,
+      workingDir: Platform.environment['BUILD_WORKING_DIRECTORY'],
+      cliDest: cliDest,
+      dryRun: dryRun,
+      out: stdout,
+      onChange: () => changed = true,
+    );
+  } on Exception catch (e) {
+    final String why = '$e'.replaceFirst(RegExp(r'^\w+Exception: '), '');
+    stderr.writeln(
+      'flutter_desktop_export: could not export $bundlePath: $why',
+    );
+    if (changed) {
+      stderr.writeln(
+        'The target folder may be incomplete. Export again before you use it.',
+      );
+    }
+    exit(1);
+  }
 }

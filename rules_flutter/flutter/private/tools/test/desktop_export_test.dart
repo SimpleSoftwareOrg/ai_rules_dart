@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import '../chmod.dart';
 import '../desktop_export.dart';
 import '../zip_writer.dart';
 
@@ -33,6 +34,33 @@ ExportConfig _config({
     destAttr: destAttr,
     bundleRlocation: '_main/bundle',
   );
+}
+
+/// A disk with its own rules for names, below [folder].
+base class _OtherDisk extends IOOverrides {
+  _OtherDisk(this.folder);
+
+  final String folder;
+
+  String _onDisk(String path) {
+    if (!path.startsWith('$folder/')) return path;
+    String key(String name) => name.replaceAll('e\u0301', '\u00e9');
+    return super
+        .createDirectory(folder)
+        .listSync(followLinks: false)
+        .map((entity) => entity.path)
+        .firstWhere((other) => key(other) == key(path), orElse: () => path);
+  }
+
+  @override
+  File createFile(String path) => super.createFile(_onDisk(path));
+
+  @override
+  Link createLink(String path) => super.createLink(_onDisk(path));
+
+  @override
+  FileSystemEntityType fseGetTypeSync(String path, bool followLinks) =>
+      super.fseGetTypeSync(_onDisk(path), followLinks);
 }
 
 void main() {
@@ -124,7 +152,7 @@ void main() {
           config: _config(platform: 'linux', destAttr: '../../outside'),
           workspaceDir: wsDir.path,
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
 
       final outside = '${tmpDir.path}/outside';
@@ -159,7 +187,7 @@ void main() {
           workspaceDir: wsDir.path,
           cliDest: '.',
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
       expect(
         () => resolveExportDest(
@@ -167,7 +195,7 @@ void main() {
           workspaceDir: wsDir.path,
           cliDest: '/',
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
       expect(
         () => resolveExportDest(
@@ -175,7 +203,7 @@ void main() {
           workspaceDir: wsDir.path,
           cliDest: '.git/hooks',
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
     });
 
@@ -492,6 +520,189 @@ void main() {
       },
     );
 
+    test('exports a file too large to hold in memory', () {
+      final large = Uint8List(streamingFileThreshold + 1)..last = 1;
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/Contents/large', data: large),
+          ]),
+        );
+      final String dest = executeExport(
+        config: _config(platform: 'macos'),
+        bundlePath: zipFile.path,
+        workspaceDir: wsDir.path,
+        manifestDir: manifestDir,
+      );
+      expect(File('$dest/Contents/large').lengthSync(), large.length);
+    });
+
+    test('keeps the app when a file is not what the archive lists', () {
+      final zipFile = File('${tmpDir.path}/app.zip');
+      String export(String content, {int? crc}) {
+        zipFile.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'my_app.app/Contents/file',
+              data: utf8.encode(content),
+              crc32Override: crc,
+            ),
+          ]),
+        );
+        return executeExport(
+          config: _config(platform: 'macos'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+        );
+      }
+
+      final String dest = export('good');
+      expect(() => export('damaged', crc: 1), throwsA(isA<IOException>()));
+      expect(File('$dest/Contents/file').readAsStringSync(), 'good');
+      export('new');
+      expect(File('$dest/Contents/file').readAsStringSync(), 'new');
+    });
+
+    test('names the archive that it refuses, and leaves nothing behind', () {
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: '../file', data: utf8.encode('content')),
+          ]),
+        );
+      expect(
+        () => executeExport(
+          config: _config(platform: 'macos', destAttr: 'out/my_app.app'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            allOf(startsWith('refusing to unpack '), contains('app.zip: ')),
+          ),
+        ),
+      );
+      expect(Directory('${wsDir.path}/out').listSync(), isEmpty);
+    });
+
+    test('says what it leaves out, and when it begins to change files', () {
+      final zipFile = File('${tmpDir.path}/app.zip');
+      final out = StringBuffer();
+      var changed = false;
+      String export(String beside) {
+        zipFile.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/file', data: utf8.encode('content')),
+            ZipEntry(path: beside, data: utf8.encode('content')),
+          ]),
+        );
+        return executeExport(
+          config: _config(platform: 'macos'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+          out: out,
+          onChange: () => changed = true,
+        );
+      }
+
+      expect(() => export('my_app.app//file'), throwsFormatException);
+      expect(changed, isFalse);
+      final String dest = export('Symbols/a');
+      expect(changed, isTrue);
+      expect(Directory(dest).listSync(), hasLength(1));
+      expect(
+        '$out',
+        'flutter_desktop_export: files beside my_app.app left out: 1 (Symbols)\n'
+            '$dest\n',
+      );
+    });
+
+    test('changes nothing when a file has a name that it cannot export', () {
+      File('${srcDir.path}/C:x').writeAsStringSync('content');
+      final ExportConfig cfg = _config(platform: 'linux');
+      expect(
+        () => executeExport(
+          config: cfg,
+          bundlePath: srcDir.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+          onChange: () => fail('changed the target'),
+        ),
+        throwsFormatException,
+      );
+      // Windows takes it for the stream of a file.
+    }, testOn: '!windows');
+
+    test('exports to another disk, where only the target can be written', () {
+      final Directory disk = Directory('/dev/shm').createTempSync('export_');
+      final parent = Directory('${disk.path}/parent');
+      addTearDown(() {
+        chmodFile(parent.path, 0x1ed);
+        disk.deleteSync(recursive: true);
+      });
+      final dest = Directory('${parent.path}/my_app.app')
+        ..createSync(recursive: true);
+      File('${dest.path}/program').writeAsStringSync('old');
+      chmodFile(parent.path, 0x16d); // r-xr-xr-x
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'my_app.app/program',
+              data: utf8.encode('new'),
+              isExecutable: true,
+            ),
+          ]),
+        );
+      executeExport(
+        config: _config(platform: 'macos'),
+        bundlePath: zipFile.path,
+        workspaceDir: wsDir.path,
+        manifestDir: manifestDir,
+        cliDest: dest.path,
+      );
+      final program = File('${dest.path}/program');
+      expect(program.readAsStringSync(), 'new');
+      expect(program.statSync().mode & 0x1ff, 0x1ed);
+    }, testOn: 'linux');
+
+    test('compares the exported files with the archive', () {
+      final target = Directory('${wsDir.path}/my_app.app')..createSync();
+      final zipFile = File('${tmpDir.path}/app.zip');
+      void export(String second) {
+        zipFile.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/\u00e9', data: utf8.encode('content')),
+            for (final name in ['link', second])
+              ZipEntry(
+                path: 'my_app.app/$name',
+                data: utf8.encode('file'),
+                isSymlink: true,
+              ),
+          ]),
+        );
+        IOOverrides.runWithIOOverrides(
+          () => executeExport(
+            config: _config(platform: 'macos', destAttr: 'my_app.app'),
+            bundlePath: zipFile.path,
+            workspaceDir: wsDir.path,
+            manifestDir: manifestDir,
+          ),
+          _OtherDisk(target.path),
+        );
+      }
+
+      expect(() => export('e\u0301'), throwsA(isA<FileSystemException>()));
+      expect(target.listSync(followLinks: false).whereType<Link>(), isEmpty);
+      export('e');
+      expect(target.listSync(followLinks: false), hasLength(3));
+    }, testOn: 'linux');
+
     test('refuses to overwrite an existing untracked directory', () {
       File('${srcDir.path}/collision').writeAsStringSync('bundle file');
       final ExportConfig cfg = _config(platform: 'linux');
@@ -570,7 +781,7 @@ void main() {
           ..writeAsBytesSync(
             encodeDeterministicZip([
               ZipEntry(
-                path: 'Runner.app',
+                path: 'Runner.app/',
                 data: Uint8List(0),
                 isDirectory: true,
               ),

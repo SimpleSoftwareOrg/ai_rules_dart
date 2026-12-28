@@ -5,8 +5,8 @@ documented add-to-app path:
 
 - `App.xcframework`: a device arm64 slice and an arm64/x86_64 simulator slice,
   both assembled from `flutter_ios_framework`;
-- `Flutter.xcframework`: the pinned iOS engine the rules already select for the
-  build configuration, symlinked file for file (never copied);
+- `Flutter.xcframework`: the pinned release iOS engine, the one the slices are
+  compiled for, symlinked file for file (never copied);
 - `FlutterPluginRegistrant.xcframework`: a dynamic framework linked from the
   application's generated `GeneratedPluginRegistrant.swift`;
 - one `<Plugin>.xcframework` per native iOS plugin in the application's
@@ -451,7 +451,7 @@ flutter_ios_xcframework = rule(
             cfg = ios_sim_x64_transition,
         ),
         "engine": attr.label(
-            doc = "The pinned Flutter.xcframework filegroup for the active configuration.",
+            doc = "The pinned release Flutter.xcframework filegroup.",
             mandatory = True,
             allow_files = True,
         ),
@@ -563,13 +563,9 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None
         device_registrant = ":__%s_registrant_binary" % name,
         sim_arm64_registrant = ":__%s_registrant_binary" % name,
         sim_x64_registrant = ":__%s_registrant_binary" % name,
-        engine = select({
-            Label("@rules_flutter//flutter/private:dbg"): Label("@flutter_ios_engine//:Flutter_xcframework_debug"),
-            Label("@rules_flutter//flutter/private:profile"): Label(
-                "@flutter_ios_engine_profile//:Flutter_xcframework",
-            ),
-            "//conditions:default": Label("@flutter_ios_engine//:Flutter_xcframework"),
-        }),
+        # Never a `select`: this target is in the caller's configuration, and its slices are release AOT code in
+        # every one (`_xcframework_transition_impl`), which no debug or profile engine runs.
+        engine = Label("@flutter_ios_engine//:Flutter_xcframework"),
         minimum_os_version = effective_minimum_os_version,
         tags = tags,
         visibility = visibility,

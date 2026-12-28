@@ -76,6 +76,22 @@ void main() {
       expect(findings.single.line, 5);
     });
 
+    test('flutter-build-mode: each way to read the mode', () {
+      for (final read in [
+        'debug = ctx.var["COMPILATION_MODE"] == "dbg"',
+        'debug = ctx.var.get("COMPILATION_MODE") == "dbg"',
+        'config_setting(name = "d", values = {"compilation_mode": "dbg"})',
+        'debug = settings["//command_line_option:compilation_mode"] == "dbg"',
+        '_MODE = "//command_line_option:compilation_mode"',
+      ]) {
+        final List<Finding> findings = _lint({
+          'rules_flutter/flutter/private/new.bzl': 'x = 1\n$read\n',
+        });
+        expect(findings.single.rule, 'flutter-build-mode', reason: read);
+        expect(findings.single.line, 2, reason: read);
+      }
+    });
+
     test('bazel-dep-floor', () {
       final List<Finding> findings = _lint({
         'rules_flutter/MODULE.bazel':
@@ -128,6 +144,28 @@ void main() {
   test('test Starlark may flatten, production may not', () {
     expect(
       _lint({'rules_dart/dart/tests/new.bzl': 'x = deps.to_list()\n'}),
+      isEmpty,
+    );
+  });
+
+  test('setting the mode, a reason, tests and rules_dart are no violation', () {
+    const reader = 'debug = ctx.var["COMPILATION_MODE"] == "dbg"\n';
+    expect(
+      _lint({
+        'rules_flutter/flutter/private/new.bzl':
+            'def f(settings, attr):\n'
+            '    return {"//command_line_option:compilation_mode": "opt"}\n'
+            't = transition(\n'
+            '    implementation = f,\n'
+            '    outputs = [\n'
+            '        "//command_line_option:compilation_mode",\n'
+            '    ],\n'
+            ')\n'
+            '# lint-allow: flutter-build-mode the C++ mode\n'
+            '$reader',
+        'rules_flutter/flutter/tests/new.bzl': reader,
+        'rules_dart/dart/private/new.bzl': reader,
+      }),
       isEmpty,
     );
   });

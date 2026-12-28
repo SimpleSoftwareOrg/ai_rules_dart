@@ -220,3 +220,11 @@ commands:
       test_xml_contains:
         - 'name="test/dirty_all_test.dart" tests="2" failures="0" errors="0"'
         - 'name="test/probe_state_test.dart" tests="2" failures="0" errors="0"'
+  - name: the dart_analyze aspect checks the members of a group
+    os: [linux, macos]
+    run: bazel build --keep_going --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze,dart_format //:g_lint
+    expect:
+      non_zero: true
+      output_contains:
+        - "test/lint_finding_test.dart:5:11"
+        - "Changed test/lint_finding_test.dart"

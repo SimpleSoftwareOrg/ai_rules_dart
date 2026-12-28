@@ -38,7 +38,7 @@ For `dart` commands (`dart --help`), see [`rules_dart`'s `docs/cli-parity.md`](h
 | `flutter install` | `bazel run //:app_install` (Android `flutter_android_app`) | Builds changed split APKs and installs/launches on device in one command; other platforms install via `flutter_dev run` or stock `flutter install`. |
 | `flutter logs` | `app.log` events under `flutter_dev run --machine` (or stock `flutter logs`) | Interactive `flutter_dev run` also streams device logs from the stock tool. |
 | `flutter screenshot` | `device.takeScreenshot` under `flutter_dev run --machine` (or stock `flutter screenshot`) | Supported on Android and iOS via the stock tool protocol; unsupported for desktop devices. |
-| `flutter symbolize` | Stock `flutter symbolize -i <stack> -d <symbols>` | Obtain `.symbols` files from `bazel build //:app_release_symbols --output_groups=debug_info` (with `split_debug_info = True` and `obfuscate = True` on `flutter_application`). |
+| `flutter symbolize` | The decoder `native_stack_traces` 0.7.3: [Decode a stack trace by hand](crash-symbols.md#decode-a-stack-trace-by-hand) | On Flutter 3.44, stock `flutter symbolize -i <stack> -d <symbols>`; from 3.47 on it fails, for stock apps too. Obtain `.symbols` files from `bazel build //:app_release_symbols --output_groups=debug_info` (with `split_debug_info = True` and `obfuscate = True` on `flutter_application`). |
 | `flutter widget-preview` | Stock `flutter widget-preview` | Not integrated into Bazel rules; run the host `flutter` tool after populating `.dart_tool/package_config.json`. |
 
 ## For coding agents

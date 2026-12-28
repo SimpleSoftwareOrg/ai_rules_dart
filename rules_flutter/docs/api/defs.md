@@ -176,7 +176,7 @@ load("@rules_flutter//flutter:defs.bzl", "flutter_desktop_export")
 
 Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) to the stock `build/` directory in the workspace.
 
-Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (unpacking macOS `.app` archives via `ditto` on macOS), removes only stale files written by the previous export, and preserves user-added files.
+Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.
 
 ### Attributes
 
@@ -748,9 +748,12 @@ outline under the group's name (leaving every `flutter_test` target
 unchanged) and compiles one small generated entry module linked with the
 members' modules and shared test part. Members that share source files
 (test helpers, or one member's `main` in another's `srcs`) are compiled
-together in one module. Files in a group share Dart statics, so an edit of
-one file reruns the whole group: keep the separate `flutter_test` targets
-for editing, `--debug`, coverage and golden updates.
+together in one module. An edit of one file reruns the whole group.
+
+Files in a group share Dart statics, so a test can pass in the group although
+it fails alone. Put the tests of one module in one group, tag them `manual`,
+and also run them alone regularly. `--debug`, coverage and golden updates
+need the member's own target.
 
 ### Parameters
 

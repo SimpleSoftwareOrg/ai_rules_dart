@@ -103,7 +103,9 @@
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
 // default 50) compiles in groups of about `--group-kb=N`, each after what it
-// imports, and gives the bytes that a compile of the whole gives: of a group
+// imports, and gives the bytes that a compile of the whole gives, but for a
+// default value that the front end loses in a whole one
+// (https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1789): of a group
 // that is written the worker holds the outline only. An import cycle is never
 // divided. When something does not go by groups, an error among them, the
 // module compiles whole (see `Compiler._compileGroups`). With
@@ -1451,6 +1453,10 @@ class Compiler {
   ModuleExports? _exports;
   Map<String, Set<String>> _uses = const {};
 
+  /// What the unused-inputs list of a module that leaves libraries out would
+  /// name, null for any other module.
+  List<String>? _unusedOfLeftOut;
+
   /// Why a kept module was dropped, for the timing line of its next request, and
   /// the [_moduleKey] it was kept under, when it was: a request with the same key
   /// is an edit of it.
@@ -2024,6 +2030,8 @@ class Compiler {
         request.defines,
         request.inputModules,
         request.inputLibraryDigests,
+        // To the worker's log: the compile that follows is as good.
+        warn: (text) => stderr.writeln('$_tool: $text'),
       );
       _timing?.fact('fixup', reason == null ? fixupCopied : fixupCompiled);
       if (reason == null) {
@@ -2075,7 +2083,12 @@ class Compiler {
     }
     if (code == 0) {
       if (request.envRecord case final String path) {
-        _envReads.write(path, exports: _exports, uses: _uses);
+        _envReads.write(
+          path,
+          exports: _exports,
+          uses: _uses,
+          unused: _unusedOfLeftOut,
+        );
       }
       if (request.fixupMarker case final String path) {
         final bool same = sameAsShared(
@@ -2104,6 +2117,7 @@ class Compiler {
     _envReads = EnvReads();
     _exports = null;
     _uses = const {};
+    _unusedOfLeftOut = null;
     _keptErrors = null;
     // The front end prints when it resets its state. In a worker, stdout
     // is the protocol's channel, so a print goes to the log instead.
@@ -3076,6 +3090,7 @@ class Compiler {
           // Nothing is kept: the module is empty.
           await _write(r, component, [], leftOut, fileSystem, fileOf);
           _writeUnused(r, const []);
+          if (r.envRecord != null) _recordNothingUsed(r);
           timing?.lap('write');
           return 0;
         }
@@ -3157,11 +3172,7 @@ class Compiler {
       // digests are inputs the module used (see [_usedOfDigests]); the
       // front end's own record is no guide there, as it holds every library
       // a barrel the module imports exports.
-      final Map<String, _Listed> listed = {
-        for (final MapEntry(key: String dir, value: String root)
-            in r.inputLibraryDigests.entries)
-          if (r.inputModules.contains(dir)) dir: _libraryList(root),
-      };
+      final Map<String, _Listed> listed = _listedModules(r);
       // The dependency modules without them, of which the record of the
       // environment says what the compile used.
       final unlisted = <String>{
@@ -3170,6 +3181,9 @@ class Compiler {
             if (!listed.containsKey(dir)) dir,
       };
       final bool perLibrary = listed.isNotEmpty || unlisted.isNotEmpty;
+      // A module that leaves libraries out names no unused input: an edit of
+      // any may make one fit. A flavour cannot, so its record tells.
+      final bool tellsUses = leftOut.isEmpty || r.envRecord != null;
       var named = const <Library>{};
       var constantClasses = const <Library>{};
       // What the walk and the scan below find in a library, for a kept
@@ -3181,7 +3195,7 @@ class Compiler {
           : (usesOf[library] ??=
                 (reused.contains(library) ? module?.uses[library] : null) ??
                 _LibraryUses());
-      if (leftOut.isEmpty &&
+      if (tellsUses &&
           (perLibrary ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
         final _ConstantClasses uses = usesOf == null
@@ -3215,7 +3229,7 @@ class Compiler {
         fromDill,
         state,
       );
-      if (leftOut.isEmpty &&
+      if (tellsUses &&
           (perLibrary ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
         final dirOf = <Uri, String>{
@@ -3329,7 +3343,7 @@ class Compiler {
       // the outlines of what this one uses lead to a library of it that
       // declares an extension type. A constant of a dependency is folded and
       // names nothing: what declares a name looked up here counts as used.
-      if (leftOut.isEmpty &&
+      if (tellsUses &&
           depModules.dirs.any((dir) => !needed.contains(outlineOf[dir]))) {
         final Set<Library>? reached = declaringUnknown
             ? null
@@ -3420,12 +3434,15 @@ class Compiler {
       // What was left out was decided on everything the first pass read, which
       // the last one does not show: every input then counts as used.
       if (leftOut.isNotEmpty) _writeUnused(r, const []);
-      if (leftOut.isEmpty) {
+      if (tellsUses) {
         final Map<String, _Used> used = switch (lookedUp) {
           final Set<String> names => _usedOfDigests(
             r,
             {
               ...named,
+              // No program is known where the outlines of the others do not
+              // lead to these. A constant holds what they give it, so they
+              // are named.
               ...constantClasses,
               ...onTypes,
               for (final Uri uri in declaring) ?libraryOf(uri),
@@ -3477,13 +3494,15 @@ class Compiler {
         // The file also holds the defines: a compile that read nothing of its
         // environment is the same bytes under any other.
         final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
+        // No program is known where a module with a record reads a staged
+        // source: what imports one is left out, and an entry has no record.
         _uses = {
           for (final String dir in unlisted)
             if (!wholeUsed.contains(dir) &&
                 !(stagedOf[dir] ?? const []).any(files.read.contains))
               dir: ?used[dir]?.keys,
         };
-        _writeUnused(r, [
+        final unused = <String>[
           if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
           for (final String dir in r.inputModules)
             ..._unusedOfModule(
@@ -3501,7 +3520,12 @@ class Compiler {
               if (!r.ownSourceFiles.contains(path) &&
                   !files.read.contains(_collapseSlashes(_fileUri(path, base))))
                 path,
-        ]);
+        ];
+        if (leftOut.isEmpty) {
+          _writeUnused(r, unused);
+        } else {
+          _unusedOfLeftOut = _withoutLeftOut(unused, unlisted, r, listed);
+        }
       }
       if (r.checkEnvKeys) {
         final String? err = _checkEnvKeysError(r);
@@ -3788,7 +3812,7 @@ class Compiler {
   /// of a group are written, and its libraries reduced to their outline, which
   /// is all that a library that imports them reads. The caller compiles the
   /// rest as it does the edit of a kept module, and writes the bytes that a
-  /// compile of the whole module gives.
+  /// compile of the whole module gives (but see issue 1789).
   ///
   /// To [keep] the state for the next edits, the libraries of an import cycle
   /// keep their bodies: they share a kernel, so an edit of one writes them all.
@@ -5071,6 +5095,72 @@ class Compiler {
     ];
   }
 
+  /// [unused] without what tells whether a dependency leaves other libraries
+  /// out: the `.libraries` and the line of each file left out of a module
+  /// that has digests, and every one of the [unlisted] modules, whose marker
+  /// tells it ([otherExports]). A library may be left out for importing one
+  /// of those.
+  ///
+  /// The lines of the files are for certainty: what changes one changes the
+  /// `.libraries` too.
+  List<String> _withoutLeftOut(
+    List<String> unused,
+    Set<String> unlisted,
+    Request r,
+    Map<String, _Listed> listed,
+  ) {
+    final tell = <String>{
+      ...unlisted,
+      for (final MapEntry(key: String dir, value: _Listed list)
+          in listed.entries) ...[
+        '${r.inputLibraryDigests[dir]}/.libraries',
+        for (final MapEntry(key: String key, value: String kind)
+            in list.kinds.entries)
+          if (kind == 'left out') '${r.inputLibraryDigests[dir]}/$key',
+      ],
+    };
+    return [
+      for (final String path in unused)
+        if (!tell.contains(path)) path,
+    ];
+  }
+
+  /// Records that a module with every library left out used nothing of its
+  /// dependencies, but for what they leave out ([_withoutLeftOut]).
+  void _recordNothingUsed(Request r) {
+    final Map<String, _Listed> listed = _listedModules(r);
+    final unlisted = <String>{
+      for (final String dir in r.inputModules)
+        if (!listed.containsKey(dir)) dir,
+    };
+    _uses = {for (final String dir in unlisted) dir: const {}};
+    _unusedOfLeftOut = _withoutLeftOut(
+      [
+        for (final String dir in r.inputModules)
+          ..._unusedOfModule(
+            dir,
+            r.inputLibraryDigests[dir],
+            listed[dir],
+            needed: false,
+            readStaged: false,
+            used: null,
+            shares: () => true,
+          ),
+      ],
+      unlisted,
+      r,
+      listed,
+    );
+  }
+
+  /// The [_libraryList] of each dependency module whose library digests are
+  /// inputs.
+  Map<String, _Listed> _listedModules(Request r) => {
+    for (final MapEntry(key: String dir, value: String root)
+        in r.inputLibraryDigests.entries)
+      if (r.inputModules.contains(dir)) dir: _libraryList(root),
+  };
+
   /// What a module's `.libraries` lists: the number of its name shards,
   /// and each source file's key with what the file is (a library, a part,
   /// left out, or none).
@@ -5133,6 +5223,8 @@ class Compiler {
         dill: dir,
     };
     final resolved = <Library>{...uses};
+    // Null when an import or an outline names what no input defines, which a
+    // module whose dependencies are all declared never has: all counts then.
     final Set<Library>? reached = allUsed
         ? null
         : _outlineClosure(resolved, _outlineLibraries(fromDill, state));
