@@ -13,8 +13,9 @@ typedef Request = ({
   /// The text of each input, by path from the execution root.
   Map<String, String> files,
 
-  /// The files and folders the worker writes.
-  List<String> outputs,
+  /// The files and folders the worker writes, by path, and whether each is a
+  /// folder. A folder is emptied before each request.
+  Map<String, bool> outputs,
 
   /// The one of [outputs] that names, a line each, the inputs that Bazel may
   /// leave out of its next look for changes; null when there is none.
@@ -50,14 +51,28 @@ abstract interface class KeptWorker {
 /// The inputs of an action, and how a person edits them. It does not change:
 /// [step] returns what comes next.
 abstract interface class Edits {
+  /// The kinds of edits. They are dealt like cards, so that each one comes; one
+  /// that is here twice comes twice as often.
+  List<String> get edits;
+
+  /// The kinds of requests.
+  List<String> get requests;
+
   /// The request for these inputs.
   Request get now;
 
-  /// What the edit did that led here.
+  /// The one of [requests] that [now] is.
+  String get request;
+
+  /// The one of [edits] that led here.
+  String get edit;
+
+  /// What that edit did.
   String get what;
 
-  /// These inputs after one more edit.
-  Edits step(Random random);
+  /// These inputs after one more edit of this [kind], or of another one where
+  /// these inputs allow none.
+  Edits step(Random random, String kind);
 }
 
 /// What happens to a worker between an edit and the request after it.
@@ -99,10 +114,11 @@ final class KeptStateFailure implements Exception {
   String toString() => message;
 }
 
-typedef _Step = ({int seed, Event event});
+typedef _Step = ({int seed, Event event, List<String> edits});
 
-/// Of [_cards] steps, how many have each event but [Event.none].
+/// How often each event comes in 40 steps.
 const Map<Event, int> _events = {
+  Event.none: 15,
   Event.idle: 6,
   Event.late: 6,
   Event.lateUnseen: 6,
@@ -110,7 +126,6 @@ const Map<Event, int> _events = {
   Event.again: 2,
   Event.undo: 3,
 };
-const _cards = 40;
 
 /// Runs [steps] steps drawn from [seed]: each edits, lets something happen to
 /// the worker, and compares its answer with that of a new process.
@@ -120,6 +135,9 @@ const _cards = 40;
 /// used what it keeps from earlier requests in a third of the steps, and
 /// [atLeast] times each after a pause and after a late save. Three in four
 /// requests must succeed, and the first one.
+///
+/// Each kind of edit and of request must come [atLeast] times where the answer
+/// changed and the worker used what it keeps. It prints how often each did.
 ///
 /// A worker that [stores] finds again after a restart what it kept. Another one
 /// must not.
@@ -133,33 +151,34 @@ Future<void> sameAsFresh({
   required Future<KeptWorker> Function() start,
   required Edits Function() edits,
   required int seed,
-  int steps = _cards,
+  int steps = 40,
   int atLeast = 3,
   bool stores = false,
   bool restarts = true,
   Duration shorten = const Duration(minutes: 1),
 }) async {
   final random = Random(seed);
-  final events = <Event>[];
-  while (events.length < steps) {
-    final deck = <Event>[
-      for (final MapEntry(key: event, value: count) in _events.entries)
-        for (var i = 0; i < count; i++) event,
-    ];
-    while (deck.length < _cards) {
-      deck.add(Event.none);
-    }
-    events.addAll(deck..shuffle(random));
+  final _Deck<Event> events = _Deck([
+    for (final MapEntry(key: event, value: count) in _events.entries)
+      for (var i = 0; i < count; i++) event,
+  ], random);
+  final Edits first = edits();
+  final _Deck<String> kinds = _Deck(first.edits, random);
+  _Step draw() {
+    final Event event = events.draw();
+    return (
+      seed: random.nextInt(1 << 32),
+      event: event == Event.restart && !restarts ? Event.none : event,
+      edits: [
+        if (event != Event.again && event != Event.undo)
+          for (int left = 1 + random.nextInt(3); left > 0; left--) kinds.draw(),
+      ],
+    );
   }
-  var series = <_Step>[
-    for (final Event event in events.take(steps))
-      (
-        seed: random.nextInt(1 << 32),
-        event: event == Event.restart && !restarts ? Event.none : event,
-      ),
-  ];
 
-  final counts = _Counts();
+  var series = <_Step>[for (var i = 0; i < steps; i++) draw()];
+
+  final counts = _Counts(first);
   _Difference? found = await _run(
     start,
     edits,
@@ -169,6 +188,9 @@ Future<void> sameAsFresh({
     restarts: restarts,
   );
   if (found == null) {
+    // For the log of the test.
+    // ignore: avoid_print
+    print('seed $seed: $counts');
     final String? little = counts.tooLittle(atLeast);
     if (little == null) return;
     throw KeptStateFailure('seed $seed: this series proves nothing: $little');
@@ -185,7 +207,7 @@ Future<void> sameAsFresh({
         start,
         edits,
         less,
-        _Counts(),
+        _Counts(first),
         stores: stores,
         restarts: restarts,
       );
@@ -206,7 +228,30 @@ Future<void> sameAsFresh({
 /// What was wrong after the first `length` steps, and what these did.
 typedef _Difference = ({int length, List<String> steps, String what});
 
+/// Cards that are dealt until none is left, and then again.
+final class _Deck<T> {
+  _Deck(this._cards, this._random);
+
+  final List<T> _cards;
+  final Random _random;
+  final List<T> _left = [];
+
+  T draw() {
+    if (_left.isEmpty) _left.addAll([..._cards]..shuffle(_random));
+    return _left.removeLast();
+  }
+}
+
 final class _Counts {
+  _Counts(Edits first)
+    : edits = {for (final kind in first.edits) kind: 0},
+      requests = {for (final kind in first.requests) kind: 0};
+
+  /// How often each kind came where the answer changed and the worker used what
+  /// it keeps. An edit that leaves the request as it was is none.
+  final Map<String, int> edits;
+  final Map<String, int> requests;
+
   int steps = 0;
   int changed = 0;
   int served = 0;
@@ -235,8 +280,32 @@ final class _Counts {
             '${event.name}, not $atLeast';
       }
     }
+    for (final (String what, Map<String, int> kinds) in [
+      ('request', requests),
+      ('edit', edits),
+    ]) {
+      for (final MapEntry(key: kind, value: count) in kinds.entries) {
+        if (count < atLeast) {
+          return 'the $what "$kind" changed the answer $count times where the '
+              'worker used what it keeps, not $atLeast';
+        }
+      }
+    }
     return null;
   }
+
+  @override
+  String toString() =>
+      '$changed of $steps steps changed the answer, $failed failed. Of the '
+      '$served that also used what the worker keeps:\n'
+      '  after ${_list({for (final MapEntry(:key, :value) in servedAfter.entries) key.name: value})}\n'
+      '  requests: ${_list(requests)}\n'
+      '  edits: ${_list(edits)}';
+
+  static String _list(Map<String, int> counts) => [
+    for (final MapEntry(key: name, value: count) in counts.entries)
+      '$name $count',
+  ].join(', ');
 }
 
 /// Runs [series] with a worker of its own and returns the first difference.
@@ -266,18 +335,22 @@ Future<_Difference?> _run(
       final Set<String> skipped = unused == null
           ? const {}
           : {...?kept.outputs[unused]?.split('\n')};
-      final last = fresh;
+      final lastAnswer = fresh;
 
       final random = Random(step.seed);
       Event event = step.event;
-      final (Edits next, String what) = switch (step.event) {
-        Event.again => (state, '-'),
-        Event.undo => (before, 'to the request before'),
-        _ => _edited(state, random),
-      };
-      steps.add('${step.event.name}: $what');
-      before = state;
-      state = next;
+      final last = state;
+      if (event == Event.undo) state = before;
+      before = last;
+      final what = <String>[if (event == Event.undo) 'to the request before'];
+      final kinds = <String>{};
+      for (final String kind in step.edits) {
+        final Edits next = state.step(random, kind);
+        what.add(next.what);
+        if (_isOther(state.now, next.now)) kinds.add(next.edit);
+        state = next;
+      }
+      steps.add('${event.name}: ${what.join(', ')}');
       switch (step.event) {
         case Event.idle:
           await worker.idle();
@@ -320,7 +393,7 @@ Future<_Difference?> _run(
         wrong ??= 'the worker still has what it kept before its restart';
       }
       if (fresh.exitCode != 0) counts.failed++;
-      final changed = _difference(last, fresh, except: unused) != null;
+      final changed = _difference(lastAnswer, fresh, except: unused) != null;
       if (changed && wrong == null && _isSkipped(asked, state.now, skipped)) {
         wrong =
             'Bazel would not even ask: the list of unused inputs of the '
@@ -331,7 +404,11 @@ Future<_Difference?> _run(
       counts.changed++;
       if (!used) continue;
       counts.served++;
-      counts.servedAfter[event] = (counts.servedAfter[event] ?? 0) + 1;
+      _count(counts.servedAfter, event);
+      _count(counts.requests, state.request);
+      for (final kind in kinds) {
+        _count(counts.edits, kind);
+      }
     }
     if (wrong == null) return null;
     return (length: length, steps: steps, what: wrong);
@@ -343,16 +420,8 @@ Future<_Difference?> _run(
   }
 }
 
-/// [state] after 1 to 3 edits, and what they did.
-(Edits, String) _edited(Edits state, Random random) {
-  var edited = state;
-  final what = <String>[];
-  for (int left = 1 + random.nextInt(3); left > 0; left--) {
-    edited = edited.step(random);
-    what.add(edited.what);
-  }
-  return (edited, what.join(', '));
-}
+void _count<T>(Map<T, int> counts, T what) =>
+    counts[what] = (counts[what] ?? 0) + 1;
 
 /// [state] after one more edit of a file that is new since [before], as the
 /// worker reads no other. Null when none came up.
@@ -367,7 +436,11 @@ Edits? _savedLate(Edits before, Edits state, Random random) {
   ]..shuffle(random);
   for (final String path in paths.take(4)) {
     for (var i = 0; i < 100; i++) {
-      final Edits late = state.step(random);
+      final List<String> kinds = state.edits;
+      final Edits late = state.step(
+        random,
+        kinds[random.nextInt(kinds.length)],
+      );
       if ((late.now.files[path] ?? files[path]) != files[path]) return late;
     }
   }
@@ -388,10 +461,14 @@ Request _with(Request request, Map<String, String> saved) => (
 /// Whether Bazel leaves out the request [now] after [before], whose answer
 /// named [unused].
 bool _isSkipped(Request before, Request now, Set<String> unused) =>
-    unused.isNotEmpty &&
-    before.arguments.join('\n') == now.arguments.join('\n') &&
-    {...before.files.keys, ...now.files.keys}.every(
-      (path) => before.files[path] == now.files[path] || unused.contains(path),
+    unused.isNotEmpty && !_isOther(before, now, except: unused);
+
+/// Whether [now] is another request than [before], but for the text of the
+/// files [except].
+bool _isOther(Request before, Request now, {Set<String> except = const {}}) =>
+    before.arguments.join('\n') != now.arguments.join('\n') ||
+    {...before.files.keys, ...now.files.keys}.any(
+      (path) => before.files[path] != now.files[path] && !except.contains(path),
     );
 
 /// How [kept] is not [fresh], or null when it is, but for the output [except].
