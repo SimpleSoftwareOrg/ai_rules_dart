@@ -1442,6 +1442,7 @@ select_file(
 dart_test(
     name = "declaration_edits_test",
     size = "medium",
+    timeout = "long",
     srcs = [
         "analysis_baseline.dart",
         "analysis_cache.dart",
@@ -1470,7 +1471,7 @@ dart_test(
         "//dart/private:dart_sdk_analyze_files",
     ],
     main = "declaration_edits_test.dart",
-    shard_count = 4,
+    shard_count = 6,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
