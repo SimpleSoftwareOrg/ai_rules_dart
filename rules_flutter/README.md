@@ -477,6 +477,26 @@ The iOS and macOS apps are `manual` unless you set `tags`. A target that depends
     tags = ["manual"],
 ```
 
+If the target has `tags`, add `"manual"` to them. If a macro of your own makes the app, the tag goes to the app inside the macro.
+
+**To see which apps `bazel test //...` compiles whole in your project**, ask Bazel, with the flags of your test command:
+
+```sh
+bazel aquery --noinclude_commandline --noinclude_artifacts \
+  'mnemonic("Flutter(KernelCompile|Aot.*|Dart2.*)", deps(//... except attr("tags", "[\[ ]manual[,\]]", //...)))'
+```
+
+The lines with `Target:` name the apps. An empty answer means none, an error means that Bazel could not look. The command compiles nothing. In a large project it takes as long as the analysis of a build, and the next build with the same flags reuses that analysis.
+
+- **A tagged app is still listed** when a target without the tag needs it, such as a `build_test` or a package. This names the targets to look at (an Android app of the debug variant among them does no harm):
+
+  ```sh
+  bazel query 'rdeps(//..., //:my_app) except attr("tags", "[\[ ]manual[,\]]", //...)'
+  ```
+
+- **`aquery` reads the `build` lines of `.bazelrc`, not the `test` lines.** If your `.bazelrc` says `test -c dbg`, pass `-c dbg`.
+- **Test filters do not count.** An app that only `--build_tests_only` or a tag filter keeps out of your test command can be listed.
+
 **If `bazel test //...` was your only check that the app builds**, name the app in CI from now on:
 
 - On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build -c dbg //:my_app_linux`. It finds an app that no longer compiles or bundles.
