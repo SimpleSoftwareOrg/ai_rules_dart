@@ -221,18 +221,20 @@ def ban_list(check):
 
 
 def analysis(check, workspace):
+    """Whether the targets of the workspace load."""
     name, selects = f"every target of {workspace}", f"every branch of every select in {workspace}"
     if not check.due(name):
-        return
+        return True
     check.seen.update(p for p in check.touched(LOADED.pattern) if p.startswith("rules_"))
     loads = check.expect(name, ["bazel", "build", "--nobuild", "--keep_going", "//..."], "repair the file that it names", workspace)
     if loads and check.due(selects):
         check.expect(selects, ["bazel", "query", "--noshow_progress", "deps(//...)", "--output=label"],
                      "name a target that exists, also for the systems that you do not build on", workspace)
+    return loads
 
 
 def docs(check, module):
-    name = f"docs of {module}"
+    name = f"docs of {module}"  # the workspace of the tools has none
     if check.due(name):
         check.seen.update(check.touched(rf"^{module}/(docs/|README\.md$)"))
         check.expect(name, ["bazel", "test", "--test_output=errors", "//docs/..."], functools.partial(docs_cure, module), module,
@@ -424,8 +426,11 @@ def main():
     for step in (messages, budget, ban_list):
         step(check)
     for workspace in WORKSPACES:
-        for step in (analysis, docs, dart):
-            step(check, workspace)
+        if analysis(check, workspace):
+            docs(check, workspace)
+            dart(check, workspace)
+        else:
+            check.left.append(f"docs, format, lint and small tests in {workspace}: they wait until its targets load")
     runnable(check)
     hooks(check)
     # The end-to-end tests, which only the queue and main run.
