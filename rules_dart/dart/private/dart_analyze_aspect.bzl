@@ -7,7 +7,8 @@ Applied from the command line, in `.bazelrc`:
     test --output_groups=+dart_format
     common --@rules_dart//dart:analysis_config=//:analysis_config
 
-it checks each Dart target named on the command line (it does not propagate
+it checks each Dart target named on the command line, and each member of a
+`dart_test_group` or `flutter_test_group` named there (it does not propagate
 along `deps`), and only that target's *own* files: its `DefaultInfo` `.dart`
 files plus its `DartAnalyzableInfo.srcs`. Each check is its own output group
 and its own action — `dart_analyze` for the analyzer, `dart_format` for
@@ -997,8 +998,33 @@ def _analyze_target_info(target):
         package_srcs = []
     return info, entry, package_srcs
 
+# The rules behind `dart_test_group` and rules_flutter's `flutter_test_group`. By kind, not by a
+# provider, so that groups of rules_flutter releases that know nothing of this are checked too.
+_GROUP_KINDS = ["dart_group_test", "flutter_group_test"]
+
+def _group_member_checks(ctx):
+    """The checks of a test group's members, which are often `manual` and so in no `//...`.
+
+    A member named by the build as well is checked once: it is the same target under the same aspect.
+
+    Args:
+      ctx: The aspect's context on the group.
+
+    Returns:
+      The providers of the group.
+    """
+    groups = {}
+    for member in ctx.rule.attr.tests:
+        checks = member[OutputGroupInfo] if OutputGroupInfo in member else None
+        for name in ["dart_analyze", "dart_format"]:
+            if checks != None and hasattr(checks, name):
+                groups.setdefault(name, []).append(getattr(checks, name))
+    return [OutputGroupInfo(**{name: depset(transitive = sets) for name, sets in groups.items()})]
+
 def _dart_analyze_aspect_impl(target, ctx):
     """Applies analysis, format, and fix actions to a target's own Dart files."""
+    if ctx.rule.kind in _GROUP_KINDS:
+        return _group_member_checks(ctx)
 
     # Checked here, not with `required_providers`: that matches only rules that
     # advertise the provider via `provides`, which dart_library and downstream
@@ -1119,6 +1145,9 @@ def _dart_analyze_aspect_impl(target, ctx):
 
 dart_analyze = aspect(
     implementation = _dart_analyze_aspect_impl,
+    # From a test group to its members, whose checks `_group_member_checks` collects. Another rule
+    # with a `tests` attribute passes nothing on.
+    attr_aspects = ["tests"],
     # The summaries of the target's dependencies, for the analyzer-summary mode.
     requires = [dart_analyzer_summary],
     attrs = {
