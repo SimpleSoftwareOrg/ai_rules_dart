@@ -530,7 +530,8 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
         inputs: What else feeds the compile, from `make_kernel_inputs`.
 
     Returns:
-        struct with kernel_dill (File) and package_config (File).
+        struct with kernel_dill (File), package_config (File) and
+        source_count (int: how many Dart sources the program has).
     """
     st = _kernel_source_inputs(ctx)
 
@@ -572,6 +573,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
     return struct(
         kernel_dill = kernel_dill,
         package_config = config_file,
+        source_count = len(st.colocate_inputs),
     )
 
 def declare_flutter_assets_dir(ctx):

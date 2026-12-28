@@ -204,7 +204,7 @@ to a kernel .dill file using Flutter's patched platform SDK.
 | `outputs` | Yes | — | The struct from `flutter_kernel_outputs`: what the compile produces. |
 | `options` | Yes | — | The struct from `flutter_kernel_options`: how the compile runs. |
 | `dills` | Yes | — | The struct from `flutter_kernel_dills`: the precompiled dills the compile builds on, if any. |
-| `resource_set` | No | `None` | Optional value passed to `ctx.actions.run(resource_set = ...)` constraining the compile action's host resources. Unset by default, so existing callers keep byte-identical actions. |
+| `resource_set` | No | `None` | Optional value passed to `ctx.actions.run(resource_set = ...)`: the CPU and memory that Bazel counts for the compile. By default an AOT compile books 400 MB and 0.3 MB per input, and any other has Bazel's own default. |
 
 ## `flutter_kernel_compile_tools`
 

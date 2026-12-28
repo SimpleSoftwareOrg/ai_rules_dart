@@ -40,14 +40,15 @@ def _check_aot_cross_compile(flutter_sdk_info, is_debug):
             ),
         )
 
-def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, strip, extra_flags, extra_outputs, min_os_version):
+def _aot_target_compile_action(ctx, platform, flutter_sdk_info, compilation, strip, extra_flags, extra_outputs, min_os_version):
     """Registers the Mach-O or ELF gen_snapshot action and returns the output file."""
     if platform.is_ios or platform.is_macos:
         output = ctx.actions.declare_file(ctx.label.name + ".dylib")
         flutter_aot_macho_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = output,
             macho = macho_snapshot_options(
                 min_os_version = min_os_version if min_os_version else None,
@@ -61,7 +62,8 @@ def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, str
         flutter_aot_elf_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = output,
             strip = strip,
             extra_flags = extra_flags,
@@ -83,18 +85,18 @@ def _flutter_aot_target_impl(ctx):
     platform = target_platform_from_constraints(ctx)
 
     # Step 1: Kernel compilation.
-    kernel_dill = flutter_compile_kernel(
+    compilation = flutter_compile_kernel(
         ctx = ctx,
         flutter_sdk_info = flutter_sdk_info,
         target = make_kernel_target(aot = not is_debug, target_platform = platform.target_platform),
         inputs = make_kernel_inputs(),
-    ).kernel_dill
+    )
 
     # In debug mode, return the kernel .dill directly (JIT, no gen_snapshot).
     if is_debug:
         if getattr(ctx.attr, "analyze_size", False) or ("analyze_size" in getattr(ctx, "features", [])):
             fail("%s: analyze_size is not supported in debug mode: gen_snapshot does not run in debug mode" % ctx.label)
-        return [DefaultInfo(files = depset([kernel_dill]))]
+        return [DefaultInfo(files = depset([compilation.kernel_dill]))]
 
     # Step 2: AOT compile — choose format based on target platform.
 
@@ -117,7 +119,7 @@ def _flutter_aot_target_impl(ctx):
         ctx,
         platform,
         flutter_sdk_info,
-        kernel_dill,
+        compilation,
         strip,
         extra_flags,
         extra_outputs,

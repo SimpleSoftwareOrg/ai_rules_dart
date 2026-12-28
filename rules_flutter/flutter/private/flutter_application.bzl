@@ -107,7 +107,7 @@ def _compile_application_kernel(
         ),
     )
 
-def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, kernel_dill, strip, min_os_version):
+def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, compilation, strip, min_os_version):
     """Runs Step 2: AOT compile in the platform's format (release only).
 
     Collects gen_snapshot extra flags from user attrs (shared with
@@ -148,7 +148,8 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
         flutter_aot_macho_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = aot_output,
             macho = macho_snapshot_options(
                 min_os_version = min_os_version if min_os_version else None,
@@ -163,7 +164,8 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
         flutter_aot_elf_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = aot_output,
             strip = strip,
             extra_flags = extra_flags,
@@ -499,6 +501,7 @@ _AotKernelInfo = provider(
         "kernel_dill": "File: the whole-program kernel.",
         "package_config": "File: the package config it was compiled with.",
         "recorded_uses": "File or None: the compiler's recorded uses.",
+        "source_count": "int: how many Dart sources the kernel was compiled from.",
     },
 )
 
@@ -534,6 +537,7 @@ def _flutter_aot_kernel_impl(ctx):
             kernel_dill = compilation.kernel_dill,
             package_config = compilation.package_config,
             recorded_uses = recorded_uses,
+            source_count = compilation.source_count,
         ),
     ]
 
@@ -654,7 +658,7 @@ def _flutter_application_impl(ctx):
         is_debug,
         platform.is_ios,
         platform.is_macos,
-        compilation.kernel_dill,
+        compilation,
         strip,
         min_os_version,
     )
