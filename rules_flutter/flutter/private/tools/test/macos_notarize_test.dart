@@ -7,10 +7,12 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
 import '../macos_notarize.dart';
+import '../zip_writer.dart';
 
 void main() {
   late Directory tmp;
@@ -27,27 +29,39 @@ void main() {
 
   String join(String a, String b) => '$a${Platform.pathSeparator}$b';
 
-  /// Populates an unpacked `.app` bundle inside [destRoot] so fake `ditto`
-  /// mirrors macOS bundle layout without needing a host `ditto` binary.
-  void populateFakeBundle(
-    String destAppDir, {
-    bool withNestedExtension = false,
-  }) {
-    File(join(destAppDir, 'Contents/MacOS/MyApp'))
-      ..createSync(recursive: true)
-      ..writeAsBytesSync(<int>[0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]);
-    File(join(destAppDir, 'Contents/Frameworks/libfoo.dylib'))
-      ..createSync(recursive: true)
-      ..writeAsBytesSync(<int>[0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]);
-    if (withNestedExtension) {
-      File(
-          join(
-            destAppDir,
-            'Contents/PlugIns/Helper.appex/Contents/MacOS/Helper',
-          ),
-        )
+  final machO = Uint8List.fromList([
+    ...[0xCF, 0xFA, 0xED, 0xFE],
+    ...[0, 0, 0, 0],
+  ]);
+
+  File appZip({
+    String link = 'MyApp',
+    bool nestedExtension = false,
+    List<ZipEntry> more = const [],
+  }) => File(join(tmp.path, 'MyApp.zip'))
+    ..writeAsBytesSync(
+      encodeDeterministicZip([
+        for (final path in [
+          'MacOS/MyApp',
+          'Frameworks/libfoo.dylib',
+          if (nestedExtension) 'PlugIns/Helper.appex/Contents/MacOS/Helper',
+        ])
+          ZipEntry(path: 'MyApp.app/Contents/$path', data: machO),
+        ZipEntry(
+          path: 'MyApp.app/Contents/MacOS/Alias',
+          data: utf8.encode(link),
+          isSymlink: true,
+        ),
+        ...more,
+      ]),
+    );
+
+  /// Makes a bundle at [app], as `ditto` does when it copies one.
+  void populateFakeBundle(String app) {
+    for (final path in ['MacOS/MyApp', 'Frameworks/libfoo.dylib']) {
+      File(join(app, 'Contents/$path'))
         ..createSync(recursive: true)
-        ..writeAsBytesSync(<int>[0xCF, 0xFA, 0xED, 0xFE, 0, 0, 0, 0]);
+        ..writeAsBytesSync(machO);
     }
   }
 
@@ -71,7 +85,6 @@ Info.plist entries=20
     String notaryId = 'sub-123',
     String notaryMessage = 'Processing complete',
     String notaryLogStdout = '{"issues":[{"message":"bad binary"}]}',
-    bool nestedExtension = false,
   }) =>
       (
         String exe,
@@ -81,13 +94,6 @@ Info.plist entries=20
       }) async {
         recordedCommands.add('$exe ${args.join(' ')}');
         if (exe == 'ditto') {
-          if (args.length >= 4 && args[0] == '-x' && args[1] == '-k') {
-            populateFakeBundle(
-              join(args[3], 'MyApp.app'),
-              withNestedExtension: nestedExtension,
-            );
-            return ProcessResult(1, 0, '', '');
-          }
           if (args.length >= 5 &&
               args[0] == '-c' &&
               args[1] == '-k' &&
@@ -98,10 +104,7 @@ Info.plist entries=20
             return ProcessResult(1, 0, '', '');
           }
           if (args.length == 2) {
-            populateFakeBundle(
-              args[1],
-              withNestedExtension: nestedExtension,
-            );
+            populateFakeBundle(args[1]);
             return ProcessResult(1, 0, '', '');
           }
         }
@@ -143,7 +146,7 @@ Info.plist entries=20
       };
 
   test('requires --keychain-profile before unpacking or uploading', () async {
-    final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+    final File zip = appZip();
     final recorded = <String>[];
     final err = StringBuffer();
 
@@ -162,7 +165,7 @@ Info.plist entries=20
   });
 
   test('rejects ad-hoc, missing hardened runtime, and missing timestamp on nested code', () async {
-    final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+    final File zip = appZip();
     final String dist = join(tmp.path, 'dist');
 
     // 1. Ad-hoc signature on nested dylib.
@@ -207,13 +210,12 @@ Info.plist entries=20
       <String>[
         '--keychain-profile=my-profile',
         '--output=$dist',
-        '--app=${zip.path}',
+        '--app=${appZip(nestedExtension: true).path}',
       ],
       environment: const <String, String>{},
       operatingSystem: 'macos',
       runner: stubRunner(
         recordedCommands: noRuntimeCalls,
-        nestedExtension: true,
         codesignOverrides: const <String, String>{
           'Helper.appex': '''
 CodeDirectory v=20400 flags=0x0(none)
@@ -261,7 +263,7 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
   test(
     '--dry-run checks codesign and prints exact commands without uploading',
     () async {
-      final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+      final File zip = appZip();
       final recorded = <String>[];
       final out = StringBuffer();
 
@@ -297,10 +299,78 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
     },
   );
 
+  test('refuses an archive with a link out of the app unopened', () async {
+    final commands = <String>[];
+    final err = StringBuffer();
+    final int code = await runMacosNotarize(
+      ['--app=${appZip(link: '../../../MyApp').path}', '--dry-run'],
+      environment: const {},
+      operatingSystem: 'macos',
+      runner: stubRunner(recordedCommands: commands),
+      out: StringBuffer(),
+      err: err,
+    );
+    expect(code, 1);
+    expect(
+      err.toString(),
+      contains('MyApp.zip: ZIP link points outside the app'),
+    );
+    expect(commands, isEmpty);
+  });
+
+  test('takes an archive with attributes of its files', () async {
+    final attributes = Uint8List.fromList([0, 5, 0x16, 7, 1]);
+    final File zip = appZip(
+      more: [
+        for (final path in ['._MyApp.app', 'MyApp.app/Contents/MacOS/._MyApp'])
+          ZipEntry(path: path, data: attributes),
+      ],
+    );
+    final commands = <String>[];
+    final out = StringBuffer();
+    final int code = await runMacosNotarize(
+      ['--app=${zip.path}', '--dry-run'],
+      environment: const {},
+      operatingSystem: 'macos',
+      runner: stubRunner(recordedCommands: commands),
+      out: out,
+      err: StringBuffer(),
+    );
+    expect(code, 0);
+    expect(out.toString(), contains('extended attributes left out: 2'));
+    expect(commands.where((c) => c.contains('._')), isEmpty);
+  });
+
+  test('says in one line which file is not as the archive lists it', () async {
+    final File zip = appZip(
+      more: [
+        ZipEntry(
+          path: 'MyApp.app/Contents/a',
+          data: utf8.encode('a'),
+          crc32Override: 1,
+        ),
+      ],
+    );
+    final commands = <String>[];
+    final err = StringBuffer();
+    final int code = await runMacosNotarize(
+      ['--app=${zip.path}', '--dry-run'],
+      environment: const {},
+      operatingSystem: 'macos',
+      runner: stubRunner(recordedCommands: commands),
+      out: StringBuffer(),
+      err: err,
+    );
+    expect(code, 1);
+    expect(err.toString(), startsWith('macos_notarize: could not unpack '));
+    expect(err.toString(), contains('MyApp.app/Contents/a'));
+    expect(commands, isEmpty);
+  });
+
   test(
     'happy path submits, staples, validates, and writes .app and .zip',
     () async {
-      final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+      final File zip = appZip();
       final String dist = join(tmp.path, 'dist');
       final recorded = <String>[];
       final out = StringBuffer();
@@ -340,7 +410,7 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
   );
 
   test('Invalid submission fetches notarytool log, prints it, exits 1, and skips stapler', () async {
-    final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+    final File zip = appZip();
     final String dist = join(tmp.path, 'dist');
     final recorded = <String>[];
     final err = StringBuffer();
@@ -410,7 +480,7 @@ Timestamp=Dec 19, 2026 at 10:00:00 AM
   test(
     'handles invalid JSON from notarytool submit without crashing',
     () async {
-      final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+      final File zip = appZip();
       final recorded = <String>[];
       final err = StringBuffer();
 

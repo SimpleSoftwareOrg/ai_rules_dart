@@ -246,9 +246,19 @@ Future<void> runPersistentWorker(
   final AnalyzeShortDir shortDir = analysisCache?.shortDir ?? fallbackShortDir!;
   final Duration effectiveIdleDelay = idleTrimDelay ?? defaultIdleTrimDelay;
   Timer? idleTimer;
+  final sandbox = WorkerSandbox.current();
+  void answer(WorkerResponse response) {
+    // Only compared with the times of files.
+    // ignore: no_wall_clock_in_actions
+    sandbox.answering(DateTime.now());
+    (output ?? stdout).add(response.write());
+  }
 
   try {
     await for (final bytes in WorkerFrames(inStream)) {
+      // Files that a next build writes are later (see [SummaryByteCache]).
+      // ignore: no_wall_clock_in_actions
+      final DateTime arrival = sandbox.sentAfter ?? DateTime.now();
       final request = WorkerRequest.read(bytes);
       if (request.cancel) {
         continue;
@@ -258,12 +268,12 @@ Future<void> runPersistentWorker(
       final outputBuf = StringBuffer();
       int exitCode = _failed;
       if (startupError != null) {
-        (output ?? stdout).add(
+        answer(
           WorkerResponse(
             exitCode: _usage,
             output: '$startupError\n',
             requestId: request.requestId,
-          ).write(),
+          ),
         );
         await (output ?? stdout).flush();
         continue;
@@ -289,7 +299,7 @@ Future<void> runPersistentWorker(
           if (disableCache) {
             provider = PhysicalResourceProvider.INSTANCE;
           } else {
-            summaryCache.beginRequest(request.inputs);
+            summaryCache.beginRequest(request.inputs, arrival: arrival);
             beganSummaryRequest = true;
             provider = SummaryCachingResourceProvider(
               PhysicalResourceProvider.INSTANCE,
@@ -309,6 +319,7 @@ Future<void> runPersistentWorker(
             inputDigests: inputDigests,
             timing: requestTiming,
             shortDir: shortDir,
+            summaries: disableCache ? null : summaryCache,
           );
         } finally {
           _inRequest = previousInRequest;
@@ -340,12 +351,12 @@ Future<void> runPersistentWorker(
         }
         stderr.writeln(requestTiming.line());
       }
-      (output ?? stdout).add(
+      answer(
         WorkerResponse(
           exitCode: exitCode,
           output: outputBuf.toString(),
           requestId: request.requestId,
-        ).write(),
+        ),
       );
       await (output ?? stdout).flush();
       if (effectiveIdleDelay > Duration.zero) {
@@ -388,6 +399,11 @@ String timingSubject(List<String> args) {
 /// Drops transient byte caches during worker idle windows without closing active
 /// analysis sessions, then compacts the heap so the pages they held go back to
 /// the system ([compactHeap]).
+///
+/// The latest recorded summary stays: it is small beside the session of its
+/// package, and without it the next edit of a body links the package again. The
+/// summary worker of a large package is idle for longer than the delay while
+/// the package is still being linted.
 void _trimIdleCaches(
   SummaryByteCache summaryCache,
   AnalysisCache? analysisCache, {
@@ -395,7 +411,10 @@ void _trimIdleCaches(
 }) {
   summaryCache.clear();
   if (analysisCache != null) {
-    analysisCache.summaryRecords.trimTo(0);
+    final int records = analysisCache.summaryRecords.trimToLatest();
+    if (report && records > 0) {
+      stderr.writeln('idle-trim: recorded summaries dropped: $records');
+    }
     analysisCache.summarizeMemo.clear();
     if (analysisCache.store.disk != null) {
       analysisCache.store.evictCold();
@@ -405,6 +424,10 @@ void _trimIdleCaches(
 }
 
 /// Evicts caches and stale open sessions when RSS exceeds `--analysis-max-rss-mb`.
+/// The latest recorded summary stays, as in [_trimIdleCaches]. It counts as
+/// evicted all the same: a request answered from it leaves nothing else to
+/// evict, and closing the open package for that costs the next edit of a
+/// signature far more than the record holds.
 Future<void> _evictForRssPressure(
   SummaryByteCache summaryCache,
   AnalysisCache? analysisCache,
@@ -412,8 +435,9 @@ Future<void> _evictForRssPressure(
   int evictedBytes = summaryCache.totalBytes;
   summaryCache.clear();
   if (analysisCache == null) return;
-  evictedBytes += analysisCache.summaryRecords.bytes;
-  analysisCache.summaryRecords.clear();
+  final SummaryRecords records = analysisCache.summaryRecords;
+  evictedBytes += records.bytes;
+  records.trimToLatest();
   analysisCache.summarizeMemo.clear();
   if (analysisCache.store.disk != null) {
     evictedBytes += analysisCache.store.evictCold();
@@ -435,10 +459,73 @@ Future<void> _evictForRssPressure(
 /// [verifyAnalysisCacheFlag].
 const _outputFlags = ['stamp', 'out', 'digest-out', 'unused-inputs-out'];
 
+/// Runs one request with [analysisCache], if any (see [_runVerified]), or again
+/// without it when one of the dependency [summaries] it read was not what Bazel
+/// saw: then nothing of the request is kept.
+Future<int> runCachedRequest(
+  List<String> args, {
+  required StringSink outSink,
+  required StringSink errSink,
+  required fs.ResourceProvider resourceProvider,
+  AnalysisCache? analysisCache,
+  Map<String, Uint8List> inputDigests = const {},
+  WorkerTiming? timing,
+  AnalyzeShortDir? shortDir,
+  SummaryByteCache? summaries,
+}) async {
+  Future<int> request(StringSink out, StringSink err) => _runVerified(
+    args,
+    outSink: out,
+    errSink: err,
+    resourceProvider: resourceProvider,
+    analysisCache: analysisCache,
+    inputDigests: inputDigests,
+    timing: timing,
+    shortDir: shortDir,
+  );
+  if (summaries == null) {
+    return await request(outSink, errSink);
+  }
+  final out = StringBuffer();
+  final err = identical(outSink, errSink) ? out : StringBuffer();
+  void print() {
+    outSink.write(out);
+    if (!identical(out, err)) errSink.write(err);
+  }
+
+  try {
+    final int code = await request(out, err);
+    if (!summaries.isLate) {
+      print();
+      return code;
+    }
+  } on Object {
+    if (!summaries.isLate) {
+      print();
+      rethrow;
+    }
+  }
+  timing?.fact('late', 'summary');
+  // Two second guards: what read a late summary has ended without being kept,
+  // and before it wrote an output.
+  await analysisCache?.forgetRequests();
+  for (final String path in _requestOutputs(args)) {
+    if (File(path).existsSync()) File(path).deleteSync();
+  }
+  return await runSingleRequest(
+    args,
+    outSink: outSink,
+    errSink: errSink,
+    resourceProvider: PhysicalResourceProvider.INSTANCE,
+    timing: timing,
+    shortDir: shortDir ?? analysisCache?.shortDir,
+  );
+}
+
 /// Runs one request with [analysisCache]. With the cache's `verify` on, runs
 /// it a second time without the cache and fails it, naming what differs,
 /// unless both runs exit the same, print the same and write the same bytes.
-Future<int> runCachedRequest(
+Future<int> _runVerified(
   List<String> args, {
   required StringSink outSink,
   required StringSink errSink,
@@ -1048,9 +1135,10 @@ Future<int> _summarize(
     sent: identity == null ? null : SentFiles(cache.inputDigests),
   );
   if (identity != null) {
-    final bool replayed = _replaySummary(args, identity.key, stageDir, noted);
-    cache.timing?.fact('replay', replayed ? 'hit' : 'miss');
-    if (replayed) return 0;
+    final String? missed = _replaySummary(args, identity.key, stageDir, noted);
+    cache.timing?.fact('replay', missed == null ? 'hit' : 'miss');
+    if (missed == null) return 0;
+    cache.timing?.fact('missed', missed);
     final AnalysisSessions? sessions = cache.cache?.sessions;
     if (sessions != null &&
         args.all('source').length + args.all('dep-source').length >=
@@ -1403,14 +1491,21 @@ Future<int> _summarizeFromSession(
   _RequestCache cache,
 ) {
   final Map<String, Uint8List> digests = cache.inputDigests;
-  if (cache.cache == null || digests.isEmpty) return null;
-  if (digests.values.any((d) => d.isEmpty)) return null;
-  if (args.all('dep-dir').isNotEmpty) return null;
+  if (cache.cache == null) return null;
+  ({String key, Set<String> sources})? none(String why) {
+    cache.timing?.fact('record', why);
+    return null;
+  }
+
+  if (digests.isEmpty || digests.values.any((d) => d.isEmpty)) {
+    return none('no-digest');
+  }
+  if (args.all('dep-dir').isNotEmpty) return none('dep-dir');
   final sources = <String>{
     for (final String f in args.all('stage-from')) _absNorm(f),
     for (final String f in args.all('dep-from')) _absNorm(f),
   };
-  if (!sources.every(digests.containsKey)) return null;
+  if (!sources.every(digests.containsKey)) return none('no-digest');
   final String key = summaryIdentityKey(
     cwd: Directory.current.path,
     rawArgs: rawArgs,
@@ -1488,8 +1583,9 @@ final Uint8List _hexDigits = ascii.encode('0123456789abcdef');
 /// Writes what the recorded request of the same identity wrote, when every
 /// source whose digest changed since is one of the package's own and has the
 /// API signature recorded for it. Leaves [stageDir] existing and empty, as
-/// a request that stages does.
-bool _replaySummary(
+/// a request that stages does. Returns null then, and otherwise why it cannot,
+/// as the timing line names it.
+String? _replaySummary(
   AnalyzerArgs args,
   String key,
   String stageDir,
@@ -1497,7 +1593,7 @@ bool _replaySummary(
 ) {
   final AnalysisCache analysisCache = cache.cache!;
   final SummaryRecord? record = analysisCache.summaryRecords.get(key);
-  if (record == null) return false;
+  if (record == null) return 'no-record';
   final Map<String, Uint8List> digests = cache.inputDigests;
   final SentFiles sent = cache.sent!;
   final List<String> inputs = args.all('stage-from');
@@ -1506,25 +1602,25 @@ bool _replaySummary(
     for (final String f in inputs) _absNorm(f),
     for (final String f in args.all('dep-from')) _absNorm(f),
   ];
-  if (allInputs.length != record.sources.length) return false;
+  if (allInputs.length != record.sources.length) return 'sources';
   final updated = <String, ({Uint8List digest, Uint8List api})>{};
   for (var i = 0; i < allInputs.length; i++) {
     final String from = allInputs[i];
     final ({Uint8List digest, Uint8List api})? was = record.sources[from];
-    if (was == null) return false;
+    if (was == null) return 'sources';
     final Uint8List now = digests[from]!;
     if (_sameDigest(was.digest, now)) continue;
     // A dependency source has no `--uri` to place it in its package.
-    if (i >= inputs.length || i >= uris.length) return false;
+    if (i >= inputs.length || i >= uris.length) return 'dep-source';
     final Uint8List? api = _fileApiSignature(from, uris[i], args, sent);
-    if (api == null || !_sameDigest(api, was.api)) return false;
+    if (api == null || !_sameDigest(api, was.api)) return 'api';
     updated[from] = (digest: now, api: api);
   }
   final String? digestOut = args.optional('digest-out');
   final String? unusedOut = args.optional('unused-inputs-out');
   if ((digestOut != null && record.digest == null) ||
       (unusedOut != null && record.unused == null)) {
-    return false;
+    return 'outputs';
   }
   Directory(stageDir).createSync(recursive: true);
   _emptyDirectory(stageDir);
@@ -1533,7 +1629,7 @@ bool _replaySummary(
   if (unusedOut != null) File(unusedOut).writeAsStringSync(record.unused!);
   if (_readAsSent(cache)) record.sources.addAll(updated);
   cache.timing?.fact('changed', updated.length);
-  return true;
+  return null;
 }
 
 /// Records what the summarize request just wrote, with the analyzer's API
@@ -1544,7 +1640,8 @@ void _recordSummary(
   Map<String, Uint8List> byStaged,
   _RequestCache cache,
 ) {
-  if (!_readAsSent(cache)) return;
+  void outcome(String what) => cache.timing?.fact('record', what);
+  if (!_readAsSent(cache)) return outcome('late');
   final String packagesDir = p.dirname(
     p.normalize(p.absolute(args.single('packages'))),
   );
@@ -1556,19 +1653,19 @@ void _recordSummary(
     ...args.all('stage-from'),
     ...args.all('dep-from'),
   ];
-  if (staged.length != inputs.length) return;
+  if (staged.length != inputs.length) return outcome('sources');
   final sources = <String, ({Uint8List digest, Uint8List api})>{};
   for (var i = 0; i < staged.length; i++) {
     final Uint8List? api =
         byStaged[_normalizeSummarizeSource(staged[i], packagesDir)];
     final Uint8List? digest = cache.inputDigests[_absNorm(inputs[i])];
-    if (api == null || digest == null) return;
+    if (api == null || digest == null) return outcome('sources');
     sources[_absNorm(inputs[i])] = (digest: digest, api: api);
   }
   String? read(String? path) => path != null && File(path).existsSync()
       ? File(path).readAsStringSync()
       : null;
-  cache.cache!.summaryRecords.put(
+  final bool kept = cache.cache!.summaryRecords.put(
     key,
     SummaryRecord(
       sources: sources,
@@ -1577,6 +1674,8 @@ void _recordSummary(
       unused: read(args.optional('unused-inputs-out')),
     ),
   );
+  outcome(kept ? 'kept' : 'too-large');
+  cache.timing?.fact('records', cache.cache!.summaryRecords.length);
 }
 
 /// The API signature of the source at [path], whose library URI is [uri],
@@ -1981,6 +2080,7 @@ typedef _SummaryOpened = ({
         librarySummaryPaths: summaryPaths,
         withFineDependencies: true,
       ),
+      boundedProvider,
       [sdkSummaryPath, ...summaryPaths],
     );
     _giveSummaryManifests(driver);
@@ -2004,6 +2104,7 @@ typedef _SummaryOpened = ({
 /// [open] gives a collection of its own to build them in.
 Map<Uri, LibraryManifestHandle> _buildManifestsApart(
   AnalysisContextCollectionImpl Function() open,
+  BoundedResourceProvider provider,
   List<String> paths,
 ) {
   final AnalysisContextCollectionImpl apart = open();
@@ -2011,7 +2112,7 @@ Map<Uri, LibraryManifestHandle> _buildManifestsApart(
     final AnalysisDriver driver = apart.contexts.single.driver;
     _indexClassHierarchy(driver);
     final manifests = BundleManifests(
-      uris: _bundleLibraryUris(paths),
+      uris: _bundleLibraryUris(provider, paths),
       store: null,
     )..attach(driver.libraryContext.elementFactory);
     return manifests.handles;
@@ -2141,7 +2242,13 @@ Future<int> _finishStagedSummary(
     dispose: dispose,
   );
   File(args.single('out')).writeAsBytesSync(bytes);
-  if (apiSignatures != null) onApiSignatures?.call(apiSignatures);
+  if (onApiSignatures != null) {
+    if (apiSignatures != null) {
+      onApiSignatures(apiSignatures);
+    } else {
+      cache.timing?.fact('record', store == null ? 'no-store' : 'no-unused');
+    }
+  }
   if (store != null) {
     cache.timing
       ?..fact('mode', 'summarize')
@@ -3824,6 +3931,7 @@ Set<Uri> _changedLibraries(
 ) {
   final _LibraryDigests was = session.libraryDigests;
   final _LibraryDigests digests = _readLibraryDigests(
+    session.opened.provider,
     was.files.keys,
     known: {
       for (final MapEntry(key: path, value: lines) in was.files.entries)
@@ -3854,19 +3962,20 @@ typedef _LibraryDigests = ({
 /// The digests of [args]' `--summary-digest` files, which only fine-grained
 /// dependencies read.
 _LibraryDigests _sessionLibraryDigests(AnalyzerArgs args, _Opened opened) =>
-    _readLibraryDigests([
+    _readLibraryDigests(opened.provider, [
       if (opened.context.driver.withFineDependencies)
         for (final String path in args.all('summary-digest')) _absNorm(path),
     ]);
 
 /// Reads the digest files at [paths], but those [known] already.
 _LibraryDigests _readLibraryDigests(
+  BoundedResourceProvider provider,
   Iterable<String> paths, {
   Map<String, Map<String, String>> known = const {},
 }) {
   final files = <String, Map<String, String>>{};
   for (final path in paths) {
-    files[path] = known[path] ?? _parseLibraryDigests(path);
+    files[path] = known[path] ?? _parseLibraryDigests(provider, path);
   }
   return (
     of: {for (final Map<String, String> digests in files.values) ...digests},
@@ -3874,11 +3983,15 @@ _LibraryDigests _readLibraryDigests(
   );
 }
 
-Map<String, String> _parseLibraryDigests(String path) {
+Map<String, String> _parseLibraryDigests(
+  BoundedResourceProvider provider,
+  String path,
+) {
   final digests = <String, String>{};
   final String text;
   try {
-    text = File(path).readAsStringSync();
+    // Past the bounds, as a summary is read.
+    text = provider._delegate.getFile(path).readAsStringSync();
   } on Object {
     // Its libraries have no known digest, so they count as changed.
     return digests;
@@ -4226,7 +4339,7 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
             now: now,
           );
     }
-    final List<Uri> uris = _bundleLibraryUris([
+    final List<Uri> uris = _bundleLibraryUris(boundedProvider, [
       sdkSummaryPath,
       ...summaryPaths,
     ]);
@@ -4241,12 +4354,15 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
   return collection;
 }
 
-List<Uri> _bundleLibraryUris(List<String> paths) => [
-  for (final String path in paths)
-    for (final library in PackageBundleReader(
-      File(path).readAsBytesSync(),
-    ).libraries)
-      Uri.parse(library.uriStr),
+List<Uri> _bundleLibraryUris(
+  BoundedResourceProvider provider,
+  List<String> paths,
+) => [
+  for (final PackageBundleReader bundle in _readSummaryBundles(
+    provider,
+    paths,
+  ).values)
+    for (final library in bundle.libraries) Uri.parse(library.uriStr),
 ];
 
 /// Gives the libraries [driver] reads from summary bundles (the SDK's and
@@ -5532,6 +5648,17 @@ final class _CachedSumEntry {
 ///
 /// Never caches `.dart`, `.yaml`, or `.json` files: those always go directly to
 /// `PhysicalResourceProvider.INSTANCE`.
+///
+/// It is where a worker reads the summaries and digest files of dependencies,
+/// so here it finds out whether they are what Bazel saw (see [isOutputAsSent]):
+/// a worker may go on with a request that Bazel gave up while the next build
+/// writes them again. What is kept of a request is found again by the digests
+/// that Bazel sent, so one that read another summary must keep nothing. Its
+/// reading ends with a [LateSummaryException], before anything is linked with
+/// that summary and stored.
+///
+/// A summary in an external repository is taken as it is: a fetched one, that
+/// nobody writes again, and to hash the SDK's would cost more than most requests.
 final class SummaryByteCache {
   SummaryByteCache({
     int? maxCacheBytes,
@@ -5563,6 +5690,16 @@ final class SummaryByteCache {
   final Map<String, Uint8List> _currentInputDigests = <String, Uint8List>{};
   int _totalBytes = 0;
 
+  /// The path Bazel gave each summary of the request, by its absolute one.
+  final Map<String, String> _sentPaths = {};
+
+  /// When the request arrived; null to take every summary as it is.
+  DateTime? _arrival;
+
+  /// Whether the request read a summary that is not what Bazel saw.
+  bool get isLate => _isLate;
+  bool _isLate = false;
+
   int get totalBytes => _totalBytes;
   int get entryCount => _entries.length;
 
@@ -5571,17 +5708,37 @@ final class SummaryByteCache {
       ? bytes
       : Uint8List.fromList(bytes);
 
-  void beginRequest(Map<String, Uint8List> requestInputs) {
-    _currentInputDigests.clear();
+  void beginRequest(Map<String, Uint8List> requestInputs, {DateTime? arrival}) {
+    endRequest();
+    _arrival = arrival;
     for (final MapEntry<String, Uint8List> entry in requestInputs.entries) {
-      if (entry.key.endsWith('.sum') && entry.value.isNotEmpty) {
-        _currentInputDigests[_absNorm(entry.key)] = _unpin(entry.value);
+      if (_isSummaryFile(entry.key) && entry.value.isNotEmpty) {
+        final String path = _absNorm(entry.key);
+        _currentInputDigests[path] = _unpin(entry.value);
+        _sentPaths[path] = entry.key;
       }
     }
   }
 
   /// Releases per-request input digest mappings once the request completes.
-  void endRequest() => _currentInputDigests.clear();
+  void endRequest() {
+    _currentInputDigests.clear();
+    _sentPaths.clear();
+    _arrival = null;
+    _isLate = false;
+  }
+
+  /// Refuses [bytes], just read from [path], unless they are what Bazel saw.
+  void _check(String path, Uint8List bytes) {
+    final DateTime? arrival = _arrival;
+    final String? sent = _sentPaths[path];
+    if (arrival == null || sent == null || sent.startsWith('external/')) return;
+    if (isOutputAsSent(sent, _currentInputDigests[path], bytes, arrival)) {
+      return;
+    }
+    _isLate = true;
+    throw LateSummaryException(path);
+  }
 
   /// Evicts all cached summary bytes and per-request digests.
   void clear() {
@@ -5598,6 +5755,8 @@ final class SummaryByteCache {
   /// The bytes of the summary at the normalized absolute [path], kept while
   /// the request gives it the digest it had; [read] reads the file.
   Uint8List readPath(String path, Uint8List Function() read) {
+    // Somebody may have caught the first exception and gone on.
+    if (_isLate) throw LateSummaryException(path);
     final Uint8List? reqDigest = _currentInputDigests[path];
     final bool hasReqDigest = reqDigest != null && reqDigest.isNotEmpty;
     final _CachedSumEntry? existing = _entries.remove(path);
@@ -5615,7 +5774,16 @@ final class SummaryByteCache {
       _totalBytes -= existing.bytes.length;
     }
 
-    final Uint8List bytes = _unpin(read());
+    final Uint8List bytes;
+    try {
+      bytes = _unpin(read());
+    } on Object {
+      // Bazel removes an output before it is written again.
+      if (_arrival == null || !_sentPaths.containsKey(path)) rethrow;
+      _isLate = true;
+      throw LateSummaryException(path);
+    }
+    _check(path, bytes);
     if (bytes.length <= maxCacheBytes) {
       while (_totalBytes + bytes.length > maxCacheBytes &&
           _entries.isNotEmpty) {
@@ -5641,10 +5809,25 @@ final class SummaryByteCache {
   }
 }
 
-/// Wraps [PhysicalResourceProvider.INSTANCE] to intercept `readAsBytesSync()`
-/// on `.sum` files only. All `.dart` sources, `analysis_options.yaml`, and
-/// `package_config.json` files return the underlying physical `fs.File`
-/// directly with zero cross-request caching.
+/// Whether [path] is a dependency's summary, or the file of its libraries'
+/// digests.
+bool _isSummaryFile(String path) =>
+    path.endsWith('.sum') || path.endsWith('.digest');
+
+/// A request read a summary that is not what Bazel saw (see [SummaryByteCache]).
+final class LateSummaryException implements Exception {
+  LateSummaryException(this.path);
+
+  final String path;
+
+  @override
+  String toString() => 'the summary $path was written again during the request';
+}
+
+/// Wraps [PhysicalResourceProvider.INSTANCE] to intercept the reading of
+/// summaries (`.sum`) and their digest files only. All `.dart` sources,
+/// `analysis_options.yaml`, and `package_config.json` files return the
+/// underlying physical `fs.File` directly with zero cross-request caching.
 final class SummaryCachingResourceProvider implements fs.ResourceProvider {
   const SummaryCachingResourceProvider(this._delegate, this._cache);
 
@@ -5657,7 +5840,7 @@ final class SummaryCachingResourceProvider implements fs.ResourceProvider {
   @override
   fs.File getFile(String path) {
     final fs.File file = _delegate.getFile(path);
-    if (path.endsWith('.sum')) {
+    if (_isSummaryFile(path)) {
       return _CachedSummaryFile(file, _cache);
     }
     return file;
@@ -5717,7 +5900,7 @@ final class _CachedSummaryFile implements fs.File {
   bool isOrContains(String path) => _delegate.isOrContains(path);
 
   @override
-  String readAsStringSync() => _delegate.readAsStringSync();
+  String readAsStringSync() => utf8.decode(readAsBytesSync());
 
   @override
   fs.File renameSync(String newPath) => _delegate.renameSync(newPath);

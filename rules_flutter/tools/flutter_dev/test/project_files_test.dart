@@ -7,6 +7,10 @@ import 'package:rules_dart_ide/rules_dart_ide.dart'
     show BuildOutputs, GeneratedSource, workspacePath;
 import 'package:test/test.dart';
 
+/// [path] as this system writes it: the tool gives `\` on Windows, also where a test joined with `/`.
+String _host(String path) =>
+    Platform.isWindows ? path.replaceAll('/', r'\') : path;
+
 void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('project_files_test'));
@@ -332,7 +336,7 @@ dev_dependencies:
           skip: const <String>{},
           state: state,
         );
-        expect(Link('$ws/lib/a.dart').targetSync(), '$out/a.dart');
+        expect(Link('$ws/lib/a.dart').targetSync(), _host('$out/a.dart'));
         expect(File('$ws/lib/sub/b.dart').readAsStringSync(), '// b.dart');
         expect(state.links, <String>['lib/a.dart', 'lib/sub/b.dart']);
         state.save();
@@ -526,19 +530,19 @@ dev_dependencies:
       final rootPkgDir = '$projectDir/.dart_tool/flutter_dev/packages/ext_root';
       expect(
         Link('$rootPkgDir/pubspec.yaml').targetSync(),
-        '$outputBase/external/ext_root+/pubspec.yaml',
+        _host('$outputBase/external/ext_root+/pubspec.yaml'),
       );
       expect(
         Link('$rootPkgDir/lib/ext_root.dart').targetSync(),
-        '$outputBase/external/ext_root+/lib/ext_root.dart',
+        _host('$outputBase/external/ext_root+/lib/ext_root.dart'),
       );
       expect(
         Link('$rootPkgDir/lib/widgets').targetSync(),
-        '$outputBase/external/ext_root+/lib/widgets',
+        _host('$outputBase/external/ext_root+/lib/widgets'),
       );
       expect(
         Link('$rootPkgDir/lib/gen.dart').targetSync(),
-        '$execRoot/$top/external/ext_root+/lib/gen.dart',
+        _host('$execRoot/$top/external/ext_root+/lib/gen.dart'),
       );
       expect(
         FileSystemEntity.typeSync(
@@ -553,11 +557,11 @@ dev_dependencies:
       final subPkgDir = '$projectDir/.dart_tool/flutter_dev/packages/ext_sub';
       expect(
         Link('$subPkgDir/lib/ext_sub.dart').targetSync(),
-        '$outputBase/external/ext_mod+/sub/pkg/lib/ext_sub.dart',
+        _host('$outputBase/external/ext_mod+/sub/pkg/lib/ext_sub.dart'),
       );
       expect(
         Link('$subPkgDir/lib/src/sub_gen.dart').targetSync(),
-        '$execRoot/$top/external/ext_mod+/sub/pkg/lib/src/sub_gen.dart',
+        _host('$execRoot/$top/external/ext_mod+/sub/pkg/lib/src/sub_gen.dart'),
       );
       expect(
         FileSystemEntity.typeSync(
@@ -651,11 +655,11 @@ dev_dependencies:
       );
       expect(
         Link('$pkgDir/lib/sub/b.dart').targetSync(),
-        '$outputBase/external/ext+/lib/sub/b.dart',
+        _host('$outputBase/external/ext+/lib/sub/b.dart'),
       );
       expect(
         Link('$pkgDir/lib/sub/gen2.dart').targetSync(),
-        '$execRoot/$top/external/ext+/lib/sub/gen2.dart',
+        _host('$execRoot/$top/external/ext+/lib/sub/gen2.dart'),
       );
       expect(
         File('$pkgDir/lib/a.dart').statSync().modified,
@@ -777,7 +781,7 @@ dev_dependencies:
       expect(overrides.keys, unorderedEquals(<String>['ext', 'gen_only']));
       expect(
         Link('$pkgDir/lib/gen.dart').targetSync(),
-        '$execRoot/$top/external/ext+/lib/gen.dart',
+        _host('$execRoot/$top/external/ext+/lib/gen.dart'),
       );
       expect(
         File('$pkgDir/lib/gen.dart').readAsStringSync(),
@@ -796,7 +800,7 @@ dev_dependencies:
         Link(
           '$projectDir/.dart_tool/flutter_dev/packages/gen_only/lib/only.dart',
         ).targetSync(),
-        '$execRoot/$top/external/gen_only+/lib/only.dart',
+        _host('$execRoot/$top/external/gen_only+/lib/only.dart'),
       );
     });
   });
@@ -888,9 +892,9 @@ dev_dependencies:
         },
       );
       expect(roots, <String, String>{
-        'pkg_a': pkgA,
-        'nested_pkg': pkgNested,
-        'cycle_a': pkgCycle,
+        'pkg_a': _host(pkgA),
+        'nested_pkg': _host(pkgNested),
+        'cycle_a': _host(pkgCycle),
       });
 
       // Fallback without pathPackages still resolves hub spokes via pubspec.yaml symlink.

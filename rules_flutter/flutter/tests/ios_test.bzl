@@ -292,6 +292,12 @@ def _ios_xcframework_surface_test_impl(ctx):
     env = unittest.begin(ctx)
     asserts.equals(env, ctx.attr.expected_kinds, ctx.attr.actual_kinds)
     asserts.equals(env, ctx.attr.expected_application, ctx.attr.actual_application)
+    asserts.equals(
+        env,
+        ctx.attr.expected_engine,
+        ctx.attr.actual_engine,
+        "the slices are release AOT code in every configuration, so the engine must be the release one, not a select",
+    )
     asserts.equals(env, [], ctx.attr.visibility_problems, "internal targets must be private and manual")
     return unittest.end(env)
 
@@ -299,8 +305,10 @@ _ios_xcframework_surface_test = unittest.make(
     _ios_xcframework_surface_test_impl,
     attrs = {
         "actual_application": attr.string(mandatory = True),
+        "actual_engine": attr.string(mandatory = True),
         "actual_kinds": attr.string_dict(mandatory = True),
         "expected_application": attr.string(mandatory = True),
+        "expected_engine": attr.string(mandatory = True),
         "expected_kinds": attr.string_dict(mandatory = True),
         "visibility_problems": attr.string_list(mandatory = True),
     },
@@ -563,8 +571,10 @@ def _bundling_tests(name):
     _ios_xcframework_surface_test(
         name = name + "_ios_xcframeworks_surface",
         actual_application = str(after_xcframework[xcframework_name]["application"]),
+        actual_engine = str(after_xcframework[xcframework_name]["engine"]),
         actual_kinds = created_xcframework,
         expected_application = ":" + name + "_fake_release_app",
+        expected_engine = str(Label("@flutter_ios_engine//:Flutter_xcframework")),
         expected_kinds = {
             xcframework_name: "flutter_ios_xcframework",
             "__%s_device_app_framework" % xcframework_name: "flutter_ios_framework",

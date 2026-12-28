@@ -6,6 +6,8 @@ Output format depends on the target platform:
 - macOS/iOS: Mach-O dylib (App.framework/App) via --snapshot_kind=app-aot-macho-dylib
 """
 
+load("//flutter/private:aot_memory.bzl", "gen_snapshot_resource_set")
+
 visibility(["//flutter/..."])
 
 def _flutter_aot_action(ctx, gen_snapshot, kernel_dill, output, spec):
@@ -20,7 +22,8 @@ def _flutter_aot_action(ctx, gen_snapshot, kernel_dill, output, spec):
             `--snapshot_kind=` value), `output_flag` (the output flag name),
             `strip` (whether to pass `--strip`), `extra_flags` (additional
             gen_snapshot flags), `extra_outputs` (additional output Files),
-            `mnemonic` (the action mnemonic).
+            `mnemonic` (the action mnemonic), `source_count` (the number of
+            Dart sources behind the kernel, for the memory it books).
     """
     args = ctx.actions.args()
     args.add("--deterministic")
@@ -42,6 +45,7 @@ def _flutter_aot_action(ctx, gen_snapshot, kernel_dill, output, spec):
         outputs = [output] + spec.extra_outputs,
         mnemonic = spec.mnemonic,
         progress_message = "AOT compiling Flutter %s %s" % (spec.snapshot_kind, ctx.label),
+        resource_set = gen_snapshot_resource_set(spec.source_count),
         toolchain = None,
     )
 
@@ -204,7 +208,7 @@ def _classify_gen_snapshot_entry(label, entry, parts, value):
         fail("%s: extra_gen_snapshot_options %r %s" % (label, entry, _GEN_SNAPSHOT_DEDICATED[base]))
     if base in _GEN_SNAPSHOT_UINT_OPTIONS:
         if not _is_gen_snapshot_uint(value):
-            fail("%s: extra_gen_snapshot_options %r needs `--%s=<bytes>` with a plain integer value" % (label, entry, base))
+            fail("%s: extra_gen_snapshot_options %r needs a plain integer value: `--%s=<integer>`" % (label, entry, base))
         return struct(kind = "keep", flag = "--" + base + "=" + value, obfuscate = False, dwarf = False)
     if base in _GEN_SNAPSHOT_BARE_OPTIONS:
         if value != None:
@@ -469,13 +473,14 @@ def is_android_arm(flutter_sdk_info):
     """
     return flutter_sdk_info.target_os == "android" and flutter_sdk_info.target_arch == "arm"
 
-def flutter_aot_elf_action(ctx, gen_snapshot, kernel_dill, output, strip = True, extra_flags = [], extra_outputs = [], android_arm = False):
+def flutter_aot_elf_action(ctx, gen_snapshot, kernel_dill, source_count, output, strip = True, extra_flags = [], extra_outputs = [], android_arm = False):
     """AOT compile to ELF shared library. Used for Android, Linux, Windows.
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
         gen_snapshot: gen_snapshot executable File that performs the compilation.
         kernel_dill: Kernel .dill input File to compile.
+        source_count: How many Dart sources the kernel was compiled from.
         output: Output ELF shared library File, passed to gen_snapshot as `--elf`.
         strip: Whether to pass `--strip` to gen_snapshot. Defaults to True.
         extra_flags: Additional gen_snapshot flags appended before the kernel input. Defaults to none.
@@ -494,6 +499,7 @@ def flutter_aot_elf_action(ctx, gen_snapshot, kernel_dill, output, strip = True,
             extra_flags = (_ANDROID_ARM_FLAGS if android_arm else []) + extra_flags,
             extra_outputs = extra_outputs,
             mnemonic = "FlutterAotElf",
+            source_count = source_count,
         ),
     )
 
@@ -525,6 +531,7 @@ def flutter_aot_macho_action(
         ctx,
         gen_snapshot,
         kernel_dill,
+        source_count,
         output,
         macho,
         strip = True,
@@ -536,6 +543,7 @@ def flutter_aot_macho_action(
         ctx: The rule context of the rule implementation that calls this helper.
         gen_snapshot: gen_snapshot executable File.
         kernel_dill: Kernel .dill input.
+        source_count: How many Dart sources the kernel was compiled from.
         output: Output dylib File.
         macho: Mach-O naming options from `macho_snapshot_options`.
         strip: Whether to strip debug symbols.
@@ -564,5 +572,6 @@ def flutter_aot_macho_action(
             extra_flags = macho_flags,
             extra_outputs = macho_outputs,
             mnemonic = "FlutterAotMacho",
+            source_count = source_count,
         ),
     )

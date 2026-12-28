@@ -926,6 +926,10 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   `flutter: sdk: flutter` under `dependencies:`, excludes `l10n.yaml` generated
   outputs, and skips `integration_test/` with a notice naming
   `flutter_integration_test`. `off` or `false` switches it off again below.
+  A new `flutter_application` is tagged `manual`, because a build of it without
+  `-c dbg` compiles the whole app for release: `bazel test //...` passes over
+  it, so build the app by name where you want that check. The tags of a target
+  that is already there never change.
 
 - **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
   a directory and below (`flutter_test`, `dart_test`, or empty to restore the
@@ -1775,11 +1779,15 @@ Both run as persistent workers that keep state between requests:
   (`--analysis-session-min-files=N`) open between builds, so a body edit in a
   20,000-file package is checked in about a quarter of a second, within
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
-  and 1,600 more per package), and writes a package's summary again only
-  when an edit changed its API; the summary worker keeps such a package
-  open the same way. The analyze worker does not keep a package open that has
-  files of its own in a directory an `analyzer: exclude:` names without `/**`
-  (`lib/gen`, `**/gen`), as an edit can change which of them are reported:
+  and 1,600 more per package). It writes a package's summary again only when an
+  edit changed its API or when it no longer has the record of the last one:
+  after 45 seconds without a request, or over its memory limit, a worker keeps
+  only its newest record, and the next edit of a small package may reach another
+  worker of the pool, which has none. The summary worker keeps a package of
+  1,024 or more files open the same way. The analyze worker does not keep a
+  package open that has files of its own in a directory an `analyzer: exclude:`
+  names without `/**` (`lib/gen`, `**/gen`), as an edit can change which of them
+  are reported:
   write `lib/gen/**`, which also leaves out a part there whose library is
   elsewhere. With
   `--analysis-cache-dir=<dir>` — an absolute path, or a path relative to Bazel's
@@ -1883,7 +1891,11 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   (`hit`, `new`, `swapped`, `relinked`, or `none`) and `reopen` when a kept
   session had to reopen (`inputs`, `key`, `stale`, `changed:<file>`, or
   `swap:<error>`); `replay` (`hit` or `miss`) and `memo` (`hit` or `miss`) for
-  its summary replay and summary memo caches; plus the shared cache store's
+  its summary replay and summary memo caches; `missed`, why nothing was
+  replayed (`no-record`, `api`, `sources`, `dep-source`, or `outputs`);
+  `record`, what became of the new record (`kept`, `late`, `too-large`,
+  `sources`, `no-digest`, `dep-dir`, `no-store`, or `no-unused`), and
+  `records`, how many the worker holds; plus the shared cache store's
   `hits`, `misses`, `puts`, `storeMb`, and `storeEntries`, and `rss`.
 - `format_runner` counts the `files` of a format check, how many of them it
   `remembered` as formatted, and how many the formatter `checked`.
@@ -1954,9 +1966,12 @@ its own), generated files are never checked, and targets in other repositories
 (pub packages, other Bazel modules) are left to the module that owns them.
 Options files from other repositories are refused; to share a ruleset across
 modules, `include:` it from an options file of your own and put its package in
-that `dart_analysis_options`'s `deps`. Tag a target `no-dart-analyze` to skip
+that `dart_analysis_options`'s `deps`. A `dart_test_group` or
+`flutter_test_group` has its members checked with it, `manual` ones too, but not
+on a platform where Bazel skips the group. Tag a target `no-dart-analyze` to skip
 its analysis, and `no-dart-format` to skip its format check; each tag leaves
-the other check in place. `rules_dart` does not run analyzer plugins: when a
+the other check in place. For a test group the tags go on its members; on the
+group itself they do nothing. `rules_dart` does not run analyzer plugins: when a
 governing `analysis_options.yaml` (or an included file) lists top-level
 `plugins:`, `dart_analyze` warns and writes the warning to its output file; set
 `ignore_plugins = True` on `dart_analysis_config` to hide it, or
@@ -2223,7 +2238,8 @@ the SDK, and the format check is unchanged.
 #### Checking targets `//...` does not reach
 
 The `.bazelrc` setup checks the targets a test run names, so it never reaches a
-target tagged `manual`, or a fixture that must not be built by a wildcard.
+target tagged `manual`, or a fixture that must not be built by a wildcard. The
+members of a test group are the exception: naming the group checks them.
 `dart_analysis_test` applies the same aspect to the targets it lists:
 
 ```starlark

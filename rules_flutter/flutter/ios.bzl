@@ -157,13 +157,15 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None
     - `App.xcframework` with exactly two slices, `ios-arm64/App.framework` and
       `ios-arm64_x86_64-simulator/App.framework`. Both carry an AOT snapshot;
       the simulator slice is universal arm64 + x86_64.
-    - `Flutter.xcframework`, built from the pinned iOS engine the rules already
-      select for the configuration. Its files are symlinks to that engine, not
-      copies.
+    - `Flutter.xcframework`, the pinned release iOS engine. Its files are
+      symlinks to that engine, not copies.
     - `FlutterPluginRegistrant.xcframework`, a dynamic framework linked from
       the application's generated `GeneratedPluginRegistrant.swift`.
     - One `<Plugin>.xcframework` per native iOS plugin in the application's
       transitive graph, named after the plugin's pub package.
+
+    The set is a release build whatever `-c` and
+    `--@rules_flutter//flutter:profile` say.
 
     The layout and every `Info.plist` are written by the rule, so no
     `xcodebuild -create-xcframework` runs. Drag the xcframework directories

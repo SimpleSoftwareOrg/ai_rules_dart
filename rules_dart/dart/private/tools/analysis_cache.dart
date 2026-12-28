@@ -141,8 +141,9 @@ const int defaultSessionOverheadFiles = 1600;
 const String _unlinkedSuffix = '.unlinked2';
 
 /// Bumped whenever what goes into a salt changes meaning, or entries of before
-/// must not be read: up to 3 some held a call the analyzer cannot read back.
-const String _saltFormat = 'rules_dart-analysis-cache-4';
+/// must not be read: up to 3 some held a call the analyzer cannot read back, up
+/// to 4 some could hold the findings of other sources (#1770).
+const String _saltFormat = 'rules_dart-analysis-cache-5';
 
 /// Precedes the keys of parsed units, which no salt does. Bumped whenever
 /// what they hold changes: 3 has the signatures of `api_signatures.dart`.
@@ -1682,13 +1683,16 @@ final class SummaryRecords {
     return r;
   }
 
-  void put(String key, SummaryRecord record) {
+  /// Keeps [record], unless it alone is larger than [maxBytes]; returns whether
+  /// it did.
+  bool put(String key, SummaryRecord record) {
     final SummaryRecord? old = _records.remove(key);
     if (old != null) _bytes -= old.bytes;
-    if (record.bytes > maxBytes) return;
+    if (record.bytes > maxBytes) return false;
     _records[key] = record;
     _bytes += record.bytes;
     trimTo(maxBytes);
+    return true;
   }
 
   /// Evicts least recently used records until total bytes are at most
@@ -1697,6 +1701,15 @@ final class SummaryRecords {
     while (_bytes > targetBytes && _records.isNotEmpty) {
       _bytes -= _records.remove(_records.keys.first)!.bytes;
     }
+  }
+
+  /// Evicts every record but the most recently used one; returns how many.
+  int trimToLatest() {
+    final int before = _records.length;
+    while (_records.length > 1) {
+      _bytes -= _records.remove(_records.keys.first)!.bytes;
+    }
+    return before - _records.length;
   }
 
   void clear() {
@@ -1798,6 +1811,16 @@ final class AnalysisCache {
   /// How many MB the process grows during a request before it lets go of what
   /// it loaded; `0` never does.
   final int letGoMb;
+
+  /// Drops what requests are found again by, but not the results in [store].
+  Future<void> forgetRequests() async {
+    summarizeMemo.clear();
+    librariesRead.clear();
+    summaryRecords.clear();
+    if (sessions case final AnalysisSessions open) {
+      while (await open.evictOldest()) {}
+    }
+  }
 
   /// Drops everything kept.
   Future<void> clear() async {

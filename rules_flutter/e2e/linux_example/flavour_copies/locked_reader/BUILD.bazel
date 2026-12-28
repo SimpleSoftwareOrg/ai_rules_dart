@@ -1,0 +1,13 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Folds the constant of `locked` that folds `appFlavor`.
+flutter_library(
+    name = "locked_reader",
+    package_name = "locked_reader",
+    srcs = ["lib/locked_reader.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//flavour_copies/locked",
+        "@deps//:flutter",
+    ],
+)

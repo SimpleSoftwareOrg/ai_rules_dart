@@ -5,7 +5,7 @@ load("@rules_apple//apple:versioning.bzl", "apple_bundle_version")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_shared_library.bzl", "cc_shared_library")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_analysis_test", "dart_test")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_desktop_export", "flutter_library")
 load(
     "@rules_flutter//flutter:macos.bzl",
     "MACOS_MINIMUM_OS_VERSION",
@@ -606,4 +606,11 @@ dart_analysis_test(
     size = "small",
     target_compatible_with = ["@platforms//os:macos"],
     targets = [":verify_macos_profile_app_test"],
+)
+
+# `bazel run //:export_macos` copies the app to build/, where packaging tools look.
+flutter_desktop_export(
+    name = "export_macos",
+    app = ":app",
+    tags = ["manual"],
 )

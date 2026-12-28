@@ -5,7 +5,6 @@ compilation pipeline (kernel → AOT → assets → FFI collection) used by
 flutter_application, flutter_android_bundle, and flutter_ios_application.
 """
 
-load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root")
 
@@ -13,6 +12,7 @@ load("@rules_dart//dart:utils.bzl", "collect_transitive_srcs", "derive_lib_root"
 load("@rules_dart//dart/internal:utils.bzl", "hook_errors", _COPY_TO_DIRECTORY_TOOLCHAINS = "COPY_TO_DIRECTORY_TOOLCHAINS")
 load("//flutter:providers.bzl", _resolve_exec_dart = "resolve_exec_dart", _resolve_exec_dart_vm = "resolve_exec_dart_vm", _resolve_flutter_sdk_info = "resolve_flutter_sdk_info")
 load("//flutter/private:app_entrypoint.bzl", "AGENT_DIR", "APP_SCHEME", "agent_layout_path", "app_scheme_location", "compile_kernel_package_config", "resolve_kernel_entrypoint", "synthesize_app_package")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
 load(
     "//flutter/private:flutter_compile.bzl",
     "flutter_kernel_compile_action",
@@ -530,7 +530,8 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
         inputs: What else feeds the compile, from `make_kernel_inputs`.
 
     Returns:
-        struct with kernel_dill (File) and package_config (File).
+        struct with kernel_dill (File), package_config (File) and
+        source_count (int: how many Dart sources the program has).
     """
     st = _kernel_source_inputs(ctx)
 
@@ -572,6 +573,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
     return struct(
         kernel_dill = kernel_dill,
         package_config = config_file,
+        source_count = len(st.colocate_inputs),
     )
 
 def declare_flutter_assets_dir(ctx):
@@ -1009,13 +1011,6 @@ HOST_COMPATIBLE = select({
     "//conditions:default": [Label("@platforms//:incompatible")],
 })
 
-BUILD_MODE_ATTR = {
-    "_profile_flag": attr.label(
-        doc = "The //flutter:profile build setting. Read through `flutter_build_mode`.",
-        default = Label("//flutter:profile"),
-    ),
-}
-
 def flutter_build_mode(ctx):
     """Flutter's build mode for this configuration: "debug", "profile" or "release".
 
@@ -1030,16 +1025,14 @@ def flutter_build_mode(ctx):
     Returns:
         "debug", "profile" or "release".
     """
-    compilation_mode = ctx.var["COMPILATION_MODE"]
-    if ctx.attr._profile_flag[BuildSettingInfo].value:
-        if compilation_mode != "opt":
-            fail(
-                "--@rules_flutter//flutter:profile builds Flutter's profile mode, " +
-                "which is optimized AOT code and needs -c opt (this build is -c " +
-                compilation_mode + "). Add -c opt, or drop the flag.",
-            )
-        return "profile"
-    return "debug" if compilation_mode == "dbg" else "release"
+    info = ctx.attr._build_mode[BuildModeInfo]
+    if info.profile_without_opt:
+        fail(
+            "--@rules_flutter//flutter:profile builds Flutter's profile mode, " +
+            "which is optimized AOT code and needs -c opt (this build is -c " +
+            info.bazel_mode + "). Add -c opt, or drop the flag.",
+        )
+    return info.mode
 
 # The attrs `flutter_compile_kernel` reads off its caller's `ctx`. Every rule
 # that calls it spreads this bundle wholesale rather than naming the members,

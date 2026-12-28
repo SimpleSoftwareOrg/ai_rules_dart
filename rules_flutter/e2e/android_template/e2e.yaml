@@ -29,3 +29,14 @@ commands:
         - 'io.flutter:arm64_v8a_release:1.0.0-'
         - 'lib/x86_64/libapp.so'
         - '//:app (the Dart AOT library)'
+  # The query of the README section "Building an app on purpose": if an action is renamed, it answers "none".
+  - name: the README query names the app that a wildcard compiles whole
+    run: >-
+      bazel aquery --noinclude_commandline --noinclude_artifacts
+      'mnemonic("Flutter(KernelCompile|Aot.*|Dart2.*)", deps(//... except attr("tags", "[\[ ]manual[,\]]", //...)))'
+    expect:
+      exit_code: 0
+      output_contains:
+        - 'Mnemonic: FlutterKernelCompile'
+        - 'Mnemonic: FlutterAotElf'
+        - 'Target: //:app'

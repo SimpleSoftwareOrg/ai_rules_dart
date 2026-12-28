@@ -98,3 +98,16 @@ commands:
     run: bazel build //stale_registrant:app
     expect:
       exit_code: 0
+  # Last, for it writes the app into this folder.
+  - name: bazel run copies the debug app to the folder of flutter build
+    os: [linux]
+    run: bazel run -c dbg //:export_linux
+    expect:
+      exit_code: 0
+      output_contains: build/linux/x64/debug/bundle
+  - name: bazel run copies the release app to the folder of flutter build
+    os: [linux]
+    run: bazel run -c opt //:export_linux
+    expect:
+      exit_code: 0
+      output_contains: build/linux/x64/release/bundle

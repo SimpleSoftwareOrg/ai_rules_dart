@@ -123,6 +123,21 @@ bazel run @rules_dart//dart -- run sentry_dart_plugin \
 
 If you wrap the upload in a `bazel run` `sh_binary` instead, pass `data = [":app_release_symbols"]` with `$(rootpaths :app_release_symbols)` and invoke your Sentry CLI directly without calling `bazel` inside the script. When `obfuscate = True`, also pass `--sentry-define="dart_symbol_map_path=<path/to/*.obfuscation_map.json>"` (one obfuscation map per architecture if multiple ABIs exist; filter `*.obfuscation_map.json` from the same `bazel cquery -c opt --output=files //:app_release_symbols` output), and upload R8 `mapping.txt` (`sentry-cli upload-proguard`) or web source maps (`--sentry-define=upload_source_maps=true`) when targeting Android or Web.
 
+## Decode a stack trace by hand
+
+Apps built with Flutter 3.47 or later need a newer decoder than the one inside `flutter symbolize`. Up to Flutter 3.50.4 that command ends with "Cannot locate isolate instructions section in snapshot", for stock apps too ([flutter/flutter#191879](https://github.com/flutter/flutter/issues/191879)). The `.symbols` files are right, also those of apps you have already released. Flutter 3.44 is not affected.
+
+Install the decoder once, then give it the `.symbols` file of the same build and the text of the trace, from its first line of stars on:
+
+```sh
+bazel run @rules_flutter//dart -- pub global activate native_stack_traces 0.7.3
+bazel run @rules_flutter//dart -- pub global run native_stack_traces:decode translate -d app.symbols -i stack.txt
+```
+
+A `dart` of your own does the same without `bazel run @rules_flutter//dart --`.
+
+Each platform and CPU type has its own `.symbols` file. When the `build_id` in the trace is not the one of the file, the names are wrong.
+
 ## Without `obfuscate`
 
 - Setting `split_debug_info = True` with `obfuscate = False` still extracts DWARF debug tables out of `libapp.so` / `App.framework` into `<application>.<platform>-<arch>.symbols` (`debug_info` output group). Both Firebase Crashlytics and Sentry still use those `.symbols` files to symbolize stripped native/DWARF frames with file names and line numbers.

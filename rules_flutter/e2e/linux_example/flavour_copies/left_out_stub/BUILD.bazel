@@ -1,0 +1,15 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Leaves its web library out; the stub in its place reads the app's flavor.
+flutter_library(
+    name = "left_out_stub",
+    package_name = "left_out_stub",
+    srcs = [
+        "lib/left_out_stub.dart",
+        "lib/plain.dart",
+        "lib/src/stub.dart",
+        "lib/src/web.dart",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)

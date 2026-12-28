@@ -386,6 +386,7 @@ def _macho_aot_probe_impl(ctx):
         ctx = ctx,
         gen_snapshot = ctx.file.gen_snapshot,
         kernel_dill = ctx.file.kernel_dill,
+        source_count = 1,
         output = out,
         macho = macho_snapshot_options(min_os_version = ctx.attr.min_os_version if ctx.attr.min_os_version else None),
         strip = True,

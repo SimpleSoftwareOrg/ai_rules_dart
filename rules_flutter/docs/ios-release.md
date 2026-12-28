@@ -226,7 +226,7 @@ and native frameworks (`native_deps` / `code_assets`), with stripped shipped
 binaries and matching Mach-O UUIDs. `xcarchive` packages those `.dSYM` bundles
 into `my_app_ios_release.xcarchive/dSYMs/` automatically.
 
-For Dart-level stack-trace symbolication (`flutter symbolize`), also set
+To [decode Dart stack traces](crash-symbols.md#decode-a-stack-trace-by-hand), also set
 `split_debug_info = True` (and `obfuscate = True` if obfuscating) on
 `flutter_application` and collect `--output_groups=+debug_info,obfuscation_map`.
 See [Symbols and crash reports](../README.md#symbols-and-crash-reports) for the

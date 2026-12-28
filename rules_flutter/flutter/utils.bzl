@@ -75,8 +75,8 @@ relative `"../" * depth` climb keeps working — URI resolution drops excess
 as `e2e/hello_world/custom_test_kernel.bzl` exercises.
 
 Allowed `vm_flags` (Dart VM flags before the snapshot): heap/GC sizing, each
-spelled `--name=<bytes>` with a plain integer (`--old-gen-heap-size`,
-`--new-gen-semi-initial-size`, `--new-gen-semi-max-size`,
+spelled `--name=<integer>` (`--old-gen-heap-size`,
+`--new-gen-semi-initial-size` and `--new-gen-semi-max-size` in megabytes,
 `--new-gen-garbage-threshold`, `--new-gen-growth-factor`), and bare
 diagnostics (`--enable-asserts`, `--verbose-gc`, `--concurrent-mark`,
 `--concurrent-sweep`). Anything else — notably `--packages`, `--platform`,

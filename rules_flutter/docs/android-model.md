@@ -123,7 +123,7 @@ load("@android_model//:defs.bzl", "flutter_android_app")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 
-flutter_application(name = "counter", main = "lib/main.dart", deps = [...])
+flutter_application(name = "counter", main = "lib/main.dart", tags = ["manual"], deps = [...])
 
 flutter_android_pin(name = "android_pin")
 
@@ -679,6 +679,7 @@ passes this flag automatically unless `--bazel-arg` already sets it.
 flutter_android_app(
     name = "app_release",
     application = ":counter",
+    tags = ["manual"],  # keeps `bazel test //...` from compiling the app for release
     variant = "release",
     split_per_abi = True,
 )

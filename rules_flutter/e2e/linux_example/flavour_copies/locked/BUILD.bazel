@@ -1,0 +1,14 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Writes no library digests, as a hosted package of a lock writes none.
+flutter_library(
+    name = "locked",
+    package_name = "locked",
+    srcs = [
+        "lib/locked.dart",
+        "lib/plain.dart",
+    ],
+    features = ["-_rules_dart_library_digests"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)

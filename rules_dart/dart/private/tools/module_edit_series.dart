@@ -12,6 +12,11 @@ import 'dart:math' show Random;
 /// generated: it is below [generatedRoot], where the build writes files. Every
 /// fifth uses a library of `kdep` that `kedit` may list too ([shared]). Some
 /// are not for the target, or lack a file, and are left out ([_webSources]).
+///
+/// No class extends one and implements another that disagree about the
+/// parameters of a member: a second such class over the first loses a default
+/// value in a compile from scratch, and not after an edit
+/// (https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1789).
 class EditSeries {
   EditSeries(int seed, int libraries, {this.inputsEvery = 0})
     : _random = Random(seed) {

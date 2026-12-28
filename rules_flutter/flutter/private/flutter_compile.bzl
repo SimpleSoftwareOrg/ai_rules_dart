@@ -6,7 +6,9 @@ Flutter compilation differs from vanilla Dart in that it uses:
 """
 
 load("//flutter:providers.bzl", "resolve_flutter_sdk_info")
+load("//flutter/private:aot_memory.bzl", "aot_kernel_resource_set")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME", "app_scheme_location", "unhidden_roots", "validate_filesystem_roots")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
 load(
     "//flutter/private:flutter_compile_params.bzl",
     _flutter_kernel_dills = "flutter_kernel_dills",
@@ -21,9 +23,9 @@ visibility(["//flutter/..."])
 # `--`. The Dart VM interprets every flag before the snapshot, so only flags
 # with no file, network or compilation-semantics side effects are allowed:
 #
-# - heap and GC sizing, each spelled `--name=<bytes>` with a plain integer:
-#   `old-gen-heap-size`, `new-gen-semi-initial-size`, `new-gen-semi-max-size`,
-#   `new-gen-garbage-threshold`, `new-gen-growth-factor`;
+# - heap and GC sizing, each spelled `--name=<integer>`:
+#   `old-gen-heap-size`, `new-gen-semi-initial-size`, `new-gen-semi-max-size`
+#   (all in megabytes), `new-gen-garbage-threshold`, `new-gen-growth-factor`;
 # - side-effect-free diagnostics, spelled bare: `enable-asserts`,
 #   `verbose-gc`, `concurrent-mark`, `concurrent-sweep`.
 #
@@ -185,7 +187,7 @@ def _check_vm_flags(label, vm_flags):
                 fail("%s: vm_flags %r takes no value: `%s` is a bare diagnostic flag" % (label, flag, flag))
         elif norm in _VM_FLAG_SIZES:
             if not eq or not _is_uint(value):
-                fail("%s: vm_flags %r needs `--name=<bytes>` with a plain integer value" % (label, flag))
+                fail("%s: vm_flags %r needs a plain integer value: `--name=<integer>`" % (label, flag))
         else:
             sizes = ", ".join(["--" + f for f in _VM_FLAG_SIZES])
             bare = ", ".join(["--" + f for f in _VM_FLAGS_BARE])
@@ -267,8 +269,8 @@ def _run_kernel_action(ctx, run):
             (the declared-inputs manifest), `direct_inputs` and `outputs` (from
             `_kernel_action_inputs`), `env` (the sandboxed environment),
             `dartaotruntime`, `kernel_filter_tool` and `frontend_server` (the
-            executables), `resource_set` (host-resource constraints, or None to
-            keep byte-identical actions).
+            executables), `resource_set` (the resources to book, or None for
+            Bazel's default).
     """
     run_kwargs = dict(
         executable = run.kernel_filter_tool,
@@ -298,7 +300,7 @@ FLUTTER_KERNEL_COMPILE_ATTRS = {
         executable = True,
         cfg = "exec",
     ),
-}
+} | BUILD_MODE_ATTR
 
 # Toolchains a downstream rule declares to call `flutter_kernel_compile_action`
 # (via `flutter_kernel_compile_tools`) and `compile_package_config` — the
@@ -371,10 +373,9 @@ def _add_kernel_mode_args(ctx, args, aot, defines, define_flagfiles):
         args.add("--tfa")
         args.add("--no-embed-source-text")
 
-    # Compilation mode flags: enable assertions in `-c dbg` and in non-AOT
+    # Compilation mode flags: enable assertions in debug and in non-AOT
     # compiles (such as `flutter_test` fallback compiles).
-    bazel_mode = ctx.var["COMPILATION_MODE"]
-    if bazel_mode == "dbg" or not aot:
+    if not aot or is_debug_build(ctx):
         args.add("--enable-asserts")
 
     # Flagfiles first, so a `-D` of the same key (the target's `defines`, the global flag) wins.
@@ -594,9 +595,10 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills, 
         dills: The struct from `flutter_kernel_dills`: the precompiled dills
             the compile builds on, if any.
         resource_set: Optional value passed to
-            `ctx.actions.run(resource_set = ...)` constraining the compile
-            action's host resources. Unset by default, so existing callers
-            keep byte-identical actions.
+            `ctx.actions.run(resource_set = ...)`: the CPU and memory that
+            Bazel counts for the compile. By default an AOT compile books
+            400 MB and 0.3 MB per input, and any other has Bazel's own
+            default.
     """
     _check_kernel_request(ctx, sources, options)
 
@@ -676,5 +678,5 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills, 
         dartaotruntime = tools.dartaotruntime,
         kernel_filter_tool = tools.kernel_filter_tool,
         frontend_server = tools.frontend_server,
-        resource_set = resource_set,
+        resource_set = resource_set or (aot_kernel_resource_set if options.aot else None),
     ))
