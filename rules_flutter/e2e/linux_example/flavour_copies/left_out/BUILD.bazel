@@ -1,0 +1,17 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Leaves its web library out, and uses nothing that reads the environment.
+flutter_library(
+    name = "left_out",
+    package_name = "left_out",
+    srcs = [
+        "lib/left_out.dart",
+        "lib/src/stub.dart",
+        "lib/src/web.dart",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//flavour_copies/left_out_stub",
+        "@deps//:flutter",
+    ],
+)

@@ -136,25 +136,82 @@ class EnvReads {
   }
 
   /// Writes the record `--output-env-record` names: a JSON object with
-  /// `all` and `read`, each key read with its value, null for none; with
-  /// `exports`, when the module has no library digests; and with `uses`: by
-  /// the outline of a dependency module whose library digests are no inputs,
-  /// the import URI of each of its libraries the compile used. The compile
-  /// used all of such a module that has no entry.
+  /// `version` ([envRecordVersion]), `all` and `read`, each key read with its
+  /// value, null for none; with `exports`, when the module has no library
+  /// digests; and with `uses`: by the outline of a dependency module whose
+  /// library digests are no inputs, the import URI of each of its libraries
+  /// the compile used. The compile used all of such a module that has no
+  /// entry. A module that leaves libraries out has [unused]: the inputs its
+  /// unused-inputs list does not name, though no flavour changes the module
+  /// through them.
   void write(
     String path, {
     ModuleExports? exports,
     Map<String, Set<String>> uses = const {},
+    List<String>? unused,
   }) {
     final List<String> keys = read.keys.toList()..sort();
     File(path).writeAsStringSync(
       '${jsonEncode({
+        'version': envRecordVersion,
         'all': all,
         'read': {for (final String key in keys) key: read[key]},
         'exports': ?exports,
         if (uses.isNotEmpty) 'uses': {for (final String outline in uses.keys.toList()..sort()) outline: uses[outline]!.toList()..sort()},
+        'unused': ?unused,
       })}\n',
     );
+  }
+}
+
+/// The format of the record of the environment. A change of what a field
+/// means changes it: a fix-up copies only by a record of this format.
+const envRecordVersion = 1;
+
+/// A record [EnvReads.write] wrote.
+typedef _EnvRecord = ({
+  bool all,
+  Map<String, Object?> read,
+  Map<String, Object?>? exports,
+  Map<String, Object?> uses,
+  Iterable<String> unused,
+});
+
+/// The record at [path], or null when it is not one of this format: cut,
+/// changed, or of another compiler.
+_EnvRecord? _envRecordOf(String path) => switch (_jsonOf(
+  utf8.decode(File(path).readAsBytesSync(), allowMalformed: true),
+)) {
+  {
+        'version': envRecordVersion,
+        'all': final bool all,
+        'read': final Map<String, Object?> read,
+      } &&
+      final Map<String, Object?> record =>
+    switch ((record['exports'], record['uses'], record['unused'])) {
+      (
+        final Map<String, Object?>? exports,
+        final Map<String, Object?>? uses,
+        final List<Object?>? unused,
+      ) =>
+        (
+          all: all,
+          read: read,
+          exports: exports,
+          uses: uses ?? const {},
+          unused: unused?.whereType<String>() ?? const [],
+        ),
+      _ => null,
+    },
+  _ => null,
+};
+
+/// The value of the JSON [text], null when it is none.
+Object? _jsonOf(String text) {
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
   }
 }
 
@@ -178,9 +235,7 @@ String fixupMarkerText(
   required ModuleExports? exports,
 }) {
   if (same) return '$fixupSame\n';
-  final record =
-      jsonDecode(File(of.envRecord).readAsStringSync()) as Map<String, dynamic>;
-  final shared = record['exports'] as Map<String, dynamic>?;
+  final Map<String, Object?>? shared = _envRecordOf(of.envRecord)?.exports;
   if (shared == null || exports == null) return '$fixupCompiled\n';
   final Set<String> changed = {
     for (final String key in shared.keys.followedBy(exports.keys))
@@ -192,14 +247,14 @@ String fixupMarkerText(
 /// What of the libraries [used] of a dependency module the flavour changed,
 /// after the second line of the module's marker, [changes]; null for
 /// nothing, and the whole module when either is not known.
-String? _changedOf(Object? used, String? changes) {
-  if (used == null || changes == null) return 'the whole module';
-  final Set<String> changed = (jsonDecode(changes) as List)
-      .cast<String>()
-      .toSet();
-  if (changed.contains(otherExports)) return 'the whole module';
-  return (used as List).cast<String>().where(changed.contains).firstOrNull;
-}
+String? _changedOf(Object? used, String? changes) =>
+    switch ((used, changes == null ? null : _jsonOf(changes))) {
+      (final List<Object?> used, final List<Object?> changed)
+          when !changed.contains(otherExports) &&
+              used.followedBy(changed).every((library) => library is String) =>
+        used.where(changed.contains).map((library) => '$library').firstOrNull,
+      _ => 'the whole module',
+    };
 
 /// Returns an error message when [reads] accessed any Dart environment key via
 /// code outside [allowedKeys], or `null` when all reads are permitted.
@@ -260,21 +315,30 @@ const fixupCompiled = 'compiled';
 /// outlines of the flavour's compile, [inputLibraryDigests] the digest
 /// directory of each that has them, and [sharedDigests] the shared digest
 /// directory of each of those, by its outline in the flavour.
+///
+/// A record or a marker that is damaged, or of another compiler, is a reason
+/// too, and [warn] is told: the flavour then has its module all the same.
 String? fixupReason(
   FixupOf of,
   List<FixupDep> deps,
   Map<String, String> sharedDigests,
   Map<String, String> defines,
   List<String> inputModules,
-  Map<String, String> inputLibraryDigests,
-) {
-  final record =
-      jsonDecode(File(of.envRecord).readAsStringSync()) as Map<String, dynamic>;
-  if (record['all'] != false) {
-    return 'env: the shared compile read the whole environment';
+  Map<String, String> inputLibraryDigests, {
+  required void Function(String text) warn,
+}) {
+  String unknown(String path) {
+    final text =
+        '$path is damaged or of another compiler: the module compiles again';
+    warn(text);
+    return 'unknown: $text';
   }
-  final read = record['read'] as Map<String, dynamic>;
-  for (final MapEntry(:String key, :Object? value) in read.entries) {
+
+  final _EnvRecord? record = _envRecordOf(of.envRecord);
+  if (record == null) return unknown(of.envRecord);
+  // For certainty: no program is known whose compile reads it all.
+  if (record.all) return 'env: the shared compile read the whole environment';
+  for (final MapEntry(:String key, :Object? value) in record.read.entries) {
     if (defines[key] != value) {
       return 'env: the module reads $key, which the flavour sets otherwise';
     }
@@ -288,22 +352,26 @@ String? fixupReason(
       '--fixup-dep names each --input-kmod of the request once.',
     );
   }
-  final Map<String, dynamic> uses =
-      record['uses'] as Map<String, dynamic>? ?? const {};
-  final Set<String> unused = File(of.unused).readAsLinesSync().toSet();
+  // A library is left out for what its directives name, and a flavour changes
+  // constants only: the record says more than the list, which is empty when
+  // the module leaves a library out.
+  final unused = <String>{
+    ...File(of.unused).readAsLinesSync(),
+    ...record.unused,
+  };
   for (final dep in deps) {
-    final List<String> lines = File(dep.marker).readAsLinesSync();
-    final String marker = lines.first;
+    final List<String> lines = const LineSplitter().convert(
+      utf8.decode(File(dep.marker).readAsBytesSync(), allowMalformed: true),
+    );
+    final String? marker = lines.firstOrNull;
     // The flavour's outputs are the shared ones, byte for byte.
     if (marker == fixupCopied || marker == fixupSame) continue;
-    if (marker != fixupCompiled) {
-      throw FormatException('${dep.marker}: not a fix-up marker: $marker');
-    }
+    if (marker != fixupCompiled) return unknown(dep.marker);
     // The dependency compiled again in the flavour. The shared compile used
     // its outline unless the unused-inputs list names it.
     if (!unused.contains(dep.sharedOutline)) {
       final String? changed = _changedOf(
-        uses[dep.sharedOutline],
+        record.uses[dep.sharedOutline],
         lines.elementAtOrNull(1),
       );
       if (changed == null) continue;
