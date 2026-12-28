@@ -83,6 +83,55 @@ bazel test //app:my_test --@rules_flutter//flutter:embed_test_sources
 bazel run //app:my_test --@rules_flutter//flutter:embed_test_sources -- --debug
 ```
 
+### Unreleased: The program of an app with an accent in its name is called `Runner` (rules_flutter)
+
+**Who is affected:** apps of `flutter_ios_app` and `flutter_macos_app` whose `app_name` has a letter that
+Apple splits into a letter and a mark: `Café`, Korean, Japanese with が, Cyrillic with й or ё, Greek with
+accents, Vietnamese. Plain English names, `Straße`, Chinese and most Cyrillic names are not affected.
+
+**Before / after:** the file of the program inside the app had the app's name, and the app's signature was
+broken from the start (#1817). The program is now called `Runner`, as in every iOS app of `flutter create`,
+and the signature is right. People see the same name as before: on the screen, in the menu bar, in Activity
+Monitor and in the messages of the system. `Runner` shows in the names of crash reports, in `ps` and `top`,
+and as the file inside the `.dSYM` folder.
+
+**What to do:** for an iPhone app nothing, unless a script of yours names the program's file. Give a Mac app
+a program name of its own, for example `executable_name = "Cafe"`. Otherwise `killall Café` and `pkill Café`
+find nothing any more, and `pkill -x Runner` ends every app whose program has that name. A `select()` as
+`app_name` or `executable_name` is not checked: give such an app a plain `executable_name` yourself.
+An `executable_name` with such a letter is now an error of the build. An app extension or a watch app of
+your own has the same fault: give it a plain `executable_name` too.
+
+### Unreleased: A `flutter_test_group` fails when a file loads a font or creates a binding it cannot share (rules_flutter)
+
+**Who is affected:** workspaces that use the experimental `flutter_test_group`. A group that passes today can
+fail after the update, also when none of its tests is wrong, if one of its files
+
+- loads a font in its `main()`, a test, `setUp` or `setUpAll`;
+- creates a widget binding in a test, `setUp` or `setUpAll`, such as
+  `setUpAll(TestWidgetsFlutterBinding.ensureInitialized)`, and no `main()` and no `flutter_test_config.dart`
+  creates one;
+- creates a binding of another class than `AutomatedTestWidgetsFlutterBinding` in its `main()`, most often with
+  `WidgetsFlutterBinding.ensureInitialized()`.
+
+A single `flutter_test` does not change.
+
+**Before:** the font or the binding stayed for the files after it, so a test could pass in a group and fail alone.
+
+**After:** the group fails, and the message names the file and says what to do.
+
+**What to do:**
+
+- A font: load it in `flutter_test_config.dart` before `testMain()`.
+- A binding: make this the first line of `main()` in the file, and in every other file that creates one:
+
+  ```dart
+  TestWidgetsFlutterBinding.ensureInitialized();
+  ```
+
+  A file that needs a binding class of its own: create it in `flutter_test_config.dart`.
+- Or take the file out of the group.
+
 ### Unreleased: A build without `-c` can be a debug build, and which rules of your own see it (rules_flutter)
 
 **Who is affected:** workspaces that decide something by the compilation mode themselves. Nothing changes
@@ -114,6 +163,35 @@ In a rule that has the app, read `ctx.attr.app[FlutterApplicationInfo].mode`: `"
 ```starlark
 attrs = {...} | FLUTTER_KERNEL_COMPILE_ATTRS,
 ```
+
+### Unreleased: Commands that ship an app refuse a debug build, and an AAR is always a release (rules_flutter)
+
+**Who is affected:** scripts that run `flutter_macos_notarize` with `-c dbg`; Android apps that take a
+`flutter_android_aar`, and builds of one with `-c dbg`; workspaces with a transition of their own around a
+`flutter_application`; Linux integration tests with `profile = True`.
+
+**Before / after:** `flutter_macos_notarize` took a debug app; now it stops and names the command with `-c opt`.
+`flutter_android_aar` failed with `-c dbg`; now it builds the release AAR whatever `-c` says, or the profile
+AAR with `--@rules_flutter//flutter:profile`. An Android app that takes an AAR through `aars` gets one of
+the mode of the Flutter engine that its Gradle file names. Before, a release app built with the profile setting
+carried a profile AAR, which its engine cannot start. With the debug engine the app does not build: there is no
+debug AAR.
+
+An app does not build when its `flutter_application` has another mode than the app around it, as with a
+transition of your own around the `flutter_application` alone. Before, it built and could not start.
+
+With `--@rules_flutter//flutter:fastbuild_mode=debug`, `flutter_dist`, `flutter_desktop_export` and
+`flutter_symbols_upload` refuse an app that was built without `-c`, and an app for a real iPhone does not
+build without it.
+
+A Linux `flutter_integration_test` with `profile = True` is now a profile app under every `-c`. Before, only its
+program was: the engine followed the build, and with `-c dbg` the test did not compile. `//...` therefore
+builds the packages, plugins and engine files of such a test a second time, in profile mode, unless the whole
+build is `-c opt --@rules_flutter//flutter:profile`.
+
+**What to do:** notarize with `-c opt`. Name the `_release` artifacts of `io.flutter` in the Gradle file
+of an app that takes an AAR, for its debug variant too, and run the pin again. Put a transition of your own
+around the app (`flutter_linux_app`, `flutter_ios_app`, ...), so that its `flutter_application` follows it.
 
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
 

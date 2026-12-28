@@ -207,38 +207,31 @@ def _bootstrap_has_reset_and_gotchas_impl(ctx):
         golden_comparator_import = "g.golden_comparator.dart",
         test_config_import = "org-dartlang-app:///test/flutter_test_config.dart",
     )
-    asserts.true(env, "goldens.installBazelGoldenFileComparator(" in out)
-    asserts.true(env, "failureSubdir:" in out)
+    asserts.true(env, "_groupFile('pkg/test/a_test.dart', 'pkg/test/a_test', () => t0.main());" in out)
+    asserts.true(env, "_groupFile('pkg/test/b_test.dart', 'pkg/test/b_test', () => t1.main());" in out)
     asserts.true(env, "autoUpdateGoldenFiles = false;" in out)
-    asserts.true(env, "Directory.current = Directory(origCwd);" in out)
-    asserts.true(env, "HttpOverrides.global = groupHttp;" in out)
-    asserts.true(env, "HttpOverrides? groupHttp = HttpOverrides.current;" in out)
-    asserts.true(env, "httpAfterMain.runtimeType.toString() == '_MockHttpOverrides'" in out)
-    asserts.true(env, "sets HttpOverrides.global in main(); set it in setUpAll or leave the file out of the group." in out)
-    asserts.false(env, "final FlutterExceptionHandler? origOnError = FlutterError.onError;" in out)
-    asserts.false(env, "final ErrorWidgetBuilder origErrorWidgetBuilder = ErrorWidget.builder;" in out)
-    asserts.true(env, "cache.maximumSize = origImageCacheMaxSize;" in out)
-    asserts.true(env, "cache.maximumSizeBytes = origImageCacheMaxSizeBytes;" in out)
+    asserts.true(env, "Directory.current = Directory(_startFolder);" in out)
+    asserts.true(env, "HttpOverrides.global = _startHttp;" in out)
+    asserts.true(env, "sets HttpOverrides.global in main(); set it in setUpAll" in out)
 
-    # Gotcha 1: debugPrint / debugDisableShadows restored ONLY from TestWidgetsFlutterBinding.
-    asserts.true(env, "debugPrint = b.debugPrintOverride;" in out)
-    asserts.true(env, "debugDisableShadows = b.disableShadows;" in out)
-    asserts.false(env, "origDebugPrint" in out)
-    asserts.false(env, "origDisableShadows" in out)
+    # Values from before the binding break every widget test.
+    asserts.true(env, "debugPrint = binding.debugPrintOverride;" in out)
+    asserts.true(env, "debugDisableShadows = binding.disableShadows;" in out)
 
-    # Surface size resets inside _resetBetweenFiles via runTest/postTest when a
-    # TestWidgetsFlutterBinding already exists (no synthetic test case).
+    # No test case of its own resets the surface size.
     asserts.false(env, "__flutter_test_group_reset_surface__" in out)
-    asserts.true(env, "await b.setSurfaceSize(null);" in out)
-    asserts.true(env, "b.postTest();" in out)
-
-    # Custom goldenFileComparator set by flutter_test_config or file main wins.
-    asserts.true(env, "GoldenFileComparator? fileGolden;" in out)
-    asserts.true(env, "_defaultGoldenComparator" in out)
+    asserts.true(env, "await binding.setSurfaceSize(null);" in out)
+    asserts.true(env, "binding.postTest();" in out)
 
     # Shared flutter_test_config.dart wraps _runGroupMain.
     asserts.true(env, "import 'org-dartlang-app:///test/flutter_test_config.dart' as test_config;" in out)
-    asserts.true(env, "return () => test_config.testExecutable(_runGroupMain);" in out)
+    asserts.true(env, "test_config.testExecutable(_runGroupMain)" in out)
+
+    # A binding of the group's own would hide a file that forgets it.
+    # The refusals name the call in a string.
+    code = out.replace("'TestWidgetsFlutterBinding.ensureInitialized();'", "")
+    asserts.false(env, "TestWidgetsFlutterBinding.ensureInitialized()" in code)
+    asserts.false(env, "extends AutomatedTestWidgetsFlutterBinding" in out)
     return unittest.end(env)
 
 def _bootstrap_test_api_only_omits_flutter_impl(ctx):
@@ -251,6 +244,9 @@ def _bootstrap_test_api_only_omits_flutter_impl(ctx):
     asserts.false(env, "package:flutter/" in out)
     asserts.false(env, "installBazelGoldenFileComparator" in out)
     asserts.false(env, "setSurfaceSize(null)" in out)
+    asserts.false(env, "_groupFile" in out)
+    asserts.false(env, "_startGroup" in out)
+    asserts.false(env, "_fontZone" in out)
     return unittest.end(env)
 
 def _same_package_rule_name_impl(ctx):

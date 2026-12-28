@@ -1,0 +1,36 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
+
+dart_library(
+    name = "lib",
+    package_name = "compare_test_groups",
+    srcs = glob(["lib/**/*.dart"]),
+    visibility = ["//visibility:private"],
+    deps = [
+        "@tool_deps//:args",
+        "@tool_deps//:path",
+        "@tool_deps//:yaml",
+    ],
+)
+
+# Compares every file of the `flutter_test_group`s of one `bazel test` with its run alone:
+#   bazel test --keep_going --build_event_json_file=events.json //:alone_a //:alone_b //:group
+#   bazel run @rules_flutter//tools/compare_test_groups -- events.json --known=known.yaml
+dart_binary(
+    name = "compare_test_groups",
+    package_name = "compare_test_groups",
+    compile_mode = "exe",
+    main = "bin/compare_test_groups.dart",
+    visibility = ["//visibility:public"],
+    deps = [":lib"],
+)
+
+dart_test(
+    name = "compare_test_groups_test",
+    size = "small",
+    main = "test/compare_test_groups_test.dart",
+    deps = [
+        ":lib",
+        "@tool_deps//:path",
+        "@tool_deps//:test",
+    ],
+)

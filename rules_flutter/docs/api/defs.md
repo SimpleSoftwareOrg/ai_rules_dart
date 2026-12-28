@@ -117,7 +117,7 @@ Compiles Flutter sources to an AOT artifact (.so or .dylib depending on target p
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `main` | `LABEL` | Yes | — | The main .dart entry point. |
 | `package_name` | `STRING` | Yes | — | Dart package name (same value as `pubspec.yaml`'s `name:`). Required: keys the kernel's libraries under stable `package:` URIs (hot-reload parity with the stock tool), anchors codegen sibling co-location, and resolves `package:<self>/...` imports. There is no signal in the Bazel graph that can determine this reliably, so it must be declared explicitly. A target declared beside the library it covers — a `flutter_test` in the same directory as its `flutter_library`, the layout pub uses — *is* that package rather than a consumer of it: give it the library's `package_name` and list the library's sources in `srcs`, instead of depending on the sibling target. Two Dart packages cannot share a directory, so a dependency declaring a different package name at this target's own root is refused. |
-| `analyze_size` | `BOOLEAN` | No | `False` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. |
+| `analyze_size` | `BOOLEAN` | No | `False` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. A debug build has no sizes: there only asking for the `analyze_size` output group fails. |
 | `defines` | `STRING_LIST` | No | `[]` | Dart environment defines (-D flags). |
 | `deps` | `LABEL_LIST` | No | `[]` | `dart_library` or `flutter_library` dependencies. What the asset bundle holds comes from the app's `pubspec.yaml` and the packages these reach, as `flutter build` bundles it. |
 | `extra_gen_snapshot_options` | `STRING_LIST` | No | `[]` | Extra gen_snapshot flags. Only the allow-list in `flutter/private/flutter_aot_compile.bzl` may be used: flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. Anything else fails analysis; use `obfuscate` and `split_debug_info` for the obfuscation map and symbols. `--no-obfuscate` fails with `obfuscate = True` and `--no-dwarf-stack-traces` fails with `split_debug_info = True`; remove the flag or set the attribute to False. |
@@ -177,6 +177,8 @@ load("@rules_flutter//flutter:defs.bzl", "flutter_desktop_export")
 Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) to the stock `build/` directory in the workspace.
 
 Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.
+
+A debug app that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when the command runs: it would go to `build/.../debug`, and an installer that reads the release folder would pack an older app. `-c dbg` exports it.
 
 ### Attributes
 
@@ -438,7 +440,7 @@ Forwards keyword arguments to `flutter_application`.
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
 | `main` | `LABEL` | Yes | — | The main .dart entry point. |
-| `analyze_size` | `BOOLEAN` | No | `None` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. |
+| `analyze_size` | `BOOLEAN` | No | `None` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. A debug build has no sizes: there only asking for the `analyze_size` output group fails. |
 | `asset_transformers` | `LABEL_STRING_DICT` | No | `None` | Executables run for the pubspec's asset `transformers`, each to the package name the pubspec names: what `dart run <package>` runs for `flutter build`. |
 | `build_name` | `STRING` | No | `None` | The version name, as `flutter build --build-name` takes it; by default the pubspec's `version`. An application's `--@rules_flutter//flutter:build_name` wins over it. It reaches `version.json`. |
 | `build_number` | `STRING` | No | `None` | The build number, as `flutter build --build-number` takes it; by default the pubspec's. An application's `--@rules_flutter//flutter:build_number` wins over it. It reaches `version.json`. |
@@ -482,6 +484,9 @@ Each output is copied to `<out>/<app>-<key>-<mode>-<version>_<number>.<ext>`
 (with `+` replaced by `_`). Directory outputs (such as Linux, Windows, or
 Web bundles) are copied as writable folders with symlinks resolved and
 executable bits preserved. Writes `manifest.json` and `SHA256SUMS`.
+
+A debug output that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when `dist` runs; with
+`-c dbg` it is copied, with `debug` in its name.
 
 Targets whose platform cannot be built on the current host (decided from
 `HOST_CONSTRAINTS` rather than `select()`) are omitted from the build graph
@@ -583,7 +588,7 @@ Forwards keyword arguments to `linux_integration_test_rule`, `web_integration_te
 | `native_null_assertions` | `BOOLEAN` | No | `True` | Whether to check JS interop nullability at runtime. |
 | `optimization_level_js` | `STRING` | No | `"1"` | The `-O` level for dart2js compilation. |
 | `optimization_level_wasm` | `STRING` | No | `"0"` | The `-O` level for dart2wasm compilation. |
-| `profile` | `BOOLEAN` | No | `False` | Whether to compile in profile mode. On `platform = "android"`, also maps `android_variant` to its profile build type (`debug` -> `profile`, `<flavor>Debug` -> `<flavor>Profile`). |
+| `profile` | `BOOLEAN` | No | `False` | Whether to build in profile mode. On `platform = "linux"`, the test is built with `-c opt --@rules_flutter//flutter:profile`. On `platform = "android"`, it maps `android_variant` to its profile build type (`debug` -> `profile`, `<flavor>Debug` -> `<flavor>Profile`). |
 | `pub_packages` | `LABEL` | No | `None` | The packages of the lock the package config the tool reads lists, besides those of `deps`; `NOTICES` holds their licences. By default (set by the macros) `@<hub>//packages:main`, the packages the project's regular dependencies reach, of the `flutter.pub` hub whose lock is in the target's package or the nearest enclosing one; failing that, of the hub the first of `deps` that comes from one belongs to; without a hub, the packages of `deps`. `@<hub>//packages` is every package of the lock, dev dependencies too, as `pub get` writes the package config, for their licences in `NOTICES`. |
 | `pubspec` | `LABEL` | No | `None` | The app's `pubspec.yaml`, which says what is bundled, as it does for `flutter build`. Its directory is the project directory. Without one, the bundle holds only what the packages of `deps` contribute. |
 | `pubspec_srcs` | `LABEL_LIST` | No | `[]` | The files `pubspec.yaml` names (assets, fonts, shaders, `web/`), and `l10n.yaml` with the files it names. A file the pubspec names that is not listed here fails the build, naming it. |

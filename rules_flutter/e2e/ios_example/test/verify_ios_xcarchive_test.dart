@@ -9,6 +9,7 @@
 /// * Both the archive `Info.plist` (`ApplicationProperties`) and the embedded
 ///   `.app/Info.plist` record the app's `CFBundleIdentifier`,
 ///   `CFBundleShortVersionString`, and `CFBundleVersion`.
+/// * The signature is valid, though the app's name has an accent (#1817).
 library;
 
 // This script's diagnostics are its product: it reports what it found in the
@@ -108,14 +109,15 @@ void main() {
     ok: appPlistFile.existsSync(),
     found: appPlistFile.path,
   );
-  String? appExecutableName;
   if (appPlistFile.existsSync()) {
     final appPlist = _readPlist(appPlistFile);
     final executable = appPlist['CFBundleExecutable'];
     report
       ..check(
-        '.app Info.plist CFBundleExecutable is a non-empty string',
-        ok: executable is String && executable.isNotEmpty,
+        '.app Info.plist names the program that is there, without an accent',
+        ok:
+            executable == 'Runner' &&
+            File('${appBundle.path}/Runner').existsSync(),
         found: '$executable',
       )
       ..check(
@@ -133,9 +135,25 @@ void main() {
         ok: appPlist['CFBundleVersion'] == _expectedBuildVersion,
         found: '${appPlist['CFBundleVersion']}',
       );
-    if (executable is String && executable.isNotEmpty) {
-      appExecutableName = executable;
-    }
+  }
+  final copy = Directory.systemTemp.createTempSync('xcarchive_');
+  try {
+    // The files of a test can be links, which are not what was signed.
+    final app = '${copy.path}/App.app';
+    Process.runSync('cp', ['-RL', appBundle.path, app]);
+    final signature = Process.runSync('codesign', [
+      '--verify',
+      '--deep',
+      '--strict',
+      app,
+    ]);
+    report.check(
+      'the signature of the .app is valid',
+      ok: signature.exitCode == 0,
+      found: '${signature.stderr}',
+    );
+  } finally {
+    copy.deleteSync(recursive: true);
   }
 
   final appFrameworkBin = File(
@@ -166,14 +184,11 @@ void main() {
     found: dsymsDir.path,
   );
   if (dsymsDir.existsSync()) {
-    // rules_apple names the runner dSYM and its DWARF binary from the
-    // linked bundle/executable (CFBundleExecutable), not from the archived
-    // .app directory that xcarchive names from Info.plist's CFBundleName.
-    final runnerName =
-        appExecutableName ??
-        appBasename.substring(0, appBasename.length - '.app'.length);
+    // rules_apple names the runner dSYM after the app, and the file in it
+    // after the program. xcarchive names the .app folder from Info.plist's
+    // CFBundleName.
     for (final entry in <String>[
-      '$runnerName.app.dSYM/Contents/Resources/DWARF/$runnerName',
+      'Café.app.dSYM/Contents/Resources/DWARF/Runner',
       'App.framework.dSYM/Contents/Resources/DWARF/App',
       'Flutter.framework.dSYM/Contents/Resources/DWARF/Flutter',
       'DsymProbePlugin.framework.dSYM/Contents/Resources/DWARF/DsymProbePlugin',

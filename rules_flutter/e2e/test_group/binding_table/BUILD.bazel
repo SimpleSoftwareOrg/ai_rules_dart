@@ -1,0 +1,3 @@
+load(":binding_table.bzl", "binding_table")
+
+binding_table(name = "table")
