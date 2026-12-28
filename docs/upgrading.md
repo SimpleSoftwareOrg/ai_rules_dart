@@ -78,6 +78,9 @@ With `fastbuild_mode=debug` in its place you take the new meaning and the printe
 
 These need a change even when nothing is shipped:
 
+- **A web app** has WebAssembly only in a debug build, no JavaScript. It starts in current versions of Chrome, Edge,
+  Firefox and Safari. A browser without WebAssembly garbage collection or WebGL shows a sentence that says so in
+  place of the app. For such a browser build with `-c opt`, which has JavaScript too.
 - **An iOS app for a real device** does not build without `-c`: say `-c dbg` or `-c opt`. If `.bazelrc` has
   `--ios_multi_cpus=arm64` and the app has `tags` without `"manual"`, `bazel test //...` fails on it. Give it
   `tags = ["manual"]`. The simulator now works without `-c`.

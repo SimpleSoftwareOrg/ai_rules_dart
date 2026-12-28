@@ -651,7 +651,7 @@ flutter_web_bundle = rule(
             doc = "Whether a `compiler = \"dart2wasm\"` target also compiles the dart2js " +
                   "fallback that `flutter build web --wasm` ships for browsers without " +
                   "WasmGC. \"auto\" (default) compiles it in profile and release and skips " +
-                  "it in debug (`-c dbg`), as `flutter run -d chrome --wasm` does: the " +
+                  "it in a debug build, as `flutter run -d chrome --wasm` does: the " +
                   "fallback is a second whole-program compile, as slow and as large in " +
                   "memory as the WASM one, and a debug bundle runs in a current browser, " +
                   "where WasmGC is always there. \"true\" compiles it in every mode, for a " +

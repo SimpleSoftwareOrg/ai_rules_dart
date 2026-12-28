@@ -324,6 +324,21 @@ build_test(
     targets = [":app_profile"],
 )
 
+# A plain build is a debug build unless `fastbuild_mode` says otherwise.
+dart_test(
+    name = "verify_debug_browsers_test",
+    size = "small",
+    data = [
+        ":app_no_pwa",
+        ":release_app_wasm",
+    ],
+    env = select({
+        "@rules_flutter//flutter:debug": {"PLAIN_MODE": "debug"},
+        "//conditions:default": {"PLAIN_MODE": "other"},
+    }),
+    main = "test/verify_debug_browsers_test.dart",
+)
+
 dart_test(
     name = "verify_compiler_flags_test",
     size = "small",

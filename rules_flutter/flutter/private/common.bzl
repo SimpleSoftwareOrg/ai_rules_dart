@@ -202,7 +202,7 @@ def _resolve_kernel_platform_dill(platform_dill, aot, mode, flutter_sdk_info):
 
     # Profile and debug compile against the non-product platform: the product
     # one has the VM service and the profiling hooks compiled out, and is not
-    # fetched in `-c dbg`.
+    # fetched for a debug build.
     if aot and mode == "release":
         platform_dill = flutter_sdk_info.platform_kernel_dill_product
         if platform_dill == None:
