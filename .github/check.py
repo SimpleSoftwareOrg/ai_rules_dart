@@ -60,8 +60,7 @@ class Check:
         self.base, self.logs, self.faults, self.left, self.server = base, logs, 0, [], ""
         self.paths = tool_tests.changed(base)
         self.ran, self.seen = {}, set()  # {step: whether it found nothing}, the changed files that a step looked at
-        # The Dart files that are changed and neither new nor gone: what Bazel loads and documents stays the same.
-        self.same = {p for p in tool_tests.git_paths("diff", "--no-renames", "--name-only", "--diff-filter=M", base, "HEAD") if p.endswith(".dart")}
+        self.same = only_run(tool_tests.git_paths("diff", "--no-renames", "--name-only", "--diff-filter=M", base, "HEAD"))
         self.gate = ci_gate.load_json(ci_gate.MANIFEST), ci_gate.load_json(ci_gate.OWNERS)
 
     def queue(self, workflow, paths):
@@ -129,6 +128,13 @@ class Check:
         self.fault(f"{name}: {what}", cure)
         for line in below + ([f"and {more} more errors, which mostly follow from it: {self.log(name)}"] if more else []):
             print(f"      | {shorten(line)}", flush=True)
+
+
+def only_run(paths):
+    """Those of the changed files, neither new nor gone, whose text Bazel does not load: the Dart files that no .bzl file names,
+    for a module extension or a repository rule may read those."""
+    named = set(re.findall(r'([^/:"]+\.dart)"', git("grep", "-h", '\\.dart"', "--", "*.bzl")))
+    return {p for p in paths if p.endswith(".dart") and os.path.basename(p) not in named}
 
 
 def git(*command):

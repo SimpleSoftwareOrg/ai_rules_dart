@@ -114,6 +114,9 @@ class CheckTest(unittest.TestCase):
         # The text of a Dart file changes nothing that Bazel loads; a new one does.
         self.assertEqual(due(change(same=["rules_dart/dart/private/tools/copy_tree.dart"])), set())
         self.assertLessEqual(dart, due(change("rules_dart/dart/private/tools/copy_tree.dart")))
+        # So does one that a module extension reads.
+        self.assertEqual(c.only_run(["rules_dart/dart/private/tools/copy_tree.dart", "rules_dart/dart/pub/private/pub_scan.dart", "rules_dart/dart/defs.bzl"]),
+                         {"rules_dart/dart/private/tools/copy_tree.dart"})
 
     def test_the_queue_runs_the_lint_of_every_dart_file_that_is_linted_here(self):
         folders = {}
