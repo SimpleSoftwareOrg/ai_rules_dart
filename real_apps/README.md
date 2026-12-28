@@ -143,11 +143,14 @@ GB. The launch failed with limits of 30 and 60 seconds; it now waits two minutes
 the Bazel server of the app ends, and the app is unpacked, before the simulator boots.
 
 A simulator that stays silent says nothing about the app: the device is removed and the app is started once more, on
-another new device, and the report says so. A failure of the app is never started again, also when the simulator fell
-silent after it: the last screen seen was blank, the app ended, or it had not drawn its first frame or was not in front
-a minute after its start. An app that runs although `simctl launch` did not answer is watched as started. One case
-cannot be told apart: an app that crashes before its Dart VM service shows, while the simulator is silent, looks like
-one that was never started, and is started once more.
+another new device, and the report says so. Before that, the app itself is asked, again and again for two minutes, as a
+whole machine that stalls makes a good app slow too. It failed, and is not started again, when the last screen seen was
+blank, when it ended, and when it still has not drawn its first frame or is not in front.
+
+An app whose Dart VM service never showed cannot be asked. It failed when it was still without the service, or not in
+front, a minute after its start. Silence before that is retried, so an app that crashes in this first minute, while the
+simulator is silent, looks like one that was never started. An app that runs although `simctl launch` did not answer is
+watched as started. Whatever goes wrong with the logs or the removal of a device is only logged.
 
 The first screen counts only when all of these hold at once, checked every 3 seconds for at most 150 seconds:
 
