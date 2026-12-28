@@ -1,0 +1,2 @@
+# The repositories of `//flutter/tests:module_pack_test`, see `repo.bzl`. Not beside the test: MODULE.bazel loads it, so
+# every job that builds this module reads it.

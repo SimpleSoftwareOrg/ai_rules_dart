@@ -1175,14 +1175,16 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         target_label = target_label,
     )
 
-def module_pack_use(package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
+def module_pack_use(target_name, package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
     """Whether a module compile takes a pack of prebuilt modules, or writes one.
 
-    A pack holds `package:flutter` without widget creation tracking, as a lock of an external repository gives
-    it. The module compiler finds no match without a worker, or for an application's module, which records
-    its environment.
+    A pack holds the target `flutter` of `package:flutter` without widget creation tracking, as a lock of an
+    external repository gives it. It does not hold `flutter_app_env`, the few libraries that read an app's flavor or
+    version, so that one does not ask. The module compiler finds no match without a worker, or for an application's
+    module, which records its environment.
 
     Args:
+        target_name: The name of the module's target.
         package_name: The module's `package:` name.
         workspace_name: The repository of the module's target, empty for the main one.
         tracked: Whether the module tracks widget creation.
@@ -1195,8 +1197,8 @@ def module_pack_use(package_name, workspace_name, tracked, record_env, worker, t
     Returns:
         struct(pack, write): the pack to name (File or None), and whether to write one.
     """
-    eligible = (package_name == "flutter" and bool(workspace_name) and not tracked and not record_env and
-                worker and getattr(tools, "prebuilt_module", False))
+    eligible = (target_name == "flutter" and package_name == "flutter" and bool(workspace_name) and not tracked and
+                not record_env and worker and getattr(tools, "prebuilt_module", False))
     write = eligible and pack_output
     return struct(pack = pack if eligible and not write else None, write = write)
 
@@ -1233,6 +1235,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     unused = ctx.actions.declare_file(kmod.basename + ".unused_inputs", sibling = kmod) if spec.record_env else None
     toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
     pack_use = module_pack_use(
+        spec.target_name,
         spec.package_name,
         ctx.label.workspace_name,
         bool(spec.frontend_flags),
