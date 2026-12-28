@@ -428,7 +428,7 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 | Flag | Mode | Dart compilation | Use it for |
 |---|---|---|---|
 | `-c dbg` | Debug | Kernel `.dill`, run by the JIT | Development, hot reload |
-| none (fastbuild) | Release | AOT native code | Checking that the release compiles |
+| none (fastbuild) | Release, or what [`fastbuild_mode`](#a-build-without--c) says | AOT native code in a release | Checking that the release compiles |
 | `-c opt` | Release | AOT native code, stripped | Production |
 | `-c opt --@rules_flutter//flutter:profile` | Profile | AOT native code, stripped, with the Dart VM service | Measuring performance with DevTools |
 
@@ -443,6 +443,24 @@ Profile mode is `flutter run --profile`: release-speed code that still serves th
 ```
 build:profile -c opt --@rules_flutter//flutter:profile
 ```
+
+### A build without `-c`
+
+`--@rules_flutter//flutter:fastbuild_mode` says what a plain `bazel build` of an app is:
+
+| Value | A build without `-c` |
+|---|---|
+| `debug` | A debug build, the same app as with `-c dbg` |
+| `release` | A release build |
+| empty (the default) | A release build |
+
+To get debug builds without typing `-c dbg`, add this line to `.bazelrc`:
+
+```
+common --@rules_flutter//flutter:fastbuild_mode=debug
+```
+
+`bazel test //...` then builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting. In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for.
 
 ### Building an app on purpose
 

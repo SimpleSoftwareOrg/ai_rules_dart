@@ -50,6 +50,23 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: A build without `-c` can be a debug build, and which rules of your own see it (rules_flutter)
+
+**Who is affected:** workspaces with a rule of their own that calls `flutter_kernel_compile_action` and
+does not have `FLUTTER_KERNEL_COMPILE_ATTRS` in its `attrs`, but copies of single attributes. Nothing
+changes until you set `--@rules_flutter//flutter:fastbuild_mode=debug`.
+
+**Before / after:** with that setting a build without `-c` is a debug build. A rule with
+`FLUTTER_KERNEL_COMPILE_ATTRS` follows it, also when it compiles ahead of time: the code then has its
+asserts on, as with `-c dbg`. A rule without them cannot see the setting: as before, only `-c dbg`
+turns the asserts on.
+
+**What to do:** add the attributes, as the documentation of `flutter:utils.bzl` shows:
+
+```starlark
+attrs = {...} | FLUTTER_KERNEL_COMPILE_ATTRS,
+```
+
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
 
 **Who is affected:** workspaces that apply the `dart_analyze` aspect and have a `dart_test_group` or a
