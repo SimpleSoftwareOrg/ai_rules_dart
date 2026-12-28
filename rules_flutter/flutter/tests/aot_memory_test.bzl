@@ -21,15 +21,20 @@ def _formula_test_impl(ctx):
     env = unittest.begin(ctx)
 
     # (sources, highest and lowest measured peak): the booking is between 0.75 and 2.5 times each.
-    for count, high, low in [(849, 550, 525), (1761, 833, 795), (2083, 1043, 1003), (3737, 1459, 1402), (9741, 3111, 2272), (18709, 5307, 4269), (18741, 3153, 3153)]:
+    for count, high, low in [(849, 550, 525), (1761, 833, 795), (2083, 1043, 1003), (3737, 1459, 1402), (7096, 1560, 1360), (9741, 3111, 2272), (13346, 2806, 2788), (18709, 5307, 4269), (18741, 3153, 3153), (22721, 4687, 4099)]:
         booked = aot_kernel_resource_set("linux", count)["memory"]
         asserts.true(env, booked >= high * 3 // 4 and booked <= low * 5 // 2, "kernel of %d: %d MB" % (count, booked))
     for count, high, low in [(849, 170, 170), (1761, 258, 258), (2083, 308, 289), (3737, 480, 480), (9741, 1384, 441), (18741, 1767, 1767)]:
         booked = _megabytes(count)
         asserts.true(env, booked >= high * 3 // 4 and booked <= low * 5 // 2, "gen_snapshot of %d: %d MB" % (count, booked))
 
-    # No booking far above the highest peak that was measured, 5,307 and 4,532 MB.
-    asserts.equals(env, 6000, aot_kernel_resource_set("linux", 100000)["memory"])
+    # The kernel's booking keeps to its line up to twice the largest app that was measured, and stops there.
+    asserts.equals(env, 7216, aot_kernel_resource_set("linux", 22721)["memory"])
+    asserts.true(env, aot_kernel_resource_set("linux", 22721 * 19 // 10)["memory"] > 13000)
+    asserts.equals(env, 14000, aot_kernel_resource_set("linux", 22721 * 2)["memory"])
+    asserts.equals(env, 14000, aot_kernel_resource_set("linux", 100000)["memory"])
+
+    # gen_snapshot's stops near the highest peak that was measured, 4,532 MB.
     asserts.equals(env, 4500, _megabytes(100000))
 
     last = 0
