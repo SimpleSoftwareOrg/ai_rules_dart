@@ -31,6 +31,7 @@ load(
     "executable_dart_defines",
     "executable_defines_settings",
 )
+load("//flutter/private:build_mode.bzl", "build_mode")
 load("//flutter/private:validation.bzl", "merge_dart_defines_with_flavor", "validate_dart_defines")
 
 visibility(["//flutter/..."])
@@ -232,8 +233,12 @@ dart_defines = rule(
 
 # Defines as configuration.
 
+# lint-allow: flutter-build-mode read by `_is_debug` alone, and passed on or set to the modules' own
 _MODE = "//command_line_option:compilation_mode"
 _SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING]
+
+def _is_debug(settings):
+    return build_mode(str(settings[_MODE])) == "debug"
 
 def own_dart_env(defines, flavor):
     """A target's own environment as its `deps` configuration carries it.
@@ -259,7 +264,7 @@ def _target_settings(attr):
     return executable_defines_settings(own_dart_env(attr.defines, _attr_flavor(attr)), dart_defines)
 
 def _debug_defines_impl(settings, attr):
-    if str(settings[_MODE]) == "dbg":
+    if _is_debug(settings):
         return _target_settings(attr)
     return executable_defines_settings()
 
@@ -326,7 +331,7 @@ _DEBUG_MODULES = str(Label("//flutter/private/settings:debug_modules"))
 _MODULE_MODE = {_MODE: "fastbuild", _DEBUG_MODULES: True}
 
 def _app_modules_impl(settings, attr):
-    if str(settings[_MODE]) != "dbg":
+    if not _is_debug(settings):
         return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE], _PLUGINS_FROM_MODEL: settings[_PLUGINS_FROM_MODEL], _DEBUG_MODULES: False, HOOK_LINKING_SETTING: True}
     base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
     return base | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True, HOOK_LINKING_SETTING: False}
@@ -388,7 +393,7 @@ def fixes_up_flavour(ctx):
     return bool(own_dart_env(ctx.attr.defines, effective_flavor(ctx) or "")) or dart_defines != None
 
 def _no_defines_impl(settings, _attr):
-    return executable_defines_settings() | {HOOK_LINKING_SETTING: str(settings[_MODE]) != "dbg"}
+    return executable_defines_settings() | {HOOK_LINKING_SETTING: not _is_debug(settings)}
 
 # `flutter_application.deps`: everything but the debug modules (native code, plugins, assets, the layering
 # check), which reads no Dart environment, so every flavour of an app shares it.

@@ -59,6 +59,7 @@ def _actions_impl(ctx):
         ctx.actions.run(**kwargs)
 
     recording = struct(
+        attr = ctx.attr,
         bin_dir = ctx.bin_dir,
         label = ctx.label,
         var = ctx.var,

@@ -3,7 +3,7 @@
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterBundleInfo")
-load(":common.bzl", "BUILD_MODE_ATTR")
+load(":build_mode.bzl", "BUILD_MODE_ATTR")
 load(":flutter_bundle_info.bzl", "apple_flutter_bundle_aspect", "extract_flutter_bundle_info")
 
 visibility(["//flutter/..."])

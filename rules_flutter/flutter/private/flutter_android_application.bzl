@@ -70,6 +70,7 @@ def _android_platform_transition_impl(settings, attr):
         result["//command_line_option:compilation_mode"] = _MODE_SETTINGS[mode][0]
         result[_PROFILE_FLAG] = _MODE_SETTINGS[mode][1]
     else:
+        # lint-allow: flutter-build-mode passed on as it came
         result["//command_line_option:compilation_mode"] = settings["//command_line_option:compilation_mode"]
         result[_PROFILE_FLAG] = settings[_PROFILE_FLAG]
     result[_AOT_SYMBOLS_FLAG] = getattr(attr, "native_debug_symbols", False)
@@ -536,7 +537,7 @@ def _flutter_android_aar_impl(ctx):
             ", ".join(_AAR_ABIS),
         ))
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    if ctx.var.get("COMPILATION_MODE") == "dbg" or not app_info.aot_output:
+    if app_info.mode == "debug" or not app_info.aot_output:
         fail((
             "flutter_android_aar {}: debug mode is not supported. A debug AAR needs the JIT " +
             "kernel, which this rule does not package. Build with `-c opt` (release) or " +
