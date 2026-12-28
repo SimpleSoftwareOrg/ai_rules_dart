@@ -146,8 +146,11 @@ class ToolTests(unittest.TestCase):
         old = {"//a:old": t.Result(False, 3, 10)}
         self.assertEqual(t.judge(3, old, listed), {})
         self.assertEqual(t.judge(3, {"//a:old": t.Result(False, 3, 12)}, listed), {})  # new cases that pass
-        for worse in (t.Result(False, 4, 10), t.Result(False, 1, 1), t.Result(False, 2, 10), t.Result(False, 3, 9)):
+        for worse in (t.Result(False, 4, 10), t.Result(False, 2, 10), t.Result(False, 3, 9)):
             self.assertIn("cases failed, and the list says 3 of 10", t.judge(3, {"//a:old": worse}, listed)["//a:old"])
+        stopped = t.judge(3, {"//a:old": t.Result(False, 1, 1)}, listed)["//a:old"]  # one error for the whole file
+        self.assertIn("did not load or ran out of time", stopped)
+        self.assertNotIn("1/1", stopped)
         errors = t.judge(3, {**old, "//a:new": t.Result(False, 1, 1), "//a:big": t.Result(False, 2, 9), "//a:cured": t.Result(True, 0, 0)}, listed)
         self.assertEqual(errors, {"//a:new": "failed", "//a:big": "failed (2 of 9 cases)", "//a:cured": "passes now: take it off .github/tool_tests_known_failures.tsv"})
 

@@ -350,7 +350,7 @@ repos:
         name: red jobs on main open one issue for each workflow tests
         entry: bash .github/workflows/ci_main_red_test.sh
         language: system
-        files: ^\.github/workflows/(ci_main_red_test\.sh|ci-main-red\.yaml|(dart|flutter)-(ci|full)\.yaml)$
+        files: ^\.github/workflows/(ci_main_red_test\.sh|ci-main-red\.yaml|((dart|flutter)-(ci|full)|tool-tests-nightly)\.yaml)$
         pass_filenames: false
       - id: last-rc-issue-test
         name: bazel last_rc issue reporter tests

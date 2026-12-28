@@ -211,6 +211,9 @@ def judge(code, outcome, listed):
             errors[test] = "was not built or did not run: see the errors in the log"
         elif not result.passed and not old:
             errors[test] = f"failed ({result.failed} of {result.cases} cases)" if result.cases > 1 else "failed"
+        elif not result.passed and result.cases == 1 < old.cases:
+            errors[test] = (f"did not load or ran out of time, so its {old.cases} cases have no result: see its output in the log, "
+                            "and leave .github/tool_tests_known_failures.tsv as it is")
         elif not result.passed and (result.failed != old.failed or result.cases < old.cases):
             errors[test] = (f"is a known failure, but not like this: {result.failed} of {result.cases} cases failed, and the list says "
                             f"{old.failed} of {old.cases}. If that is right, write {result.failed}/{result.cases} in "
