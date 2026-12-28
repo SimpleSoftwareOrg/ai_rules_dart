@@ -1031,6 +1031,42 @@ Future<void> _shutdownBazel(
   }
 }
 
+/// Deletes what an earlier run left in [outPath].
+///
+/// A run that was killed leaves its Bazel servers, so the ones of its two output
+/// bases are shut down first. Bazel makes folders of an output base read-only,
+/// and a plain recursive delete stops at them (`e2e_runner` has the same cure,
+/// but a release leaves that tool out). The repository cache is not in
+/// [outPath], so the next run still has the downloads.
+Future<void> _removeEarlierRun(
+  InitE2eOptions options,
+  String outPath, {
+  required Map<String, String> environment,
+}) async {
+  for (final name in <String>['_bootstrap_ob', '_app_ob']) {
+    final String outputBase = p.join(outPath, name);
+    if (!File(p.join(outputBase, 'server', 'server.pid.txt')).existsSync()) {
+      continue;
+    }
+    await _shutdownBazel(
+      options,
+      outputBase,
+      workingDirectory: outPath,
+      environment: environment,
+    );
+  }
+  if (!Platform.isWindows) {
+    // `chmod -R` does not follow symbolic links.
+    Process.runSync(
+      'chmod',
+      <String>['-R', 'u+rwx', outPath],
+      environment: environment,
+      includeParentEnvironment: false,
+    );
+  }
+  Directory(outPath).deleteSync(recursive: true);
+}
+
 Future<int> _runInitCommand(
   InitCommand command,
   InitE2eOptions options, {
@@ -1182,7 +1218,7 @@ Future<int> runInitE2e(
           'refusing to replace $outPath: it has no .init_e2e marker',
         );
       }
-      outDir.deleteSync(recursive: true);
+      await _removeEarlierRun(options, outPath, environment: baseEnv);
     }
     outDir.createSync(recursive: true);
     File(p.join(outPath, '.init_e2e')).writeAsStringSync('');
