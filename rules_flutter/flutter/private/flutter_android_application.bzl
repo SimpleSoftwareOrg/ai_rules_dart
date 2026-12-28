@@ -103,6 +103,32 @@ _android_platform_transition = transition(
     ],
 )
 
+def _android_aar_transition_impl(settings, attr):
+    # An AAR ships, and holds AOT code only: it is built with `-c opt` whatever the command line says, so a plain
+    # build and `-c dbg` make it too. `//flutter:profile` still chooses profile.
+    return _android_platform_transition_impl(settings, attr) | {"//command_line_option:compilation_mode": "opt"}
+
+_android_aar_transition = transition(
+    implementation = _android_aar_transition_impl,
+    inputs = [
+        "//command_line_option:platforms",
+        "//command_line_option:android_platforms",
+        "//command_line_option:cpu",
+        "//command_line_option:features",
+        "//command_line_option:compilation_mode",
+        _PROFILE_FLAG,
+    ],
+    outputs = [
+        "//command_line_option:platforms",
+        "//command_line_option:dynamic_mode",
+        "//command_line_option:features",
+        "//command_line_option:compilation_mode",
+        _PROFILE_FLAG,
+        _AOT_SYMBOLS_FLAG,
+        _AOT_ABIS_FLAG,
+    ],
+)
+
 def _copy_assets_with_kernel(ctx, flutter_assets, kernel_dill, flutter_sdk_info):
     """Copy flutter_assets and add kernel_blob.bin + VM snapshots for debug mode.
 
@@ -538,11 +564,11 @@ def _flutter_android_aar_impl(ctx):
         ))
     app_info = ctx.attr.application[FlutterApplicationInfo]
     if app_info.mode == "debug" or not app_info.aot_output:
+        # The rule's own transition asks for `-c opt`; an application with a transition of its own could undo it.
         fail((
             "flutter_android_aar {}: debug mode is not supported. A debug AAR needs the JIT " +
-            "kernel, which this rule does not package. Build with `-c opt` (release) or " +
-            "`--//flutter:profile`."
-        ).format(ctx.label))
+            "kernel, which this rule does not package, and {} is a debug build."
+        ).format(ctx.label, ctx.attr.application.label))
     manifest = _aar_manifest(ctx, android_package)
     flutter_assets = app_info.flutter_assets
     aar = ctx.actions.declare_file(ctx.label.name + ".aar")
@@ -588,7 +614,7 @@ def _flutter_android_aar_impl(ctx):
 
 flutter_android_aar = rule(
     implementation = _flutter_android_aar_impl,
-    cfg = _android_platform_transition,
+    cfg = _android_aar_transition,
     attrs = {
         "application": attr.label(
             doc = "A `flutter_application` target providing the compiled artifacts.",
@@ -640,5 +666,8 @@ Output groups:
   embedding classes and `libflutter.so`), from the `flutter_android_engine_<abi>`
   repository and its sha256 pin.
 
-Release and profile only: a debug build fails analysis.""",
+Always a release build, whatever `-c` says, or a profile build with
+`--@rules_flutter//flutter:profile`: there is no debug AAR. So `bazel build //...` compiles the
+module ahead of time; tag the target `manual` to leave it out. An app that carries the AAR
+(`flutter_android_app.aars`) builds it as profile for a `profile` variant and as release for any other.""",
 )

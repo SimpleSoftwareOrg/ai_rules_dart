@@ -1781,6 +1781,21 @@ rdf_gradle_aar = rule(
 # ---------------------------------------------------------------------------------------------------
 # An AAR made in this build (a Flutter module, `flutter_android_aar`), taken apart for the app.
 
+_PROFILE_FLAG = "//flutter:profile"
+
+def _aar_mode_transition_impl(settings, attr):
+    if attr.flutter_mode in ("profile", "release"):
+        return {_PROFILE_FLAG: attr.flutter_mode == "profile"}
+    return {_PROFILE_FLAG: settings[_PROFILE_FLAG]}
+
+# `flutter_android_aar` is release or profile by itself; which of the two, the app's variant says, as it does for the
+# app's own Dart code and for the engine of the pin. An engine refuses the snapshot of another mode.
+_aar_mode_transition = transition(
+    implementation = _aar_mode_transition_impl,
+    inputs = [_PROFILE_FLAG],
+    outputs = [_PROFILE_FLAG],
+)
+
 def _rdf_aar_parts_impl(ctx):
     manifest = ctx.actions.declare_file(ctx.label.name + "/AndroidManifest.xml")
     classes = ctx.actions.declare_file(ctx.label.name + "/classes.jar")
@@ -1801,8 +1816,10 @@ rdf_aar_parts = rule(
     of its native libraries as `lib/<abi>/` and its assets), as output groups.""",
     implementation = _rdf_aar_parts_impl,
     attrs = {
-        "aar": attr.label(allow_single_file = [".aar"], mandatory = True),
+        "aar": attr.label(allow_single_file = [".aar"], cfg = _aar_mode_transition, mandatory = True),
+        "flutter_mode": attr.string(doc = "The Flutter build mode of the app's variant."),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "_allowlist_function_transition": attr.label(default = "@bazel_tools//tools/allowlists/function_transition_allowlist"),
     },
 )
 

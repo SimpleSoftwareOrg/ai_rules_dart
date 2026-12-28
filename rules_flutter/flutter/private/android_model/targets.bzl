@@ -2021,7 +2021,7 @@ def android_model_app(
     aar_parts = []
     for i, aar in enumerate(aars):
         parts = "%s_aar%d" % (name, i)
-        rdf_aar_parts(name = parts, aar = aar, tool = hub + "tool", **t)
+        rdf_aar_parts(name = parts, aar = aar, flutter_mode = mode, tool = hub + "tool", **t)
         for group in ("manifest", "classes", "part"):
             rdf_output_group(name = "%s_%s" % (parts, group), src = ":" + parts, group = group, **t)
         aar_manifests.append(":%s_manifest" % parts)

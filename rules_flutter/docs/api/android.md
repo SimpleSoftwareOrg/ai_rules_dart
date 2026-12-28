@@ -61,7 +61,10 @@ Output groups:
   embedding classes and `libflutter.so`), from the `flutter_android_engine_<abi>`
   repository and its sha256 pin.
 
-Release and profile only: a debug build fails analysis.
+Always a release build, whatever `-c` says, or a profile build with
+`--@rules_flutter//flutter:profile`: there is no debug AAR. So `bazel build //...` compiles the
+module ahead of time; tag the target `manual` to leave it out. An app that carries the AAR
+(`flutter_android_app.aars`) builds it as profile for a `profile` variant and as release for any other.
 
 ### Attributes
 

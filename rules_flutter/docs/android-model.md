@@ -875,7 +875,9 @@ app's data).
 
 `flutter_android_aar` packages a `flutter_application` as an AAR: the AOT library
 (`jni/<abi>/libapp.so`), `assets/flutter_assets/` and a manifest. A native Android app that is built
-from its own pin carries it with `aars`:
+from its own pin carries it with `aars`. The AAR is a release build whatever `-c` says (or a profile build,
+with `--@rules_flutter//flutter:profile` or in a `profile` variant of the app), so `bazel build //...`
+compiles the module ahead of time; `tags = ["manual"]` leaves the target out of `//...`:
 
 ```starlark
 flutter_android_aar(name = "module_aar", application = ":module", android_package = "com.example.module", android_abi = "x86_64")
