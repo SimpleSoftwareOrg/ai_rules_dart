@@ -194,7 +194,7 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(check.left, ["format and lint of rules_flutter/tools/doc_check/failure.dart: no Dart target of rules_flutter names it"])
 
     def test_the_first_error_of_bazel_stands_for_those_that_follow_from_it(self):
-        self.assertIsNone(c.first_error(["INFO: x", "ERROR: Build did NOT complete successfully"]))
+        self.assertIsNone(c.first_error(["INFO: x", "ERROR: Build did NOT complete successfully", 'ERROR: Evaluation of query "deps(//...)" failed']))
         self.assertEqual(c.first_error("""\
 WARNING: x
 ERROR: Traceback (most recent call last):

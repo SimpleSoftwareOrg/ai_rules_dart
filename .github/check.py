@@ -104,7 +104,7 @@ class Check:
 
     def fault(self, what, cure):
         self.faults += 1
-        print(f"FAULT {shorten(what.strip().rstrip('.: '))}. Cure: {cure}", flush=True)
+        print(f"FAULT {shorten(what.replace(ROOT + os.sep, '').strip().rstrip('.: '))}. Cure: {cure}", flush=True)
 
     def expect(self, name, command, cure, where="", pick=None):
         """When the command fails, a fault for each line that `pick` finds, or one with the cause."""
@@ -127,8 +127,8 @@ class Check:
         elif lost_download(lines):
             cure = "a download failed on the network: run `./check` again"
         self.fault(f"{name}: {what}", cure)
-        for line in below + ([f"and {more} more errors, which mostly follow from it: {self.log(name)}"] if more else []):
-            print(f"      | {shorten(line)}", flush=True)
+        for line in below + ([f"and {more} more, which mostly follow from it: {self.log(name)}"] if more else []):
+            print(f"      | {shorten(line.replace(ROOT + os.sep, ''))}", flush=True)
 
 
 def only_run(paths):
@@ -153,7 +153,7 @@ def lines_of(file):
 
 def first_error(lines):
     """(the first error of Bazel, the lines that belong to it, how many errors follow), or None"""
-    errors = [at for at, line in enumerate(lines) if re.match(r"ERROR: (?!Analysis of|command |Build did)", line)]
+    errors = [at for at, line in enumerate(lines) if re.match(r"ERROR: (?!Analysis of|command |Build did|Evaluation of query)", line)]
     if not errors:
         return None
     what, rest = lines[errors[0]][len("ERROR: "):], lines[errors[0] + 1:]
