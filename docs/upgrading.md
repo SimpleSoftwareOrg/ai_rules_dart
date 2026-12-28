@@ -50,6 +50,39 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: A `flutter_test` with `track_widget_creation = True` no longer quotes the asserts of packages (rules_flutter)
+
+**Who is affected:** a `flutter_test` with `track_widget_creation = True` that reads the message of a
+failed `assert` in a package it depends on, one of yours or one from pub, or that you step through with
+`bazel run //app:my_test -- --debug`. A test without that attribute never had the source text of its
+packages, and does not change.
+
+**Before / after:** the kernel of such a test held the source text of every package it links, and each
+test process loaded all of it. It now holds none, so the message of a failed `assert` in a package does
+not quote the condition. File, line and column stay, in the message and in the stack trace:
+
+```
+before: 'package:my_app/total.dart': Failed assertion: line 3 pos 10: 'n >= 0 && n < 10': is not true.
+after:  'package:my_app/total.dart': Failed assertion: line 3 pos 10: '<optimized out>': is not true.
+```
+
+Stock `flutter test` shows the condition; these rules do not. An `assert` in the test's own `srcs` still
+quotes its condition, and one with a message of its own still prints that message. The asserts of
+`package:flutter` change only where tests do not start from a snapshot (Windows, or
+`--@rules_flutter//flutter:test_snapshot=false`): elsewhere they did not quote the condition before either.
+
+A debugger attached to such a test reads the source of a package from the test's kernel. A frame in one of
+your packages or one from pub now opens an empty document. The stack still names file and line, and the
+test's own files still show their source.
+
+**What to do:** nothing, or ask for the text, for one run or in `.bazelrc`. Each test then loads the source
+text of everything it links, as before. The flag is experimental:
+
+```
+bazel test //app:my_test --@rules_flutter//flutter:embed_test_sources
+bazel run //app:my_test --@rules_flutter//flutter:embed_test_sources -- --debug
+```
+
 ### Unreleased: The program of an app with an accent in its name is called `Runner` (rules_flutter)
 
 **Who is affected:** apps of `flutter_ios_app` and `flutter_macos_app` whose `app_name` has a letter that

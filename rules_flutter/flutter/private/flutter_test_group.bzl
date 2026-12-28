@@ -855,6 +855,11 @@ flutter_group_test = rule(
             default = Label("//flutter:extra_dart_defines"),
             providers = [BuildSettingInfo],
         ),
+        "_embed_test_sources": attr.label(
+            doc = "The //flutter:embed_test_sources build setting.",
+            default = Label("//flutter:embed_test_sources"),
+            providers = [BuildSettingInfo],
+        ),
         "_flutter_test_part": attr.label(
             doc = "The //flutter:flutter_test_part build setting.",
             default = Label("//flutter:flutter_test_part"),

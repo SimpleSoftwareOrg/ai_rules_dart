@@ -200,6 +200,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | `flutter_dev` with Windows and Linux targets | `@rules_flutter//tools/flutter_dev` | the desktop platforms are stable |
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
 | `FlutterBundleInfo` and the `flutter_bundle_info` rule (new in 1.2.0) | `@rules_flutter//flutter:providers.bzl`; `defs.bzl`, `ios.bzl`, `macos.bzl` | #551's distribution target reads it |
+| `embed_test_sources` | `@rules_flutter//flutter:embed_test_sources` | tests quote the conditions of asserts without loading the source of all they link |
 | `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
 | What only the suite host reads (`test_suite_host`, itself stable since rules_dart 1.10.0): `suite_host` of `DartTestRunnerInfo` and `dart_test_package`, `kind` of `dart_test_kernel`, `append_base` of `kernel_link_action` | `providers.bzl`, `utils.bzl` | not planned: how the rules build the host may change |
 | `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
