@@ -2773,13 +2773,20 @@ class Compiler {
       if (module == null &&
           leftOut.isEmpty &&
           kept != null &&
-          _takesPartOfDependency(entryPoints, state, outlines)) {
+          _takesPartOfDependency(entryPoints.toSet(), state, outlines)) {
         const reason =
             'dependency-part: a source is a part of a library that a '
             'dependency defines';
         if (moduleId != null) return await startOver(reason);
         _drop(stateKey, reason);
-        return await _compile(r, digests, log, mode: mode);
+        return await _compile(
+          r,
+          digests,
+          log,
+          mode: mode,
+          inGroups: inGroups,
+          keepCycleBodies: keepCycleBodies,
+        );
       }
       if (moduleId != null) {
         started = state;
@@ -2830,6 +2837,7 @@ class Compiler {
           state,
           entryPoints,
           platform,
+          outlines,
           fileSystem,
         );
         if (groups.isNotEmpty) {
@@ -3764,6 +3772,7 @@ class Compiler {
     fe.InitializedCompilerState state,
     List<Uri> entryPoints,
     Uri platform,
+    List<Uri> outlines,
     FileSystem fileSystem,
   ) async {
     if (_asked != null || !_isLarge(r, groupFromBytes)) return const [];
@@ -3788,12 +3797,17 @@ class Compiler {
         if (library.importUri.isScheme('dart')) library.importUri.path: library,
     };
     final Map<Uri, Uri> fromDill = state.libraryToInputDill!;
+    final Set<Uri> named = entryPoints.toSet();
     final (:List<List<Uri>> groups, :List<Uri> last) = groupSources(
       sources,
       groupBytes: groupBytes,
-      isThere: (Uri uri) => uri.isScheme('dart')
-          ? inPlatform[uri.path]?.importability == Importability.always
-          : fromDill.containsKey(uri),
+      isThere: (Uri uri) {
+        if (uri.isScheme('dart')) {
+          return inPlatform[uri.path]?.importability == Importability.always;
+        }
+        named.add(uri);
+        return fromDill.containsKey(uri);
+      },
       valueOf: (String key) => key.startsWith('dart.library.')
           ? (inPlatform[key.substring('dart.library.'.length)]
                         ?.conditionalImportSupported ??
@@ -3803,6 +3817,8 @@ class Compiler {
           // The front end reads no other key here, not even a define.
           : '',
     );
+    // All groups but the first are compiled against the dependencies again.
+    if (_takesPartOfDependency(named, state, outlines)) return const [];
     _timing
       ?..fact('groups', groups.length)
       ..fact('last', last.length);
@@ -4812,28 +4828,26 @@ class Compiler {
     };
   }
 
-  /// Whether one of [entryPoints] is a part of a library that one of
-  /// [outlines] defines.
+  /// Whether one of [uris] is a part of a library that one of [outlines]
+  /// defines.
   ///
   /// The front end finds a part without its library there, which the module
   /// leaves out. Once it has compiled against the dependency it takes the
-  /// library in its place, and says nothing.
+  /// library in its place, and says nothing, or loses the library where another
+  /// imports the part.
   static bool _takesPartOfDependency(
-    List<Uri> entryPoints,
+    Set<Uri> uris,
     fe.InitializedCompilerState state,
     List<Uri> outlines,
-  ) {
-    final Set<Uri> entries = entryPoints.toSet();
-    return outlines.any(
-      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
-        (Library library) => library.parts.any(
-          (LibraryPart part) =>
-              entries.contains(library.importUri.resolve(part.partUri)) ||
-              entries.contains(library.fileUri.resolve(part.partUri)),
-        ),
+  ) => outlines.any(
+    (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
+      (Library library) => library.parts.any(
+        (LibraryPart part) =>
+            uris.contains(library.importUri.resolve(part.partUri)) ||
+            uris.contains(library.fileUri.resolve(part.partUri)),
       ),
-    );
-  }
+    ),
+  );
 
   static const _leftOutReason =
       'left-out: what the module leaves out, or a file it lacks, changed';
