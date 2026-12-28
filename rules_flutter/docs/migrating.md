@@ -88,7 +88,6 @@ flutter_application(
     package_name = "my_app",
     main = "lib/main.dart",
     pubspec_srcs = glob(["assets/**"], allow_empty = True),
-    tags = ["manual"],  # keeps `bazel test //...` from compiling the app for release
     deps = [":lib"],
 )
 
@@ -100,7 +99,7 @@ flutter_test(
 )
 ```
 
-- Command: `bazel build -c dbg //:my_app` (without `-c dbg` it is a release build: see [Building an app on purpose](../README.md#building-an-app-on-purpose))
+- Command: `bazel build //:my_app` (a debug build; with `-c opt` a release: see [Building an app on purpose](../README.md#building-an-app-on-purpose))
 - Usual error: duplicate-source failure if `lib/main.dart` is listed in both `flutter_library` and `flutter_application` `srcs`, or layering-check failure when a direct import is missing from `deps`.
 - Details: [Your first app](../README.md#your-first-app), [Rules reference](../README.md#rules-reference).
 
@@ -130,27 +129,27 @@ bazel test //:widget_test
 
 1. Ensure `ios/` exists (`flutter create --platforms=ios .`) and add `flutter_ios_app(name = "my_app_ios", application = ":my_app", bundle_id = "com.example.myapp")` from `@rules_flutter//flutter:ios.bzl`. Moving existing Xcode build settings, flavors, entitlements, or extensions? See [migrate-ios.md](migrate-ios.md). Usual error: missing `ios/Runner/Info.plist` when `ios/` was not created, or release/profile AOT fails analysis on non-macOS hosts. ([iOS](../README.md#ios))
 2. For SwiftPM plugins, add `flutter_swiftpm_pin(name = "swiftpm_pin")`, run `flutter pub get` then `bazel run //:swiftpm_pin`, and pass `swiftpm_model = "//:swiftpm_model.json"` to `flutter.pub(...)`; in CocoaPods mode (`enable-swift-package-manager: false`), use `flutter_apple_pin` and `apple_model.pin`. Usual error: missing or stale `swiftpm_model.json` or `apple_model.json` after plugin changes. ([swiftpm-user-guide.md](swiftpm-user-guide.md), [ios-pods-from-model.md](ios-pods-from-model.md), [apple-model.md](apple-model.md))
-3. Build a simulator app in debug mode: `bazel build -c dbg --ios_multi_cpus=sim_arm64 //:my_app_ios` (device builds also need `provisioning_profile`). Usual error: `"The iOS simulator runs debug builds only"` when `-c dbg` is omitted, or missing `provisioning_profile` on device builds. ([Checking an iOS release build](../README.md#checking-an-ios-release-build))
+3. Build a simulator app in debug mode: `bazel build -c dbg --ios_multi_cpus=sim_arm64 //:my_app_ios` (device builds also need `provisioning_profile`). Usual error: `"The iOS simulator runs debug builds only"` with `-c opt`, "is a debug build" for a device without `-c`, or missing `provisioning_profile` on device builds. ([Checking an iOS release build](../README.md#checking-an-ios-release-build))
 
 ### macOS
 
 1. Ensure `macos/` exists (`flutter create --platforms=macos .`) and add `flutter_macos_app(name = "my_app_macos", application = ":my_app", bundle_id = "com.example.myapp")` from `@rules_flutter//flutter:macos.bzl`. Usual error: missing `macos/Runner/Info.plist` when `macos/` was not created, or release/profile AOT fails analysis on non-macOS hosts. ([macOS](../README.md#macos))
-2. Build or run: `bazel build -c dbg //:my_app_macos` or `bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_macos -d macos`. Usual error: release builds (`bazel build` defaults to fastbuild/release) drop debug network entitlements unless `additional_entitlements` is set. ([Release builds and permissions](../README.md#release-builds-and-permissions), [flutter_dev](../tools/flutter_dev/README.md))
+2. Build or run: `bazel build -c dbg //:my_app_macos` or `bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_macos -d macos`. Usual error: release builds (`-c opt`) drop debug network entitlements unless `additional_entitlements` is set. ([Release builds and permissions](../README.md#release-builds-and-permissions), [flutter_dev](../tools/flutter_dev/README.md))
 
 ### Linux
 
 1. Run `flutter create --platforms=linux .` (optional; a built-in runner is used if `linux/runner/` is absent) and add `flutter_linux_app(name = "my_app_linux", application = ":my_app", gtk_app_id = "com.example.myapp", tags = ["manual"])` from `@rules_flutter//flutter:linux.bzl`. Usual error: missing C++ toolchain on host. ([Linux](../README.md#linux))
-2. Build: `bazel build -c dbg //:my_app_linux`, or `bazel build //:my_app_linux` for release (from macOS: `bazel build //:my_app_linux -c dbg --platforms=@rules_flutter//flutter/platforms:linux_x64`). Usual error: desktop AOT cross-compilation fails without `-c dbg`. ([Cross-compiling](../README.md#cross-compiling))
+2. Build: `bazel build //:my_app_linux`, or `bazel build -c opt //:my_app_linux` for release (from macOS: `bazel build //:my_app_linux --platforms=@rules_flutter//flutter/platforms:linux_x64`). Usual error: desktop AOT cross-compilation fails with `-c opt`. ([Cross-compiling](../README.md#cross-compiling))
 
 ### Windows
 
 1. Keep `startup --windows_enable_symlinks` in `.bazelrc`, run `flutter create --platforms=windows .` (optional), and add `flutter_windows_app(name = "my_app_windows", application = ":my_app", tags = ["manual"])` from `@rules_flutter//flutter:windows.bzl`. Usual error: symlink errors on Windows without `--windows_enable_symlinks`. ([Windows](../README.md#windows))
-2. Build on a Windows host: `bazel build -c dbg //:my_app_windows`, or `bazel build //:my_app_windows` for release. Usual error: `No matching toolchains found` for the C++ toolchain on Linux and macOS, which build only the app's Dart side (`bazel build //:my_app -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64`). ([Cross-compiling](../README.md#cross-compiling))
+2. Build on a Windows host: `bazel build //:my_app_windows`, or `bazel build -c opt //:my_app_windows` for release. Usual error: `No matching toolchains found` for the C++ toolchain on Linux and macOS, which build only the app's Dart side (`bazel build //:my_app --platforms=@rules_flutter//flutter/platforms:windows_x64`). ([Cross-compiling](../README.md#cross-compiling))
 
 ### Web
 
 1. Run `flutter create --platforms=web .` and add `flutter_web_app(name = "my_app_web", package_name = "my_app", main = "lib/main.dart", tags = ["manual"], deps = [":lib"])` from `@rules_flutter//flutter:web.bzl`. Usual error: passing `application = ...` (`flutter_web_app` takes `main` and `deps` directly) or missing `web/index.html` when `web/` was not created. ([Web](../README.md#web))
-2. Build: `bazel build -c dbg //:my_app_web`, or `bazel build //:my_app_web` for release. Usual error: a strict `Content-Security-Policy` without `'unsafe-inline'` leaves the `flutter_dev` Chrome loop blank. ([Content-Security-Policy](../README.md#content-security-policy))
+2. Build: `bazel build //:my_app_web`, or `bazel build -c opt //:my_app_web` for release. Usual error: a strict `Content-Security-Policy` without `'unsafe-inline'` leaves the `flutter_dev` Chrome loop blank. ([Content-Security-Policy](../README.md#content-security-policy))
 
 ## `.gitignore` and `analysis_options.yaml`
 

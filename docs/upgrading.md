@@ -50,6 +50,44 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: A build without `-c` is a debug build of a Flutter app (rules_flutter)
+
+**Who is affected:** everybody who builds a Flutter app without `-c`, also through `bazel test //...`, and
+takes the result for a release. An Android app is not affected: its `variant` decides. Nor are builds with
+`-c dbg` or `-c opt`, `flutter_android_aar` and `flutter_ios_xcframeworks`.
+
+**Before / after:** `bazel build //:my_app_linux` made a release build; now it makes the debug app of `-c dbg`
+and prints one line that says so. The same holds for macOS, Windows, web and iOS apps, and for
+`flutter_android_bundle` and `flutter_aot_target`. The first such build downloads the debug engine.
+
+**What to do:** add `-c opt` to every command and CI job whose result goes to a user, a store or a tester:
+
+```sh
+bazel build -c opt //:my_app_linux
+```
+
+Look above all at rules that are not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web
+folder): they cannot refuse a debug app. The README shows a guard for them. To keep the old meaning, add this
+line to `.bazelrc`:
+
+```
+common --@rules_flutter//flutter:fastbuild_mode=release
+```
+
+With `fastbuild_mode=debug` in its place you take the new meaning and the printed line goes away.
+
+These need a change even when nothing is shipped:
+
+- **An iOS app for a real device** does not build without `-c`: say `-c dbg` or `-c opt`. If `.bazelrc` has
+  `--ios_multi_cpus=arm64` and the app has `tags` without `"manual"`, `bazel test //...` fails on it. Give it
+  `tags = ["manual"]`. The simulator now works without `-c`.
+- **The size file of an app with `analyze_size = True`** exists in a release or profile build only. The app builds;
+  `--output_groups=analyze_size` needs `-c opt`.
+- **A test or a script that reads `libapp.so`, `App.framework` machine code or `main.dart.js`** from a plain build
+  finds a kernel file or a much larger script there. Build what it reads with `-c opt`.
+- **A `flutter_application` inside a transition of your own to `-c opt`** no longer builds in an app without
+  `-c`: put the transition around the app.
+
 ### Unreleased: A `flutter_test_group` fails when a file loads a font or creates a binding it cannot share (rules_flutter)
 
 **Who is affected:** workspaces that use the experimental `flutter_test_group`. A group that passes today can
@@ -80,20 +118,18 @@ A single `flutter_test` does not change.
   A file that needs a binding class of its own: create it in `flutter_test_config.dart`.
 - Or take the file out of the group.
 
-### Unreleased: A build without `-c` can be a debug build, and which rules of your own see it (rules_flutter)
+### Unreleased: Which rules of your own see a debug build without `-c` (rules_flutter)
 
-**Who is affected:** workspaces that decide something by the compilation mode themselves. Nothing changes
-until you set `--@rules_flutter//flutter:fastbuild_mode=debug`. There are two kinds:
+**Who is affected:** workspaces that decide something by the compilation mode themselves. There are two kinds:
 
 - a `config_setting` of your own on `compilation_mode`, or a rule that reads `ctx.var["COMPILATION_MODE"]`;
 - a rule that calls `flutter_kernel_compile_action` and does not have `FLUTTER_KERNEL_COMPILE_ATTRS` in its
   `attrs`, but copies of single attributes.
 
-**Before / after:** with that setting a build without `-c` is a debug build of the app, but Bazel's
-`compilation_mode` is still `fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app
-its release side. A rule with `FLUTTER_KERNEL_COMPILE_ATTRS` follows the setting, also when it compiles
-ahead of time: the code then has its asserts on, as with `-c dbg`. A rule without them cannot see the
-setting: as before, only `-c dbg` turns the asserts on.
+**Before / after:** a build without `-c` is a debug build of the app, but Bazel's `compilation_mode` is still
+`fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app its release side. A rule with `FLUTTER_KERNEL_COMPILE_ATTRS` follows the mode of the app, also when it
+compiles ahead of time: the code then has its asserts on, as with `-c dbg`. A rule without them cannot see
+the mode: as before, only `-c dbg` turns the asserts on.
 
 **What to do:** in a `select()`, use the setting of the rules in place of your own:
 
@@ -149,9 +185,8 @@ debug AAR.
 An app does not build when its `flutter_application` has another mode than the app around it, as with a
 transition of your own around the `flutter_application` alone. Before, it built and could not start.
 
-With `--@rules_flutter//flutter:fastbuild_mode=debug`, `flutter_dist`, `flutter_desktop_export` and
-`flutter_symbols_upload` refuse an app that was built without `-c`, and an app for a real iPhone does not
-build without it.
+`flutter_dist`, `flutter_desktop_export` and `flutter_symbols_upload` refuse a debug app that was built without
+`-c`. With `-c dbg` they take it.
 
 A Linux `flutter_integration_test` with `profile = True` is now a profile app under every `-c`. Before, only its
 program was: the engine followed the build, and with `-c dbg` the test did not compile. `//...` therefore

@@ -757,8 +757,8 @@ flutter_ios_simulator_build_test(name, targets, **kwargs)
 
 A build test of iOS simulator apps, built with `-c dbg`.
 
-A plain `build_test` of a simulator app fails under a default
-`bazel test //...`, because the app is refused outside debug mode. See
+A plain `build_test` of a simulator app fails under
+`bazel test -c opt //...`, because the app is refused outside debug mode. See
 `flutter_ios_simulator_build`.
 
 ### Parameters

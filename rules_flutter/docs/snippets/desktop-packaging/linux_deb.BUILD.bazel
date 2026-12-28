@@ -39,7 +39,11 @@ pkg_tar(
         ":hicolor_icon_256",
     ],
     extension = "tar.gz",
-    target_compatible_with = ["@platforms//os:linux"],
+    # Not of a debug app, which a build without `-c` makes. `:app_deb` follows.
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
 )
 
 pkg_deb(

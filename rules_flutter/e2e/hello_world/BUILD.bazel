@@ -1223,7 +1223,7 @@ flutter_library(
 
 # -- What each app gives (#436) -------------------------------------------------
 # One test per row of the Outputs tables in the rules_flutter README, in this
-# build's mode (a plain build is a release of the Dart side; the Android app is
+# build's mode (a plain build is a debug one; the Android app is
 # the pin's debug variant), and that the other targets an app macro makes are
 # private and `manual`. The iOS row needs a device or simulator configuration
 # and is checked by `ios_bundle_build_test`.

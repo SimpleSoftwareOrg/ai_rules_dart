@@ -55,9 +55,10 @@ bool_flag(
 )
 
 # What a build without `-c` (`-c fastbuild`) of a Flutter app is: `debug`, the same app as `-c dbg`, or `release`.
-# Empty means the default, which is release. `-c dbg`, `-c opt` and an Android app's `variant` do not read it:
+# Empty means the default, which is debug, with one line that says so. `-c dbg`, `-c opt` and an Android app's
+# `variant` do not read it. To have a release, as before rules_flutter 1.15.0:
 #
-#   common --@rules_flutter//flutter:fastbuild_mode=debug
+#   common --@rules_flutter//flutter:fastbuild_mode=release
 #
 # Not in the exec configuration (`scope`): a tool is the same tool for every value.
 string_flag(
@@ -123,7 +124,7 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Debug mode: `-c dbg`, and a build without `-c` where `:fastbuild_mode` makes that one debug. For select(), beside
+# Debug mode: `-c dbg`, and a build without `-c` unless `:fastbuild_mode` makes that one a release. For select(), beside
 # `:release`; a build without `-c` that is a release matches neither.
 alias(
     name = "debug",
