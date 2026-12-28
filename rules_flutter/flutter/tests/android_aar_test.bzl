@@ -4,13 +4,15 @@ The AAR is made by one archive action over declared inputs: the module's AOT
 library for `android_abi`, the `flutter_assets` tree and the generated
 manifest. The engine the host app needs rides in the `engine_maven` output
 group, taken from the pinned `flutter_android_engine_<abi>` repository; the
-rule declares no download of its own. Release and profile are packaged, debug
-fails analysis.
+rule declares no download of its own. The AAR is release or profile by itself,
+also with `-c dbg` and without `-c`.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//flutter/private:flutter_android_application.bzl", "flutter_android_aar")
 load("//flutter/private:flutter_application.bzl", "flutter_application")
+load("//flutter/private/android_model:rules.bzl", "rdf_aar_parts")
 
 visibility(["//flutter/tests/..."])
 
@@ -20,6 +22,10 @@ _PROFILE = {
     str(Label("//flutter:profile")): True,
 }
 _DEBUG = {"//command_line_option:compilation_mode": "dbg"}
+_PLAIN_DEBUG = {
+    "//command_line_option:compilation_mode": "fastbuild",
+    str(Label("//flutter:fastbuild_mode")): "debug",
+}
 
 def _archive_action(env):
     """The one `FlutterAndroidAar` action of the target under test."""
@@ -104,12 +110,8 @@ _error_test = analysistest.make(
     expect_failure = True,
     config_settings = _RELEASE,
 )
-_debug_error_test = analysistest.make(
-    _error_test_impl,
-    attrs = {"messages": attr.string_list()},
-    expect_failure = True,
-    config_settings = _DEBUG,
-)
+_debug_archive_test = analysistest.make(_archive_test_impl, attrs = _attrs, config_settings = _DEBUG)
+_plain_archive_test = analysistest.make(_archive_test_impl, attrs = _attrs, config_settings = _PLAIN_DEBUG)
 
 def _release_transition_impl(_settings, _attr):
     """Forces release (`-c opt`) mode."""
@@ -135,6 +137,35 @@ _release_aar = rule(
         ),
     },
     doc = "Builds an AAR with `-c opt` whatever the invoking mode, so a test can inspect the archive.",
+)
+
+def _flag_aar_impl(ctx):
+    """An AAR named by the value of `//flutter:profile` it is built with."""
+    out = ctx.actions.declare_file("%s_profile_%s.aar" % (ctx.label.name, ctx.attr._profile[BuildSettingInfo].value))
+    ctx.actions.write(out, "")
+    return [DefaultInfo(files = depset([out]))]
+
+_flag_aar = rule(
+    implementation = _flag_aar_impl,
+    attrs = {"_profile": attr.label(default = Label("//flutter:profile"))},
+)
+
+def _host_mode_test_impl(ctx):
+    """An app takes its AAR in the mode of its variant, whatever the command line says."""
+    env = analysistest.begin(ctx)
+    aars = [f.basename for a in analysistest.target_actions(env) for f in a.inputs.to_list() if f.extension == "aar"]
+    asserts.equals(env, ["_flag_aar_profile_%s.aar" % ctx.attr.profile], aars)
+    return analysistest.end(env)
+
+_host_mode_release_line_test = analysistest.make(
+    _host_mode_test_impl,
+    attrs = {"profile": attr.bool()},
+    config_settings = _RELEASE | {str(Label("//flutter:profile")): False},
+)
+_host_mode_profile_line_test = analysistest.make(
+    _host_mode_test_impl,
+    attrs = {"profile": attr.bool()},
+    config_settings = _PROFILE,
 )
 
 def _declare_aar_fixtures():
@@ -296,12 +327,43 @@ def android_aar_test_suite(name):
         messages = ["android_package"],
         size = "small",
     )
-    _debug_error_test(
-        name = name + "_debug",
+    _debug_archive_test(
+        name = name + "_archive_debug",
         target_under_test = ":_aar_default",
-        messages = ["flutter_android_aar", "debug"],
+        aar_name = "_aar_default.aar",
+        expected_abi = "arm64-v8a",
+        expected_machine = "183",
         size = "small",
     )
+    _plain_archive_test(
+        name = name + "_archive_plain",
+        target_under_test = ":_aar_default",
+        aar_name = "_aar_default.aar",
+        expected_abi = "arm64-v8a",
+        expected_machine = "183",
+        size = "small",
+    )
+    _flag_aar(name = "_flag_aar", tags = ["manual"])
+    host_tests = []
+    for mode, with_release_line, with_profile_line in [
+        ("debug", False, True),
+        ("profile", True, True),
+        ("release", False, False),
+    ]:
+        rdf_aar_parts(
+            name = "_host_parts_" + mode,
+            aar = ":_flag_aar",
+            flutter_mode = mode,
+            tags = ["manual"],
+            tool = "//flutter/private/tools:android_bundle",
+        )
+        for line, test, profile in [
+            ("release", _host_mode_release_line_test, with_release_line),
+            ("profile", _host_mode_profile_line_test, with_profile_line),
+        ]:
+            test_name = "%s_host_%s_line_%s" % (name, mode, line)
+            test(name = test_name, profile = profile, size = "small", target_under_test = ":_host_parts_" + mode)
+            host_tests.append(":" + test_name)
     native.test_suite(
         name = name,
         tests = [
@@ -320,7 +382,8 @@ def android_aar_test_suite(name):
                 "_unknown_abi",
                 "_both_packages",
                 "_missing_package",
-                "_debug",
+                "_archive_debug",
+                "_archive_plain",
             ]
-        ],
+        ] + host_tests,
     )

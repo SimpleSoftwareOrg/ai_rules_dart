@@ -31,6 +31,7 @@ class ExportConfig {
     required this.packageDir,
     required this.destAttr,
     required this.bundleRlocation,
+    this.refusal = '',
   });
 
   /// Parses an [ExportConfig] from a JSON map.
@@ -58,6 +59,7 @@ class ExportConfig {
       packageDir: ((json['package_dir'] as String?) ?? '').trim(),
       destAttr: ((json['dest'] as String?) ?? '').trim(),
       bundleRlocation: ((json['bundle_rlocation'] as String?) ?? '').trim(),
+      refusal: json['refusal'] as String? ?? '',
     );
   }
 
@@ -84,6 +86,21 @@ class ExportConfig {
 
   /// Bazel runfiles path to the bundle directory or macOS `.zip`.
   final String bundleRlocation;
+
+  /// Why this app must not be exported, or an empty string.
+  final String refusal;
+}
+
+/// Thrown before anything is written when [ExportConfig.refusal] is set.
+class ExportRefused implements Exception {
+  /// Creates a refusal with its [message].
+  const ExportRefused(this.message);
+
+  /// The reason, as the rule wrote it.
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 /// Computes the stock build destination relative to the project package directory.
@@ -610,6 +627,9 @@ String executeExport({
   StringSink? out,
   void Function()? onChange,
 }) {
+  if (config.refusal.isNotEmpty) {
+    throw ExportRefused(config.refusal);
+  }
   final String destDir = resolveExportDest(
     config: config,
     workspaceDir: workspaceDir,
@@ -796,6 +816,9 @@ Future<void> main(List<String> args) async {
       out: stdout,
       onChange: () => changed = true,
     );
+  } on ExportRefused catch (e) {
+    stderr.writeln('flutter_desktop_export: $e');
+    exit(1);
   } on Exception catch (e) {
     final String why = '$e'.replaceFirst(RegExp(r'^\w+Exception: '), '');
     stderr.writeln(

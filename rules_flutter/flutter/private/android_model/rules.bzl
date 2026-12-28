@@ -7,8 +7,9 @@ here loads `rules_android`.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_java//java/common:java_info.bzl", "JavaInfo")
-load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterBundleInfo")
 load("//flutter/private:constants.bzl", "ANDROID_TOOL_MIN_JDK")
+load("//flutter/private:desktop_beta.bzl", "shown_label")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 
 RdfDexInfo = provider(
@@ -1781,7 +1782,40 @@ rdf_gradle_aar = rule(
 # ---------------------------------------------------------------------------------------------------
 # An AAR made in this build (a Flutter module, `flutter_android_aar`), taken apart for the app.
 
+_PROFILE_FLAG = "//flutter:profile"
+
+def _aar_mode_transition_impl(settings, attr):
+    if attr.flutter_mode in ("profile", "release"):
+        return {_PROFILE_FLAG: attr.flutter_mode == "profile"}
+    return {_PROFILE_FLAG: settings[_PROFILE_FLAG]}
+
+# `flutter_android_aar` is release or profile by itself; which of the two, the app's engine says. An engine refuses the
+# snapshot of another mode.
+_aar_mode_transition = transition(
+    implementation = _aar_mode_transition_impl,
+    inputs = [_PROFILE_FLAG],
+    outputs = [_PROFILE_FLAG],
+)
+
+def _check_aar_engine(ctx):
+    """Fails when the app has the Flutter engine of another mode than the Flutter module in the AAR."""
+    aar = ctx.attr.aar[0]  # An attribute with a transition is a list.
+    engine = ctx.attr.engine_mode
+    if not engine or FlutterBundleInfo not in aar or aar[FlutterBundleInfo].mode == engine:
+        return
+    mode = aar[FlutterBundleInfo].mode
+    fail(("\n{app}: the Flutter module {aar} is a {mode} build, and this variant of the app has the {engine} engine " +
+          "(`io.flutter:flutter_embedding_{engine}`), which cannot run it. {why}").format(
+        app = "//%s:%s" % (ctx.label.package, ctx.label.name.rpartition("_aar")[0]),
+        aar = shown_label(aar.label),
+        mode = mode,
+        engine = engine,
+        why = ("There is no debug `flutter_android_aar`: name the `_release` artifacts of `io.flutter` for this variant " +
+               "in the app's Gradle file too, and pin again.") if engine == "debug" else "Remove the transition around the AAR.",
+    ))
+
 def _rdf_aar_parts_impl(ctx):
+    _check_aar_engine(ctx)
     manifest = ctx.actions.declare_file(ctx.label.name + "/AndroidManifest.xml")
     classes = ctx.actions.declare_file(ctx.label.name + "/classes.jar")
     part = ctx.actions.declare_file(ctx.label.name + "/part.zip")
@@ -1801,8 +1835,11 @@ rdf_aar_parts = rule(
     of its native libraries as `lib/<abi>/` and its assets), as output groups.""",
     implementation = _rdf_aar_parts_impl,
     attrs = {
-        "aar": attr.label(allow_single_file = [".aar"], mandatory = True),
+        "aar": attr.label(allow_single_file = [".aar"], cfg = _aar_mode_transition, mandatory = True),
+        "engine_mode": attr.string(doc = "The mode of the Flutter engine on the app's class path, when it has one."),
+        "flutter_mode": attr.string(doc = "The mode to build a Flutter module in: that of the engine, else of the app's variant."),
         "tool": attr.label(executable = True, cfg = "exec", mandatory = True),
+        "_allowlist_function_transition": attr.label(default = "@bazel_tools//tools/allowlists/function_transition_allowlist"),
     },
 )
 

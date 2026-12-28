@@ -30,7 +30,9 @@ load("@rules_apple//apple/internal:providers.bzl", "new_applebinaryinfo", "new_a
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:apple_backend.bzl", "apple_backend_flag_attr", "apple_backend_flag_error")
 load("//flutter/private:apple_privacy_bundles.bzl", "plan_privacy_manifest_bundles")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
 load("//flutter/private:constants.bzl", "MACOS_MINIMUM_OS_VERSION")
+load("//flutter/private:debug_guard.bzl", "check_one_mode", "print_debug_notice", "shown_app")
 load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
@@ -237,6 +239,9 @@ def _flutter_macos_framework_impl(ctx):
               "execution platform of it. See the macOS section of the rules_flutter README.") % ctx.label)
     flutter_sdk_info = flutter_toolchain.flutter_sdk_info
     is_debug = app_info.is_debug
+    shown = shown_app(ctx.label, "_app_framework")
+    check_one_mode(ctx, app_info, target = shown)
+    print_debug_notice(ctx, app_info.mode, target = shown)
     flutter_assets = app_info.flutter_assets
     minimum_os_version = ctx.attr.minimum_os_version or MACOS_MINIMUM_OS_VERSION
     warn_minimum_os_version_mismatch(
@@ -346,6 +351,7 @@ flutter_macos_framework = rule(
             ),
             "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
         },
+        BUILD_MODE_ATTR,
     ),
     # Optional, so that `--macos_cpus=x86_64,arm64` (rules_apple configures
     # the bundle for the first CPU type) on an Apple silicon Mac reaches the

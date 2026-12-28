@@ -3,7 +3,8 @@
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterBundleInfo")
-load(":build_mode.bzl", "BUILD_MODE_ATTR")
+load(":build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
+load(":debug_guard.bzl", "ship_refusal")
 load(":flutter_bundle_info.bzl", "apple_flutter_bundle_aspect", "extract_flutter_bundle_info")
 
 visibility(["//flutter/..."])
@@ -34,6 +35,13 @@ def _flutter_desktop_export_impl(ctx):
             "mode": bundle_info.mode,
             "package_dir": ctx.label.package,
             "platform": bundle_info.platform,
+            "refusal": ship_refusal(
+                ctx.label,
+                ctx.attr.app.label,
+                bundle_info.mode,
+                ctx.attr._build_mode[BuildModeInfo],
+                only_unasked = True,
+            ),
         }),
     )
 
@@ -59,7 +67,9 @@ flutter_desktop_export = rule(
     executable = True,
     doc = """Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) to the stock `build/` directory in the workspace.
 
-Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.""",
+Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.
+
+A debug app that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when the command runs: it would go to `build/.../debug`, and an installer that reads the release folder would pack an older app. `-c dbg` exports it.""",
     attrs = {
         "app": attr.label(
             doc = "Desktop bundle or application target (`flutter_linux_app`, `flutter_linux_bundle`, `flutter_windows_app`, `flutter_windows_bundle`, `flutter_macos_app`, `macos_application`, or `flutter_bundle_info`).",
