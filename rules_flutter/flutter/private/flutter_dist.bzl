@@ -4,7 +4,7 @@ load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterBundleInfo")
-load("//flutter/private:common.bzl", "BUILD_MODE_ATTR")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
 load(
     "//flutter/private:flutter_bundle_info.bzl",
     "apple_flutter_bundle_aspect",

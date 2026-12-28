@@ -547,6 +547,11 @@ filegroup(
 )
 
 exports_files(
+    ["api/README.md"],
+    visibility = ["//flutter/private/tools/start:__pkg__"],
+)
+
+exports_files(
     ["snippets/crash-symbols/upload_sentry_symbols.sh"],
     visibility = ["//visibility:public"],
 )

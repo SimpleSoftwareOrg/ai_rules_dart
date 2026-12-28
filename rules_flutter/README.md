@@ -2677,7 +2677,52 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
 - **Speed** (hosted machines, seconds after an edit in the large package that reruns all tests, medians of runs [51870052603](https://github.com/SimpleSoftwareOrg/ai_rules_dart/actions/runs/51870052603) and [51880173589](https://github.com/SimpleSoftwareOrg/ai_rules_dart/actions/runs/51880173589)):
   - Linux (4 cores, 250 widget tests, 2,000 files, three machines): single 29.1, 37.6 and 34.4 s; groups of 10: 10.4, 13.3 and 11.6 s; groups of 20: 9.1, 12.3 and 10.7 s.
   - macOS (3 cores, 100 tests, 1,000 files, two machines): single 47.5 and 48.1 s; groups of 10: 12.1 and 13.4 s; groups of 20: 11.2 and 11.6 s.
-- **When not to use it:** scattered small edits. Changing any file in a group reruns the entire group, so keep separate `flutter_test` targets for editing. `--debug`, `bazel coverage`, and `--update-goldens` are refused with a message naming the member targets.
+- **One group per module.** Put the tests of one module in one group and tag them `manual`; without the tag `bazel test //...` runs every file twice, alone and in the group:
+
+  ```starlark
+  load("@rules_flutter//flutter:defs.bzl", "flutter_test", "flutter_test_group")
+
+  [flutter_test(
+      name = name,
+      size = "small",
+      package_name = "my_module",
+      main = "test/%s.dart" % name,
+      tags = ["manual"],
+      deps = [":my_module", "@deps//:flutter", "@deps//:flutter_test"],
+  ) for name in ["a_test", "b_test"]]
+
+  flutter_test_group(
+      name = "all_tests",
+      size = "medium",
+      tests = [":a_test", ":b_test"],
+  )
+  ```
+
+  An edit in the module's `lib/` reruns most of its tests anyway. An edit of one test file reruns the whole group, so a group with files from several modules is slower when an edit touches only a few of them.
+- **What `manual` costs.** `//...` no longer matches the members.
+  - Name a member to run it alone. A group refuses `--debug` and `--update-goldens` and names its members:
+
+    ```sh
+    bazel test //my_module:a_test
+    bazel run //my_module:a_test -- --debug
+    bazel run //my_module:a_test -- --update-goldens
+    ```
+
+  - A new `flutter_test` tagged `manual` runs nowhere until you add it to a group.
+  - `dart_analyze` and `dart_format` of rules_dart 1.13.0 and older do not check `manual` members, and nothing says so: list them in a `dart_analysis_test` (from `@rules_dart//dart:defs.bzl`) there. Newer versions of rules_dart check them through the group. rules_flutter has version numbers of its own.
+  - `bazel coverage //...` stops with an error at the first group. Give it all tests except the groups, and the tests in the groups. The flag skips tests for other platforms, as `//...` does:
+
+    ```sh
+    bazel coverage --skip_incompatible_explicit_targets $(bazel query 'let groups = kind("^flutter_group_test rule$", //...) in
+        tests(//...) except attr(tags, manual, //...) except $groups + labels(tests, $groups)')
+    ```
+- **A test in a group can pass although it fails alone.** It may use what an earlier file left behind. You find this only when you run each test alone, so do not use groups without such a run. Run this every night; then you learn of such a failure within a day:
+
+  ```sh
+  bazel test $(bazel query 'labels(tests, kind("^flutter_group_test rule$", //...))')
+  ```
+
+  Take a test that fails there out of its group and remove its `manual` tag until it is repaired. A test that fails in the group and passes alone also depends on what another file does. Before you make a group, run its tests alone and in the group, and compare.
 - **Order:** the files run in the order of `tests`, which buildifier sorts. With `--test-randomize-ordering-seed=<seed>`, both the order of the files and the order of tests and groups inside each file are shuffled (same seed gives the same order). Tests that need another order depend on each other: repair them or keep them apart.
 - **What is reset between files:**
   - `goldenFileComparator` (re-rooted per file with per-file `failures/<path>/` subdirs when neither `flutter_test_config.dart` nor the file's `main()` replaces it; a comparator set by `flutter_test_config.dart` is restored between files, and a comparator set by a file's `main()` wins for that file without leaking to later files)

@@ -103,7 +103,9 @@
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
 // default 50) compiles in groups of about `--group-kb=N`, each after what it
-// imports, and gives the bytes that a compile of the whole gives: of a group
+// imports, and gives the bytes that a compile of the whole gives, but for a
+// default value that the front end loses in a whole one
+// (https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1789): of a group
 // that is written the worker holds the outline only. An import cycle is never
 // divided. When something does not go by groups, an error among them, the
 // module compiles whole (see `Compiler._compileGroups`). With
@@ -3810,7 +3812,7 @@ class Compiler {
   /// of a group are written, and its libraries reduced to their outline, which
   /// is all that a library that imports them reads. The caller compiles the
   /// rest as it does the edit of a kept module, and writes the bytes that a
-  /// compile of the whole module gives.
+  /// compile of the whole module gives (but see issue 1789).
   ///
   /// To [keep] the state for the next edits, the libraries of an import cycle
   /// keep their bodies: they share a kernel, so an edit of one writes them all.
