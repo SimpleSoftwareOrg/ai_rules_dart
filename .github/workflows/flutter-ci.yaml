@@ -51,6 +51,8 @@
 #   e2e-init:            fresh `flutter create` project per listed Flutter line:
 #     init, its printed next steps, tests, debug APK, web and Linux bundles,
 #     and a second init that changes no file
+#   dev-loop-linux:      hot reload, restart and the debugger on a Linux desktop (agent_e2e),
+#     on pushes to main only
 #   e2e-linux-integration: integration_web, integration_linux,
 #     federated_plugins, min_versions (Dart app, kernel and dart_test targets
 #     plus the Android leg against every declared dependency floor; the Apple
@@ -1627,6 +1629,36 @@ jobs:
   # the checkout, runs init, applies its printed MODULE.bazel additions and
   # next steps, runs the tests and builds the targets init wrote, then commits
   # the project and proves a second init leaves `git status --porcelain` empty.
+  # The dev loop of a developer's day on a Linux desktop: hot reload, restart and the debugger, driven through the stock
+  # tool (agent_e2e). Only on pushes to main that change what it reads; the nightly (flutter-full.yaml) runs it on two
+  # Flutter lines, on Android, iOS and macOS, and with its red case.
+  dev-loop-linux:
+    needs: changes
+    if: (github.event_name == 'push' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'dev-loop-linux')
+    defaults:
+      run:
+        working-directory: rules_flutter
+    name: Dev loop (Linux desktop)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable Linux sandbox user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      - name: Install Xvfb and Linux desktop runtime dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            xvfb libgtk-3-0 libgl1-mesa-dri libegl1 libgles2 ninja-build clang cmake pkg-config
+      - name: Hot reload and debugger on Linux desktop
+        run: .github/scripts/dev_loop_linux.sh 3.47.9 25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a
   e2e-init:
     needs: changes
     if: (github.event_name != 'pull_request' && needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-init')
@@ -2575,7 +2607,7 @@ jobs:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
-    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-init, e2e-windows, quick, snippet-tests, examples]
+    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, dev-loop-linux, e2e-init, e2e-windows, quick, snippet-tests, examples]
     if: always()
     permissions:
       # The proofs of the jobs left out: earlier runs and their jobs.

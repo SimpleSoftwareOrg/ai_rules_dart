@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_dev/src/kernel_seed.dart' show registrantLookupLibrary;
 import 'package:path/path.dart' as p;
 import 'package:runfiles/runfiles.dart';
 
@@ -809,47 +810,77 @@ Future<Map<String, Object?>> verifyBreakpointBinding(
   }
 }
 
-/// The scripts whose source text a debugger cannot show: each of [expected]
-/// (script URI suffix to a piece of its text) that no isolate has loaded, or
-/// that the VM service returns without that text.
-Future<List<String>> scriptsWithoutSource(
-  String wsUri,
-  Map<String, String> expected, {
+/// Compares the source text a debugger shows with the files, for every script
+/// that an isolate has loaded and that has a file: `compared` counts them by
+/// package, `wrong` names those that differ (`<script uri>: no text` or
+/// `: another text`).
+///
+/// Leaves out `dart:` and [registrantLookupLibrary], which the seed holds
+/// without text on purpose.
+Future<({Map<String, int> compared, List<String> wrong})> compareSources(
+  String wsUri, {
   Duration timeout = const Duration(seconds: 30),
 }) async {
   final WebSocket socket = await WebSocket.connect(wsUri).timeout(timeout);
   final client = VmServiceClient(socket);
+  final compared = <String, int>{};
+  final wrong = <String>[];
   try {
-    final missing = <String>{...expected.keys};
     final Map<String, Object?> vm = await client.call(
       'getVM',
       const <String, Object?>{},
       timeout,
     );
     for (final Map<String, Object?> isolate in _maps(vm['isolates'])) {
+      final target = <String, Object?>{'isolateId': isolate['id']};
       final Map<String, Object?> loaded = await client.call(
         'getScripts',
-        <String, Object?>{'isolateId': isolate['id']},
+        target,
         timeout,
       );
-      for (final Map<String, Object?> script in _maps(loaded['scripts'])) {
-        for (final String suffix in missing.toList()) {
-          if (!'${script['uri']}'.endsWith(suffix)) continue;
-          final Map<String, Object?> object = await client.call(
-            'getObject',
-            <String, Object?>{
-              'isolateId': isolate['id'],
-              'objectId': script['id'],
-            },
-            timeout,
-          );
-          if ('${object['source']}'.contains(expected[suffix]!)) {
-            missing.remove(suffix);
-          }
+      final scripts = <(String id, String uri)>[
+        for (final Map<String, Object?> script in _maps(loaded['scripts']))
+          if ('${script['uri']}' case final String uri
+              when !uri.startsWith('dart:') && uri != registrantLookupLibrary)
+            ('${script['id']}', uri),
+      ];
+      final Map<String, Object?> lookup = await client.call(
+        'lookupResolvedPackageUris',
+        <String, Object?>{
+          ...target,
+          'uris': <String>[for (final (_, uri) in scripts) uri],
+        },
+        timeout,
+      );
+      final List<Object?> resolved =
+          lookup['uris'] as List<Object?>? ?? const <Object?>[];
+      for (final (int i, (String id, String uri)) in scripts.indexed) {
+        final Uri? at = Uri.tryParse(
+          '${resolved.elementAtOrNull(i) ?? uri}',
+        );
+        if (at == null || !at.isScheme('file')) continue;
+        final file = File.fromUri(at);
+        if (!file.existsSync()) continue;
+        final package = uri.startsWith('package:')
+            ? uri.substring('package:'.length).split('/').first
+            : '';
+        compared[package] = (compared[package] ?? 0) + 1;
+        final Map<String, Object?> script = await client.call(
+          'getObject',
+          <String, Object?>{...target, 'objectId': id},
+          timeout,
+        );
+        final source = script['source'] as String? ?? '';
+        final String text = utf8.decode(
+          file.readAsBytesSync(),
+          allowMalformed: true,
+        );
+        if (source != text) {
+          wrong.add('$uri: ${source.isEmpty ? 'no text' : 'another text'}');
         }
       }
     }
-    return missing.toList();
+    return (compared: compared, wrong: wrong);
   } finally {
     await client.close();
     await socket.close();
@@ -860,9 +891,10 @@ Future<List<String>> scriptsWithoutSource(
 ///
 /// Stops at [line] of the script [scriptId], which [trigger] runs, evaluates
 /// [expression] in the top frame, steps to another line, reads which lines of
-/// the script ran, and lets the program go on. Returns `pausedLine`, `frames`
-/// (each `<script uri>:<line>`), `value`, `steppedLine` and `hitLines`; on a
-/// failure what came before it and `error`. The program runs again in either
+/// the script ran, and lets the program go on. Returns `pausedLine`,
+/// `shownText` (the line a debugger shows there), `frames` (each
+/// `<script uri>:<line>`), `value`, `steppedLine`, `steppedScript` and
+/// `hitLines`; on a failure what came before it and `error`. The program runs again in either
 /// case.
 Future<Map<String, Object?>> debugAtBreakpoint(
   String wsUri, {
@@ -890,6 +922,8 @@ Future<Map<String, Object?>> debugAtBreakpoint(
       })
       .timeout(timeout);
   int? lineOf(Object? frame) => _map(_map(frame)['location'])['line'] as int?;
+  Object? scriptOf(Object? frame) =>
+      _map(_map(_map(frame)['location'])['script'])['uri'];
 
   String? breakpoint;
   Future<void>? triggered;
@@ -909,13 +943,23 @@ Future<Map<String, Object?>> debugAtBreakpoint(
     triggered = trigger();
     // Its reply comes only once the program runs again; a failure shows there.
     triggered.ignore();
-    seen['pausedLine'] = lineOf((await pause)['topFrame']);
+    final int? pausedLine = lineOf((await pause)['topFrame']);
+    seen['pausedLine'] = pausedLine;
+    final List<String> shown = const LineSplitter().convert(
+      (await call('getObject', <String, Object?>{
+                'objectId': scriptId,
+              }))['source']
+              as String? ??
+          '',
+    );
+    if (pausedLine != null) {
+      seen['shownText'] = shown.elementAtOrNull(pausedLine - 1)?.trim();
+    }
     seen['frames'] = <String>[
       for (final Map<String, Object?> frame in _maps(
         (await call('getStack'))['frames'],
       ))
-        if (lineOf(frame) case final int at)
-          '${_map(_map(frame['location'])['script'])['uri']}:$at',
+        if (lineOf(frame) case final int at) '${scriptOf(frame)}:$at',
     ];
     final Map<String, Object?> value = await call(
       'evaluateInFrame',
@@ -926,7 +970,9 @@ Future<Map<String, Object?>> debugAtBreakpoint(
     for (var i = 0; i < 5 && (seen['steppedLine'] ?? line) == line; i++) {
       final Future<Map<String, Object?>> stepped = nextPause()..ignore();
       await call('resume', const <String, Object?>{'step': 'Over'});
-      seen['steppedLine'] = lineOf((await stepped)['topFrame']);
+      final Object? frame = (await stepped)['topFrame'];
+      seen['steppedLine'] = lineOf(frame);
+      seen['steppedScript'] = scriptOf(frame);
     }
     final Map<String, Object?> report = await call(
       'getSourceReport',
@@ -1608,6 +1654,25 @@ Future<AgentE2eReport> runAgentE2e(
 
       // 1. Launch round + baseline UI state.
       await _runAgentRound(app, report, 'launch', options.screenshot, errSink);
+
+      // Text and program are the built kernel's here; a reload brings the
+      // stock compiler's own for the libraries it compiles.
+      final Duration resolveTimeout =
+          options.pollTimeout < const Duration(seconds: 10)
+          ? options.pollTimeout
+          : const Duration(seconds: 10);
+      if (app.vmServiceUri case final String wsUri) {
+        await _verifySources(wsUri, report, options.rpcTimeout, errSink);
+      }
+      await _verifyBreakpoint(
+        app: app,
+        report: report,
+        phase: 'debugger, as built',
+        workDir: workDir,
+        rpcTimeout: options.rpcTimeout,
+        resolveTimeout: resolveTimeout,
+        err: errSink,
+      );
       final int? countBeforeReload = _parseCount(
         await app.ext(
           'getText',
@@ -1634,23 +1699,6 @@ Future<AgentE2eReport> runAgentE2e(
         },
         err: errSink,
       );
-
-      // The text comes from the built kernel here; a reload brings its own for
-      // the libraries it compiles.
-      if (app.vmServiceUri case final String wsUri) {
-        final List<String> missing = await scriptsWithoutSource(
-          wsUri,
-          _sourceProbes,
-          timeout: options.rpcTimeout,
-        );
-        report.check(
-          'debugger',
-          'source text of app, package and framework',
-          missing.isEmpty,
-          missing,
-          err: errSink,
-        );
-      }
 
       // 2. Dart edit + hot reload preserves state.
       final Duration logWait = options.pollTimeout < const Duration(seconds: 5)
@@ -1681,11 +1729,10 @@ Future<AgentE2eReport> runAgentE2e(
       await _verifyBreakpoint(
         app: app,
         report: report,
+        phase: 'debugger',
         workDir: workDir,
         rpcTimeout: options.rpcTimeout,
-        resolveTimeout: options.pollTimeout < const Duration(seconds: 10)
-            ? options.pollTimeout
-            : const Duration(seconds: 10),
+        resolveTimeout: resolveTimeout,
         err: errSink,
       );
 
@@ -2015,9 +2062,43 @@ Future<void> _verifyArbReload({
   );
 }
 
+Future<void> _verifySources(
+  String wsUri,
+  AgentE2eReport report,
+  Duration rpcTimeout,
+  StringSink err,
+) async {
+  const name = 'every script has the text of its file';
+  try {
+    final (:Map<String, int> compared, :List<String> wrong) =
+        await compareSources(wsUri, timeout: rpcTimeout);
+    report.check(
+      'debugger, as built',
+      name,
+      wrong.isEmpty && _comparedPackages.every(compared.containsKey),
+      <String, Object?>{
+        'wrong': wrong.length,
+        'first': wrong.take(10).toList(),
+        'compared': compared,
+      },
+      err: err,
+    );
+  } on Object catch (e) {
+    report.check('debugger, as built', name, false, '$e', err: err);
+  }
+}
+
+/// The application, a package it depends on, and the framework.
+const Set<String> _comparedPackages = <String>{
+  'counter',
+  'counter_lib',
+  'flutter',
+};
+
 Future<void> _verifyBreakpoint({
   required _AppSession app,
   required AgentE2eReport report,
+  required String phase,
   required String workDir,
   required Duration rpcTimeout,
   required Duration resolveTimeout,
@@ -2026,7 +2107,7 @@ Future<void> _verifyBreakpoint({
   final String? wsUri = app.vmServiceUri;
   if (wsUri == null) {
     report.check(
-      'debugger',
+      phase,
       'breakpoint bound to line',
       false,
       'no app.debugPort wsUri received',
@@ -2034,14 +2115,15 @@ Future<void> _verifyBreakpoint({
     );
     return;
   }
+  const marker = '_counter++;';
   final mainFile = File(p.join(workDir, 'lib', 'main.dart'));
-  final int? line = findLineNumber(mainFile, '_counter++;');
+  final int? line = findLineNumber(mainFile, marker);
   if (line == null) {
     report.check(
-      'debugger',
+      phase,
       'breakpoint bound to line',
       false,
-      'could not find _counter++; in ${mainFile.path}',
+      'could not find $marker in ${mainFile.path}',
       err: err,
     );
     return;
@@ -2054,7 +2136,7 @@ Future<void> _verifyBreakpoint({
     resolveTimeout: resolveTimeout,
   );
   report.check(
-    'debugger',
+    phase,
     'breakpoint bound to line',
     bp['ok'] == true,
     bp,
@@ -2067,7 +2149,7 @@ Future<void> _verifyBreakpoint({
       'getText',
       const <String, String>{'key': 'count'},
       report,
-      'debugger',
+      phase,
     ),
   );
   final Map<String, Object?> seen = await debugAtBreakpoint(
@@ -2080,13 +2162,14 @@ Future<void> _verifyBreakpoint({
       'tap',
       const <String, String>{'tooltip': 'Increment'},
       report,
-      'debugger',
+      phase,
     ),
     timeout: rpcTimeout,
   );
   void check(String name, bool ok) =>
-      report.check('debugger', name, ok, seen, err: err);
+      report.check(phase, name, ok, seen, err: err);
   check('paused at the breakpoint', seen['pausedLine'] == line);
+  check('the line shown is the one that runs', seen['shownText'] == marker);
   final List<String> frames =
       seen['frames'] as List<String>? ?? const <String>[];
   check(
@@ -2100,21 +2183,18 @@ Future<void> _verifyBreakpoint({
     before != null && seen['value'] == '${before + 1000}',
   );
   final stepped = seen['steppedLine'] as int?;
-  check('stepped over the line', stepped != null && stepped > line);
+  check(
+    'stepped over the line',
+    stepped != null &&
+        stepped > line &&
+        '${seen['steppedScript']}'.endsWith('/main.dart'),
+  );
   check(
     'coverage has the line',
     (seen['hitLines'] as List<int>? ?? const <int>[]).contains(line),
   );
   check('program goes on', seen['error'] == null);
 }
-
-/// A piece of the text of a script of the application, of a package it depends
-/// on, and of the framework.
-const Map<String, String> _sourceProbes = <String, String>{
-  '/main.dart': 'void _incrementCounter()',
-  '/counter_lib.dart': 'String describeCount(int count)',
-  'package:flutter/src/widgets/framework.dart': 'abstract class Widget',
-};
 
 Future<void> _verifyHotRestart({
   required _AppSession app,
