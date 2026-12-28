@@ -47,7 +47,7 @@ jobs:
           failed="$(while read -r id line; do
             hint="$(gh api "repos/$REPO/check-runs/$id/annotations?per_page=100" --jq '
               [.[].message // ""] | if any(test("lost communication with the server")) then
-                ": looks like a lost machine, not the change. Run the failed jobs again."
+                ": the machine was lost. Often not the change, but a job that uses up the memory looks the same. Run the failed jobs again; if this job loses its machine again, look at its memory."
               elif any(test("on a network error \\(")) then
                 ": a download met a network error and was tried again. If the job ended on it too, run the failed jobs again."
               else "" end')" || hint="" # the body of an error is on stdout
