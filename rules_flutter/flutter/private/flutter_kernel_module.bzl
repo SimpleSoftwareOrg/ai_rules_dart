@@ -61,9 +61,11 @@ load(
     "synthesize_app_package",
 )
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
+load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load(
     "//flutter/private:flutter_defines_files.bzl",
     "defines_transition",
+    "effective_flavor",
     "entry_dart_env",
     "module_dart_env",
     "sdk_dart_defines",
@@ -562,8 +564,9 @@ def closed_dep_static_outlines(dep_kernels):
 
 _SHARED_TEST_PART_MIN = 64
 
-# The packages in `package:flutter_test`'s seeded base dill (`flutter_test.flutter_base.keys`).
-# Verified against the real built `flutter_test.flutter_base.keys` by the e2e test.
+# The targets in `package:flutter_test`'s seeded base dill (`flutter_test.flutter_base.keys`), by name. A package that
+# is several targets is there with each of them: `flutter_app_env` is a part of `package:flutter`.
+# `shared_test_part_test` checks that part, and `e2e/shared_test_part` the whole list against the built keys.
 _FLUTTER_TEST_BASE_PACKAGES = {
     "async": True,
     "boolean_selector": True,
@@ -572,6 +575,7 @@ _FLUTTER_TEST_BASE_PACKAGES = {
     "collection": True,
     "fake_async": True,
     "flutter": True,
+    "flutter_app_env": True,
     "flutter_test": True,
     "leak_tracker": True,
     "leak_tracker_flutter_testing": True,
@@ -1038,6 +1042,21 @@ def _without_base_kmods(dep_closure, base_dill, base_keys, base_kmods):
 def _recipe_id(ctx):
     return str(ctx.label)
 
+def is_whole_flutter(ctx):
+    """Whether a target is the SDK's `package:flutter` with the libraries that read an app's flavor or version in it.
+
+    Args:
+        ctx: The aspect context.
+
+    Returns:
+        A bool.
+    """
+    if not ctx.label.repo_name or ctx.label.name != "flutter" or getattr(ctx.rule.attr, "package_name", "") != "flutter":
+        return False
+    if getattr(ctx.rule.attr, "package_part", None) != None:
+        return False
+    return any([key in ["*"] + APP_ENV_KEYS for key in getattr(ctx.rule.attr, "env_keys", [])])
+
 def _recipes(ctx, dep_recipes, compiled):
     """The closure's recipes with this target's (`flavour_module_kernels`), or None outside an application's modules.
 
@@ -1055,6 +1074,7 @@ def _recipes(ctx, dep_recipes, compiled):
         dep_ids = tuple(dep_recipes.ids),
         tools = compiled.tools if compiled else None,
         part = compiled.part if compiled else None,
+        whole_flutter = is_whole_flutter(ctx),
     )
     return depset(order = "postorder", direct = [node], transitive = dep_recipes.closure)
 
@@ -1162,14 +1182,16 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         target_label = target_label,
     )
 
-def module_pack_use(package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
+def module_pack_use(target_name, package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
     """Whether a module compile takes a pack of prebuilt modules, or writes one.
 
-    A pack holds `package:flutter` without widget creation tracking, as a lock of an external repository gives
-    it. The module compiler finds no match without a worker, or for an application's module, which records
-    its environment.
+    A pack holds the target `flutter` of `package:flutter` without widget creation tracking, as a lock of an
+    external repository gives it. It does not hold `flutter_app_env`, the few libraries that read an app's flavor or
+    version, so that one does not ask. The module compiler finds no match without a worker, or for an application's
+    module, which records its environment.
 
     Args:
+        target_name: The name of the module's target.
         package_name: The module's `package:` name.
         workspace_name: The repository of the module's target, empty for the main one.
         tracked: Whether the module tracks widget creation.
@@ -1182,8 +1204,8 @@ def module_pack_use(package_name, workspace_name, tracked, record_env, worker, t
     Returns:
         struct(pack, write): the pack to name (File or None), and whether to write one.
     """
-    eligible = (package_name == "flutter" and bool(workspace_name) and not tracked and not record_env and
-                worker and getattr(tools, "prebuilt_module", False))
+    eligible = (target_name == "flutter" and package_name == "flutter" and bool(workspace_name) and not tracked and
+                not record_env and worker and getattr(tools, "prebuilt_module", False))
     write = eligible and pack_output
     return struct(pack = pack if eligible and not write else None, write = write)
 
@@ -1238,6 +1260,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     unused = ctx.actions.declare_file(kmod.basename + ".unused_inputs", sibling = kmod) if spec.record_env else None
     toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
     pack_use = module_pack_use(
+        spec.target_name,
         spec.package_name,
         ctx.label.workspace_name,
         bool(spec.frontend_flags),
@@ -2533,6 +2556,25 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         _publish_outline(ctx, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)
 
+def warn_of_whole_flutter(ctx, nodes, version_defines, warn = print):
+    """Tells an application that its flavor or version compiles all of `package:flutter` again.
+
+    A version may stand in the pubspec, which no analysis reads, so an application without one is told too: the
+    text says whom it concerns.
+
+    Args:
+        ctx: The application's rule context.
+        nodes: The recipes of the application's modules.
+        version_defines: The application's version defines File, or None.
+        warn: `print`, replaceable for tests.
+    """
+    if version_defines == None and not effective_flavor(ctx):
+        return
+    for label in [node.label for node in nodes if node.whole_flutter]:
+        warn(("WARNING: %s: this Flutter SDK's package:flutter is one target, so an application with a flavor or a " +
+              "version compiles all of it again. An application without them loses nothing. The BUILD.bazel file " +
+              "of %s says why.") % (ctx.label, label))
+
 def flavour_module_kernels(ctx, infos, version_defines = None):
     """An application's debug modules for its flavour, fixed up from the shared ones.
 
@@ -2541,11 +2583,12 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
     flavour, each module is fixed up, in the closure's order: a module that read no key the flavour sets otherwise,
     and used nothing of a dependency the flavour compiled again that changed, is copied (its bytes are what it
     compiles to in the flavour); any other compiles again with the flavour's environment, exactly as without
-    sharing. `package:flutter`, whose `appFlavor` reads `FLUTTER_APP_FLAVOR`, compiles again for every flavor.
+    sharing. The app's version defines (`FLUTTER_BUILD_NAME`, `FLUTTER_BUILD_NUMBER`) are part of its environment:
+    the modules compile without them.
 
-    The app's version defines (`FLUTTER_BUILD_NAME`, `FLUTTER_BUILD_NUMBER`) are part of its environment: the
-    modules compile without them, and `package:flutter`'s `appBuildName` reads them, so with a version
-    `package:flutter` compiles again too.
+    The libraries of `package:flutter` that read the flavor or the version (`appFlavor`, `appBuildName`) are a
+    target of their own (`app_env_libraries`), which every flavor and version compiles again; the others are
+    copied. An SDK whose `package:flutter` is one target compiles all of it again, and the application says so.
 
     Args:
         ctx: The application's rule context.
@@ -2559,6 +2602,7 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
 
     # lint-allow: depset-flatten terminal: an application fixes up each module of its closure for its flavour, once
     nodes = depset(order = "postorder", transitive = [i.recipes for i in infos]).to_list()
+    warn_of_whole_flutter(ctx, nodes, version_defines)
     done = {}
     for node in nodes:
         deps = [done[d] for d in node.dep_ids]

@@ -360,6 +360,7 @@ flutter_library(
         "//defines_env",
         "//flavour_copies/defined",
         "//flavour_copies/direct",
+        "//flavour_copies/direct_import",
         "//flavour_copies/left_out",
         "//flavour_copies/left_out_stub",
         "//flavour_copies/locked_reader",
@@ -523,8 +524,9 @@ dart_test(
 
 # An app with only a flavor, only a version and only defines, over libraries
 # that use `package:flutter`: which of the shared debug modules each compiles
-# again, and that its kernel is the one it links without sharing. `flutter`
-# itself reads the flavor and the version.
+# again, and that its kernel is the one it links without sharing. The
+# libraries of `package:flutter` that read the flavor and the version are a
+# target of their own, `flutter_app_env`; `flutter` holds the others.
 [
     flutter_application(
         name = "app_copies_" + environment,
@@ -539,6 +541,7 @@ dart_test(
         deps = [
             "//flavour_copies/defined",
             "//flavour_copies/direct",
+            "//flavour_copies/direct_import",
             "//flavour_copies/left_out",
             "//flavour_copies/left_out_stub",
             "//flavour_copies/locked_reader",
