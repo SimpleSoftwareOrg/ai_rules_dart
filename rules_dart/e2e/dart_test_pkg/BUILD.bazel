@@ -283,3 +283,23 @@ dart_test_group(
     tags = ["manual"],
     tests = [":silent_zero_test"],
 )
+
+# The test passes; `dart analyze` and `dart format` each have a finding in it. `//...` skips the
+# member and the group (`manual`); the spec names the group and asserts both findings.
+dart_test(
+    name = "lint_finding_test",
+    size = "small",
+    main = "test/lint_finding_test.dart",
+    tags = ["manual"],
+    deps = ["@pub_deps//:test"],
+)
+
+dart_test_group(
+    name = "group_lint_test",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        ":example_test",
+        ":lint_finding_test",
+    ],
+)
