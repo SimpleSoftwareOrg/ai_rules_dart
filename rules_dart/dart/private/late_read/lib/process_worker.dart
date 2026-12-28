@@ -11,24 +11,33 @@ import 'late_read.dart';
 
 /// Runs a program of the rules as a worker with requests that a test makes up.
 final class ProcessWorker implements KeptWorker {
-  ProcessWorker._(this._replay, this._servedIn, this._pause, this._process);
+  ProcessWorker._(
+    this._replay,
+    this._servedIn,
+    this._pause,
+    this._onTiming,
+    this._process,
+  );
 
   /// Starts the program of [action], with the [flags] beside those of the rule.
   ///
   /// [servedIn] finds in the timing line of a request how much of it came from
   /// what the worker keeps. The pause before the idle step is short, unless
   /// [realPause] says to wait as long as it takes without the driver.
+  /// [onTiming] gets the timing line of each request to the kept worker.
   static Future<ProcessWorker> start(
     WorkerAction action, {
     required RegExp servedIn,
     List<String> flags = const [],
     Duration? realPause,
+    void Function(String line)? onTiming,
   }) async {
     final replay = Replay(action, flags: flags);
     return ProcessWorker._(
       replay,
       servedIn,
       realPause,
+      onTiming,
       await _start(replay, realPause),
     );
   }
@@ -45,6 +54,7 @@ final class ProcessWorker implements KeptWorker {
   final Replay _replay;
   final RegExp _servedIn;
   final Duration? _pause;
+  final void Function(String line)? _onTiming;
   WorkerProcess _process;
 
   /// The inputs in the execution root.
@@ -59,7 +69,8 @@ final class ProcessWorker implements KeptWorker {
     _process.log.clear();
     final Answer answer = await _answer(_process, request, seen ?? request);
     final String line = await _process.logged(': timing ');
-    served = int.parse(_servedIn.firstMatch(line)?[1] ?? '0');
+    _onTiming?.call(line);
+    served = _servedOf(line);
     return answer;
   }
 
@@ -67,26 +78,49 @@ final class ProcessWorker implements KeptWorker {
   Future<Answer> fresh(Request request) async {
     _save(request.files, request.files);
     final WorkerProcess process = await WorkerProcess.start(_replay, const []);
-    final Answer answer = await _answer(process, request, request);
-    await process.close();
-    return answer;
+    try {
+      final Answer answer = await _answer(process, request, request);
+      served = _servedOf(await process.logged(': timing '));
+      await process.close();
+      return answer;
+    } finally {
+      await process.kill();
+    }
   }
+
+  int _servedOf(String line) =>
+      int.parse(_servedIn.firstMatch(line)?[1] ?? '0');
 
   Future<Answer> _answer(
     WorkerProcess process,
     Request request,
     Request seen,
-  ) => _replay.answer(
-    process,
-    request.arguments,
-    {
-      for (final MapEntry(key: path, value: text) in seen.files.entries)
-        path: _digests[text] ??= Replay.digestOf(utf8.encode(text)),
-    },
-    {for (final path in request.outputs) path: false},
-  );
+  ) => _replay
+      .answer(
+        process,
+        request.arguments,
+        {
+          for (final MapEntry(key: path, value: text) in seen.files.entries)
+            path: _digestOf(path, text),
+        },
+        {for (final path in request.outputs) path: false},
+      )
+      .timeout(
+        const Duration(minutes: 1),
+        onTimeout: () =>
+            throw StateError('a minute: ${process.log.join('\n')}'),
+      );
 
-  final Map<String, Uint8List> _digests = {};
+  Uint8List _digestOf(String path, String text) {
+    final (String, Uint8List)? last = _digests[path];
+    if (last != null && last.$1 == text) return last.$2;
+    final Uint8List digest = Replay.digestOf(utf8.encode(text));
+    _digests[path] = (text, digest);
+    return digest;
+  }
+
+  /// The last text of each file, and its digest.
+  final Map<String, (String, Uint8List)> _digests = {};
 
   /// Puts [files] in place of the last ones. One that is not as [seen] was
   /// saved after Bazel sent the request, so its time says that, too: workers
@@ -124,7 +158,7 @@ final class ProcessWorker implements KeptWorker {
 
   @override
   Future<void> close() async {
-    await _process.close();
+    await _process.kill();
     _replay.root.deleteSync(recursive: true);
   }
 }

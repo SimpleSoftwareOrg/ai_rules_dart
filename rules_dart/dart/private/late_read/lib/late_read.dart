@@ -377,6 +377,12 @@ final class WorkerProcess {
     return log.map((line) => '$line\n').join();
   }
 
+  /// Ends the worker, whatever it does.
+  Future<void> kill() async {
+    _process.kill(ProcessSignal.sigkill);
+    await _process.exitCode;
+  }
+
   static (int, String) _readJson(String line) => switch (json.decode(line)) {
     {'exitCode': final int code, 'output': final String output} => (
       code,

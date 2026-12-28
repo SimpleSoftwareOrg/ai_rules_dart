@@ -23,7 +23,9 @@ final class _Kernel {
 /// those before it. The last two have an entry.
 final class LinkEdits implements Edits {
   /// The first link for the first of [_seeds], then an edit for each other.
-  LinkEdits(this._seeds) {
+  ///
+  /// With [large], the kernels of `m3` to `m5` are that many times longer.
+  LinkEdits(this._seeds, {this.large = 1}) {
     final random = Random(_seeds.first);
     for (var m = 0; m < 8; m++) {
       final int count = m > 5 ? 1 : 1 + random.nextInt(3);
@@ -44,6 +46,9 @@ final class LinkEdits implements Edits {
   }
 
   final List<int> _seeds;
+
+  /// How many times longer than the others some kernels are.
+  final int large;
 
   @override
   String what = 'start';
@@ -85,7 +90,10 @@ final class LinkEdits implements Edits {
     final rows = <Object>[];
     final files = <String, String>{};
     _modules[m].forEach((name, kernel) {
-      final int length = kernel.text.length;
+      final String text = m > 2 && m < 6
+          ? kernel.text.padRight(kernel.text.length * large, '.')
+          : kernel.text;
+      final int length = text.length;
       rows.add({
         'dill': name,
         'defines': [...kernel.defines],
@@ -98,7 +106,7 @@ final class LinkEdits implements Edits {
       });
       offset += length;
       final file = _bundled.contains(m) ? 'all.dill' : name;
-      files['$_bin/m$m/$file'] = (files['$_bin/m$m/$file'] ?? '') + kernel.text;
+      files['$_bin/m$m/$file'] = (files['$_bin/m$m/$file'] ?? '') + text;
     });
     return {
       ...files,
@@ -158,13 +166,19 @@ final class LinkEdits implements Edits {
 
   @override
   LinkEdits step(Random random) =>
-      LinkEdits([..._seeds, random.nextInt(1 << 32)]);
+      LinkEdits([..._seeds, random.nextInt(1 << 32)], large: large);
 
   void _edit(Random random) {
     final int m = random.nextInt(_target + 1);
     final Map<String, _Kernel> module = _modules[m];
     final String name = module.keys.elementAt(random.nextInt(module.length));
     final _Kernel kernel = module[name]!;
+    // Else a link that lacks it fails for many steps.
+    if (_imported != null && random.nextInt(3) == 0) {
+      what = 'm$_target imports $_imported no longer';
+      _imported = null;
+      return;
+    }
     switch (random.nextInt(12)) {
       case < 4:
         kernel.text = _text(random);

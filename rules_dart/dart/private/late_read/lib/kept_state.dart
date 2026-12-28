@@ -30,7 +30,8 @@ abstract interface class KeptWorker {
   /// Has a new process answer that knows of nothing stored.
   Future<Answer> fresh(Request request);
 
-  /// How much of the last [ask] came from what the worker keeps.
+  /// How often the last answer, of [ask] or of [fresh], used something that
+  /// was read before. A new process does that too, within its one request.
   int get served;
 
   /// Returns once the worker did what it does after a pause.
@@ -39,7 +40,7 @@ abstract interface class KeptWorker {
   /// Ends the worker's process and starts another one with the same store.
   Future<void> restart();
 
-  /// Ends the worker's process.
+  /// Ends the worker's process, also one that does not answer.
   Future<void> close();
 }
 
@@ -74,7 +75,8 @@ enum Event {
   undo,
 
   /// A file is saved between Bazel's look at it and the worker's read, and
-  /// then stays so or is put back.
+  /// then stays so or is put back. That request may be the first one after a
+  /// pause or a restart.
   late,
 }
 
@@ -107,8 +109,12 @@ const _cards = 40;
 ///
 /// Throws a [KeptStateFailure] when an answer differs. Also when the series
 /// proved too little: where an edit changed the answer, the worker must have
-/// used what it keeps in a third of the steps, and [atLeast] times each after
-/// a pause and after a late save.
+/// used what it keeps from earlier requests in a third of the steps, and
+/// [atLeast] times each after a pause and after a late save. Three in four
+/// requests must succeed, and the first one.
+///
+/// A worker that [stores] finds again after a restart what it kept. Another one
+/// must not.
 ///
 /// A failing series is run again without some of its steps, to report a short
 /// one, until [shorten] is over.
@@ -118,6 +124,7 @@ Future<void> sameAsFresh({
   required int seed,
   int steps = _cards,
   int atLeast = 3,
+  bool stores = false,
   Duration shorten = const Duration(minutes: 1),
 }) async {
   final random = Random(seed);
@@ -138,7 +145,7 @@ Future<void> sameAsFresh({
   ];
 
   final counts = _Counts();
-  _Difference? found = await _run(start, edits, series, counts);
+  _Difference? found = await _run(start, edits, series, counts, stores);
   if (found == null) {
     final String? little = counts.tooLittle(atLeast);
     if (little == null) return;
@@ -152,7 +159,13 @@ Future<void> sameAsFresh({
         ...series.take(at),
         ...series.skip(min(at + size, series.length)),
       ];
-      final _Difference? still = await _run(start, edits, less, _Counts());
+      final _Difference? still = await _run(
+        start,
+        edits,
+        less,
+        _Counts(),
+        stores,
+      );
       if (still == null) {
         at += size;
       } else {
@@ -162,7 +175,7 @@ Future<void> sameAsFresh({
     }
   }
   throw KeptStateFailure(
-    'seed $seed: after these steps a new process answers something else:\n'
+    'seed $seed fails after these steps:\n'
     '${found!.steps.map((step) => '  $step\n').join()}${found.what}',
   );
 }
@@ -174,10 +187,12 @@ final class _Counts {
   var steps = 0;
   var changed = 0;
   var served = 0;
+  var failed = 0;
   final Map<Event, int> servedAfter = {};
 
   /// Why these counts prove too little, or null when they do not.
   String? tooLittle(int atLeast) {
+    if (failed * 4 > steps) return '$failed of $steps requests fail';
     if (changed * 3 < steps) {
       return 'only $changed of $steps steps changed the answer';
     }
@@ -203,6 +218,7 @@ Future<_Difference?> _run(
   Edits Function() edits,
   List<_Step> series,
   _Counts counts,
+  bool stores,
 ) async {
   final KeptWorker worker = await start();
   final steps = <String>['first request'];
@@ -213,6 +229,7 @@ Future<_Difference?> _run(
     Answer kept = await worker.ask(state.now);
     Answer fresh = await worker.fresh(state.now);
     String? wrong = _difference(kept, fresh);
+    if (fresh.exitCode != 0) wrong ??= 'the request fails: ${fresh.log}';
     for (final _Step step in series) {
       if (wrong != null) break;
       length++;
@@ -244,6 +261,12 @@ Future<_Difference?> _run(
             event = Event.none;
             break;
           }
+          final int first = random.nextInt(3);
+          if (first == 0) await worker.idle();
+          if (first == 1) await worker.restart();
+          if (first < 2) {
+            steps.add('  after a ${first == 0 ? 'pause' : 'restart'}');
+          }
           await worker.ask(_with(state.now, late.now.files), seen: state.now);
           final bool stays = random.nextInt(3) == 0;
           steps.add('  ${stays ? 'and stays' : 'put back'}: ${late.what}');
@@ -256,9 +279,14 @@ Future<_Difference?> _run(
       }
 
       kept = await worker.ask(state.now);
-      final bool used = worker.served > 0;
+      final int served = worker.served;
       fresh = await worker.fresh(state.now);
+      final bool used = served > worker.served;
       wrong = _difference(kept, fresh);
+      if (used && event == Event.restart && !stores) {
+        wrong ??= 'the worker still has what it kept before its restart';
+      }
+      if (fresh.exitCode != 0) counts.failed++;
       final bool changed = _difference(last, fresh, except: unused) != null;
       if (changed && wrong == null && _isSkipped(asked, state.now, skipped)) {
         wrong =
@@ -274,6 +302,9 @@ Future<_Difference?> _run(
     }
     if (wrong == null) return null;
     return (length: length, steps: steps, what: wrong);
+  } on Object catch (error) {
+    // It ended or hangs. The steps that lead there are what one needs.
+    return (length: length, steps: steps, what: 'no answer: $error');
   } finally {
     await worker.close();
   }

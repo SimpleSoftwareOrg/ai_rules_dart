@@ -15,27 +15,15 @@ import 'link_edits.dart';
 /// Whether this is the long run of the night, with a seed of its own.
 final bool _isNight = Platform.environment['KEPT_STATE'] == 'night';
 
-/// Serves what it kept for the inputs of the request before.
-final class _OldDigests implements KeptWorker {
-  _OldDigests(this._worker);
+/// A worker with a fault around it.
+base class _Around implements KeptWorker {
+  _Around(this._worker);
 
   final KeptWorker _worker;
-  Request? _before;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen}) {
-    final Map<String, String>? old = _before?.files;
-    _before = request;
-    return _worker.ask(
-      request,
-      seen: (
-        arguments: request.arguments,
-        files: {...request.files, ...?old},
-        outputs: request.outputs,
-        unusedInputs: request.unusedInputs,
-      ),
-    );
-  }
+  Future<Answer> ask(Request request, {Request? seen}) =>
+      _worker.ask(request, seen: seen);
 
   @override
   Future<Answer> fresh(Request request) => _worker.fresh(request);
@@ -53,6 +41,39 @@ final class _OldDigests implements KeptWorker {
   Future<void> close() => _worker.close();
 }
 
+/// Forgets everything before each request.
+final class _Forgets extends _Around {
+  _Forgets(super._worker);
+
+  @override
+  Future<Answer> ask(Request request, {Request? seen}) async {
+    await _worker.restart();
+    return await super.ask(request, seen: seen);
+  }
+}
+
+/// Serves what it kept for the inputs of the request before.
+final class _OldDigests extends _Around {
+  _OldDigests(super._worker);
+
+  Request? _before;
+
+  @override
+  Future<Answer> ask(Request request, {Request? seen}) {
+    final Map<String, String>? old = _before?.files;
+    _before = request;
+    return _worker.ask(
+      request,
+      seen: (
+        arguments: request.arguments,
+        files: {...request.files, ...?old},
+        outputs: request.outputs,
+        unusedInputs: request.unusedInputs,
+      ),
+    );
+  }
+}
+
 void main(List<String> arguments) {
   final WorkerAction action = WorkerAction.read(arguments.single)
       .singleWhere((action) => action.mnemonic == 'DartKernelLink');
@@ -60,9 +81,11 @@ void main(List<String> arguments) {
   Future<void> run(
     int seed, {
     int steps = 80,
+    int large = 1,
     List<String> flags = const [],
     Duration? realPause,
     KeptWorker Function(KeptWorker worker)? as,
+    void Function(String line)? onTiming,
   }) => sameAsFresh(
     start: () async {
       final KeptWorker worker = await ProcessWorker.start(
@@ -70,13 +93,29 @@ void main(List<String> arguments) {
         servedIn: RegExp(r' hits=(\d+)'),
         flags: flags,
         realPause: realPause,
+        onTiming: onTiming,
       );
       return as == null ? worker : as(worker);
     },
-    edits: () => LinkEdits([seed]),
+    edits: () => LinkEdits([seed], large: large),
     seed: seed,
     steps: steps,
   );
+
+  /// The kernels of three modules take 0.2 to 0.4 MB each, and the worker may
+  /// keep 1 MB.
+  Future<void> runCrowded(int seed, {required int steps}) async {
+    var evicted = 0;
+    await run(
+      seed,
+      steps: steps,
+      large: 16000,
+      flags: const ['--max-cache-mb=1'],
+      onTiming: (line) =>
+          evicted += int.parse(RegExp(r' evicted=(\d+)').firstMatch(line)![1]!),
+    );
+    expect(evicted, greaterThan(steps ~/ 4), reason: 'too few evictions');
+  }
 
   Matcher fails(String why) => throwsA(
     isA<KeptStateFailure>().having((e) => e.message, 'message', contains(why)),
@@ -87,7 +126,7 @@ void main(List<String> arguments) {
     group('at night:', () {
       test('seed $seed', () => run(seed, steps: 1600));
       test('seed $seed, with room for few kernels', () {
-        return run(seed, steps: 1600, flags: const ['--max-cache-mb=1']);
+        return runCrowded(seed, steps: 400);
       });
       // Twelve of them, each longer than the 30 seconds that the worker waits.
       test('after real pauses', () {
@@ -97,16 +136,24 @@ void main(List<String> arguments) {
     return;
   }
 
-  // Each of these finds every fault that was planted: an index, base keys or a
-  // kernel that is served without a look at its digest, or kept without a look
-  // at whether it is what Bazel saw. Of 16 seeds, 5 do; base keys that are kept
-  // are the hardest to find.
-  for (final seed in const [6, 9, 11]) {
+  // Together they find each of 21 planted faults, most of them all three: what
+  // is served without a look at its digest or kept without a look at whether it
+  // is what Bazel saw, also only right after a pause, a restart or a failure.
+  for (final seed in const [1, 4, 11]) {
     test('seed $seed', () => run(seed));
   }
 
   test('digests of before the edit are found out', () {
-    expect(run(9, as: _OldDigests.new), fails('a new process answers'));
+    expect(run(9, as: _OldDigests.new), fails('fails after these steps'));
+  });
+
+  test('with room for few kernels', () => runCrowded(1, steps: 40));
+
+  test('a worker that forgets everything proves nothing', () {
+    expect(
+      run(9, as: _Forgets.new),
+      fails('what the worker keeps was never used'),
+    );
   });
 
   test('a worker that keeps nothing proves nothing', () {

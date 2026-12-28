@@ -24,6 +24,7 @@ dart_test(
     args = ["$(rlocationpath :requests)"],
     data = [":requests"],
     main = "link_kept_state_test.dart",
+    shard_count = 4,
     deps = [
         "//dart/private/late_read:late_read_driver",
         "@ext_pub_deps//:test",

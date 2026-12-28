@@ -65,6 +65,25 @@ enum _Fault {
 
   /// Keeps nothing over a pause.
   nothingAfterIdle,
+
+  /// Keeps a file that is not what Bazel saw, in its first request.
+  lateAtStart,
+
+  /// Keeps a file that is not what Bazel saw, in the first request after a
+  /// pause.
+  lateAfterIdle,
+
+  /// Does not end when it is told to.
+  survives,
+
+  /// Ends in the middle of a request.
+  dies,
+
+  /// Fails, and a new process does, too.
+  fails,
+
+  /// Fails later on, and a new process does, too.
+  failsLater,
 }
 
 final class _Fake implements KeptWorker {
@@ -74,6 +93,8 @@ final class _Fake implements KeptWorker {
   final Map<String, ({String digest, String text})> _kept = {};
   final Map<String, ({String digest, String text})> _first = {};
   bool _old = false;
+  bool _isFirst = true;
+  bool _isAfterIdle = false;
 
   @override
   int served = 0;
@@ -81,6 +102,9 @@ final class _Fake implements KeptWorker {
   @override
   Future<Answer> ask(Request request, {Request? seen}) async {
     served = 0;
+    if (_fault == _Fault.dies && int.parse(request.files['a']!) > 800) {
+      throw StateError('ended with 3');
+    }
     final read = <String, String>{};
     for (final MapEntry(key: path, value: text) in request.files.entries) {
       final String digest = (seen ?? request).files[path]!;
@@ -91,21 +115,34 @@ final class _Fake implements KeptWorker {
         continue;
       }
       read[path] = text;
-      if (text == digest || _fault == _Fault.late) {
+      if (text == digest ||
+          _fault == _Fault.late ||
+          _isFirst && _fault == _Fault.lateAtStart ||
+          _isAfterIdle && _fault == _Fault.lateAfterIdle) {
         _kept[path] = (digest: digest, text: text);
         _first[path] ??= _kept[path]!;
       }
     }
     if (_old) read['a'] = _first['a']!.text;
     if (_fault == _Fault.nothing) _kept.clear();
+    _isFirst = _isAfterIdle = false;
+    // What it looks at twice in one request is no use of what it kept.
+    served++;
     return _answer(read);
   }
 
   @override
-  Future<Answer> fresh(Request request) async => _answer(request.files);
+  Future<Answer> fresh(Request request) async {
+    served = 1;
+    return _answer(request.files);
+  }
 
   Answer _answer(Map<String, String> files) => (
-    exitCode: 0,
+    exitCode: switch (_fault) {
+      _Fault.fails => 1,
+      _Fault.failsLater when files['a'] != '1' => 1,
+      _ => 0,
+    },
     log: '',
     outputs: {
       'out': '${files['a']} ${files['b']} ${files['c']}',
@@ -119,13 +156,16 @@ final class _Fake implements KeptWorker {
 
   @override
   Future<void> idle() async {
+    _isAfterIdle = true;
     if (_fault == _Fault.idle) _old = true;
     if (_fault == _Fault.nothingAfterIdle) _kept.clear();
   }
 
   @override
   Future<void> restart() async {
+    if (_fault == _Fault.survives) return;
     _kept.clear();
+    _isFirst = true;
     if (_fault == _Fault.restart) _old = true;
   }
 
@@ -137,6 +177,7 @@ Future<void> _run(
   _Fault? fault, {
   Edits Function()? edits,
   Duration shorten = const Duration(minutes: 1),
+  int steps = 40,
 }) => sameAsFresh(
   start: () async => _Fake(fault),
   edits:
@@ -144,6 +185,7 @@ Future<void> _run(
       () =>
           _Numbers('start', const {'a': '1', 'b': '2', 'c': '3', 'extra': ''}),
   seed: 1,
+  steps: steps,
   shorten: shorten,
 );
 
@@ -161,13 +203,22 @@ void main() {
   for (final (fault, why) in const [
     (_Fault.digest, 'out, from byte'),
     (_Fault.late, 'late: '),
-    (_Fault.idle, 'idle: '),
-    (_Fault.restart, 'restart: '),
+    (_Fault.idle, 'kept: 1 '),
+    (_Fault.restart, 'kept: 1 '),
     (_Fault.unused, 'Bazel would not even ask'),
     (_Fault.nothing, 'was never used'),
     (_Fault.nothingAfterIdle, 'used 0 times after idle, not 3'),
+    (_Fault.lateAtStart, 'after a restart'),
+    (_Fault.lateAfterIdle, 'after a pause'),
+    (_Fault.survives, 'still has what it kept before its restart'),
+    (_Fault.dies, 'no answer: Bad state: ended with 3'),
+    (_Fault.fails, 'the request fails'),
+    (_Fault.failsLater, 'requests fail'),
   ]) {
-    test('finds ${fault.name}', () => expect(_run(fault), _fails(why)));
+    test(
+      'finds ${fault.name}',
+      () => expect(_run(fault, steps: 120), _fails(why)),
+    );
   }
 
   test('a series that changes nothing proves nothing', () {
