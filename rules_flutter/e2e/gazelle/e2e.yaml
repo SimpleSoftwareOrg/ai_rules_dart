@@ -32,6 +32,11 @@ commands:
         - //apps/counter_app:shaders/ripple.frag
       output_not_contains:
         - //apps/counter_app:assets/images/nested/ignored.txt
+  - name: a new flutter_application is manual, so bazel test //... does not compile it for release
+    run: bazel query 'attr(tags, "\bmanual\b", //apps/counter_app:counter_app_application)'
+    expect:
+      output_contains:
+        - //apps/counter_app:counter_app_application
   - name: generated in-repo plugin exposes flutter_plugin and Apple library target
     run: bazel query 'attr(plugin_platforms_json, "DeviceBadgePlugin", //plugins/device_badge:all) + filter("device_badge_apple_ios$", //plugins/device_badge:all)'
     expect:

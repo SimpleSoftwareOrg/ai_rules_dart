@@ -9,6 +9,7 @@ import (
 
 	"github.com/bazelbuild/bazel-gazelle/config"
 	"github.com/bazelbuild/bazel-gazelle/language"
+	"github.com/bazelbuild/bazel-gazelle/merger"
 	"github.com/bazelbuild/bazel-gazelle/rule"
 )
 
@@ -117,6 +118,7 @@ flutter_application(
         "fonts/AppSans-Regular.ttf",
         "shaders/ripple.frag",
     ]),
+    tags = ["manual"],
 )
 `)
 	// Set resolved deps just as Gazelle's Resolve step does, then compare full golden.
@@ -168,6 +170,100 @@ flutter_application(
 	}
 	if !hasIcons {
 		t.Errorf("expected assets/icons/* in updated glob patterns: %v", g.Patterns)
+	}
+}
+
+// A new flutter_application is tagged `manual`; no run changes the tags of one that is there.
+func TestFlutterApplicationTags(t *testing.T) {
+	root := t.TempDir()
+	pkgDir := filepath.Join(root, "app")
+	writeFile(t, pkgDir, "pubspec.yaml", "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n")
+
+	c := config.New()
+	c.RepoRoot = root
+	c.Exts = map[string]interface{}{flutterRulesDirective: true}
+	lang := &dartLang{}
+	files := []scannedFile{{Path: "lib/main.dart", Dart: true, HasMain: true}}
+	run := func(content string) string {
+		t.Helper()
+		f := buildFile(t, content)
+		args := language.GenerateArgs{Config: c, Dir: pkgDir, Rel: "app"}
+		if content != "" {
+			args.File = f
+		}
+		res := lang.codegenRules(args, nil, "app", files, map[string]bool{})
+		merger.MergeFile(f, res.Empty, res.Gen, merger.PreResolve, lang.Kinds(), nil)
+		return string(f.Format())
+	}
+	tagsOf := func(content string) []string {
+		t.Helper()
+		for _, r := range buildFile(t, content).Rules {
+			if r.AttrString("main") == "lib/main.dart" {
+				return r.AttrStrings("tags")
+			}
+		}
+		t.Fatalf("no app in:\n%s", content)
+		return nil
+	}
+
+	fresh := run("")
+	if got := tagsOf(fresh); !reflect.DeepEqual(got, []string{"manual"}) {
+		t.Errorf("tags of a new app = %v, want [manual]", got)
+	}
+	if again := run(fresh); again != fresh {
+		t.Errorf("a second run changed the file:\n--- FIRST ---\n%s\n--- SECOND ---\n%s", fresh, again)
+	}
+
+	for name, build := range map[string]string{
+		"no tags":       `flutter_application(name = "app_application", main = "lib/main.dart")`,
+		"tag removed":   strings.Replace(fresh, `    tags = ["manual"],`+"\n", "", 1),
+		"other name":    `flutter_application(name = "mine", main = "lib/main.dart")`,
+		"other tags":    `flutter_application(name = "app_application", main = "lib/main.dart", tags = ["team"])`,
+		"empty tags":    `flutter_application(name = "app_application", main = "lib/main.dart", tags = [])`,
+		"kept as it is": "# keep\n" + `flutter_application(name = "app_application", main = "lib/main.dart")`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := buildFile(t, build).Rules
+			after := buildFile(t, run(build)).Rules
+			apps := 0
+			for _, r := range after {
+				if r.AttrString("main") == "lib/main.dart" {
+					apps++
+				}
+			}
+			if apps != 1 {
+				t.Fatalf("%d apps, want 1", apps)
+			}
+			var want []string
+			for _, r := range before {
+				if r.AttrString("main") == "lib/main.dart" {
+					want = r.AttrStrings("tags")
+				}
+			}
+			if got := tagsOf(run(build)); !reflect.DeepEqual(got, want) {
+				t.Errorf("tags = %v, want %v as before", got, want)
+			}
+		})
+	}
+}
+
+// The macro that `# gazelle:map_kind` puts in place of flutter_application counts as one that is there.
+func TestFlutterApplicationTagsOfAMappedKind(t *testing.T) {
+	c := config.New()
+	c.RepoRoot = t.TempDir()
+	c.Exts = map[string]interface{}{flutterRulesDirective: true}
+	c.KindMap = map[string]config.MappedKind{"flutter_application": {
+		FromKind: "flutter_application", KindName: "my_application", KindLoad: "//:my.bzl",
+	}}
+	writeFile(t, c.RepoRoot, "pubspec.yaml", "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n")
+	res := (&dartLang{}).codegenRules(language.GenerateArgs{
+		Config: c,
+		Dir:    c.RepoRoot,
+		File:   buildFile(t, `my_application(name = "mine", main = "lib/main.dart")`),
+	}, nil, "app", []scannedFile{{Path: "lib/main.dart", Dart: true, HasMain: true}}, map[string]bool{})
+	app := res.Gen[1]
+	if app.Name() != "mine" || app.Attr("tags") != nil {
+		t.Errorf("app = %s with tags %v, want mine without", app.Name(), app.AttrStrings("tags"))
 	}
 }
 

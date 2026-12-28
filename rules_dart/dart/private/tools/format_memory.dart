@@ -4,18 +4,18 @@
 // A check of a package runs again for every edit, over all its files. What the
 // formatter says of one file depends on that file's bytes and on the *setting*:
 // the formatter, the SDK, the language version, and every options file, ruleset
-// and package record of the staged project. [FormatMemory] keeps the SHA-256 of
+// and package record of the staged project. [FormatMemory] keeps the digest of
 // each clean file's bytes with the setting ([formatSetting]) it was clean in.
 //
 // Bazel sends the digest of every input with a worker request, so a file whose
-// digest is the remembered one is not read again. For the files checked and
-// what they are checked with, that digest is only compared: what is remembered
-// is the SHA-256 this process computed from the very bytes it gave the
-// formatter. A file saved while the build runs therefore never puts a verdict
-// on bytes nobody checked, and a digest of another function
-// (`--digest_function=blake3`) matches nothing: the file is read and hashed.
-// Only the SDK and this tool are named by Bazel's digest ([formatSetting] says
-// why that is enough).
+// digest is the remembered one is not read again. The digest is kept as Bazel
+// sent it, SHA-256 or BLAKE3, but only after this process hashed the very bytes
+// it gave the formatter and found them to be the ones it names ([isAsSent]). Of
+// a file saved while the build runs, and of one with no digest or one of another
+// function, nothing is remembered: it is read and checked again the next time.
+// The options files are named by the SHA-256 of the bytes that are staged. Only
+// the SDK and this tool are named by Bazel's digest unchecked ([formatSetting]
+// says why that is enough).
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -28,9 +28,10 @@ import 'project_layout.dart';
 /// The most files a [FormatMemory] holds before the least recently used goes.
 const int maxRememberedFiles = 50000;
 
-/// One file found formatted: the SHA-256 of its bytes, the setting it was
-/// checked in, and the formatter options that applied to it, where known.
-typedef _Clean = ({Uint8List content, String? setting, String? options});
+/// One file found formatted: the digest that Bazel sent for its bytes, the
+/// setting it was checked in, and the formatter options that applied to it,
+/// where known.
+typedef _Clean = ({Uint8List digest, String? setting, String? options});
 
 /// The files this process found formatted, by staged path, least recently
 /// used first. No file's text is kept.
@@ -43,17 +44,17 @@ final class FormatMemory {
 
   int get length => _entries.length;
 
-  /// Whether the file at [path] was clean with the bytes [content] is the
-  /// SHA-256 of, in the same [setting] or with the same [options]. Null says
-  /// that the caller does not know, and matches nothing.
+  /// Whether the file at [path] was clean with the bytes that [digest] names,
+  /// in the same [setting] or with the same [options]. Null says that the caller
+  /// does not know, and matches nothing.
   bool isClean(
     String path,
-    Uint8List content, {
+    Uint8List digest, {
     String? setting,
     String? options,
   }) {
     final _Clean? entry = _entries[path];
-    if (entry == null || !_sameBytes(entry.content, content)) return false;
+    if (entry == null || !_sameBytes(entry.digest, digest)) return false;
     final bool same =
         (setting != null && entry.setting == setting) ||
         (options != null && entry.options == options);
@@ -63,15 +64,20 @@ final class FormatMemory {
     return true;
   }
 
-  /// Remembers that the file at [path] is clean with the bytes [content] is
-  /// the SHA-256 of.
-  void put(String path, Uint8List content, {String? setting, String? options}) {
+  /// Remembers that the file at [path] is clean with the bytes that [digest]
+  /// names. The caller has compared them with it ([isAsSent]).
+  void put(String path, Uint8List digest, {String? setting, String? options}) {
     _entries.remove(path);
     if (maxEntries <= 0 || (setting == null && options == null)) return;
     while (_entries.length >= maxEntries) {
       _entries.remove(_entries.keys.first);
     }
-    _entries[path] = (content: content, setting: setting, options: options);
+    // A copy: the one that Bazel sent holds on to the whole request.
+    _entries[path] = (
+      digest: Uint8List.fromList(digest),
+      setting: setting,
+      options: options,
+    );
   }
 
   void remove(String path) => _entries.remove(path);
@@ -133,7 +139,6 @@ String? formatSetting({
   required Map<String, Uint8List> inputs,
   required bool Function(String path) isRequestFile,
 }) {
-  if (inputs.isEmpty) return null;
   final Set<String> named = checkedPaths(layout);
   final lines = <String>[
     ...tool,
