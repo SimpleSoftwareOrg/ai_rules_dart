@@ -13,6 +13,7 @@ import 'package:test/test.dart';
 import '../flutter_dist.dart';
 import '../sha256.dart';
 import '../user_path.dart';
+import 'one_folder_disk.dart';
 
 void main() {
   late Directory tempRoot;
@@ -89,6 +90,10 @@ void main() {
     final outside = Directory('${tempRoot.path}/outside')..createSync();
     Link('${workspace.path}/escape_link').createSync(outside.path);
     Link('${outside.path}/up').createSync(tempRoot.path);
+    Directory('${workspace.path}/.git').createSync();
+    Link('${outside.path}/top').createSync(
+      Platform.isWindows ? tempRoot.path.substring(0, 3) : '/',
+    );
     String resolve(String out) => resolveOutDirectory(
       out,
       workspaceRoot: workspace.path,
@@ -101,7 +106,10 @@ void main() {
       workspace.path: 'at or above workspace root',
       '/': 'at filesystem root',
       'escape_link/new': 'resolving outside workspace root',
-      '${outside.path}/up': 'symlink resolving to',
+      '${outside.path}/up': 'at or above workspace root',
+      '${outside.path}/top': 'at or above workspace root',
+      '.git/hooks': 'in the .git directory',
+      '${workspace.path}/.git': 'in the .git directory',
     }.entries) {
       expect(
         () => resolve(out),
@@ -110,6 +118,43 @@ void main() {
         ),
       );
     }
+    final again = Directory('${tempRoot.path}/again/ws')
+      ..createSync(recursive: true);
+    // Compares folders, not texts.
+    IOOverrides.runWithIOOverrides(
+      () {
+        for (final Directory folder in [again, again.parent]) {
+          expect(
+            () => resolve(folder.path),
+            throwsA(
+              isA<DistException>().having(
+                (e) => e.message,
+                folder.path,
+                contains('at or above workspace root'),
+              ),
+            ),
+          );
+        }
+      },
+      OneFolderDisk(
+        normalizePath(tempRoot.resolveSymbolicLinksSync()),
+        normalizePath(again.parent.resolveSymbolicLinksSync()),
+      ),
+    );
+    // The top of a disk has the whole path of the workspace below it.
+    final String ws = normalizePath(workspace.resolveSymbolicLinksSync());
+    final String below = normalizePath(
+      '${outside.resolveSymbolicLinksSync()}/disk/'
+      '${ws.replaceFirst(RegExp('^[A-Za-z]:'), '')}',
+    );
+    Directory(below).createSync(recursive: true);
+    IOOverrides.runWithIOOverrides(
+      () => expect(
+        () => resolve('${outside.path}/disk'),
+        throwsA(isA<DistException>()),
+      ),
+      OneFolderDisk(ws, below),
+    );
     expect(
       resolve('dist/release'),
       normalizePath('${workspace.path}/dist/release'),
@@ -381,6 +426,74 @@ void main() {
       expect(File('${userFolder.path}/item.txt').existsSync(), isTrue);
     },
   );
+
+  test('reads only its own manifest, and says where it wrote', () {
+    final bundle = File('${tempRoot.path}/app.aab')..writeAsBytesSync([1]);
+    final config = File('${tempRoot.path}/own_cfg.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'app_name': 'my_app',
+          'artifacts': [
+            {
+              'key': 'android',
+              'platform': 'android',
+              'mode': 'release',
+              'bundle': bundle.path,
+              'is_directory': false,
+            },
+          ],
+        }),
+      );
+    final distDir = Directory('${workspace.path}/dist')..createSync();
+    final old = Directory('${distDir.path}/old');
+    final odd = Directory('${distDir.path}/odd.');
+    String run(Map<String, Object?> manifest) {
+      for (final folder in [old, if (!Platform.isWindows) odd]) {
+        folder.createSync();
+        File('${folder.path}/file').writeAsStringSync('content');
+      }
+      File('${distDir.path}/manifest.json').writeAsStringSync(
+        jsonEncode({
+          ...manifest,
+          'artifacts': [
+            for (final name in ['old', 'odd.', '.. ', '...', 'a/b', '..'])
+              {'path': name},
+          ],
+        }),
+      );
+      final log = StringBuffer();
+      runDist(
+        parseDistArgs(['--out', 'dist', '--config', config.path]),
+        workspaceRoot: workspace.path,
+        workingDir: workspace.path,
+        outSink: log,
+      );
+      expect(
+        File('${distDir.path}/my_app-android-release.aab').existsSync(),
+        isTrue,
+      );
+      expect(odd.existsSync(), !Platform.isWindows);
+      return '$log';
+    }
+
+    for (final Map<String, Object?> other in [
+      {},
+      {'schema': 1},
+      {'app_name': 'my_app'},
+      {'schema': 1, 'app_name': 'other_app'},
+      {'schema': 2, 'app_name': 'my_app'},
+    ]) {
+      run(other);
+      expect(old.existsSync(), isTrue, reason: '$other');
+    }
+    expect(
+      run({'schema': 1, 'app_name': 'my_app'}),
+      endsWith(
+        'flutter_dist: written to ${normalizePath(distDir.path)}\n',
+      ),
+    );
+    expect(old.existsSync(), isFalse);
+  });
 
   test(
     'replaces an existing file with a directory output and protects manifest metadata',

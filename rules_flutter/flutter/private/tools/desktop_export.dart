@@ -177,23 +177,22 @@ String resolveExportDest({
     ),
   );
 
-  if (isTopFolder(resolved)) {
+  if (isTopOfDisk(resolved, workspace: canonicalWorkspace)) {
     throw FormatException(
       'Refusing to export into filesystem root "$resolved".',
     );
   }
-  if (isSamePath(resolved, canonicalWorkspace)) {
+  if (isSameFolder(resolved, canonicalWorkspace)) {
     throw FormatException(
       'Refusing to export directly into workspace root "$canonicalWorkspace".',
     );
   }
-  final String gitDir = _joinPaths(canonicalWorkspace, '.git');
-  if (isInFolder(resolved, gitDir)) {
+  if (isInGitFolder(resolved, workspace: canonicalWorkspace)) {
     throw FormatException(
       'Refusing to export into .git directory "$resolved".',
     );
   }
-  if (!hasCliDest && !isInFolder(resolved, canonicalWorkspace)) {
+  if (!hasCliDest && !isInSameFolder(resolved, canonicalWorkspace)) {
     throw FormatException(
       'Refusing destination "$resolved" outside workspace "$canonicalWorkspace". '
       'Pass --dest on the command line to export outside the workspace.',
@@ -597,11 +596,10 @@ List<String> _exportZipArchive({
 }) {
   final Uint8List bytes = zipFile.readAsBytesSync();
   final Directory staging = _createStaging(Directory(destDir).parent);
-  Directory? appFolder;
+  final unpacked = <String>{};
   try {
     // The app that was exported before stays until the new one is complete.
-    final unpacked = <String>{};
-    final Directory app = appFolder = unpackApp(
+    final Directory app = unpackApp(
       bytes,
       staging,
       unpacked: unpacked,
@@ -614,17 +612,32 @@ List<String> _exportZipArchive({
   } on FormatException catch (e) {
     throw FormatException('refusing to unpack ${zipFile.path}: ${e.message}');
   } finally {
-    _deleteStaging(staging, appFolder, out);
+    _deleteStaging(staging, unpacked, out);
   }
 }
 
-/// Deletes [staging] with the unpacked [app] in it. What stays is a note on
+/// Deletes [staging] with the entries [unpacked] in it. What stays is a note on
 /// [out]: the export is done, or has failed with an error of its own.
-void _deleteStaging(Directory staging, Directory? app, StringSink? out) {
+void _deleteStaging(Directory staging, Set<String> unpacked, StringSink? out) {
   try {
-    // By its own name first. On an ExFAT disk macOS lists `Café.app` in another
-    // form, and does not find the folder by that one to delete it.
-    if (app != null && app.existsSync()) app.deleteSync(recursive: true);
+    // By their own names first, the inner ones before the outer ones. On an
+    // ExFAT disk macOS lists `Café` in another form, and does not find it by
+    // that one to delete it.
+    final folders = <String>{};
+    for (final name in unpacked) {
+      _deleteFileOrLink('${staging.path}/$name');
+      var above = name;
+      while (above.isNotEmpty) {
+        folders.add(above);
+        above = _parentRelativeDir(above);
+      }
+    }
+    int depth(String path) => path.split('/').length;
+    for (final String name
+        in folders.toList()..sort((a, b) => depth(b).compareTo(depth(a)))) {
+      final folder = Directory('${staging.path}/$name');
+      if (folder.existsSync()) folder.deleteSync(recursive: true);
+    }
     staging.deleteSync(recursive: true);
   } on FileSystemException catch (e) {
     out?.writeln(
@@ -632,6 +645,14 @@ void _deleteStaging(Directory staging, Directory? app, StringSink? out) {
       '"${staging.path}" (${e.osError?.message ?? e.message}). '
       'Nothing needs it any more.',
     );
+  }
+}
+
+void _deleteFileOrLink(String path) {
+  if (FileSystemEntity.isLinkSync(path)) {
+    Link(path).deleteSync();
+  } else if (FileSystemEntity.isFileSync(path)) {
+    File(path).deleteSync();
   }
 }
 

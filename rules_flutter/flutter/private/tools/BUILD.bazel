@@ -905,10 +905,17 @@ _NOT_WINDOWS = [
     "flutter_integration_test_ios_test",
 ]
 
+# The tests of the tools that write to a folder that a person types.
+_USER_PATH_TESTS = [
+    "desktop_export_test",
+    "flutter_dist_test",
+    "user_path_test",
+]
+
 [dart_test(
     name = name,
     size = "medium" if name in _MEDIUM_TESTS else "small",
-    srcs = [tool] + _TOOL_SRCS.get(tool, []),
+    srcs = [tool] + _TOOL_SRCS.get(tool, []) + (["test/one_folder_disk.dart"] if name in _USER_PATH_TESTS else []),
     data = _TEST_DATA.get(name, []),
     env = _TEST_ENV.get(name, {}),
     main = "test/%s.dart" % name,

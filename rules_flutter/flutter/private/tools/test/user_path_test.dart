@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../user_path.dart';
+import 'one_folder_disk.dart';
 
 /// Typed in `D:\work\app` on Windows; null where the spelling is refused.
 const _windows = <String, String?>{
@@ -105,6 +106,54 @@ void main() {
     expect(isInFolder(r'C:\App', r'C:\App', windows: true), isTrue);
     expect(isInFolder(r'C:\App2', r'C:\App', windows: true), isFalse);
     expect(isInFolder('/a', '/', windows: false), isTrue);
+  });
+
+  test('compares folders, not texts', () {
+    final Directory temp = Directory.systemTemp.createTempSync('user_path_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final String real = normalizePath(temp.resolveSymbolicLinksSync());
+    for (final folder in ['a/ws/.git', 'b/ws/.git', 'c']) {
+      Directory('$real/$folder').createSync(recursive: true);
+    }
+    final String ws = normalizePath('$real/a/ws');
+    final String same = normalizePath('$real/b/ws');
+    IOOverrides.runWithIOOverrides(() {
+      expect(isSameFolder(ws, same), isTrue);
+      expect(isSameFolder(ws, normalizePath('$real/b')), isFalse);
+      expect(isInSameFolder(same, ws), isTrue);
+      expect(isInSameFolder(normalizePath('$same/new/folder'), ws), isTrue);
+      expect(isInSameFolder(ws, normalizePath('$real/b')), isTrue);
+      expect(isInSameFolder(normalizePath('$real/b/new'), ws), isFalse);
+      expect(isInSameFolder(normalizePath('$real/c'), ws), isFalse);
+      final String git = normalizePath('$same/.git/new');
+      expect(isInGitFolder(git, workspace: ws), isTrue);
+      expect(isInGitFolder(same, workspace: ws), isFalse);
+    }, OneFolderDisk(normalizePath('$real/a'), normalizePath('$real/b')));
+    expect(isSameFolder(ws, same), isFalse);
+    // Without a disk to ask, the text decides.
+    final String missing = normalizePath('$real/missing');
+    expect(isSameFolder(missing, normalizePath('$missing/.')), isTrue);
+    expect(isTopOfDisk('/', workspace: missing), isTrue);
+  });
+
+  test('knows the top of the disk of the workspace', () {
+    final Directory temp = Directory.systemTemp.createTempSync('user_path_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final String real = normalizePath(temp.resolveSymbolicLinksSync());
+    final String ws = normalizePath('$real/ws');
+    final String top = normalizePath('$real/top');
+    // The whole path of the workspace once more below `top`.
+    final String again = normalizePath(
+      '$top/${ws.replaceFirst(RegExp('^[A-Za-z]:'), '')}',
+    );
+    Directory(ws).createSync();
+    Directory(again).createSync(recursive: true);
+    IOOverrides.runWithIOOverrides(() {
+      expect(isTopOfDisk(top, workspace: ws), isTrue);
+      expect(isTopOfDisk('/', workspace: ws), isTrue);
+      expect(isTopOfDisk(ws, workspace: ws), isFalse);
+      expect(isTopOfDisk(real, workspace: ws), isFalse);
+    }, OneFolderDisk(ws, again));
   });
 
   group('followLinks', () {

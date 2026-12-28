@@ -140,6 +140,59 @@ bool isInFolder(String path, String folder, {bool? windows}) {
       inner.startsWith(outer.endsWith('/') ? outer : '$outer/');
 }
 
+/// Whether the disk has one and the same folder at [a] and at [b].
+bool _isOneFolder(String a, String b) {
+  bool exists(String path) =>
+      FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+  try {
+    return exists(a) && exists(b) && FileSystemEntity.identicalSync(a, b);
+  } on FileSystemException {
+    return false;
+  }
+}
+
+/// Whether [a] and [b] are the same folder: by their text, or for the disk.
+/// Both are absolute, with their links followed.
+bool isSameFolder(String a, String b) => isSamePath(a, b) || _isOneFolder(a, b);
+
+/// Whether [path] is [folder] or lies in it: by their text, or for the disk.
+/// Both are absolute, with their links followed.
+bool isInSameFolder(String path, String folder) {
+  if (isInFolder(path, folder)) return true;
+  final _Parts parts = _split(path, windows: Platform.isWindows);
+  for (int depth = parts.names.length; depth >= 0; depth--) {
+    final String above = _write(
+      (root: parts.root, names: parts.names.sublist(0, depth)),
+      windows: Platform.isWindows,
+    );
+    if (_isOneFolder(above, folder)) return true;
+  }
+  return false;
+}
+
+/// Whether [path] is the top of a disk or share, or of the disk that holds the
+/// absolute folder [workspace].
+bool isTopOfDisk(String path, {required String workspace}) {
+  if (isTopFolder(path)) return true;
+  final _Parts parts = _split(workspace, windows: Platform.isWindows);
+  return _isOneFolder(
+    normalizePath([path, ...parts.names].join('/')),
+    workspace,
+  );
+}
+
+/// Whether [path] is the `.git` of [workspace] or lies in it. Both are
+/// absolute, with their links followed.
+bool isInGitFolder(String path, {required String workspace}) {
+  final String git = normalizePath('$workspace/.git');
+  if (isInSameFolder(path, git)) return true;
+  try {
+    return isInSameFolder(path, followLinks(git));
+  } on FormatException {
+    return false; // It is a link to nothing.
+  }
+}
+
 /// The absolute [path] with every link in it followed, as far as it exists.
 ///
 /// Throws a [FormatException] when a part of it is a link to nothing.

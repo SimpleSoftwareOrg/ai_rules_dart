@@ -136,7 +136,7 @@ void validateNameToken(String field, String value) {
 /// Resolves and validates `--out` against [workspaceRoot] and [workingDir].
 ///
 /// Relative `--out` paths that escape or equal [workspaceRoot] are refused, as
-/// are filesystem roots, [workspaceRoot] itself, and ancestors of
+/// are filesystem roots, [workspaceRoot] itself, its `.git`, and ancestors of
 /// [workspaceRoot].
 String resolveOutDirectory(
   String rawOut, {
@@ -170,12 +170,15 @@ String resolveOutDirectory(
   }
   final String realWs = followLinks(normWs);
   final String real = _typed('--out', resolved, followLinks);
-  if (isTopFolder(real) || isInFolder(realWs, real)) {
+  if (isTopOfDisk(real, workspace: realWs) || isInSameFolder(realWs, real)) {
     throw DistException(
-      'refusing --out symlink resolving to "$real"',
+      'refusing --out that is "$real": at or above workspace root "$realWs"',
     );
   }
-  if (!isAbs && !isInFolder(real, realWs)) {
+  if (isInGitFolder(real, workspace: realWs)) {
+    throw DistException('refusing --out in the .git directory: "$real"');
+  }
+  if (!isAbs && !isInSameFolder(real, realWs)) {
     throw DistException(
       'refusing relative --out resolving outside workspace root to "$real"',
     );
@@ -551,12 +554,17 @@ bool _isReservedMetadataName(String name) {
   return name == 'manifest.json' || name == 'SHA256SUMS';
 }
 
-Set<String> _readPreviousManagedPaths(String outDirPath) {
+/// The names that the run before wrote for [appName], from its own manifest.
+Set<String> _readPreviousManagedPaths(String outDirPath, String appName) {
   final manifestFile = File('$outDirPath/manifest.json');
   if (!manifestFile.existsSync()) return const {};
   try {
     final Object? decoded = jsonDecode(manifestFile.readAsStringSync());
-    if (decoded is! Map<String, Object?>) return const {};
+    if (decoded is! Map<String, Object?> ||
+        decoded['schema'] != 1 ||
+        decoded['app_name'] != appName) {
+      return const {};
+    }
     final Object? artifacts = decoded['artifacts'];
     if (artifacts is! List<Object?>) return const {};
     final result = <String>{};
@@ -578,8 +586,7 @@ Set<String> _readPreviousManagedPaths(String outDirPath) {
 
 bool _isSafeRelativeChild(String rel) {
   if (rel.isEmpty) return false;
-  final List<String> segs = rel.replaceAll(r'\', '/').split('/');
-  return segs.length == 1 && segs.single != '.' && segs.single != '..';
+  return !rel.contains(RegExp(r'[/\\]|[. ]$'));
 }
 
 ({int size, String sha256, List<({String relPath, String sha256})> fileHashes})
@@ -713,7 +720,10 @@ List<Map<String, Object?>> runDist(
   }
 
   Directory(outDirPath).createSync(recursive: true);
-  final Set<String> previousManaged = _readPreviousManagedPaths(outDirPath);
+  final Set<String> previousManaged = _readPreviousManagedPaths(
+    outDirPath,
+    appName,
+  );
 
   final manifestArtifacts = <Map<String, Object?>>[];
   final checksumEntries = <({String relPath, String sha256})>[];
@@ -841,6 +851,7 @@ List<Map<String, Object?>> runDist(
     if (newPaths.contains(stale)) continue;
     _removeExistingNoFollow('$outDirPath/$stale');
   }
+  log.writeln('flutter_dist: written to $outDirPath');
 
   return manifestArtifacts;
 }

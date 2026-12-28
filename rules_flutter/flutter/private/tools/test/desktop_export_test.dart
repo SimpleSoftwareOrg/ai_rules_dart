@@ -13,7 +13,9 @@ import 'package:test/test.dart';
 
 import '../chmod.dart';
 import '../desktop_export.dart';
+import '../user_path.dart';
 import '../zip_writer.dart';
+import 'one_folder_disk.dart';
 
 ExportConfig _config({
   required String platform,
@@ -245,6 +247,115 @@ void main() {
     });
   });
 
+  group('resolveExportDest follows links', () {
+    late Directory tmpDir;
+    late String root;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('desktop_export_link_test_');
+      root = tmpDir.resolveSymbolicLinksSync();
+      for (final folder in [
+        'ws/.git/hooks',
+        'ws/out',
+        'outside',
+        'git/hooks',
+      ]) {
+        Directory('$root/$folder').createSync(recursive: true);
+      }
+      final String top = Platform.isWindows ? root.substring(0, 3) : '/';
+      for (final MapEntry(key: name, value: target) in {
+        'top': top,
+        'self': '$root/ws',
+        'git': '$root/ws/.git',
+        'outside': '$root/outside',
+        'inside': '$root/ws/out',
+      }.entries) {
+        Link('$root/ws/$name').createSync(target);
+      }
+    });
+    tearDown(() => tmpDir.deleteSync(recursive: true));
+
+    /// The answer for [dest], as `--dest` or as the attribute of the rule.
+    String resolve(String dest, {required bool cli, String workspace = 'ws'}) =>
+        resolveExportDest(
+          config: _config(platform: 'linux', destAttr: cli ? '' : dest),
+          workspaceDir: '$root/$workspace',
+          cliDest: cli ? dest : null,
+        ).replaceAll(r'\', '/');
+
+    Matcher refuses(String why) => throwsA(
+      isA<FormatException>().having((e) => e.message, 'message', contains(why)),
+    );
+
+    for (final MapEntry(key: dest, value: why) in {
+      'top': 'filesystem root',
+      'self': 'workspace root',
+      'git': '.git directory',
+      'git/hooks/new': '.git directory',
+      'missing/../top': 'filesystem root',
+      'missing/../self': 'workspace root',
+      'missing/../git/hooks': '.git directory',
+    }.entries) {
+      test('$dest is refused', () {
+        expect(() => resolve(dest, cli: true), refuses(why));
+        expect(() => resolve(dest, cli: false), refuses(why));
+      });
+    }
+
+    test('a link out of the workspace is taken from --dest alone', () {
+      final String want = '$root/outside/new'.replaceAll(r'\', '/');
+      for (final dest in ['outside/new', 'missing/../outside/new']) {
+        expect(resolve(dest, cli: true), want);
+        expect(() => resolve(dest, cli: false), refuses('outside workspace'));
+      }
+    });
+
+    test('a link in the workspace is followed', () {
+      final String want = '$root/ws/out/new'.replaceAll(r'\', '/');
+      expect(resolve('inside/new', cli: false), want);
+      expect(resolve('missing/../inside/new', cli: false), want);
+    });
+
+    test('.git can be a link itself', () {
+      Directory('$root/linked').createSync();
+      Link('$root/linked/.git').createSync('$root/git');
+      expect(
+        () => resolve('.git/hooks', cli: true, workspace: 'linked'),
+        refuses('.git directory'),
+      );
+    });
+
+    test('compares folders, not texts', () {
+      Directory('$root/again/.git').createSync(recursive: true);
+      String again(String below) => normalizePath('$root/again$below');
+      IOOverrides.runWithIOOverrides(() {
+        expect(() => resolve(again(''), cli: true), refuses('workspace root'));
+        expect(
+          () => resolve(again('/.git/new'), cli: true),
+          refuses('.git directory'),
+        );
+        expect(
+          resolve(again('/new'), cli: false),
+          again('/new').replaceAll(r'\', '/'),
+        );
+      }, OneFolderDisk(normalizePath('$root/ws'), again('')));
+
+      // The top of a disk has the whole path of the workspace below it.
+      final String ws = normalizePath('$root/ws');
+      final String below = normalizePath(
+        '$root/disk/${ws.replaceFirst(RegExp('^[A-Za-z]:'), '')}',
+      );
+      Directory(below).createSync(recursive: true);
+      IOOverrides.runWithIOOverrides(
+        () => expect(
+          () => resolve(normalizePath('$root/disk'), cli: true),
+          refuses('filesystem root'),
+        ),
+        OneFolderDisk(ws, below),
+      );
+    });
+  });
+
   group('executeExport behavior', () {
     late Directory tmpDir;
     late Directory wsDir;
@@ -342,7 +453,9 @@ void main() {
         'export_refused_',
       );
       addTearDown(() => workspace.deleteSync(recursive: true));
-      final bundle = Directory('${workspace.path}/bundle')..createSync();
+      final bundle = Directory(
+        '${workspace.path}${Platform.pathSeparator}bundle',
+      )..createSync();
       File('${bundle.path}/my_app').writeAsStringSync('debug');
       expect(
         () => executeExport(
