@@ -172,14 +172,23 @@ _AOT_ATTRS = KERNEL_COMPILE_ATTRS | {k: v for k, v in FLUTTER_APPLICATION_ATTRS.
     ),
 }
 
+_AOT_TOOLCHAINS = [
+    "@rules_flutter//flutter:toolchain_type",
+    config_common.toolchain_type("@rules_flutter//flutter/private:product_tools_toolchain_type", mandatory = False),
+    config_common.toolchain_type("@rules_flutter//flutter/private:aot_toolchain_type", mandatory = False),
+    config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
+] + COPY_TO_DIRECTORY_TOOLCHAINS
+
 flutter_aot_target = rule(
     implementation = _flutter_aot_target_impl,
     attrs = dict(_AOT_ATTRS, **PLATFORM_CONSTRAINT_ATTRS),
-    toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
-        config_common.toolchain_type("@rules_flutter//flutter/private:product_tools_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_flutter//flutter/private:aot_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS,
+    toolchains = _AOT_TOOLCHAINS,
     doc = "Compiles Flutter sources to an AOT artifact (.so or .dylib depending on target platform).",
+)
+
+# What the rule is made of, for a test that runs the implementation with a `ctx` of its own.
+FLUTTER_AOT_TARGET = struct(
+    implementation = _flutter_aot_target_impl,
+    attrs = dict(_AOT_ATTRS, **PLATFORM_CONSTRAINT_ATTRS),
+    toolchains = _AOT_TOOLCHAINS,
 )
