@@ -13,6 +13,7 @@ def _fake_app_impl(ctx):
         inputs = [ctx.file.src],
         outputs = [archive],
         mnemonic = "FakeAppZip",
+        toolchain = None,
     )
     symbols = ctx.actions.declare_file(ctx.label.name + ".app.dSYM/Contents/Info.plist")
     ctx.actions.write(symbols, "")
