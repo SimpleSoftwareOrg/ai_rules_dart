@@ -3,6 +3,9 @@
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterBundleInfo")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
+load("//flutter/private:debug_guard.bzl", "ship_refusal")
+load("//flutter/private:flutter_bundle_info.bzl", "apple_flutter_bundle_aspect", "flutter_app_mode")
 
 visibility(["//flutter/..."])
 
@@ -30,11 +33,13 @@ def _flutter_macos_notarize_impl(ctx):
     runfiles = ctx.runfiles(files = [bundle_file]).merge(
         ctx.attr._tool[DefaultInfo].default_runfiles,
     )
+    environment = {"MACOS_NOTARIZE_APP": runfiles_path(bundle_file, ctx.workspace_name)}
+    refusal = ship_refusal(ctx.label, ctx.attr.app.label, flutter_app_mode(ctx.attr.app), ctx.attr._build_mode[BuildModeInfo])
+    if refusal:
+        environment["MACOS_NOTARIZE_REFUSAL"] = refusal
     return [
         DefaultInfo(executable = executable, runfiles = runfiles),
-        RunEnvironmentInfo(environment = {
-            "MACOS_NOTARIZE_APP": runfiles_path(bundle_file, ctx.workspace_name),
-        }),
+        RunEnvironmentInfo(environment = environment),
     ]
 
 flutter_macos_notarize = rule(
@@ -44,6 +49,7 @@ flutter_macos_notarize = rule(
         "app": attr.label(
             mandatory = True,
             allow_files = [".zip"],
+            aspects = [apple_flutter_bundle_aspect],
             doc = "The signed macOS app target to notarize (a `flutter_macos_app` or `macos_application`).",
         ),
         "_tool": attr.label(
@@ -52,7 +58,7 @@ flutter_macos_notarize = rule(
             cfg = "exec",
             doc = "Host notarization and stapling launcher.",
         ),
-    },
+    } | BUILD_MODE_ATTR,
     doc = """Notarizes and staples a signed macOS app bundle using `xcrun notarytool` and `xcrun stapler`.
 
 Run via `bazel run` (never executed as a build action, because notarization
@@ -66,6 +72,8 @@ Before uploading, verifies that the `.app` and all nested binaries carry the
 Hardened Runtime flag, a non-adhoc signature, and a secure timestamp. Uses only
 `--keychain-profile` (from `xcrun notarytool store-credentials`); no passwords,
 Apple IDs, or API keys are accepted as attributes, flags, or action env vars.
+
+A debug app is refused when the command runs: `bazel test //...` stays green.
 
 Pass `--dry-run` to run all pre-upload `codesign` checks and print the exact
 `ditto`, `notarytool`, and `stapler` commands without uploading.

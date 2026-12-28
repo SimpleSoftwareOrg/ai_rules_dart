@@ -21,6 +21,26 @@ flutter_integration_test(
     ],
 )
 
+# Built and run in profile mode, whatever the command line asks for.
+flutter_integration_test(
+    name = "profile_test",
+    package_name = "integration_linux",
+    size = "large",
+    srcs = ["integration_test/app_test.dart"],
+    app_srcs = ["lib/main.dart"],
+    platform = "linux",
+    profile = True,
+    pub_packages = "@deps//packages",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = ["assets/logo.png"],
+    deps = [
+        "//linux_greeting_plugin",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+        "@deps//:integration_test",
+    ],
+)
+
 flutter_integration_test(
     name = "multi_app_test",
     package_name = "integration_linux",

@@ -875,7 +875,9 @@ app's data).
 
 `flutter_android_aar` packages a `flutter_application` as an AAR: the AOT library
 (`jni/<abi>/libapp.so`), `assets/flutter_assets/` and a manifest. A native Android app that is built
-from its own pin carries it with `aars`:
+from its own pin carries it with `aars`. The AAR is a release build whatever `-c` says (or a profile build,
+with `--@rules_flutter//flutter:profile` or in an app with the profile engine), so `bazel build //...`
+compiles the module ahead of time; `tags = ["manual"]` leaves the target out of `//...`:
 
 ```starlark
 flutter_android_aar(name = "module_aar", application = ":module", android_package = "com.example.module", android_abi = "x86_64")
@@ -886,7 +888,9 @@ flutter_android_app(name = "host_app", variant = "release", aars = [":module_aar
 The host's Gradle file names the Flutter engine and its Java embedding itself
 (`io.flutter:flutter_embedding_release:1.0.0-<engine revision>` and `io.flutter:<abi>_release` from
 `https://storage.googleapis.com/download.flutter.io`), as the pom of a stock `flutter build aar`
-names them, so they are in the pin. An AAR of the build gives its manifest to the merge, its classes
+names them, so they are in the pin. Name the `_release` artifacts for the debug variant too, as `e2e/aar_host`
+does: there is no debug AAR, and an app with the debug engine fails to build, because that engine cannot run
+the module. An AAR of the build gives its manifest to the merge, its classes
 to the dex and its native libraries and assets to the APK; it cannot carry resources or bundled jars
 (the build fails and says so). `e2e/aar_host` is such an app. Not built: the Maven repository layout
 of `flutter build aar` (the pom, one AAR per plugin); a module with plugins needs the plugins'
@@ -1335,7 +1339,7 @@ layer are removed. An app's Android side is built one way.
 | `proguard_specs` | `proguardFiles` of the release build type |
 | `deps = [":my_plugin_android"]`, `flutter_plugin(android_libs = ...)`, `flutter_android_plugin_library` | the plugin's own `android/build.gradle`; the app names the package as a path dependency in `pubspec.yaml` |
 | `@<hub>//android:all_android_plugin_libs` | gone: an app has the plugins of its pubspec |
-| `analyze_size = True` | `flutter_android_bundle(analyze_size = True)` built with `-c opt` |
+| `analyze_size = True` | `flutter_android_bundle(analyze_size = True)` |
 | `//flutter:android_pure_go` | gone: no Go tool is built |
 | `flutter_integration_test(android_package, android_deps, pub_hub_name)` | `android_app = flutter_android_app` |
 | `flutter_drive_test(app = ":app", package_name = ...)` | `app = ":app_apk"` |

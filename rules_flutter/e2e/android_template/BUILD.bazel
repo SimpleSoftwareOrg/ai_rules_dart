@@ -88,7 +88,7 @@ flutter_android_app(
     variant = "release",
 )
 
-# `flutter build aar`: the module as an AAR, built with `-c opt` (e2e.yaml).
+# `flutter build aar`: the module as an AAR, a release build whatever `-c` says.
 flutter_android_aar(
     name = "module_aar",
     android_abi = "arm64-v8a",

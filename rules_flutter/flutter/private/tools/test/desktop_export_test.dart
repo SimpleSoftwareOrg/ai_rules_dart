@@ -23,6 +23,7 @@ ExportConfig _config({
   String appName = 'my_app',
   String packageDir = '',
   String destAttr = '',
+  String refusal = '',
 }) {
   return ExportConfig(
     platform: platform,
@@ -33,6 +34,7 @@ ExportConfig _config({
     packageDir: packageDir,
     destAttr: destAttr,
     bundleRlocation: '_main/bundle',
+    refusal: refusal,
   );
 }
 
@@ -361,6 +363,33 @@ void main() {
         expect(userFile.readAsStringSync(), 'keep me');
       },
     );
+
+    test('a refused app is not exported, and nothing is written', () {
+      final Directory workspace = Directory.systemTemp.createTempSync(
+        'export_refused_',
+      );
+      addTearDown(() => workspace.deleteSync(recursive: true));
+      final bundle = Directory('${workspace.path}/bundle')..createSync();
+      File('${bundle.path}/my_app').writeAsStringSync('debug');
+      expect(
+        () => executeExport(
+          config: _config(
+            platform: 'linux',
+            refusal: '//:app is a debug build',
+          ),
+          bundlePath: bundle.path,
+          workspaceDir: workspace.path,
+        ),
+        throwsA(
+          isA<ExportRefused>().having(
+            (e) => e.message,
+            'message',
+            '//:app is a debug build',
+          ),
+        ),
+      );
+      expect(workspace.listSync().single.uri, bundle.uri);
+    });
 
     test('--dry-run prints plan and writes nothing to disk', () {
       File('${srcDir.path}/my_app').writeAsStringSync('bin');

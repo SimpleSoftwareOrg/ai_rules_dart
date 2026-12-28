@@ -36,7 +36,7 @@ load(
     "gen_snapshot_binary_name",
     "gen_snapshot_host_platform",
 )
-load("//flutter/private:flutter_android_engine_repo.bzl", "flutter_android_engine_repo")
+load("//flutter/private:flutter_android_engine_repo.bzl", "ANDROID_ENGINE_JAR_MODES", "flutter_android_engine_repo")
 load("//flutter/private:flutter_cross_repo.bzl", "flutter_cross_compilation_repo")
 load("//flutter/private:flutter_desktop_cross_repo.bzl", "flutter_desktop_cross_repo")
 load("//flutter/private:flutter_desktop_engine_repo.bzl", "flutter_desktop_engine_repo")
@@ -635,7 +635,7 @@ def _register_download_web_sky_repos(name, flutter_version, engine_revision, eng
     )
 
 def _register_download_android_repos(name, flutter_version, engine_revision, engine_base_url, checksums):
-    """Android engine jar repos (lazy — the release `flutter.jar` of each ABI, for `flutter_android_aar`)."""
+    """Android engine jar repos (lazy — the release and the profile `flutter.jar` of each ABI, for `flutter_android_aar`)."""
     android_engine_repos_created = {}
     for _host_platform, targets in CROSS_COMPILATION_PAIRS.items():
         for target_platform in targets:
@@ -646,17 +646,22 @@ def _register_download_android_repos(name, flutter_version, engine_revision, eng
                 continue
             android_engine_repos_created[android_arch] = True
 
-            flutter_android_engine_repo(
-                name = name + "_android_engine_" + android_arch,
-                engine_revision = engine_revision,
-                engine_base_url = engine_base_url,
-                android_arch = android_arch,
-                release_sha256 = flutter_artifact_sha256(
-                    flutter_version,
-                    android_engine_artifact_path(android_arch, "release"),
-                    checksums,
-                ),
-            )
+            for mode, suffix in ANDROID_ENGINE_JAR_MODES.items():
+                flutter_android_engine_repo(
+                    name = name + "_android_engine_" + android_arch + suffix,
+                    engine_revision = engine_revision,
+                    engine_base_url = engine_base_url,
+                    android_arch = android_arch,
+                    mode = mode,
+                    flutter_version = flutter_version,
+                    sha256 = flutter_artifact_sha256(
+                        flutter_version,
+                        android_engine_artifact_path(android_arch, mode),
+                        checksums,
+                        # Custom releases registered before the profile jar was fetched lack it.
+                        required = mode == "release",
+                    ),
+                )
 
 def _register_download_ios_macos_repos(name, engine_revision, flutter_version, engine_base_url, checksums):
     """The iOS engine (release + debug + profile) and the macOS engine alias repos."""
@@ -928,12 +933,14 @@ def _register_local_android_repos(name, local_path):
                 continue
             android_engine_repos_created[android_arch] = True
 
-            flutter_android_engine_repo(
-                name = name + "_android_engine_" + android_arch,
-                engine_revision = "",
-                android_arch = android_arch,
-                local_path = local_path,
-            )
+            for mode, suffix in ANDROID_ENGINE_JAR_MODES.items():
+                flutter_android_engine_repo(
+                    name = name + "_android_engine_" + android_arch + suffix,
+                    engine_revision = "",
+                    android_arch = android_arch,
+                    mode = mode,
+                    local_path = local_path,
+                )
 
 def _register_local_ios_macos_repos(name, local_path):
     """The iOS engine (release + debug + profile) and macOS alias repos."""

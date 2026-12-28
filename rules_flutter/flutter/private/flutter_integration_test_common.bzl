@@ -101,7 +101,7 @@ def integration_test_common_setup(ctx):
 
     entry_files, extra_srcs = resolve_main_and_srcs(ctx)
 
-    mode = "profile" if ctx.attr.profile else flutter_build_mode(ctx)
+    mode = flutter_build_mode(ctx)
     is_debug = mode == "debug"
     return struct(
         aot = not is_debug,
@@ -556,9 +556,10 @@ COMMON_INTEGRATION_TEST_ATTRS["platform"] = attr.string(
     values = ["web", "linux", "android", "ios"],
 )
 COMMON_INTEGRATION_TEST_ATTRS["profile"] = attr.bool(
-    doc = "Whether to compile in profile mode. On `platform = \"android\"`, " +
-          "also maps `android_variant` to its profile build type (`debug` -> " +
-          "`profile`, `<flavor>Debug` -> `<flavor>Profile`).",
+    doc = "Whether to build in profile mode. On `platform = \"linux\"`, the test is built with " +
+          "`-c opt --@rules_flutter//flutter:profile`. On `platform = \"android\"`, it maps " +
+          "`android_variant` to its profile build type (`debug` -> `profile`, " +
+          "`<flavor>Debug` -> `<flavor>Profile`).",
     default = False,
 )
 COMMON_INTEGRATION_TEST_ATTRS["flavor"] = attr.string(
