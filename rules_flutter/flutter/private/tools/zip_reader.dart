@@ -10,12 +10,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'zip_writer.dart'
-    show
-        ZipEntry,
-        getUint64LE,
-        streamingFileThreshold,
-        zip64HeaderId,
-        zip64Limit32;
+    show ZipEntry, getUint64LE, zip64HeaderId, zip64Limit32;
 
 /// Central-directory record fields shared by the ZIP readers.
 typedef _CentralRecord = ({
@@ -32,7 +27,6 @@ typedef _CentralRecord = ({
 
 typedef _Payload = ({
   Uint8List data,
-  Uint8List? deflated,
   int? uncompressedSizeOverride,
   int? crc32Override,
 });
@@ -413,8 +407,7 @@ _CentralRecord _parseInflatedCentralRecord(
   ),
 );
 
-/// One entry's payload: inflated, or `deflated` as it is when it is so large
-/// that it should not sit in memory.
+/// One entry's payload, inflated.
 _Payload _inflateZipPayload(
   ByteData bd,
   Uint8List zipBytes,
@@ -445,7 +438,6 @@ _Payload _inflateZipPayload(
     final data = Uint8List.fromList(rawPayload);
     return (
       data: data,
-      deflated: null,
       uncompressedSizeOverride: central.uncompressedSize != data.length
           ? central.uncompressedSize
           : null,
@@ -453,18 +445,9 @@ _Payload _inflateZipPayload(
     );
   }
   if (central.method == 8) {
-    if (central.uncompressedSize > streamingFileThreshold) {
-      return (
-        data: Uint8List(0),
-        deflated: rawPayload,
-        uncompressedSizeOverride: central.uncompressedSize,
-        crc32Override: central.crc,
-      );
-    }
     final data = Uint8List.fromList(rawInflate.decode(rawPayload));
     return (
       data: data,
-      deflated: null,
       uncompressedSizeOverride: central.uncompressedSize != data.length
           ? central.uncompressedSize
           : null,
@@ -506,9 +489,8 @@ void inflateInChunks(Uint8List deflated, Sink<List<int>> out) {
 
 /// Decodes a ZIP or ZIP64 archive produced by [encodeDeterministicZip] (or
 /// standard ZIP writers) into a list of [ZipEntry] items.
-///
-/// A deflated file above [streamingFileThreshold] stays deflated: its `data`
-/// is empty and its `compressedData` is set. `writeZipFile` writes both kinds.
+/// All of them are in memory at once, so this is for tests; the tools take
+/// [readZipRawEntries].
 List<ZipEntry> readZipEntries(Uint8List zipBytes) {
   final bd = ByteData.sublistView(zipBytes);
   final int eocdOffset = findEocdOffset(zipBytes);
@@ -544,7 +526,6 @@ List<ZipEntry> readZipEntries(Uint8List zipBytes) {
       ZipEntry(
         path: central.path,
         data: payload.data,
-        compressedData: payload.deflated,
         uncompressedSizeOverride: payload.uncompressedSizeOverride,
         crc32Override: payload.crc32Override,
         isDirectory: flags.isDir,
@@ -581,6 +562,7 @@ class ZipRawEntry {
   final Uint8List rawData;
   final bool isDirectory;
   final bool isSymlink;
+  final bool isExecutable;
 
   const ZipRawEntry({
     required this.path,
@@ -590,6 +572,7 @@ class ZipRawEntry {
     required this.rawData,
     required this.isDirectory,
     required this.isSymlink,
+    required this.isExecutable,
   });
 }
 
@@ -623,7 +606,7 @@ ZipRawEntry _materializeRawEntry(
   _CentralRecord central,
 ) {
   if (central.method != 0 && central.method != 8) {
-    throw UnsupportedError(
+    throw FormatException(
       'Unsupported ZIP compression method ${central.method} for "${central.path}".',
     );
   }
@@ -671,6 +654,7 @@ ZipRawEntry _materializeRawEntry(
     rawData: rawPayload,
     isDirectory: flags.isDir,
     isSymlink: flags.isSymlink,
+    isExecutable: flags.isExec,
   );
 }
 
@@ -683,7 +667,9 @@ ZipRawEntry _materializeRawEntry(
 /// compression methods. Entries with data descriptors (bit 3) read fine: the
 /// central record carries the authoritative sizes. Anything else below the
 /// ZIP32 limits reads, at any size.
-List<ZipRawEntry> readZipRawEntries(Uint8List zipBytes) {
+///
+/// With [whole], also refuses a list that is longer or shorter than its count.
+List<ZipRawEntry> readZipRawEntries(Uint8List zipBytes, {bool whole = false}) {
   final bd = ByteData.sublistView(zipBytes);
   final int eocdOffset = findEocdOffset(zipBytes);
   final ({int cdOffset, int entryCount}) located = _applyZip64Locator(
@@ -700,6 +686,11 @@ List<ZipRawEntry> readZipRawEntries(Uint8List zipBytes) {
     final _CentralRecord central = _parseRawCentralRecord(bd, zipBytes, pos);
     pos = central.nextPos;
     entries.add(_materializeRawEntry(bd, zipBytes, central));
+  }
+  if (whole &&
+      pos != eocdOffset &&
+      (pos > eocdOffset || bd.getUint32(pos, Endian.little) != 0x06064b50)) {
+    throw const FormatException('The ZIP list does not end where it should.');
   }
   return entries;
 }

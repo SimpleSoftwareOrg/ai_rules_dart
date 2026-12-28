@@ -5,26 +5,47 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'chmod.dart' as chmodlib;
 import 'zip_reader.dart';
-import 'zip_writer.dart' show CrcAndSizeSink, ZipEntry;
+import 'zip_writer.dart' show CrcAndSizeSink;
 
 /// Bytes read back at a time, so that a large file never sits in memory.
 const int _chunk = 1024 * 1024;
 
-/// Writes the file [entry], which [readZipEntries] gave, to [path].
-void writeZipFile(ZipEntry entry, String path) {
-  final Uint8List? deflated = entry.compressedData;
-  if (deflated == null) {
-    File(path).writeAsBytesSync(entry.data);
-    return;
+/// Most bytes of a link or of the extended attributes of a file, which are read
+/// into memory. An icon is the largest that Mac tools keep there.
+const int _smallEntry = 16 * _chunk;
+
+/// Writes the file [entry] to [path], a part at a time, with its executable
+/// bit.
+void writeZipFile(ZipRawEntry entry, String path) {
+  if (entry.method == 0) {
+    File(path).writeAsBytesSync(entry.rawData);
+  } else {
+    final RandomAccessFile file = File(path).openSync(mode: FileMode.write);
+    try {
+      inflateInChunks(entry.rawData, _FileSink(file));
+    } finally {
+      file.closeSync();
+    }
   }
-  final RandomAccessFile file = File(path).openSync(mode: FileMode.write);
-  try {
-    inflateInChunks(deflated, _FileSink(file));
-  } finally {
-    file.closeSync();
+  if (entry.isExecutable && !Platform.isWindows) {
+    chmodlib.chmodFile(path, 0x1ed); // rwxr-xr-x
   }
 }
+
+/// The content of [entry]. Throws a [FormatException] when it is not small,
+/// whatever the archive lists as its size.
+Uint8List readZipContent(ZipRawEntry entry) {
+  final sink = _SmallSink(entry);
+  entry.method == 0
+      ? sink.add(entry.rawData)
+      : inflateInChunks(entry.rawData, sink);
+  return sink.bytes.takeBytes();
+}
+
+/// The target of the link [entry].
+String readZipLink(ZipRawEntry entry) => utf8.decode(readZipContent(entry));
 
 /// Throws a [FileSystemException] unless every file and link that the archive
 /// [zipBytes] lists is on the disk with the listed size and CRC-32.
@@ -81,6 +102,27 @@ void _readInto(File file, Sink<List<int>> out) {
   } finally {
     input.closeSync();
   }
+}
+
+class _SmallSink implements Sink<List<int>> {
+  _SmallSink(this._entry);
+
+  final ZipRawEntry _entry;
+  final BytesBuilder bytes = BytesBuilder();
+
+  @override
+  void add(List<int> data) {
+    if (bytes.length + data.length > _smallEntry) {
+      throw FormatException(
+        'ZIP entry has more than ${_smallEntry ~/ _chunk} MiB, too much for a '
+        'link or extended attributes: "${_entry.path}"',
+      );
+    }
+    bytes.add(data);
+  }
+
+  @override
+  void close() {}
 }
 
 class _FileSink implements Sink<List<int>> {
