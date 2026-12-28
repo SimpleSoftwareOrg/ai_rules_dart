@@ -2,6 +2,10 @@
 
 visibility(["//flutter/..."])
 
+# The environment keys that differ from app to app and from flavor to flavor:
+# `flutter build --flavor`, `--build-name` and `--build-number`.
+APP_ENV_KEYS = ["FLUTTER_APP_FLAVOR", "FLUTTER_BUILD_NAME", "FLUTTER_BUILD_NUMBER"]
+
 # Minimum OS deployment targets: both the default and the floor.
 #
 # These are not a style choice. The prebuilt engine these rules vend is itself

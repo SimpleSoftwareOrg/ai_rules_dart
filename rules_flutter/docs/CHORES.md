@@ -137,6 +137,12 @@ tool, not as a different output: read the failure for the stock change.
 on the default, `bazel test //...` with the other line's version as the
 `MODULE.bazel` default (not committed), and `cd e2e/other_line && bazel test //...`
 
+A build error `package:flutter of Flutter <version> cannot be divided` means that the
+release moved the libraries that read an app's flavor and version, or gave them an
+import. They are a target of their own, so that a second flavor does not compile the
+whole framework again: `app_env_libraries` in `flutter/private/flutter_sdk_package.bzl`
+finds them, and `APP_ENV_KEYS` in `flutter/private/constants.bzl` names the keys.
+
 ---
 
 ## Bazel Version Bump

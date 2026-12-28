@@ -1104,6 +1104,7 @@ bzl_library(
     deps = [
         ":app_entrypoint",
         ":build_mode",
+        ":constants",
         ":flutter_defines_files",
         ":flutter_kernel_tools",
         ":flutter_pub_package_helpers",
@@ -1840,6 +1841,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":artifact_urls",
+        ":constants",
         ":download",
         ":flutter_pub_package_helpers",
         ":flutter_sky_engine_repo",

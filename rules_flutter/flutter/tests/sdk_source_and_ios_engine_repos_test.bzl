@@ -130,7 +130,7 @@ def _spokes_of_one_version_share_one_extraction_test_impl(ctx):
     declare_sdk_spokes(
         plan,
         packages,
-        struct(version = "3.47.7", local_path = "", source_label = label),
+        struct(version = "3.47.7", local_path = "", source_label = label, listed = True),
         rule = lambda **kwargs: spokes.append(kwargs),
     )
 
@@ -141,6 +141,7 @@ def _spokes_of_one_version_share_one_extraction_test_impl(ctx):
     asserts.equals(env, "flutter_sdk_source", sources[0]["name"])
     for spoke in spokes:
         asserts.equals(env, "@flutter_sdk_source//:BUILD.bazel", spoke["sdk_source"])
+        asserts.true(env, spoke["listed_version"])
         asserts.false(env, "sha256" in spoke)
         asserts.false(env, "source_url" in spoke)
     asserts.equals(env, ["deps__" + p for p in packages], [s["name"] for s in spokes])
@@ -153,11 +154,12 @@ def _local_sdk_spokes_do_not_use_the_shared_extraction_test_impl(ctx):
     declare_sdk_spokes(
         plan,
         ["flutter"],
-        struct(version = "", local_path = "/sdk", source_label = ""),
+        struct(version = "", local_path = "/sdk", source_label = "", listed = False),
         rule = lambda **kwargs: spokes.append(kwargs),
     )
     asserts.equals(env, "/sdk", spokes[0]["local_path"])
     asserts.equals(env, None, spokes[0]["sdk_source"])
+    asserts.false(env, spokes[0]["listed_version"])
     return unittest.end(env)
 
 def _fake_source_tree():

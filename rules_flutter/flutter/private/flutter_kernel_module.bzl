@@ -61,9 +61,11 @@ load(
     "synthesize_app_package",
 )
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
+load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load(
     "//flutter/private:flutter_defines_files.bzl",
     "defines_transition",
+    "effective_flavor",
     "entry_dart_env",
     "module_dart_env",
     "sdk_dart_defines",
@@ -1034,6 +1036,21 @@ def _without_base_kmods(dep_closure, base_dill, base_keys, base_kmods):
 def _recipe_id(ctx):
     return str(ctx.label)
 
+def is_whole_flutter(ctx):
+    """Whether a target is the SDK's `package:flutter` with the libraries that read an app's flavor or version in it.
+
+    Args:
+        ctx: The aspect context.
+
+    Returns:
+        A bool.
+    """
+    if not ctx.label.repo_name or ctx.label.name != "flutter" or getattr(ctx.rule.attr, "package_name", "") != "flutter":
+        return False
+    if getattr(ctx.rule.attr, "package_part", None) != None:
+        return False
+    return any([key in ["*"] + APP_ENV_KEYS for key in getattr(ctx.rule.attr, "env_keys", [])])
+
 def _recipes(ctx, dep_recipes, compiled):
     """The closure's recipes with this target's (`flavour_module_kernels`), or None outside an application's modules.
 
@@ -1051,6 +1068,7 @@ def _recipes(ctx, dep_recipes, compiled):
         dep_ids = tuple(dep_recipes.ids),
         tools = compiled.tools if compiled else None,
         part = compiled.part if compiled else None,
+        whole_flutter = is_whole_flutter(ctx),
     )
     return depset(order = "postorder", direct = [node], transitive = dep_recipes.closure)
 
@@ -2486,11 +2504,12 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
     flavour, each module is fixed up, in the closure's order: a module that read no key the flavour sets otherwise,
     and used nothing of a dependency the flavour compiled again that changed, is copied (its bytes are what it
     compiles to in the flavour); any other compiles again with the flavour's environment, exactly as without
-    sharing. `package:flutter`, whose `appFlavor` reads `FLUTTER_APP_FLAVOR`, compiles again for every flavor.
+    sharing. The app's version defines (`FLUTTER_BUILD_NAME`, `FLUTTER_BUILD_NUMBER`) are part of its environment:
+    the modules compile without them.
 
-    The app's version defines (`FLUTTER_BUILD_NAME`, `FLUTTER_BUILD_NUMBER`) are part of its environment: the
-    modules compile without them, and `package:flutter`'s `appBuildName` reads them, so with a version
-    `package:flutter` compiles again too.
+    The libraries of `package:flutter` that read the flavor or the version (`appFlavor`, `appBuildName`) are a
+    target of their own (`app_env_libraries`), which every flavor and version compiles again; the others are
+    copied. An SDK whose `package:flutter` is one target compiles all of it again, and the application says so.
 
     Args:
         ctx: The application's rule context.
@@ -2504,6 +2523,12 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
 
     # lint-allow: depset-flatten terminal: an application fixes up each module of its closure for its flavour, once
     nodes = depset(order = "postorder", transitive = [i.recipes for i in infos]).to_list()
+    if version_defines != None or effective_flavor(ctx):
+        for label in [node.label for node in nodes if node.whole_flutter]:
+            # A version may stand in the pubspec, which no analysis reads: the text holds for an app without one too.
+            # buildifier: disable=print
+            print(("WARNING: %s: this Flutter SDK's package:flutter is one target, so a flavor or a version of the app " +
+                   "compiles all of it again. The BUILD.bazel file of %s says why.") % (ctx.label, label))
     done = {}
     for node in nodes:
         deps = [done[d] for d in node.dep_ids]

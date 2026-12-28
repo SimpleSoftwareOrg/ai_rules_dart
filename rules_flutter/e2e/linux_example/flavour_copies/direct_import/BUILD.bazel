@@ -1,0 +1,11 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Reads `appFlavor` from the library that declares it, not through
+# `services.dart`: `:flutter` in `deps` covers every library of the package.
+flutter_library(
+    name = "direct_import",
+    package_name = "direct_import",
+    srcs = ["lib/direct_import.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)

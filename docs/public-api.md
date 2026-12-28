@@ -786,6 +786,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `language_version` (attribute)
     - `link_hook` (attribute)
     - `package_name` (attribute)
+    - `package_part` (attribute) **experimental**
     - `resources` (attribute)
     - `srcs` (attribute)
     - `version` (attribute)

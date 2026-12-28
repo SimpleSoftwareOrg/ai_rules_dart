@@ -198,6 +198,7 @@
 @rules_flutter//flutter:defs.bzl flutter_library kwarg language_version STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg link_hook LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg package_name STRING default=(none)
+@rules_flutter//flutter:defs.bzl flutter_library kwarg package_part LABEL default=(none) [experimental]
 @rules_flutter//flutter:defs.bzl flutter_library kwarg resources LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg srcs LABEL_LIST mandatory
 @rules_flutter//flutter:defs.bzl flutter_library kwarg version STRING default=(none)
