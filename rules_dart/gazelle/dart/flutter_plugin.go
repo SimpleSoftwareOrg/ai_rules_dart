@@ -120,7 +120,8 @@ func (d *dartLang) pluginEntryFor(c *config.Config, rel string) (def flutterPlug
 
 // buildFlutterApplicationRule emits a `flutter_application` target for a
 // Flutter package containing `lib/main.dart` with top-level `main()`, keeping
-// any existing target's custom name and honoring `# gazelle:flutter_pubspec_srcs`.
+// any existing target's custom name and tags and honoring
+// `# gazelle:flutter_pubspec_srcs`. A new target is tagged `manual`.
 func buildFlutterApplicationRule(args language.GenerateArgs, pkgName string, files []scannedFile, libPresent bool) (*rule.Rule, *importSet) {
 	if !libPresent {
 		return nil, nil
@@ -171,6 +172,11 @@ func buildFlutterApplicationRule(args language.GenerateArgs, pkgName string, fil
 	r := rule.NewRule("flutter_application", appName)
 	r.SetAttr("package_name", pkgName)
 	r.SetAttr("main", "lib/main.dart")
+	if existingApp == nil {
+		// Only a new target: a pattern such as `//...` would otherwise compile the app for release. An existing
+		// target keeps the tags it has, also none.
+		r.SetAttr("tags", []string{"manual"})
+	}
 	if flutterPubspecSrcsEnabled(args.Config) {
 		if patterns := pubspecSrcsFromPackage(args.Dir); len(patterns) > 0 {
 			r.SetAttr("pubspec_srcs", rule.GlobValue{Patterns: patterns})
