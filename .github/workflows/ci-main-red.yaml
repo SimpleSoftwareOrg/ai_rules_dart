@@ -1,11 +1,12 @@
 # The merge queue runs only the jobs that the owners of a pull request's changed files start (.github/ci_gate.py, owner
 # decision 2026-12-20); the full suite runs on main (pushes and nightlies) and on dispatches, the release's cold run among
-# them. So a red job on main is the first sign that a merged change broke something its own jobs did not test: this opens
-# an issue for it, or comments on the open one. Nothing is reverted.
+# them. The two Full workflows never run before a merge. So a red job on main is the first sign that a merged change broke
+# something its own jobs did not test: this opens an issue for it, or comments on the open one, one issue for each
+# workflow. Nothing is reverted. ci_main_red_test.sh tests it.
 name: CI red on main
 on:
   workflow_run:
-    workflows: [Dart CI, Flutter CI]
+    workflows: [Dart CI, Flutter CI, Dart Full matrix, Flutter Full]
     types: [completed]
 permissions:
   actions: read
@@ -29,24 +30,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN: ${{ github.event.workflow_run.id }}
-          WORKFLOW: ${{ github.event.workflow_run.name }}
+          # Not the run's name: for a nightly that is its title, `Dart CI (cold)`, and would open a second issue.
+          WORKFLOW: ${{ github.event.workflow.name }}
           SHA: ${{ github.event.workflow_run.head_sha }}
           EVENT: ${{ github.event.workflow_run.event }}
           URL: ${{ github.event.workflow_run.html_url }}
         run: |
           # Every failed job but the flake sweeps, which only report (flake-sweep-report.yaml opens their issues), and the
-          # conclusion, which fails with the others.
+          # conclusion, which fails with the others. Full writes them `flake-sweep-nightly` and `Conclusion`.
           failed="$(gh api --paginate "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")
-                  | select(.name | test("^(flake-sweep|Flake sweep) |conclusion$") | not) | "- [\(.name)](\(.html_url))"')"
+                  | select(.name | test("^(flake-sweep|Flake sweep)[ -]|[Cc]onclusion$") | not) | "- [\(.name)](\(.html_url))"')"
           [ -n "$failed" ] || exit 0
           title="Jobs failed on main ($WORKFLOW)"
           { echo "The $EVENT run $URL of ${SHA:0:9} on main failed in these jobs:"
             echo
             echo "$failed"
             echo
-            echo "The merge queue runs only the jobs that the owners of a pull request's changed files start, so a change merged"
-            echo "since the last green run on main likely broke these: compare https://github.com/$REPO/commits/main with that run."
+            echo "The merge queue runs only the jobs that the owners of a pull request's changed files start, and none of the"
+            echo "Full workflows, so a change merged since the last green run on main likely broke these: compare"
+            echo "https://github.com/$REPO/commits/main with that run."
             echo "Fix forward or revert, through the queue; nothing was reverted automatically."; } > "$RUNNER_TEMP/body.md"
           # The open issues listed, not searched: the search index lags, and two red runs in a row would open two issues.
           number="$(TITLE="$title" gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
