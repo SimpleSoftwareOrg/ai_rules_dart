@@ -18,6 +18,7 @@ import 'package:test/test.dart';
 
 import 'lib/worker_protocol.dart' show sha256Of;
 import 'module_edit_series.dart';
+import 'module_flavour_series.dart';
 import 'module_uri_cache.dart';
 import 'worker_test_encode.dart';
 
@@ -11438,6 +11439,403 @@ void main() => print(
       });
       expect(compiledAgain(['-DFLAVOR=qa']), contains('page'));
     });
+  });
+
+  group("a flavour's fix-up and what the record says", () {
+    // `low` reads the flavour; `closed` carries its outline to `user`.
+    setUp(() {
+      _write('low/lib/low.dart', """
+class K {
+  const K([this.v = const String.fromEnvironment('FLAVOR')]);
+
+  final String v;
+}
+""");
+      _write('low/lib/plain.dart', 'int plain() => 1;\n');
+      _write('mid/lib/mid.dart', """
+import 'package:low/low.dart';
+
+typedef Alias = K;
+""");
+      _write('user/lib/user.dart', """
+import 'package:mid/mid.dart';
+
+const folded = Alias();
+""");
+      _write('by/lib/by.dart', """
+import 'package:low/plain.dart';
+
+int two() => plain() + 1;
+""");
+    });
+
+    void share(
+      String name,
+      List<String> deps, {
+      List<String> extra = const [],
+    }) => _compile([
+      ..._moduleArgs(name, deps: deps, out: 'shared', extra: extra),
+      '--output-env-record',
+      'shared/$name.env',
+    ]);
+
+    /// The fix-up of [name], whose bytes have to be a direct compile's; the
+    /// first line of its marker, and what it writes to the log.
+    ({String marker, String log}) fixUp(
+      String name,
+      List<String> deps, {
+      List<String> extra = const [],
+    }) {
+      final ProcessResult result = _run([
+        ..._moduleArgs(name, deps: deps, out: 'flavour', extra: extra),
+        '-DFLAVOR=qa',
+        '--fixup-of',
+        'shared/$name.kmod',
+        'shared/$name.koutline',
+        'shared/$name.excluded',
+        'shared/$name.unused',
+        'shared/$name.env',
+        '',
+        '--fixup-marker',
+        'flavour/$name.fixup',
+        for (final String dep in deps) ...[
+          '--fixup-dep',
+          'flavour/$dep.koutline',
+          'flavour/$dep.fixup',
+          'shared/$dep.koutline',
+        ],
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      _compile([
+        ..._moduleArgs(name, deps: deps, out: 'direct', extra: extra),
+        '-DFLAVOR=qa',
+      ]);
+      for (final tree in ['kmod', 'koutline']) {
+        expect(
+          _sameTree('flavour/$name.$tree', 'direct/$name.$tree'),
+          isTrue,
+          reason: '$name.$tree',
+        );
+      }
+      return (
+        marker: _text('flavour/$name.fixup').split('\n').first,
+        log: '${result.stderr}',
+      );
+    }
+
+    test('a module a declared one carries counts as all of that one', () {
+      const closed = ['--write-closure'];
+      share('low', [], extra: closed);
+      share('mid', ['low'], extra: closed);
+      share('user', ['mid'], extra: closed);
+      fixUp('low', [], extra: closed);
+      fixUp('mid', ['low'], extra: closed);
+      // `mid`'s own library is the same: only the outline it carries is not.
+      expect(_text('flavour/mid.fixup'), 'compiled\n[]\n');
+      expect(fixUp('user', ['mid'], extra: closed).marker, 'compiled');
+    });
+
+    test('a library the module only imports counts, and so does every '
+        'library when the text of a source is not known', () {
+      // Stricter than it has to be: neither changes a byte.
+      _write('by/lib/imports.dart', "import 'package:low/low.dart';\n");
+      share('low', []);
+      share('by', ['low']);
+      fixUp('low', []);
+      expect(fixUp('by', ['low']).marker, 'compiled-same');
+
+      _write('by/lib/imports.dart', '');
+      share('by', ['low']);
+      expect(fixUp('by', ['low']).marker, 'compiled-same');
+
+      _write('by/lib/imports.dart', '// Text.\n');
+      share('by', ['low']);
+      expect(fixUp('by', ['low']).marker, 'copied');
+    });
+
+    test('a source that is left out for another reason counts for every '
+        'dependant', () {
+      _write('low/lib/unfit.dart', "import 'dart:js_interop';\n");
+      share('low', []);
+      share('by', ['low']);
+      // No flavour does this.
+      _write('low/lib/unfit.dart', "import 'dart:html';\n");
+      fixUp('low', []);
+      expect(_text('flavour/low.fixup'), contains('["",'));
+      expect(fixUp('by', ['low']).marker, 'compiled-same');
+    });
+
+    test('a damaged record or marker, or one of another compiler, compiles '
+        'and says so in the log', () {
+      share('low', []);
+      share('by', ['low']);
+      expect(fixUp('low', []).marker, 'compiled');
+      final ({String marker, String log}) fine = fixUp('by', ['low']);
+      expect(fine.marker, 'copied');
+      expect(fine.log, isNot(contains('damaged')));
+
+      final String record = _text('shared/by.env');
+      for (final String text in [
+        '',
+        '[]',
+        record.substring(0, record.length ~/ 2),
+        record.replaceFirst('"version":1', '"version":2'),
+        record.replaceFirst('"version":1,', ''),
+        record.replaceFirst('"uses":{', '"uses":"","was":{'),
+      ]) {
+        expect(text, isNot(record));
+        _write('shared/by.env', text);
+        final ({String marker, String log}) again = fixUp('by', ['low']);
+        expect(again.marker, 'compiled-same', reason: text);
+        expect(again.log, contains('shared/by.env is damaged'), reason: text);
+      }
+      _write('shared/by.env', record);
+
+      final String marker = _text('flavour/low.fixup');
+      for (final text in ['', 'compiled-v2\n', 'copied-v2\n']) {
+        _write('flavour/low.fixup', text);
+        final ({String marker, String log}) again = fixUp('by', ['low']);
+        expect(again.marker, 'compiled-same', reason: text);
+        expect(again.log, contains('low.fixup is damaged'), reason: text);
+      }
+      for (final String text in [
+        marker.substring(0, marker.length - 4),
+        'compiled\n',
+        'compiled\n{}\n',
+        'compiled\n[1]\n',
+      ]) {
+        _write('flavour/low.fixup', text);
+        expect(fixUp('by', ['low']).marker, 'compiled-same', reason: text);
+      }
+      _write('flavour/low.fixup', marker);
+      expect(fixUp('by', ['low']).marker, 'copied');
+
+      // Its own record tells dependants what changed: without it, all did.
+      _write('shared/low.env', '{}');
+      expect(fixUp('low', []).marker, 'compiled');
+      expect(_text('flavour/low.fixup'), 'compiled\n');
+    });
+  });
+
+  group("a flavour's fix-up in random programs", () {
+    // Two flavours over one shared compile. Outputs stay between the edits,
+    // and an action runs again only when Bazel would run it: when an input
+    // changed that its unused-inputs list does not name. Each module then has
+    // to be what a compile without sharing writes.
+    const flavours = {
+      'one': ['-DA=5'],
+      'two': ['-DA=1', '-DB=7'],
+    };
+
+    String digestOf(String path) => [
+      if (FileSystemEntity.isDirectorySync('${_ws.path}/$path'))
+        for (final MapEntry(key: file, value: bytes) in _tree(path).entries)
+          '$file ${sha256Of(Uint8List.fromList(bytes)).join()}'
+      else
+        sha256Of(_read(path)).join(),
+    ].join(' ');
+
+    for (final (int seed, List<String> flags) in const [
+      // Each of these notices when what declares a name that a module looks
+      // up does not count as used.
+      (3, <String>[]),
+      (18, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
+      (22, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
+    ]) {
+      test('seed $seed copies no module a flavour changes, after edits too, '
+          'in a worker${flags.isEmpty ? '' : ' that keeps modules'}', () async {
+        final series = FlavourSeries(seed);
+        final Set<String> digests = series.digests;
+        final _Worker worker = await _Worker.start(flags: flags);
+        final ran =
+            <String, ({List<String> args, Map<String, String> inputs})>{};
+        final markers = <String>[];
+        final log = <String>[];
+
+        /// The files of [module]'s digests in [out], one input each.
+        Iterable<String> digestsOf(String out, String module) =>
+            digests.contains(module)
+            ? [
+                for (final String file in _tree('$out/$module.klib').keys)
+                  '$out/$module.klib/$file',
+              ]
+            : const [];
+
+        Future<void> run(
+          String name,
+          List<String> args,
+          Iterable<String> inputs, {
+          String? unused,
+        }) async {
+          final Map<String, String> now = {
+            for (final input in inputs) input: digestOf(input),
+          };
+          if (ran[name] case (args: final before, inputs: final read)
+              when '$before' == '$args' &&
+                  read.entries.every((e) => now[e.key] == e.value)) {
+            return;
+          }
+          final ({int exitCode, String output}) result = await worker.request(
+            args,
+          );
+          expect(result.exitCode, 0, reason: '$name $log: ${result.output}');
+          final Set<String> without = unused == null
+              ? const {}
+              : const LineSplitter().convert(_text(unused)).toSet();
+          ran[name] = (
+            args: args,
+            inputs: {...now}..removeWhere((path, _) => without.contains(path)),
+          );
+        }
+
+        List<String> request(String name, List<String> deps, String out) => [
+          if (digests.contains(name))
+            ..._digestArgs(
+              name,
+              deps: deps,
+              digestDeps: deps.where(digests.contains).toList(),
+              out: out,
+            )
+          else ...[
+            ..._moduleArgs(name, deps: deps, out: out),
+            for (final String dep in deps.where(digests.contains)) ...[
+              '--input-library-digests',
+              '$out/$dep.koutline',
+              '$out/$dep.klib',
+            ],
+          ],
+        ];
+
+        Future<void> build(Iterable<String> built) async {
+          final List<String> names = series.names;
+          for (final (int i, String name) in names.indexed) {
+            final List<String> deps = names.sublist(0, i);
+            final List<String> sources = [
+              for (final String file in series.files(name).keys)
+                '$name/lib/$file',
+            ];
+            await run(
+              'shared $name',
+              [
+                ...request(name, deps, 'shared'),
+                '--output-env-record',
+                'shared/$name.env',
+              ],
+              [
+                ...sources,
+                for (final String dep in deps) ...[
+                  'shared/$dep.koutline',
+                  ...digestsOf('shared', dep),
+                ],
+              ],
+              unused: 'shared/$name.unused',
+            );
+          }
+          for (final flavour in built) {
+            for (final (int i, String name) in names.indexed) {
+              final List<String> deps = names.sublist(0, i);
+              await run(
+                '$flavour $name',
+                [
+                  ...request(name, deps, flavour),
+                  ...flavours[flavour]!,
+                  '--fixup-of',
+                  for (final String output in const [
+                    'kmod',
+                    'koutline',
+                    'excluded',
+                    'unused',
+                    'env',
+                  ])
+                    'shared/$name.$output',
+                  if (digests.contains(name)) 'shared/$name.klib' else '',
+                  '--fixup-marker',
+                  '$flavour/$name.fixup',
+                  for (final String dep in deps) ...[
+                    '--fixup-dep',
+                    '$flavour/$dep.koutline',
+                    '$flavour/$dep.fixup',
+                    'shared/$dep.koutline',
+                    if (digests.contains(dep)) ...[
+                      '--fixup-dep-digests',
+                      '$flavour/$dep.koutline',
+                      'shared/$dep.klib',
+                    ],
+                  ],
+                ],
+                [
+                  for (final String file in series.files(name).keys)
+                    '$name/lib/$file',
+                  for (final String output in const [
+                    'kmod',
+                    'koutline',
+                    'excluded',
+                    'unused',
+                    'env',
+                  ])
+                    'shared/$name.$output',
+                  ...digestsOf('shared', name),
+                  for (final String dep in deps) ...[
+                    '$flavour/$dep.koutline',
+                    '$flavour/$dep.fixup',
+                    ...digestsOf('shared', dep),
+                    ...digestsOf(flavour, dep),
+                  ],
+                ],
+              );
+              final String marker = _text('$flavour/$name.fixup');
+              markers.add(marker.split('\n').first);
+              _compile([
+                ...request(name, deps, 'direct'),
+                ...flavours[flavour]!,
+              ]);
+              for (final tree in [
+                'kmod',
+                'koutline',
+                if (digests.contains(name)) 'klib',
+              ]) {
+                expect(
+                  _sameTree('$flavour/$name.$tree', 'direct/$name.$tree'),
+                  isTrue,
+                  reason: 'seed $seed, $flavour/$name.$tree, $marker, $log',
+                );
+              }
+              expect(
+                _text('$flavour/$name.excluded'),
+                _text('direct/$name.excluded'),
+                reason: 'seed $seed, $name, $log',
+              );
+            }
+          }
+        }
+
+        void write() {
+          for (final String name in series.names) {
+            for (final MapEntry(key: file, value: text)
+                in series.files(name).entries) {
+              _write('$name/lib/$file', text);
+            }
+          }
+        }
+
+        write();
+        await build(flavours.keys);
+        for (var step = 0; step < 8; step++) {
+          log.add(series.step());
+          write();
+          // A flavour is often built some edits later.
+          await build(switch (step % 4) {
+            0 => ['one'],
+            1 => const [],
+            2 => ['two'],
+            _ => flavours.keys,
+          });
+        }
+        expect(await worker.close(), 0);
+        expect(markers.toSet(), contains('copied'));
+        expect(markers.toSet(), hasLength(greaterThan(1)));
+      }, timeout: const Timeout(Duration(minutes: 5)));
+    }
   });
 
   group("a flavour's fix-up of modules that leave libraries out", () {

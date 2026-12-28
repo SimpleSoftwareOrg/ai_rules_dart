@@ -2028,6 +2028,8 @@ class Compiler {
         request.defines,
         request.inputModules,
         request.inputLibraryDigests,
+        // To the worker's log: the compile that follows is as good.
+        warn: (text) => stderr.writeln('$_tool: $text'),
       );
       _timing?.fact('fixup', reason == null ? fixupCopied : fixupCompiled);
       if (reason == null) {
@@ -3436,6 +3438,9 @@ class Compiler {
             r,
             {
               ...named,
+              // No program is known where the outlines of the others do not
+              // lead to these. A constant holds what they give it, so they
+              // are named.
               ...constantClasses,
               ...onTypes,
               for (final Uri uri in declaring) ?libraryOf(uri),
@@ -3487,6 +3492,8 @@ class Compiler {
         // The file also holds the defines: a compile that read nothing of its
         // environment is the same bytes under any other.
         final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
+        // No program is known where a module with a record reads a staged
+        // source: what imports one is left out, and an entry has no record.
         _uses = {
           for (final String dir in unlisted)
             if (!wholeUsed.contains(dir) &&
@@ -5211,6 +5218,8 @@ class Compiler {
         dill: dir,
     };
     final resolved = <Library>{...uses};
+    // Null when an import or an outline names what no input defines, which a
+    // module whose dependencies are all declared never has: all counts then.
     final Set<Library>? reached = allUsed
         ? null
         : _outlineClosure(resolved, _outlineLibraries(fromDill, state));
