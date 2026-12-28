@@ -14,6 +14,11 @@ ZipEntry _file(String path, [String data = 'x']) =>
     ZipEntry(path: path, data: utf8.encode(data));
 ZipEntry _folder(String path) =>
     ZipEntry(path: path, data: Uint8List(0), isDirectory: true);
+ZipEntry _attributes(String path, [String name = 'com.apple.quarantine']) =>
+    ZipEntry(
+      path: path,
+      data: Uint8List.fromList([0, 5, 0x16, 7, ...ascii.encode(name), 0xff]),
+    );
 ZipEntry _link(String path, String target) =>
     ZipEntry(path: path, data: utf8.encode(target), isSymlink: true);
 
@@ -70,9 +75,9 @@ void main() {
           data: utf8.encode('program'),
           isExecutable: true,
         ),
-        _file('__MACOSX/My.app/._Contents'),
       ]),
       dir,
+      note: fail,
     );
     expect(app.path, '${dir.path}/My.app');
     expect(dir.listSync(), hasLength(1));
@@ -113,17 +118,16 @@ void main() {
       refused('the path ${jsonEncode(path)}', [_file(path)], 'unsafe path');
     }
     refused('an absolute path', [_file('/My.app/a')], 'unsafe path');
-    refused('a file beside the app', [
+    refused('a path that starts with a drive', [
+      _file('My.app/C:a'),
+    ], 'unsafe path');
+    refused('a second app', [
       _file('My.app/a'),
       _file('Other.app/a'),
-    ], 'not in the folder of the app');
-    refused('an archive without an app', [
-      _file('My/a'),
-    ], 'not in the folder of the app');
-    refused('an app that is not a folder', [_file('My.app')], 'not a folder');
-    refused('an archive with nothing in it', [
-      _file('__MACOSX/My.app/._a'),
-    ], 'empty');
+    ], 'more than one app: My.app, Other.app');
+    refused('an archive without an app', [_file('My/a')], 'no app');
+    refused('an app that is not a folder', [_file('My.app')], 'no app');
+    refused('an archive with nothing in it', [], 'no app');
     refused('a link that is a folder too', [
       ZipEntry(
         path: 'My.app/a/',
@@ -157,6 +161,112 @@ void main() {
       _file('My.app/a'),
       _file('My.app/A'),
     ], 'twice');
+  });
+
+  group('extended attributes', () {
+    test('are left out in both forms, and counted', () {
+      final lines = <String>[];
+      final Directory app = unpackApp(
+        encodeDeterministicZip([
+          _attributes('._My.app'),
+          _file('My.app/Contents/a'),
+          _attributes('My.app/Contents/._a'),
+          _attributes('__MACOSX/._My.app'),
+          _attributes('__MACOSX/My.app/Contents/._a'),
+        ]),
+        dir,
+        note: lines.add,
+      );
+      expect(Directory('${app.path}/Contents').listSync(), hasLength(1));
+      expect(dir.listSync(), hasLength(1));
+      expect(lines, ['extended attributes left out: 4']);
+    });
+    test('are known by their content', () {
+      final Directory app = unpackApp(
+        encodeDeterministicZip([
+          _file('My.app/a'),
+          _file('My.app/._a', 'a file of the app'),
+          _file('My.app/._b', ''),
+          ZipEntry(path: 'My.app/b', data: _attributes('b').data),
+        ]),
+        dir,
+        note: fail,
+      );
+      expect(app.listSync(), hasLength(4));
+    });
+    for (final path in [
+      '._My.app',
+      'My.app/Contents/Helpers/._run',
+      '__MACOSX/My.app/Contents/Helpers/._run',
+    ]) {
+      refused(
+        'the signature in $path',
+        [
+          _file('My.app/Contents/Helpers/run'),
+          _attributes(path, 'com.apple.cs.CodeSignature'),
+        ],
+        'The signature of '
+            '"${path.replaceFirst('__MACOSX/', '').replaceFirst('._', '')}"',
+      );
+    }
+  });
+
+  group('beside the app', () {
+    test('files are left out, with a line that names them', () {
+      final lines = <String>[];
+      unpackApp(
+        encodeDeterministicZip([
+          _folder('Symbols/'),
+          _file('Symbols/a.symbols'),
+          _file('Symbols/b.symbols'),
+          _link('Other.app', 'My.app'),
+          _attributes('Symbols/._a', 'com.apple.cs.CodeSignature'),
+          _file('My.app/a'),
+        ]),
+        dir,
+        note: lines.add,
+      );
+      expect(dir.listSync().single.path, endsWith('My.app'));
+      expect(lines, [
+        'extended attributes left out: 1',
+        'files beside My.app left out: 3 (Other.app, Symbols)',
+      ]);
+    });
+    refused('an unsafe path', [
+      _file('My.app/a'),
+      _file('Symbols/../../a'),
+    ], 'unsafe path');
+    refused('a link that leads out', [
+      _file('My.app/a'),
+      _link('Symbols/a', '../b'),
+    ], 'outside');
+    refused('a link out of the archive', [
+      _file('My.app/a'),
+      _link('a', '../b'),
+    ], 'outside');
+    for (final stored in [false, true]) {
+      refused('a damaged file, stored: $stored', [
+        _file('My.app/a'),
+        ZipEntry(
+          path: 'readme',
+          data: utf8.encode('x' * 100),
+          storeOnly: stored,
+          crc32Override: 1,
+        ),
+      ], 'other content');
+    }
+  });
+
+  test('compares what it wrote with the list', () {
+    expect(
+      () => unpackApp(
+        encodeDeterministicZip([
+          ZipEntry(path: 'My.app/a', data: utf8.encode('x'), crc32Override: 1),
+        ]),
+        dir,
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
   });
 
   group('links', () {

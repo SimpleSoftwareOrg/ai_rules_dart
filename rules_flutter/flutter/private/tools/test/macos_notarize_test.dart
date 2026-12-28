@@ -34,22 +34,27 @@ void main() {
     ...[0, 0, 0, 0],
   ]);
 
-  File appZip({String link = 'MyApp', bool nestedExtension = false}) =>
-      File(join(tmp.path, 'MyApp.zip'))..writeAsBytesSync(
-        encodeDeterministicZip([
-          for (final path in [
-            'MacOS/MyApp',
-            'Frameworks/libfoo.dylib',
-            if (nestedExtension) 'PlugIns/Helper.appex/Contents/MacOS/Helper',
-          ])
-            ZipEntry(path: 'MyApp.app/Contents/$path', data: machO),
-          ZipEntry(
-            path: 'MyApp.app/Contents/MacOS/Alias',
-            data: utf8.encode(link),
-            isSymlink: true,
-          ),
-        ]),
-      );
+  File appZip({
+    String link = 'MyApp',
+    bool nestedExtension = false,
+    List<ZipEntry> more = const [],
+  }) => File(join(tmp.path, 'MyApp.zip'))
+    ..writeAsBytesSync(
+      encodeDeterministicZip([
+        for (final path in [
+          'MacOS/MyApp',
+          'Frameworks/libfoo.dylib',
+          if (nestedExtension) 'PlugIns/Helper.appex/Contents/MacOS/Helper',
+        ])
+          ZipEntry(path: 'MyApp.app/Contents/$path', data: machO),
+        ZipEntry(
+          path: 'MyApp.app/Contents/MacOS/Alias',
+          data: utf8.encode(link),
+          isSymlink: true,
+        ),
+        ...more,
+      ]),
+    );
 
   /// Makes a bundle at [app], as `ditto` does when it copies one.
   void populateFakeBundle(String app) {
@@ -310,6 +315,55 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
       err.toString(),
       contains('MyApp.zip: ZIP link points outside the app'),
     );
+    expect(commands, isEmpty);
+  });
+
+  test('takes an archive with attributes of its files', () async {
+    final attributes = Uint8List.fromList([0, 5, 0x16, 7, 1]);
+    final File zip = appZip(
+      more: [
+        for (final path in ['._MyApp.app', 'MyApp.app/Contents/MacOS/._MyApp'])
+          ZipEntry(path: path, data: attributes),
+      ],
+    );
+    final commands = <String>[];
+    final out = StringBuffer();
+    final int code = await runMacosNotarize(
+      ['--app=${zip.path}', '--dry-run'],
+      environment: const {},
+      operatingSystem: 'macos',
+      runner: stubRunner(recordedCommands: commands),
+      out: out,
+      err: StringBuffer(),
+    );
+    expect(code, 0);
+    expect(out.toString(), contains('extended attributes left out: 2'));
+    expect(commands.where((c) => c.contains('._')), isEmpty);
+  });
+
+  test('says in one line which file is not as the archive lists it', () async {
+    final File zip = appZip(
+      more: [
+        ZipEntry(
+          path: 'MyApp.app/Contents/a',
+          data: utf8.encode('a'),
+          crc32Override: 1,
+        ),
+      ],
+    );
+    final commands = <String>[];
+    final err = StringBuffer();
+    final int code = await runMacosNotarize(
+      ['--app=${zip.path}', '--dry-run'],
+      environment: const {},
+      operatingSystem: 'macos',
+      runner: stubRunner(recordedCommands: commands),
+      out: StringBuffer(),
+      err: err,
+    );
+    expect(code, 1);
+    expect(err.toString(), startsWith('macos_notarize: could not unpack '));
+    expect(err.toString(), contains('MyApp.app/Contents/a'));
     expect(commands, isEmpty);
   });
 

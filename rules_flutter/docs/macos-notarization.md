@@ -55,8 +55,9 @@ bazel run -c opt //:notarize -- --dry-run
 ```
 
 An archive is refused when a link in it leads out of the app, a name appears
-twice or has unsafe characters, or anything stands beside the app's folder.
-Extended attributes, which Mac tools keep in `__MACOSX`, are not unpacked.
+twice or has unsafe characters, or it does not hold exactly one app. Extended
+attributes and files beside the app are left out, and a line says so; an archive
+that keeps the signature of a file in extended attributes is refused.
 
 Then notarize, staple, and write the stapled `.app` and `.zip` to `dist/`:
 

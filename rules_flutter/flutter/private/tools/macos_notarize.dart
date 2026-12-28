@@ -202,6 +202,7 @@ Future<int> runMacosNotarize(
       unpackDir: unpackDir,
       environment: env,
       runner: runCmd,
+      out: stdoutSink,
     );
     final String appDirName = _basename(appBundlePath);
 
@@ -521,6 +522,7 @@ Future<String> _prepareAppBundle({
   required String unpackDir,
   required Map<String, String> environment,
   required CommandRunner runner,
+  required StringSink out,
 }) async {
   final String cleanInput = inputPath.replaceAll(RegExp(r'[/\\]+$'), '');
   if (_basename(cleanInput).endsWith('.app') &&
@@ -542,9 +544,12 @@ Future<String> _prepareAppBundle({
     return unpackApp(
       File(inputPath).readAsBytesSync(),
       Directory(unpackDir),
+      note: (line) => out.writeln('macos_notarize: $line'),
     ).path;
   } on FormatException catch (e) {
     throw NotarizeException('refusing to unpack $inputPath: ${e.message}');
+  } on IOException catch (e) {
+    throw NotarizeException('could not unpack $inputPath: $e');
   }
 }
 

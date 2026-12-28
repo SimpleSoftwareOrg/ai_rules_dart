@@ -30,12 +30,13 @@ void writeZipFile(ZipRawEntry entry, String path) {
   }
 }
 
+/// The content of [entry], for a small one.
+Uint8List readZipContent(ZipRawEntry entry) => entry.method == 0
+    ? entry.rawData
+    : Uint8List.fromList(ZLibCodec(raw: true).decode(entry.rawData));
+
 /// The target of the link [entry].
-String readZipLink(ZipRawEntry entry) => utf8.decode(
-  entry.method == 0
-      ? entry.rawData
-      : ZLibCodec(raw: true).decode(entry.rawData),
-);
+String readZipLink(ZipRawEntry entry) => utf8.decode(readZipContent(entry));
 
 /// Throws a [FileSystemException] unless every file and link that the archive
 /// [zipBytes] lists is on the disk with the listed size and CRC-32.

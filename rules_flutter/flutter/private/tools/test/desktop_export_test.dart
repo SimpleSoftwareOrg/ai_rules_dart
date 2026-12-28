@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
+import '../chmod.dart';
 import '../desktop_export.dart';
 import '../zip_writer.dart';
 
@@ -124,7 +125,7 @@ void main() {
           config: _config(platform: 'linux', destAttr: '../../outside'),
           workspaceDir: wsDir.path,
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
 
       final outside = '${tmpDir.path}/outside';
@@ -146,7 +147,7 @@ void main() {
           workspaceDir: wsDir.path,
           cliDest: '.',
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
       expect(
         () => resolveExportDest(
@@ -154,7 +155,7 @@ void main() {
           workspaceDir: wsDir.path,
           cliDest: '/',
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
       expect(
         () => resolveExportDest(
@@ -162,7 +163,7 @@ void main() {
           workspaceDir: wsDir.path,
           cliDest: '.git/hooks',
         ),
-        throwsArgumentError,
+        throwsFormatException,
       );
     });
 
@@ -547,6 +548,88 @@ void main() {
       );
       expect(Directory('${wsDir.path}/out').listSync(), isEmpty);
     });
+
+    test('says what it leaves out, and when it begins to change files', () {
+      final zipFile = File('${tmpDir.path}/app.zip');
+      final out = StringBuffer();
+      var changed = false;
+      String export(String beside) {
+        zipFile.writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/file', data: utf8.encode('content')),
+            ZipEntry(path: beside, data: utf8.encode('content')),
+          ]),
+        );
+        return executeExport(
+          config: _config(platform: 'macos'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+          out: out,
+          onChange: () => changed = true,
+        );
+      }
+
+      expect(() => export('my_app.app//file'), throwsFormatException);
+      expect(changed, isFalse);
+      final String dest = export('Symbols/a');
+      expect(changed, isTrue);
+      expect(Directory(dest).listSync(), hasLength(1));
+      expect(
+        '$out',
+        'flutter_desktop_export: files beside my_app.app left out: 1 (Symbols)\n'
+            '$dest\n',
+      );
+    });
+
+    test('changes nothing when a file has a name that it cannot export', () {
+      File('${srcDir.path}/C:x').writeAsStringSync('content');
+      final ExportConfig cfg = _config(platform: 'linux');
+      expect(
+        () => executeExport(
+          config: cfg,
+          bundlePath: srcDir.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+          onChange: () => fail('changed the target'),
+        ),
+        throwsFormatException,
+      );
+      // Windows takes it for the stream of a file.
+    }, testOn: '!windows');
+
+    test('exports to another disk, where only the target can be written', () {
+      final Directory disk = Directory('/dev/shm').createTempSync('export_');
+      final parent = Directory('${disk.path}/parent');
+      addTearDown(() {
+        chmodFile(parent.path, 0x1ed);
+        disk.deleteSync(recursive: true);
+      });
+      final dest = Directory('${parent.path}/my_app.app')
+        ..createSync(recursive: true);
+      File('${dest.path}/program').writeAsStringSync('old');
+      chmodFile(parent.path, 0x16d); // r-xr-xr-x
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'my_app.app/program',
+              data: utf8.encode('new'),
+              isExecutable: true,
+            ),
+          ]),
+        );
+      executeExport(
+        config: _config(platform: 'macos'),
+        bundlePath: zipFile.path,
+        workspaceDir: wsDir.path,
+        manifestDir: manifestDir,
+        cliDest: dest.path,
+      );
+      final program = File('${dest.path}/program');
+      expect(program.readAsStringSync(), 'new');
+      expect(program.statSync().mode & 0x1ff, 0x1ed);
+    }, testOn: 'linux');
 
     test('refuses to overwrite an existing untracked directory', () {
       File('${srcDir.path}/collision').writeAsStringSync('bundle file');

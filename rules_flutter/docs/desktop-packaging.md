@@ -10,8 +10,8 @@ Use `flutter_desktop_export` to copy the built bundle into the stock workspace p
 
 - Written as an executable Dart tool (`bazel run`, no bash required on Windows),
 - Makes copied files writable and preserves executable bits and symlinks,
-- Unpacks a macOS `.app` archive in the same way on every system, with its symlinks and executable bits, so its code signature stays valid. Extended attributes, which Mac tools keep in `__MACOSX`, are left out; archives of `flutter_macos_app` have none,
-- Refuses an archive with a link that leads out of the app, a name that appears twice, unsafe characters in a name, or anything beside the app's folder,
+- Unpacks a macOS `.app` archive in the same way on every system, with its symlinks and executable bits, so its code signature stays valid. Extended attributes and files beside the app, such as the `Symbols` folder of `macos_application`, are left out, and a line says so. An archive that keeps the signature of a file in extended attributes is refused, since the signature would be lost,
+- Refuses an archive with a link that leads out of the app, a name that appears twice, unsafe characters in a name, or not exactly one app,
 - Reads every file of a macOS archive back after unpacking and fails unless its size and checksum are the ones the archive lists; the app that was exported before stays until then,
 - Records written paths under `.dart_tool/rules_flutter_desktop_export/` so a subsequent export removes only stale files it previously exported and never deletes user-added files in the destination folder,
 - Refuses any destination outside the workspace unless `-- --dest <dir>` is passed explicitly on the command line.
