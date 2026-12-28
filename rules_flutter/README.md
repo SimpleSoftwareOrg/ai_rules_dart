@@ -507,7 +507,7 @@ bazel build //:my_app_android_release    # release, with `variant = "release"`
 bazel cquery -c opt --output=files //:my_app_linux
 ```
 
-If your `.bazelrc` turns on the lint checks, their files are listed too.
+Give `cquery` the same flags as the build: for an Android release that you build without `-c`, leave `-c opt` out. If your `.bazelrc` turns on the lint checks, their files are listed too.
 
 `bazel test //...` builds every target that the pattern matches, not only the tests. Some of them compile the whole app even without `-c opt`: a web app, an Android app whose `variant` is a release, an AAR and an XCFramework. Tag these `manual`, and patterns pass over them. A desktop app needs the tag only if you do not want to link it in every run:
 

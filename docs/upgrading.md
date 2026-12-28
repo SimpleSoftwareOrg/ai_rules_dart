@@ -73,6 +73,7 @@ to the debug app. So copy from `bazel-bin` directly after the `-c opt` build, or
 bazel cquery -c opt --output=files //:my_app_linux
 ```
 
+Give `cquery` the same flags as the build: for an Android release that you build without `-c`, leave `-c opt` out.
 If your `.bazelrc` turns on the lint checks, their files are listed too.
 
 Look above all at rules that are not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web

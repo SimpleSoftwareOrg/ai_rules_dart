@@ -238,7 +238,7 @@ Two paths exist for building an `.msix` package (**both unrun on Windows — pen
 
 ## Linux
 
-> **Validation status.** The `.deb` recipe below is built by `//:app_deb` and parsed by `//:verify_linux_deb_test` in `e2e/linux_example` with `rules_pkg` 1.4.0 (the test reads the `ar`/tar archives in Dart, without host `ar` or `dpkg-deb`). Installing that `.deb` in a Debian container and starting the app under `Xvfb`, `desktop-file-validate`, and live AppImage / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)).
+> **Validation status.** The `.deb` recipe below is built by `//:app_deb` and parsed by `//:verify_linux_deb_test` in `e2e/linux_example` with `rules_pkg` 1.4.0 (the test reads the `ar`/tar archives in Dart, without host `ar` or `dpkg-deb`). Installing that `.deb` in a Debian container and starting the app under `Xvfb`, `desktop-file-validate`, and live `appimagetool` / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)). An RPM and an AppImage were built once by the recipes below, but not installed or started.
 
 ### Tool ownership
 
@@ -421,7 +421,7 @@ bazel build -c opt //:app_rpm
 
 ### AppImage (`rules_appimage` or `appimagetool`)
 
-`flutter_linux_app` supports `bazel run` (launcher script added in [`#542`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/542)) and produces a bundle directory `bazel-bin/<pkg>/my_app_linux/my_app_linux/`. **Untested — neither `rules_appimage` nor `appimagetool` has yet been executed against `flutter_linux_app` on this host**; whichever recipe packs the bundle is the one to keep:
+`flutter_linux_app` supports `bazel run` (launcher script added in [`#542`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/542)) and produces a bundle directory `bazel-bin/<pkg>/my_app_linux/my_app_linux/`. Option A was built with `rules_appimage` 1.23.0 from the app of `e2e/linux_example`, and the AppImage holds the whole bundle; **it was not started**. Option B is **unrun**:
 
 - Option A (**`rules_appimage`**): [`rules_appimage`](https://registry.bazel.build/modules/rules_appimage) wraps an executable target with its runfiles (`binary = ":my_app_linux"`):
 
