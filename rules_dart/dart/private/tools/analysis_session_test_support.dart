@@ -56,13 +56,11 @@ void setUpRequests(Directory Function() create) {
 RequestTarget target(String name) =>
     RequestTarget(name, p.join(tmp.path, name), sdkSummary.path);
 
-/// Runs [t]'s request, with [cache] when given. [digests] are given for inputs
-/// in place of their own.
+/// Runs [t]'s request, with [cache] when given.
 Future<RequestRun> run(
   RequestTarget t, {
   AnalysisCache? cache,
   fs.ResourceProvider? resourceProvider,
-  Map<String, Uint8List> digests = const {},
 }) async {
   final ({List<String> args, Map<String, Uint8List> digests}) r = t.write();
   if (File(t.stamp).existsSync()) File(t.stamp).deleteSync();
@@ -74,7 +72,7 @@ Future<RequestRun> run(
     errSink: printed,
     resourceProvider: resourceProvider ?? PhysicalResourceProvider.INSTANCE,
     analysisCache: cache,
-    inputDigests: {...r.digests, ...digests},
+    inputDigests: r.digests,
     timing: timing,
   );
   return (

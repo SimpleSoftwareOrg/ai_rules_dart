@@ -33,17 +33,10 @@ import 'package:analyzer/src/summary/api_signature.dart' show ApiSignature;
 
 import 'placed_initializers.dart';
 
-/// Whether anything is added to a signature; tests turn it off to show that
-/// they find what the analyzer leaves out.
-bool completesSignatures = true;
-
-List<({int start, int end})> _places(String content) =>
-    completesSignatures ? placedInitializers(content) : const [];
-
 /// The API signature of a file of [content] whose signature the analyzer
 /// computed as [signature], or null when that one covers everything.
 Uint8List? completeApiSignature(Uint8List signature, String content) {
-  final List<({int start, int end})> places = _places(content);
+  final List<({int start, int end})> places = placedInitializers(content);
   return places.isEmpty ? null : _complete(signature, content, places);
 }
 
@@ -90,7 +83,7 @@ final class CompleteSignatures {
   /// Corrects the signature in [bytes], the parsed unit the analyzer is about
   /// to store as [key].
   void complete(String key, Uint8List bytes) {
-    final List<({int start, int end})> places = _places(_content);
+    final List<({int start, int end})> places = placedInitializers(_content);
     if (places.isEmpty) return;
     // A view of the bytes: what is written to it is stored.
     final Uint8List signature = AnalysisDriverUnlinkedUnit.fromBytes(bytes)
