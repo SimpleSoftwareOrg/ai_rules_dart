@@ -1745,6 +1745,10 @@ Both run as persistent workers that keep state between requests:
   than without groups. Files that import each other in a circle stay together,
   and the worker keeps their code for the next edit: the fewer files are in such
   circles, the less memory the library needs.
+  A file that names a `part` file of a dependency's library (by an import, say)
+  is compiled first, with all that it imports. Where that reaches a file that
+  exports the whole library, much less memory is saved: list the part instead,
+  or import it only from a file that reaches little.
   `--worker_extra_flag=DartKernel=--group-from-mb=N` sets another size and `0`
   turns it off; a library of 2,048 files or more needs the same flag for
   `DartKernelBig`.

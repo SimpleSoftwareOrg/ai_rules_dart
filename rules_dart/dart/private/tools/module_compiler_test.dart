@@ -5260,6 +5260,60 @@ int user() => whole();
           },
         );
 
+        // Each fault is in a library that is compiled first, as one that names the
+        // part imports it, and in others. All are told, in the order of a compile
+        // at once.
+        for (final (what, directive, code) in const [
+          ('an error', '', 'nothing()'),
+          ('a refused import', "import 'package:kfar/far.dart';\n", 'far()'),
+        ]) {
+          test('and at once after $what', () async {
+            _write('kfar/lib/far.dart', 'int far() => 1;\n');
+            _compile(_digestArgs('kfar'));
+            _write(
+              'kseq/lib/b_user.dart',
+              "import 'package:kpart/whole_p.dart';\n"
+                  "import 'd_below.dart';\n$directive"
+                  'int user() => piece() + $code;\n',
+            );
+            for (final name in ['a_other', 'c_other', 'd_below']) {
+              _write(
+                'kseq/lib/$name.dart',
+                '${directive}int $name() => $code;\n',
+              );
+            }
+            await compareEdits(
+              const [],
+              deps: ['kpart', 'kfar'],
+              options: () => [
+                ...listsPart(),
+                '--check-imports',
+                ...['--own-package', 'kseq'],
+                ...['--direct-package', 'kpart'],
+              ],
+              flags: [...flags, ...keepsNone],
+            );
+          });
+        }
+
+        test('in the order of a compile at once', () async {
+          for (final (name, other) in [('a', 'b'), ('b', 'c'), ('c', 'a')]) {
+            _write(
+              'kseq/lib/${name}_user.dart',
+              "import 'package:kpart/whole_p.dart';\n"
+                  "import '${other}_user.dart' as other;\n"
+                  'int user(int n) => n > 0 ? other.user(n - 1) : piece();\n',
+            );
+          }
+          await compareEdits(
+            const [],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...flags, ...keepsNone],
+          );
+          inGroups();
+        });
+
         test('so that a kept module over the limit or below it is what a '
             'compile from scratch with the same flags writes', () async {
           const limit = ['--group-from-mb=0.004', '--group-kb=0'];
