@@ -21,9 +21,9 @@ visibility(["//flutter/..."])
 # `--`. The Dart VM interprets every flag before the snapshot, so only flags
 # with no file, network or compilation-semantics side effects are allowed:
 #
-# - heap and GC sizing, each spelled `--name=<bytes>` with a plain integer:
-#   `old-gen-heap-size`, `new-gen-semi-initial-size`, `new-gen-semi-max-size`,
-#   `new-gen-garbage-threshold`, `new-gen-growth-factor`;
+# - heap and GC sizing, each spelled `--name=<integer>`:
+#   `old-gen-heap-size`, `new-gen-semi-initial-size`, `new-gen-semi-max-size`
+#   (all in megabytes), `new-gen-garbage-threshold`, `new-gen-growth-factor`;
 # - side-effect-free diagnostics, spelled bare: `enable-asserts`,
 #   `verbose-gc`, `concurrent-mark`, `concurrent-sweep`.
 #

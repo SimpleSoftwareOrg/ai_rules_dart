@@ -302,7 +302,7 @@ def _extras_argv_test_impl(ctx):
     if len(argv) > 3:
         asserts.equals(
             env,
-            "--old-gen-heap-size=2147483648",
+            "--old-gen-heap-size=2048",
             argv[1],
             "vm_flags sit right after dartaotruntime, got %r" % (argv[:4],),
         )
@@ -584,7 +584,7 @@ def compile_api_test_suite(name):
         extra_roots = {"compile_api_dep": "flutter/tests"},
         extra_flags = ["--incremental"],
         import_dill = ":_compile_api_dill_source",
-        vm_flags = ["--old-gen-heap-size=2147483648"],
+        vm_flags = ["--old-gen-heap-size=2048"],
         use_resource_set = True,
         tags = ["manual"],
         target_compatible_with = _HOST_COMPATIBLE,
@@ -599,7 +599,7 @@ def compile_api_test_suite(name):
         name = "_compile_api_extras",
         main = "compile_api_extras_main.dart",
         deps = [":_compile_api_dep"],
-        vm_flags = ["--old-gen-heap-size=2147483648"],
+        vm_flags = ["--old-gen-heap-size=2048"],
         import_dill = "compile_api_import.dill",
         use_resource_set = True,
         tags = ["manual"],
@@ -607,7 +607,7 @@ def compile_api_test_suite(name):
     _compile_api_caller(
         name = "_compile_api_bad_flags",
         main = "compile_api_main.dart",
-        vm_flags = ["--old-gen-heap-size=2147483648", "frontend_server_aot.dart.snapshot"],
+        vm_flags = ["--old-gen-heap-size=2048", "frontend_server_aot.dart.snapshot"],
         tags = ["manual"],
     )
 
@@ -815,7 +815,7 @@ def compile_api_test_suite(name):
         name = "_compile_api_build_extras",
         main = "compile_api_extras_main.dart",
         deps = [":_compile_api_dep"],
-        vm_flags = ["--old-gen-heap-size=2147483648", "--enable-asserts"],
+        vm_flags = ["--old-gen-heap-size=2048", "--enable-asserts"],
         use_resource_set = True,
         tags = ["manual"],
         target_compatible_with = _HOST_COMPATIBLE,
