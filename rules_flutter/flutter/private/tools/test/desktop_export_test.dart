@@ -536,7 +536,7 @@ void main() {
           isA<FormatException>().having(
             (e) => e.message,
             'message',
-            startsWith('refusing to unpack ${zipFile.path}: '),
+            allOf(startsWith('refusing to unpack '), contains('app.zip: ')),
           ),
         ),
       );

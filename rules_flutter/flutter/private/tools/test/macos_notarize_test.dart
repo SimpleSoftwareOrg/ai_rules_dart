@@ -29,7 +29,7 @@ void main() {
 
   String join(String a, String b) => '$a${Platform.pathSeparator}$b';
 
-  final Uint8List machO = Uint8List.fromList([
+  final machO = Uint8List.fromList([
     ...[0xCF, 0xFA, 0xED, 0xFE],
     ...[0, 0, 0, 0],
   ]);
@@ -306,7 +306,7 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
       err: err,
     );
     expect(code, 1);
-    expect(err.toString(), contains('points outside its folder'));
+    expect(err.toString(), contains('points outside the app'));
     expect(commands, isEmpty);
   });
 

@@ -78,11 +78,15 @@ void main() {
     expect(dir.listSync(), hasLength(1));
     final contents = '${app.path}/Contents';
     expect(Directory('$contents/Empty').existsSync(), isTrue);
-    expect(File('$contents/Resources/up').readAsStringSync(), 'framework');
+    expect(
+      Link('$contents/Resources/up').targetSync(),
+      '../Frameworks/App.framework/App',
+    );
     expect(Link('$contents/gone').targetSync(), 'Resources/not_there');
     final program = File('$contents/MacOS/My app é');
     expect(program.readAsStringSync(), 'program');
     if (!Platform.isWindows) {
+      expect(File('$contents/Resources/up').readAsStringSync(), 'framework');
       expect(program.statSync().mode & 0x1ff, 0x1ed);
     }
   });
@@ -183,7 +187,7 @@ void main() {
       _file('My.app/one'),
       _file('My.app/two'),
     ]);
-    final ByteData end = ByteData.sublistView(archive, archive.length - 22);
+    final end = ByteData.sublistView(archive, archive.length - 22);
     final int list = end.getUint32(16, Endian.little);
 
     Uint8List changed(int at, int to) => Uint8List.fromList(archive)..[at] = to;

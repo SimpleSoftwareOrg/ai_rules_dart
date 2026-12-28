@@ -165,14 +165,13 @@ void _followLink(Iterable<String> path, String target, [Directory? app]) {
     at.add(name);
     if (app == null) continue;
     final place = '${app.path}/${at.join('/')}';
-    switch (FileSystemEntity.typeSync(place, followLinks: false)) {
-      case FileSystemEntityType.notFound:
-        missing = true;
-      case FileSystemEntityType.link:
-        if (++steps > _maxLinkSteps) refuse('never ends');
-        at.removeLast();
-        follow(_targetOnDisk(Link(place)));
-      default:
+    if (Link(place).existsSync()) {
+      if (++steps > _maxLinkSteps) refuse('never ends');
+      at.removeLast();
+      follow(_targetOnDisk(Link(place)));
+    } else {
+      missing =
+          !FileSystemEntity.isDirectorySync(place) && !File(place).existsSync();
     }
   }
 }
