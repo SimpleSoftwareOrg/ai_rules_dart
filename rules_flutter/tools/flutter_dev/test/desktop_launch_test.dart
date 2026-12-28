@@ -360,15 +360,21 @@ void main() {
       }
 
       final Process running = await start(ping.path);
-      final List<int> ended = [];
-      for (var i = 0; i < 3; i++) {
-        final Process session = await start(ping.path);
-        session.kill();
-        await session.exitCode;
-        ended.add(session.pid);
-      }
+      // Windows gives even numbers to processes, so these sessions have ended for sure.
+      var number = 1000001;
+      int ended() => number += 2;
       String stage([int? session]) =>
           stageDesktopLaunch(exe, project, seed: seed.path, session: session)!;
+      // Windows can hold a program for a moment after it was copied or has ended.
+      Future<bool> goes(String program) async {
+        final folder = Directory(p.dirname(program));
+        for (var i = 0; i < 25 && folder.existsSync(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          stage(ended());
+        }
+        return !folder.existsSync();
+      }
+
       List<String> files(String program) => [
         for (final FileSystemEntity e in Directory(
           p.dirname(program),
@@ -376,9 +382,9 @@ void main() {
           p.basename(e.path),
       ];
       final String other = stage(running.pid);
-      final String left = stage(ended[0]);
+      final String left = stage(ended());
       final Process app = await start(left);
-      final String gone = stage(ended[1]);
+      final String gone = stage(ended());
       Process.runSync(
         'attrib',
         ['+R', gone],
@@ -386,9 +392,9 @@ void main() {
         includeParentEnvironment: false,
       );
       final String own = stage();
+      expect(await goes(gone), isTrue);
       expect(files(other), hasLength(5));
       expect(files(left), hasLength(5), reason: 'its app runs');
-      expect(Directory(p.dirname(gone)).existsSync(), isFalse);
 
       final Process ownApp = await start(own);
       await removeDesktopLaunch(project);
@@ -400,8 +406,7 @@ void main() {
 
       app.kill();
       await app.exitCode;
-      stage(ended[2]);
-      expect(Directory(p.dirname(left)).existsSync(), isFalse);
+      expect(await goes(left), isTrue);
       expect(files(other), hasLength(5));
     },
     testOn: 'windows',
