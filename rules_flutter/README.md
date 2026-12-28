@@ -2659,12 +2659,15 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
 - **One group per module.** Put the tests of one module in one group and tag them `manual`; without the tag `bazel test //...` runs every file twice, alone and in the group:
 
   ```starlark
+  load("@rules_flutter//flutter:defs.bzl", "flutter_test", "flutter_test_group")
+
   [flutter_test(
       name = name,
       size = "small",
+      package_name = "my_module",
       main = "test/%s.dart" % name,
       tags = ["manual"],
-      deps = [":my_module", "@deps//:flutter_test"],
+      deps = [":my_module", "@deps//:flutter", "@deps//:flutter_test"],
   ) for name in ["a_test", "b_test"]]
 
   flutter_test_group(
@@ -2674,24 +2677,31 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
   )
   ```
 
-  An edit in the module's `lib/` reruns most of its tests anyway. An edit of one test file reruns the whole group, so a group across modules loses when an edit reaches only a few of its files.
+  An edit in the module's `lib/` reruns most of its tests anyway. An edit of one test file reruns the whole group, so a group with files from several modules is slower when an edit touches only a few of them.
 - **What `manual` costs.** `//...` no longer matches the members.
-  - Name a member to run it alone, with `--debug` or with `--update-goldens`: `bazel test //my_module:a_test`. A group refuses the last two and names its members.
-  - A new `flutter_test` tagged `manual` runs nowhere until you add it to a group.
-  - `dart_analyze` and `dart_format` of `ai_rules_dart` 1.13.0 and older do not check `manual` members, and nothing says so: list them in a `dart_analysis_test` there. Newer versions check them through the group.
-  - `bazel coverage //...` stops with an error at the first group. Name every test without the groups, and the members:
+  - Name a member to run it alone. A group refuses `--debug` and `--update-goldens` and names its members:
 
     ```sh
-    bazel coverage $(bazel query 'let groups = kind("^flutter_group_test rule$", //...) in
+    bazel test //my_module:a_test
+    bazel run //my_module:a_test -- --debug
+    bazel run //my_module:a_test -- --update-goldens
+    ```
+
+  - A new `flutter_test` tagged `manual` runs nowhere until you add it to a group.
+  - `dart_analyze` and `dart_format` of rules_dart 1.13.0 and older do not check `manual` members, and nothing says so: list them in a `dart_analysis_test` (from `@rules_dart//dart:defs.bzl`) there. Newer versions of rules_dart check them through the group. rules_flutter has version numbers of its own.
+  - `bazel coverage //...` stops with an error at the first group. Give it all tests except the groups, and the tests in the groups. The flag skips tests for other platforms, as `//...` does:
+
+    ```sh
+    bazel coverage --skip_incompatible_explicit_targets $(bazel query 'let groups = kind("^flutter_group_test rule$", //...) in
         tests(//...) except attr(tags, manual, //...) except $groups + labels(tests, $groups)')
     ```
-- **A test in a group can pass although it fails alone.** It may use what an earlier file left behind; only a run of the members alone finds this, and without that run nothing does. So do not use groups without it. Run this every night, and a wrong pass lasts at most a day:
+- **A test in a group can pass although it fails alone.** It may use what an earlier file left behind. You find this only when you run each test alone, so do not use groups without such a run. Run this every night; then you learn of such a failure within a day:
 
   ```sh
   bazel test $(bazel query 'labels(tests, kind("^flutter_group_test rule$", //...))')
   ```
 
-  Take a test that fails there out of its group and remove its `manual` tag until it is repaired. A test that fails in the group and passes alone depends on another file too. Before you make a group, run its tests alone and in the group, and compare.
+  Take a test that fails there out of its group and remove its `manual` tag until it is repaired. A test that fails in the group and passes alone also depends on what another file does. Before you make a group, run its tests alone and in the group, and compare.
 - **Order:** the files run in the order of `tests`, which buildifier sorts. With `--test-randomize-ordering-seed=<seed>`, both the order of the files and the order of tests and groups inside each file are shuffled (same seed gives the same order). Tests that need another order depend on each other: repair them or keep them apart.
 - **Plain unit tests vs mixed groups:** the between-file reset (`_resetBetweenFiles`, called from each file's generated `setUpAll`) only resets `TestWidgetsFlutterBinding` state (including `setSurfaceSize(null)`) when a `TestWidgetsFlutterBinding` already exists, so a group with no widget tests stays without a binding and real `HttpClient` calls work. In a mixed group (plain unit tests and widget tests together), all members' `main()` functions run before the first test, so the binding exists for all files (including earlier plain unit tests) and `HttpClient` answers 400 for all. Files that make real network calls belong in a group of their own.
 - **What is reset between files:**

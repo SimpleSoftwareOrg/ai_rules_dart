@@ -296,9 +296,9 @@ Files that run long themselves gain little: 8 % with 10 files of 1 s each.
   in `data`, or in which package a package name stands for.
 - **A test in a group can pass although it fails alone.** The `data` of all
   members is staged together, for example: a file that reads what only another
-  member declares passes in the group. Only a run of the members alone finds
-  this, and without that run nothing does. So do not use groups without it. Run
-  this every night, and a wrong pass lasts at most a day:
+  member declares passes in the group. You find this only when you run each test
+  alone, so do not use groups without such a run. Run this every night; then you
+  learn of such a failure within a day:
 
   ```sh
   bazel test $(bazel query 'labels(tests, kind("^dart_group_test rule$", //...))')
@@ -313,7 +313,7 @@ your machine runs the separate targets. With the members `manual`, as above:
 
 - `bazel coverage //...` skips them.
 - A new `dart_test` tagged `manual` runs nowhere until you add it to a group.
-- `dart_analyze` and `dart_format` of version 1.13.0 and older do not check
+- `dart_analyze` and `dart_format` of rules_dart 1.13.0 and older do not check
   them, and nothing says so: list them in a `dart_analysis_test` there. Newer
   versions check them through the group.
 
