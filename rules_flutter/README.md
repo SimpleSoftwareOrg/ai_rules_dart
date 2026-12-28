@@ -2679,7 +2679,6 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
   - macOS (3 cores, 100 tests, 1,000 files, two machines): single 47.5 and 48.1 s; groups of 10: 12.1 and 13.4 s; groups of 20: 11.2 and 11.6 s.
 - **When not to use it:** scattered small edits. Changing any file in a group reruns the entire group, so keep separate `flutter_test` targets for editing. `--debug`, `bazel coverage`, and `--update-goldens` are refused with a message naming the member targets.
 - **Order:** the files run in the order of `tests`, which buildifier sorts. With `--test-randomize-ordering-seed=<seed>`, both the order of the files and the order of tests and groups inside each file are shuffled (same seed gives the same order). Tests that need another order depend on each other: repair them or keep them apart.
-- **Plain tests and widget tests belong in separate groups.** A group creates no widget binding itself: the first file that does so in its `main()` creates it for all files, as all `main()` functions run before the first test. In a group of plain tests there is none, and real `HttpClient` calls work. With one widget file in the group, `HttpClient` answers 400 in every file, and a test that forgets `TestWidgetsFlutterBinding.ensureInitialized()` passes there and fails alone. So does a widget file that uses services before its first `testWidgets`, unless it is the first one.
 - **What is reset between files:**
   - `goldenFileComparator` (re-rooted per file with per-file `failures/<path>/` subdirs when neither `flutter_test_config.dart` nor the file's `main()` replaces it; a comparator set by `flutter_test_config.dart` is restored between files, and a comparator set by a file's `main()` wins for that file without leaking to later files)
   - `autoUpdateGoldenFiles` (cleared to `false`)
@@ -2689,20 +2688,17 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
   - `timeDilation` (`1.0`)
   - `FlutterError.onError` and `ErrorWidget.builder` (captured lazily after all `main()`s run so `WidgetInspectorService` updates `FlutterError.presentError` first, then restored between files)
   - The debug globals that `debugAssertAll*VarsUnset` checks, and one more: `debugDefaultTargetPlatformOverride`, `debugBrightnessOverride`, `debugDoublePrecision`, `debugPrintGestureArenaDiagnostics`, `debugPrintHitTestResults`, `debugPrintRecognizerCallbacksTrace`, `debugPrintResamplingMargin`, `debugInvertOversizedImages`, `debugNetworkImageHttpClientProvider`, `debugOnPaintImage`, `debugCheckIntrinsicSizes`, `debugDisableClipLayers`, `debugDisableOpacityLayers`, `debugDisablePhysicalShapeLayers`, `debugOnProfilePaint`, `debugPaintBaselinesEnabled`, `debugPaintLayerBordersEnabled`, `debugPaintPointersEnabled`, `debugPaintSizeEnabled`, `debugPaintTextLayoutBoxes`, `debugPrintLayouts`, `debugPrintMarkNeedsLayoutStacks`, `debugPrintMarkNeedsPaintStacks`, `debugProfileLayoutsEnabled`, `debugProfilePaintsEnabled`, `debugRepaintRainbowEnabled`, `debugRepaintTextRainbowEnabled`, `debugHighlightDeprecatedWidgets`, `debugPrintBuildScope`, `debugPrintGlobalKeyedWidgetLifecycle`, `debugPrintRebuildDirtyWidgets`, `debugPrintScheduleBuildForStacks`, `debugProfileBuildsEnabled`, `debugProfileBuildsEnabledUserWidgets`, `debugOnRebuildDirtyWidget`, `debugPrintBeginFrameBanner`, `debugPrintEndFrameBanner`, `debugPrintScheduleFrameStacks`, `debugKeyEventSimulatorTransitModeOverride`, and `debugPrintKeyboardEvents`
-- **What fails by name, because it cannot be reset:**
-  - A file that loads a font in `main()`, a test or a `setUp` function. Flutter cannot unload it, and it changes the size of text in later files. This includes a load that nobody awaits, if it ends before the last file does; one that ends later can harm no file. Load the font in `flutter_test_config.dart` before `testMain()`, or leave the file out of the group.
-  - A file whose test creates a widget binding in a group that has none. Put it into a group with widget tests, or leave it out.
-  - A file that creates a binding of another class than `AutomatedTestWidgetsFlutterBinding`, such as `LiveTestWidgetsFlutterBinding`. Create it in `flutter_test_config.dart`, or leave the file out of the group.
-- **What files share (cannot be reset):**
-  - The Dart root isolate, all library/class static fields, top-level `final`/`late` state, singletons, and service locators
-  - The `WidgetsBinding` / `TestWidgetsFlutterBinding` instance and its subclass type (`Automated` vs `Live` vs `WidgetsFlutterBinding`)
-  - Framework static caches (such as `InkSparkle` shader futures)
-  - `TestDefaultBinaryMessenger` mock handlers: a test that needs a mock of an earlier file passes in the group and fails alone
-  - Fonts that `flutter_test_config.dart` loads
-  - `dart:developer` extensions
-  - Zone-scoped overrides (including any zone-scoped `HttpOverrides` active at startup)
-  - Leaked timers, streams, or `ReceivePort`s outside `FakeAsync`
-  - One shared `flutter_test_config.dart` wrapping the whole group (instead of running separately per file)
+- **Limits.** All files of a group run in one process, so some things pass from file to file.
+  - Refused, naming the file:
+    - A file that loads a font in `main()`, a test, `setUp` or `setUpAll`, awaited or not: Flutter cannot unload it. Load it in `flutter_test_config.dart` before `testMain()`.
+    - A file that creates a widget binding in a test, `setUp` or `setUpAll`, when no `main()` and no `flutter_test_config.dart` creates one. Put it into a group with widget tests.
+    - A file that creates a binding of another class than `AutomatedTestWidgetsFlutterBinding`. Create it in `flutter_test_config.dart`.
+    - A file that sets `HttpOverrides.global` in `main()`. Set it in `setUpAll`.
+  - Not noticed, so a test can pass in the group and fail alone:
+    - The widget binding. All `main()` functions run before the first test, so one widget file gives every file a binding, and `HttpClient` answers 400 everywhere. Keep plain tests and widget tests in separate groups. In a group of widget files, one that uses services before its first `testWidgets` fails only if it is the first file.
+    - Mock handlers of `TestDefaultBinaryMessenger`.
+    - Static fields, singletons, service locators, `dart:developer` extensions, and caches of the framework.
+    - Timers, streams and ports that a test leaves open, and a zone's own `HttpOverrides`.
 - **Compare a group with its files alone.** Only that shows a test that passes in the group because of another file. Run both, and let `compare_test_groups` read the results:
 
   ```sh
@@ -2710,7 +2706,7 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
   bazel run @rules_flutter//tools/compare_test_groups -- events.json --known=known.yaml
   ```
 
-  It fails when a test has another result in the group than alone, and names both. `known.yaml` lists the files you accept, each with a reason, and is optional; `--help` shows its form.
+  It fails when a test has another result in the group than alone, and names both. `known.yaml` is optional and lists the tests you accept, by file and name, with a reason; `--help` shows its form.
 - **Compatibility and reporting:** members must agree on project directory (`pubspec`), `test_assets` / `flutter_assets` (refusal says what differs and how to align or split them), `defines`, `track_widget_creation`, `enable_impeller`, `env`, `env_inherit`, `include_tags`, `exclude_tags`, `dart_test.yaml`, `flutter_test_config.dart`, and `package:flutter_test` dependency. Members compiled together because they share source files see each other's `srcs`, so a file missing from one member's `srcs` shows only when that member is built alone. Members with `code_assets`, `args`, or `shard_count > 1` are refused by name. Members with `target_compatible_with` in the same package (`:name`, `name`, `//pkg:name`, `@//pkg:name`, `@@//pkg:name`, `//:name`, `@//:name`, `@@//:name`) are refused by name while loading; members from other packages cannot be seen while loading and instead mark the whole group incompatible. Like a single `flutter_test`, only file-level `@Tags` is extracted at build time; file-level `@Skip`, `@Timeout`, `@Retry`, `@TestOn`, and `@OnPlatform` are ignored in both single and grouped tests. `test.xml` emits one `<testsuite>` per file (with skipped tests, skipped groups, and all-skipped files counted as skipped, and late errors filed under the file whose test caused them; a late error of the last file after its last test is printed and not counted, as with a single `flutter_test`), `--test_filter` matches test names without the file-path group prefix (as in `dart_test_group`), a normal failure or failing `setUpAll` does not stop later files (and a failing `setUpAll` counts the file as run), and `exit(0)`, `exit(1)`, crashes, hangs, and files without tests fail the group while naming every member without a result.
 
 A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_base_snapshot` directory (or base `.dill` fallback) plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.

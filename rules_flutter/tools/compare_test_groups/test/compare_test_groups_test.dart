@@ -10,6 +10,9 @@ String _suite(String file, Map<String, String> tests) =>
     '${tests.entries.map((t) => '<testcase name="${t.key}" classname="$file">${t.value}</testcase>').join()}'
     '</testsuite>';
 
+String _known(String section, String test) =>
+    '$section:\n  a.dart:\n    why: shares a static\n    tests: ["$test"]\n';
+
 const _failed = '<failure message="no">detail</failure>';
 const _skipped = '<skipped/>';
 
@@ -144,31 +147,61 @@ void main() {
     expect(compare(), 0);
   });
 
-  test('a listed file is accepted for its kind of difference only', () {
+  test('a listed test is accepted for its kind of difference only', () {
     writeRun({
       'a': _suite('a.dart', {'one': _failed}),
       'g': _suite('a.dart', {'one': ''}),
     });
-    expect(compare('passes_only_in_group:\n  a.dart: shares a static\n'), 0);
-    expect(compare('differs_in_group:\n  a.dart: shares a static\n'), 1);
+    expect(compare(_known('passes_only_in_group', 'one')), 0);
+    expect(compare(_known('differs_in_group', 'one')), 1);
+  });
+
+  test('another test of a listed file is a problem', () {
+    writeRun({
+      'a': _suite('a.dart', {'one': _failed, 'two': _failed}),
+      'g': _suite('a.dart', {'one': '', 'two': ''}),
+    });
+    expect(compare(_known('passes_only_in_group', 'one')), 1);
+    expect('$out', contains('passes_only_in_group: a.dart "two"'));
+    expect('$out', isNot(contains('"one"')));
+  });
+
+  test('tests of one name are compared one by one', () {
+    String twice(String first, String second) =>
+        '''
+<testsuite name="a.dart">
+  <testcase name="one">$first</testcase>
+  <testcase name="one">$second</testcase>
+</testsuite>''';
+    writeRun({'a': twice(_failed, _failed), 'g': twice(_failed, '')});
+    expect(compare(), 1);
+    expect('$out', contains('a.dart "one #2": failed alone, passed in //:g'));
+    writeRun({'a': twice(_failed, _failed), 'g': twice('', _failed)});
+    expect(compare(_known('passes_only_in_group', 'one #2')), 1);
+    expect('$out', contains('a.dart "one": failed alone, passed in //:g'));
   });
 
   test('a list entry without a difference must go', () {
     final String a = _suite('a.dart', {'one': ''});
     writeRun({'a': a, 'g': a});
-    expect(compare('passes_only_in_group:\n  a.dart: old\n'), 1);
+    expect(compare(_known('passes_only_in_group', 'one')), 1);
     expect('$out', contains('take it off the list'));
   });
 
-  test('a list entry says why', () {
-    expect(
-      () => parseKnownDifferences('differs_in_group:\n  a.dart:\n'),
-      throwsA(isA<CompareException>()),
-    );
-    expect(
-      () => parseKnownDifferences('typo:\n  a.dart: x\n'),
-      throwsA(isA<CompareException>()),
-    );
+  test('a list entry says why and names the tests', () {
+    for (final String known in [
+      'differs_in_group:\n  a.dart:\n',
+      'differs_in_group:\n  a.dart: a reason for the whole file\n',
+      'differs_in_group:\n  a.dart: {why: x}\n',
+      'differs_in_group:\n  a.dart: {tests: [one]}\n',
+      _known('typo', 'one'),
+    ]) {
+      expect(
+        () => parseKnownDifferences(known),
+        throwsA(isA<CompareException>()),
+        reason: known,
+      );
+    }
   });
 
   test('a file of a group that did not run alone is a problem', () {
@@ -195,14 +228,14 @@ void main() {
     expect(compare(), 2);
   });
 
-  test('of several tests with one name the worst counts', () {
+  test('two tests of one name keep a result each', () {
     const xml = '''
 <testsuite name="a &lt;b&gt;">
   <testcase name="x &quot;y&quot;"><failure message="m">d</failure></testcase>
   <testcase name="x &quot;y&quot;"/>
 </testsuite>''';
     expect(parseTestXml(xml), {
-      'a <b>': {'x "y"': TestStatus.failed},
+      'a <b>': {'x "y"': TestStatus.failed, 'x "y" #2': TestStatus.passed},
     });
   });
 }

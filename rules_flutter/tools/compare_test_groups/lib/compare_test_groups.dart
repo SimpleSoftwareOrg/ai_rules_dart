@@ -14,12 +14,20 @@ Usage: bazel run @rules_flutter//tools/compare_test_groups -- <events.json> [--k
 
 <events.json> is the --build_event_json_file of one `bazel test --keep_going` that ran the groups
 and every flutter_test target in them. Fails when a test has another result in a group than alone,
-unless known.yaml names its file:
+unless known.yaml names it:
 
   passes_only_in_group:
-    test/a_test.dart: why it is accepted
+    test/a_test.dart:
+      why: why it is accepted
+      tests:
+        - name of the test
   differs_in_group:
-    test/b_test.dart: why it is accepted
+    test/b_test.dart:
+      why: why it is accepted
+      tests:
+        - name of the test
+
+The second test of one name in a file is "name #2", as in the output.
 ''';
 
 /// What one test did, the worst last.
@@ -61,8 +69,8 @@ typedef Difference = ({
   TestStatus? grouped,
 });
 
-/// The accepted files of known.yaml, by section, each with its reason.
-typedef KnownDifferences = Map<DifferenceKind, Map<String, String>>;
+/// The accepted tests of known.yaml, by section and file.
+typedef KnownDifferences = Map<DifferenceKind, Map<String, Set<String>>>;
 
 /// The results of one `bazel test`.
 typedef TestRun = ({FileResults alone, Map<String, FileResults> groups});
@@ -142,7 +150,7 @@ KnownDifferences parseKnownDifferences(String source) {
   final Object? sections = loadYaml(source);
   if (sections == null) return const {};
   if (sections is! YamlMap) throw const CompareException('known: not a map');
-  final known = <DifferenceKind, Map<String, String>>{};
+  final known = <DifferenceKind, Map<String, Set<String>>>{};
   for (final MapEntry<Object?, Object?>(:key, :value) in sections.entries) {
     final DifferenceKind? kind = DifferenceKind.values
         .where((kind) => kind.key == key)
@@ -151,14 +159,22 @@ KnownDifferences parseKnownDifferences(String source) {
       throw CompareException('known: `$key` is not a section');
     }
     known[kind] = {
-      for (final MapEntry<Object?, Object?>(key: file, value: why)
+      for (final MapEntry<Object?, Object?>(key: file, value: entry)
           in value?.entries ?? const <MapEntry<Object?, Object?>>[])
-        '$file':
-            why as String? ??
-            (throw CompareException('known: say why $file is accepted')),
+        '$file': _knownTests('$file', entry),
     };
   }
   return known;
+}
+
+Set<String> _knownTests(String file, Object? entry) {
+  if (entry case {'why': String(), 'tests': final List<Object?> tests}
+      when tests.isNotEmpty) {
+    return {for (final test in tests) '$test'};
+  }
+  throw CompareException(
+    'known: $file needs `why` with the reason and `tests` with their names',
+  );
 }
 
 /// Reads the results that the build events [source] point to.
@@ -222,14 +238,21 @@ FileResults _resultsOf(String label, Object? testResult) {
 void _addResults(FileResults target, FileResults more) {
   more.forEach((file, tests) {
     final Map<String, TestStatus> into = target[file] ??= {};
-    tests.forEach((test, status) => _addStatus(into, test, status));
+    // Of several runs of one test the worst counts.
+    tests.forEach((test, status) {
+      final TestStatus? before = into[test];
+      if (before == null || status.index > before.index) into[test] = status;
+    });
   });
 }
 
-/// Of several results under one name the worst counts: names can repeat in a file.
+/// Names can repeat in a file: each test keeps a result of its own.
 void _addStatus(Map<String, TestStatus> tests, String test, TestStatus status) {
-  final TestStatus? before = tests[test];
-  if (before == null || status.index > before.index) tests[test] = status;
+  var name = test;
+  for (var number = 2; tests.containsKey(name); number++) {
+    name = '$test #$number';
+  }
+  tests[name] = status;
 }
 
 final _xmlTag = RegExp('<(/?)([a-z-]+)([^>]*?)(/?)>');
@@ -322,13 +345,19 @@ List<String> findProblems(TestRun run, KnownDifferences known) {
       for (final file in files.keys)
         if (!alone.containsKey(file)) '$file: ran in $group and not alone',
     for (final d in differences)
-      if (!(known[d.kind]?.containsKey(d.file) ?? false)) _describe(d),
+      if (!(known[d.kind]?[d.file]?.contains(d.test) ?? false)) _describe(d),
     for (final MapEntry(key: kind, value: files) in known.entries)
-      for (final file in files.keys)
-        if (!differences.any((d) => d.kind == kind && d.file == file))
-          'known: $file is no longer in `${kind.key}`; take it off the list',
+      for (final MapEntry(key: file, value: tests) in files.entries)
+        for (final test in tests)
+          if (!differences.any(
+            (d) => d.kind == kind && d.file == file && d.test == test,
+          ))
+            _describeOld(kind, file, test),
   ];
 }
+
+String _describeOld(DifferenceKind kind, String file, String test) =>
+    'known: $file "$test" is no longer in `${kind.key}`; take it off the list';
 
 String _describe(Difference d) =>
     '${d.kind.key}: ${d.file} "${d.test}": ${_name(d.alone)} alone, '

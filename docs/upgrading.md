@@ -50,12 +50,13 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
-### Unreleased: A `flutter_test_group` names the files that load fonts or bring a binding of their own (rules_flutter)
+### Unreleased: A `flutter_test_group` fails when a file loads a font or brings a binding of its own (rules_flutter)
 
 **Who is affected:** workspaces that use the experimental `flutter_test_group`, when a file of a group
 
 - loads a font in its `main()`, a test, `setUp` or `setUpAll`;
-- creates a widget binding in a test, in a group in which no `main()` creates one;
+- creates a widget binding in a test, `setUp` or `setUpAll`, in a group in which no `main()` and no
+  `flutter_test_config.dart` creates one;
 - creates a binding of another class than `AutomatedTestWidgetsFlutterBinding`, such as
   `LiveTestWidgetsFlutterBinding`.
 
@@ -68,7 +69,7 @@ A single `flutter_test` does not change.
 **What to do:**
 
 - A font: load it in `flutter_test_config.dart` before `testMain()`, or take the file out of the group.
-- A binding that a test creates: put the file into a group with widget tests, or take it out of the group.
+- A binding from a test, `setUp` or `setUpAll`: put the file into a group with widget tests, or take it out of the group.
 - A binding of another class: create it in `flutter_test_config.dart`, or take the file out of the group.
 
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)

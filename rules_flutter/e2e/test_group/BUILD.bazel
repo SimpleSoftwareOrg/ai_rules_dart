@@ -55,6 +55,7 @@ _DEPS = [
         "mock_forgets",
         "live_binding",
         "font_load",
+        "font_main_late",
         "font_unawaited",
         "font_late",
         "font_in_main",
@@ -377,6 +378,17 @@ flutter_test_group(
 )
 
 flutter_test_group(
+    name = "g_font_main_late",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_font_main_late",
+        ":t_slow_ok_b",
+    ],
+)
+
+flutter_test_group(
     name = "g_font_in_main",
     size = "small",
     tags = ["manual"],
@@ -395,6 +407,7 @@ flutter_test_group(
         # do not sort
         ":t_plain_binding",
         ":t_plain_needs_binding",
+        ":t_plain_http_a",
     ],
 )
 

@@ -260,6 +260,16 @@ commands:
       test_xml_contains:
         - 'name="test/font_late_test.dart" tests="1" failures="0" errors="1"'
         - 'name="test/slow_ok_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: a font that main() starts to load and gets later is filed under its file too
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_main_late
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_main_late_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_main_late_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/slow_ok_b_test.dart" tests="1" failures="0" errors="0"'
   - name: a font that main() loads fails by name
     os: [linux, macos]
     run: bazel test --test_output=all //:g_font_in_main
@@ -273,9 +283,10 @@ commands:
     expect:
       non_zero: true
       test_log_contains:
-        - "a test of test/plain_binding_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of test/plain_binding_test.dart creates a widget binding"
       test_xml_contains:
         - 'name="test/plain_binding_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/plain_http_a_test.dart" tests="1" failures="0" errors="0"'
   - name: a file with a binding class of its own is refused by name
     os: [linux, macos]
     run: bazel test --test_output=all //:g_live_binding
@@ -289,7 +300,7 @@ commands:
     expect:
       non_zero: true
       test_log_contains:
-        - "test/live_binding_test.dart creates a widget binding of another class"
+        - "test/live_binding_test.dart creates a widget binding, but an earlier file or flutter_test_config.dart already made a AutomatedTestWidgetsFlutterBinding"
   - name: the first file that uses services before its binding fails as it does alone
     os: [linux, macos]
     run: bazel test --test_output=all //:g_services_before_binding
@@ -319,6 +330,35 @@ commands:
         - "passes_only_in_group: test/plain_needs_binding_test.dart"
         - "passes_only_in_group: test/services_before_binding_test.dart"
         - "differs_in_group: test/font_load_test.dart"
+  - name: every file without a binding, or with one of flutter_test_config.dart, runs alone and in a plain group
+    os: [linux, macos]
+    run: bazel test --keep_going --build_event_json_file=table.json //binding_table:table_same
+    expect:
+      non_zero: true
+  - name: they do the same in the group as alone, wherever the config creates the binding
+    os: [linux, macos]
+    run: bazel run @rules_flutter//tools/compare_test_groups -- table.json
+    expect:
+      output_contains:
+        - "in 20 group(s): as alone or as known"
+  - name: a file that creates a binding of its own is refused by name, wherever it does so
+    os: [linux, macos]
+    run: bazel test --keep_going --test_output=errors //binding_table:table_refused
+    expect:
+      non_zero: true
+      output_contains:
+        - "a test, setUp or setUpAll of binding_table/none/setupall_custom_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setup_custom_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/test_custom_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setupall_test_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setup_test_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/test_test_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setupall_widgets_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setup_widgets_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/test_widgets_p_test.dart creates a widget binding"
+        - "binding_table/none/main_custom_p_test.dart creates a widget binding of another class"
+        - "binding_table/none/main_custom_w_test.dart creates a widget binding of another class"
+        - "binding_table/none/main_widgets_p_test.dart creates a widget binding of another class"
   - name: the dart_analyze aspect checks the members of a group
     os: [linux, macos]
     run: bazel build --keep_going --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze,dart_format //:g_lint

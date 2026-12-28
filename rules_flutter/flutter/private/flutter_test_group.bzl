@@ -261,7 +261,9 @@ _FLUTTER_HELPERS = """
 const _fileKey = #flutterTestGroupFile;
 const _configFile = 'flutter_test_config.dart';
 
-TestWidgetsFlutterBinding? _binding;
+// Of any class: flutter_test_config.dart may create one that is not for tests.
+ServicesBinding? _binding;
+bool _fileMadeBinding = false;
 GoldenFileComparator? _defaultGoldenComparator;
 
 // What a file finds when it runs alone: the state after flutter_test_config.dart.
@@ -284,21 +286,37 @@ bool get _hasConfigGolden => !identical(_startGolden, _defaultGoldenComparator);
 Never _refuse(String message) => throw StateError('flutter_test_group: $message');
 
 void _startGroup() {
-  _findBinding();
   _startFolder = Directory.current.path;
   _startHttp = HttpOverrides.current;
   _startGolden = goldenFileComparator;
   _startDebugPrint = debugPrint;
   _startDisableShadows = debugDisableShadows;
-  _listenForFonts();
+  if (!_findBinding()) _listenForFonts();
 }
 
-/// Whether there is a widget binding now that was not there before.
-bool _findBinding() {
+/// Whether there is a widget binding now that was not there at the last call.
+///
+/// Called wherever one can appear, so that the call that finds it knows who made
+/// it: with [inFile] a test, setUp or setUpAll of the file that runs.
+bool _findBinding({bool inFile = false}) {
   if (_binding != null || BindingBase.debugBindingType() == null) return false;
-  final binding = WidgetsBinding.instance;
-  if (binding is TestWidgetsFlutterBinding) _binding = binding;
+  _binding = ServicesBinding.instance;
+  if (_started) _readImageCache();
+  if (inFile) {
+    _fileMadeBinding = true;
+  } else if (HttpOverrides.current.runtimeType.toString() ==
+      '_MockHttpOverrides') {
+    _startHttp = HttpOverrides.current;
+  }
+  _listenForFonts();
   return true;
+}
+
+void _readImageCache() {
+  if (_binding case PaintingBinding(:final imageCache)) {
+    _startImageCacheSize = imageCache.maximumSize;
+    _startImageCacheBytes = imageCache.maximumSizeBytes;
+  }
 }
 
 void _startFirstFile() {
@@ -306,10 +324,7 @@ void _startFirstFile() {
   _started = true;
   _startOnError = FlutterError.onError;
   _startErrorWidget = ErrorWidget.builder;
-  if (_binding case final binding?) {
-    _startImageCacheSize = binding.imageCache.maximumSize;
-    _startImageCacheBytes = binding.imageCache.maximumSizeBytes;
-  }
+  _readImageCache();
 }
 
 /// Runs one file's `main()` in a group of its own.
@@ -326,22 +341,25 @@ void _groupFile(String testPath, String failureSubdir, void Function() testMain)
     }
     final goldenBefore = goldenFileComparator;
     GoldenFileComparator? fileGolden;
-    bool? hadBinding;
 
     setUpAll(() async {
+      _findBinding();
       _startFirstFile();
       await _resetBetweenFiles(testPath, failureSubdir, fileGolden);
-      hadBinding = BindingBase.debugBindingType() != null;
+      _fileMadeBinding = false;
     });
+    // After the `setUp`s of flutter_test_config.dart, before the file's own.
+    setUp(_findBinding);
     // Registered before the file's own, so it runs after them.
     tearDownAll(() async {
       await pumpEventQueue();
-      _endedFiles.add(testPath);
-      if (hadBinding == false && BindingBase.debugBindingType() != null) {
+      _endZones[testPath] = Zone.current;
+      _findBinding(inFile: true);
+      if (_fileMadeBinding) {
         _refuse(
-          'a test of $testPath creates a widget binding, and later files would '
-          'find it. Put the file into a group with widget tests, or leave it '
-          'out.',
+          'a test, setUp or setUpAll of $testPath creates a widget binding, and '
+          'later files would find it. Put the file into a group with widget '
+          'tests, or leave it out.',
         );
       }
       _refuseFonts();
@@ -361,16 +379,15 @@ void _runMain(String testPath, void Function() testMain) {
     runZoned(testMain, zoneValues: {_fileKey: testPath});
   } on AssertionError catch (error) {
     if (!'${error.message}'.startsWith('Binding is already initialized')) rethrow;
-    _refuseBindingClass(testPath);
+    _refuse(
+      '$testPath creates a widget binding, but an earlier file or $_configFile '
+      'already made a ${BindingBase.debugBindingType()}, and the files of a '
+      'group share one. Leave the file out of the group.',
+    );
   }
-  if (_findBinding()) {
-    if (BindingBase.debugBindingType() != AutomatedTestWidgetsFlutterBinding) {
-      _refuseBindingClass(testPath);
-    }
-    if (HttpOverrides.current.runtimeType.toString() == '_MockHttpOverrides') {
-      _startHttp = HttpOverrides.current;
-    }
-    _listenForFonts();
+  if (_findBinding() &&
+      BindingBase.debugBindingType() != AutomatedTestWidgetsFlutterBinding) {
+    _refuseBindingClass(testPath);
   }
   if (!identical(HttpOverrides.current, _startHttp)) {
     _refuse(
@@ -387,7 +404,9 @@ Never _refuseBindingClass(String testPath) => _refuse(
 );
 
 final Set<String> _files = {};
-final Set<String> _endedFiles = {};
+
+// The zone in which each file ended: an error thrown there later is still the file's.
+final Map<String, Zone> _endZones = {};
 
 // Files that loaded a font which the end of a file has not reported yet.
 final Set<String> _fontFiles = {};
@@ -426,12 +445,12 @@ void _listenForFonts() {
 void _fontLoaded(Zone caller) {
   final file = _fileOf(caller);
   if (file == _configFile) return;
-  if (!_endedFiles.contains(file) || caller[#test.invoker] == null) {
+  final end = _endZones[file];
+  if (end == null) {
     _fontFiles.add(file);
     return;
   }
-  // The test's own zone files the error under the test, though it has ended.
-  var zone = caller;
+  var zone = caller[#test.invoker] == null ? end : caller;
   while (zone.parent?[#test.invoker] != null) {
     zone = zone.parent!;
   }
@@ -501,7 +520,10 @@ Future<void> _resetBetweenFiles(
   } catch (_) {}
   HttpOverrides.global = _startHttp;
 
-  final binding = _binding;
+  final binding = switch (_binding) {
+    final TestWidgetsFlutterBinding binding => binding,
+    _ => null,
+  };
   if (binding == null) {
     debugPrint = _startDebugPrint;
     debugDisableShadows = _startDisableShadows;
@@ -515,16 +537,19 @@ Future<void> _resetBetweenFiles(
       view.reset();
     }
     binding.resetEpoch();
-    binding.imageCache
-      ..clear()
-      ..clearLiveImages()
-      ..maximumSize = _startImageCacheSize
-      ..maximumSizeBytes = _startImageCacheBytes;
     if (binding is AutomatedTestWidgetsFlutterBinding) {
       binding.resetFirstFrameSent();
     }
     binding.resetGestureBinding();
     binding.testTextInput.reset();
+  }
+
+  if (_binding case PaintingBinding(:final imageCache)) {
+    imageCache
+      ..clear()
+      ..clearLiveImages()
+      ..maximumSize = _startImageCacheSize
+      ..maximumSizeBytes = _startImageCacheBytes;
   }
 
   // Everything `debugAssertAll*VarsUnset` checks, and one more.
@@ -634,12 +659,15 @@ def make_group_bootstrap_content(members, golden_comparator_import = None, test_
         start = "  _startGroup();\n"
     if test_config_import:
         config_import = "import %s as test_config;\n" % _dart_string(test_config_import)
-        returned = "() => test_config.testExecutable(_runGroupMain)"
+        run = "test_config.testExecutable(_runGroupMain)"
         if has_flutter:
-            returned = "() => runZoned(\n      () => test_config.testExecutable(_runGroupMain),\n      zoneValues: {_fileKey: _configFile},\n    )"
+            run = "runZoned(\n        () => %s,\n        zoneValues: {_fileKey: _configFile},\n      )" % run
     else:
         config_import = ""
-        returned = "_runGroupMain"
+        run = "_runGroupMain()"
+    returned = "() => " + run
+    if has_flutter:
+        returned = "() {\n      // Before the `setUp`s of flutter_test_config.dart.\n      setUp(() => _findBinding(inFile: true));\n      return %s;\n    }" % run
 
     return """// GENERATED by flutter_test_group — do not edit.
 import 'dart:async';
