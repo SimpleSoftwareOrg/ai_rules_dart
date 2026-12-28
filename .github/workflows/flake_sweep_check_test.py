@@ -186,6 +186,12 @@ class Check(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual([p["label"] for p in problems], ["//a:broken"])
 
+    def test_a_test_for_another_system_is_skipped(self):
+        self.summary("//a:ok")
+        self.expected("//a:mac")
+        self.events[-1]["aborted"] = {"reason": "SKIPPED", "description": "Target //a:mac build was skipped."}
+        self.assertEqual(self.check()[0], 0)
+
     def test_no_result_is_only_for_tests(self):
         self.summary("//a:ok")
         self.events.append({"id": {"targetCompleted": {"label": "//a:library"}}, "completed": {}})

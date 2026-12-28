@@ -49,6 +49,7 @@ class Sweep:
         self.analysis_failures = {}  # label -> (reason, description)
         self.tests = set()  # labels that Bazel configured as tests
         self.not_built = {}  # label -> description
+        self.skipped = set()  # labels that target_compatible_with rules out
         self.shards = {}
         self.timeouts = {}
         self.runs = {}  # (label, shard) -> [seconds]
@@ -74,6 +75,8 @@ class Sweep:
                 desc = aborted.get("description", "")
                 if label not in self.analysis_failures or (desc and not self.analysis_failures[label][1]):
                     self.analysis_failures[label] = (reason, desc)
+        if aborted and aborted.get("reason") == "SKIPPED" and "targetCompleted" in ident:
+            self.skipped.add(ident["targetCompleted"]["label"])
         if "testSize" in event.get("configured", {}):
             self.tests.add(ident["targetConfigured"]["label"])
         if "testSummary" in ident:
@@ -113,8 +116,9 @@ def p95(values):
 
 
 def without_result(sweep):
-    """The tests that Bazel was to run and did not build. One that a tag filter left out is built, so it is none of them."""
-    return sorted((sweep.tests & set(sweep.not_built)) - set(sweep.status) - set(sweep.analysis_failures))
+    """The tests that Bazel was to run and did not build. One that a tag filter left out is built, and one for another system is skipped: they are none of them."""
+    left = sweep.tests & set(sweep.not_built)
+    return sorted(left - sweep.skipped - set(sweep.status) - set(sweep.analysis_failures))
 
 
 def problems(sweep, timing):
