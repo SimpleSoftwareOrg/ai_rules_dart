@@ -99,7 +99,7 @@ String? stageIosApp(
   }
   final String? program = programName('$app/Info.plist');
   if (program == null) return app;
-  final String named = '${File(app).parent.path}/$program.app';
+  final named = '${File(app).parent.path}/$program.app';
   return app == named ? app : Directory(app).renameSync(named).path;
 }
 
