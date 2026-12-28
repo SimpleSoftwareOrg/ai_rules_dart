@@ -15,15 +15,17 @@
 #      contents cache and one read the other's record while it was written; the next attempt finds the repository; and
 #   2. a line of that kind ends in a network error: a TLS, read or connect timeout, a reset or refused connection, a
 #      name that does not resolve, an HTTP 5xx (or CocoaPods CDN 408/429/5xx/timeout/SSL error); and
-#   3. no test ran: no `Executed N out of M tests` line and no test result line (`//x:y ... PASSED|FAILED|TIMEOUT|FLAKY`).
+#   3. no test failed: no test result line `//x:y ... FAILED|TIMEOUT|FLAKY`, and no `Executed N out of M tests` line that
+#      counts a failure. Tests that passed, or that Bazel left out because of the fetch, do not stop the second attempt
+#      (it takes the passed ones from the cache).
 #
-# A test that times out, refuses a connection or prints "dial tcp" is never run again: its output has test results,
+# A test that times out, refuses a connection or prints "dial tcp" is never run again: its output has a failed test,
 # and its lines are not fetch lines. A failure of the build for another reason, an HTTP 404 and a real test failure are
 # returned at once. Bazel keeps every repository it fetched, so the next attempt fetches only what is missing. The
 # status is the last attempt's.
 RETRY_FETCH_CONTEXT='An error occurred during the fetch of repository|fetch_repo:|Error downloading \[|Error accessing registry|no such package .*\.recorded_inputs|ERROR: .*\.recorded_inputs|CDN: trunk|cdn\.cocoapods\.org|cdn_source\.rb|Pod::Downloader|curl: \([0-9]+\)|fatal: unable to access '
 RETRY_FETCH_NETWORK='TLS handshake timeout|[Cc]onnection reset|[Cc]onnection refused|i/o timeout|[Rr]ead timed out|[Cc]onnect timed out|timed out after|unexpected EOF|Could not resolve host|no such host|dial tcp|GET returned 5[0-9][0-9]|HTTP/[0-9.]+ 5[0-9][0-9]|Bad Gateway|Service Unavailable|Gateway Time-?out|Network is unreachable|\.recorded_inputs \(The process cannot access the file because it is being used by another process\)|Timeout was reached|Couldn'\''t connect to server|Response: (0|408|429|5[0-9][0-9])|Net::(Open|Read)Timeout|OpenURI::HTTPError: 5[0-9][0-9]|OpenSSL::SSL::SSLError|Errno::E(CONNRESET|CONNREFUSED|TIMEDOUT|HOSTUNREACH)|SocketError|Timeout::Error|SSL connect error|Failed to connect to|Connection timed out|The requested URL returned error: 5[0-9][0-9]'
-RETRY_FETCH_TESTS='^Executed [0-9]+ out of [0-9]+ tests?|^//[^ ]+ .*(PASSED|FAILED|TIMEOUT|FLAKY)'
+RETRY_FETCH_TESTS='^Executed [0-9]+ out of [0-9]+ tests?:.* fail|^//[^ ]+ .*(FAILED|TIMEOUT|FLAKY)'
 
 # The reason to run again, from the attempt's output on stdin: the network error of a fetch line, or nothing.
 fetch_network_error() {
@@ -45,7 +47,8 @@ retry_on_fetch_failure() {
         start="$(wc -c <"$log" 2>/dev/null || echo 0)"
         start="${start//[[:space:]]/}"
         rc=0
-        "$@" >>"$log" 2>&1 || rc=$?
+        # RETRY_FETCH_ACTIVE: retry_bin/bazel leaves the second attempt to this function.
+        RETRY_FETCH_ACTIVE=1 "$@" >>"$log" 2>&1 || rc=$?
         [ "$rc" -eq 0 ] && return 0
         [ "$n" -ge "$attempts" ] && return "$rc"
         hit="$(tail -c +"$((start + 1))" "$log" | fetch_network_error)"

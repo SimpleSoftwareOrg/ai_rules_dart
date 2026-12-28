@@ -53,6 +53,10 @@ line with one of these signatures and no test result:
 already did. Tests: `.github/ci_retry_on_fetch_failure_test.sh` (real log lines of rows 3 and 4, and a negative case:
 the same sharing words on another file are not retried).
 
+Since 2026-12-28 every Linux job of the two CI workflows that uses Bazel calls `ci_fetch_resilience.sh`, which also puts
+a `bazel` first on PATH that applies these rules to each command; `ci_parts_test.py` names a job without it. Only a
+failed, timed out or flaky test forbids the second attempt; tests that passed or were skipped no longer do.
+
 ## Not done
 
 - Rows 1, 2: infra; the owner may want a watchdog step that kills a stuck emulator after 12 minutes.

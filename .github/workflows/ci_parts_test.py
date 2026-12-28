@@ -30,6 +30,10 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
            in `unrun` with a reason, and leaves it once it runs. What this script cannot read counts as not run: the
            runner behind another script, or a loop over a shell variable. It does not see whether a step can fail
            (`continue-on-error`, `|| true`), nor whether it expects what the e2e.yaml expects.
+  fetches  a Linux job that uses Bazel calls ci_fetch_resilience.sh before its first Bazel command: a network error
+           while Bazel fetches something then gets a second try and does not stop a merge. This holds for every
+           workflow of the merge queue or of pushes to main, but the ones in NO_FETCH_CHECK. Not for a job that only
+           reports (`continue-on-error`); its red stops nothing.
 Offline; needs PyYAML (the matrices use YAML anchors).
 """
 import json
@@ -48,6 +52,11 @@ PATTERN_FILE = "test_targets.txt"
 DISPATCH = "runs on a dispatch that asks for it, never gates"
 NEXT_BAZEL = "a forecast for the next Bazel: nightly and dispatch, never gates"
 FAIL_FAST = "watches a merge_group run to cancel it on first failure; needing it in conclusion would deadlock"
+NO_FETCH_CHECK = {  # workflows whose jobs may use Bazel without ci_fetch_resilience.sh, and why (`fetches`)
+    "dart-full.yaml": "after the merge",
+    "flutter-full.yaml": "after the merge",
+    "dart-linux-repo-cache.yaml": "saves a cache, and proves nothing",
+}
 WORKFLOWS = {
     "dart-ci.yaml": {
         "module": "rules_dart",
@@ -598,6 +607,26 @@ def unrun_reasons(left, reasons):
     return out + [f"{key[0]}/e2e.yaml: a workflow runs all of it on {key[1]} now, take its line out of `unrun` in {HERE}" for key in reasons if key not in count]
 
 
+def fetch_problems(jobs):
+    """Linux jobs that use Bazel without the second try for a fetch that failed on the network."""
+    out = []
+    for name, job in jobs.items():
+        systems = str(job.get("runs-on")) + json.dumps(job.get("strategy", {}))
+        if "ubuntu" not in systems or job.get("continue-on-error") is True:
+            continue
+        for step in job.get("steps", []):
+            run = "\n".join(line for line in str(step.get("run", "")).splitlines() if not line.lstrip().startswith("#"))
+            if "ci_fetch_resilience.sh" in run:
+                break
+            if re.search(r"(^|[\s;&|(!])bazel\s(?!shutdown)", run, re.M):
+                out.append(f"{name}: add the step `run: .github/scripts/ci_fetch_resilience.sh` after setup-bazel (before `{step.get('name', run[:40])}`): else one network error of a download fails the job")
+                break
+        else:
+            if any("setup-bazel@" in str(step.get("uses")) for step in job.get("steps", [])):
+                out.append(f"{name}: uses setup-bazel, but no step calls .github/scripts/ci_fetch_resilience.sh")
+    return out
+
+
 def pattern_file_problems(jobs):
     """Every `bazel test --target_pattern_file` in a workflow must pass `--skip_incompatible_explicit_targets`."""
     out = []
@@ -825,6 +854,12 @@ def selftest():
         ("a reason", unrun_reasons({"w": {("t", "macos")}}, {("w", "macos"): (1, "")}), True),
         ("a reason for fewer", unrun_reasons({"w": {("t", "macos"), ("u", "macos")}}, {("w", "macos"): (1, "")}), False),
         ("a stale reason", unrun_reasons({}, {("w", "macos"): (1, "")}), False),
+        ("a fetch without a second try", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "cd x\nbazel test //..."}]}}), False),
+        ("a fetch behind another command", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "x=$(bazel info)"}, {"run": "../ci_fetch_resilience.sh"}]}}), False),
+        ("Bazel only in a script", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"uses": "o/setup-bazel@1"}, {"run": "./x.sh"}]}}), False),
+        ("a fetch with a second try", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "# bazel x"}, {"run": "../ci_fetch_resilience.sh"}, {"run": "bazel test //..."}]}}), True),
+        ("a job without Bazel", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo bazel-bin"}]}}), True),
+        ("a job that only reports", fetch_problems({"j": {"runs-on": "ubuntu-latest", "continue-on-error": True, "steps": [{"run": "bazel test //..."}]}}), True),
         ("a pattern file of another name", spec_problems({"t": "bazel test --target_pattern_file=x.txt"}, {"x.txt": "//..."}.get), False),
     ]
     return [f"selftest: {what} is {'refused: ' + str(out) if good else 'accepted'}" for what, out, good in cases if bool(out) == good]
@@ -832,6 +867,11 @@ def selftest():
 
 def main():
     fails = selftest()
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yaml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        events = workflow[True] if isinstance(workflow[True], dict) else {}
+        if ("merge_group" in events or "branches" in (events.get("push") or {})) and path.name not in NO_FETCH_CHECK:
+            fails += [f"{path.name}: {p}" for p in fetch_problems(workflow["jobs"])]
     for name, conf in WORKFLOWS.items():
         try:
             fails += [f"{name}: {p}" for p in check(name, conf)]

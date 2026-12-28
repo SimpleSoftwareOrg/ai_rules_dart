@@ -345,6 +345,7 @@ bzl_library(
     deps = [
         ":app_entrypoint",
         ":build_mode",
+        ":constants",
         ":flutter_compile",
         ":flutter_defines_files",
         ":flutter_info",
@@ -931,6 +932,7 @@ bzl_library(
     srcs = ["flutter_integration_test_bootstrap.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":constants",
         ":integration_test_bootstrap_snippets",
     ],
 )
@@ -1119,6 +1121,7 @@ bzl_library(
     deps = [
         ":app_entrypoint",
         ":build_mode",
+        ":constants",
         ":flutter_defines_files",
         ":flutter_kernel_tools",
         ":flutter_pub_package_helpers",
@@ -1875,6 +1878,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":artifact_urls",
+        ":constants",
         ":download",
         ":flutter_pub_package_helpers",
         ":flutter_sky_engine_repo",
@@ -1968,6 +1972,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":app_entrypoint",
+        ":constants",
         ":flutter_kernel_module",
         ":flutter_kernel_tools",
         ":flutter_test_common",
@@ -1982,6 +1987,7 @@ bzl_library(
     srcs = ["flutter_test_common.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":constants",
         "@bazel_skylib//rules:common_settings",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
@@ -2261,6 +2267,7 @@ bzl_library(
     srcs = ["plugin_registrant.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":constants",
         ":plugin_federation",
     ],
 )
@@ -2415,6 +2422,7 @@ bzl_library(
     name = "web_stubs",
     srcs = ["web_stubs.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":constants"],
 )
 
 bzl_library(

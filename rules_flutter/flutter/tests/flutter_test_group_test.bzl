@@ -135,6 +135,28 @@ _group_kmods_test = analysistest.make(
     attrs = {"expected": attr.string_list(mandatory = True)},
 )
 
+def _group_texts_impl(ctx):
+    env = analysistest.begin(ctx)
+    links = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernelLink"]
+    asserts.equals(env, 1, len(links), "a group links one kernel")
+    asserts.equals(
+        env,
+        ctx.attr.embed_test_sources,
+        any([f.basename.endswith(".texts") for a in links for f in a.inputs.to_list()]),
+        "the group's link takes the text of its modules only with //flutter:embed_test_sources",
+    )
+    return analysistest.end(env)
+
+_group_texts_test = analysistest.make(
+    _group_texts_impl,
+    attrs = {"embed_test_sources": attr.bool(default = False)},
+)
+_group_embed_texts_test = analysistest.make(
+    _group_texts_impl,
+    attrs = {"embed_test_sources": attr.bool(default = True)},
+    config_settings = {str(Label("//flutter:embed_test_sources")): True},
+)
+
 def _group_data_runfiles_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -431,6 +453,10 @@ def flutter_test_group_test_suite(name):
     _single_test_unchanged_test(name = name + "_single_test_unchanged", target_under_test = ":ftg_a")
     _suite_info_clean_test(name = name + "_suite_info_clean", target_under_test = ":ftg_a")
 
+    grp("ftg_tracked_grp", [":ftg_tracked"])
+    _group_texts_test(name = name + "_no_texts", target_under_test = ":ftg_tracked_grp", target_compatible_with = _POSIX_ONLY)
+    _group_embed_texts_test(name = name + "_embed_test_sources", target_under_test = ":ftg_tracked_grp", target_compatible_with = _POSIX_ONLY)
+
     grp("ftg_shared_srcs", [":ftg_s0", ":ftg_s1", ":ftg_s2"])
     _group_kmods_test(
         name = name + "_shared_srcs",
@@ -483,6 +509,8 @@ def flutter_test_group_test_suite(name):
     test_names = [
         ":" + name + "_accepts",
         ":" + name + "_defines",
+        ":" + name + "_no_texts",
+        ":" + name + "_embed_test_sources",
         ":" + name + "_single_test_unchanged",
         ":" + name + "_suite_info_clean",
         ":" + name + "_shared_srcs",

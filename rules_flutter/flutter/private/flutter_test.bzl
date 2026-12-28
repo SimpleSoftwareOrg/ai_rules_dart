@@ -709,6 +709,13 @@ _TEST_ATTRS["_test_snapshot"] = attr.label(
     providers = [BuildSettingInfo],
 )
 
+_TEST_ATTRS["_embed_test_sources"] = attr.label(
+    doc = "The //flutter:embed_test_sources build setting: whether a test's " +
+          "kernel holds the source text of its dependencies.",
+    default = Label("//flutter:embed_test_sources"),
+    providers = [BuildSettingInfo],
+)
+
 _TEST_ATTRS["_flutter_test_part"] = attr.label(
     doc = "The //flutter:flutter_test_part build setting: whether `flutter_test` " +
           "splits the shared part of its largest direct (or else inherited) " +

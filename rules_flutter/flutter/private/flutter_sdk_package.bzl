@@ -15,20 +15,95 @@ Omitting it is not neutral: `package_config.json` reads a missing
 """
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_version", "make_spoke_env_keys_bzl", "scan_lib_env_keys")
+load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_version", "make_spoke_env_keys_bzl", "merge_file_env_keys", "needs_other_files", "scan_lib_env_files")
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint", "yaml_to_json")
 load("//flutter/private:artifact_urls.bzl", "flutter_source_tarball_url", "require_sha256", "source_strip_prefix")
+load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_pub_package_helpers.bzl", "NO_LIBRARY_DIGESTS_PACKAGE")
 load("//flutter/private:flutter_sky_engine_repo.bzl", "list_local_files")
 load("//flutter/private:local_sdk.bzl", "link_local_dir", "link_local_file", "resolve_local_sdk_root")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
+load("//flutter/private:versions.bzl", "FLUTTER_SDK_ARCHIVES")
 
-visibility(["//flutter/..."])
+visibility(["//flutter/...", "//tools/module_pack_fixture"])
 
-def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_keys = False, library_digests = True):
+def app_env_libraries(files, read):
+    """The libraries of a package that read an app's flavor or version.
+
+    They become a target of their own, so that another flavor or version
+    compiles them again and not the whole package. That takes libraries which
+    stand alone: one that needs another file of the package would need the
+    target that depends on it.
+
+    Args:
+        files: What `scan_lib_env_files` returns.
+        read: A function from a path of `files` to the text of the file.
+
+    Returns:
+        `struct(srcs, env_keys, problem)`: the sorted paths and the keys they
+        read, or no path and why the package cannot be divided. `problem` is
+        empty when no library reads the flavor or version.
+    """
+    srcs = []
+    for path, keys in sorted(files.items()):
+        if "*" in keys:
+            problem = "%s reads the environment by a key that is not written out" % path
+        elif not [key for key in keys if key in APP_ENV_KEYS]:
+            continue
+        elif needs_other_files(read(path)):
+            problem = "%s reads %s and has an import, an export or a part" % (path, " and ".join(keys))
+        else:
+            srcs.append(path)
+            continue
+        return struct(srcs = [], env_keys = [], problem = problem)
+    return struct(srcs = srcs, env_keys = merge_file_env_keys({path: files[path] for path in srcs}), problem = "")
+
+def undivided_error(name, version, app_env):
+    """Why a listed Flutter version is refused, or None.
+
+    Args:
+        name: The repository's name.
+        version: The Flutter version.
+        app_env: What `app_env_libraries` returns for its `package:flutter`.
+
+    Returns:
+        The message, or None when the package can be divided.
+    """
+    if app_env.srcs:
+        return None
+    return ("%s: package:flutter of Flutter %s cannot be divided into what reads an app's flavor and version and what does not: %s. " +
+            "Every flavor and version would compile all of it again. See `app_env_libraries` in flutter_sdk_package.bzl.") % (
+        name,
+        version,
+        app_env.problem or "no library reads " + ", ".join(APP_ENV_KEYS),
+    )
+
+def divide_flutter(repository_ctx, env_files, refuse = fail):
+    """What `app_env_libraries` returns for the SDK's `package:flutter`; a listed version must be divided.
+
+    These rules know the source of a version they list. Any other SDK (a local
+    one, a `flutter.version`) keeps one target when it cannot be divided, and
+    `warn_of_whole_flutter` tells the application.
+
+    Args:
+        repository_ctx: The repository context.
+        env_files: What `scan_lib_env_files` returns.
+        refuse: `fail`, replaceable for tests.
+
+    Returns:
+        What `app_env_libraries` returns.
+    """
+    app_env = app_env_libraries(env_files, lambda path: repository_ctx.read(path, watch = "no"))
+    version = repository_ctx.attr.flutter_version
+    error = undivided_error(repository_ctx.name, version, app_env)
+    if error and version in FLUTTER_SDK_ARCHIVES:
+        refuse(error)
+    return app_env
+
+def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_keys = False, library_digests = True, app_env = None):
     """Generate BUILD content for a Flutter SDK spoke.
 
     The "flutter" package uses flutter_library (not dart_library) so that
@@ -64,6 +139,9 @@ def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_k
         library_digests: When False, emit
             `package(features = ["-_rules_dart_library_digests"])` so the
             package declares no per-library digest files.
+        app_env: What `app_env_libraries` returns, for `flutter` only. With
+            sources, they are the target `flutter_app_env`, private to the
+            package, and `flutter` holds the others.
 
     Returns:
         BUILD.bazel content as a string.
@@ -79,13 +157,33 @@ def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_k
     package_block = "" if library_digests else NO_LIBRARY_DIGESTS_PACKAGE
 
     if name == "flutter":
+        srcs_block = '    srcs = glob(["lib/**/*.dart"]),\n'
+        app_env_block = ""
+        if app_env != None and app_env.srcs:
+            srcs_list = "[\n%s    ]" % "".join(['        "%s",\n' % src for src in app_env.srcs])
+            srcs_block = '    package_part = ":flutter_app_env",\n    srcs = glob(\n        ["lib/**/*.dart"],\n        exclude = %s,\n    ),\n' % srcs_list.replace("\n", "\n    ")
+            deps_block = '    deps = [":flutter_app_env"]%s,\n' % (" + " + deps_block.strip()[len("deps = "):-1] if deps else "")
+            app_env_block = """\
+# The libraries that read an app's flavor and version, apart from the others so
+# that another flavor or version does not compile those again.
+flutter_library(
+    name = "flutter_app_env",
+    srcs = {srcs},
+    package_name = "flutter",
+    language_version = "{language_version}",
+    env_keys = {env_keys},
+    visibility = ["//visibility:private"],
+)
+
+""".format(srcs = srcs_list, language_version = language_version, env_keys = json.encode(app_env.env_keys))
+        elif app_env != None and app_env.problem:
+            app_env_block = "# One target, so every flavor and version compiles all of it again:\n# %s.\n" % app_env.problem
         return hub_load + env_keys_load + """\
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
 
-{package_block}flutter_library(
+{package_block}{app_env}flutter_library(
     name = "{name}",
-    srcs = glob(["lib/**/*.dart"]),
-    resources = glob(
+{srcs}    resources = glob(
         ["lib/**"],
         exclude = ["lib/**/*.dart"],
         allow_empty = True,
@@ -97,7 +195,9 @@ load("@rules_flutter//flutter:defs.bzl", "flutter_library")
 )
 """.format(
             package_block = package_block,
+            app_env = app_env_block,
             name = name,
+            srcs = srcs_block,
             deps = deps_block,
             language_version = language_version,
             env_keys = env_keys_block,
@@ -222,7 +322,9 @@ def _flutter_sdk_package_impl(repository_ctx):
             pubspec_sdk_constraint(pubspec),
         )
 
-    own_env_keys = scan_lib_env_keys(repository_ctx)
+    env_files = scan_lib_env_files(repository_ctx)
+    own_env_keys = merge_file_env_keys(env_files)
+    app_env = divide_flutter(repository_ctx, env_files) if package_name == "flutter" else None
     dep_env_labels = None
     if repository_ctx.attr.hub_packages != None:
         hub_pkgs = {
@@ -245,6 +347,7 @@ def _flutter_sdk_package_impl(repository_ctx):
         hub_name = repository_ctx.attr.hub_name,
         env_keys = True,
         library_digests = False,
+        app_env = app_env,
     ))
 
     return download_mode_metadata(repository_ctx)
@@ -255,7 +358,8 @@ flutter_sdk_package = repository_rule(
     attrs = {
         "flutter_version": attr.string(
             doc = "Flutter SDK version, for error messages. Empty means a local " +
-                  "SDK (with `local_path`).",
+                  "SDK (with `local_path`). `package:flutter` of a version these " +
+                  "rules list must be divisible (`divide_flutter`).",
             default = "",
         ),
         "package_name": attr.string(

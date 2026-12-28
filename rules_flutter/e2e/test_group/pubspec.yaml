@@ -2,7 +2,8 @@ name: test_group_e2e
 publish_to: none
 
 environment:
-  sdk: ^3.13.0
+  # Older than the syntax of the Dart files the rules generate for a test, which must not matter.
+  sdk: ">=3.0.0 <4.0.0"
 
 dependencies:
   flutter:
