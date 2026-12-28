@@ -1,6 +1,6 @@
 /// Verifies the macOS .app bundle produced by the multi-window example has the
 /// expected structure: two-window runner with FlutterEngineGroup,
-/// App.framework, FlutterMacOS.framework, and correct ObjC class symbols.
+/// App.framework, FlutterMacOS.framework, and the ObjC classes by name.
 ///
 /// rules_apple outputs a .zip — we extract it to a temp dir and verify.
 library;
@@ -176,21 +176,28 @@ void main() {
       (stdout) => stdout == 'Planner',
     );
 
-    // --- ObjC class symbols in runner binary (single nm invocation) ---
+    // --- ObjC classes in runner binary ---
+    // Their names, not their symbols: `-c opt` strips the symbols.
 
     {
-      final nmResult = Process.runSync('nm', ['-gU', runnerBinary]);
-      if (nmResult.exitCode != 0) {
-        stderr.writeln('FAIL: nm -gU failed: ${nmResult.stderr}');
+      final names = Process.runSync('otool', [
+        '-v',
+        '-s',
+        '__TEXT',
+        '__objc_classname',
+        runnerBinary,
+      ]);
+      if (names.exitCode != 0) {
+        stderr.writeln('FAIL: otool -s failed: ${names.stderr}');
         failed = true;
       } else {
-        final symbols = nmResult.stdout.toString();
+        final classes = names.stdout.toString();
         for (final sym in ['AppDelegate', 'TasksWindow', 'CalendarWindow']) {
-          if (!symbols.contains(sym)) {
+          if (!classes.contains(sym)) {
             stderr.writeln('FAIL: Runner binary missing ObjC class $sym');
             failed = true;
           } else {
-            print('OK: Runner binary exports $sym ObjC class');
+            print('OK: Runner binary has ObjC class $sym');
           }
         }
       }
