@@ -208,7 +208,7 @@ jobs:
           {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","simulator":true,"flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
-          {"tier":"nightly","name":"ios_spm_model, a device in release and Flutter 3.50.1 (e2e_nightly.yaml)","named":" ios_spm_model_nightly ","generic":"","timeout":75},
+          {"tier":"nightly","name":"ios_spm_model, a device in release and Flutter 3.50.1 (e2e_nightly.yaml), ios_pods for a device on Flutter 3.50.1","named":" ios_spm_model_nightly ios_pods_device_3_50 ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_mixed, Flutter 3.47.7 (pods and SwiftPM in one app)","flutter":"3.47.7","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_mixed, Flutter 3.50.4 (pods and SwiftPM in one app)","flutter":"3.50.4","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
@@ -723,6 +723,11 @@ jobs:
       - name: Run e2e/ios_spm_model (e2e_nightly.yaml)
         if: ${{ !cancelled() && contains(matrix.named, ' ios_spm_model_nightly ') }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --spec=e2e/ios_spm_model/e2e_nightly.yaml --bazel=bazel
+      # The ios_pods leg on this line stops at the simulator. The first command puts the workspace on 3.50.1.
+      - name: Build e2e/ios_pods for a device on Flutter 3.50.1
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_pods_device_3_50 ') }}
+        run: |
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_pods --bazel=bazel "--command=Flutter 3.50.1, the app and every pod analyse against the host's Xcode" "--command=Flutter 3.50.1, the unsigned device app builds in release" "--command=Flutter 3.50.1, the unsigned device app builds in profile"
       # One app with a plugin from SwiftPM packages and one from pods. Nightly: 22 min on a hosted runner,
       # and each half has its per-merge leg (`swiftpm`, `ios_pods`).
       - name: Run e2e/ios_mixed

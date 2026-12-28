@@ -234,7 +234,6 @@ jobs:
   # - e2e/pub_lock_scc: lockfile cycles, logic only.
   # - e2e/pub_lock_upgrade: version-conflict upgrade, logic only.
   # - e2e/pub_workspace: pub workspace resolution, logic only.
-  # - e2e/smoke: consumer smoke incl. web; e2e/hello_world is the macOS smoke.
   # - e2e/web_app: web (dart2js/wasm) output, host-independent.
   # Each folder runs under its own Bazel server (`--output_base` under
   # RUNNER_TEMP): the folders otherwise share the output base setup-bazel

@@ -1953,7 +1953,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line, specs]
+        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line, build_hooks, version_all]
     env:
       DISK_CACHE_DIR: D:/_bazel-disk
     steps:
@@ -2051,16 +2051,20 @@ jobs:
           MSYS2_ARG_CONV_EXCL: "*"
           TARGETS: //... except filter('android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)
         run: *hello-world-part
-      # The commands of e2e.yaml files for Windows that no other leg runs (ci_parts_test.py, `unrun`).
-      - name: Run e2e/build_hooks, e2e/version_all, e2e/windows_example
-        if: ${{ !cancelled() && matrix.leg == 'specs' }}
+      # The commands of e2e.yaml files for Windows that no other leg runs (ci_parts_test.py, `unrun`). Two legs: as one it
+      # took 23 min cold, the longest job of a merge group.
+      - name: Run e2e/build_hooks
+        if: ${{ !cancelled() && matrix.leg == 'build_hooks' }}
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
+      - name: Run e2e/version_all, e2e/windows_example
+        if: ${{ !cancelled() && matrix.leg == 'version_all' }}
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: |
           status=0
-          for ws in build_hooks version_all; do
-            .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace="e2e/$ws" --bazel=bazel || status=1
-          done
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/version_all --bazel=bazel || status=1
           .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/windows_example --bazel=bazel "--command=each Windows app prints the beta notice" "--command=the beta notice turns off" "--command=a generated registrant registers the plugin that the committed one lacks" || status=1
           exit "$status"
       # The registrant check and the beta notice on Windows (#445). `//stale_registrant:app`

@@ -26,8 +26,10 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
            The same holds for the steps of a job whose `TARGETS` is such a query.
   unrun    every command of every e2e*.yaml runs on each system that its `os` names, or on one when it names none:
            a job that gates or runs nightly calls the e2e runner for it, or has a step in that folder that holds all
-           targets and flags of the command. The rest stands in `unrun` with a reason, and leaves it once it runs.
-           What this script cannot read counts as not run.
+           targets and flags of the command. A job or a leg that starts only on request does not count. The rest stands
+           in `unrun` with a reason, and leaves it once it runs. What this script cannot read counts as not run: the
+           runner behind another script, or a loop over a shell variable. It does not see whether a step can fail
+           (`continue-on-error`, `|| true`), nor whether it expects what the e2e.yaml expects.
 Offline; needs PyYAML (the matrices use YAML anchors).
 """
 import json
@@ -39,6 +41,7 @@ import sys
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+HERE = ".github/workflows/ci_parts_test.py"
 # The only name of such a file: the pre-commit hook of this test runs when one changes.
 PATTERN_FILE = "test_targets.txt"
 
@@ -136,7 +139,7 @@ WORKFLOWS = {
         "unrun": {
             ("e2e/hello_world", "macos"): (2, "they need the commands before them, of which the leg hello_world runs a part; they run on Linux"),
             ("e2e/ios_path_plugin", "macos"): (4, "the stages of its legs build and start the same apps with other flags"),
-            ("e2e/ios_pods", "macos"): (10, "the stages of its legs build and start the same apps with other flags; the refusal runs on Linux"),
+            ("e2e/ios_pods", "macos"): (7, "the stages of its legs build and start the same apps with other flags; the refusal runs on Linux"),
         },
         "folders": {"e2e-linux-android": (None, None), "e2e-linux-small": (None, None)},
         "elsewhere": {
@@ -274,8 +277,9 @@ def leg_problems(jobs):
     return out
 
 
-def may_run(condition, entry):
-    """Whether a step with this `if` can run for an entry of the matrix. What it asks about anything else may be true."""
+def may_run(condition, entry, event=""):
+    """Whether a job or a step with this `if` can run for an entry of the matrix, and on this event, which has no inputs.
+    What it asks about anything else may be true."""
     text = re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(condition), flags=re.S)
 
     def known(m):
@@ -284,10 +288,18 @@ def may_run(condition, entry):
         return str(have.startswith(word) if m.group("starts") else (have == word) == (m.group("op") == "=="))
 
     text = re.sub(r"(?P<starts>startsWith\()?matrix\.(?P<key>\w+) *(?:,|(?P<op>[!=]=)) *'(?P<word>[^']*)'(?(starts)\))", known, text)
-    text = re.sub(r"[\w.-]+\([^()]*\)|[\w.-]+ *[!=]= *(?:'[^']*'|[\w.-]+)|\b(?!True\b|False\b)[A-Za-z][\w.-]*", "True", text)
-    text = re.sub(r"! *True", "True", text).replace("&&", " and ").replace("||", " or ")
+    if event:
+        text = re.sub(r"github\.event_name *([!=]=) *'([^']*)'", lambda m: str((m[2] == event) == (m[1] == "==")), text)
+        text = re.sub(r"\binputs\.\w+ *([!=]=) *('[^']*'|true|false)", lambda m: str((m[2] in ("''", "false")) == (m[1] == "==")), text)
+        text = re.sub(r"\binputs\.\w+", "False", text)
+    before = None
+    while text != before:  # a call inside a call
+        before, text = text, re.sub(r"[\w.-]+\((?:[^()']|'[^']*')*\)", "Maybe", text)
+    text = re.sub(r"[\w.-]+ *(?:[!=]=|[<>]=?) *(?:'[^']*'|[\w.-]+)|\b(?!True\b|False\b)[A-Za-z][\w.-]*", "Maybe", text)
+    text = re.sub(r"! *(True|False|Maybe)", lambda m: {"True": "False", "False": "True", "Maybe": "Maybe"}[m[1]], text)
+    text = text.replace("Maybe", "True").replace("&&", " and ").replace("||", " or ")
     if not re.fullmatch(r"(True|False|and|or|[()\s])*", text):
-        raise ValueError(f"ci_parts_test.py cannot read the condition {condition!r}")
+        raise ValueError(f"cannot read the condition {condition!r}: write it with ==, !=, &&, || and calls, or teach it to may_run() in {HERE}")
     return eval(text.strip() or "True")  # noqa: S307 (only True, False, and, or, parentheses)
 
 
@@ -491,20 +503,24 @@ def system_of(job, entry):
 
 
 def entries_of(job, text):
-    """The entries of the job's matrix. A matrix made by an expression has the lines `{"tier": ...}` of the workflow."""
+    """The entries of the job's matrix. A matrix made by an expression has the lines `{"tier": ...}` of the workflow, less
+    the tier `extra`, which starts only on request."""
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     if isinstance(matrix, str):
-        return [json.loads(x.strip().rstrip(",")) for x in text.splitlines() if x.strip().startswith('{"tier"')]
+        lines = [json.loads(x.strip().rstrip(",")) for x in text.splitlines() if x.strip().startswith('{"tier"')]
+        return [x for x in lines if x["tier"] != "extra"]
     return (matrix.get("include") or []) + [{k: v} for k, vs in matrix.items() if k != "include" and isinstance(vs, list) for v in vs] or [{}]
 
 
-def steps_of(jobs, text, skip):
-    """(system, matrix entry, step, its commands) for each step with `run` that an entry of a matrix can reach"""
+def steps_of(jobs, text, skip, events):
+    """(system, matrix entry, step, its commands) for each step with `run` that an entry of a matrix reaches on an event"""
     for name, job in jobs.items():
         for entry in entries_of(job, text) if name not in skip else []:
             for step in job.get("steps", []):
                 named = re.search(r"contains\(matrix\.named, '([^']*)'\)", str(step.get("if", "")))
-                if "run" not in step or (named and named.group(1) not in entry.get("named", "")) or not may_run(step.get("if", ""), entry):
+                if "run" not in step or (named and named.group(1) not in entry.get("named", "")):
+                    continue
+                if not any(may_run(job.get("if", ""), entry, e) and may_run(step.get("if", ""), entry, e) for e in events):
                     continue
                 run = re.sub(r"\$\{\{ *matrix\.(\w+) *\}\}", lambda m, e=entry: str(e.get(m.group(1), "")), step["run"])
                 lines = [x for x in run.replace("\\\n", " ").splitlines() if not x.lstrip().startswith("#")]
@@ -568,10 +584,18 @@ def unrun_reasons(left, reasons):
         for command, system in commands:
             count.setdefault((folder, system), []).append(command)
     for key, commands in sorted(count.items(), key=str):
-        if reasons.get(key, (0,))[0] != len(commands):
-            where = f"on {key[1]}" if key[1] else "on any system"
-            out.append(f"{key[0]}/e2e.yaml: no workflow runs {len(commands)} commands {where}, and `unrun` has {reasons.get(key, (0,))[0]}: {'; '.join(sorted(commands))}")
-    return out + [f"unrun: a workflow runs all of {key[0]} on {key[1]} now, take it out" for key in reasons if key not in count]
+        folder, system = key
+        listed = reasons.get(key, (0,))[0]
+        where = f"on {system}" if system else "on any system"
+        if listed > len(commands):
+            out.append(f"{folder}/e2e.yaml: `unrun` in {HERE} has {listed} commands {where}, {len(commands)} are left: correct the number")
+        elif listed < len(commands):
+            out.append(
+                f"{folder}/e2e.yaml: no workflow step that this check can read runs {len(commands)} command(s) {where}, and {listed} of them have a reason: {'; '.join(sorted(commands))}. "
+                f"Start them with the e2e runner in a job {where} that runs in the queue, on main or nightly: copy a step with `--workspace=` from there, set it to {folder}, and name single commands with \"--command=<name>\". "
+                f"If that is not possible, say why in `unrun` in {HERE}"
+            )
+    return out + [f"{key[0]}/e2e.yaml: a workflow runs all of it on {key[1]} now, take its line out of `unrun` in {HERE}" for key in reasons if key not in count]
 
 
 def pattern_file_problems(jobs):
@@ -610,7 +634,10 @@ def check(name, conf):
     calls, by_hand = {}, []
     for file, skip in ((name, conf["not_needed"]), (name.replace("-ci", "-full"), {})):
         text = (ROOT / ".github" / "workflows" / file).read_text(encoding="utf-8")
-        more, hand = ran(steps_of(yaml.safe_load(text)["jobs"], text, skip))
+        workflow = yaml.safe_load(text)
+        # YAML reads the key `on` as true.
+        events = set(workflow[True]) - {"workflow_dispatch", "workflow_call"}
+        more, hand = ran(steps_of(workflow["jobs"], text, skip, events))
         by_hand += hand
         for key, value in more.items():
             calls.setdefault(key, []).extend(value)
@@ -697,12 +724,12 @@ def selftest():
     def half_steps(*starts):
         return {"j": {"steps": [{"env": {"TARGETS": f"{start}filter('a', //...) except {MANUAL}"}} for start in starts]}}
 
-    def left(run, on="ubuntu-latest", matrix="", os=("linux",), **step):
+    def left(run, on="ubuntu-latest", matrix="", os=("linux",), when="", **step):
         """What is left of a spec with one command after a job with one step"""
-        job = {"runs-on": on, "strategy": {"matrix": matrix}, "steps": [{"run": run, **step}]}
+        job = {"runs-on": on, "if": when, "strategy": {"matrix": matrix}, "steps": [{"run": run, **step}]}
         spec = {"commands": [{"name": "t", "run": "bazel test -c opt //:t", **({"os": list(os)} if os else {})}]}
-        lines = '          {"tier":"nightly","named":" w ","specs":"v w","generic":"w:all"},'
-        return unrun(spec, "e2e/w", "e2e.yaml", *ran(steps_of({"j": job, "off": job}, lines, {"off"} if on else {"j", "off"})))
+        lines = '          {"tier":"nightly","named":" w ","specs":"v w","generic":"w:all"},\n          {"tier":"extra","named":" z "}'
+        return unrun(spec, "e2e/w", "e2e.yaml", *ran(steps_of({"j": job, "off": job}, lines, {"off"} if on else {"j", "off"}, ["push", "schedule"])))
 
     call = "bazel run //e2e_runner -- --workspace=e2e/w --bazel=bazel"
     here = {"working-directory": "e2e/w"}
@@ -782,6 +809,16 @@ def selftest():
         ("a call for other folders", left(call.replace("e2e/w", '"../$1"'), matrix={"include": [{"folders": "e2e/v"}]}), False),
         ("a call in a loop", left("for ws in ${{ matrix.specs }}; do\n" + call.replace("w ", "$ws "), on="macos-latest", matrix="${{ x }}", os=("macos",)), True),
         ("a leg that is not there", left(call, on="macos-latest", matrix="${{ x }}", os=("macos",), **{"if": "contains(matrix.named, ' x ')"}), False),
+        ("a leg that starts only on request", left(call, on="macos-latest", matrix="${{ x }}", os=("macos",), **{"if": "contains(matrix.named, ' z ')"}), False),
+        ("a job for every push", left(call, when="(github.event_name != 'pull_request' && needs.c.outputs.d == 'true') && !contains(fromJSON(needs.c.outputs.skip || '[]'), 'j')"), True),
+        ("a nightly job", left(call, when="inputs.legs != 'mac' && !inputs.mac && (inputs.legs == '' || inputs.all) && github.event_name == 'schedule'"), True),
+        ("a job that starts only on request", left(call, when="github.event_name == 'workflow_dispatch'"), False),
+        ("a job that needs an input", left(call, when="needs.c.outputs.n != '0' && inputs.mac"), False),
+        ("a job that needs an input of a value", left(call, when="inputs.legs == 'all'"), False),
+        ("a step that starts only on request", left(call, **{"if": "github.event_name == 'workflow_dispatch'"}), False),
+        ("a job and a step for two events", left(call, when="github.event_name == 'push'", **{"if": "github.event_name != 'push'"}), False),
+        ("a step for every other leg", left(call, matrix={"include": [{"leg": "a"}]}, **{"if": "!startsWith(matrix.leg, 'a')"}), False),
+        ("a number", left(call, matrix={"include": [{"leg": "a"}]}, **{"if": "strategy.job-index > 0"}), True),
         ("a step by hand", left("bazel --x test //:t -c opt", **here), True),
         ("a step by hand without a flag", left("bazel test //:t", **here), False),
         ("a step by hand elsewhere", left("bazel test -c opt //:t"), False),
@@ -796,7 +833,10 @@ def selftest():
 def main():
     fails = selftest()
     for name, conf in WORKFLOWS.items():
-        fails += [f"{name}: {p}" for p in check(name, conf)]
+        try:
+            fails += [f"{name}: {p}" for p in check(name, conf)]
+        except ValueError as error:
+            fails.append(f"{name}: {error}")
     if fails:
         print("\n".join("FAIL " + f for f in fails))
         return 1
