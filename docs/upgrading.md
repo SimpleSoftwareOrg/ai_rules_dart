@@ -69,6 +69,36 @@ find nothing any more, and `pkill -x Runner` ends every app whose program has th
 An `executable_name` with such a letter is now an error of the build. An app extension or a watch app of
 your own has the same fault: give it a plain `executable_name` too.
 
+### Unreleased: A `flutter_test_group` fails when a file loads a font or creates a binding it cannot share (rules_flutter)
+
+**Who is affected:** workspaces that use the experimental `flutter_test_group`. A group that passes today can
+fail after the update, also when none of its tests is wrong, if one of its files
+
+- loads a font in its `main()`, a test, `setUp` or `setUpAll`;
+- creates a widget binding in a test, `setUp` or `setUpAll`, such as
+  `setUpAll(TestWidgetsFlutterBinding.ensureInitialized)`, and no `main()` and no `flutter_test_config.dart`
+  creates one;
+- creates a binding of another class than `AutomatedTestWidgetsFlutterBinding` in its `main()`, most often with
+  `WidgetsFlutterBinding.ensureInitialized()`.
+
+A single `flutter_test` does not change.
+
+**Before:** the font or the binding stayed for the files after it, so a test could pass in a group and fail alone.
+
+**After:** the group fails, and the message names the file and says what to do.
+
+**What to do:**
+
+- A font: load it in `flutter_test_config.dart` before `testMain()`.
+- A binding: make this the first line of `main()` in the file, and in every other file that creates one:
+
+  ```dart
+  TestWidgetsFlutterBinding.ensureInitialized();
+  ```
+
+  A file that needs a binding class of its own: create it in `flutter_test_config.dart`.
+- Or take the file out of the group.
+
 ### Unreleased: A build without `-c` can be a debug build, and which rules of your own see it (rules_flutter)
 
 **Who is affected:** workspaces that decide something by the compilation mode themselves. Nothing changes

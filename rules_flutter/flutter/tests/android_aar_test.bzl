@@ -282,13 +282,13 @@ def _declare_engine_tests(name):
     _profile_engine_test(
         name = name + "_engine_profile_arm64",
         target_under_test = ":_aar_default",
-        engines = ["flutter_android_engine_arm64"],
+        engines = ["flutter_android_engine_arm64_profile"],
         size = "small",
     )
     _profile_engine_test(
         name = name + "_engine_profile_x64",
         target_under_test = ":_aar_x64",
-        engines = ["flutter_android_engine_x64"],
+        engines = ["flutter_android_engine_x64_profile"],
         size = "small",
     )
 

@@ -388,7 +388,7 @@ void main() {
           ),
         ),
       );
-      expect(workspace.listSync().single.path, bundle.path);
+      expect(workspace.listSync().single.uri, bundle.uri);
     });
 
     test('--dry-run prints plan and writes nothing to disk', () {

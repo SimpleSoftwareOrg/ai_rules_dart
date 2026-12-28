@@ -46,6 +46,8 @@ void main() {
           'linux-arm64-profile/linux-arm64-flutter-gtk.zip',
           'windows-x64-profile/windows-x64-flutter.zip',
           'ios-profile/artifacts.zip',
+          'android-arm64-profile/artifacts.zip',
+          'android-x64-profile/artifacts.zip',
           'android-arm64-profile/linux-x64.zip',
           'android-x64-profile/windows-x64.zip',
           'android-arm-profile/linux-x64.zip',

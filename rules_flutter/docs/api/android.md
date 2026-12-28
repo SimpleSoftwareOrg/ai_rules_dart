@@ -59,7 +59,8 @@ and an empty `classes.jar`. No Gradle and no host tool is involved.
 Output groups:
 - `engine_maven`: the pinned engine `flutter.jar` for `android_abi` (the Java
   embedding classes and `libflutter.so`), from the `flutter_android_engine_<abi>`
-  repository and its sha256 pin.
+  repository, in a profile build `flutter_android_engine_<abi>_profile`, and its
+  sha256 pin.
 
 Always a release build, whatever `-c` says, or a profile build with
 `--@rules_flutter//flutter:profile`: there is no debug AAR. So `bazel build //...` compiles the

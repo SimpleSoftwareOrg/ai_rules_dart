@@ -157,7 +157,22 @@ def flutter_source_sha256(flutter_version, versions = None):
         ))
     return table[flutter_version].source_sha256
 
-def flutter_artifact_sha256(flutter_version, artifact_path, checksums = None):
+def missing_artifact_sha256_message(flutter_version, artifact_path):
+    """The error for an engine artifact without a recorded sha256."""
+    return (
+        "No sha256 recorded for {path} in Flutter {v}, so the download " +
+        "cannot be verified and will not be fetched.\n" +
+        "Add it to ARTIFACT_CHECKSUMS in flutter/private/versions.bzl " +
+        "under \"{v}\" (or, when {v} is a custom flutter.version " +
+        "registration, to that tag's artifact_sha256 in the root " +
+        "module). `bazel run //tools/update_flutter_version -- {v}` " +
+        "downloads each artifact and prints its sha256."
+    ).format(
+        path = artifact_path,
+        v = flutter_version,
+    )
+
+def flutter_artifact_sha256(flutter_version, artifact_path, checksums = None, required = True):
     """Returns the recorded sha256 of one engine artifact.
 
     Every download of an engine artifact goes through this function, so a
@@ -171,29 +186,19 @@ def flutter_artifact_sha256(flutter_version, artifact_path, checksums = None):
             built by a helper in //flutter/private:artifact_urls.bzl
             (e.g. "android-arm64-release/artifacts.zip").
         checksums: Optional checksum table override for testing.
+        required: `False` returns "" for a missing entry. For an artifact added
+            after custom releases were registered without it: building the
+            artifact then fails with `missing_artifact_sha256_message`, not
+            every build or query of that workspace.
 
     Returns:
         The 64-character hex sha256 string.
     """
     table = ARTIFACT_CHECKSUMS if checksums == None else checksums
-    if (
-        flutter_version not in table or
-        artifact_path not in table[flutter_version] or
-        not table[flutter_version][artifact_path]
-    ):
-        fail((
-            "No sha256 recorded for {path} in Flutter {v}, so the download " +
-            "cannot be verified and will not be fetched.\n" +
-            "Add it to ARTIFACT_CHECKSUMS in flutter/private/versions.bzl " +
-            "under \"{v}\" (or, when {v} is a custom flutter.version " +
-            "registration, to that tag's artifact_sha256 in the root " +
-            "module). `bazel run //tools/update_flutter_version -- {v}` " +
-            "downloads each artifact and prints its sha256."
-        ).format(
-            path = artifact_path,
-            v = flutter_version,
-        ))
-    return table[flutter_version][artifact_path]
+    sha256 = table.get(flutter_version, {}).get(artifact_path, "")
+    if required and not sha256:
+        fail(missing_artifact_sha256_message(flutter_version, artifact_path))
+    return sha256
 
 def merge_custom_versions(custom_tags):
     """Merges root-registered custom versions into the stock version tables.
@@ -462,9 +467,11 @@ ARTIFACT_CHECKSUMS = {
         "ios-release/artifacts.zip": "69d2c232122b01ddd8ea1eadd9234b29c71341413c4ee8865275838df053a6dc",
         "ios-profile/artifacts.zip": "b7391073eb32601043e86a4b59fdcff923d081e4b15087b25f9a67d533cd07d3",
         "ios/artifacts.zip": "c2fcc82982407f07b8f47b101c4db0b3140e4804bb8e11820801abcd6e14d285",
-        # Android engine (the release flutter.jar that `flutter_android_aar` hands out)
+        # Android engine (the flutter.jar that `flutter_android_aar` hands out)
         "android-arm64-release/artifacts.zip": "e1db75a9fd931696628a74b71d732a164de6f7bf514f91b38b8dec7a97909620",
         "android-x64-release/artifacts.zip": "1c5913a1624d4726142d53946e8407c5930f36f8b6ab3083a97cc2e48b3dca15",
+        "android-arm64-profile/artifacts.zip": "7949b3be74a452ccc607a093a5c05911469a0429266f93d7fdaea28d4a5e4046",
+        "android-x64-profile/artifacts.zip": "dfa8f0453862794bd0f4a6e7d9615e8f68e04c2d522a81ab7f13b0ea8324c216",
         # Android cross-compile gen_snapshot (release)
         "android-arm-release/darwin-x64.zip": "792278147dc552d61b2889a57dae3a789d5cfa3ec9765f5113377c963b91bb44",
         "android-arm-release/linux-x64.zip": "424f589da7abca39b1e8e96a11712b31e038d06beab0b40fd4275a0712ab42a6",
@@ -541,9 +548,11 @@ ARTIFACT_CHECKSUMS = {
         "ios-release/artifacts.zip": "5abf16a0a11c722414637b7e0bf448c4bb81cbe648f041786b99a4eec9ce1bed",
         "ios-profile/artifacts.zip": "366fe6293de43dcbe16eba2cea712cf8a33270064b95255c5c32fdc2bd3cd50b",
         "ios/artifacts.zip": "f2f873dfee16597752799fdfacf6b55ab7664da5c0ce734401f818319808174a",
-        # Android engine (the release flutter.jar that `flutter_android_aar` hands out)
+        # Android engine (the flutter.jar that `flutter_android_aar` hands out)
         "android-arm64-release/artifacts.zip": "9c8f4c1b98a898f288c69ff97e93029e87a415f8c981634f974d5fb58c0420e5",
         "android-x64-release/artifacts.zip": "2c81d6b9c7ee647c63230b558f9f3b894be3521e35885e8d9944031426b51b53",
+        "android-arm64-profile/artifacts.zip": "2f6bb4700dbb8393e7e65649dc11c4f62a1e2cd5f16ce952b45b82c3d07ea630",
+        "android-x64-profile/artifacts.zip": "f3c2bbc11629c7e32b14e250057dc9c89143aa014771a8f6c46c5c52495528c5",
         # Android cross-compile gen_snapshot (release)
         "android-arm-release/darwin-x64.zip": "10e533cddd01b05b7db070baaef3404dace1efebe67ef4233c83226ad7bd31eb",
         "android-arm-release/linux-x64.zip": "b6855c518c4768f619c7aa5290b29f21c9fe3d57119770a7343695ae95aaa203",
@@ -620,9 +629,11 @@ ARTIFACT_CHECKSUMS = {
         "ios-release/artifacts.zip": "4d19dd0b70bcdcaa32be0981194b9c42a07bb76fab2ba05f31253b2297281cbb",
         "ios-profile/artifacts.zip": "dc977f6f9080ced2e7f2672f880e8fbb1b1e27d7a01982c611e15843b913f005",
         "ios/artifacts.zip": "9988179d2335df418371a8bb68c4b386dc0a279b6759ea36935da0101d6b9928",
-        # Android engine (the release flutter.jar that `flutter_android_aar` hands out)
+        # Android engine (the flutter.jar that `flutter_android_aar` hands out)
         "android-arm64-release/artifacts.zip": "2aadae8404231c22f3a1e5bf0e0788092dadaff5c63cbb19023fdd418cbe7dcc",
         "android-x64-release/artifacts.zip": "faa4e426b971bc04c709c66471f9200130dc29d3ac9c43bd629ce071bcce4ecd",
+        "android-arm64-profile/artifacts.zip": "8bdd6376c7f56cabce34c11077f1a4cd1fa504ac4df0d6d4a70bfce0fee2bfd6",
+        "android-x64-profile/artifacts.zip": "739b46a4663736cd9058ec07f3e2838313cfa751b00f443efd6ee6cbd458c8c6",
         # Android cross-compile gen_snapshot (release)
         "android-arm-release/darwin-x64.zip": "78a145e2866e52fd17d06e5ee1ea5405dda4a7a8297bc52947fa1e9b654e4dae",
         "android-arm-release/linux-x64.zip": "e0b585369b442906482b9b8e494d072874a1af2dffa2ba66e2975af369475260",
@@ -699,9 +710,11 @@ ARTIFACT_CHECKSUMS = {
         "ios-release/artifacts.zip": "74ae4aafa7dcef5a96d0a7bddd727fb8c2bf73617d45cb01440c5820952cbf43",
         "ios-profile/artifacts.zip": "23ff396ef2f16be8d6f80c49b318fbde5df8dd4166a93da9c61548bf1a250b75",
         "ios/artifacts.zip": "10b01650085f8c8392d131bb426c8ee4d07025bfbd06a2e6e8ba2fe59c58c4e0",
-        # Android engine (the release flutter.jar that `flutter_android_aar` hands out)
+        # Android engine (the flutter.jar that `flutter_android_aar` hands out)
         "android-arm64-release/artifacts.zip": "8f66c3d33d4da133e74912625c201a7ec2f150939646b71a3f1aa84d41e512ae",
         "android-x64-release/artifacts.zip": "5501d422d8773b0e3d27e5b4b127f4303f663ea32bb1f392e66c79d12cac9146",
+        "android-arm64-profile/artifacts.zip": "60f5a38d7c51248576fbb751a72339a1705eeae6035fc55b6f864d8d425a4224",
+        "android-x64-profile/artifacts.zip": "315653fee20c827f6bc414b37d6d6a9ff58a2b92a71fa4d038602365a6df69b1",
         # Android cross-compile gen_snapshot (release)
         "android-arm-release/darwin-x64.zip": "6a382f0dd3da769690ef727c77cd8d97450fd4ae621027270472fbd850fa0a52",
         "android-arm-release/linux-x64.zip": "342db78157fbcfb5be59115160f9b4db47b7415d9bbb60ce7dc540000ae89401",
@@ -778,9 +791,11 @@ ARTIFACT_CHECKSUMS = {
         "ios-release/artifacts.zip": "3e3e5a772ca311074aaca857dba5cc1f253f3568242debcf07840c75b897584f",
         "ios-profile/artifacts.zip": "b6459899c53709470e52315c5ae1aede2363fb694c4de282c6f8c4e769a7ad58",
         "ios/artifacts.zip": "536f7df16f472b13d58354da464b47191b44215660a797d217fe8eaf557a8f58",
-        # Android engine (the release flutter.jar that `flutter_android_aar` hands out)
+        # Android engine (the flutter.jar that `flutter_android_aar` hands out)
         "android-arm64-release/artifacts.zip": "8426a3b6f60ba5b5ba1b9684cbfc131df513ffd79f297e3bb29d33cba62c2b7f",
         "android-x64-release/artifacts.zip": "ccb68395a57aff336eceadd4e3b7ba1b0480cd15c252757d1b5ef0203d43e319",
+        "android-arm64-profile/artifacts.zip": "91201fc9ad5a4bfbecd9873b22bd29ad65d34e6e09627b3802e6f658346145e2",
+        "android-x64-profile/artifacts.zip": "0ab59ef4fd2222015865cc2f122ce1d67d024894a9799dace461b7534bb623a9",
         # Android cross-compile gen_snapshot (release)
         "android-arm-release/darwin-x64.zip": "7d6dbd418fa29d136ae81db00e4d7a62b504d84ba8dab69271486a12d1fab2cd",
         "android-arm-release/linux-x64.zip": "670bfb4c6750a124aa81005c2ea0a8e60b0c29963a71e5ad9e9dc7badc5e7987",
@@ -857,9 +872,11 @@ ARTIFACT_CHECKSUMS = {
         "ios-release/artifacts.zip": "c3dec2d848db415f0c3c58295e44d1e401321de41af2d041a44bae3384786e2e",
         "ios-profile/artifacts.zip": "2f2bc342581ad715ec71f5c22576d559e79f3c472998c3231499cbbd03a57323",
         "ios/artifacts.zip": "490234f00dd42abea1e87665c1f739346ac0044ba576a3bf889bad8cd14119a3",
-        # Android engine (the release flutter.jar that `flutter_android_aar` hands out)
+        # Android engine (the flutter.jar that `flutter_android_aar` hands out)
         "android-arm64-release/artifacts.zip": "a2ccf8fe8f6f8b4617a0edb31975bf3971ceb1a8eb3ae0e130ed1c72cb3e7233",
         "android-x64-release/artifacts.zip": "0ee58470443f0539c03e9ade91b3601234d108b015a0450378aa278f57169a45",
+        "android-arm64-profile/artifacts.zip": "3e81557e90ef1642a52b7b7064804ebbb37a49f2cdd38e773572ef9bc2466171",
+        "android-x64-profile/artifacts.zip": "41763bf73e9a8d82c18a6cf0a250e507c17c4138993e149ec7ba0e7bbfa3a592",
         # Android cross-compile gen_snapshot (release)
         "android-arm-release/darwin-x64.zip": "de558f4194ef364a3b9d38f3b3d652a287c448bff42ae7d28710b993f9bc7021",
         "android-arm-release/linux-x64.zip": "30ff0da363cb77034af35d8d846048c6262abeb9c93151ab1c7978b4dfa9f00a",

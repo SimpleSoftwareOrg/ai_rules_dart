@@ -549,10 +549,8 @@ def _aar_manifest(ctx, android_package):
 _AAR_ABIS = ["arm64-v8a", "x86_64"]
 
 def _aar_engine_jar(android_abi):
-    """Selects the pinned release engine `flutter.jar` for `android_abi`."""
-    if android_abi == "x86_64":
-        return Label("@flutter_android_engine_x64//:flutter.jar")
-    return Label("@flutter_android_engine_arm64//:flutter.jar")
+    """The pinned engine `flutter.jar` for `android_abi`, in the mode of the build."""
+    return Label("//flutter/private:android_engine_jar_" + ("x64" if android_abi == "x86_64" else "arm64"))
 
 def _flutter_android_aar_impl(ctx):
     """Packs the module's AOT library, assets and manifest into `<name>.aar`."""
@@ -604,8 +602,8 @@ def _flutter_android_aar_impl(ctx):
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
 
-    # The engine comes from the pinned `flutter_android_engine_<abi>` repository;
-    # release and profile both use the release flutter.jar.
+    # The engine comes from the pinned `flutter_android_engine_<abi>` repository,
+    # or its `_profile` twin: an engine loads the AOT code of its own mode only.
     return [
         DefaultInfo(files = depset([aar])),
         OutputGroupInfo(engine_maven = depset([ctx.file._engine_jar])),
@@ -649,7 +647,7 @@ and `application` to the matching `//flutter/platforms` target, packages
             cfg = "exec",
         ),
         "_engine_jar": attr.label(
-            doc = "The pinned release engine `flutter.jar` for `android_abi`.",
+            doc = "The pinned engine `flutter.jar` for `android_abi`, release or profile.",
             default = _aar_engine_jar,
             allow_single_file = True,
         ),
@@ -670,7 +668,8 @@ and an empty `classes.jar`. No Gradle and no host tool is involved.
 Output groups:
 - `engine_maven`: the pinned engine `flutter.jar` for `android_abi` (the Java
   embedding classes and `libflutter.so`), from the `flutter_android_engine_<abi>`
-  repository and its sha256 pin.
+  repository, in a profile build `flutter_android_engine_<abi>_profile`, and its
+  sha256 pin.
 
 Always a release build, whatever `-c` says, or a profile build with
 `--@rules_flutter//flutter:profile`: there is no debug AAR. So `bazel build //...` compiles the
