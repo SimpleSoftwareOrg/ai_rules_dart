@@ -2356,6 +2356,9 @@ jobs:
       # default build fails naming the target, the file and the package; the
       # `dart_layering_check` feature turns the check off, and adding the
       # package's target to `deps` satisfies it. See e2e/layering_check/README.md.
+      - name: expected-failure / layering_check — the whole e2e.yaml
+        if: ${{ !cancelled() }}
+        run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/layering_check --bazel=bazel
       - name: expected-failure / layering_check — expect a transitive-only import to fail, and the opt-out and the direct dep to pass
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/layering_check
@@ -2624,6 +2627,9 @@ jobs:
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: expected-failure / analysis_failure — the whole e2e.yaml
+        if: ${{ !cancelled() }}
+        run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/analysis_failure --bazel=bazel
       # Each target in e2e/analysis_failure is expected red under the
       # `dart_analyze` aspect, which its `.bazelrc` applies under `bazel test`.
       # `check` builds one, expects the build to fail, and greps its output
@@ -3053,6 +3059,9 @@ jobs:
           cp bazel-out/_coverage/_coverage_report.dat "$report"
           bazel --max_idle_secs=60 run //:lcov_check -- "$report"
           bazel --max_idle_secs=60 test --test_output=errors //...
+      - name: coverage / e2e/coverage - the whole e2e.yaml
+        if: ${{ !cancelled() }}
+        run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/coverage --bazel=bazel
       - name: coverage / Root workspace - coverage of the runfiles test
         if: ${{ !cancelled() }}
         run: |

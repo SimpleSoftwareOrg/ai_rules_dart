@@ -146,6 +146,7 @@
       "E2E (hello_world android, windows-latest)": {"minutes": 6.7, "only": "main", "job": "e2e-windows", "value": "hello_world android"},
       "E2E (hello_world lockfile, windows-latest)": {"minutes": 4.0, "only": "main", "job": "e2e-windows", "value": "hello_world lockfile"},
       "E2E (windows_example, windows-latest)": {"minutes": 5.0, "only": "main", "job": "e2e-windows", "value": "windows_example"},
+      "E2E (specs, windows-latest)": {"minutes": 20.0, "only": "main", "job": "e2e-windows", "value": "specs"},
       "E2E (other_line, windows-latest)": {"minutes": 6.7, "only": "main", "job": "e2e-windows", "value": "other_line"},
       "E2E (oldest_line, windows-latest)": {"minutes": 5.3, "only": "main", "job": "e2e-windows", "value": "oldest_line"},
       "Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)": {"minutes": 3.7, "job": "quick", "value": ""},

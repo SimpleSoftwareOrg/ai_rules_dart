@@ -352,6 +352,8 @@ jobs:
           #   not the default (Dart 3.14.1), tests, analysis and format check.
           # - e2e/oldest_sdk: the darwin archive of the oldest listed line
           #   (Dart 3.12.2), its module compiler, tests and AOT binary.
+          # - e2e/smoke, e2e/shared_test_part, e2e/suite_host, e2e/web_test:
+          #   the sandboxed build, the test host and headless Chrome on darwin.
           - shard: 2
             parallelism: 3
             folders: |
@@ -362,6 +364,10 @@ jobs:
               e2e/root_sdk_pin
               e2e/other_sdk
               e2e/oldest_sdk
+              e2e/smoke
+              e2e/shared_test_part
+              e2e/suite_host
+              e2e/web_test
             darwin_folders: |
               e2e/ext_exemplar
     steps:

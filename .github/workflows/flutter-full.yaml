@@ -193,7 +193,7 @@ jobs:
           # `workspace:scope` (scope `apple` runs only the workspace's macOS-gated tests,
           # `all` runs //... minus the Android targets, which Linux CI builds); named:
           # workspaces whose own steps run (space padded, the steps test it with
-          # `contains`); flutter and stages: see the Apple model legs; shapes: which of
+          # `contains`); specs: workspaces whose whole e2e.yaml runs; flutter and stages: see the Apple model legs; shapes: which of
           # the ios_pods apps the leg builds, launches and compares (empty: all four; every
           # core and nightly ios_pods leg builds all four).
           # No leg restores or saves a disk cache: the repository's 10 GB cap evicted
@@ -213,10 +213,11 @@ jobs:
           {"tier":"nightly","name":"ios_mixed, Flutter 3.50.4 (pods and SwiftPM in one app)","flutter":"3.50.4","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
-          {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","generic":"drive_ios:all ios_example:all","timeout":150},
-          {"tier":"nightly","name":"ffi_example","named":" ffi_example ","generic":"ffi_example:all","timeout":150},
+          {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","specs":"ios_example","generic":"drive_ios:all","timeout":150},
+          {"tier":"nightly","name":"ffi_example","named":" ffi_example ","specs":"ffi_example","generic":"","timeout":150},
           {"tier":"nightly","name":"ffi_plugin_example","named":"","generic":"ffi_plugin_example:all","timeout":150},
-          {"tier":"nightly","name":"macos_example, multi_window_example","named":" macos_example ","generic":"macos_example:all multi_window_example:all","timeout":150},
+          {"tier":"nightly","name":"macos_example, multi_window_example","named":"","specs":"macos_example","generic":"multi_window_example:all","timeout":150},
+          {"tier":"nightly","name":"specs (shared_test_part, version_all, test_group, cross_compile_example, custom_release, ios_plugin_matrix), Linux apps from a Mac","named":" linux_app_from_macos ","specs":"shared_test_part version_all test_group cross_compile_example custom_release ios_plugin_matrix","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_lock_refusals (both lines)","named":" ios_lock_refusals ","generic":"","timeout":150},
           {"tier":"nightly","name":"integration_ios (simulator test lane)","named":" integration_ios ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_framework, codegen, hello_world on Android","named":" hello_world_android ","generic":"ios_framework:all codegen:apple","timeout":150},
@@ -605,16 +606,28 @@ jobs:
         run: bazel test //:verify_ios_simulator_test --test_output=errors
       # The macOS apps launched, behind `manual` too (they need the GUI session the
       # Mac logs in to, outside the test sandbox): ffi_example's calls into the
-      # library native_sub's own build hook built, and macos_example's
-      # :app_hooks into objective_c's (its own hook) and sqlite3's (#427).
+      # library native_sub's own build hook built. macos_example's are in its spec.
       - name: macOS runtime (e2e/ffi_example)
         if: ${{ !cancelled() && contains(matrix.named, ' ffi_example ') }}
         working-directory: rules_flutter/e2e/ffi_example
         run: bazel test //:verify_macos_runtime_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
-      - name: macOS app with build hooks (e2e/macos_example)
-        if: ${{ !cancelled() && contains(matrix.named, ' macos_example ') }}
-        working-directory: rules_flutter/e2e/macos_example
-        run: bazel test //:verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+      # Commands for a Mac that no other step runs (ci_parts_test.py, `unrun`).
+      - name: Run the e2e.yaml of ${{ matrix.specs }}
+        if: ${{ !cancelled() && matrix.specs }}
+        run: |
+          status=0
+          for ws in ${{ matrix.specs }}; do
+            .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace="e2e/$ws" --bazel=bazel || status=1
+          done
+          exit "$status"
+      - name: A Linux app from a Mac (e2e/other_line, e2e/oldest_line)
+        if: ${{ !cancelled() && contains(matrix.named, ' linux_app_from_macos ') }}
+        run: |
+          status=0
+          for ws in other_line oldest_line; do
+            .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace="e2e/$ws" --bazel=bazel --command=linux_app_from_macos || status=1
+          done
+          exit "$status"
       # The integration_ios spec runs on the macOS runner through
       # //tools/e2e_runner: `bazel test //...`, the green `:app_test` JUnit
       # proof (suite named after the entrypoint, zero failures), the red twin
@@ -2787,7 +2800,6 @@ jobs:
     # leg takes under an hour.
     timeout-minutes: 300
     env:
-      WORKSPACES: android_example
       DISK_CACHE_DIR: ~/.cache/bazel-disk
       DISK_CACHE_SHARD: full-linux-android
     steps:
@@ -2859,27 +2871,14 @@ jobs:
           sudo mkswap /mnt/bazel.swap
           sudo swapon /mnt/bazel.swap
           free -m
-      - name: bazel test //... (shard workspaces)
+      - name: bazel test //... (e2e/android_example)
+        working-directory: rules_flutter/e2e/android_example
         run: |
           (while sleep 60; do free -m | awk 'NR==2 {m = $3 " of " $2} NR==3 {print "memory: " m " MB used, swap " $3 " of " $2 " MB"}'; done) &
           trap "kill $!" EXIT
-          failed=""
-          for ws in $WORKSPACES; do
-            echo "::group::e2e/$ws"
-            # At most two persistent worker JVMs at a time (the default is four
-            # of each mnemonic): see the bazelrc input of setup-bazel above.
-            if (cd "e2e/$ws" && ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors --worker_max_instances=2); then
-              echo "PASS e2e/$ws"
-            else
-              echo "FAIL e2e/$ws"
-              failed="$failed $ws"
-            fi
-            echo "::endgroup::"
-          done
-          if [ -n "$failed" ]; then
-            echo "failing workspaces:$failed"
-            exit 1
-          fi
+          # At most two persistent worker JVMs at a time (the default is four
+          # of each mnemonic): see the bazelrc input of setup-bazel above.
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors --worker_max_instances=2
       # Cycle-break proof: e2e/pub_cycle_breaks holds one lock whose
       # `cycle_a` and `cycle_b` path packages each declare the other, plus an
       # app depending on both. `deps` breaks `cycle_a`'s edge to `cycle_b` via
