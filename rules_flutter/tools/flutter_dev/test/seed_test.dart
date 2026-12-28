@@ -340,6 +340,33 @@ void main() {
       },
     );
 
+    test('a newer file keeps the text that is still its own', () {
+      final file = File('$flutter/lib/src/fetched.dart')
+        ..writeAsStringSync('// fetched during the build\n')
+        ..setLastModifiedSync(DateTime.now());
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/hub__flutter/lib/src/fetched.dart',
+          text: file.readAsStringSync(),
+          lines: <int>[0],
+        ),
+        Source(
+          'org-dartlang-app:///lib/main.dart',
+          text: '// $ws/app/lib/main.dart ',
+          lines: <int>[0],
+        ),
+      ]);
+      final ({String path, Object? stats}) seed = write(k);
+      final Component got = readComponent(File(seed.path).readAsBytesSync());
+      expect(
+        <String, String>{for (final s in got.sources) s.uri: s.text},
+        <String, String>{
+          _uri(file.path): '// fetched during the build\n',
+          _uri('$ws/app/lib/main.dart'): '',
+        },
+      );
+    });
+
     test('kept while the kernel and the stock config are the same', () {
       final SeedKernel k = kernel(<Source>[
         Source('org-dartlang-app:///lib/old.dart'),

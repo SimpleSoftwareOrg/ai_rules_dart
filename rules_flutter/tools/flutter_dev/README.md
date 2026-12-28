@@ -88,7 +88,7 @@ there. Its own options:
    (`--initialize-from-dill=.dart_tool/flutter_dev/seed.dill`), so its first compile is
    incremental instead of the whole program again. The seed is that kernel with the stock tool's
    file URIs, the text of every file older than the build, and the source text cleared for files
-   newer than the build and for `package:flutter/src/dart_plugin_registrant.dart` (even when the
+   that changed since the build began and for `package:flutter/src/dart_plugin_registrant.dart` (even when the
    incoming kernel embeds source text via `@rules_flutter//flutter:embed_sources`), so the stock
    compiler recompiles them with its own defines (including `-Dflutter.dart_plugin_registrant` for
    hot restart). On first launch from the seed, the compiled constant in

@@ -48,10 +48,23 @@ class MyHomePage {
 ''');
 }
 
+/// Where the stock fixture's `lib/main.dart` increments its counter.
+const _incrementLine = 4;
+
+/// The text of each script of the fake program, by script id; the first is the
+/// application's own.
+const _sources = <String, String>{
+  'scripts/main': 'void _incrementCounter() {}',
+  'package:counter_lib/counter_lib.dart':
+      "String describeCount(int count) => '';",
+  'package:flutter/src/widgets/framework.dart': 'abstract class Widget {}',
+};
+
 Future<({HttpServer server, String wsUri})> _startFakeVmService({
   required String scriptUri,
   required bool resolved,
   Map<String, String?> resolvedPackageUris = const <String, String?>{},
+  String broken = '',
 }) async {
   final HttpServer server = await HttpServer.bind(
     InternetAddress.loopbackIPv4,
@@ -65,6 +78,31 @@ Future<({HttpServer server, String wsUri})> _startFakeVmService({
         continue;
       }
       final WebSocket ws = await WebSocketTransformer.upgrade(req);
+      var paused = 'Resume';
+      Map<String, Object?> frame(String uri, int line) => <String, Object?>{
+        'location': <String, Object?>{
+          'line': line,
+          'script': <String, Object?>{'uri': uri},
+        },
+      };
+      void pause(String kind, int line) {
+        paused = kind;
+        ws.add(
+          jsonEncode(<String, Object?>{
+            'jsonrpc': '2.0',
+            'method': 'streamNotify',
+            'params': <String, Object?>{
+              'streamId': 'Debug',
+              'event': <String, Object?>{
+                'kind': kind,
+                'isolate': <String, Object?>{'id': 'isolates/1'},
+                'topFrame': frame(scriptUri, line),
+              },
+            },
+          }),
+        );
+      }
+
       try {
         await for (final Object? raw in ws) {
           if (raw is! String) continue;
@@ -73,6 +111,10 @@ Future<({HttpServer server, String wsUri})> _startFakeVmService({
           ) as Map<Object?, Object?>).cast<String, Object?>();
           final Object? id = msg['id'];
           final method = msg['method'] as String?;
+          final Map<Object?, Object?> params =
+              msg['params'] as Map<Object?, Object?>? ??
+              const <Object?, Object?>{};
+          final int line = params['line'] as int? ?? _incrementLine;
           final Map<String, Object?> result = switch (method) {
             'getVM' => <String, Object?>{
               'type': 'VM',
@@ -88,7 +130,44 @@ Future<({HttpServer server, String wsUri})> _startFakeVmService({
                   'id': 'scripts/main',
                   'uri': scriptUri,
                 },
+                for (final String uri in _sources.keys.skip(1))
+                  <String, Object?>{'type': '@Script', 'id': uri, 'uri': uri},
               ],
+            },
+            'getObject' => <String, Object?>{
+              'type': 'Script',
+              'source':
+                  broken == 'source' &&
+                      '${params['objectId']}'.startsWith('package:flutter/')
+                  ? ''
+                  : _sources[params['objectId']],
+            },
+            'getStack' => <String, Object?>{
+              'frames': <Object?>[
+                frame(scriptUri, _incrementLine),
+                <String, Object?>{'kind': 'AsyncSuspensionMarker'},
+                if (broken != 'stack')
+                  frame('package:flutter/src/widgets/framework.dart', 12),
+              ],
+            },
+            'evaluateInFrame' =>
+              broken == 'evaluate'
+                  ? <String, Object?>{
+                      'type': '@Error',
+                      'message': 'no compiler',
+                    }
+                  : <String, Object?>{'valueAsString': '1003'},
+            'getSourceReport' => <String, Object?>{
+              'ranges': <Object?>[
+                <String, Object?>{
+                  'coverage': <String, Object?>{
+                    'hits': <int>[if (broken != 'coverage') _incrementLine],
+                  },
+                },
+              ],
+            },
+            'getIsolate' => <String, Object?>{
+              'pauseEvent': <String, Object?>{'kind': paused},
             },
             'lookupResolvedPackageUris' => <String, Object?>{
               'type': 'UriList',
@@ -116,6 +195,14 @@ Future<({HttpServer server, String wsUri})> _startFakeVmService({
               'result': result,
             }),
           );
+          // The fake tool taps by itself, so the breakpoint is hit at once.
+          if (method == 'addBreakpoint' && resolved && broken != 'pause') {
+            pause('PauseBreakpoint', line);
+          } else if (method == 'resume' && params['step'] == 'Over') {
+            pause('PauseInterrupted', broken == 'step' ? line : line + 1);
+          } else if (method == 'resume') {
+            paused = 'Resume';
+          }
         }
       } finally {
         await ws.close();
@@ -537,7 +624,14 @@ void main() {
         'dart reload: edit visible and state preserved',
         'dart reload: text field state preserved',
         'arb reload: l10n edit visible',
+        'debugger: source text of app, package and framework',
         'debugger: breakpoint bound to line',
+        'debugger: paused at the breakpoint',
+        'debugger: stack names files and lines',
+        'debugger: expression evaluated in the frame',
+        'debugger: stepped over the line',
+        'debugger: coverage has the line',
+        'debugger: program goes on',
         'hot restart: state reset',
         'syntax error: reload fails with build error',
         'syntax error: session stays alive',
@@ -600,63 +694,92 @@ void main() {
 
   for (final caseSpec
       in <
-        ({String mode, String scriptUri, bool bpResolved, String expectedFail})
+        ({
+          String mode,
+          String scriptUri,
+          bool bpResolved,
+          String broken,
+          String expectedFail,
+        })
       >[
+        for (final (String broken, String expectedFail) in const [
+          ('source', 'source text of app, package and framework'),
+          ('pause', 'paused at the breakpoint'),
+          ('stack', 'stack names files and lines'),
+          ('evaluate', 'expression evaluated in the frame'),
+          ('step', 'stepped over the line'),
+          ('coverage', 'coverage has the line'),
+        ])
+          (
+            mode: 'pass',
+            scriptUri: 'file:///workspace/lib/main.dart',
+            bpResolved: true,
+            broken: broken,
+            expectedFail: expectedFail,
+          ),
         (
           mode: 'broken_reload_ui',
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: true,
+          broken: '',
           expectedFail: 'edit visible and state preserved',
         ),
         (
           mode: 'reload_rpc_fail',
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: true,
+          broken: '',
           expectedFail: 'hot reload rpc',
         ),
         (
           mode: 'restart_keeps_state',
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: true,
+          broken: '',
           expectedFail: 'state reset',
         ),
         (
           mode: 'pass',
           scriptUri: 'org-dartlang-app:///main.dart',
           bpResolved: true,
+          broken: '',
           expectedFail: 'breakpoint bound to line',
         ),
         (
           mode: 'pass',
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: false,
+          broken: '',
           expectedFail: 'breakpoint bound to line',
         ),
         (
           mode: 'leave_orphan',
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: true,
+          broken: '',
           expectedFail: 'no orphan child processes',
         ),
         (
           mode: 'syntax_error_passes',
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: true,
+          broken: '',
           expectedFail: 'reload fails with build error',
         ),
         (
           mode: 'syntax_error_kills_session',
           scriptUri: 'file:///workspace/lib/main.dart',
           bpResolved: true,
+          broken: '',
           expectedFail: 'session stays alive',
         ),
       ]) {
     test(
-      'red case (${caseSpec.mode}, bpResolved=${caseSpec.bpResolved}, uri=${caseSpec.scriptUri}) fails and tails log',
+      'red case (${caseSpec.mode}, bpResolved=${caseSpec.bpResolved}, uri=${caseSpec.scriptUri}, broken=${caseSpec.broken}) fails and tails log',
       () async {
         final String ws = p.join(
           tmp.path,
-          'ws_${caseSpec.mode}_${caseSpec.bpResolved}',
+          'ws_${caseSpec.mode}_${caseSpec.bpResolved}_${caseSpec.broken}',
         );
         _populateStockFixture(ws);
         final String fakeTool = _writeFakeFlutterDev(
@@ -666,6 +789,7 @@ void main() {
             await _startFakeVmService(
               scriptUri: caseSpec.scriptUri,
               resolved: caseSpec.bpResolved,
+              broken: caseSpec.broken,
             );
         addTearDown(() => vm.server.close(force: true));
 
