@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../macos_notarize.dart';
+import '../zip_writer.dart';
 
 void main() {
   late Directory tmp;
@@ -26,6 +27,21 @@ void main() {
   });
 
   String join(String a, String b) => '$a${Platform.pathSeparator}$b';
+
+  File appZip({String link = 'MyApp'}) =>
+      File(join(tmp.path, 'MyApp.zip'))..writeAsBytesSync(
+        encodeDeterministicZip([
+          ZipEntry(
+            path: 'MyApp.app/Contents/MacOS/MyApp',
+            data: utf8.encode('macho'),
+          ),
+          ZipEntry(
+            path: 'MyApp.app/Contents/MacOS/Alias',
+            data: utf8.encode(link),
+            isSymlink: true,
+          ),
+        ]),
+      );
 
   /// Populates an unpacked `.app` bundle inside [destRoot] so fake `ditto`
   /// mirrors macOS bundle layout without needing a host `ditto` binary.
@@ -143,7 +159,7 @@ Info.plist entries=20
       };
 
   test('requires --keychain-profile before unpacking or uploading', () async {
-    final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+    final File zip = appZip();
     final recorded = <String>[];
     final err = StringBuffer();
 
@@ -162,7 +178,7 @@ Info.plist entries=20
   });
 
   test('rejects ad-hoc, missing hardened runtime, and missing timestamp on nested code', () async {
-    final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+    final File zip = appZip();
     final String dist = join(tmp.path, 'dist');
 
     // 1. Ad-hoc signature on nested dylib.
@@ -261,7 +277,7 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
   test(
     '--dry-run checks codesign and prints exact commands without uploading',
     () async {
-      final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+      final File zip = appZip();
       final recorded = <String>[];
       final out = StringBuffer();
 
@@ -297,10 +313,26 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
     },
   );
 
+  test('refuses an archive with a link out of the app unopened', () async {
+    final commands = <String>[];
+    final err = StringBuffer();
+    final int code = await runMacosNotarize(
+      ['--app=${appZip(link: '../../../MyApp').path}', '--dry-run'],
+      environment: const {},
+      operatingSystem: 'macos',
+      runner: stubRunner(recordedCommands: commands),
+      out: StringBuffer(),
+      err: err,
+    );
+    expect(code, 1);
+    expect(err.toString(), contains('points outside its folder'));
+    expect(commands, isEmpty);
+  });
+
   test(
     'happy path submits, staples, validates, and writes .app and .zip',
     () async {
-      final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+      final File zip = appZip();
       final String dist = join(tmp.path, 'dist');
       final recorded = <String>[];
       final out = StringBuffer();
@@ -340,7 +372,7 @@ Signed Time=Dec 19, 2026 at 10:00:00 AM
   );
 
   test('Invalid submission fetches notarytool log, prints it, exits 1, and skips stapler', () async {
-    final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+    final File zip = appZip();
     final String dist = join(tmp.path, 'dist');
     final recorded = <String>[];
     final err = StringBuffer();
@@ -410,7 +442,7 @@ Timestamp=Dec 19, 2026 at 10:00:00 AM
   test(
     'handles invalid JSON from notarytool submit without crashing',
     () async {
-      final zip = File(join(tmp.path, 'MyApp.zip'))..writeAsStringSync('zip');
+      final File zip = appZip();
       final recorded = <String>[];
       final err = StringBuffer();
 

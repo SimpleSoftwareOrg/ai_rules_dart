@@ -54,6 +54,9 @@ Verify the bundle locally before uploading (`--dry-run` runs all nested
 bazel run -c opt //:notarize -- --dry-run
 ```
 
+An archive with a link that points outside its folder is refused before it is
+unpacked.
+
 Then notarize, staple, and write the stapled `.app` and `.zip` to `dist/`:
 
 ```sh

@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 
+import 'app_archive.dart';
 import 'chmod.dart' as chmodlib;
 import 'sha256.dart' as sha256lib;
 import 'zip_reader.dart' as zipreader;
@@ -321,22 +322,13 @@ List<String> _readPreviousTrackedEntries(File manifestFile, String destDir) {
     final List<String> safe = [];
     for (final Object? item in rawEntries) {
       if (item is! String) continue;
-      if (!_isSafeRelativePath(item)) continue;
+      if (!isSafeRelativePath(item)) continue;
       safe.add(item);
     }
     return safe;
   } on FormatException {
     return const [];
   }
-}
-
-bool _isSafeRelativePath(String rel) {
-  if (rel.isEmpty || rel.startsWith('/') || rel.startsWith(r'\')) return false;
-  if (RegExp('^[A-Za-z]:').hasMatch(rel)) return false;
-  for (final String seg in _normalizeForwardSlashes(rel).split('/')) {
-    if (seg.isEmpty || seg == '.' || seg == '..') return false;
-  }
-  return true;
 }
 
 void _writeManifestAtomic(
@@ -483,34 +475,6 @@ void _ensureSafeDirectoryChain(
   }
 }
 
-void _validateZipSymlinkTarget(String entryRel, String target) {
-  if (target.isEmpty || target.contains('\x00')) {
-    throw FormatException('Invalid ZIP symlink target for "$entryRel"');
-  }
-  if (target.startsWith('/') ||
-      target.startsWith(r'\') ||
-      RegExp('^[A-Za-z]:').hasMatch(target)) {
-    throw FormatException(
-      'Absolute ZIP symlink target is not allowed: "$entryRel" -> "$target"',
-    );
-  }
-  final String parentRel = _parentRelativeDir(entryRel);
-  final List<String> stack = parentRel.isEmpty ? [] : parentRel.split('/');
-  for (final String seg in target.replaceAll(r'\', '/').split('/')) {
-    if (seg.isEmpty || seg == '.') continue;
-    if (seg == '..') {
-      if (stack.isEmpty) {
-        throw FormatException(
-          'ZIP symlink target escapes destination: "$entryRel" -> "$target"',
-        );
-      }
-      stack.removeLast();
-    } else {
-      stack.add(seg);
-    }
-  }
-}
-
 void _makeWritableFile(String dstPath, {required bool executable}) {
   if (Platform.isWindows) return;
   chmodlib.chmodFile(dstPath, executable ? 0x1ED : 0x1A4); // 0755 : 0644
@@ -537,7 +501,7 @@ List<String> _copyDirectoryTree(Directory srcRoot, Directory dstRoot) {
     final String rel = entityNorm.startsWith('$srcPrefix/')
         ? entityNorm.substring(srcPrefix.length + 1)
         : '';
-    if (!_isSafeRelativePath(rel)) continue;
+    if (!isSafeRelativePath(rel)) continue;
     final String dstPath = _joinPaths(
       dstRoot.path,
       rel.replaceAll('/', Platform.pathSeparator),
@@ -601,7 +565,7 @@ List<String> _collectRelativeFilesAndLinks(Directory rootDir) {
     final String norm = _normalizeForwardSlashes(entity.path);
     if (!norm.startsWith('$prefix/')) continue;
     final String rel = norm.substring(prefix.length + 1);
-    if (_isSafeRelativePath(rel)) entries.add(rel);
+    if (isSafeRelativePath(rel)) entries.add(rel);
   }
   return entries;
 }
@@ -698,6 +662,9 @@ List<String> _exportZipArchive({
   final String stem = config.appName.isNotEmpty ? config.appName : 'app';
   final expectedAppDir = stem.endsWith('.app') ? stem : '$stem.app';
 
+  final Uint8List bytes = zipFile.readAsBytesSync();
+  checkAppArchive(bytes);
+
   if (Platform.isMacOS) {
     final Directory destParent = Directory(destDir).parent;
     destParent.createSync(recursive: true);
@@ -737,36 +704,7 @@ List<String> _exportZipArchive({
       );
       final List<String> entries = _collectRelativeFilesAndLinks(unpackedApp);
       _removeStaleTrackedEntries(destDir, previousEntries, entries.toSet());
-      Directory(destDir).createSync(recursive: true);
-      final ProcessResult merge = Process.runSync(
-        'ditto',
-        [unpackedApp.path, destDir],
-        environment: Platform.environment,
-        includeParentEnvironment: false,
-      );
-      if (merge.exitCode != 0) {
-        throw ProcessException(
-          'ditto',
-          [unpackedApp.path, destDir],
-          merge.stderr.toString(),
-          merge.exitCode,
-        );
-      }
-      for (final rel in entries) {
-        final String dstPath = _joinPaths(
-          destDir,
-          rel.replaceAll('/', Platform.pathSeparator),
-        );
-        final FileSystemEntityType t = FileSystemEntity.typeSync(
-          dstPath,
-          followLinks: false,
-        );
-        if (t == FileSystemEntityType.file) {
-          final int mode = File(dstPath).statSync().mode;
-          chmodlib.chmodFile(dstPath, (mode & 0x1FF) | 0x80); // ensure u+w
-        }
-      }
-      return entries;
+      return _copyDirectoryTree(unpackedApp, Directory(destDir));
     } finally {
       if (FileSystemEntity.typeSync(staging.path, followLinks: false) ==
           FileSystemEntityType.directory) {
@@ -777,10 +715,8 @@ List<String> _exportZipArchive({
 
   // Pure-Dart ZIP fallback (used when exporting or testing macOS .zip bundles
   // on Linux/Windows hosts without macOS `ditto`).
-  final Uint8List bytes = zipFile.readAsBytesSync();
-  final List<ZipEntry> entries = zipreader.readZipEntries(bytes);
   final List<({ZipEntry entry, String rel})> mapped = [];
-  for (final e in entries) {
+  for (final ZipEntry e in zipreader.readZipEntries(bytes)) {
     final String rel = _stripLeadingAppBundleDir(
       e.path,
       expectedAppDir,
@@ -791,44 +727,17 @@ List<String> _exportZipArchive({
             (!rel.contains('/') && rel.endsWith('.app')))) {
       continue;
     }
-    if (!_isSafeRelativePath(rel)) {
-      throw FormatException('Unsafe ZIP entry path: "${e.path}"');
-    }
     mapped.add((entry: e, rel: rel));
   }
-  final Set<String> seenNonDirs = {};
-  final Set<String> seenDirs = {};
-  for (final m in mapped) {
-    final String relKey = canonicalPathKey(m.rel);
-    String parent = _parentRelativeDir(m.rel);
-    while (parent.isNotEmpty) {
-      seenDirs.add(canonicalPathKey(parent));
-      parent = _parentRelativeDir(parent);
-    }
-    if (m.entry.isDirectory) {
-      seenDirs.add(relKey);
-      continue;
-    }
-    if (!seenNonDirs.add(relKey)) {
-      throw FormatException('Duplicate or colliding ZIP entry: "${m.rel}"');
-    }
-    if (m.entry.isSymlink) {
-      _validateZipSymlinkTarget(m.rel, utf8.decode(m.entry.data));
-    }
-  }
-  for (final m in mapped) {
-    final String relKey = canonicalPathKey(m.rel);
-    if (!m.entry.isDirectory && seenDirs.contains(relKey)) {
-      throw FormatException(
-        'ZIP entry collides with directory path: "${m.rel}"',
-      );
-    }
-    if (m.entry.isDirectory && seenNonDirs.contains(relKey)) {
-      throw FormatException(
-        'ZIP directory collides with file or symlink entry: "${m.rel}"',
-      );
-    }
-  }
+  // Without the app's folder, two names may have become one.
+  checkArchiveItems([
+    for (final m in mapped)
+      (
+        path: m.rel,
+        isDirectory: m.entry.isDirectory,
+        linkTarget: m.entry.isSymlink ? utf8.decode(m.entry.data) : null,
+      ),
+  ]);
 
   final Set<String> planned = {
     for (final m in mapped)

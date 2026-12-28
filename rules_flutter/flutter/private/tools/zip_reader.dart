@@ -6,6 +6,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'zip_writer.dart'
@@ -699,4 +700,109 @@ List<ZipRawEntry> readZipRawEntries(Uint8List zipBytes) {
     entries.add(_materializeRawEntry(bd, zipBytes, central));
   }
   return entries;
+}
+
+/// One entry of an archive's list; `linkTarget` is null unless it is a link.
+typedef ZipItem = ({String path, bool isDirectory, String? linkTarget});
+
+/// Lists the entries of [zipBytes] without inflating anything but links.
+///
+/// A tool that unpacks the archive may go by the entries' own headers rather
+/// than by the list at its end. So this throws a [FormatException] unless both
+/// name the same files: every own header carries the listed name, method and
+/// size, and the listed entries fill the archive without a gap.
+List<ZipItem> listZipItems(Uint8List zipBytes) {
+  final bd = ByteData.sublistView(zipBytes);
+  final int eocdOffset = findEocdOffset(zipBytes);
+  final ({int cdOffset, int entryCount}) located = _applyZip64Locator(
+    bd,
+    zipBytes,
+    eocdOffset,
+    bd.getUint16(eocdOffset + 10, Endian.little),
+    bd.getUint32(eocdOffset + 16, Endian.little),
+  );
+  final records = <_CentralRecord>[];
+  int pos = located.cdOffset;
+  for (var i = 0; i < located.entryCount; i++) {
+    final _CentralRecord record = _parseRawCentralRecord(bd, zipBytes, pos);
+    pos = record.nextPos;
+    records.add(record);
+  }
+  if (pos > eocdOffset ||
+      (pos < eocdOffset && bd.getUint32(pos, Endian.little) != 0x06064b50)) {
+    throw const FormatException('The ZIP list does not end where it should.');
+  }
+  _checkOwnHeaders(bd, zipBytes, records, located.cdOffset);
+
+  final rawInflate = ZLibCodec(raw: true);
+  return [
+    for (final record in records)
+      (
+        path: record.path,
+        isDirectory: _zipModeFlags(record.externalAttrs, record.path).isDir,
+        linkTarget: _zipModeFlags(record.externalAttrs, record.path).isSymlink
+            ? utf8.decode(
+                _inflateZipPayload(bd, zipBytes, rawInflate, record).data,
+              )
+            : null,
+      ),
+  ];
+}
+
+/// Throws unless the own headers of [records] agree with the list and fill
+/// [zipBytes] up to the list at [cdOffset].
+void _checkOwnHeaders(
+  ByteData bd,
+  Uint8List zipBytes,
+  List<_CentralRecord> records,
+  int cdOffset,
+) {
+  final inOrder = [...records]
+    ..sort((a, b) => a.localOffset.compareTo(b.localOffset));
+  var expected = 0;
+  for (final (int i, _CentralRecord record) in inOrder.indexed) {
+    final int start = record.localOffset;
+    if (start != expected ||
+        start + 30 > cdOffset ||
+        bd.getUint32(start, Endian.little) != 0x04034b50) {
+      throw FormatException('No ZIP entry where "${record.path}" should be.');
+    }
+    final int flags = bd.getUint16(start + 6, Endian.little);
+    final int size = bd.getUint32(start + 18, Endian.little);
+    final int nameEnd = start + 30 + bd.getUint16(start + 26, Endian.little);
+    final String name = decodeZipEntryName(
+      zipBytes.sublist(start + 30, min(nameEnd, cdOffset)),
+      flags,
+      start,
+    );
+    final sizeFollows = flags & 0x08 != 0;
+    if (name != record.path ||
+        bd.getUint16(start + 8, Endian.little) != record.method ||
+        (!sizeFollows &&
+            size != zip64Limit32 &&
+            size != record.compressedSize)) {
+      throw FormatException(
+        'The ZIP list and the entry itself disagree about "${record.path}".',
+      );
+    }
+    final int end =
+        nameEnd +
+        bd.getUint16(start + 28, Endian.little) +
+        record.compressedSize;
+    final int next = i + 1 < inOrder.length
+        ? inOrder[i + 1].localOffset
+        : cdOffset;
+    // The sizes may follow the data: 12 or 20 bytes, 4 more with a signature.
+    final gaps = sizeFollows ? const {12, 16, 20, 24} : const {0};
+    if (!gaps.contains(next - end)) {
+      throw FormatException(
+        'The ZIP archive holds data after "${record.path}" that its list '
+        'does not name.',
+      );
+    }
+    expected = next;
+  }
+  if (expected != cdOffset) {
+    throw const FormatException('The ZIP archive has no entries.');
+  }
 }

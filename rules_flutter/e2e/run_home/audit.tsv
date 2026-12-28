@@ -76,6 +76,7 @@
 @rules_flutter//flutter/private/tools:dart_test_yaml_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:defines_files_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:desktop_export_test	Dart unit test over temp dirs; no CLI spawn
+@rules_flutter//flutter/private/tools:app_archive_test	Dart unit test over archives in memory; no CLI spawn
 @rules_flutter//flutter/private/tools:extract_library_tags_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_dist_test	Dart unit test over temp directories; no CLI spawn
 @rules_flutter//flutter/private/tools:flutter_drive_runner_test	Dart unit test; no CLI spawn

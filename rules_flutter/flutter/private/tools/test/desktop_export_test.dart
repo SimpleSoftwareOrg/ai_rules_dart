@@ -557,7 +557,7 @@ void main() {
           ..writeAsBytesSync(
             encodeDeterministicZip([
               ZipEntry(
-                path: 'Runner.app',
+                path: 'Runner.app/',
                 data: Uint8List(0),
                 isDirectory: true,
               ),
