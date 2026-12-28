@@ -91,6 +91,16 @@ void main() {
     }
   });
 
+  test('writes the links after all files', () {
+    final Uint8List archive = encodeDeterministicZip([
+      _link('My.app/link', 'file'),
+      // No disk takes a name this long, so the writing stops here.
+      _file('My.app/${'x' * 300}'),
+    ]);
+    expect(() => unpackApp(archive, dir), throwsA(isA<IOException>()));
+    expect(dir.listSync(recursive: true).whereType<Link>(), isEmpty);
+  });
+
   group('names', () {
     for (final path in [
       'My.app/../../a',

@@ -45,8 +45,7 @@ Directory unpackApp(Uint8List zipBytes, Directory into) {
     File(path).parent.createSync(recursive: true);
     if (!entry.isSymlink) writeZipFile(entry, path);
   }
-  // Links come last, so that no file is ever written through one. No test on
-  // Linux can hold this order: the check of the names is enough there.
+  // Links come last, so that no file is ever written through one.
   for (final MapEntry(key: path, value: target) in links.entries) {
     Link('${into.path}/$path').createSync(target);
   }
