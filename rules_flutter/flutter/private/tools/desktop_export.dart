@@ -14,6 +14,7 @@ import 'package:runfiles/runfiles.dart';
 import 'chmod.dart' as chmodlib;
 import 'sha256.dart' as sha256lib;
 import 'zip_reader.dart' as zipreader;
+import 'zip_unpack.dart';
 import 'zip_writer.dart' show ZipEntry;
 
 const Set<String> _supportedPlatforms = {'linux', 'windows', 'macos'};
@@ -689,7 +690,30 @@ String executeExport({
   return destDir;
 }
 
+/// What an archive's files became: their names in the export, and the path of
+/// each entry of the archive (null for one that has no file of its own).
+typedef _Unpacked = ({
+  List<String> written,
+  String? Function(String name) pathOf,
+});
+
 List<String> _exportZipArchive({
+  required File zipFile,
+  required String destDir,
+  required ExportConfig config,
+  required List<String> previousEntries,
+}) {
+  final _Unpacked unpacked = _unpackZipArchive(
+    zipFile: zipFile,
+    destDir: destDir,
+    config: config,
+    previousEntries: previousEntries,
+  );
+  checkUnpacked(zipFile.readAsBytesSync(), unpacked.pathOf);
+  return unpacked.written;
+}
+
+_Unpacked _unpackZipArchive({
   required File zipFile,
   required String destDir,
   required ExportConfig config,
@@ -766,7 +790,17 @@ List<String> _exportZipArchive({
           chmodlib.chmodFile(dstPath, (mode & 0x1FF) | 0x80); // ensure u+w
         }
       }
-      return entries;
+      final root = unpackedApp.path == staging.path
+          ? ''
+          : '${_normalizeForwardSlashes(unpackedApp.path).split('/').last}/';
+      return (
+        written: entries,
+        // `ditto` turns an entry `._name` into attributes of the file `name`.
+        pathOf: (name) =>
+            name.startsWith(root) && !name.split('/').last.startsWith('._')
+            ? _joinPaths(destDir, name.substring(root.length))
+            : null,
+      );
     } finally {
       if (FileSystemEntity.typeSync(staging.path, followLinks: false) ==
           FileSystemEntityType.directory) {
@@ -853,12 +887,21 @@ List<String> _exportZipArchive({
     } else {
       _ensureSafeDirectoryChain(destDir, m.rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
-      File(dstPath).writeAsBytesSync(m.entry.data);
+      writeZipFile(m.entry, dstPath);
       _makeWritableFile(dstPath, executable: m.entry.isExecutable);
       written.add(m.rel);
     }
   }
-  return written;
+  return (
+    written: written,
+    pathOf: (name) => _joinPaths(
+      destDir,
+      _stripLeadingAppBundleDir(
+        name,
+        expectedAppDir,
+      ).replaceAll('/', Platform.pathSeparator),
+    ),
+  );
 }
 
 Future<void> main(List<String> args) async {

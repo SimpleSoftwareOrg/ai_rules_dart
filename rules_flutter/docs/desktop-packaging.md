@@ -11,6 +11,7 @@ Use `flutter_desktop_export` to copy the built bundle into the stock workspace p
 - Written as an executable Dart tool (`bazel run`, no bash required on Windows),
 - Makes copied files writable and preserves executable bits and symlinks,
 - Unpacks macOS `.app` archives with `ditto` on macOS so symlinks and code signatures stay intact,
+- Reads every file of a macOS archive back after unpacking and fails unless its size and checksum are the ones the archive lists,
 - Records written paths under `.dart_tool/rules_flutter_desktop_export/` so a subsequent export removes only stale files it previously exported and never deletes user-added files in the destination folder,
 - Refuses any destination outside the workspace unless `-- --dest <dir>` is passed explicitly on the command line.
 
