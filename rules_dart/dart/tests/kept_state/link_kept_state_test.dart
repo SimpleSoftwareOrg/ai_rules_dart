@@ -202,6 +202,30 @@ void main(List<String> arguments) {
     );
   });
 
+  test('a file that the request does not name is refused', () async {
+    final KeptWorker worker = await ProcessWorker.start(
+      action,
+      servedIn: RegExp(r' hits=(\d+)'),
+    );
+    addTearDown(worker.close);
+    final Request request = LinkEdits(1).now;
+    await expectLater(
+      worker.ask((
+        arguments: request.arguments,
+        files: request.files,
+        outputs: const {'bazel-out/another': false},
+        unusedInputs: null,
+      )),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('the request does not name it'),
+        ),
+      ),
+    );
+  });
+
   test('digests of before the edit are found out', () {
     expect(run(9, as: _OldDigests.new), fails('fails after these steps'));
   });

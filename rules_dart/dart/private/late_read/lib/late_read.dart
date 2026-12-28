@@ -238,7 +238,14 @@ final class Replay {
         file.parent.createSync(recursive: true);
       }
     });
+    final Set<String> before = _files();
     final (int exitCode, String log) = await worker.request(arguments, seen);
+    for (final String path in _files().difference(before)) {
+      final Iterable<String> named = outputs.keys.followedBy(_ownFolders);
+      if (named.every((e) => path != e && !path.startsWith('$e/'))) {
+        throw StateError('$path is written, but the request does not name it');
+      }
+    }
     outputs.forEach((path, isDirectory) {
       if (!isDirectory && Directory('${root.path}/$path').existsSync()) {
         // Nothing would empty it before the next request.
@@ -255,6 +262,22 @@ final class Replay {
       },
     );
   }
+
+  /// The folders in [root] that a flag gives the worker to write to.
+  late final List<String> _ownFolders = [
+    for (final flag in flags)
+      if (flag.split('{root}/') case [_, final folder]) folder,
+  ];
+
+  /// The paths in [root], without what links lead to.
+  Set<String> _files() => {
+    for (final FileSystemEntity entry in root.listSync(
+      recursive: true,
+      followLinks: false,
+    ))
+      if (entry is! Directory)
+        entry.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
+  };
 
   Iterable<(String, File)> _filesAt(String path) sync* {
     final at = '${root.path}/$path';
