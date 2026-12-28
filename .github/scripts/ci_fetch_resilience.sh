@@ -15,6 +15,9 @@
 # Go falls through a comma-separated GOPROXY list only on a 404 or 410; the `|` separator falls through on any
 # error, so a proxy that times out or refuses the connection sends the fetch to the module's own repository
 # (`direct`). Every module is still checked against the `sum` that `go_repository` pins.
+#
+# On Linux it also puts retry_bin/bazel first on the PATH of the next steps: a Bazel command that failed on a network
+# error while it fetched something runs once more. ci_parts_test.py wants this script in every Linux job with Bazel.
 set -euo pipefail
 
 rc_file="${1:-${AIRD_BAZELRC:-$HOME/.bazelrc}}"
@@ -38,3 +41,7 @@ fi
     echo "$end"
 } >> "$rc_file"
 echo "ci_fetch_resilience.sh: downloads retried 5x, timeouts x2, GOPROXY falls back to direct ($rc_file)"
+if [ -n "${GITHUB_PATH:-}" ] && [ "${RUNNER_OS:-}" = Linux ]; then
+    echo "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/retry_bin" >> "$GITHUB_PATH"
+    echo "ci_fetch_resilience.sh: a Bazel command that fails on a network error while fetching runs once more"
+fi

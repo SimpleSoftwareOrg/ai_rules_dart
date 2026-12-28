@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# `bazel` for the Linux jobs of CI, first on PATH there (ci_fetch_resilience.sh). It runs the real Bazel, and once more
+# when that failed on a network error while it fetched something, by the rules of ci_retry_on_fetch_failure.sh. So a step
+# needs no wrapper of its own, and a step that expects a failure does not take a network error for it.
+# - stdout and stderr stay apart, and the status is the last attempt's.
+# - A command that a caller may read (query, info, mod) runs again only when it had printed nothing.
+# - Below retry_on_fetch_failure, which runs the whole command again, it is the real Bazel; for what `bazel run` starts,
+#   too: the real Bazel gets the PATH without this folder.
+# - A person sees the second try as a warning of the run, and in the job's summary, also when the step hides stderr.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+path=":$PATH:"
+while [[ "$path" == *":$here:"* ]]; do path="${path/":$here:"/:}"; done
+path="${path#:}"
+PATH="${path%:}"
+real="$(type -P bazel)" || { echo "retry_bin/bazel: no other bazel on PATH" >&2; exit 127; }
+[ -z "${RETRY_FETCH_ACTIVE:-}" ] || exec "$real" "$@"
+# shellcheck source=../ci_retry_on_fetch_failure.sh
+source "$here/../ci_retry_on_fetch_failure.sh"
+
+command=""
+for arg in "$@"; do
+    case "$arg" in -*) ;; *) command="$arg"; break ;; esac
+done
+tmp="$(mktemp -d)" || exec "$real" "$@"
+trap 'rm -rf "$tmp"' EXIT
+
+attempt() (
+    : >"$tmp/err"
+    if [ /dev/fd/1 -ef /dev/fd/2 ]; then # one stream for the caller: its lines keep their order
+        "$real" "$@" 2>&1 | tee "$tmp/out"
+        exit "${PIPESTATUS[0]}"
+    fi
+    {
+        "$real" "$@" 2>&1 >&3 3>&- | tee "$tmp/err" >&2 3>&-
+        exit "${PIPESTATUS[0]}"
+    } 3>&1 | tee "$tmp/out"
+    exit "${PIPESTATUS[0]}"
+)
+
+n=1
+while :; do
+    rc=0
+    attempt "$@" || rc=$?
+    if [ "$rc" -eq 0 ] || [ "$n" -ge "${RETRY_FETCH_ATTEMPTS:-2}" ]; then exit "$rc"; fi
+    case "$command" in
+        query | cquery | aquery | info | mod) [ ! -s "$tmp/out" ] || [ /dev/fd/1 -ef /dev/fd/2 ] || exit "$rc" ;;
+    esac
+    hit="$(cat "$tmp/err" "$tmp/out" | fetch_network_error)"
+    [ -n "$hit" ] || exit "$rc"
+    n=$((n + 1))
+    note="bazel $command failed on a network error ('$hit') while it fetched something: running again, attempt $n"
+    printf '\n%s\n' "::warning::$note" >&2 # Bazel's last line can end without a newline
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$note" >>"$GITHUB_STEP_SUMMARY"
+    sleep "${RETRY_FETCH_SLEEP:-20}"
+done

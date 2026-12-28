@@ -70,20 +70,16 @@ jobs:
           git show "$BASE:docs/api_release_check.py" > "$RUNNER_TEMP/api_release_check.py" 2>/dev/null \
             || cp docs/api_release_check.py "$RUNNER_TEMP/api_release_check.py"
           python3 -I "$RUNNER_TEMP/api_release_check.py" --check --base "$BASE" --head "$HEAD"
-      - name: Enable and verify Linux user namespaces
-        run: .github/scripts/enable_linux_sandbox.sh
-      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+      # Dart alone, not `bazel run //changelog:check`: for this one file Bazel fetches the SDK, the sources of its module
+      # compiler and the rules' own modules, and one archive that timed out took a pull request out of the merge queue
+      # (2026-12-28). The action keeps the SDK in GitHub's cache (main saves it) and tries a download three times. The Bazel
+      # target is still built with //... of its workspace.
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
         with:
-          module-root: rules_dart
-          bazelisk-cache: true
-          repository-cache: false
-          cache-save: false
-      - name: Configure Bazel version
-        working-directory: rules_dart/tools
-        run: echo "9.3.0" > .bazelversion
+          sdk: 3.14.5
       - name: Check the pull request's commits
-        working-directory: rules_dart/tools
+        working-directory: rules_dart
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-        run: bazel run //changelog:check -- --range "$BASE..$HEAD"
+        run: dart tools/changelog/check_commit_messages.dart --range "$BASE..$HEAD"
