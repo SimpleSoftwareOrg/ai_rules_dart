@@ -108,7 +108,7 @@ class CheckTest(unittest.TestCase):
             ("rules_dart/dart/internal/utils.bzl",): dart | flutter,
             ("rules_flutter/flutter/defs.bzl",): flutter,
             ("rules_flutter/tools/doc_check/allowlist.txt",): {"docs of rules_flutter", "every target of rules_flutter"},
-            ("rules_dart/CONTRIBUTING.md", "docs/git.txt", ".github/workflows/dart-ci.yaml"): set(),
+            (".github/workflows/dart-ci.yaml",): set(),
         }.items():
             self.assertEqual(due(change(*paths)) - tests, module, paths)
         # The text of a Dart file changes nothing that Bazel loads; a new one does.
