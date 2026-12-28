@@ -252,6 +252,13 @@ def _toolchain_prebuilt_true_test_impl(env, target):
     tc = target[platform_common.ToolchainInfo]
     env.expect.that_bool(tc.module_compiler_closure_defines).equals(True)
     env.expect.that_bool(tc.module_compiler_prebuilt).equals(True)
+    env.expect.that_bool(tc.module_compiler_texts).equals(False)
+
+def _toolchain_texts_true_test_impl(env, target):
+    """Checks a `module_compiler` with ABI == 5 says that it writes the source text apart, and keeps what ABI 4 has."""
+    tc = target[platform_common.ToolchainInfo]
+    env.expect.that_bool(tc.module_compiler_prebuilt).equals(True)
+    env.expect.that_bool(tc.module_compiler_texts).equals(True)
 
 def _closure_file_content(env, target, action):
     """Returns lines of `action`'s `--closure-file` `FileWrite`."""
@@ -638,6 +645,27 @@ def prebuilt_tools_test_suite(name):
         tags = ["manual"],
         version = TOOL_VERSIONS.keys()[0],
     )
+    fake_mc_prebuilt_abi5 = name + "_fake_prebuilt_module_compiler_abi5"
+    prebuilt_dart_tool(
+        name = fake_mc_prebuilt_abi5,
+        src = ":" + fake_mc_aot,
+        compile_mode = "aot-snapshot",
+        sdk_version = TOOL_VERSIONS.keys()[0],
+        abi = 5,
+        tags = ["manual"],
+    )
+    abi5_mc_tc = name + "_abi5_mc_dart_toolchain"
+    dart_toolchain(
+        name = abi5_mc_tc,
+        analyze_files = "@dart_toolchains//sdk/default:analyze_files",
+        compile_files = "@dart_toolchains//sdk/default:compile_files",
+        dart = "@dart_toolchains//sdk/default:dart",
+        module_compiler = ":" + fake_mc_prebuilt_abi5,
+        runtime_files = "@dart_toolchains//sdk/default:runtime_files",
+        sdk_root = "@dart_toolchains//sdk/default:sdk_root",
+        tags = ["manual"],
+        version = TOOL_VERSIONS.keys()[0],
+    )
     abi3_mc_exec_tc = name + "_abi3_mc_exec_toolchain"
     native.toolchain(
         name = abi3_mc_exec_tc,
@@ -689,6 +717,12 @@ def prebuilt_tools_test_suite(name):
         attr_values = {"size": "small"},
         impl = _toolchain_prebuilt_true_test_impl,
         target = ":" + abi4_mc_tc,
+    )
+    analysis_test(
+        name = name + "_toolchain_texts_true",
+        attr_values = {"size": "small"},
+        impl = _toolchain_texts_true_test_impl,
+        target = ":" + abi5_mc_tc,
     )
     analysis_test(
         name = name + "_kernel_omits_closure_file_without_abi",
@@ -743,6 +777,7 @@ def prebuilt_tools_test_suite(name):
             ":" + name + "_toolchain_closure_relative_true",
             ":" + name + "_toolchain_closure_defines_true",
             ":" + name + "_toolchain_prebuilt_true",
+            ":" + name + "_toolchain_texts_true",
             ":" + name + "_kernel_omits_closure_file_without_abi",
             ":" + name + "_kernel_uses_closure_file_with_abi",
             ":" + name + "_kernel_uses_closure_root_with_abi2",

@@ -20,6 +20,9 @@
 // `--append-base <path>` writes that base kernel after the others, so a delta
 // against it becomes a whole program that holds exactly that base.
 //
+// `--texts <file>` (repeatable) puts the source text a module's compile wrote
+// (`--output-texts`) into the kernels after the entry's (`lib/kernel_text.dart`).
+//
 // The entry comes first because the VM runs the `main` of the first component that
 // has one, and a dependency's component can have a `main` of its own: a library that
 // defines `main` for its CLI, say. Linking the entry last ran that library's `main`
@@ -53,6 +56,7 @@ import 'dart:typed_data';
 // Shared through `srcs`: this binary is
 // an implicit exec tool of every `dart_library`, so it takes no
 // `dart_library` dependency (that would be a cycle).
+import 'lib/kernel_text.dart';
 import 'lib/worker_protocol.dart';
 import 'lib/worker_timing.dart';
 
@@ -752,6 +756,7 @@ int linkOne(
     baseKeys: baseKeys,
     appendBasePath: parsed.appendBasePath,
     writeKeysPath: parsed.writeKeysPath,
+    texts: parsed.texts,
     cache: cache,
     inputs: inputs,
     timing: timing,
@@ -772,6 +777,7 @@ typedef _LinkArgs = ({
   String? partKeys,
   String? partOutput,
   List<String> seedModules,
+  List<String> texts,
   List<String> paths,
 });
 
@@ -1046,6 +1052,7 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
   String? partKeys;
   String? partOutput;
   final seedModules = <String>[];
+  final texts = <String>[];
   final paths = <String>[];
   String nextValue(int index, String flag) {
     if (index >= rawArgs.length) {
@@ -1077,6 +1084,8 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
       partKeys = nextValue(++i, arg);
     } else if (arg == '--part-output') {
       partOutput = nextValue(++i, arg);
+    } else if (arg == '--texts') {
+      texts.add(nextValue(++i, arg));
     } else if (arg == '--seed-module') {
       seedModules.add(nextValue(++i, arg));
     } else if (arg == '--platform' && i + 1 < rawArgs.length) {
@@ -1099,6 +1108,7 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
     partKeys: partKeys,
     partOutput: partOutput,
     seedModules: seedModules,
+    texts: texts,
     paths: paths,
   );
 }
@@ -1219,6 +1229,7 @@ typedef _LinkedOutput = ({
   Set<String> baseKeys,
   String? appendBasePath,
   String? writeKeysPath,
+  List<String> texts,
   KernelLinkCache cache,
   Map<String, Uint8List>? inputs,
   WorkerTiming? timing,
@@ -1254,19 +1265,29 @@ void _emitLinked(_LinkedOutput linked) {
       out.writeFromSync(linked.cache.dillBytesOf(platform, linked.inputs));
     }
     var held = 0;
+    final List<Map<String, Uint8List>> texts = [
+      for (final path in linked.texts)
+        readKernelTexts(linked.cache.dillBytesOf(path, linked.inputs), path),
+    ];
+    final Map<String, Uint8List> textOf = {for (final m in texts) ...m};
     for (final kernel in emitted) {
-      final Uint8List bytes = kernel.bytesIn(
+      final Uint8List whole = kernel.bytesIn(
         linked.cache.dillBytesOf(kernel.path, linked.inputs),
       );
-      if (held > 0 && held + bytes.length > _gathered.length) {
-        out.writeFromSync(_gathered, 0, held);
-        held = 0;
-      }
-      if (bytes.length >= _gathered.length) {
-        out.writeFromSync(bytes);
-      } else {
-        _gathered.setAll(held, bytes);
-        held += bytes.length;
+      for (final Uint8List bytes
+          in linked.texts.isEmpty || kernel == entry
+              ? [whole]
+              : withKernelTexts(whole, (uri) => textOf[uri])) {
+        if (held > 0 && held + bytes.length > _gathered.length) {
+          out.writeFromSync(_gathered, 0, held);
+          held = 0;
+        }
+        if (bytes.length >= _gathered.length) {
+          out.writeFromSync(bytes);
+        } else {
+          _gathered.setAll(held, bytes);
+          held += bytes.length;
+        }
       }
     }
     if (held > 0) {

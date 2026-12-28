@@ -161,7 +161,10 @@ dart_test(
     size = "medium",
     timeout = "long",
     srcs = [
+        "kernel_link.dart",
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
+        "lib/worker_timing.dart",
         "module_edit_series.dart",
         "module_env.dart",
         "module_flavour_series.dart",
@@ -888,6 +891,7 @@ dart_binary(
 dart_binary(
     name = "kernel_link",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -905,6 +909,7 @@ dart_binary(
 dart_binary(
     name = "kernel_link_reference",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -920,6 +925,7 @@ dart_test(
     size = "small",
     srcs = [
         "kernel_link.dart",
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -951,6 +957,7 @@ filegroup(
         "front_end_compat/current/front_end_compat.dart",
         "front_end_compat/sdk_3_12/front_end_compat.dart",
         "front_end_compat/sdk_3_13/front_end_compat.dart",
+        "lib/kernel_text.dart",
         "lib/layering_message.dart",
         "lib/named_files.dart",
         "lib/worker_protocol.dart",

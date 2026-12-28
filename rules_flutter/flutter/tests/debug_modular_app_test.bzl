@@ -173,12 +173,15 @@ def _modular_env_impl(ctx):
             haystack = req_argv if want.startswith("-D") else action.argv
             asserts.true(env, want in haystack, "%s carries %s: %s" % (action.outputs.to_list()[0].short_path, want, haystack))
     for action in fixups:
-        asserts.equals(
-            env,
-            ctx.attr.embed_sources,
-            "--embed-sources" in action.argv,
-            "%s fixup embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.embed_sources, action.argv),
-        )
+        asserts.false(env, "--embed-sources" in action.argv, "a fixed-up kernel holds no text: %s" % action.argv)
+    dependencies = [m.rpartition("/")[2] for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
+    texts = [f.basename for f in _mnemonics(env, "DartKernelLink")[0].inputs.to_list() if f.basename.endswith(".texts")]
+    asserts.equals(
+        env,
+        sorted([m[:-len(".kmod")] + ".texts" for m in dependencies]) if ctx.attr.embed_sources else [],
+        sorted(texts),
+        "the link takes the text of each dependency module, or none",
+    )
     return analysistest.end(env)
 
 def _native_asset_impl(ctx):
@@ -337,12 +340,10 @@ def _module_embed_sources_impl(ctx):
     else:
         asserts.equals(env, [], actions, "no DartKernel module actions outside debug")
     for action in actions:
-        asserts.equals(
-            env,
-            ctx.attr.expected,
-            "--embed-sources" in action.argv,
-            "%s embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.expected, action.argv),
-        )
+        name = action.outputs.to_list()[0].short_path
+        asserts.false(env, "--embed-sources" in action.argv, "%s holds no text: %s" % (name, action.argv))
+        asserts.equals(env, ctx.attr.expected, "--output-texts" in action.argv, "%s writes its text apart: %s" % (name, action.argv))
+        asserts.equals(env, ctx.attr.expected, any([f.basename.endswith(".texts") for f in action.outputs.to_list()]), name)
     return analysistest.end(env)
 
 _app_module_embed_sources_test = analysistest.make(
@@ -973,7 +974,7 @@ def debug_modular_app_test_suite(name):
         ("//flutter/tests/registrant_twin_fixture/other", "dep"),
     ]:
         _app_module_embed_sources_test(
-            name = "%s_app_module_%s_embeds_sources" % (name, suffix),
+            name = "%s_app_module_%s_writes_texts" % (name, suffix),
             target_under_test = target,
             expected = True,
         )
@@ -990,7 +991,7 @@ def debug_modular_app_test_suite(name):
             target_under_test = target,
         )
         tests += [
-            "%s_app_module_%s_embeds_sources" % (name, suffix),
+            "%s_app_module_%s_writes_texts" % (name, suffix),
             "%s_app_module_%s_no_embed_sources" % (name, suffix),
             "%s_app_module_%s_opt_no_modules" % (name, suffix),
             "%s_test_module_%s_textless" % (name, suffix),
