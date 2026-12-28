@@ -59,7 +59,8 @@ class Check:
     def __init__(self, base, logs):
         self.base, self.logs, self.faults, self.left, self.server = base, logs, 0, [], ""
         self.paths = tool_tests.changed(base)
-        self.ran, self.seen = {}, set()  # {step: whether it found nothing}, the changed files that a step looked at
+        self.ran = {}  # {step: whether it found nothing}
+        self.seen, self.documented = set(), set()  # the changed files that a step looked at, and that a documentation test reaches
         self.same = only_run(tool_tests.git_paths("diff", "--no-renames", "--name-only", "--diff-filter=M", base, "HEAD"))
         self.gate = ci_gate.load_json(ci_gate.MANIFEST), ci_gate.load_json(ci_gate.OWNERS)
 
@@ -254,13 +255,22 @@ def docs_cure(module, test):
     return f"`cd {module} && bazel test --test_output=errors {test}` shows why"
 
 
-def runnable(check):
-    for module, lists in (("rules_dart", "registry.sh"), ("rules_flutter", "audit.tsv")):
-        name = f"runnable targets of {module}"
-        if check.due(name):
-            check.seen.update(check.touched(rf"^{module}/e2e/run_home/"))
-            check.expect(name, ["./run_home_test.sh", "--registry"], f"make the target private, or give it a line in {module}/e2e/run_home/{lists}",
-                         f"{module}/e2e/run_home", pick=r"^FAIL:? (?:unregistered runnable target: )?(.*)")
+def runnable(check, module):
+    name, lists = f"runnable targets of {module}", {"rules_dart": "registry.sh", "rules_flutter": "audit.tsv"}
+    if check.due(name):
+        check.seen.update(check.touched(rf"^{module}/e2e/run_home/"))
+        check.expect(name, ["./run_home_test.sh", "--registry"], f"make the target private, or give it a line in {module}/e2e/run_home/{lists[module]}",
+                     f"{module}/e2e/run_home", pick=r"^FAIL:? (?:unregistered runnable target: )?(.*)")
+
+
+def targets(check):
+    """The steps of each workspace. What follows a workspace that does not load would only repeat its error, so it waits."""
+    for workspace in WORKSPACES:
+        if not analysis(check, workspace):
+            check.left.append(f"the other steps of {workspace}, and what comes after it of {', '.join(WORKSPACES)}: they wait until its targets load")
+            return
+        for step in (docs, dart, runnable):
+            step(check, workspace)
 
 
 def workspace_of(path):
@@ -323,8 +333,9 @@ def linted(check, workspace):
     found = {path: {name for name, kind in users.get(of, ()) if kind.startswith(("dart_", "flutter_"))} for path, of in dart_files.items()}
     check.left += [f"format and lint of {path}: no Dart target of {workspace} names it" for path, by in found.items() if not by]
     check.seen.update(found)
-    documentation = tool_tests.Graph(lines, ["//docs/..."])
-    return set(tool_tests.tests_of(workspace, documentation, [p[len(workspace) + 1:] for p in dart_files])[0]).union(*found.values())
+    documentation, alone = tool_tests.tests_of(workspace, tool_tests.Graph(lines, ["//docs/..."]), [p[len(workspace) + 1:] for p in dart_files])
+    check.documented.update(p for p in dart_files if p[len(workspace) + 1:] not in alone)
+    return set(documentation).union(*found.values())
 
 
 def reaching(check, workspace):
@@ -337,7 +348,7 @@ def reaching(check, workspace):
         return set(graph.tests) if graph else set()
     tests, alone = tool_tests.tests_of(workspace, graph, files)
     check.seen.update(f"{workspace}/{file}" for file in files)
-    check.left += [f"tests of {workspace}/{file}: no tool test reaches it" for file in alone]
+    check.left += [f"tests of {workspace}/{file}: no tool test reaches it" for file in alone if f"{workspace}/{file}" not in check.documented]
     return set(tests)
 
 
@@ -434,13 +445,7 @@ def main():
         check.fault("there are changes that no commit holds, and the push leaves them out", "commit them, or `git stash -u`")
     for step in (messages, budget, ban_list):
         step(check)
-    for workspace in WORKSPACES:
-        if analysis(check, workspace):
-            docs(check, workspace)
-            dart(check, workspace)
-        else:
-            check.left.append(f"docs, format, lint and small tests in {workspace}: they wait until its targets load")
-    runnable(check)
+    targets(check)
     hooks(check)
     # The end-to-end tests, which only the queue and main run.
     folders = sorted({m[1] for m in (re.match(r"(rules_\w+/e2e/[^/]+)/", p) for p in check.paths) if m})

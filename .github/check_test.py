@@ -156,9 +156,15 @@ class CheckTest(unittest.TestCase):
         answer = "\n".join(rule("//x:t", "dart_test", label) for label in (
             "//inventory:lib/lint.dart", "//dart/private/tools:copy_tree.dart", "//flutter/private/goldens:comparator.dart"))
         with mock.patch.object(c.tool_tests, "graph_of", lambda workspace: c.tool_tests.Graph([], [])):
-            self.run_without_bazel(check, c.ban_list, *(lambda check, s=s, w=w: s(check, w) for w in c.WORKSPACES for s in (c.analysis, c.docs, c.dart)),
-                                c.runnable, answer=answer)
+            self.run_without_bazel(check, c.ban_list, c.targets, answer=answer)
         self.assertEqual(steps() - set(check.ran), set())
+
+    def test_what_follows_a_workspace_that_does_not_load_waits(self):
+        check = change("rules_dart/dart/extensions.bzl")
+        with mock.patch.object(c, "analysis", lambda _, workspace: workspace != "rules_dart"):
+            self.run_without_bazel(check, c.targets)
+        self.assertEqual(check.ran, {})
+        self.assertRegex(check.left[0], "^the other steps of rules_dart, ")
 
     def test_the_end_names_the_jobs_of_the_queue_and_never_says_that_all_is_well(self):
         check = change("rules_flutter/MODULE.bazel")
