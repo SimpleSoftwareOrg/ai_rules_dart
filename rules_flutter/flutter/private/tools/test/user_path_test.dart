@@ -136,6 +136,35 @@ void main() {
     expect(isTopOfDisk('/', workspace: missing), isTrue);
   });
 
+  test('knows a .git folder by its name', () {
+    final Directory temp = Directory.systemTemp.createTempSync('user_path_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final String real = normalizePath(temp.resolveSymbolicLinksSync());
+    for (final MapEntry(key: name, value: want) in {
+      '.git': true,
+      'a/.git/b/c': true,
+      '.GIT/new': true,
+      '.git./new': true,
+      '.github/new': false,
+      'a.git/new': false,
+      'git/new': false,
+    }.entries) {
+      final String path = normalizePath('$real/$name');
+      expect(isInGitFolder(path, workspace: '$real/ws'), want, reason: name);
+    }
+    // Below the workspace only the part below it counts.
+    for (final MapEntry(key: name, value: want) in {
+      '.git/wt/app/dist': false,
+      '.git/wt/app/.git/new': true,
+      '.git/wt/app2': true,
+      '.git/hooks': true,
+    }.entries) {
+      final String path = normalizePath('$real/$name');
+      final workspace = '$real/.git/wt/app';
+      expect(isInGitFolder(path, workspace: workspace), want, reason: name);
+    }
+  });
+
   test('knows the top of the disk of the workspace', () {
     final Directory temp = Directory.systemTemp.createTempSync('user_path_');
     addTearDown(() => temp.deleteSync(recursive: true));

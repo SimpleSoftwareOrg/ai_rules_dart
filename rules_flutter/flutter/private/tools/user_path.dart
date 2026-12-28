@@ -155,20 +155,21 @@ bool _isOneFolder(String a, String b) {
 /// Both are absolute, with their links followed.
 bool isSameFolder(String a, String b) => isSamePath(a, b) || _isOneFolder(a, b);
 
-/// Whether [path] is [folder] or lies in it: by their text, or for the disk.
-/// Both are absolute, with their links followed.
-bool isInSameFolder(String path, String folder) {
-  if (isInFolder(path, folder)) return true;
+/// The absolute [path], then each folder above it, up to the top.
+Iterable<String> _upwards(String path) sync* {
   final _Parts parts = _split(path, windows: Platform.isWindows);
   for (int depth = parts.names.length; depth >= 0; depth--) {
-    final String above = _write(
+    yield _write(
       (root: parts.root, names: parts.names.sublist(0, depth)),
       windows: Platform.isWindows,
     );
-    if (_isOneFolder(above, folder)) return true;
   }
-  return false;
 }
+
+/// Whether [path] is [folder] or lies in it: by their text, or for the disk.
+/// Both are absolute, with their links followed.
+bool isInSameFolder(String path, String folder) =>
+    _upwards(path).any((above) => isSameFolder(above, folder));
 
 /// Whether [path] is the top of a disk or share, or of the disk that holds the
 /// absolute folder [workspace].
@@ -181,13 +182,23 @@ bool isTopOfDisk(String path, {required String workspace}) {
   );
 }
 
-/// Whether [path] is the `.git` of [workspace] or lies in it. Both are
-/// absolute, with their links followed.
+/// A name that is `.git`, or that a disk can take for it: some disks ignore
+/// case, and Windows drops dots and spaces at the end.
+final RegExp _git = RegExp(r'[/\\]\.git[. ]*$', caseSensitive: false);
+
+/// Whether [path] is a `.git` or lies in one, also in what the `.git` of
+/// [workspace] links to. Both are absolute, with their links followed.
+///
+/// A [workspace] can lie in a `.git` itself, as some worktrees do: for a path
+/// in the workspace only the part below the workspace counts.
 bool isInGitFolder(String path, {required String workspace}) {
-  final String git = normalizePath('$workspace/.git');
-  if (isInSameFolder(path, git)) return true;
+  if (_upwards(path)
+      .takeWhile((above) => !isSameFolder(above, workspace))
+      .any(_git.hasMatch)) {
+    return true;
+  }
   try {
-    return isInSameFolder(path, followLinks(git));
+    return isInSameFolder(path, followLinks('$workspace/.git'));
   } on FormatException {
     return false; // It is a link to nothing.
   }

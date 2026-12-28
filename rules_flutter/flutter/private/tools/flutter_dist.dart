@@ -136,8 +136,8 @@ void validateNameToken(String field, String value) {
 /// Resolves and validates `--out` against [workspaceRoot] and [workingDir].
 ///
 /// Relative `--out` paths that escape or equal [workspaceRoot] are refused, as
-/// are filesystem roots, [workspaceRoot] itself, its `.git`, and ancestors of
-/// [workspaceRoot].
+/// are filesystem roots, [workspaceRoot] itself, ancestors of [workspaceRoot],
+/// and every `.git`.
 String resolveOutDirectory(
   String rawOut, {
   required String workspaceRoot,
@@ -176,7 +176,7 @@ String resolveOutDirectory(
     );
   }
   if (isInGitFolder(real, workspace: realWs)) {
-    throw DistException('refusing --out in the .git directory: "$real"');
+    throw DistException('refusing --out in a .git directory: "$real"');
   }
   if (!isAbs && !isInSameFolder(real, realWs)) {
     throw DistException(

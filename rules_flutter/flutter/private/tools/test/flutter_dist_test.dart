@@ -94,10 +94,10 @@ void main() {
     Link('${outside.path}/top').createSync(
       Platform.isWindows ? tempRoot.path.substring(0, 3) : '/',
     );
-    String resolve(String out) => resolveOutDirectory(
+    String resolve(String out, {String? from}) => resolveOutDirectory(
       out,
-      workspaceRoot: workspace.path,
-      workingDir: workspace.path,
+      workspaceRoot: from ?? workspace.path,
+      workingDir: from ?? workspace.path,
     );
     for (final MapEntry(key: out, value: why) in {
       '../outside': 'escapes workspace root',
@@ -108,8 +108,11 @@ void main() {
       'escape_link/new': 'resolving outside workspace root',
       '${outside.path}/up': 'at or above workspace root',
       '${outside.path}/top': 'at or above workspace root',
-      '.git/hooks': 'in the .git directory',
-      '${workspace.path}/.git': 'in the .git directory',
+      '.git/hooks': 'in a .git directory',
+      '${workspace.path}/.git': 'in a .git directory',
+      // Never writes into a .git folder.
+      '${outside.path}/.git/hooks': 'in a .git directory',
+      '${outside.path}/new/.git': 'in a .git directory',
     }.entries) {
       expect(
         () => resolve(out),
@@ -118,6 +121,17 @@ void main() {
         ),
       );
     }
+    // A worktree can lie in a .git folder itself.
+    final worktree = Directory('${outside.path}/.git/wt/app')
+      ..createSync(recursive: true);
+    expect(
+      resolve('dist', from: worktree.path),
+      normalizePath('${worktree.path}/dist'),
+    );
+    expect(
+      () => resolve('${outside.path}/.git/hooks', from: worktree.path),
+      throwsA(isA<DistException>()),
+    );
     final again = Directory('${tempRoot.path}/again/ws')
       ..createSync(recursive: true);
     // Compares folders, not texts.
@@ -135,6 +149,11 @@ void main() {
             ),
           );
         }
+        Link('${workspace.path}/again_link').createSync(again.path);
+        expect(
+          resolve('again_link/new'),
+          normalizePath('${workspace.path}/again_link/new'),
+        );
       },
       OneFolderDisk(
         normalizePath(tempRoot.resolveSymbolicLinksSync()),

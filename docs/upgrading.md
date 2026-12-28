@@ -63,14 +63,14 @@ apps of different names.
 | `/releases`, `\releases` | `C:\releases` | `D:\releases` |
 | `\\server\share\releases`, `//server/share/releases` | `C:\server\share\releases` | the network folder |
 | `D:releases`, `\\server`, a name with a `:` | an error, or a folder on `C:` | refused, with the reason |
-| `.git` and what is in it, on every system | written | refused |
+| a `.git` folder and what is in it, on every system | written | refused |
 
 `flutter_dist` said nothing about the folder. It now names it in its last line, `flutter_dist: written to ...`.
 It also deletes the files of its last run only when that run was for the same `app_name`. Files of the old
 name stay after you rename an app, and two apps no longer delete each other's files.
 
 `flutter_desktop_export --dest` reads the same spellings now. It took `/releases` for `D:\releases` before,
-too, and gave an error for most network folders.
+too, and gave an error for most network folders. It never writes into a `.git` folder.
 
 **What to do:** look for `--out` and `--dest` in the scripts that run on Windows. When a later step takes the
 files from `C:\releases`, write the drive: `--out C:\releases`. Otherwise that step finds the files of the

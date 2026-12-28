@@ -147,7 +147,7 @@ String _joinPaths(String a, String b) {
 ///
 /// Unless [cliDest] is provided on the command line, the resolved path must sit
 /// strictly inside [workspaceDir] (refusing filesystem roots, the workspace
-/// root itself, `.git`, and `..` escapes).
+/// root itself, and `..` escapes). A `.git` is refused either way.
 String resolveExportDest({
   required ExportConfig config,
   required String workspaceDir,

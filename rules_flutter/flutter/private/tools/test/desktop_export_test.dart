@@ -316,6 +316,29 @@ void main() {
       expect(resolve('missing/../inside/new', cli: false), want);
     });
 
+    test('never writes into a .git folder', () {
+      Directory('$root/other/.git/hooks').createSync(recursive: true);
+      for (final dest in [
+        '$root/other/.git',
+        '$root/other/.git/hooks/new',
+        '$root/other/new/.git/new',
+      ]) {
+        expect(() => resolve(dest, cli: true), refuses('.git directory'));
+      }
+      // A worktree can lie in a .git folder itself.
+      Directory('$root/other/.git/wt/app').createSync(recursive: true);
+      const app = 'other/.git/wt/app';
+      final String dist = '$root/$app/dist'.replaceAll(r'\', '/');
+      expect(resolve('dist', cli: true, workspace: app), dist);
+      expect(resolve('dist', cli: false, workspace: app), dist);
+      expect(
+        () => resolve('$root/other/.git/hooks', cli: true, workspace: app),
+        refuses('.git directory'),
+      );
+      final String near = '$root/other/.github'.replaceAll(r'\', '/');
+      expect(resolve(near, cli: true), near);
+    });
+
     test('.git can be a link itself', () {
       Directory('$root/linked').createSync();
       Link('$root/linked/.git').createSync('$root/git');
