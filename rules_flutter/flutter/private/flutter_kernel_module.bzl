@@ -1500,6 +1500,14 @@ def _closure_texts(infos):
     """The source texts of the closures of these `FlutterKernelModuleInfo`s."""
     return depset(transitive = [i.transitive_texts for i in infos if getattr(i, "transitive_texts", None)])
 
+def _test_texts(ctx, texts):
+    """The source texts a test's kernel and its framework base hold: none, unless `//flutter:embed_test_sources` asks for them.
+
+    Every test process decodes the text of its whole program at its start.
+    """
+    flag = getattr(ctx.attr, "_embed_test_sources", None)
+    return texts if flag != None and flag[BuildSettingInfo].value else None
+
 def _link_flutter_test_base(ctx, target_name, package_name, kmod, dep_closure, base_dill, base_keys, base_kmods, texts):
     """Seed the `flutter_test` base dill from the debug modules; returns the base triple."""
     if package_name == "flutter_test" and hasattr(ctx.executable, "_kernel_link"):
@@ -1515,7 +1523,7 @@ def _link_flutter_test_base(ctx, target_name, package_name, kmod, dep_closure, b
             output = base_dill,
             seed_modules = seed_modules,
             write_keys = base_keys,
-            **_text_kwargs(texts)
+            **_text_kwargs(_test_texts(ctx, texts))
         )
         base_kmods = depset(direct = [kmod], transitive = [dep_closure])
     return base_dill, base_keys, base_kmods
@@ -1844,6 +1852,11 @@ def _module_aspect(extra_attrs):
             "_test_snapshot": attr.label(
                 doc = "The //flutter:test_snapshot build setting, controlling flutter_test framework snapshot generation.",
                 default = Label("//flutter:test_snapshot"),
+                providers = [BuildSettingInfo],
+            ),
+            "_embed_test_sources": attr.label(
+                doc = "The //flutter:embed_test_sources build setting: whether the flutter_test framework base holds source text.",
+                default = Label("//flutter:embed_test_sources"),
                 providers = [BuildSettingInfo],
             ),
             "_flutter_test_part": attr.label(
@@ -2196,7 +2209,7 @@ def compile_flutter_modular_test_kernel(
     )
     part = _shared_test_part(ctx, dep_infos)
     part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
-    texts = _closure_texts(dep_infos)
+    texts = _test_texts(ctx, _closure_texts(dep_infos))
     base_dill, used_part = _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = part, part_output = part_output, texts = texts)
     whole_output = output
     if used_part != None:
@@ -2421,7 +2434,7 @@ def compile_flutter_test_group_kernel(
     )
     part = _shared_test_part(ctx, dep_infos)
     part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
-    return _link_flutter_test_entry_module(ctx, all_kernels, entry, output, part = part, part_output = part_output, texts = _closure_texts(dep_infos))
+    return _link_flutter_test_entry_module(ctx, all_kernels, entry, output, part = part, part_output = part_output, texts = _test_texts(ctx, _closure_texts(dep_infos)))
 
 def flutter_closure_tracked(ctx):
     """Whether the closure of `module_deps_of(ctx)` holds `flutter`, and if so whether it tracks widget creation.
