@@ -890,6 +890,15 @@ _MEDIUM_TESTS = [
     "run_home_test",
 ]
 
+# Windows has neither the iOS simulator nor /dev/kvm for the Android emulator, and no file modes: nothing to test there.
+_NOT_WINDOWS = [
+    "android_emulator_boot_test",
+    "android_emulator_snapshot_test",
+    "chmod_test",
+    "flutter_drive_runner_test",
+    "flutter_integration_test_ios_test",
+]
+
 [dart_test(
     name = name,
     size = "medium" if name in _MEDIUM_TESTS else "small",
@@ -897,7 +906,10 @@ _MEDIUM_TESTS = [
     data = _TEST_DATA.get(name, []),
     env = _TEST_ENV.get(name, {}),
     main = "test/%s.dart" % name,
-    target_compatible_with = HOST_COMPATIBLE,
+    target_compatible_with = HOST_COMPATIBLE + select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }) if name in _NOT_WINDOWS else HOST_COMPATIBLE,
     deps = ["@tool_deps//:test"] + extra_deps,
 ) for name, (tool, extra_deps) in _UNIT_TESTS.items()]
 

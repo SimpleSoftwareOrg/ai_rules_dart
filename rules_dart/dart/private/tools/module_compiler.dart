@@ -1463,9 +1463,10 @@ class Compiler {
   ModuleExports? _exports;
   Map<String, Set<String>> _uses = const {};
 
-  /// What the unused-inputs list of a module that leaves libraries out would
-  /// name, null for any other module.
-  List<String>? _unusedOfLeftOut;
+  /// The inputs through which no flavour changes the module, beside those its
+  /// unused-inputs list names: what that list of a module that leaves libraries
+  /// out would name, and the digests of libraries it only exports.
+  List<String> _unusedByFlavours = const [];
 
   /// Why a kept module was dropped, for the timing line of its next request, and
   /// the [_moduleKey] it was kept under, when it was: a request with the same key
@@ -2097,7 +2098,7 @@ class Compiler {
           path,
           exports: _exports,
           uses: _uses,
-          unused: _unusedOfLeftOut,
+          unused: _unusedByFlavours,
         );
       }
       if (request.fixupMarker case final String path) {
@@ -2127,7 +2128,7 @@ class Compiler {
     _envReads = EnvReads();
     _exports = null;
     _uses = const {};
-    _unusedOfLeftOut = null;
+    _unusedByFlavours = const [];
     _keptErrors = null;
     // The front end prints when it resets its state. In a worker, stdout
     // is the protocol's channel, so a print goes to the log instead.
@@ -3233,6 +3234,7 @@ class Compiler {
       Set<String>? lookedUp;
       final exportsFrom = <String>{};
       final onlyImported = <Library>{};
+      final withImport = <Library>{};
       final declaring = <Uri>{};
       var declaringUnknown = false;
       final onTypes = <Library>{};
@@ -3291,7 +3293,11 @@ class Compiler {
             }
             imported.add(target);
             if (dirOf[fromDill[targetUri]] case final String dir) {
-              if (dependency.isExport) exportsFrom.add(dir);
+              if (dependency.isExport) {
+                exportsFrom.add(dir);
+              } else {
+                withImport.add(target);
+              }
               if (listed.containsKey(dir) || unlisted.contains(dir)) {
                 onlyImported.add(target);
               }
@@ -3331,13 +3337,15 @@ class Compiler {
         }
         // Whether an extension applies, and which of several does, depends
         // on the types of its `on` clause and bounds, which nothing else
-        // names while it does not apply.
+        // names while it does not apply. Nothing names the extension either
+        // where a constant it adds to a class is folded into the module.
         final types = _NamedLibraries();
         for (final Library library in imported) {
           for (final Extension extension in extensionsTried(
             library,
             complete ? identifiers : null,
           )) {
+            types.libraries.add(extension.enclosingLibrary);
             extension.onType.accept(types);
             for (final TypeParameter parameter in extension.typeParameters) {
               parameter.bound.accept(types);
@@ -3450,6 +3458,9 @@ class Compiler {
           final Set<String> names => _usedOfDigests(
             r,
             {
+              // A type that a member of an extension gives may have its name
+              // nowhere here: these lead to it, and since the library of each
+              // extension tried counts, that one's outline does too.
               ...named,
               // No program is known where the outlines of the others do not
               // lead to these. A constant holds what they give it, so they
@@ -3462,6 +3473,7 @@ class Compiler {
             names,
             exportsFrom,
             onlyImported,
+            onlyImported.difference(withImport),
             listed,
             unlisted,
             fromDill,
@@ -3507,11 +3519,12 @@ class Compiler {
         final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
         // No program is known where a module with a record reads a staged
         // source: what imports one is left out, and an entry has no record.
+        bool inParts(String dir) =>
+            !wholeUsed.contains(dir) &&
+            !(stagedOf[dir] ?? const []).any(files.read.contains);
         _uses = {
           for (final String dir in unlisted)
-            if (!wholeUsed.contains(dir) &&
-                !(stagedOf[dir] ?? const []).any(files.read.contains))
-              dir: ?used[dir]?.keys,
+            if (inParts(dir)) dir: ?used[dir]?.keys,
         };
         final unused = <String>[
           if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
@@ -3532,11 +3545,19 @@ class Compiler {
                   !files.read.contains(_collapseSlashes(_fileUri(path, base))))
                 path,
         ];
-        if (leftOut.isEmpty) {
-          _writeUnused(r, unused);
-        } else {
-          _unusedOfLeftOut = _withoutLeftOut(unused, unlisted, r, listed);
-        }
+        if (leftOut.isEmpty) _writeUnused(r, unused);
+        final onlyExported = <String>[
+          for (final MapEntry(key: String dir, value: String root)
+              in r.inputLibraryDigests.entries)
+            if (inParts(dir))
+              for (final String key in used[dir]?.exported ?? const {})
+                '$root/$key',
+        ];
+        _unusedByFlavours = [
+          if (leftOut.isNotEmpty)
+            ..._withoutLeftOut(unused, unlisted, r, listed),
+          ...onlyExported,
+        ];
       }
       if (r.checkEnvKeys) {
         final String? err = _checkEnvKeysError(r);
@@ -5145,7 +5166,7 @@ class Compiler {
         if (!listed.containsKey(dir)) dir,
     };
     _uses = {for (final String dir in unlisted) dir: const {}};
-    _unusedOfLeftOut = _withoutLeftOut(
+    _unusedByFlavours = _withoutLeftOut(
       [
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
@@ -5215,12 +5236,19 @@ class Compiler {
   ///
   /// The same is told of the libraries of the [unlisted] modules, which have
   /// no digests, each by its import URI.
+  ///
+  /// The libraries of [onlyExported], those of [onlyImported] that the module
+  /// has no `import` of, give it their names and nothing else when no other
+  /// way leads to them. A flavour changes the values of constants, and never a
+  /// name, so it does not change the module through one: `exported` holds
+  /// their keys, and the keys of an unlisted module leave them out.
   Map<String, _Used> _usedOfDigests(
     Request r,
     Set<Library> uses,
     Set<String> lookedUp,
     Set<String> exportsFrom,
     Set<Library> onlyImported,
+    Set<Library> onlyExported,
     Map<String, _Listed> listed,
     Set<String> unlisted,
     Map<Uri, Uri> fromDill,
@@ -5245,6 +5273,7 @@ class Compiler {
         if (outlineOf.containsKey(dir))
           dir: (
             keys: reached == null ? null : <String>{},
+            exported: <String>{},
             shards: exportsFrom.contains(dir) || list.shards == 0
                 ? null
                 : {
@@ -5253,22 +5282,30 @@ class Compiler {
                   },
           ),
       for (final String dir in unlisted)
-        dir: (keys: reached == null ? null : <String>{}, shards: null),
+        dir: (
+          keys: reached == null ? null : <String>{},
+          exported: const {},
+          shards: null,
+        ),
     };
     if (reached == null) return out;
     for (final Library library in {...resolved, ...reached, ...onlyImported}) {
       final String? dir = dirOf[fromDill[library.importUri]];
       if (dir == null) continue;
+      final bool exported =
+          onlyExported.contains(library) && !reached.contains(library);
       if (unlisted.contains(dir)) {
-        out[dir]?.keys?.add('${library.importUri}');
+        if (!exported) out[dir]?.keys?.add('${library.importUri}');
         continue;
       }
       // The key the module that compiled the library gave it, under its
       // own multi-root scheme.
       final Uri file = _collapseSlashes(library.fileUri);
-      out[dir]?.keys?.add(
-        file.isScheme('file') ? '$file' : file.path.replaceFirst('/', ''),
-      );
+      final String key = file.isScheme('file')
+          ? '$file'
+          : file.path.replaceFirst('/', '');
+      out[dir]?.keys?.add(key);
+      if (exported) out[dir]?.exported.add(key);
     }
     return out;
   }
@@ -7418,9 +7455,10 @@ Future<void> main(List<String> argv) async {
 typedef _Listed = ({Map<String, String> kinds, int shards});
 
 /// What a module used of a dependency module whose library digests are
-/// inputs, or are recorded: the key of each library (null when not known)
-/// and the shard of each name it looks up (null when every shard counts).
-typedef _Used = ({Set<String>? keys, Set<int>? shards});
+/// inputs, or are recorded: the key of each library (null when not known),
+/// those of them it only exports, and the shard of each name it looks up
+/// (null when every shard counts).
+typedef _Used = ({Set<String>? keys, Set<String> exported, Set<int>? shards});
 
 /// How a request is compiled: on a state of the module's own when the worker
 /// keeps the module ([auto]), or on the state every module of its target and

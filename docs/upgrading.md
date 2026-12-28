@@ -50,6 +50,38 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: A build without `-c` can be a debug build, and which rules of your own see it (rules_flutter)
+
+**Who is affected:** workspaces that decide something by the compilation mode themselves. Nothing changes
+until you set `--@rules_flutter//flutter:fastbuild_mode=debug`. There are two kinds:
+
+- a `config_setting` of your own on `compilation_mode`, or a rule that reads `ctx.var["COMPILATION_MODE"]`;
+- a rule that calls `flutter_kernel_compile_action` and does not have `FLUTTER_KERNEL_COMPILE_ATTRS` in its
+  `attrs`, but copies of single attributes.
+
+**Before / after:** with that setting a build without `-c` is a debug build of the app, but Bazel's
+`compilation_mode` is still `fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app
+its release side. A rule with `FLUTTER_KERNEL_COMPILE_ATTRS` follows the setting, also when it compiles
+ahead of time: the code then has its asserts on, as with `-c dbg`. A rule without them cannot see the
+setting: as before, only `-c dbg` turns the asserts on.
+
+**What to do:** in a `select()`, use the setting of the rules in place of your own:
+
+```starlark
+select({
+    "@rules_flutter//flutter:debug": [...],
+    "//conditions:default": [...],
+})
+```
+
+In a rule that has the app, read `ctx.attr.app[FlutterApplicationInfo].mode`: `"debug"`, `"profile"` or
+`"release"`. In a rule over `flutter_kernel_compile_action`, add the attributes, as the documentation of
+`flutter:utils.bzl` shows:
+
+```starlark
+attrs = {...} | FLUTTER_KERNEL_COMPILE_ATTRS,
+```
+
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
 
 **Who is affected:** workspaces that apply the `dart_analyze` aspect and have a `dart_test_group` or a

@@ -11488,12 +11488,34 @@ int two() => plain() + 1;
 """);
     });
 
+    /// The compile of [name] into [out], where the modules of [digests] write
+    /// library digests.
+    List<String> request(
+      String name,
+      List<String> deps,
+      String out,
+      List<String> extra,
+      Set<String> digests,
+    ) => [
+      if (digests.contains(name))
+        ..._digestArgs(name, deps: deps, out: out)
+      else
+        ..._moduleArgs(name, deps: deps, out: out),
+      for (final String dep in deps.where(digests.contains)) ...[
+        '--input-library-digests',
+        '$out/$dep.koutline',
+        '$out/$dep.klib',
+      ],
+      ...extra,
+    ];
+
     void share(
       String name,
       List<String> deps, {
       List<String> extra = const [],
+      Set<String> digests = const {},
     }) => _compile([
-      ..._moduleArgs(name, deps: deps, out: 'shared', extra: extra),
+      ...request(name, deps, 'shared', extra, digests),
       '--output-env-record',
       'shared/$name.env',
     ]);
@@ -11504,9 +11526,10 @@ int two() => plain() + 1;
       String name,
       List<String> deps, {
       List<String> extra = const [],
+      Set<String> digests = const {},
     }) {
       final ProcessResult result = _run([
-        ..._moduleArgs(name, deps: deps, out: 'flavour', extra: extra),
+        ...request(name, deps, 'flavour', extra, digests),
         '-DFLAVOR=qa',
         '--fixup-of',
         'shared/$name.kmod',
@@ -11514,7 +11537,7 @@ int two() => plain() + 1;
         'shared/$name.excluded',
         'shared/$name.unused',
         'shared/$name.env',
-        '',
+        if (digests.contains(name)) 'shared/$name.klib' else '',
         '--fixup-marker',
         'flavour/$name.fixup',
         for (final String dep in deps) ...[
@@ -11522,11 +11545,16 @@ int two() => plain() + 1;
           'flavour/$dep.koutline',
           'flavour/$dep.fixup',
           'shared/$dep.koutline',
+          if (digests.contains(dep)) ...[
+            '--fixup-dep-digests',
+            'flavour/$dep.koutline',
+            'shared/$dep.klib',
+          ],
         ],
       ]);
       expect(result.exitCode, 0, reason: '${result.stderr}');
       _compile([
-        ..._moduleArgs(name, deps: deps, out: 'direct', extra: extra),
+        ...request(name, deps, 'direct', extra, digests),
         '-DFLAVOR=qa',
       ]);
       for (final tree in ['kmod', 'koutline']) {
@@ -11570,6 +11598,260 @@ int two() => plain() + 1;
       _write('by/lib/imports.dart', '// Text.\n');
       share('by', ['low']);
       expect(fixUp('by', ['low']).marker, 'copied');
+    });
+
+    // What `ex` declares beside a library that exports the one the flavour
+    // changes, and what becomes of it.
+    const exporters = {
+      'a chain of exports': (
+        {'more.dart': "export 'exports.dart';\nint three() => 3;\n"},
+        'copied',
+      ),
+      'a name the exporter declares itself': (
+        {'exports.dart': "export 'package:low/low.dart';\nclass K {}\n"},
+        'copied',
+      ),
+      'a name that is hidden': (
+        {'exports.dart': "export 'package:low/low.dart' hide K;\n"},
+        'compiled-same',
+      ),
+      'an import in the same library': (
+        {
+          'exports.dart':
+              "import 'package:low/low.dart';\n"
+              "export 'package:low/low.dart';\n",
+        },
+        'compiled-same',
+      ),
+      'an import in another library': (
+        {'more.dart': "import 'package:low/low.dart' as low;\n"},
+        'compiled-same',
+      ),
+      'a name looked up through the export': (
+        {'more.dart': "import 'exports.dart';\nconst k = K();\n"},
+        'compiled',
+      ),
+      'a constant looked up through the export': (
+        {'more.dart': "import 'exports.dart';\nconst f = flavour;\n"},
+        'compiled',
+      ),
+      'a class by another name': (
+        {
+          'more.dart':
+              "import 'package:mid/mid.dart';\nconst folded = Alias();\n",
+        },
+        'compiled',
+      ),
+      'a default value of an inherited constructor': (
+        {
+          'more.dart':
+              "import 'package:mid/sub.dart';\n"
+              'class More extends Sub {\n  More([super.v]);\n}\n',
+        },
+        'compiled',
+      ),
+      'a signature that only an outline leads to': (
+        {
+          'more.dart':
+              "import 'package:mid/quiet.dart';\n"
+              'class More implements Quiet {\n'
+              '  noSuchMethod(invocation) => 1;\n}\n',
+        },
+        'compiled',
+      ),
+      'an extension that no call here applies': (
+        {'more.dart': "export 'package:low/joined.dart';\n"},
+        'compiled-same',
+      ),
+      'an extension that applies without its name': (
+        {
+          'more.dart':
+              "import 'package:low/joined.dart';\n"
+              "import 'package:mid/sub.dart';\n"
+              'Object joined(Sub a) => a + a;\n',
+        },
+        'compiled-same',
+      ),
+      "a type that only an extension's member leads to": (
+        {
+          'both.dart':
+              "export 'package:low/wrapped.dart';\n"
+              "export 'package:low/wraps.dart';\n",
+          'more.dart':
+              "import 'both.dart';\nbool one(int o) => o.wrap() == .one;\n",
+        },
+        'compiled',
+      ),
+    };
+    for (final digests in const [
+      <String>{},
+      {'low', 'mid'},
+    ]) {
+      for (final MapEntry(key: what, value: (files, marker))
+          in exporters.entries) {
+        test('a library that is only exported ${marker == 'copied' ? 'does '
+                      'not count' : 'counts'} beside $what'
+            '${digests.isEmpty ? '' : ', with library digests'}', () {
+          _write('low/lib/low.dart', """
+const flavour = String.fromEnvironment('FLAVOR');
+
+class K {
+  const K([this.v = flavour]);
+
+  final String v;
+}
+
+class Base {
+  String text([String x = flavour]) => x;
+}
+""");
+          _write('mid/lib/quiet.dart', """
+import 'package:low/low.dart';
+
+class Quiet extends Base {}
+""");
+          _write('low/lib/joined.dart', """
+import 'low.dart';
+
+extension Joined on K {
+  K operator +(K other) => K(v + other.v);
+}
+""");
+          _write('low/lib/wrapped.dart', """
+extension type const Wrapped(int v) implements int {
+  static const Wrapped one = Wrapped(
+    const String.fromEnvironment('FLAVOR') == '' ? 0 : 1,
+  );
+}
+""");
+          _write('low/lib/wraps.dart', """
+import 'wrapped.dart';
+
+extension Wraps on int {
+  Wrapped wrap() => Wrapped(this);
+}
+""");
+          _write('mid/lib/mid.dart', """
+import 'package:low/low.dart';
+
+typedef Alias = K;
+""");
+          _write('mid/lib/sub.dart', """
+import 'package:low/low.dart';
+
+class Sub extends K {
+  const Sub([super.v]);
+}
+""");
+          _write('ex/lib/exports.dart', "export 'package:low/low.dart';\n");
+          files.forEach((file, text) => _write('ex/lib/$file', text));
+          share('low', [], digests: digests);
+          share('mid', ['low'], digests: digests);
+          share('ex', ['mid', 'low'], digests: digests);
+          fixUp('low', [], digests: digests);
+          fixUp('mid', ['low'], digests: digests);
+          expect(fixUp('ex', ['mid', 'low'], digests: digests).marker, marker);
+          // An edit can change what it exports, so the library stays an input.
+          expect(
+            _unused('ex', out: 'shared'),
+            isNot(contains(startsWith('shared/low.klib/low/lib/low.dart'))),
+          );
+        });
+      }
+    }
+
+    test('a constant that an extension adds to a class counts', () {
+      // Off in every Dart version so far.
+      const extra = ['--enable-experiment=static-extensions'];
+      _write('low/lib/plain.dart', 'class Plain {}\n');
+      _write('low/lib/adds.dart', """
+import 'plain.dart';
+
+extension Adds on Plain {
+  static const added = String.fromEnvironment('FLAVOR');
+}
+""");
+      _write('mid/lib/mid.dart', "export 'package:low/plain.dart';\n");
+      _write('ex/lib/exports.dart', "export 'package:low/adds.dart';\n");
+      _write('ex/lib/ex.dart', """
+import 'package:mid/mid.dart';
+
+import 'exports.dart';
+
+const own = Plain.added;
+""");
+      _write('by/lib/by.dart', """
+import 'package:ex/exports.dart';
+import 'package:mid/mid.dart';
+
+const other = Plain.added;
+""");
+      const modules = {
+        'low': <String>[],
+        'mid': ['low'],
+        'ex': ['mid', 'low'],
+        'by': ['ex', 'mid', 'low'],
+      };
+      for (final digests in [
+        <String>{},
+        {'low', 'mid', 'ex'},
+      ]) {
+        modules.forEach(
+          (name, deps) => share(name, deps, extra: extra, digests: digests),
+        );
+        final Map<String, String> markers = {
+          for (final MapEntry(key: name, value: deps) in modules.entries)
+            name: fixUp(name, deps, extra: extra, digests: digests).marker,
+        };
+        expect(markers['ex'], 'compiled', reason: '$digests');
+        expect(markers['by'], 'compiled', reason: '$digests');
+        // The constant is folded, so an edit of it changes the module too.
+        for (final name in ['ex', 'by']) {
+          expect(
+            _unused(name, out: 'shared'),
+            isNot(contains(startsWith('shared/low.klib/low/lib/adds.dart'))),
+            reason: name,
+          );
+        }
+      }
+    });
+
+    test('a library beside one that is only exported counts', () {
+      _write('low/lib/plain.dart', """
+int plain([int x = const String.fromEnvironment('FLAVOR').length]) => x;
+const size = String.fromEnvironment('FLAVOR') == '' ? 0 : 1;
+""");
+      _write('by/lib/exports.dart', "export 'package:low/low.dart';\n");
+      _write('by/lib/by.dart', """
+import 'package:low/plain.dart';
+
+const two = size + 1;
+""");
+      for (final digests in const [
+        <String>{},
+        {'low'},
+      ]) {
+        share('low', [], digests: digests);
+        share('by', ['low'], digests: digests);
+        fixUp('low', [], digests: digests);
+        expect(
+          fixUp('by', ['low'], digests: digests).marker,
+          'compiled',
+          reason: '$digests',
+        );
+      }
+    });
+
+    test('a module that is carried counts when its library is only '
+        'exported', () {
+      const closed = ['--write-closure'];
+      _write('ex/lib/ex.dart', "export 'package:low/low.dart';\n");
+      share('low', [], extra: closed);
+      share('mid', ['low'], extra: closed);
+      share('ex', ['mid'], extra: closed);
+      fixUp('low', [], extra: closed);
+      fixUp('mid', ['low'], extra: closed);
+      expect(fixUp('ex', ['mid'], extra: closed).marker, isNot('copied'));
     });
 
     test('a source that is left out for another reason counts for every '
@@ -11654,12 +11936,30 @@ int two() => plain() + 1;
         sha256Of(_read(path)).join(),
     ].join(' ');
 
+    test('the programs have exports of every kind', () {
+      final found = <String, int>{};
+      for (var seed = 0; seed < 40; seed++) {
+        final series = FlavourSeries(seed);
+        for (var step = 0; step < 8; step++) {
+          series
+            ..step()
+            ..shapes.forEach(
+              (shape, count) =>
+                  found.update(shape, (n) => n + count, ifAbsent: () => count),
+            );
+        }
+      }
+      expect(found.keys, hasLength(9));
+      expect(found.values, everyElement(greaterThan(20)), reason: '$found');
+    });
+
     for (final (int seed, List<String> flags) in const [
-      // Each of these notices when what declares a name that a module looks
-      // up does not count as used.
-      (3, <String>[]),
-      (18, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
-      (22, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
+      // Each of these notices when a library that is only exported never counts
+      // as used; the first, when what declares a name that a module looks up
+      // does not.
+      (17, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
+      (54, <String>[]),
+      (86, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
     ]) {
       test('seed $seed copies no module a flavour changes, after edits too, '
           'in a worker${flags.isEmpty ? '' : ' that keeps modules'}', () async {
