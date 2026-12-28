@@ -4491,13 +4491,15 @@ void uPrint() {
     /// returns the state of each of the worker's requests, and leaves in
     /// [passes] how often each compiled and in [facts] what it says of itself. [options]
     /// gives the request's other
-    /// options, for each compile anew.
+    /// options, for each compile anew, and [coldFlags] the flags of those from
+    /// scratch.
     Future<List<String>> compareEdits(
       List<void Function()> edits, {
       List<String> deps = const [],
       List<String> digestDeps = const [],
       List<String> Function() options = _noOptions,
       List<String> flags = const ['--keep-module-min-sources=1'],
+      List<String> coldFlags = const [],
       int Function() shards = _shards,
     }) async {
       final _Worker worker = await _Worker.start(
@@ -4527,7 +4529,7 @@ void uPrint() {
           final directory = Directory('${_ws.path}/$out');
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
-        final ProcessResult cold = _run(request('cold'));
+        final ProcessResult cold = _run([...coldFlags, ...request('cold')]);
         final ({int exitCode, String output}) kept = await worker.request(
           request('kept'),
         );
@@ -5133,6 +5135,98 @@ int pong(int n, [List<int>? seen]) {
           );
           expect([for (final e in grouped) e.groups], groups, reason: '$keep');
         }
+      });
+
+      group('and at once when a source is a part of a library of a '
+          'dependency, or imports one', () {
+        setUp(() {
+          _write('kpart/lib/whole.dart', '''
+part 'whole_p.dart';
+
+int whole() => piece();
+''');
+          _write('kpart/lib/whole_p.dart', '''
+part of 'whole.dart';
+
+int piece() => 7;
+''');
+          _compile(_digestArgs('kpart'));
+          _write('kseq/lib/whole_user.dart', '''
+import 'package:kpart/whole.dart';
+
+int user() => whole();
+''');
+        });
+
+        List<String> listsPart() => const [
+          '--source',
+          'package:kpart/whole_p.dart',
+          '--input-source',
+          'kpart/lib/whole_p.dart',
+        ];
+        const importsPart = '''
+import 'package:kpart/whole_p.dart';
+
+int user() => piece();
+''';
+        const keepsNone = [fresh, '--keep-edited-min-sources=0'];
+
+        test('which the module leaves out', () async {
+          await compareEdits(
+            const [],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...flags, ...keepsNone],
+          );
+          expect(grouped, isEmpty);
+          expect(
+            _text('kept/kseq.excluded'),
+            contains('kpart/lib/whole_p.dart\t'),
+          );
+        });
+
+        for (final lists in const [true, false]) {
+          test('with each library that imports the part, '
+              '${lists ? 'a source' : 'no source'}', () async {
+            _write('kseq/lib/piece_user.dart', importsPart);
+            await compareEdits(
+              const [],
+              deps: ['kpart'],
+              options: lists ? listsPart : _noOptions,
+              flags: [...flags, ...keepsNone],
+            );
+            expect(grouped, isEmpty);
+            expect(
+              _text('kept/kseq.excluded'),
+              allOf(
+                contains('package:kseq/piece_user.dart\t'),
+                lists
+                    ? contains('kpart/lib/whole_p.dart\t')
+                    : isNot(contains('kpart/lib/whole_p.dart\t')),
+              ),
+            );
+          });
+        }
+
+        test('so that a kept module over the limit or below it is what a '
+            'compile from scratch with the same flags writes', () async {
+          const limit = ['--group-from-mb=0.004', '--group-kb=0'];
+          final much = '// ${'much ' * 1000}\n';
+          final List<String> states = await compareEdits(
+            [
+              () => _edit('kseq/lib/base.dart', 'size * 2', 'size * 3'),
+              () => _edit('kseq/lib/mid.dart', '= 3', '= 3 $much'),
+              () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 4'),
+              () => _edit('kseq/lib/mid.dart', much, ''),
+              () => _edit('kseq/lib/base.dart', 'size * 4', 'size * 5'),
+            ],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...limit, '--keep-module-min-sources=1'],
+            coldFlags: limit,
+          );
+          expect(states.skip(1), everyElement('module-kept'));
+        });
       });
 
       test('but not with --group-from-mb=0', () async {
@@ -7772,16 +7866,20 @@ base class User with Sized {}
     Future<void> compareSeries(
       int seed, {
       bool inGroups = false,
+      bool shares = true,
       int inputsEvery = 0,
       bool savesLate = false,
     }) async {
       final random = Random(seed);
       var late = 0;
+      var takesPart = 0;
+      var inLast = 0;
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(
         seed,
         setting('RDF_EDIT_LIBS', 60),
         inputsEvery: inputsEvery,
+        shares: shares,
       );
       final _Worker worker = await _Worker.start(
         flags: [
@@ -7805,6 +7903,12 @@ base class User with Sized {}
       for (var i = 0; i <= steps; i++) {
         done.add(i == 0 ? 'first' : series.step());
         final why = 'seed $seed, step $i of: ${done.join(', ')}';
+        if (series.sharesPart || series.importsPart) {
+          takesPart++;
+        } else if (series.shared.isNotEmpty) {
+          // A library without its part goes last, with all that import it.
+          inLast++;
+        }
         final released = series.newDependency != wasNew;
         wasNew = series.newDependency;
         if ('${series.dependency()}' != dependency) {
@@ -7964,7 +8068,9 @@ base class User with Sized {}
             .allMatches(worker.log)
             .length;
         stderr.writeln('in groups: $started, then whole: $whole');
-        expect(started - whole, greaterThan(steps ~/ 2));
+        final int may = steps + 1 - takesPart;
+        expect(' groups='.allMatches(worker.log).length, may);
+        expect(started - whole, greaterThan((may - inLast - 1) ~/ 2));
       } else {
         expect(all, contains('module-kept'));
       }
@@ -7987,10 +8093,6 @@ base class User with Sized {}
         () => compareSeries(seed),
       );
       test(
-        'and one that compiles the package in groups each time, seed $seed',
-        () => compareSeries(seed, inGroups: true),
-      );
-      test(
         'and one whose other inputs change every third time, seed $seed',
         () => compareSeries(seed, inputsEvery: 3),
       );
@@ -7999,6 +8101,35 @@ base class User with Sized {}
         () => compareSeries(seed, inputsEvery: 3, savesLate: true),
       );
     }
+    for (final seed in only > 0 ? [only] : const [1, 4]) {
+      test(
+        'and one that compiles the package in groups each time, seed $seed',
+        () => compareSeries(seed, inGroups: true, shares: false),
+      );
+    }
+    // Lists a part of a library of its dependency, which a library imports.
+    const sharing = 571;
+    for (final seed in only > 0 ? [only] : const [sharing]) {
+      test(
+        'and one in groups that shares files with its dependency, seed $seed',
+        () => compareSeries(seed, inGroups: true),
+      );
+    }
+    test(
+      'and seed $sharing lists the part of a dependency, and imports it',
+      () {
+        final series = EditSeries(sharing, 60);
+        final reached = <String>{};
+        for (var i = 0; i < 16; i++) {
+          series.step();
+          if (series.broken) continue;
+          if (series.sharesPart) reached.add('listed');
+          if (series.importsPart) reached.add('imported');
+          if (series.sharesPart && series.importsPart) reached.add('both');
+        }
+        expect(reached, {'listed', 'imported', 'both'});
+      },
+    );
   });
 
   group('a module of many kernels', () {
