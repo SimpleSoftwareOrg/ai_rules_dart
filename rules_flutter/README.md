@@ -466,10 +466,7 @@ The setting is about Flutter apps only. A `dart_binary` and native code (C++, Sw
 
 In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for. `@rules_flutter//flutter:release` matches `-c opt` only, so a plain build that is a release matches neither: give the `select()` a `//conditions:default`.
 
-Two things are different in a debug build:
-
-- `$(rootpath :web)` of a `flutter_web_app` fails, as it does with `-c dbg`: a debug web app is several files, a release one is one folder. Write `$(rootpaths :web)`. A script that needs the folder needs a release: `-c opt`.
-- The size file of an app with `analyze_size = True` does not exist. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
+The size file of an app with `analyze_size = True` does not exist in a debug build. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
 
 So that no debug app goes out by accident:
 

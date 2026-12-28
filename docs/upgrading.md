@@ -112,6 +112,27 @@ In a rule that has the app, read `ctx.attr.app[FlutterApplicationInfo].mode`: `"
 attrs = {...} | FLUTTER_KERNEL_COMPILE_ATTRS,
 ```
 
+### Unreleased: A debug web app has one output, its folder (rules_flutter)
+
+**Who is affected:** a script, a `filegroup` or a `$(locations)` that takes one of the files a `flutter_web_app` or
+`flutter_web_bundle` had beside its folder with `-c dbg`.
+
+**Before / after:** `<name>_web` had eight or more files beside it. `flutter_dev` read them when it still served
+the app itself, and they made `$(rootpath :web)` fail. The folder is now the only output, as in a release. It
+does not hold those files.
+
+**What to do:** take the file from where it comes from:
+
+| Before | Now |
+|---|---|
+| `<name>_ddc_outline.dill` | `@flutter_web_sdk//:web-sdk/kernel/ddc_outline.dill` |
+| `<name>_ddc_libraries.json` | `@flutter_web_sdk//:libraries_json` |
+| `<name>_ddc_dart_sdk.js` | `@flutter_web_sdk//:ddc_dart_sdk_js` |
+| `<name>_ddc_module_loader.js` | `@flutter_web_sdk//:dart-sdk/lib/dev_compiler/ddc/ddc_module_loader.js` |
+| `<name>_ddc_stack_trace_mapper.js` | `@flutter_web_sdk//:dart-sdk/lib/dev_compiler/web/dart_stack_trace_mapper.js` |
+| `<name>.package_config.json`, `<name>_build_package_config.json` and the package folders beside it | `flutter_dev ide` writes `.dart_tool/package_config.json` |
+| `<name>_dev_flutter_bootstrap.js`, `<name>_plugin_registrant.dart` | none: they were parts of the old dev loop |
+
 ### Unreleased: Commands that ship an app refuse a debug build, and an AAR is always a release (rules_flutter)
 
 **Who is affected:** scripts that run `flutter_macos_notarize` with `-c dbg`; Android apps that take a
