@@ -12,6 +12,7 @@ import 'package:test/test.dart';
 
 import '../flutter_dist.dart';
 import '../sha256.dart';
+import '../user_path.dart';
 
 void main() {
   late Directory tempRoot;
@@ -85,57 +86,37 @@ void main() {
   });
 
   test('resolveOutDirectory refuses workspace escape, ws root, and /', () {
+    final outside = Directory('${tempRoot.path}/outside')..createSync();
+    Link('${workspace.path}/escape_link').createSync(outside.path);
+    Link('${outside.path}/up').createSync(tempRoot.path);
+    String resolve(String out) => resolveOutDirectory(
+      out,
+      workspaceRoot: workspace.path,
+      workingDir: workspace.path,
+    );
+    for (final MapEntry(key: out, value: why) in {
+      '../outside': 'escapes workspace root',
+      '.': 'at or above workspace root',
+      '..': 'at or above workspace root',
+      workspace.path: 'at or above workspace root',
+      '/': 'at filesystem root',
+      'escape_link/new': 'resolving outside workspace root',
+      '${outside.path}/up': 'symlink resolving to',
+    }.entries) {
+      expect(
+        () => resolve(out),
+        throwsA(
+          isA<DistException>().having((e) => e.message, out, contains(why)),
+        ),
+      );
+    }
     expect(
-      () => resolveOutDirectory(
-        '../outside',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
+      resolve('dist/release'),
+      normalizePath('${workspace.path}/dist/release'),
     );
     expect(
-      () => resolveOutDirectory(
-        '.',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
-    );
-    expect(
-      () => resolveOutDirectory(
-        workspace.path,
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
-    );
-    expect(
-      () => resolveOutDirectory(
-        '/',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
-    );
-    expect(
-      resolveOutDirectory(
-        'dist/release',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      '${workspace.path}/dist/release',
-    );
-
-    final outsideDir = Directory('${tempRoot.path}/outside_target')
-      ..createSync();
-    Link('${workspace.path}/escape_link').createSync(outsideDir.path);
-    expect(
-      () => resolveOutDirectory(
-        'escape_link/new_subdir',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
+      resolve('${outside.path}/new'),
+      normalizePath('${outside.path}/new'),
     );
   });
 

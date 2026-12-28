@@ -28,6 +28,7 @@ exports_files(
         "flutter_dist.dart",
         "kernel_filter.dart",
         "sha256.dart",
+        "user_path.dart",
         "macho_cli.dart",
         "macho_codesign.dart",
         "macho_constants.dart",
@@ -308,6 +309,7 @@ dart_binary(
         "chmod.dart",
         "crc32.dart",
         "sha256.dart",
+        "user_path.dart",
         "zip_reader.dart",
         "zip_unpack.dart",
         "zip_writer.dart",
@@ -324,6 +326,7 @@ dart_binary(
     srcs = [
         "chmod.dart",
         "sha256.dart",
+        "user_path.dart",
     ],
     compile_mode = "exe",
     main = "flutter_dist.dart",
@@ -579,6 +582,7 @@ _UNIT_TESTS = {
     "apple_bundle_version_test": ("apple_bundle_version.dart", []),
     "registrant_check_test": ("registrant_check.dart", []),
     "chmod_test": ("chmod.dart", []),
+    "user_path_test": ("user_path.dart", []),
     "web_guard_test": (
         "web_guard.dart",
         ["@rules_dart//dart/guard:directive_guard"],
@@ -808,6 +812,7 @@ _TOOL_SRCS = {
         "chmod.dart",
         "crc32.dart",
         "sha256.dart",
+        "user_path.dart",
         "zip_reader.dart",
         "zip_unpack.dart",
         "zip_writer.dart",
@@ -815,6 +820,7 @@ _TOOL_SRCS = {
     "flutter_dist.dart": [
         "chmod.dart",
         "sha256.dart",
+        "user_path.dart",
     ],
     "plist_values.dart": ["plist_parse.dart"],
     "ios_store_check.dart": [

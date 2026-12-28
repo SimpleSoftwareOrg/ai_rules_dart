@@ -241,33 +241,6 @@ void main() {
         throwsFormatException,
       );
     });
-
-    test(
-      'case-folds Windows paths in same-path check and rejects drive-relative paths as non-absolute',
-      () {
-        expect(
-          canonicalPathKey(r'C:\Users\Dev\Repo', isWindows: true),
-          'c:/users/dev/repo',
-        );
-        expect(
-          isSamePath(
-            r'C:\Users\Dev\Repo',
-            'c:/users/dev/repo',
-            isWindows: true,
-          ),
-          isTrue,
-        );
-        expect(
-          isSamePath('/tmp/Repo', '/tmp/repo', isWindows: false),
-          isFalse,
-        );
-        expect(isAbsolutePath('C:foo'), isFalse);
-        expect(isAbsolutePath('C:'), isFalse);
-        expect(isAbsolutePath(r'C:\foo'), isTrue);
-        expect(isAbsolutePath('C:/foo'), isTrue);
-        expect(isAbsolutePath('/foo'), isTrue);
-      },
-    );
   });
 
   group('executeExport behavior', () {
