@@ -1242,6 +1242,35 @@ const int _gatherBufferBytes = 1 << 18;
 /// so small library kernels batch into fewer `write` syscalls.
 final Uint8List _gathered = Uint8List(_gatherBufferBytes);
 
+/// The text of each file in the `--texts` files of [linked], by URI.
+///
+/// Keeps where each text lies and the bytes of the file read last, never the
+/// texts of the whole program: the cache decides what stays in memory.
+Uint8List? Function(String uri) _textsOf(_LinkedOutput linked) {
+  final places = <String, (String path, int offset, int length)>{};
+  String? path;
+  var bytes = Uint8List(0);
+  void open(String next) {
+    if (path == next) return;
+    bytes = linked.cache.dillBytesOf(path = next, linked.inputs);
+  }
+
+  for (final String file in linked.texts) {
+    open(file);
+    readKernelTexts(bytes, file).forEach((uri, text) {
+      final int offset = text.offsetInBytes - bytes.offsetInBytes;
+      places[uri] = (file, offset, text.length);
+    });
+  }
+  return (uri) {
+    final (String, int, int)? place = places[uri];
+    if (place == null) return null;
+    final (String file, int offset, int length) = place;
+    open(file);
+    return Uint8List.sublistView(bytes, offset, offset + length);
+  };
+}
+
 /// Concatenates the platform and linked kernels into [output], and records
 /// the emitted keys when asked.
 void _emitLinked(_LinkedOutput linked) {
@@ -1265,11 +1294,7 @@ void _emitLinked(_LinkedOutput linked) {
       out.writeFromSync(linked.cache.dillBytesOf(platform, linked.inputs));
     }
     var held = 0;
-    final List<Map<String, Uint8List>> texts = [
-      for (final path in linked.texts)
-        readKernelTexts(linked.cache.dillBytesOf(path, linked.inputs), path),
-    ];
-    final Map<String, Uint8List> textOf = {for (final m in texts) ...m};
+    final Uint8List? Function(String uri) textOf = _textsOf(linked);
     for (final kernel in emitted) {
       final Uint8List whole = kernel.bytesIn(
         linked.cache.dillBytesOf(kernel.path, linked.inputs),
@@ -1277,7 +1302,7 @@ void _emitLinked(_LinkedOutput linked) {
       for (final Uint8List bytes
           in linked.texts.isEmpty || kernel == entry
               ? [whole]
-              : withKernelTexts(whole, (uri) => textOf[uri])) {
+              : withKernelTexts(whole, textOf)) {
         if (held > 0 && held + bytes.length > _gathered.length) {
           out.writeFromSync(_gathered, 0, held);
           held = 0;

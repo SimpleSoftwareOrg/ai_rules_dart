@@ -984,6 +984,12 @@ def debug_modular_app_test_suite(name):
         tests += ["%s_%s" % (name, variant), "%s_%s_unshared" % (name, variant)]
     _no_embed_env_test(name = name + "_flavor_no_embed_sources", target_under_test = ":_modular_app_flavor", expected = ["-DFLUTTER_APP_FLAVOR=prod"])
     tests.append(name + "_flavor_no_embed_sources")
+
+    # A library without sources hands on the source texts of what it depends on.
+    flutter_library(name = "_modular_facade", package_name = "inputs_fixture", srcs = [], deps = _DEPS, tags = ["manual"])
+    flutter_application(name = "_modular_app_facade", **(_APP | {"deps": [":_modular_facade"], "defines": ["A=1"]}))
+    _env_test(name = name + "_facade", target_under_test = ":_modular_app_facade", expected = ["-DA=1"])
+    tests.append(name + "_facade")
     for target, suffix in [
         ("//flutter/tests/registrant_twin_fixture/flutter", "sdk_flutter"),
         ("//flutter/tests/registrant_twin_fixture/other", "dep"),

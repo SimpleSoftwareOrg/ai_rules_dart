@@ -9,6 +9,7 @@ actions the rule declares.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:debug_build.bzl", "debug_build")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
@@ -84,6 +85,21 @@ def _debug_build_clears_profile_test_impl(ctx):
     )
     return analysistest.end(env)
 
+def _plain_debug_test_impl(ctx):
+    """With `fastbuild_mode=debug`, a build without `-c` makes the JIT kernel and no AOT code."""
+    env = analysistest.begin(ctx)
+    mnemonics = [a.mnemonic for a in analysistest.target_actions(env)]
+    asserts.false(env, "FlutterAotElf" in mnemonics or "FlutterAotMacho" in mnemonics, "no AOT code in %s" % mnemonics)
+    asserts.equals(env, "debug", analysistest.target_under_test(env)[FlutterApplicationInfo].mode)
+    return analysistest.end(env)
+
+_plain_debug_test = analysistest.make(
+    _plain_debug_test_impl,
+    config_settings = {
+        "//command_line_option:compilation_mode": "fastbuild",
+        str(Label("//flutter:fastbuild_mode")): "debug",
+    },
+)
 _profile_test = analysistest.make(_profile_test_impl, config_settings = _PROFILE)
 _release_test = analysistest.make(_release_test_impl, config_settings = _RELEASE)
 _debug_build_clears_profile_test = analysistest.make(
@@ -157,5 +173,12 @@ def profile_mode_test_suite(name):
         target_under_test = ":_profile_debug_build",
     )
     tests.append(":" + debug_build_test_name)
+
+    _plain_debug_test(
+        name = name + "_plain_debug_test",
+        target_under_test = ":_profile_application",
+        target_compatible_with = HOST_COMPATIBLE,
+    )
+    tests.append(":" + name + "_plain_debug_test")
 
     native.test_suite(name = name, tests = tests)

@@ -134,7 +134,7 @@ inert dart rules_dart/tools/release/*
 inert dart rules_dart/tool/*
 # e2e workspaces no leg runs (each is its own Bazel module; the legs run link_hook,
 # build_hooks, gazelle, cross_compile, hello_world, sdk_coupling, root_sdk_pin, other_sdk,
-# oldest_sdk, ext_exemplar).
+# oldest_sdk, ext_exemplar, smoke, shared_test_part, suite_host, web_test).
 
 inert dart rules_dart/e2e/analysis/*
 inert dart rules_dart/e2e/analysis_failure/*
@@ -175,8 +175,6 @@ inert dart rules_dart/e2e/pub_workspace/*
 inert dart rules_dart/e2e/repro_canary/*
 inert dart rules_dart/e2e/run_home/*
 inert dart rules_dart/e2e/sdk_unknown_version/*
-inert dart rules_dart/e2e/smoke/*
-inert dart rules_dart/e2e/suite_host/*
 inert dart rules_dart/e2e/web_app/*
 
 # --- rules_flutter macOS legs (core tier) ---------------------------------------------
