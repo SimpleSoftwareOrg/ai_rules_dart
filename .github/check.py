@@ -36,6 +36,7 @@ COLOUR = re.compile(r"\x1b\[[0-9;]*[mK]")
 # What the analyzer writes for a finding; one that the baseline allows ends with `baselined (1/1)`.
 FINDING = re.compile(r"^\w+ - \S+\.dart:\d+:\d+ - (?!.* - baselined \()")
 UNFORMATTED = re.compile(r"^Changed (\S+\.dart)$")
+REPAIR = "repair the file that it names"
 # What the analysis of a module reads.
 LOADED = re.compile(r"(\.bzl|(^|/)(BUILD|MODULE)\.bazel|MODULE\.bazel\.lock|/\.bazel(rc|version|ignore))$")
 # The jobs of the merge queue that have a part here: the steps below that are this part, and what the queue does besides.
@@ -59,7 +60,7 @@ class Check:
     def __init__(self, base, logs):
         self.base, self.logs, self.faults, self.left, self.server = base, logs, 0, [], ""
         self.paths = tool_tests.changed(base)
-        self.ran = {}  # {step: whether it found nothing}
+        self.errors, self.ran = set(), {}  # the errors of Bazel that stand there already, {step: whether it found nothing}
         self.seen, self.documented = set(), set()  # the changed files that a step looked at, and that a documentation test reaches
         self.same = only_run(tool_tests.git_paths("diff", "--no-renames", "--name-only", "--diff-filter=M", base, "HEAD"))
         self.gate = ci_gate.load_json(ci_gate.MANIFEST), ci_gate.load_json(ci_gate.OWNERS)
@@ -120,7 +121,14 @@ class Check:
     def broken(self, name, lines, code, cure):
         """The fault of a step that ended with an error: the first one of Bazel, for the others mostly follow from it."""
         self.ran[name] = False
-        what, below, more = first_error(lines) or (last(lines, code), [], 0)
+        error = first_error(lines)
+        what, below, more = error or (last(lines, code), [], 0)
+        if error and what in self.errors:
+            print(f"      | {name}: the same error as above", flush=True)
+            return
+        if error:
+            self.errors.add(what)
+            cure = REPAIR
         tool = re.search(r"([\w-]+)(?: is missing|: command not found)$", what)
         if tool:
             cure = f"install {tool[1]}{', version 4 of mikefarah' if tool[1] == 'yq' else ''}"
@@ -234,10 +242,9 @@ def analysis(check, workspace):
     if not check.due(name):
         return True
     check.seen.update(p for p in check.touched(LOADED.pattern) if p.startswith("rules_"))
-    loads = check.expect(name, ["bazel", "build", "--nobuild", "--keep_going", "//..."], "repair the file that it names", workspace)
+    loads = check.expect(name, ["bazel", "build", "--nobuild", "--keep_going", "//..."], REPAIR, workspace)
     if loads and check.due(selects):
-        check.expect(selects, ["bazel", "query", "--noshow_progress", "deps(//...)", "--output=label"],
-                     "name a target that exists, also for the systems that you do not build on", workspace)
+        check.expect(selects, ["bazel", "query", "--noshow_progress", "deps(//...)", "--output=label"], REPAIR, workspace)
     return loads
 
 
@@ -398,7 +405,7 @@ def dart(check, workspace):
     # 4: built and linted, but no small test among them.
     check.ran[name] = code in (0, 4) and not faults
     if code not in (0, 4) and not faults:
-        check.broken(name, lines, code, "repair the file that it names")
+        check.broken(name, lines, code, REPAIR)
     if larger:
         check.left.append(f"{len(larger)} larger tests that the change reaches in {workspace}: {' '.join(larger)}")
 

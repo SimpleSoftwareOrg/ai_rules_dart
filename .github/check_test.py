@@ -214,12 +214,23 @@ ERROR: command succeeded, but not all targets were analyzed""".splitlines()), (
             "python3 is missing": "install python3",
             "large_blobs.sh: line 3: git: command not found": "install git",
             "ERROR: Error downloading [https://x/y.zip] to /z: Read timed out": "a download failed on the network: run `./check` again",
-            "ERROR: Error downloading [https://x/y.zip] to /z: GET returned 404 Not Found": "the usual one",
+            "ERROR: Error downloading [https://x/y.zip] to /z: GET returned 404 Not Found": c.REPAIR,
+            "ERROR: x is out of date": c.REPAIR,
+            "x is out of date": "the usual one",
         }.items():
             check, out = change(), io.StringIO()
             with contextlib.redirect_stdout(out):
                 check.broken("a step", [line], 1, "the usual one")
             self.assertIn(f"Cure: {cure}\n", out.getvalue())
+
+    def test_the_same_error_in_two_steps_is_one_fault(self):
+        check, out = change(), io.StringIO()
+        with contextlib.redirect_stdout(out):
+            for step in ("commit messages", "ban-list lint"):
+                check.broken(step, ["ERROR: x.bzl:1:2: name 'y' is not defined"], 1, "`git commit --amend`")
+        self.assertEqual(out.getvalue().splitlines(), [
+            "FAULT commit messages: x.bzl:1:2: name 'y' is not defined. Cure: repair the file that it names", "      | ban-list lint: the same error as above"])
+        self.assertEqual((check.faults, check.ran), (1, {"commit messages": False, "ban-list lint": False}))
 
     def test_windows_is_told_in_one_sentence(self):
         with mock.patch.object(sys, "platform", "win32"), self.assertRaisesRegex(SystemExit, "^check: it does not run on Windows: [^\\n]*$"):
