@@ -5884,21 +5884,22 @@ class Compiler {
       await _writeFiles(files);
     }
     if (r.texts case final String path) {
-      final Map<Uri, Uint8List> texts = {
-        for (final Uri file in ownFiles)
-          if (component.uriToSource[file]?.source case final text?
-              when text.isNotEmpty)
-            file: text,
-      };
-      // A flavour's own compile of this module may keep a library this one
-      // leaves out, and its kernel takes the text from here.
-      for (final _LeftOut library in leftOut.values) {
-        for (final Uri file in library.files) {
+      final texts = <Uri, Uint8List>{};
+      for (final file in <Uri>{
+        ...ownFiles,
+        // A flavour's own compile of this module may keep a library this one
+        // leaves out, and its kernel takes the text from here.
+        for (final _LeftOut library in leftOut.values) ...library.files,
+      }) {
+        Uint8List? text = component.uriToSource[file]?.source;
+        if (text == null || text.isEmpty) {
+          // Left out, or taken over from the module's last kernels (a seed),
+          // which hold no text: its file has not changed since.
           final FileSystemEntity entity = fileSystem.entityForUri(file);
-          if (await entity.exists()) {
-            texts[file] ??= await entity.readAsBytes();
-          }
+          if (!await entity.exists()) continue;
+          text = await entity.readAsBytes();
         }
+        if (text.isNotEmpty) texts[file] = text;
       }
       writeKernelTexts(path, texts);
     }

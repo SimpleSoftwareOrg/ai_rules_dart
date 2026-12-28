@@ -676,6 +676,24 @@ void _writeClosure() {
   _write('app/main.dart', _main);
 }
 
+/// A cache that keeps nothing and wipes a file of source texts when the next is
+/// read, so a link that holds the texts of the whole program links zeros.
+class _OneTextFile extends KernelLinkCache {
+  _OneTextFile() : super(maxCacheBytes: 0);
+
+  Uint8List? _last;
+
+  @override
+  Uint8List dillBytesOf(String path, Map<String, Uint8List>? inputs) {
+    final Uint8List bytes = super.dillBytesOf(path, inputs);
+    if (path.endsWith('.texts')) {
+      _last?.fillRange(0, _last!.length, 0);
+      _last = bytes;
+    }
+    return bytes;
+  }
+}
+
 void main(List<String> args) {
   final runfiles = Runfiles.create();
   final tools = jsonDecode(
@@ -2874,6 +2892,8 @@ class UsesM with M {}
       ),
       '--output-library-digests',
       '$out/kbig.klib',
+      '--output-texts',
+      '$out/kbig.texts',
       '--name-shards',
       '8',
       for (final FileSystemEntity entity in Directory(
@@ -2894,6 +2914,8 @@ class UsesM with M {}
         if (!_sameTree('cold/$tree', 'kept/$tree')) tree,
       for (final file in ['kbig.unused', 'kbig.excluded'])
         if (_text('kept/$file') != _text('cold/$file')) file,
+      if (!_sameBytes(_read('kept/kbig.texts'), _read('cold/kbig.texts')))
+        'kbig.texts',
     ];
 
     /// The timing lines of `kbig`'s requests into `kept` in [worker]'s log.
@@ -12957,7 +12979,7 @@ void main() => print('${greetPkg()}|${greetCanonical()}|${leafValue()}');
             for (final module in ['entry', 'leaf', 'mid', 'top'])
               '${_ws.path}/$out/$module.kmod',
           ],
-          cache: KernelLinkCache(),
+          cache: _OneTextFile(),
           errSink: sink,
         );
         expect(code, 0, reason: '$sink');

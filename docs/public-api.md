@@ -1603,7 +1603,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `registrant_twins` (field) **deprecated**
   - `root_anchors` (field)
   - `test_snapshot` (field)
-  - `transitive_texts` (field)
+  - `transitive_source_texts` (field)
 - `compile_package_config` (macro or function)
   - `ctx` (parameter)
   - `packages` (parameter)
