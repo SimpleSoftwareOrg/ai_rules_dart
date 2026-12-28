@@ -5,26 +5,37 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'chmod.dart' as chmodlib;
 import 'zip_reader.dart';
-import 'zip_writer.dart' show CrcAndSizeSink, ZipEntry;
+import 'zip_writer.dart' show CrcAndSizeSink;
 
 /// Bytes read back at a time, so that a large file never sits in memory.
 const int _chunk = 1024 * 1024;
 
-/// Writes the file [entry], which [readZipEntries] gave, to [path].
-void writeZipFile(ZipEntry entry, String path) {
-  final Uint8List? deflated = entry.compressedData;
-  if (deflated == null) {
-    File(path).writeAsBytesSync(entry.data);
-    return;
+/// Writes the file [entry] to [path], a part at a time, with its executable
+/// bit.
+void writeZipFile(ZipRawEntry entry, String path) {
+  if (entry.method == 0) {
+    File(path).writeAsBytesSync(entry.rawData);
+  } else {
+    final RandomAccessFile file = File(path).openSync(mode: FileMode.write);
+    try {
+      inflateInChunks(entry.rawData, _FileSink(file));
+    } finally {
+      file.closeSync();
+    }
   }
-  final RandomAccessFile file = File(path).openSync(mode: FileMode.write);
-  try {
-    inflateInChunks(deflated, _FileSink(file));
-  } finally {
-    file.closeSync();
+  if (entry.isExecutable && !Platform.isWindows) {
+    chmodlib.chmodFile(path, 0x1ed); // rwxr-xr-x
   }
 }
+
+/// The target of the link [entry].
+String readZipLink(ZipRawEntry entry) => utf8.decode(
+  entry.method == 0
+      ? entry.rawData
+      : ZLibCodec(raw: true).decode(entry.rawData),
+);
 
 /// Throws a [FileSystemException] unless every file and link that the archive
 /// [zipBytes] lists is on the disk with the listed size and CRC-32.

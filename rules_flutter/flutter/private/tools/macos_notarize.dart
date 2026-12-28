@@ -8,6 +8,8 @@ import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 
+import 'app_archive.dart';
+
 /// Documentation link included in pre-upload failure messages.
 const String notarizationDocsHint =
     'See https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/macos-notarization.md';
@@ -536,28 +538,14 @@ Future<String> _prepareAppBundle({
   if (!File(inputPath).existsSync()) {
     throw NotarizeException('app archive or bundle not found: $inputPath');
   }
-  await _runChecked(
-    'ditto',
-    <String>['-x', '-k', inputPath, unpackDir],
-    environment: environment,
-    runner: runner,
-    stepLabel: 'unpack $inputPath',
-  );
-  final found = <String>[];
-  for (final FileSystemEntity entity in Directory(unpackDir).listSync(
-    followLinks: false,
-  )) {
-    if (entity is Directory && entity.path.endsWith('.app')) {
-      found.add(entity.path);
-    }
+  try {
+    return unpackApp(
+      File(inputPath).readAsBytesSync(),
+      Directory(unpackDir),
+    ).path;
+  } on FormatException catch (e) {
+    throw NotarizeException('refusing to unpack $inputPath: ${e.message}');
   }
-  found.sort();
-  if (found.isEmpty) {
-    throw NotarizeException(
-      'expected a .app bundle at the top level of $inputPath, found none.',
-    );
-  }
-  return found.first;
 }
 
 Future<void> _runChecked(

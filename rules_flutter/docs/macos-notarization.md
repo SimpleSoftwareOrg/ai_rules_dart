@@ -54,6 +54,10 @@ Verify the bundle locally before uploading (`--dry-run` runs all nested
 bazel run -c opt //:notarize -- --dry-run
 ```
 
+An archive is refused when a link in it leads out of the app, a name appears
+twice or has unsafe characters, or anything stands beside the app's folder.
+Extended attributes, which Mac tools keep in `__MACOSX`, are not unpacked.
+
 Then notarize, staple, and write the stapled `.app` and `.zip` to `dist/`:
 
 ```sh

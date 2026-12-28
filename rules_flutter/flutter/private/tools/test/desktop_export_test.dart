@@ -518,6 +518,31 @@ void main() {
       );
     });
 
+    test('names the archive that it refuses, and leaves nothing behind', () {
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: '../file', data: utf8.encode('content')),
+          ]),
+        );
+      expect(
+        () => executeExport(
+          config: _config(platform: 'macos', destAttr: 'out/my_app.app'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            startsWith('refusing to unpack ${zipFile.path}: '),
+          ),
+        ),
+      );
+      expect(Directory('${wsDir.path}/out').listSync(), isEmpty);
+    });
+
     test('refuses to overwrite an existing untracked directory', () {
       File('${srcDir.path}/collision').writeAsStringSync('bundle file');
       final ExportConfig cfg = _config(platform: 'linux');
@@ -596,7 +621,7 @@ void main() {
           ..writeAsBytesSync(
             encodeDeterministicZip([
               ZipEntry(
-                path: 'Runner.app',
+                path: 'Runner.app/',
                 data: Uint8List(0),
                 isDirectory: true,
               ),

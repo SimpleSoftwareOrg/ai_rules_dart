@@ -10,14 +10,15 @@ Use `flutter_desktop_export` to copy the built bundle into the stock workspace p
 
 - Written as an executable Dart tool (`bazel run`, no bash required on Windows),
 - Makes copied files writable and preserves executable bits and symlinks,
-- Unpacks macOS `.app` archives with `ditto` on macOS so symlinks and code signatures stay intact,
+- Unpacks a macOS `.app` archive in the same way on every system, with its symlinks and executable bits, so its code signature stays valid. Extended attributes, which Mac tools keep in `__MACOSX`, are left out; archives of `flutter_macos_app` have none,
+- Refuses an archive with a link that leads out of the app, a name that appears twice, unsafe characters in a name, or anything beside the app's folder,
 - Reads every file of a macOS archive back after unpacking and fails unless its size and checksum are the ones the archive lists,
 - Records written paths under `.dart_tool/rules_flutter_desktop_export/` so a subsequent export removes only stale files it previously exported and never deletes user-added files in the destination folder,
 - Refuses any destination outside the workspace unless `-- --dest <dir>` is passed explicitly on the command line.
 
 > **Validation status**
 >
-> - Export behavior (stock path resolution, writable permissions, executable bit and symlink preservation, stale file pruning, user-file preservation, `--dry-run`, workspace escape refusal, and macOS `.zip` extraction fallback) is unit-tested in `//flutter/private/tools:desktop_export_test` and Starlark analysis-tested across Linux, Windows, and `flutter_macos_app` in `//flutter/tests:desktop_export_test`.
+> - Export behavior (stock path resolution, writable permissions, executable bit and symlink preservation, stale file pruning, user-file preservation, `--dry-run`, workspace escape refusal, and macOS `.zip` extraction) is unit-tested in `//flutter/private/tools:desktop_export_test` and Starlark analysis-tested across Linux, Windows, and `flutter_macos_app` in `//flutter/tests:desktop_export_test`.
 > - `bazel run` of an export target runs in CI on Linux, macOS and Windows (`e2e/linux_example`, `e2e/macos_example`, `e2e/windows_example`). Up to 1.13.0 the command failed on every system with "Could not find runfiles directory or manifest".
 > - The packagers that read the export (`dart run msix:create --build-windows false`, Inno Setup) await a run on Windows (`#544`).
 

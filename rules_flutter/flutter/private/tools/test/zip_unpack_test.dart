@@ -87,7 +87,7 @@ void main() {
       ZipEntry(path: 'large', data: large),
     ]);
     final path = '${dir.path}/large';
-    writeZipFile(readZipEntries(archive).single, path);
+    writeZipFile(readZipRawEntries(archive).single, path);
     checkUnpacked(archive, (_) => path);
     expect(File(path).lengthSync(), large.length);
   });
