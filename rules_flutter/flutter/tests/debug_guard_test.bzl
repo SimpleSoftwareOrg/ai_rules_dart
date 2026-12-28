@@ -35,6 +35,8 @@ def _notice_test_impl(ctx):
     asserts.equals(env, "", debug_notice("//:app", _ASKED), "-c dbg")
     asserts.equals(env, "//a:app", shown_app(Label("@@//a:__app_app_framework"), "_app_framework"))
     asserts.equals(env, "//a:framework", shown_app(Label("@@//a:framework"), "_app_framework"))
+    slices = ("_device_app_framework", "_sim_x64_app_framework")
+    asserts.equals(env, "//a:sdk", shown_app(Label("@@//a:__sdk_sim_x64_app_framework"), *slices))
     return unittest.end(env)
 
 _notice_test = unittest.make(_notice_test_impl)
@@ -55,10 +57,10 @@ def _refusal_test_impl(ctx):
     for mode in ("profile", "release", None):
         asserts.equals(env, "", ship_refusal(label, app, mode, _PLAIN), "%s" % mode)
 
-    asserts.true(env, "add `-c opt`" in plain_iphone_error("debug", True, _PLAIN))
-    asserts.equals(env, None, plain_iphone_error("debug", False, _PLAIN), "the simulator")
-    asserts.equals(env, None, plain_iphone_error("debug", True, _ASKED), "-c dbg")
-    asserts.equals(env, None, plain_iphone_error("release", True, _PLAIN), "a release")
+    asserts.true(env, "add `-c opt`" in plain_iphone_error("//:app", "debug", True, _PLAIN))
+    asserts.equals(env, None, plain_iphone_error("//:app", "debug", False, _PLAIN), "the simulator")
+    asserts.equals(env, None, plain_iphone_error("//:app", "debug", True, _ASKED), "-c dbg")
+    asserts.equals(env, None, plain_iphone_error("//:app", "release", True, _PLAIN), "a release")
     return unittest.end(env)
 
 _refusal_test = unittest.make(_refusal_test_impl)
@@ -121,7 +123,7 @@ _plain_release_test = _make("fastbuild", "release")
 
 def _iphone_test_impl(ctx):
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "This is a debug build, because no -c was given. For the store or a tester add `-c opt`.")
+    asserts.expect_failure(env, "_framework is a debug build, because no -c was given. For the store or a tester add `-c opt`.")
     return analysistest.end(env)
 
 _iphone_test = analysistest.make(
@@ -187,7 +189,7 @@ def debug_guard_test_suite(name):
         "dist_variant": (False, False),
         "export": (True, False),
         "notarize": (True, True),
-        "symbols": (True, True),
+        "symbols": (True, False),
     }.items():
         for config, (test, refused) in {
             "dbg": (_dbg_test, dbg),

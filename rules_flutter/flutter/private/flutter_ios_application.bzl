@@ -34,6 +34,7 @@ load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
 load("//flutter/private:debug_guard.bzl", "check_one_mode", "plain_iphone_error", "shown_app")
+load("//flutter/private:desktop_beta.bzl", "shown_label")
 load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
 visibility(["//flutter/..."])
@@ -388,6 +389,18 @@ def _ios_split_debug_assets(ctx, aot_output):
         return False
     return aot_output == None
 
+def _shown_target(ctx):
+    """The target a user wrote, for a message.
+
+    `flutter_ios_app` and `flutter_ios_framework_gen` name this rule differently, and both name the application
+    `__<name>_intermediates`. The slices of `flutter_ios_xcframeworks` have the user's application.
+    """
+    application = ctx.attr.application.label
+    macro = shown_app(application, "_intermediates")
+    if macro != shown_label(application):
+        return macro
+    return shown_app(ctx.label, "_device_app_framework", "_sim_arm64_app_framework", "_sim_x64_app_framework")
+
 def _flutter_ios_framework_impl(ctx):
     """Assembles Flutter artifacts into App.framework individual files.
 
@@ -445,10 +458,11 @@ def _flutter_ios_framework_impl(ctx):
     vtool_platform = "ios" if is_device else "iossim"
 
     _check_ios_simulator_aot(ctx, app_info, is_device)
-    plain_error = plain_iphone_error(app_info.mode, is_device, ctx.attr._build_mode[BuildModeInfo])
+    shown = _shown_target(ctx)
+    plain_error = plain_iphone_error(shown, app_info.mode, is_device, ctx.attr._build_mode[BuildModeInfo])
     if plain_error:
         fail(plain_error)
-    check_one_mode(ctx, app_info, target = shown_app(ctx.label, "_app_framework"))
+    check_one_mode(ctx, app_info, target = shown)
 
     ctx.actions.write(framework_plist, _APP_FRAMEWORK_INFO_PLIST.format(minimum_os_version = minimum_os_version))
 

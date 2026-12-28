@@ -6,6 +6,7 @@ transition around the application makes the difference, as a rule of a user's ow
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:defs.bzl", "flutter_aot_target", "flutter_application")
+load("//flutter:ios.bzl", "flutter_ios_framework_gen")
 load("//flutter:linux.bzl", "flutter_linux_bundle")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterBundleInfo")
 load("//flutter:windows.bzl", "flutter_windows_bundle")
@@ -236,6 +237,14 @@ def one_mode_test_suite(name):
         texts = ["is a release build (an AAR is never a debug build), but its application"],
     )
 
+    # The macros of iOS put rules of their own between the two: the message names what the user wrote.
+    flutter_ios_framework_gen(name = name + "_gen_app", application = release)
+    _ios_dbg_error_test(
+        name = name + "_gen_app_test",
+        target_under_test = "__%s_gen_app_framework" % name,
+        texts = ["//flutter/tests:%s_gen_app is a debug build, but its application is a release build" % name],
+    )
+
     # A real transition: around the application alone, and around the whole app.
     flutter_application(name = name + "_dart", **def_app)
     _built_with_opt(name = name + "_dart_opt", tags = ["manual"], target = name + "_dart")
@@ -260,6 +269,7 @@ def one_mode_test_suite(name):
     tests += [name + suffix for suffix in (
         "_variant_test",
         "_aar_test",
+        "_gen_app_test",
         "_own_plain_debug_test",
         "_debug_profile_test",
         "_own_plain_release_test",

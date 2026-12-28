@@ -473,12 +473,14 @@ Two things are different in a debug build:
 
 So that no debug app goes out by accident:
 
-- `flutter_macos_notarize` and `flutter_symbols_upload` refuse a debug app when they run.
-- `flutter_dist` and `flutter_desktop_export` refuse one that was built without `-c`. With `-c dbg` they take it.
+- `flutter_macos_notarize` refuses a debug app when it runs.
+- `flutter_dist`, `flutter_desktop_export` and `flutter_symbols_upload` refuse one that was built without `-c`. With `-c dbg` they take it.
 - An app for a real iPhone fails to build without `-c`: iOS closes a debug app that is started from the home screen.
 - `flutter_android_aar` and `flutter_ios_xcframeworks` are release builds whatever `-c` says.
 
 A Flutter engine runs the code of its own mode only. So an app whose `flutter_application` was built in another mode than the app around it fails to build. That happens with a transition of your own around the `flutter_application` alone. Put it around the app (`flutter_linux_app`, `flutter_ios_app`, ...) and both follow it.
+
+One case is not noticed: an `ios_application` or `macos_application` that you write yourself, with a transition around our framework target alone. `additional_contents` of a `macos_application` takes any file, and the rule of rules_apple does not know the mode of our framework.
 
 A rule that is not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web folder) cannot know. Guard such a target:
 

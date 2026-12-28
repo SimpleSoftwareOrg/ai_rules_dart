@@ -20,19 +20,19 @@ visibility(["//flutter/..."])
 # The first release in which a build without `-c` is a debug build by default.
 _SINCE = "1.15.0"
 
-def shown_app(label, suffix):
+def shown_app(label, *suffixes):
     """The app that an inner target `__<app><suffix>` of its macro belongs to, as a user writes it.
 
     Args:
         label: The inner target's label.
-        suffix: What the macro adds to the app's name.
+        *suffixes: What the macros add to the app's name; the first that fits counts.
 
     Returns:
         The app's label as text, or the target's own when a user named it.
     """
-    name = label.name
-    if name.startswith("__") and name.endswith(suffix):
-        label = label.same_package_label(name[2:-len(suffix)])
+    for suffix in suffixes:
+        if label.name.startswith("__") and label.name.endswith(suffix):
+            return shown_label(label.same_package_label(label.name[2:-len(suffix)]))
     return shown_label(label)
 
 def debug_notice(target, build):
@@ -84,10 +84,11 @@ def ship_refusal(label, app, mode, build, only_unasked = False):
         shown_label(label),
     )
 
-def plain_iphone_error(mode, is_device, build):
+def plain_iphone_error(target, mode, is_device, build):
     """The analysis error for an iPhone app that is debug without anybody asking, or `None`.
 
     Args:
+        target: The app's target, as `shown_label` writes it.
         mode: The app's build mode.
         is_device: Whether the app is for a real device, not for the simulator.
         build: `BuildModeInfo` of the app's configuration.
@@ -97,8 +98,8 @@ def plain_iphone_error(mode, is_device, build):
     """
     if mode != "debug" or not is_device or not build.plain_debug:
         return None
-    return ("This is a debug build, because no -c was given. For the store or a tester add `-c opt`. For a debug " +
-            "app on a device add `-c dbg` and start it with flutter_dev or Xcode.")
+    return ("%s is a debug build, because no -c was given. For the store or a tester add `-c opt`. For a debug " +
+            "app on a device add `-c dbg` and start it with flutter_dev or Xcode.") % target
 
 def mixed_mode_error(bundle, mode, application, app_mode, how = ""):
     """The analysis error for an application compiled in another mode than the bundle around it, or `None`.
@@ -106,7 +107,7 @@ def mixed_mode_error(bundle, mode, application, app_mode, how = ""):
     Args:
         bundle: The target that puts the application beside an engine, as `shown_label` writes it.
         mode: The mode of that target's configuration, which its engine follows.
-        application: The `flutter_application`, as `shown_label` writes it.
+        application: The `flutter_application`, as `shown_label` writes it, or `""` when a macro hides its name.
         app_mode: The application's mode.
         how: What sets the bundle's mode, when it is not the build.
 
@@ -115,13 +116,13 @@ def mixed_mode_error(bundle, mode, application, app_mode, how = ""):
     """
     if app_mode == mode:
         return None
-    return ("%s is a %s build%s, but its application %s is a %s build. The app would get the %s engine, which " +
+    return ("%s is a %s build%s, but its application%s is a %s build. The app would get the %s engine, which " +
             "cannot run that code. A transition of your own sets `-c` or a setting of rules_flutter for the " +
             "application alone: put it around %s, so that both follow it, or remove it.") % (
         bundle,
         mode,
         how,
-        application,
+        " " + application if application else "",
         app_mode,
         mode,
         bundle,
@@ -136,10 +137,11 @@ def check_one_mode(ctx, app_info, target = None, how = ""):
         target: The name to show when it is not the rule's own.
         how: What sets the rule's mode, when it is not the build.
     """
+    application = ctx.attr.application.label
     error = mixed_mode_error(
         target or shown_label(ctx.label),
         ctx.attr._build_mode[BuildModeInfo].mode,
-        shown_label(ctx.attr.application.label),
+        "" if application.name.startswith("__") else shown_label(application),
         app_info.mode,
         how,
     )

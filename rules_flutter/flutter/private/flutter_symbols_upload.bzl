@@ -62,7 +62,13 @@ def _flutter_symbols_upload_impl(ctx):
             "service": ctx.attr.service,
             # lint-allow: flutter-build-mode the text of a message
             "compilation_mode": ctx.var.get("COMPILATION_MODE", ""),
-            "refusal": ship_refusal(ctx.label, app_target.label, flutter_app_mode(app_target), ctx.attr._build_mode[BuildModeInfo]),
+            "refusal": ship_refusal(
+                ctx.label,
+                app_target.label,
+                flutter_app_mode(app_target),
+                ctx.attr._build_mode[BuildModeInfo],
+                only_unasked = True,
+            ),
             "tool": runfiles_path(ctx.executable.tool, ws),
             "config": runfiles_path(ctx.file.config, ws) if ctx.file.config else "",
             "dsyms": [runfiles_path(f, ws) for f in dsym_files],
