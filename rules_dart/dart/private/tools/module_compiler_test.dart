@@ -5161,8 +5161,8 @@ int pong(int n, [List<int>? seen]) {
         }
       });
 
-      group('and at once when a source is a part of a library of a '
-          'dependency, or imports one', () {
+      group('and first what is a part of a library of a dependency, or '
+          'names one', () {
         setUp(() {
           _write('kpart/lib/whole.dart', '''
 part 'whole_p.dart';
@@ -5188,12 +5188,15 @@ int user() => whole();
           '--input-source',
           'kpart/lib/whole_p.dart',
         ];
-        const importsPart = '''
-import 'package:kpart/whole_p.dart';
-
-int user() => piece();
-''';
         const keepsNone = [fresh, '--keep-edited-min-sources=0'];
+        // The rest goes in groups, each compiled once.
+        void inGroups() {
+          expect(facts('first'), hasLength(1));
+          expect(facts('passes'), ['2']);
+          expect(grouped, hasLength(1));
+          expect(grouped.single.groups, greaterThan(1));
+          expect(grouped.single.whole, isNull);
+        }
 
         test('which the module leaves out', () async {
           await compareEdits(
@@ -5202,35 +5205,60 @@ int user() => piece();
             options: listsPart,
             flags: [...flags, ...keepsNone],
           );
-          expect(grouped, isEmpty);
+          inGroups();
           expect(
             _text('kept/kseq.excluded'),
             contains('kpart/lib/whole_p.dart\t'),
           );
         });
 
-        for (final lists in const [true, false]) {
-          test('with each library that imports the part, '
+        for (final (directive, lists) in const [
+          ('import', true),
+          ('import', false),
+          ('part', false),
+        ]) {
+          test('with each library that has it as $directive, '
               '${lists ? 'a source' : 'no source'}', () async {
-            _write('kseq/lib/piece_user.dart', importsPart);
+            _write(
+              'kseq/lib/piece_user.dart',
+              "$directive 'package:kpart/whole_p.dart';\n"
+                  'int user() => piece();\n',
+            );
             await compareEdits(
               const [],
               deps: ['kpart'],
               options: lists ? listsPart : _noOptions,
               flags: [...flags, ...keepsNone],
             );
-            expect(grouped, isEmpty);
+            inGroups();
             expect(
               _text('kept/kseq.excluded'),
               allOf(
                 contains('package:kseq/piece_user.dart\t'),
-                lists
+                lists || directive == 'part'
                     ? contains('kpart/lib/whole_p.dart\t')
                     : isNot(contains('kpart/lib/whole_p.dart\t')),
               ),
             );
           });
         }
+
+        test(
+          'and writes the same when a library names a missing file too',
+          () async {
+            _write(
+              'kseq/lib/piece_user.dart',
+              "import 'package:kpart/whole_p.dart';\n"
+                  "import 'missing.dart';\nint user() => nothing();\n",
+            );
+            await compareEdits(
+              const [],
+              deps: ['kpart'],
+              options: listsPart,
+              flags: [...flags, ...keepsNone],
+            );
+          },
+        );
 
         test('so that a kept module over the limit or below it is what a '
             'compile from scratch with the same flags writes', () async {
@@ -7896,7 +7924,6 @@ base class User with Sized {}
     }) async {
       final random = Random(seed);
       var late = 0;
-      var takesPart = 0;
       var inLast = 0;
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(
@@ -7927,12 +7954,8 @@ base class User with Sized {}
       for (var i = 0; i <= steps; i++) {
         done.add(i == 0 ? 'first' : series.step());
         final why = 'seed $seed, step $i of: ${done.join(', ')}';
-        if (series.sharesPart || series.importsPart) {
-          takesPart++;
-        } else if (series.shared.isNotEmpty) {
-          // A library without its part goes last, with all that import it.
-          inLast++;
-        }
+        // Such a file goes first or last, with all that import it.
+        if (series.shared.isNotEmpty || series.importsPart) inLast++;
         final released = series.newDependency != wasNew;
         wasNew = series.newDependency;
         if ('${series.dependency()}' != dependency) {
@@ -8092,9 +8115,8 @@ base class User with Sized {}
             .allMatches(worker.log)
             .length;
         stderr.writeln('in groups: $started, then whole: $whole');
-        final int may = steps + 1 - takesPart;
-        expect(' groups='.allMatches(worker.log).length, may);
-        expect(started - whole, greaterThan((may - inLast - 1) ~/ 2));
+        expect(' groups='.allMatches(worker.log).length, steps + 1);
+        expect(started - whole, greaterThan((steps - inLast) ~/ 2));
       } else {
         expect(all, contains('module-kept'));
       }
