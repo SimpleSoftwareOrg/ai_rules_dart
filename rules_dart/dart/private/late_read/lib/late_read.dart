@@ -101,12 +101,16 @@ final class WorkerAction {
 /// that serves all requests of [ask].
 final class Replay {
   /// Lays out the inputs of [action]; the worker starts with the first [ask].
+  ///
+  /// The folder is named as those of Bazel's sandboxes, or without [inSandbox]
+  /// as the one of all other workers: they look at that.
   Replay(
     this.action, {
     this.flags = const [],
     this.requestFlags = const [],
     this.json = false,
-  }) {
+    bool inSandbox = true,
+  }) : root = _newRoot(inSandbox: inSandbox) {
     action._inputs.forEach((path, runfile) {
       final to = '${root.path}/$path';
       if (action.sources.contains(path)) {
@@ -152,10 +156,19 @@ final class Replay {
   final bool json;
 
   /// The execution root.
-  final Directory root = Directory(Platform.environment['TEST_TMPDIR']!)
-      .createTempSync();
+  final Directory root;
+
+  static Directory _newRoot({required bool inSandbox}) {
+    final Directory folder = Directory(Platform.environment['TEST_TMPDIR']!)
+        .createTempSync();
+    return inSandbox
+        ? folder
+        : (Directory('${folder.path}/execroot/_main')
+            ..createSync(recursive: true));
+  }
+
   final Map<String, Uint8List> _digests = {};
-  late final Future<_Worker> _kept = _Worker.start(this, [
+  late final Future<WorkerProcess> _kept = WorkerProcess.start(this, [
     for (final flag in flags) flag.replaceFirst('{root}', root.path),
   ]);
 
@@ -183,7 +196,7 @@ final class Replay {
 
   /// Has a new process answer.
   Future<Answer> askFresh() async {
-    final _Worker worker = await _Worker.start(this, const []);
+    final WorkerProcess worker = await WorkerProcess.start(this, const []);
     final Answer answer = await _answer(worker, look());
     await worker.close();
     return answer;
@@ -196,8 +209,23 @@ final class Replay {
     return log;
   }
 
-  Future<Answer> _answer(_Worker worker, Map<String, Uint8List> seen) async {
-    action._outputs.forEach((path, isDirectory) {
+  Future<Answer> _answer(WorkerProcess worker, Map<String, Uint8List> seen) =>
+      answer(
+        worker,
+        [...action._args.last, ...requestFlags],
+        seen,
+        action._outputs,
+      );
+
+  /// Has [worker] answer a request with these [arguments], told that its inputs
+  /// are [seen]. The [outputs], by path, are folders where they say so.
+  Future<Answer> answer(
+    WorkerProcess worker,
+    List<String> arguments,
+    Map<String, Uint8List> seen,
+    Map<String, bool> outputs,
+  ) async {
+    outputs.forEach((path, isDirectory) {
       final to = '${root.path}/$path';
       if (isDirectory) {
         final directory = Directory(to);
@@ -209,15 +237,12 @@ final class Replay {
         file.parent.createSync(recursive: true);
       }
     });
-    final (int exitCode, String log) = await worker.request([
-      ...action._args.last,
-      ...requestFlags,
-    ], seen);
+    final (int exitCode, String log) = await worker.request(arguments, seen);
     return (
       exitCode: exitCode,
       log: log,
       outputs: {
-        for (final path in action._outputs.keys)
+        for (final path in outputs.keys)
           for (final (String name, File file) in _filesAt(path))
             name: latin1.decode(file.readAsBytesSync()),
       },
@@ -244,30 +269,42 @@ final class Replay {
 
   /// SHA-256 as 64 hex digits, which is what Bazel sends; in JSON, where this is
   /// a field of bytes, as the base64 of these.
-  static Uint8List _digest(File file) => utf8.encode(
-    [
-      for (final byte in sha256Of(file.readAsBytesSync()))
-        byte.toRadixString(16).padLeft(2, '0'),
-    ].join(),
+  static Uint8List _digest(File file) => digestOf(file.readAsBytesSync());
+
+  /// The digest that Bazel sends for a file with these [bytes].
+  static Uint8List digestOf(Uint8List bytes) => utf8.encode(
+    [for (final byte in sha256Of(bytes)) byte.toRadixString(16).padLeft(2, '0')]
+        .join(),
   );
 }
 
-final class _Worker {
-  _Worker(this._process, this._json);
+/// A program of the rules that runs as a worker.
+final class WorkerProcess {
+  WorkerProcess._(this._process, this._json);
 
-  static Future<_Worker> start(Replay replay, List<String> flags) async {
+  /// Starts the program of [replay] with [flags] beside those of the rule, and
+  /// [environment] beside its own.
+  static Future<WorkerProcess> start(
+    Replay replay,
+    List<String> flags, {
+    Map<String, String> environment = const {},
+  }) async {
     final [String executable, ...List<String> arguments] = [
       for (final part in replay.action._args.take(
         replay.action._args.length - 1,
       ))
         ...part,
     ];
-    return _Worker(
+    return WorkerProcess._(
       await Process.start(
         '${replay.root.path}/$executable',
         [...arguments, '--persistent_worker', ...flags],
         workingDirectory: replay.root.path,
-        environment: {...replay.action._env, 'RULES_DART_WORKER_TIMING': '1'},
+        environment: {
+          ...replay.action._env,
+          'RULES_DART_WORKER_TIMING': '1',
+          ...environment,
+        },
         includeParentEnvironment: false,
       ),
       replay.json,
@@ -276,9 +313,17 @@ final class _Worker {
 
   final Process _process;
   final bool _json;
-  late final Future<String> _log = _process.stderr
+
+  /// The lines that the worker logged so far.
+  final List<String> log = [];
+  late final Future<void> _logEnds = _process.stderr
       .transform(utf8.decoder)
-      .join();
+      .transform(const LineSplitter())
+      .forEach((line) {
+        log.add(line);
+        _logGrows.add(null);
+      });
+  final StreamController<void> _logGrows = StreamController.broadcast();
   late final StreamIterator<(int, String)> _answers = StreamIterator(
     _json
         ? _process.stdout
@@ -288,11 +333,23 @@ final class _Worker {
         : WorkerFrames(_process.stdout).map(_readProto),
   );
 
+  /// The first line of [log] with [text], once there is one.
+  Future<String> logged(String text) async {
+    while (true) {
+      for (final String line in log) {
+        if (line.contains(text)) return line;
+      }
+      await _logGrows.stream.first.timeout(const Duration(minutes: 1));
+    }
+  }
+
+  /// The exit code and the messages for a request with these [arguments], told
+  /// that the digests of the inputs are [inputs].
   Future<(int, String)> request(
     List<String> arguments,
     Map<String, Uint8List> inputs,
   ) async {
-    unawaited(_log);
+    unawaited(_logEnds);
     if (_json) {
       _process.stdin.writeln(
         json.encode({
@@ -318,16 +375,25 @@ final class _Worker {
     }
     await _process.stdin.flush();
     if (await _answers.moveNext()) return _answers.current;
+    await _logEnds;
     throw StateError(
-      'the worker ended with ${await _process.exitCode}: ${await _log}',
+      'the worker ended with ${await _process.exitCode}: ${log.join('\n')}',
     );
   }
 
+  /// Ends the worker and returns what it logged.
   Future<String> close() async {
     await _process.stdin.close();
     final int code = await _process.exitCode;
     if (code != 0) throw StateError('the worker ended with $code');
-    return await _log;
+    await _logEnds;
+    return log.map((line) => '$line\n').join();
+  }
+
+  /// Ends the worker, whatever it does.
+  Future<void> kill() async {
+    _process.kill(ProcessSignal.sigkill);
+    await _process.exitCode;
   }
 
   static (int, String) _readJson(String line) => switch (json.decode(line)) {
