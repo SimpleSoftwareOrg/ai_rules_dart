@@ -163,8 +163,9 @@ class DoctorOptions {
 const String doctorUsage = r'''
 Usage: bazel run @rules_flutter//tools/doctor -- [options]
 
-Checks whether this host and workspace satisfy rules_flutter's requirements
-without starting a Bazel build or hitting the network.
+Checks whether this host and workspace satisfy rules_flutter's requirements,
+and lists the apps that `bazel test //...` compiles for release, without
+starting a Bazel build or hitting the network.
 
 Options:
   --workspace=<dir>  Workspace directory to inspect (default: $BUILD_WORKSPACE_DIRECTORY)
@@ -240,6 +241,14 @@ Future<int> runDoctor(
       environment: env,
       runner: runCmd,
     ),
+    if (File(_joinPath(workspace, 'MODULE.bazel')).existsSync())
+      await checkReleaseApps(
+        bazelExecutable: bazelExe,
+        workspace: workspace,
+        environment: env,
+        os: os,
+        runner: runCmd,
+      ),
   ];
 
   var hasFailure = false;
@@ -593,6 +602,127 @@ Future<DoctorCheckResult> checkAppleToolchain({
     status: CheckStatus.ok,
     summary: '$firstLine ($devDir)',
   );
+}
+
+/// The apps under `//...` that a wildcard compiles for release: without the tag
+/// `manual`, not an Android app of a debug variant, and not limited to another
+/// system than [os] by its `target_compatible_with`.
+String releaseAppsQuery(String os) {
+  final here = os == 'macos' ? '(macos|osx)' : os;
+  return '(kind("^(ios_application|macos_application|flutter_linux_bundle_rule|'
+      'flutter_windows_bundle_rule|flutter_web_bundle|'
+      '_?flutter_application(_rule)?) ", //...)'
+      r' union attr("flutter_mode", "^(profile|release)$", kind("^rdf_apk ", //...)))'
+      r' except attr("tags", "[\[ ]manual[,\]]", //...)'
+      ' except (attr("target_compatible_with", "//os:", //...)'
+      ' except attr("target_compatible_with", "//os:$here\\b", //...))';
+}
+
+/// Lists the apps that `bazel build //...` and `bazel test //...` compile for
+/// release.
+Future<DoctorCheckResult> checkReleaseApps({
+  required String bazelExecutable,
+  required String workspace,
+  required Map<String, String> environment,
+  required String os,
+  required CommandRunner runner,
+}) async {
+  const name = 'Release builds';
+  Future<ProcessResult> bazel(List<String> args) => runner(
+    bazelExecutable,
+    args,
+    workingDirectory: workspace,
+    environment: environment,
+  );
+
+  final ProcessResult query;
+  try {
+    final ProcessResult mode = await bazel(const <String>[
+      'info',
+      '--show_make_env',
+      'COMPILATION_MODE',
+    ]);
+    if ('${mode.stdout}'.trim().endsWith('dbg')) {
+      return const DoctorCheckResult(
+        name: name,
+        status: CheckStatus.ok,
+        summary: 'none by accident, .bazelrc makes debug builds the default',
+      );
+    }
+    query = await bazel(<String>[
+      'query',
+      '--nofetch',
+      '--keep_going',
+      '--output=streamed_jsonproto',
+      releaseAppsQuery(os),
+    ]);
+  } on ProcessException catch (e) {
+    return DoctorCheckResult(
+      name: name,
+      status: CheckStatus.warning,
+      summary: 'not checked, cannot run "$bazelExecutable" (${e.message})',
+    );
+  }
+
+  final List<String> apps = parseReleaseApps('${query.stdout}');
+  final partial = query.exitCode == 0
+      ? ''
+      : ' (not all packages load: run `bazel query //...` to see why)';
+  if (apps.isEmpty) {
+    return DoctorCheckResult(
+      name: name,
+      status: query.exitCode == 0 ? CheckStatus.ok : CheckStatus.warning,
+      summary: '`bazel test //...` compiles no app for release$partial',
+    );
+  }
+  return DoctorCheckResult(
+    name: name,
+    status: CheckStatus.warning,
+    summary:
+        '`bazel test //...` compiles ${apps.length} '
+        'app${apps.length == 1 ? '' : 's'} for release$partial:\n'
+        '${apps.map((String a) => '    $a').join('\n')}',
+    fix:
+        'Add `tags = ["manual"],` to each, and build the app by name '
+        '(`bazel build -c dbg //:<app>`) where you check that it builds.',
+  );
+}
+
+/// The apps in the `streamed_jsonproto` output of a `bazel query`, each as the
+/// target its BUILD file names and the line it is on.
+List<String> parseReleaseApps(String output) {
+  final apps = <String>{};
+  for (final String line in const LineSplitter().convert(output)) {
+    if (!line.startsWith('{')) continue;
+    final Object? target = jsonDecode(line);
+    if (target case {
+      'rule': {'name': final String label} && final Map<String, Object?> rule,
+    }) {
+      final int colon = label.lastIndexOf(':');
+      // The app that `flutter_integration_test` builds is part of the test.
+      if (label.startsWith('__', colon + 1)) continue;
+      var written = label;
+      if (rule['attribute'] case final List<Object?> attributes) {
+        for (final attribute in attributes) {
+          if (attribute
+              case {
+                'name': 'generator_name',
+                'stringValue': final String macro,
+              }
+              when macro.isNotEmpty) {
+            written = '${label.substring(0, colon + 1)}$macro';
+          }
+        }
+      }
+      final String location = switch (rule['location']) {
+        final String at =>
+          RegExp(r'[^/\\]+:\d+(?=:\d+$)').stringMatch(at) ?? '',
+        _ => '',
+      };
+      apps.add(location.isEmpty ? written : '$written ($location)');
+    }
+  }
+  return apps.toList()..sort();
 }
 
 List<String> _sdkManagerPackages(

@@ -185,7 +185,7 @@ bazel test //...
 
 > **Hot reload (`flutter_dev`).** `bazel build` and `bazel test` need no local Flutter installation, but the hot-reload dev loop (`@rules_flutter//tools/flutter_dev`) hands off to stock `flutter run` and `flutter attach`, so it requires a stock Flutter installation matching your pinned Flutter release (default `3.47.9`; see [The dev loop](#the-dev-loop)).
 
-Run `bazel run @rules_flutter//tools/doctor` to check Bazel, Android SDK (`ANDROID_HOME`), and Xcode on this host without starting a build.
+Run `bazel run @rules_flutter//tools/doctor` to check Bazel, Android SDK (`ANDROID_HOME`), and Xcode on this host without starting a build. It also lists the apps that `bazel test //...` compiles for release, and the line that stops it ([how to build an app on purpose](#building-an-app-on-purpose)).
 
 Which Flutter, Dart, Bazel, Xcode, Android Gradle plugin and JDK versions and which hosts are tested, how long each
 stays supported, and which platforms are stable, beta or experimental:
@@ -471,7 +471,7 @@ flutter_web_app(name = "my_app_web", package_name = "my_app", tags = ["manual"],
 
 The iOS and macOS apps are `manual` unless you set `tags`. A target that depends on a `manual` one still builds it.
 
-`init` writes the tags for a new project, and Gazelle tags a new `flutter_application`. **Neither changes the tags of a target that is already there.** In an existing project add this line to each target of the kinds above (Gazelle keeps it):
+`init` writes the tags for a new project, and Gazelle tags a new `flutter_application`. **Neither changes the tags of a target that is already there.** In an existing project add this line to each target of the kinds above (Gazelle keeps it); `bazel run @rules_flutter//tools/doctor` lists them:
 
 ```starlark
     tags = ["manual"],

@@ -325,4 +325,135 @@ void main() {
     expect(failOut.toString(), contains('[fail] Apple (Xcode):'));
     expect(failOut.toString(), contains('Fix: Install full Xcode'));
   });
+
+  group('release apps', () {
+    String target(String label, {String macro = '', int line = 1}) =>
+        jsonEncode(<String, Object?>{
+          'type': 'RULE',
+          'rule': <String, Object?>{
+            'name': label,
+            'ruleClass': 'rdf_apk',
+            'location': '/ws/BUILD.bazel:$line:20',
+            'attribute': <Object?>[
+              <String, Object?>{'name': 'tags', 'type': 'STRING_LIST'},
+              <String, Object?>{'name': 'generator_name', 'stringValue': macro},
+            ],
+          },
+        });
+
+    Future<DoctorCheckResult> check(
+      String targets, {
+      int exitCode = 0,
+      String mode = 'fastbuild',
+      List<List<String>>? calls,
+    }) => checkReleaseApps(
+      bazelExecutable: 'bazel',
+      workspace: tmp.path,
+      environment: const <String, String>{},
+      os: 'macos',
+      runner:
+          (
+            String exe,
+            List<String> args, {
+            String? workingDirectory,
+            Map<String, String>? environment,
+          }) async {
+            calls?.add(args);
+            return args.first == 'info'
+                ? ProcessResult(1, 0, 'COMPILATION_MODE: $mode\n', '')
+                : ProcessResult(1, exitCode, targets, '');
+          },
+    );
+
+    test('names the macro call to tag, and its line', () async {
+      final DoctorCheckResult result = await check(
+        <String>[
+          target('//:shop_release_apk', macro: 'shop_release', line: 55),
+          target('//web:shop_web', line: 7),
+          target('//it:__login_test_app', macro: 'login_test'),
+        ].join('\n'),
+      );
+      expect(result.status, CheckStatus.warning);
+      expect(
+        result.summary,
+        '`bazel test //...` compiles 2 apps for release:\n'
+        '    //:shop_release (BUILD.bazel:55)\n'
+        '    //web:shop_web (BUILD.bazel:7)',
+      );
+      expect(result.fix, contains('`tags = ["manual"],`'));
+    });
+
+    test('is ok without such an app', () async {
+      final DoctorCheckResult result = await check('');
+      expect(result.status, CheckStatus.ok);
+      expect(result.summary, '`bazel test //...` compiles no app for release');
+    });
+
+    test('is ok when debug is the default mode, and asks no more', () async {
+      final calls = <List<String>>[];
+      final DoctorCheckResult result = await check(
+        target('//:app'),
+        mode: 'dbg',
+        calls: calls,
+      );
+      expect(result.status, CheckStatus.ok);
+      expect(calls, hasLength(1));
+    });
+
+    test('says so when not all packages load', () async {
+      expect((await check('', exitCode: 7)).status, CheckStatus.warning);
+      final DoctorCheckResult some = await check(target('//:app'), exitCode: 3);
+      expect(some.summary, contains('not all packages load'));
+      expect(some.summary, contains('//:app'));
+    });
+
+    test('leaves out an app limited to another system', () {
+      expect(
+        releaseAppsQuery('windows'),
+        endsWith(
+          ' except (attr("target_compatible_with", "//os:", //...)'
+          r' except attr("target_compatible_with", "//os:windows\b", //...))',
+        ),
+      );
+      expect(releaseAppsQuery('macos'), contains(r'"//os:(macos|osx)\b"'));
+    });
+
+    test('never fetches and never fails the run', () async {
+      File(join(tmp.path, 'MODULE.bazel')).writeAsStringSync('');
+      final calls = <List<String>>[];
+      final out = StringBuffer();
+      final int code = await runDoctor(
+        <String>['--workspace=${tmp.path}'],
+        environment: const <String, String>{},
+        operatingSystem: 'linux',
+        runner:
+            (
+              String exe,
+              List<String> args, {
+              String? workingDirectory,
+              Map<String, String>? environment,
+            }) async {
+              calls.add(args);
+              return ProcessResult(
+                1,
+                0,
+                switch (args.first) {
+                  '--version' => 'bazel 9.3.0\n',
+                  'query' => target('//:app'),
+                  _ => 'COMPILATION_MODE: opt\n',
+                },
+                '',
+              );
+            },
+        out: out,
+        err: StringBuffer(),
+      );
+      expect(code, 0);
+      expect(out.toString(), contains('[warning] Release builds: '));
+      expect(
+        calls.singleWhere((List<String> a) => a.first == 'query'),
+        allOf(contains('--nofetch'), contains(releaseAppsQuery('linux'))),
+      );
+    });
+  });
 }

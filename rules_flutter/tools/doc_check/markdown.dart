@@ -401,7 +401,7 @@ const List<RunnableTargetDoc> defaultFlutterRunnableTargets = [
   ),
   RunnableTargetDoc(
     label: '@rules_flutter//tools/doctor',
-    summary: 'Checks host requirements (Bazel, Android SDK, and Xcode) without building user targets.',
+    summary: 'Checks host requirements (Bazel, Android SDK, and Xcode) and lists the apps that `bazel test //...` compiles for release, without building user targets.',
     example: 'bazel run @rules_flutter//tools/doctor',
   ),
   RunnableTargetDoc(
