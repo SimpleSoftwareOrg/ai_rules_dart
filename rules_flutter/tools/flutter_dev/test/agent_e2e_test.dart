@@ -67,6 +67,7 @@ const _files = <String, String>{
 
 /// What the fake service does wrong.
 enum _Broken {
+  noFile,
   noText,
   shifted,
   swapped,
@@ -101,6 +102,9 @@ Future<({HttpServer server, String wsUri})> _startFakeVmService({
 
   String? resolve(String uri) {
     if (uri == scriptUri && mainFile != null) return mainFile;
+    if (uri == scriptUri && broken.contains(_Broken.noFile)) {
+      return 'file:///gone/main.dart';
+    }
     if (!uri.startsWith('package:')) return null;
     final String? path = files[uri];
     return path == null ? null : '${Uri.file(path)}';
@@ -728,6 +732,7 @@ void main() {
   );
 
   for (final (_Broken broken, Map<String, String> wrong) in const [
+    (_Broken.noFile, {_mainScript: 'no file /gone/main.dart'}),
     (
       _Broken.noText,
       {'package:flutter/src/widgets/framework.dart': 'no text'},

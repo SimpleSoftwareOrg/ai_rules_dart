@@ -811,12 +811,13 @@ Future<Map<String, Object?>> verifyBreakpointBinding(
 }
 
 /// Compares the source text a debugger shows with the files, for every script
-/// that an isolate has loaded and that has a file: `compared` counts them by
-/// package, `wrong` names those that differ (`<script uri>: no text` or
-/// `: another text`).
+/// that an isolate has loaded and that names a file: `compared` counts them by
+/// package, `wrong` names those that differ (`<script uri>: no text`,
+/// `: another text` or `: no file <path>`).
 ///
-/// Leaves out `dart:` and [registrantLookupLibrary], which the seed holds
-/// without text on purpose.
+/// Leaves out `dart:`, the libraries of the debug agent that only the build
+/// has, and [registrantLookupLibrary], which the seed holds without text on
+/// purpose.
 Future<({Map<String, int> compared, List<String> wrong})> compareSources(
   String wsUri, {
   Duration timeout = const Duration(seconds: 30),
@@ -860,8 +861,13 @@ Future<({Map<String, int> compared, List<String> wrong})> compareSources(
         );
         if (at == null || !at.isScheme('file')) continue;
         final file = File.fromUri(at);
-        if (!file.existsSync()) continue;
-        final package = uri.startsWith('package:')
+        if (!file.existsSync()) {
+          if (uri.startsWith('package:')) {
+            wrong.add('$uri: no file ${file.path}');
+          }
+          continue;
+        }
+        final String package = uri.startsWith('package:')
             ? uri.substring('package:'.length).split('/').first
             : '';
         compared[package] = (compared[package] ?? 0) + 1;
@@ -870,7 +876,7 @@ Future<({Map<String, int> compared, List<String> wrong})> compareSources(
           <String, Object?>{...target, 'objectId': id},
           timeout,
         );
-        final source = script['source'] as String? ?? '';
+        final String source = script['source'] as String? ?? '';
         final String text = utf8.decode(
           file.readAsBytesSync(),
           allowMalformed: true,

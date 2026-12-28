@@ -3337,6 +3337,9 @@ jobs:
             fi
             drops_before=$(drop_count)
             driver_rc=0
+            # The driver works in a new folder each time, and setup-bazel gives them all one output base: Bazel would keep
+            # the seed kernel of the attempt before, which names that attempt's files.
+            find "$HOME/.bazel/execroot" -path '*/bazel-out/*' -name '*_seed.dill' -delete 2>/dev/null || true
             "$AGENT_E2E" \
               --cwd=e2e/stock_dev_loop \
               --device=emulator-5554 \
