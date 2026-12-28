@@ -59,7 +59,7 @@ flutter_desktop_export = rule(
     executable = True,
     doc = """Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) to the stock `build/` directory in the workspace.
 
-Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (unpacking macOS `.app` archives via `ditto` on macOS), removes only stale files written by the previous export, and preserves user-added files.""",
+Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.""",
     attrs = {
         "app": attr.label(
             doc = "Desktop bundle or application target (`flutter_linux_app`, `flutter_linux_bundle`, `flutter_windows_app`, `flutter_windows_bundle`, `flutter_macos_app`, `macos_application`, or `flutter_bundle_info`).",
