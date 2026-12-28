@@ -2099,7 +2099,15 @@ Future<int> _finishStagedSummary(
   _prepareLibraryContext(driver);
   try {
     for (final path in libPaths) {
-      loadLibrary(driver, path);
+      loadLibrary(driver, path, toWrite: true);
+      // With a store that was done as the library was linked.
+      if (store == null) {
+        makeReadable(
+          driver.libraryContext.elementFactory.libraryOfUri2(
+            libraryOfFile(driver, path).file.uri,
+          ),
+        );
+      }
     }
   } on LinkFailure catch (e, stackTrace) {
     errSink
@@ -2735,8 +2743,8 @@ Future<int> _analyze(
 }
 
 /// Answers an analyze request, or returns null when the analyzer threw and may
-/// not without the store: it cannot read back everything it writes, such as a
-/// constant that calls a name two imports have.
+/// not without the store: there may be more that it cannot read back than
+/// [CycleLoading.losesWhenStored] knows.
 Future<int?> _analyzeOnce(
   AnalyzerArgs args, {
   required StringSink outSink,

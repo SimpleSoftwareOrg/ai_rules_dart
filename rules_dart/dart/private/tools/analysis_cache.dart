@@ -140,8 +140,9 @@ const int defaultSessionOverheadFiles = 1600;
 /// The key suffix of a parsed unit, which depends on its file's bytes alone.
 const String _unlinkedSuffix = '.unlinked2';
 
-/// Bumped whenever what goes into a salt changes meaning.
-const String _saltFormat = 'rules_dart-analysis-cache-3';
+/// Bumped whenever what goes into a salt changes meaning, or entries of before
+/// must not be read: up to 3 some held a call the analyzer cannot read back.
+const String _saltFormat = 'rules_dart-analysis-cache-4';
 
 /// Precedes the keys of parsed units, which no salt does. Bumped whenever
 /// what they hold changes: 3 has the signatures of `api_signatures.dart`.
@@ -562,8 +563,9 @@ enum CacheReads {
 /// What a [SaltedByteStore] asks of the cycle the analyzer just linked, or is
 /// about to read or link.
 abstract interface class CycleLoading {
-  /// Whether the elements of the linked cycle say something its bytes do not:
-  /// then it is linked again each time it is needed.
+  /// Whether the elements of the linked cycle say something its bytes do not,
+  /// or the analyzer cannot read the bytes back: then it is linked again each
+  /// time it is needed.
   bool losesWhenStored();
 
   /// Whether its elements are there: the analyzer cannot link it again then.

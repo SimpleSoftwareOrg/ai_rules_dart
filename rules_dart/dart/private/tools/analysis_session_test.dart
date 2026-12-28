@@ -11,13 +11,30 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:analyzer/dart/analysis/results.dart'
+    show LibraryElementResult, SomeLibraryElementResult;
+import 'package:analyzer/dart/ast/ast.dart' show ConstructorInitializer;
+import 'package:analyzer/dart/element/element.dart'
+    show ElementAnnotation, Metadata;
 import 'package:analyzer/file_system/file_system.dart' as fs;
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/src/binary/binary_reader.dart' show BinaryReader;
 import 'package:analyzer/src/binary/binary_writer.dart' show BinaryWriter;
+import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart'
+    show AnalysisContextCollectionImpl;
 import 'package:analyzer/src/dart/analysis/driver.dart'
     show AnalysisDriver, testFineAfterLibraryAnalyzerHook;
-import 'package:analyzer/src/dart/element/element.dart' show LibraryImportImpl;
+import 'package:analyzer/src/dart/element/element.dart'
+    show
+        ConstructorFragmentImpl,
+        FragmentImpl,
+        LibraryElementImpl,
+        LibraryExportImpl,
+        LibraryFragmentImpl,
+        LibraryImportImpl,
+        PartIncludeImpl,
+        TypeAliasFragmentImpl,
+        VariableFragmentImpl;
 import 'package:analyzer/src/fine/library_manifest.dart' show LibraryManifest;
 import 'package:analyzer/src/fine/manifest_id.dart'
     show ManifestIdTableBuilder, ManifestItemId;
@@ -45,6 +62,67 @@ typedef _Ask = Future<RequestRun> Function({
   String? libX,
   Map<String, String> files,
 });
+
+/// Where a constant may stand, for [_randomConstant] in place of each `#`.
+const _constantPlaces = [
+  'const c = #;',
+  'const Object? c = #;',
+  'class Z {\n  static const s = #;\n}\nconst c = Z.s;',
+  '''
+class Z {
+  final Object? o;
+  const Z([this.o = #]);
+}
+const c = Z();''',
+  'class Z {\n  const Z() : assert(#);\n}\nconst c = Z();',
+  'class Z extends K {\n  const Z() : super(#);\n}\nconst c = Z();',
+  '''
+enum Z {
+  q(#);
+
+  final Object? o;
+  const Z(this.o);
+}
+const c = Z.q;''',
+  '@K(#)\nint z(@K(#) int a) => 1;\nconst c = 1;',
+  '@K(#)\nconst c = 1, d = 2;',
+];
+
+/// An expression as it may be written for a constant, right or wrong. `X` and
+/// `y` are names that two imports have, `E` is an extension.
+String _randomConstant(Random random, [int depth = 3]) {
+  String pick(List<String> of) => of[random.nextInt(of.length)];
+  if (depth == 0 || random.nextInt(6) == 0) {
+    return pick(const [
+      '1',
+      "'a'",
+      'true',
+      'n',
+      'p.n',
+      'V.a',
+      'X.s',
+      'X()',
+      'y()',
+      'E(1).g',
+      'K()',
+      '<int Function<T>(T)>{}',
+    ]);
+  }
+  String next() => _randomConstant(random, depth - 1);
+  String call() => '${pick(const ['K', 'p.K', 'X', 'y', 'E'])}(${next()})';
+  return switch (random.nextInt(12)) {
+    0 || 1 => call(),
+    2 || 3 => '${call()}.${pick(const ['g', 'o', 'hashCode'])}',
+    4 => '(await ${call()})${pick(const ['', '.g', '.hashCode'])}',
+    5 => '(${next()}) ? (${next()}) : (${next()})',
+    6 => '[${next()}, ${next()}]',
+    7 => '{${next()}: ${next()}}',
+    8 => '(${next()}, q: ${next()})',
+    9 => "'\${${next()}}'",
+    10 => '<int Function<T>(T)>[${next()}]',
+    _ => '(${next()}) as ${pick(const ['int', 'K', 'X'])}',
+  };
+}
 
 void main() {
   setUpRequests(
@@ -3137,6 +3215,448 @@ void main() {
       );
       await runSteps('place', (step) async => t);
     }, timeout: longTest);
+
+    // The analyzer (14.5.0) writes such a name to a summary, reads it back as
+    // null and throws.
+    test('a call of a name that two imports of a dependency declare, or an '
+        'await, is no error of its users (#1738)', () async {
+      const constants = {
+        'variable': 'const Object c = X(1);\n',
+        'function': 'const Object c = [f()];\n',
+        'field':
+            'class C {\n  final Object o = X(1);\n  const C();\n}\n'
+            'const Object c = C();\n',
+        'initializer':
+            'class C {\n  final Object o;\n  const C() : o = X(1);\n}\n'
+            'const Object c = C();\n',
+        'default_value':
+            'class C {\n  final Object o;\n  const C([this.o = const X(1)]);\n}\n'
+            'const Object c = C();\n',
+        'annotation':
+            'class C {\n  const C(Object o);\n}\n'
+            '@C(X(1))\nconst Object c = 1;\n',
+        'awaited':
+            'class C {\n  const C() : assert(await f() == 1);\n}\n'
+            'const Object c = C();\n',
+      };
+      const declared =
+          'class X {\n  const X(int i);\n}\n'
+          'int f() => 1;\n';
+      final dep = Directory(p.join(tmp.path, 'dep_ambiguous'))..createSync();
+      await summarizeLibraries(dep, {
+        'a.dart': declared,
+        'b.dart': declared,
+        for (final MapEntry(:key, :value) in constants.entries)
+          '$key.dart': "import 'a.dart';\nimport 'b.dart';\n$value",
+      });
+      for (final uses in [true, false]) {
+        final RequestTarget t = target('ambiguous_$uses')
+          ..files.addAll({
+            for (final id in constants.keys)
+              'u_$id.dart': uses
+                  ? "import 'package:dep/$id.dart';\n\n"
+                        'const Object d = [c];\nfinal Object e = c;\n'
+                  : "export 'package:dep/$id.dart';\n",
+          })
+          ..summaries.add(p.join(dep.path, 'dep.sum'))
+          ..digests.add(p.join(dep.path, 'dep.digest'));
+        final RequestRun fresh = await run(t);
+        expect(fresh.code, 0, reason: fresh.printed);
+        expect(fresh.printed, isEmpty);
+        await runSteps('ambiguous_$uses', (step) async => t);
+      }
+    }, timeout: longTest);
+
+    test('the package that calls an ambiguous name is told of it, whatever its '
+        'summary leaves out', () async {
+      const declared = 'class X {\n  const X(int i);\n}\n';
+      const calls =
+          "import 'a.dart';\nimport 'b.dart';\n\n"
+          'class C {\n  const C(Object o);\n}\n\n'
+          '@C(X(1))\nconst Object c = X(2);\n';
+      const files = {'a.dart': declared, 'b.dart': declared, 'c.dart': calls};
+      final dep = Directory(p.join(tmp.path, 'dep_told'))..createSync();
+      await summarizeLibraries(dep, files);
+      final RequestTarget t = target('told')..files.addAll(files);
+      await runSteps('told', (step) async {
+        final RequestRun fresh = await run(t);
+        expect(fresh.code, 1);
+        for (final place in ['c.dart:8:4', 'c.dart:9:18']) {
+          expect(
+            fresh.printed,
+            matches('${RegExp.escape(place)}.*ambiguous_import'),
+          );
+        }
+        return t;
+      });
+    }, timeout: longTest);
+
+    test('a summary holds every call of an ambiguous name and every await so '
+        'that it can be read back', () async {
+      const text = '''
+@A(X(1))
+library;
+
+@A(X(2))
+import 'a.dart';
+import 'b.dart';
+@A(X(3))
+export 'dart:async' show Timer;
+@A(X(4))
+part 'p.dart';
+
+class A {
+  const A(Object o);
+}
+
+@A(X(5))
+typedef T<@A(X(6)) S> = List<S>;
+
+@A(X(7))
+extension E<@A(X(8)) S> on int {
+  @A(X(9))
+  int m<@A(X(10)) U>(@A(X(11)) int i, [Object o = const X(12)]) => 1;
+}
+
+@A(X(13))
+enum N {
+  @A(X(14))
+  a(X(15));
+
+  @A(X(16))
+  const N(Object o);
+}
+
+@A(X(17))
+mixin M<@A(X(18)) S> {
+  @A(X(19))
+  int get g => 1;
+  @A(X(20))
+  set g(@A(X(21)) int v) {}
+}
+
+@A(X(22))
+class C<@A(X(23)) S> extends A {
+  @A(X(24))
+  final Object o = X(25);
+  final Object q;
+  static const Object s = [X(26)];
+
+  @A(X(27))
+  const C([Object p = await X(28), Object r = const X(46)])
+    : q = [await X(29), await await X(47)],
+      assert(await X(30) == 1),
+      super(await X(31));
+  const C.redirects() : this(X(32));
+}
+
+@A(X(33))
+extension type const Y(@A(X(34)) int i) {}
+
+@A(X(35))
+int f<@A(X(36)) S>(@A(X(37)) int i, {Object o = const X(38)}) => 1;
+
+@A(await X(39))
+const Object v = {1: A(await X(40)), 2: await X(48)};
+
+@A(await X(49))
+const Object j = 1, k = X(50);
+
+@A(X(41))
+int get h => 1;
+
+@A(X(42))
+set h(@A(X(43)) int i) {}
+''';
+      const declared = 'class X {\n  const X(int i);\n}\n';
+      final dep = Directory(p.join(tmp.path, 'dep_ambiguous_all'))
+        ..createSync();
+      await summarizeLibraries(dep, {
+        'a.dart': declared,
+        'b.dart': declared,
+        'c.dart': text,
+        'p.dart':
+            "part of 'c.dart';\n\n@A(X(44))\nconst Object w = await X(45);\n",
+      });
+      final collection = AnalysisContextCollectionImpl(
+        includedPaths: [p.normalize(dep.absolute.path)],
+        sdkPath: p.normalize(sdkDir.absolute.path),
+        sdkSummaryPath: p.normalize(sdkSummary.absolute.path),
+        librarySummaryPaths: [p.normalize(p.join(dep.path, 'dep.sum'))],
+      );
+      final read = <String>[];
+      void annotations(Metadata metadata) => read.addAll([
+        for (final ElementAnnotation annotation in metadata.annotations)
+          annotation.toSource(),
+      ]);
+      void visit(FragmentImpl fragment) {
+        annotations(fragment.metadata);
+        if (fragment case final VariableFragmentImpl variable) {
+          read.add('${variable.constantInitializer2?.toSource()}');
+        }
+        if (fragment case final ConstructorFragmentImpl constructor) {
+          read.addAll([
+            for (final ConstructorInitializer initializer
+                in constructor.constantInitializers)
+              initializer.toSource(),
+          ]);
+        }
+        fragment.children.forEach(visit);
+        if (fragment case final TypeAliasFragmentImpl alias) {
+          alias.typeParameters.forEach(visit);
+        }
+      }
+
+      try {
+        final SomeLibraryElementResult result = await collection
+            .contexts
+            .single
+            .driver
+            .getLibraryByUri('package:dep/c.dart');
+        final library =
+            (result as LibraryElementResult).element as LibraryElementImpl;
+        annotations(library.metadata);
+        for (final LibraryFragmentImpl unit in library.fragments) {
+          for (final LibraryImportImpl import in unit.libraryImports) {
+            annotations(import.metadata);
+          }
+          for (final LibraryExportImpl export in unit.libraryExports) {
+            annotations(export.metadata);
+          }
+          for (final PartIncludeImpl part in unit.parts) {
+            annotations(part.metadata);
+          }
+          unit.children.forEach(visit);
+        }
+      } finally {
+        await collection.dispose();
+      }
+      final List<int> found =
+          RegExp(r'X\((\d+)\)')
+              .allMatches(read.join('\n'))
+              .map((match) => int.parse(match[1]!))
+              .toSet()
+              .toList()
+            ..sort();
+      expect(found, [for (var i = 1; i <= 50; i++) i]);
+    });
+
+    for (final fine in [false, true]) {
+      test('a function type with type parameters in a constant is the same '
+          'read back (fine-grained dependencies: $fine)', () async {
+        const own = 'int Function<T>(T)';
+        const nested = 'void Function(int Function<S>(S) g)';
+        Map<String, String> library(String type) => {
+          'c.dart':
+              'class G<T> {\n  const G();\n}\n'
+              'const Object c = G<$type>();\nconst Object n = G<$nested>();\n'
+              'int f<T>(T a) => 1;\nconst int i = f is $type ? 1 : 0;\n',
+        };
+        // The last three are wrong, if the type is the one written.
+        String user(String at) =>
+            "import '${at}c.dart';\n"
+            'const c1 = c as G<$own>;\nconst n1 = n as G<$nested>;\n'
+            'const c2 = c as G<int>;\nconst n2 = n as G<int>;\n'
+            'const i1 = 1 ~/ (i - 1);\n';
+        final dep = Directory(p.join(tmp.path, 'dep_generic$fine'))
+          ..createSync();
+        final RequestTarget inside = target('generic_own_$fine')
+          ..files['u.dart'] = user('');
+        final RequestTarget outside = target('generic_user_$fine')
+          ..summaries.add(p.join(dep.path, 'dep.sum'))
+          ..digests.add(p.join(dep.path, 'dep.digest'))
+          ..files['u.dart'] = user('package:dep/');
+        final cache = AnalysisCache(
+          maxBytes: 64 << 20,
+          sessionMinFiles: 1,
+          storeMinInputs: 0,
+          fineDependencies: fine,
+        );
+        addTearDown(cache.clear);
+        for (final (String type, Set<String> wrong) in [
+          (own, {'4', '5', '6'}),
+          ('String Function<T>(T)', {'2', '4', '5'}),
+        ]) {
+          await summarizeLibraries(dep, library(type));
+          inside.files.addAll(library(type));
+          for (final t in [inside, outside]) {
+            for (var body = 0; body < 2; body++) {
+              final RequestRun r = await runBoth(t, cache);
+              final Set<String?> places = {
+                for (final Match m in RegExp(
+                  r'u\.dart:(\d+):',
+                ).allMatches(r.printed))
+                  m[1],
+              };
+              expect(places, wrong, reason: r.printed);
+              expect(r.timing, isNot(contains('again=')));
+              t.files['u.dart'] = '${t.files['u.dart']!}// An edit.\n';
+            }
+          }
+        }
+      });
+    }
+
+    for (final fine in [false, true]) {
+      test('an edit of a function type with type parameters in a constant '
+          'reaches who uses it through another library '
+          '(fine-grained dependencies: $fine)', () async {
+        Map<String, String> library(String type, String from) => {
+          'a.dart': 'class A {}\n',
+          'b.dart': 'class A {}\n',
+          'c.dart':
+              "import '$from';\nimport 'a.dart' as p;\n"
+              'p.A f<T>(T a) => p.A();\nconst int i = f is $type ? 1 : 0;\n',
+          'd.dart': "import 'c.dart';\nconst int k = i;\n",
+        };
+        const user = "import 'package:dep/d.dart';\nconst a = 1 ~/ k;\n";
+        final dep = Directory(p.join(tmp.path, 'dep_edited$fine'))
+          ..createSync();
+        final RequestTarget t = target('edited_$fine')
+          ..summaries.add(p.join(dep.path, 'dep.sum'))
+          ..digests.add(p.join(dep.path, 'dep.digest'))
+          ..files['u.dart'] = user;
+        final cache = AnalysisCache(
+          maxBytes: 64 << 20,
+          sessionMinFiles: 1,
+          storeMinInputs: 0,
+          fineDependencies: fine,
+        );
+        addTearDown(cache.clear);
+        for (final (String type, String from, bool wrong) in [
+          ('A Function<T>(T)', 'a.dart', false),
+          // The same words, but another class.
+          ('A Function<T>(T)', 'b.dart', true),
+          // Other words, but the same class.
+          ('Object Function<T>(T)', 'a.dart', false),
+          ('Function<T>(T, Object)', 'a.dart', true),
+        ]) {
+          await summarizeLibraries(dep, library(type, from));
+          final RequestRun r = await runBoth(t, cache);
+          expect(r.printed.contains('u.dart:2:'), wrong, reason: r.printed);
+          expect(r.timing, isNot(contains('again=')));
+        }
+      });
+    }
+
+    for (final fine in [false, true]) {
+      test('a new worker finds a wrong constant where it stands '
+          '(fine-grained dependencies: $fine)', () async {
+        // Each in a library of its own: one is enough to link it again.
+        Map<String, String> texts(int body) => {
+          'a.dart':
+              'extension E on Object {\n  int get g => $body;\n}\n'
+              'const a = E(1).g;\n',
+          'b.dart':
+              'extension E on Object {\n  int get g => $body;\n}\n'
+              'int n = 1;\n'
+              'const b = [1, E(1).g, n];\n',
+          'c.dart':
+              'Future<int> f() async => $body;\n'
+              'const c = await f();\n',
+          // Evaluates the constant of d.dart before that is checked.
+          'c1.dart': "import 'd.dart';\nconst c1 = d;\nint g() => $body;\n",
+          'd.dart':
+              'class D {\n  final Object? o;\n  const D([this.o = D()]);\n}\n'
+              'const d = D();\nint f() => $body;\n',
+        };
+        final RequestTarget t = target('stands_$fine');
+        addTearDown(() => slotInstanceForTesting = null);
+        for (var body = 1; body < 4; body++) {
+          t.files.addAll(texts(body));
+          slotInstanceForTesting = 0;
+          final cache = AnalysisCache(
+            maxBytes: 64 << 20,
+            sessionMinFiles: 1,
+            storeMinInputs: 0,
+            fineDependencies: fine,
+            disk: DiskTier(p.join(tmp.path, 'stands$fine'), maxBytes: 64 << 20),
+          );
+          final RequestRun r = await runBoth(t, cache);
+          for (final place in [
+            'a.dart:4:11',
+            'b.dart:5:15',
+            'c.dart:2:11',
+            'd.dart:3:9',
+          ]) {
+            expect(r.printed, contains(place));
+          }
+          // Else it found nothing to read back.
+          if (body > 1) expect(timingCount(r.timing, 'hits'), greaterThan(0));
+          await cache.store.disk!.flush();
+          await cache.clear();
+        }
+      });
+    }
+
+    for (final fine in [false, true]) {
+      test('random constants are found the same again by a new worker '
+          '(fine-grained dependencies: $fine)', () async {
+        final random = Random(4);
+        final List<String> places = [
+          for (var i = 0; i < 40; i++)
+            _constantPlaces[i % _constantPlaces.length].replaceAll(
+              '#',
+              _randomConstant(random),
+            ),
+        ];
+        const twice =
+            'class X {\n  final Object? o;\n  const X([this.o]);\n'
+            '  static const s = 1;\n}\nint y([Object? o]) => 1;\n';
+        final libraries = <String, String>{
+          'a.dart': twice,
+          'b.dart': twice,
+          'k.dart':
+              'class K {\n  final Object? o;\n  const K([this.o]);\n}\n'
+              'enum V { a }\nconst n = 1;\n'
+              'extension E on Object? {\n  int get g => 1;\n}\n',
+          // Each in a library of its own: one is enough to link it again.
+          for (final (int i, String place) in places.indexed)
+            'x$i.dart':
+                "import 'a.dart';\nimport 'b.dart';\nimport 'k.dart';\n"
+                "import 'k.dart' as p;\n$place\n",
+        };
+        final dep = Directory(p.join(tmp.path, 'dep_random$fine'))
+          ..createSync();
+        await summarizeLibraries(dep, libraries);
+        String user(String at, int i) =>
+            "import '${at}x$i.dart';\n${i.isEven ? 'final' : 'const'} d = c;\n";
+        final RequestTarget own = target('random_own_$fine')
+          ..files.addAll(libraries);
+        final RequestTarget other = target('random_user_$fine')
+          ..summaries.add(p.join(dep.path, 'dep.sum'))
+          ..digests.add(p.join(dep.path, 'dep.digest'));
+        for (var i = 0; i < places.length; i++) {
+          own.files['u$i.dart'] = user('', i);
+          other.files['u$i.dart'] = user('package:dep/', i);
+        }
+        addTearDown(() => slotInstanceForTesting = null);
+        for (var body = 1; body < 3; body++) {
+          slotInstanceForTesting = 0;
+          final cache = AnalysisCache(
+            maxBytes: 64 << 20,
+            sessionMinFiles: 1,
+            storeMinInputs: 0,
+            fineDependencies: fine,
+            disk: DiskTier(p.join(tmp.path, 'random$fine'), maxBytes: 64 << 20),
+          );
+          for (final t in [own, other]) {
+            // Edits each body, so that nothing is taken as it was.
+            t.files.updateAll(
+              (_, text) =>
+                  '${text.split('int body').first}'
+                  'int body() {\n  return $body;\n}\n',
+            );
+            final RequestRun r = await runBoth(t, cache);
+            expect(r.printed, isNot(contains('analyzer failed')));
+            // Nor may it have failed with the store and been right without.
+            expect(r.timing, isNot(contains('again=')));
+          }
+          await cache.store.disk!.flush();
+          await cache.clear();
+        }
+      }, timeout: longTest);
+    }
 
     test('plain body edit runs no second manifest pass', () async {
       final cache = AnalysisCache(
