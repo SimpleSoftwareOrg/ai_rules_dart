@@ -50,6 +50,19 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
+
+**Who is affected:** workspaces that apply the `dart_analyze` aspect and have a `dart_test_group` or a
+`flutter_test_group` with members tagged `manual`. The check is in rules_dart, so for a Flutter
+workspace it begins with the `ai_rules_dart` release it names.
+
+**Before / after:** the aspect did not check `manual` members, and nothing said so. Now the group
+checks them. If one has a finding, `bazel test //...` fails, although it passed before the update.
+
+**What to do:** repair what the build prints. To put it off, tag the member `no-dart-analyze` or
+`no-dart-format`; on the group these tags do nothing. A `dart_analysis_test` that you wrote only for
+such members is no longer needed.
+
 ### Unreleased: Module compiler workers keep large packages that you edit, up to 3 GB each (rules_dart, rules_flutter)
 
 **Who is affected:** workspaces where large packages of fewer than 2,048 files are edited: two or

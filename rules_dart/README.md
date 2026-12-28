@@ -1966,9 +1966,12 @@ its own), generated files are never checked, and targets in other repositories
 (pub packages, other Bazel modules) are left to the module that owns them.
 Options files from other repositories are refused; to share a ruleset across
 modules, `include:` it from an options file of your own and put its package in
-that `dart_analysis_options`'s `deps`. Tag a target `no-dart-analyze` to skip
+that `dart_analysis_options`'s `deps`. A `dart_test_group` or
+`flutter_test_group` has its members checked with it, `manual` ones too, but not
+on a platform where Bazel skips the group. Tag a target `no-dart-analyze` to skip
 its analysis, and `no-dart-format` to skip its format check; each tag leaves
-the other check in place. `rules_dart` does not run analyzer plugins: when a
+the other check in place. For a test group the tags go on its members; on the
+group itself they do nothing. `rules_dart` does not run analyzer plugins: when a
 governing `analysis_options.yaml` (or an included file) lists top-level
 `plugins:`, `dart_analyze` warns and writes the warning to its output file; set
 `ignore_plugins = True` on `dart_analysis_config` to hide it, or
@@ -2235,7 +2238,8 @@ the SDK, and the format check is unchanged.
 #### Checking targets `//...` does not reach
 
 The `.bazelrc` setup checks the targets a test run names, so it never reaches a
-target tagged `manual`, or a fixture that must not be built by a wildcard.
+target tagged `manual`, or a fixture that must not be built by a wildcard. The
+members of a test group are the exception: naming the group checks them.
 `dart_analysis_test` applies the same aspect to the targets it lists:
 
 ```starlark
