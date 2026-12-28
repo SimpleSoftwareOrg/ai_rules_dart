@@ -299,18 +299,33 @@ void main() {
   });
 
   group('filterQueriedAppTargets', () {
-    test('app target queries exclude word-bounded manual tags and match _flutter_application_rule', () {
-      final String primary = appTargetsQuery('//...');
-      expect(primary, contains(r'attr("tags", "\bmanual\b", //...)'));
-      expect(primary, isNot(contains(r'\\b')));
+    test(
+      'app target queries take manual apps and match _flutter_application_rule',
+      () {
+        expect(appTargetsQuery('//...'), isNot(contains('manual')));
 
-      final String fallback = flutterApplicationTargetsQuery('//apps/...');
+        final String fallback = flutterApplicationTargetsQuery('//apps/...');
+        expect(
+          fallback,
+          contains('kind("^_?flutter_application(_rule)? ", //apps/...)'),
+        );
+        expect(fallback, isNot(contains('manual')));
+      },
+    );
+
+    test('drops the apps that flutter_integration_test makes', () {
       expect(
-        fallback,
-        contains('kind("^_?flutter_application(_rule)? ", //apps/...)'),
+        filterQueriedAppTargets(
+          const <({String kind, String label})>[
+            (kind: 'ios_application', label: '//it:__login_test_ios'),
+            (kind: 'rdf_apk', label: '//it:__login_test_android_apk'),
+            (kind: '_flutter_application_rule', label: '//it:__login_test_app'),
+            (kind: 'ios_application', label: '//:app_ios'),
+          ],
+          operatingSystem: 'macos',
+        ),
+        <String>['//:app_ios'],
       );
-      expect(fallback, contains(r'attr("tags", "\bmanual\b", //apps/...)'));
-      expect(fallback, isNot(contains(r'\\b')));
     });
 
     test('drops Android helper APKs, ABI splits when base exists, and other-OS targets', () {
