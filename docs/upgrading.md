@@ -62,8 +62,10 @@ and the signature is right. People see the same name as before: on the screen, i
 Monitor and in the messages of the system. `Runner` shows in the names of crash reports, in `ps` and `top`,
 and as the file inside the `.dSYM` folder.
 
-**What to do:** nothing, unless a script of yours names the program's file. For another name, write
-`executable_name = "Cafe"`. An `executable_name` with such a letter is now an error of the build. An app
+**What to do:** for an iPhone app nothing, unless a script of yours names the program's file. Give a Mac app
+a program name of its own, for example `executable_name = "Cafe"`. Otherwise `killall Café` and `pkill Café`
+find nothing any more, and `pkill -x Runner` ends every app whose program has that name. A `select()` as
+`app_name` or `executable_name` is not checked: give such an app a plain `executable_name` yourself. An `executable_name` with such a letter is now an error of the build. An app
 extension or a watch app of your own has the same fault: give it a plain `executable_name` too.
 
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)

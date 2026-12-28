@@ -449,7 +449,7 @@ def flutter_macos_app(
         app_name: User-facing display name (menu bar, window title). Defaults to name.
             The program inside the app has this name too, or `Runner` when
             `codesign` would not find it: with an accent, in Korean, and so on.
-            `executable_name` sets another one.
+            `executable_name` sets another one. A `select()` is not checked.
         minimum_os_version: Minimum macOS version. Defaults to `MACOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional macos/Runner/Info.plist.
         info_plist_values: Mapping from `$(VAR)` / `${VAR}` placeholder names

@@ -25,7 +25,7 @@ def _error_test_impl(ctx):
     env = unittest.begin(ctx)
     for macro in ["flutter_ios_app", "flutter_macos_app"]:
         error = apple_executable_name(macro, "app", "App", {"executable_name": "Café"})
-        asserts.true(env, error.startswith(macro + ": app: `executable_name = \"Café\"` gives the app a broken signature"), error)
+        asserts.true(env, error.startswith(macro + ": app: `executable_name = \"Café\"` does not work: "), error)
         asserts.true(env, "for example \"Runner\"" in error, error)
         asserts.equals(env, None, apple_executable_name(macro, "app", "Café", {"executable_name": "Straße"}))
     return unittest.end(env)
@@ -79,6 +79,29 @@ def apple_executable_name_test_suite(name):
             rule = native.existing_rule(target)
             found[target] = "%s: %s" % (rule["bundle_name"], rule["executable_name"])
             wanted[target] = want
+
+    # A `select()` is left alone. It has no letters to look at while the package loads.
+    app_name = select({
+        "@platforms//os:ios": "Café",
+        "//conditions:default": "Cafe",
+    })
+    for macro in ["flutter_ios_app", "flutter_macos_app"]:
+        kwargs = {}
+        error = apple_executable_name(macro, "app", app_name, kwargs)
+        found[macro + "_select"] = "%s %s" % (error, kwargs)
+        wanted[macro + "_select"] = "None {}"
+    flutter_ios_app(
+        name = name + "_ios_select",
+        app_icons = [],
+        app_name = app_name,
+        application = "none",
+        bundle_id = "com.example.name",
+        entitlements = False,
+        info_plist = "none",
+        provisioning_profile = "none",
+        srcs = ["none.swift"],
+        tags = ["manual"],
+    )
     _names_test(name = name + "_names")
     _error_test(name = name + "_error")
     _programs_test(name = name + "_programs", found = found, wanted = wanted)

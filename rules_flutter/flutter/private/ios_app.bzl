@@ -835,7 +835,7 @@ def flutter_ios_app(
         app_name: User-facing display name. Defaults to name. The program inside
             the app has this name too, or `Runner` when `codesign` would not
             find it: with an accent, in Korean, and so on. `executable_name`
-            sets another one.
+            sets another one. A `select()` is not checked.
         minimum_os_version: Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional ios/Runner/Info.plist. The macro
             substitutes `$(PRODUCT_MODULE_NAME)` with the runner's module name

@@ -174,7 +174,7 @@ def apple_executable_name(macro, name, app_name, kwargs):
     Args:
         macro: The macro's name, for the error.
         name: The target's name, for the error.
-        app_name: The app's name, which rules_apple gives the program too.
+        app_name: The app's name, which rules_apple gives the program too. A `select()` is not checked.
         kwargs: The macro's pass-through attributes. `executable_name` is added when the app's name
             would break the signature.
 
@@ -183,14 +183,15 @@ def apple_executable_name(macro, name, app_name, kwargs):
     """
     chosen = kwargs.get("executable_name")
     if not chosen:
-        if breaks_apple_signature(app_name):
+        if type(app_name) == "string" and breaks_apple_signature(app_name):
             # The program of every app that `flutter create` makes for iOS has this name.
             kwargs["executable_name"] = "Runner"
         return None
     if type(chosen) == "string" and breaks_apple_signature(chosen):
         return (
-            "%s: %s: `executable_name = \"%s\"` gives the app a broken signature, because Apple's codesign " +
-            "does not find a program with an accent in its name. Write it without, for example \"Runner\", or " +
-            "leave it out. The name that people see does not come from it."
+            "%s: %s: `executable_name = \"%s\"` does not work: Apple's codesign does not find a program with " +
+            "an accent in its name, so every signed build of the app (all but those for a simulator) has a " +
+            "broken signature. Write it without, for example \"Runner\", or leave it out. The name that " +
+            "people see does not come from it."
         ) % (macro, name, chosen)
     return None
