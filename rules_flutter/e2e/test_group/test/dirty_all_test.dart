@@ -109,7 +109,7 @@ void main() {
     debugPrintScheduleBuildForStacks = true;
     debugProfileBuildsEnabled = true;
     debugProfileBuildsEnabledUserWidgets = true;
-    debugOnRebuildDirtyWidget = (_, _) {};
+    debugOnRebuildDirtyWidget = (_, __) {};
     debugPrintBeginFrameBanner = true;
     debugPrintScheduleFrameStacks = true;
     debugPrintEndFrameBanner = true;
