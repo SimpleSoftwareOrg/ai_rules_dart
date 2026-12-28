@@ -2124,7 +2124,7 @@ jobs:
         run: |
           check="$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")"
           failed=""
-          for mode in "-c fastbuild" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
+          for mode in "-c opt" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
             echo "::group::$mode"
             # shellcheck disable=SC2086 # $mode is one or two flags
             { ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build $mode //:app &&
@@ -2174,19 +2174,19 @@ jobs:
       # build run; its Android targets (a debug and a release APK) and the Linux
       # bundle build on Linux in `e2e-linux-android`, and the APK build's JVM
       # does not fit this runner (see the hello_world step above).
-      - name: bazel test //:widget_test //:web (e2e/other_line)
+      - name: bazel test //:widget_test //:web_release (e2e/other_line)
         if: ${{ !cancelled() && matrix.leg == 'other_line' }}
         working-directory: rules_flutter/e2e/other_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), the same two targets.
-      - name: bazel test //:widget_test //:web (e2e/oldest_line)
+      - name: bazel test //:widget_test //:web_release (e2e/oldest_line)
         if: ${{ !cancelled() && matrix.leg == 'oldest_line' }}
         working-directory: rules_flutter/e2e/oldest_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       - name: Report cache sizes
         if: always()
         shell: bash

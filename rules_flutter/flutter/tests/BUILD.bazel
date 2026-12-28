@@ -140,6 +140,7 @@ load(":pub_lock_sdks_test.bzl", "pub_lock_sdks_test_suite")
 load(":pub_packages_default_test.bzl", "pub_packages_default_test_suite")
 load(":pub_packages_main_test.bzl", "pub_packages_main_test_suite")
 load(":registrant_twin_test.bzl", "registrant_twin_test_suite")
+load(":release_target.bzl", "release_target")
 load(":repo_metadata_test.bzl", "repo_metadata_test_suite")
 load(":runner_resources_test.bzl", "runner_resources_test_suite")
 load(":scc_module_test.bzl", "scc_module_test_suite")
@@ -657,18 +658,25 @@ flutter_aot_target(
     main = "lib/language_version_main.dart",
     obfuscate = True,
     split_debug_info = True,
+    tags = ["manual"],
+    target_compatible_with = HOST_COMPATIBLE,
+)
+
+release_target(
+    name = "aot_split_debug_release",
+    target = ":aot_split_debug_target",
     target_compatible_with = HOST_COMPATIBLE,
 )
 
 build_test(
     name = "aot_split_debug_build_test",
     target_compatible_with = HOST_COMPATIBLE,
-    targets = [":aot_split_debug_target"],
+    targets = [":aot_split_debug_release"],
 )
 
 filegroup(
     name = "aot_split_debug_symbols",
-    srcs = [":aot_split_debug_target"],
+    srcs = [":aot_split_debug_release"],
     output_group = "debug_info",
     tags = ["manual"],
     target_compatible_with = HOST_COMPATIBLE,
@@ -676,7 +684,7 @@ filegroup(
 
 filegroup(
     name = "aot_split_debug_map",
-    srcs = [":aot_split_debug_target"],
+    srcs = [":aot_split_debug_release"],
     output_group = "obfuscation_map",
     tags = ["manual"],
     target_compatible_with = HOST_COMPATIBLE,

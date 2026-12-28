@@ -176,8 +176,9 @@ _attribute_overrides_test = unittest.make(_attribute_overrides_test_impl)
 _application_test = analysistest.make(_application_test_impl)
 _flutter_test_test = analysistest.make(_flutter_test_test_impl)
 _web_test = analysistest.make(_web_test_impl)
-_kernel_test = analysistest.make(_kernel_test_impl)
-_aot_test = analysistest.make(_aot_test_impl)
+_RELEASE = {str(Label("//flutter:fastbuild_mode")): "release"}
+_kernel_test = analysistest.make(_kernel_test_impl, config_settings = _RELEASE)
+_aot_test = analysistest.make(_aot_test_impl, config_settings = _RELEASE)
 
 def _setup_fixtures():
     """One fixture per rule that synthesizes an app package.

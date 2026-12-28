@@ -29,7 +29,7 @@ commands:
     min_tests_executed: 1
   - name: app_symbols fails in an action when split_debug_info is off
     os: [macos]
-    run: bazel build //:app_symbols
+    run: bazel build -c opt //:app_symbols
     expect:
       non_zero: true
       output_contains: 'set split_debug_info = True on :app_flutter'

@@ -2,6 +2,7 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
 load("@rules_flutter//flutter:defs.bzl", "flutter_library")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app", "flutter_web_bundle")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
 
@@ -211,12 +212,26 @@ dart_test(
     main = "test/verify_service_worker_test.dart",
 )
 
+# `bazel test //...` names no mode; the tests of these read a release build.
+[
+    release_build(
+        name = "release_" + app,
+        targets = [":" + app],
+    )
+    for app in [
+        "app_js",
+        "app_js_twin",
+        "app_tuned",
+        "app_wasm",
+    ]
+]
+
 dart_test(
     name = "verify_deterministic_bundle_test",
     size = "small",
     data = [
-        ":app_js",
-        ":app_js_twin",
+        ":release_app_js",
+        ":release_app_js_twin",
     ],
     main = "test/verify_deterministic_bundle_test.dart",
 )
@@ -316,9 +331,9 @@ dart_test(
         # The negative half of the `useLocalCanvasKit` check: a build that
         # never asked for it must not carry it, or the positive assertion
         # would hold for every bundle and mean nothing.
-        ":app_js",
-        ":app_tuned",
-        ":app_wasm",
+        ":release_app_js",
+        ":release_app_tuned",
+        ":release_app_wasm",
     ],
     main = "test/verify_compiler_flags_test.dart",
 )

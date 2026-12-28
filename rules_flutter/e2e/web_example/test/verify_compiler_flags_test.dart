@@ -6,8 +6,8 @@
 /// out — a flag can be spelled correctly, accepted by the compiler, and still
 /// change nothing. So this compares two builds of the SAME app:
 ///
-///   app_wasm:  the defaults, which in the default (release) configuration
-///              means minified JS and a stripped, minified WASM.
+///   app_wasm:  the defaults of a release build,
+///              which are minified JS and a stripped, minified WASM.
 ///   app_tuned: minify_js/minify_wasm off and strip_wasm off, plus dump_info.
 ///
 /// Every assertion below is a difference between those two bundles, so it

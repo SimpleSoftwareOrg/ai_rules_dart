@@ -2,6 +2,8 @@
 -//:app_tuned
 -//:app_wasm
 -//:app_wasm_subpath
+-//:release_app_tuned
+-//:release_app_wasm
 -//:tuned_build_test
 -//:verify_compiler_flags_test
 -//:verify_index_html_test

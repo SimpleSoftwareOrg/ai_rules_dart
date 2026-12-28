@@ -6,5 +6,5 @@ commands:
     run: bazel test --target_pattern_file=test_targets.txt --test_output=errors
     min_tests_executed: 7
   - name: wasm
-    run: bazel test //:app_tuned //:app_wasm //:app_wasm_subpath //:tuned_build_test //:verify_compiler_flags_test //:verify_index_html_test //:verify_service_worker_test //:wasm_build_test //:wasm_subpath_build_test --test_output=errors
+    run: bazel test //:app_tuned //:app_wasm //:app_wasm_subpath //:release_app_tuned //:release_app_wasm //:tuned_build_test //:verify_compiler_flags_test //:verify_index_html_test //:verify_service_worker_test //:wasm_build_test //:wasm_subpath_build_test --test_output=errors
     min_tests_executed: 6

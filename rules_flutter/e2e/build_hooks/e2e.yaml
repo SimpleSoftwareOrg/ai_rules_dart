@@ -9,6 +9,10 @@ commands:
     os: [linux, windows]
     run: bazel test -c opt //:empty_manifest_bundle_test --test_output=errors
     min_tests_executed: 1
+  - name: a release Linux app builds with the hook libraries
+    os: [linux]
+    run: bazel test -c opt //:app_linux_build_test --test_output=errors
+    min_tests_executed: 1
   # On a Mac the hooks run for a `flutter_test`, which loads their libraries
   # from its runfiles, and for a macOS app, which carries them in
   # Contents/Frameworks: the bundle is checked (install names, lowest macOS,

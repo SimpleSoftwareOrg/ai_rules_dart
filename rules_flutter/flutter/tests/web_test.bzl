@@ -577,6 +577,7 @@ _fastbuild_web_defines_test = analysistest.make(
     _fastbuild_web_defines_test_impl,
     config_settings = {
         "//command_line_option:compilation_mode": "fastbuild",
+        str(Label("//flutter:fastbuild_mode")): "release",
         str(Label("//flutter:profile")): False,
     },
 )
@@ -775,6 +776,7 @@ _js_flags_test = analysistest.make(
         "expect_not_js": attr.string_list(mandatory = True),
         "expect_not_wasm": attr.string_list(mandatory = True),
     },
+    config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
 )
 
 def _experiments_test_impl(ctx):
@@ -944,7 +946,10 @@ def _no_dump_info_test_impl(ctx):
     )
     return analysistest.end(env)
 
-_no_dump_info_test = analysistest.make(_no_dump_info_test_impl)
+_no_dump_info_test = analysistest.make(
+    _no_dump_info_test_impl,
+    config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
+)
 
 def _no_strip_release_test_impl(ctx):
     """`strip_wasm = False` reaches the one mode that would have stripped.
