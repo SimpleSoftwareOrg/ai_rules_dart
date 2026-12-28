@@ -358,6 +358,13 @@ flutter_library(
     deps = [
         "//defines_echo",
         "//defines_env",
+        "//flavour_copies/defined",
+        "//flavour_copies/direct",
+        "//flavour_copies/locked_reader",
+        "//flavour_copies/locked_user",
+        "//flavour_copies/plain",
+        "//flavour_copies/through_barrel",
+        "//flavour_copies/version",
         "@deps//:flutter",
     ],
 )
