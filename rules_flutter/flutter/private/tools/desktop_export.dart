@@ -207,6 +207,15 @@ bool isAbsolutePath(String p) {
   return RegExp(r'^[A-Za-z]:[/\\]').hasMatch(p);
 }
 
+/// Windows takes `/a` for a folder of the current drive, here the one of [base].
+/// `File.absolute` would put it below the current folder.
+String _withDrive(String path, String base) {
+  if (!Platform.isWindows || path.startsWith(RegExp(r'[/\\]{2}|[A-Za-z]:'))) {
+    return path;
+  }
+  return '${RegExp('^[A-Za-z]:').stringMatch(base) ?? ''}$path';
+}
+
 String _joinPaths(String a, String b) {
   if (a.isEmpty) return b;
   if (b.isEmpty) return a;
@@ -260,7 +269,7 @@ String resolveExportDest({
             : defaultExportRelativePath(config));
 
   final String unresolved = isAbsolutePath(rawDest)
-      ? rawDest
+      ? _withDrive(rawDest, workingDir ?? canonicalWorkspace)
       : _joinPaths(
           hasCliDest ? (workingDir ?? canonicalWorkspace) : projectDir,
           rawDest.replaceAll('/', Platform.pathSeparator),
