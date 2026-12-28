@@ -1070,6 +1070,8 @@ jobs:
       windows: ${{ steps.classify.outputs.dart }}
       lint: ${{ steps.classify.outputs.lint }}
       ops: ${{ steps.classify.outputs.ops }}
+      # A file of a tool folder changed (tool_tests.py): the job `tool-tests` runs.
+      tools: ${{ steps.tools.outputs.rules_dart }}
       snippets: ${{ steps.classify.outputs.snippets }}
       # The flake sweep has no pull request run to prove it: only an inert diff since green skips it.
       sweep: ${{ steps.classify.outputs.sweep }}
@@ -1197,6 +1199,10 @@ jobs:
           echo "snippets=$snippets" | tee -a "$GITHUB_OUTPUT"
           echo "sweep=$sweep" | tee -a "$GITHUB_OUTPUT"
           echo "main_only=$main_only" | tee -a "$GITHUB_OUTPUT"
+      - name: Does the pull request change a tool
+        id: tools
+        if: github.event_name == 'pull_request' && env.DRAFT != 'true'
+        run: python3 .github/tool_tests.py --changed HEAD^1 >> "$GITHUB_OUTPUT"
       - name: Check whether Bazel last_rc is newer than the newest release
         id: last_rc
         if: env.DRAFT != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -1247,6 +1253,16 @@ jobs:
           # The jobs that the selection leaves out: the plan logs only the minutes of the others, for the plans after it.
           SKIP: ${{ steps.select.outputs.skip }}
         run: python3 .github/runner_slots.py --plan dart-ci.yaml >> "$GITHUB_OUTPUT"
+  # The tests of the tools that a pull request changes, on three systems: tool-tests.yaml says what and why.
+  tool-tests:
+    name: tool tests
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.tools == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tool-tests.yaml
+    with:
+      module: rules_dart
   test-windows:
     defaults:
       run:
@@ -4053,6 +4069,7 @@ jobs:
       - ops-tests
       - snippet-tests
       - examples
+      - tool-tests
     runs-on: ubuntu-slim
 #u|    concurrency:
 #u|      # One of four slots, by the pull request's number (else the run's), as for `changes`. The first is the group of the
