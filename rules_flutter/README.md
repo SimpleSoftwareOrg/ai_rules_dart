@@ -2714,6 +2714,8 @@ The debugger reads the source of a package from the test's kernel, which holds o
 bazel run //:widget_test --@rules_flutter//flutter:embed_test_sources -- --debug
 ```
 
+A frame in `package:flutter` stays empty on Linux and macOS with it too, as the test starts from a snapshot.
+
 Do not set `DART_VM_OPTIONS`: the Flutter test VM reads it and fails with `Unrecognized flags: ...` instead of starting the test. Use `--debug` instead.
 
 The Dart CPU profiler is on only with `--debug` and in `bazel coverage`. On Flutter before 3.50, a test that calls `NativeRuntime.streamTimelineTo` with the Perfetto recorder can therefore crash `flutter_tester` when an isolate ends while it streams. Pass `enableProfiler: true` to that call.
