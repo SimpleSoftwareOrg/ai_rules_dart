@@ -246,12 +246,19 @@ Future<void> runPersistentWorker(
   final AnalyzeShortDir shortDir = analysisCache?.shortDir ?? fallbackShortDir!;
   final Duration effectiveIdleDelay = idleTrimDelay ?? defaultIdleTrimDelay;
   Timer? idleTimer;
+  final sandbox = WorkerSandbox.current();
+  void answer(WorkerResponse response) {
+    // Only compared with the times of files.
+    // ignore: no_wall_clock_in_actions
+    sandbox.answering(DateTime.now());
+    (output ?? stdout).add(response.write());
+  }
 
   try {
     await for (final bytes in WorkerFrames(inStream)) {
       // Files that a next build writes are later (see [SummaryByteCache]).
       // ignore: no_wall_clock_in_actions
-      final arrival = DateTime.now();
+      final DateTime arrival = sandbox.sentAfter ?? DateTime.now();
       final request = WorkerRequest.read(bytes);
       if (request.cancel) {
         continue;
@@ -261,12 +268,12 @@ Future<void> runPersistentWorker(
       final outputBuf = StringBuffer();
       int exitCode = _failed;
       if (startupError != null) {
-        (output ?? stdout).add(
+        answer(
           WorkerResponse(
             exitCode: _usage,
             output: '$startupError\n',
             requestId: request.requestId,
-          ).write(),
+          ),
         );
         await (output ?? stdout).flush();
         continue;
@@ -344,12 +351,12 @@ Future<void> runPersistentWorker(
         }
         stderr.writeln(requestTiming.line());
       }
-      (output ?? stdout).add(
+      answer(
         WorkerResponse(
           exitCode: exitCode,
           output: outputBuf.toString(),
           requestId: request.requestId,
-        ).write(),
+        ),
       );
       await (output ?? stdout).flush();
       if (effectiveIdleDelay > Duration.zero) {

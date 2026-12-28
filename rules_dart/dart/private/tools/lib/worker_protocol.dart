@@ -631,15 +631,22 @@ final DateTime _longAgo = DateTime.fromMillisecondsSinceEpoch(0);
 /// Whether the file at [path] is below `bazel-out` and was last changed clearly
 /// before [arrival] (see [isOutputAsSent]).
 ///
-/// The times of files come from a clock that moves in steps of up to 16 ms, so
-/// a file may look older than it is by that much.
+/// A file may look older than it is: the clock that dates files moves in steps
+/// of up to 16 ms (Windows; Linux up to 10), and some file systems keep whole
+/// seconds only, or every other one. So 20 ms are left between the two, and a
+/// time without a fraction does not count.
+///
+/// A copy, a move or an unpacked archive can bring an old time of change along,
+/// but not an old time of status change. Windows has none: see [WorkerSandbox].
 bool isTimely(String path, DateTime arrival) {
   if (!path.startsWith('bazel-out/')) return false;
   final FileStat stat = FileStat.statSync(path);
   if (stat.type != FileSystemEntityType.file) return false;
   final DateTime before = arrival.subtract(const Duration(milliseconds: 20));
-  return stat.modified.isBefore(before) &&
-      (Platform.isWindows || stat.changed.isBefore(before));
+  bool isEarlier(DateTime time) =>
+      time.isBefore(before) && time.millisecondsSinceEpoch % 1000 != 0;
+  return isEarlier(stat.modified) &&
+      (Platform.isWindows || isEarlier(stat.changed));
 }
 
 // ---------------------------------------------------------------------------
@@ -1019,6 +1026,49 @@ final class Arrivals {
   }
 }
 
+/// The sandbox a worker runs in, which tells when a request was sent at the
+/// earliest.
+///
+/// When a build is interrupted, Bazel gives its requests up. It ends the workers
+/// that run them, but not those in a sandbox: there the request runs on, while
+/// the next build writes its inputs anew, and the worker is used again. If the
+/// program is held up, by a debugger or a busy machine, it sees such a request
+/// at any time after it was sent.
+///
+/// But Bazel makes the sandbox, starts the program and sends the first request
+/// in this order, and each other request after the answer to the one before.
+/// That holds for a worker with one request at a time, as all are in a sandbox
+/// unless they declare `supports-multiplex-sandboxing`.
+final class WorkerSandbox {
+  WorkerSandbox._(this._sentAfter);
+
+  /// The sandbox that [folder] is. Outside of one a worker runs in
+  /// `<output base>/execroot/<name>`; any other folder is taken for a sandbox.
+  factory WorkerSandbox.at(Directory folder) {
+    final String above = folder.parent.path;
+    if (above.split(Platform.pathSeparator).last == 'execroot') {
+      return WorkerSandbox._(null);
+    }
+    // A late file can look old on Windows (see [isTimely]): compare each.
+    if (Platform.isWindows) return WorkerSandbox._(_longAgo);
+    return WorkerSandbox._(folder.statSync().modified);
+  }
+
+  /// The sandbox this program was started in, if any.
+  factory WorkerSandbox.current() => WorkerSandbox.at(Directory.current);
+
+  DateTime? _sentAfter;
+
+  /// A time before the current request was sent; null outside of a sandbox.
+  DateTime? get sentAfter => _sentAfter;
+
+  /// Notes that an answer will be written after [now]. A time from after it was
+  /// written could be later than the next request.
+  void answering(DateTime now) {
+    if (_sentAfter != null && !Platform.isWindows) _sentAfter = now;
+  }
+}
+
 /// The time, to compare with the times of files. It is never written to an
 /// output.
 // ignore: no_wall_clock_in_actions
@@ -1225,14 +1275,21 @@ Future<void> serveWorker({
   required WorkHandler handle,
   required int maxConcurrent,
   DateTime? started,
+  WorkerSandbox? sandbox,
   Duration idleDelay = idleCompactDelay,
   void Function() onIdle = compactHeap,
 }) async {
   final jobs = <int, _Job>{};
   final running = <Future<void>>{};
   final arrivals = Arrivals(started ?? _longAgo);
+  final WorkerSandbox place = sandbox ?? WorkerSandbox.current();
   final _Slots slots = _createSlots(maxConcurrent);
-  final Future<void> Function(WorkerResponse) send = _serialWriter(output);
+  final Future<void> Function(WorkerResponse) write = _serialWriter(output);
+  Future<void> send(WorkerResponse response) {
+    place.answering(_now());
+    return write(response);
+  }
+
   Timer? idle;
   var reading = true;
   Future<void> answer(_Job job, WorkerResponse response) async {
@@ -1303,7 +1360,7 @@ Future<void> serveWorker({
   }
 
   await for (final Uint8List frame in WorkerFrames(input)) {
-    final DateTime arrival = arrivals.seen(_now());
+    final DateTime arrival = place.sentAfter ?? arrivals.seen(_now());
     idle?.cancel();
     final _Header header = _peekHeader(frame);
     if (header.error != null) {
