@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -18,12 +19,12 @@ void main() {
 
   final Uint8List zip = encodeDeterministicZip([
     ZipEntry(path: 'file', data: utf8.encode('content')),
-    ZipEntry(path: 'link', data: utf8.encode('file'), isSymlink: true),
+    ZipEntry(path: 'link', data: utf8.encode('./file'), isSymlink: true),
   ]);
 
   void unpack() {
     File('${dir.path}/file').writeAsStringSync('content');
-    Link('${dir.path}/link').createSync('file');
+    Link('${dir.path}/link').createSync('./file');
   }
 
   void check() => checkUnpacked(zip, (name) => '${dir.path}/$name');
@@ -41,7 +42,7 @@ void main() {
     unpack();
     File('${dir.path}/file').deleteSync();
     expect(check, complains('Not unpacked: "file"'));
-    checkUnpacked(zip, (name) => null);
+    checkUnpacked(zip, (name) => name == 'file' ? null : '${dir.path}/$name');
   });
 
   test('a file of another size is noticed, whatever its checksum', () {
@@ -60,14 +61,21 @@ void main() {
   test('other bytes of the same number are noticed', () {
     unpack();
     File('${dir.path}/file').writeAsStringSync('CONTENT');
-    expect(check, complains(contains('"file" has 7 of 7 bytes')));
+    expect(check, complains(contains('"file" has other content')));
   });
 
   test('a file in place of a link is noticed', () {
     unpack();
     Link('${dir.path}/link').deleteSync();
-    File('${dir.path}/link').writeAsStringSync('file');
-    expect(check, complains(contains('"link"')));
+    File('${dir.path}/link').writeAsStringSync('./file');
+    expect(check, complains(contains('"link" is not the same kind')));
+  });
+
+  test('a check of nothing does not pass', () {
+    expect(
+      () => checkUnpacked(zip, (_) => null),
+      complains(contains('No file')),
+    );
   });
 
   test('a link to another place is noticed', () {
@@ -80,8 +88,10 @@ void main() {
 
   test('a file above the limit for memory arrives whole', () {
     final large = Uint8List(streamingFileThreshold + 1);
-    for (var i = 0; i < large.length; i += 4096) {
-      large[i] = i >> 12;
+    // Bytes that hardly compress, so that the packed file has several parts.
+    final random = Random(1);
+    for (var i = 0; i < 3 * 1024 * 1024; i++) {
+      large[i] = random.nextInt(256);
     }
     final Uint8List archive = encodeDeterministicZip([
       ZipEntry(path: 'large', data: large),
@@ -90,5 +100,17 @@ void main() {
     writeZipFile(readZipEntries(archive).single, path);
     checkUnpacked(archive, (_) => path);
     expect(File(path).lengthSync(), large.length);
+  });
+
+  test('a UTF-8 name is read as such without the mark for it', () {
+    final Uint8List archive = encodeDeterministicZip([
+      ZipEntry(path: 'é', data: utf8.encode('content')),
+    ]);
+    final int list = ByteData.sublistView(
+      archive,
+      archive.length - 22,
+    ).getUint32(16, Endian.little);
+    archive[list + 9] = 0;
+    expect(readZipRawEntries(archive).single.path, 'é');
   });
 }

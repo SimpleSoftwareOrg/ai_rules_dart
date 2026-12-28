@@ -65,6 +65,17 @@ void main() {
     );
   });
 
+  test('flutter_desktop_export says in a sentence why it failed', () {
+    File('${workspace.path}/file').createSync();
+    final _Result result = start(
+      'flutter_desktop_export',
+      ['--dest', 'file/app'],
+    );
+    expect(result.code, 1, reason: result.output);
+    expect(result.output, startsWith('flutter_desktop_export: could not'));
+    expect(result.output, isNot(contains('#0')));
+  });
+
   test('flutter_dist writes its list', () {
     final _Result result = start('flutter_dist', ['--out', 'dist']);
     expect(result.code, 0, reason: result.output);

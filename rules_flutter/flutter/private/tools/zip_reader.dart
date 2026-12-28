@@ -207,12 +207,11 @@ String _decodeCp437Name(List<int> nameBytes) {
 /// clear. A malformed UTF-8 name fails naming the record's [recordOffset]
 /// instead of leaking the decoder's bare error.
 String decodeZipEntryName(List<int> nameBytes, int flags, int recordOffset) {
-  if ((flags & 0x0800) == 0) {
-    return _decodeCp437Name(nameBytes);
-  }
   try {
     return utf8.decode(nameBytes);
   } on FormatException catch (e) {
+    // Mac tools write UTF-8 without the mark for it.
+    if ((flags & 0x0800) == 0) return _decodeCp437Name(nameBytes);
     throw FormatException(
       'Invalid central directory entry at offset $recordOffset: '
       'entry name is not valid UTF-8 (${e.message}).',

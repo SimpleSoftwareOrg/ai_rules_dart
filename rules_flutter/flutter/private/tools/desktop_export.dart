@@ -690,30 +690,7 @@ String executeExport({
   return destDir;
 }
 
-/// What an archive's files became: their names in the export, and the path of
-/// each entry of the archive (null for one that has no file of its own).
-typedef _Unpacked = ({
-  List<String> written,
-  String? Function(String name) pathOf,
-});
-
 List<String> _exportZipArchive({
-  required File zipFile,
-  required String destDir,
-  required ExportConfig config,
-  required List<String> previousEntries,
-}) {
-  final _Unpacked unpacked = _unpackZipArchive(
-    zipFile: zipFile,
-    destDir: destDir,
-    config: config,
-    previousEntries: previousEntries,
-  );
-  checkUnpacked(zipFile.readAsBytesSync(), unpacked.pathOf);
-  return unpacked.written;
-}
-
-_Unpacked _unpackZipArchive({
   required File zipFile,
   required String destDir,
   required ExportConfig config,
@@ -755,6 +732,13 @@ _Unpacked _unpackZipArchive({
           unpack.exitCode,
         );
       }
+      checkUnpacked(
+        zipFile.readAsBytesSync(),
+        // `ditto` turns an entry `._name` into attributes of the file `name`.
+        (name) => name.split('/').last.startsWith('._')
+            ? null
+            : _joinPaths(staging.path, name),
+      );
       final Directory unpackedApp = _findExtractedMacAppDir(
         staging,
         expectedAppDir,
@@ -790,17 +774,7 @@ _Unpacked _unpackZipArchive({
           chmodlib.chmodFile(dstPath, (mode & 0x1FF) | 0x80); // ensure u+w
         }
       }
-      final root = unpackedApp.path == staging.path
-          ? ''
-          : '${_normalizeForwardSlashes(unpackedApp.path).split('/').last}/';
-      return (
-        written: entries,
-        // `ditto` turns an entry `._name` into attributes of the file `name`.
-        pathOf: (name) =>
-            name.startsWith(root) && !name.split('/').last.startsWith('._')
-            ? _joinPaths(destDir, name.substring(root.length))
-            : null,
-      );
+      return entries;
     } finally {
       if (FileSystemEntity.typeSync(staging.path, followLinks: false) ==
           FileSystemEntityType.directory) {
@@ -892,9 +866,9 @@ _Unpacked _unpackZipArchive({
       written.add(m.rel);
     }
   }
-  return (
-    written: written,
-    pathOf: (name) => _joinPaths(
+  checkUnpacked(
+    bytes,
+    (name) => _joinPaths(
       destDir,
       _stripLeadingAppBundleDir(
         name,
@@ -902,6 +876,7 @@ _Unpacked _unpackZipArchive({
       ).replaceAll('/', Platform.pathSeparator),
     ),
   );
+  return written;
 }
 
 Future<void> main(List<String> args) async {
@@ -963,13 +938,22 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
-  executeExport(
-    config: config,
-    bundlePath: bundlePath,
-    workspaceDir: workspaceDir,
-    workingDir: Platform.environment['BUILD_WORKING_DIRECTORY'],
-    cliDest: cliDest,
-    dryRun: dryRun,
-    out: stdout,
-  );
+  try {
+    executeExport(
+      config: config,
+      bundlePath: bundlePath,
+      workspaceDir: workspaceDir,
+      workingDir: Platform.environment['BUILD_WORKING_DIRECTORY'],
+      cliDest: cliDest,
+      dryRun: dryRun,
+      out: stdout,
+    );
+  } on Exception catch (e) {
+    final String why = '$e'.replaceFirst(RegExp(r'^\w+Exception: '), '');
+    stderr.writeln(
+      'flutter_desktop_export: could not export $bundlePath: $why\n'
+      'The target folder may be incomplete. Export again before you use it.',
+    );
+    exit(1);
+  }
 }

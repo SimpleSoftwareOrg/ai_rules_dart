@@ -18,7 +18,7 @@ Use `flutter_desktop_export` to copy the built bundle into the stock workspace p
 > **Validation status**
 >
 > - Export behavior (stock path resolution, writable permissions, executable bit and symlink preservation, stale file pruning, user-file preservation, `--dry-run`, workspace escape refusal, and macOS `.zip` extraction fallback) is unit-tested in `//flutter/private/tools:desktop_export_test` and Starlark analysis-tested across Linux, Windows, and `flutter_macos_app` in `//flutter/tests:desktop_export_test`.
-> - `bazel run` of an export target runs in CI on Linux, macOS and Windows (`e2e/linux_example`, `e2e/macos_example`, `e2e/windows_example`). Up to 1.13.0 the command failed on every system with "Could not find runfiles directory or manifest".
+> - `bazel run` of an export target runs in CI on Linux and Windows (`e2e/linux_example`, `e2e/windows_example`). On macOS it was run by hand; no CI job repeats that. Up to 1.13.0 the command failed on every system with "Could not find runfiles directory or manifest".
 > - The packagers that read the export (`dart run msix:create --build-windows false`, Inno Setup) await a run on Windows (`#544`).
 
 ### Usage
