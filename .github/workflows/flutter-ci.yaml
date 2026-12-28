@@ -1125,6 +1125,7 @@ jobs:
           "--command=a build of firebase_core's macOS library is refused"
           "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
+          "--command=the link of an app that names firebase_core's library itself takes the refusal"
           "--command=Flutter 3.50.1, the tests pass on this host"
           "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
           "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"

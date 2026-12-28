@@ -26,7 +26,6 @@ load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
-load("//flutter/private:flutter_apple_plugin_refused.bzl", "apple_plugins_refused_error")
 load(
     "//flutter/private:flutter_apple_plugins_aggregator.bzl",
     _flutter_apple_plugins_aggregator = "flutter_apple_plugins_aggregator",
@@ -326,11 +325,7 @@ def _plugin_binaries(application):
     binaries = {}
 
     # lint-allow: depset-flatten terminal: the application's Apple plugin libraries, bounded by its plugins
-    entries = application[FlutterApplicationInfo].apple_plugin_libraries.to_list()
-    refused = apple_plugins_refused_error(entries, "ios")
-    if refused:
-        fail(refused)
-    for entry in entries:
+    for entry in application[FlutterApplicationInfo].apple_plugin_libraries.to_list():
         if entry.platform != "ios":
             continue
         name = _plugin_name(entry)

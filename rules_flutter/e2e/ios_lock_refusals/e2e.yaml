@@ -61,6 +61,42 @@ commands:
       output_contains:
         - 'Flutter plugin "refused_plugin": its ios side cannot be built'
         - "declares resources ('Storyboards/**/*.storyboard'), which rules_flutter does not build for plugins"
+  - name: on a Mac, a macOS app with firebase_core is refused
+    os: [macos]
+    run: bazel build //macos_refused:macos_app_with_plugin
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Flutter plugin "firebase_core": its macos side cannot be built'
+        - 'pin the app''s macOS Swift packages with `bazel run //:swiftpm_pin_macos`'
+  - name: on a Mac, a macOS app with firebase_core is refused in release
+    os: [macos]
+    run: bazel build -c opt //macos_refused:macos_app_with_plugin
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Flutter plugin "firebase_core": its macos side cannot be built'
+        - 'pin the app''s macOS Swift packages with `bazel run //:swiftpm_pin_macos`'
+  - name: on a Mac, the same macOS app builds with firebase_core excluded
+    os: [macos]
+    run: bazel build //macos_refused:macos_app_without_plugin
+  - name: on a Mac, an app that names firebase_core's library itself is refused when it links
+    os: [macos]
+    run: bazel build --ios_multi_cpus=sim_arm64 //macos_refused:direct_app
+    expect:
+      non_zero: true
+      output_contains:
+        - 'Flutter plugin "firebase_core": its ios side cannot be built'
+  - name: the link of an app that names firebase_core's library itself takes the refusal
+    os: [linux]
+    run: bazel aquery --config=linux_analysis --include_commandline=false --output=text 'mnemonic("ObjcLink", deps(//macos_refused:direct_app))'
+    expect:
+      output_contains:
+        - 'firebase_core_apple_ios.refused'
+  - name: the plugin test passes where no Xcode is declared
+    os: [macos]
+    run: bazel test --xcode_version_config=//linux_analysis:no_xcode //macos_refused:plugin_test --test_output=errors
+    min_tests_executed: 1
   - name: the apps without plugins build for the simulator
     os: [macos]
     run: bazel build -c dbg --ios_multi_cpus=sim_arm64 //macos_refused:app //fetch_refused:app //app:my_objc_ios_app

@@ -23,3 +23,9 @@ xcode_config(
     versions = [":xcode_26_1"],
     visibility = ["//visibility:public"],
 )
+
+# A Mac with the command line tools only: `xcode_config` with no version.
+xcode_config(
+    name = "no_xcode",
+    visibility = ["//visibility:public"],
+)

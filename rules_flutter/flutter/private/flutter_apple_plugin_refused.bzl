@@ -1,5 +1,6 @@
 """Stands in for the Apple side of a plugin that cannot be built."""
 
+load("@rules_cc//cc/common:cc_common.bzl", "cc_common")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo")
 
@@ -40,9 +41,18 @@ def _flutter_apple_plugin_refused_impl(ctx):
         progress_message = "Refusing the Apple side of Flutter plugin " + ctx.attr.plugin,
         toolchain = None,
     )
+    linker_input = cc_common.create_linker_input(
+        additional_inputs = depset([refusal]),
+        owner = ctx.label,
+    )
     return [
         DefaultInfo(files = depset([refusal])),
-        CcInfo(),
+        # What names this library itself and links it, such as a hand-written `ios_application`, needs the file and
+        # so runs the refusal: it would be linked without the plugin otherwise.
+        CcInfo(
+            compilation_context = cc_common.create_compilation_context(headers = depset([refusal])),
+            linking_context = cc_common.create_linking_context(linker_inputs = depset([linker_input])),
+        ),
         FlutterApplePluginInfo(
             module_name = "",
             platform = ctx.attr.platform,
@@ -76,6 +86,6 @@ flutter_apple_plugin_refused = rule(
     provides = [CcInfo, FlutterApplePluginInfo, FlutterApplePluginRefusedInfo],
     doc = "Stands in for a plugin's library on a platform where it cannot be built. An application of that " +
           "platform that links the plugin fails analysis with the refusal (`flutter_apple_plugins_aggregator`), " +
-          "and so does a build of this target. Its own analysis never fails: a test on a Mac reaches the " +
-          "macOS side of every plugin and builds none of it.",
+          "and so does a build of this target and the link of anything that depends on it. Its own analysis " +
+          "never fails: a test on a Mac reaches the macOS side of every plugin and builds none of it.",
 )

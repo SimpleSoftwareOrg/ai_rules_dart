@@ -5,6 +5,7 @@ Its side is refused (`flutter_apple_plugin_refused`), or the Mac has no Xcode (`
 
 load("@apple_support//xcode:xcode_config.bzl", "xcode_config")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("//flutter:defs.bzl", "flutter_plugin")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterInfo")
@@ -118,6 +119,17 @@ def _build_fails_test_impl(ctx):
 
 _build_fails_test = analysistest.make(_build_fails_test_impl)
 
+def _link_takes_the_refusal_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    links = [a for a in analysistest.target_actions(env) if a.mnemonic == "CppLink"]
+    asserts.true(env, len(links) > 0, "a cc_binary links")
+    for link in links:
+        refusals = [f for f in link.inputs.to_list() if f.basename.endswith("_refusal.refused")]
+        asserts.equals(env, 1, len(refusals), "the link of what names the library itself runs the refusal")
+    return analysistest.end(env)
+
+_link_takes_the_refusal_test = analysistest.make(_link_takes_the_refusal_test_impl)
+
 def apple_plugin_refused_test_suite(name):
     """Registers the unit and analysis tests.
 
@@ -224,9 +236,20 @@ def apple_plugin_refused_test_suite(name):
         size = "small",
         target_under_test = ":" + name + "_refusal",
     )
+    cc_binary(
+        name = name + "_links_the_refusal",
+        tags = ["manual"],
+        deps = [":" + name + "_refusal"],
+    )
+    _link_takes_the_refusal_test(
+        name = name + "_link_takes_the_refusal_test",
+        size = "small",
+        target_under_test = ":" + name + "_links_the_refusal",
+    )
     native.test_suite(
         name = name,
         tests = tests + [
+            ":" + name + "_link_takes_the_refusal_test",
             ":" + name + "_build_fails_test",
             ":" + name + "_plugin_alone_passes_test",
         ],

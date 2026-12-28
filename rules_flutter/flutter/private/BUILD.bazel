@@ -2107,7 +2107,6 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":constants",
-        ":flutter_apple_plugin_refused",
         ":flutter_apple_plugins_aggregator",
         ":flutter_ios_application",
         ":flutter_ios_registrant",
