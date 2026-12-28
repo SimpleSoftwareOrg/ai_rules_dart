@@ -26,7 +26,8 @@ final class SentFiles {
   final Map<String, Uri?> _inputs = {};
 
   /// Whether every source had its digest. With no digest, or with one of
-  /// another function than SHA-256, that cannot be told, and it is false.
+  /// another function than SHA-256 or BLAKE3, that cannot be told, and it is
+  /// false.
   bool get asSent => _named.late.isEmpty;
 
   /// How many bytes were hashed.

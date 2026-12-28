@@ -6,8 +6,9 @@ import 'dart:typed_data';
 
 import 'package:analyzer/file_system/file_system.dart' as fs;
 import 'package:analyzer/file_system/physical_file_system.dart';
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:path/path.dart' as p;
+import 'package:rules_dart_worker/worker_protocol.dart' show blake3Of;
 import 'package:test/test.dart';
 
 import 'analysis_cache.dart';
@@ -377,6 +378,42 @@ void main() {
       }
       await cache.clear();
     }
+  });
+
+  test('with the BLAKE3 digests that Bazel sends, lint keeps its session, '
+      'but nothing of a file that was saved', () async {
+    final AnalysisCache cache = newCache();
+    final RequestTarget t = target('blake3')..files['u.dart'] = _users;
+    _Request blake3(_Request request) => (
+      args: request.args,
+      digests: {
+        for (final String path in request.digests.keys)
+          path: utf8.encode(
+            '${Digest(blake3Of(File(path).readAsBytesSync()))}',
+          ),
+      },
+    );
+    Future<void> asFresh(String text, String state) async {
+      t.files['a.dart'] = text;
+      final _Request request = blake3(t.write());
+      final _Answer kept = await _ask(request, cache);
+      final _Answer fresh = await _ask(request, null);
+      expect(kept.code, fresh.code, reason: kept.printed);
+      expect(kept.printed, fresh.printed);
+      expect(kept.timing, contains(state));
+    }
+
+    await asFresh('int a() => 1;\n', 'session=new');
+    await asFresh('int a() => 2;\n', 'session=hit');
+    t.files['a.dart'] = "String a() => '';\n";
+    final _Request request = blake3(t.write());
+    final a = File(
+      request.digests.keys.singleWhere((path) => p.basename(path) == 'a.dart'),
+    )..writeAsStringSync('int a() => 3;\n');
+    await _ask(request, cache);
+    a.writeAsStringSync("String a() => '';\n");
+    await asFresh("String a() => '';\n", 'session=new');
+    await cache.clear();
   });
 
   // On Windows a summary keeps no session, but its record: the edit that changes
