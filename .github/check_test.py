@@ -1,9 +1,13 @@
 """Tests of check.py that need no Bazel. Run: python3 -I .github/check_test.py"""
+import contextlib
+import io
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
@@ -99,14 +103,28 @@ class CheckTest(unittest.TestCase):
     def test_a_label_is_in_the_package_of_the_file(self):
         self.assertEqual(c.label("rules_dart/tools", "inventory/lib/rules/depset.dart"), "//inventory:lib/rules/depset.dart")
 
+    def test_one_server_at_a_time_and_no_pager(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            with open(os.path.join(scratch, "bazel"), "w", encoding="utf-8") as fake:
+                fake.write(f'#!/bin/sh\necho "$(basename "$PWD") $* $PAGER" >> {scratch}/calls\n')
+            os.chmod(os.path.join(scratch, "bazel"), 0o755)
+            check = c.Check("HEAD", scratch)
+            with mock.patch.dict(os.environ, PATH=f"{scratch}:{os.environ['PATH']}", PAGER="less"), contextlib.redirect_stdout(io.StringIO()):
+                for where in ("rules_dart", "rules_dart", "rules_flutter"):
+                    check.run("a", ["bazel", "test"], where)
+            with open(os.path.join(scratch, "calls"), encoding="utf-8") as calls:
+                self.assertEqual(calls.read().splitlines(), ["rules_dart test cat", "rules_dart test cat", "rules_dart shutdown less", "rules_flutter test cat"])
+
     def test_the_script_at_the_root_starts_it(self):
         told = subprocess.run([os.path.join(c.ROOT, "check"), "--help"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True).stderr
         self.assertIn(c.__doc__.strip(), told)
 
     def test_what_check_calls_is_there(self):
         with open(c.__file__, encoding="utf-8") as text:
-            files = set(re.findall(r'"((?:\.github|docs)/[\w./-]+\.(?:sh|py))"', text.read()))
+            script = text.read()
+        files = set(re.findall(r'"((?:\.github|docs)/[\w./-]+\.(?:sh|py))"', script))
         self.assertGreater(len(files), 4)
+        self.assertEqual([n for n in re.findall(r"\btool_tests\.(\w+)", script) if not hasattr(c.tool_tests, n)], [])
         for file in [*files, "rules_dart/e2e/run_home/run_home_test.sh", "rules_flutter/e2e/run_home/run_home_test.sh"]:
             self.assertTrue(os.access(os.path.join(c.ROOT, file), os.R_OK), file)
         for module in ("rules_dart", "rules_flutter"):

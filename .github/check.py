@@ -37,7 +37,7 @@ STARLARK = re.compile(r"(\.bzl|(^|/)BUILD\.bazel)$")
 
 class Check:
     def __init__(self, base, logs):
-        self.base, self.logs, self.faults, self.left = base, logs, 0, []
+        self.base, self.logs, self.faults, self.left, self.server = base, logs, 0, [], ""
         self.paths = tool_tests.changed(base)
 
     def touched(self, pattern):
@@ -46,12 +46,21 @@ class Check:
     def log(self, name):
         return os.path.join(self.logs, re.sub(r"\W+", "-", name) + ".log")
 
+    def serve(self, workspace):
+        """One Bazel server at a time: three of them with their workers are too much for a machine with 16 GB."""
+        if self.server and self.server != workspace:
+            subprocess.run(["bazel", "shutdown"], cwd=os.path.join(ROOT, self.server), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.server = workspace
+
     def run(self, name, command, where="", stdin=""):
-        """(the exit code, the lines) of a command."""
+        """(the exit code, the lines) of a command. Without a pager: prek gives a hook a terminal, and it waits for a key."""
         print(f"      {name}", flush=True)
+        if command[0] in ("bazel", "./run_home_test.sh"):
+            self.serve(where)
         try:
             with open(self.log(name), "w", encoding="utf-8") as out:
-                code = subprocess.run(command, cwd=os.path.join(ROOT, where), input=stdin, text=True, stdout=out, stderr=subprocess.STDOUT).returncode
+                code = subprocess.run(command, cwd=os.path.join(ROOT, where), input=stdin, text=True, stdout=out, stderr=subprocess.STDOUT,
+                                      env={**os.environ, "GIT_PAGER": "cat", "PAGER": "cat"}).returncode
         except FileNotFoundError as error:
             return 127, [f"{error.filename} is missing"]
         return code, lines_of(self.log(name))
@@ -120,7 +129,7 @@ def hooks(check):
         check.fault(f"hook {name}: {what}", "it repaired the files: look at `git diff` and commit" if repaired else
                     f"`prek run {hook} --from-ref {check.base[:12]} --to-ref HEAD` says more")
     if code and not failed:
-        check.fault(f"hooks: {last(lines, code)}", "`uv tool install prek`")
+        check.fault(f"hooks: {last(lines, code)}", "the log says more")
 
 
 def budget(check):
@@ -135,19 +144,17 @@ def ban_list(check):
                      pick=r"^(\S+:\d+: \[.*)")
 
 
-def analysis(check):
-    for workspace in WORKSPACES:
-        if [p for p in check.paths if workspace_of(p) == workspace and STARLARK.search(p)]:
-            check.expect(f"every target of {workspace}", ["bazel", "build", "--nobuild", "--keep_going", "//..."], "repair the BUILD or .bzl file that it names", workspace,
-                         pick=r"^ERROR: (?!Analysis of|command)(.*)")
+def analysis(check, workspace):
+    if [p for p in check.paths if workspace_of(p) == workspace and STARLARK.search(p)]:
+        check.expect(f"every target of {workspace}", ["bazel", "build", "--nobuild", "--keep_going", "//..."],
+                     "repair the BUILD or .bzl file that it names", workspace, pick=r"^ERROR: (?!Analysis of|command)(.*)")
 
 
-def docs(check):
-    for module in ("rules_dart", "rules_flutter"):
-        if check.touched(rf"^{module}/(docs/|README\.md$|(?!e2e/|tests/|dev/|tools/).*\.bzl$)"):
-            check.expect(f"docs of {module}", ["bazel", "test", "--test_output=errors", "//docs/..."],
-                         f"`cd {module} && bazel run //docs:render_api_docs`, then `python3 -I docs/public_api_test.py --update` at the root", module,
-                         pick=r"^(//docs\S*) .*(?:FAILED|TIMEOUT|NO STATUS)")
+def docs(check, module):
+    if module in ("rules_dart", "rules_flutter") and check.touched(rf"^{module}/(docs/|README\.md$|(?!e2e/|tests/|dev/|tools/).*\.bzl$)"):
+        check.expect(f"docs of {module}", ["bazel", "test", "--test_output=errors", "//docs/..."],
+                     f"`cd {module} && bazel run //docs:render_api_docs`, then `python3 -I docs/public_api_test.py --update` at the root", module,
+                     pick=r"^(//docs\S*) .*(?:FAILED|TIMEOUT|NO STATUS)")
 
 
 def runnable(check):
@@ -192,6 +199,7 @@ def reaching(check, workspace):
         return set()
     name = f"tests of the changed tools in {workspace}"
     print(f"      {name}", flush=True)
+    check.serve(workspace)
     with open(check.log(name), "w", encoding="utf-8") as out, contextlib.redirect_stderr(out):
         try:
             graph = tool_tests.graph_of(workspace)
@@ -226,34 +234,39 @@ def faults_of(events, workspace, read_file):
     return faults, sorted(test for test, size in sizes.items() if size != "SMALL" and test not in ran)
 
 
-def dart(check):
+def dart(check, workspace):
     """Format and lint of every target with a changed Dart file, and the small tests that a changed tool reaches."""
-    for workspace in WORKSPACES:
-        targets = linted(check, workspace) | reaching(check, workspace)
-        if not targets:
-            continue
-        name = f"format, lint and small tests in {workspace}"
-        names, events = check.log(f"{name} targets"), check.log(f"{name} events")
-        with open(names, "w", encoding="utf-8") as out:
-            out.write("\n".join(sorted(targets)))
-        code, lines = check.run(f"{name} ({len(targets)} targets)", [
-            "bazel", "test", "--keep_going", "--nobuild_tests_only", "--skip_incompatible_explicit_targets", "--test_size_filters=small",
-            f"--target_pattern_file={names}", f"--build_event_json_file={events}"], workspace)
+    targets = linted(check, workspace) | reaching(check, workspace)
+    if not targets:
+        return
+    name = f"format, lint and small tests in {workspace}"
+    names, events = check.log(f"{name} targets"), check.log(f"{name} events")
+    with open(names, "w", encoding="utf-8") as out:
+        out.write("\n".join(sorted(targets)))
+    code, lines = check.run(f"{name} ({len(targets)} targets)", [
+        "bazel", "test", "--keep_going", "--nobuild_tests_only", "--skip_incompatible_explicit_targets",
+        "--test_size_filters=small", "--worker_quit_after_build",
+        f"--target_pattern_file={names}", f"--build_event_json_file={events}"], workspace)
+    faults, larger = [], []
+    if os.path.exists(events):
         with open(events, encoding="utf-8") as text:
             faults, larger = faults_of(map(json.loads, text), workspace, tool_tests.read)
-        for fault in faults:
-            check.fault(*fault)
-        # 4: built and linted, but no small test among them.
-        if code not in (0, 4) and not faults:
-            check.fault(f"{name}: {next((line for line in lines if line.startswith('ERROR')), last(lines, code))}", "repair it")
-        if larger:
-            check.left.append(f"{len(larger)} larger tests that the change reaches in {workspace}: {' '.join(larger)}")
+    for fault in faults:
+        check.fault(*fault)
+    # 4: built and linted, but no small test among them.
+    if code not in (0, 4) and not faults:
+        check.fault(f"{name}: {next((line for line in lines if line.startswith('ERROR')), last(lines, code))}", "repair it")
+    if larger:
+        check.left.append(f"{len(larger)} larger tests that the change reaches in {workspace}: {' '.join(larger)}")
 
 
 def main():
     if len(sys.argv) > 2 or sys.argv[1:2] in (["-h"], ["--help"]):
         sys.exit(__doc__)
     os.chdir(ROOT)
+    missing = [tool for tool in ("bazel", "prek") if not shutil.which(tool)]
+    if missing:
+        sys.exit(f"check: {' and '.join(missing)} missing on the PATH; rules_dart's guide for contributors says how to install prek")
     asked = sys.argv[1] if len(sys.argv) == 2 else "origin/main"
     base, logs = git("merge-base", asked, "HEAD"), os.path.abspath(git("rev-parse", "--git-path", "check"))
     if not base:
@@ -266,8 +279,13 @@ def main():
     print(f"check: {len(check.paths)} changed files since {base[:12]}")
     if git("status", "--porcelain"):
         check.fault("there are changes that no commit holds, and the push leaves them out", "commit them, or `git stash -u`")
-    for step in (messages, budget, ban_list, analysis, runnable, docs, dart, hooks):
+    for step in (messages, budget, ban_list):
         step(check)
+    for workspace in WORKSPACES:
+        for step in (analysis, docs, dart):
+            step(check, workspace)
+    runnable(check)
+    hooks(check)
     # The end-to-end tests, which only the queue and main run.
     folders = sorted({m[1] for m in (re.match(r"(rules_\w+/e2e/[^/]+)/", p) for p in check.paths) if m})
     if folders:
