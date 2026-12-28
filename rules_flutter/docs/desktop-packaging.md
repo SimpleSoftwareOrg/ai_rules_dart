@@ -238,7 +238,7 @@ Two paths exist for building an `.msix` package (**both unrun on Windows — pen
 
 ## Linux
 
-> **Validation status.** The `.deb` recipe below is built by `//:app_deb` and parsed by `//:verify_linux_deb_test` in `e2e/linux_example` with `rules_pkg` 1.4.0 (the test reads the `ar`/tar archives in Dart, without host `ar` or `dpkg-deb`). Installing that `.deb` in a Debian container and starting the app under `Xvfb`, `desktop-file-validate`, and live `pkg_rpm` / AppImage / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`rpmbuild`, `desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)).
+> **Validation status.** The `.deb` recipe below is built by `//:app_deb` and parsed by `//:verify_linux_deb_test` in `e2e/linux_example` with `rules_pkg` 1.4.0 (the test reads the `ar`/tar archives in Dart, without host `ar` or `dpkg-deb`). Installing that `.deb` in a Debian container and starting the app under `Xvfb`, `desktop-file-validate`, and live AppImage / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)).
 
 ### Tool ownership
 
@@ -376,7 +376,16 @@ desktop-file-validate packaging/com.example.linuxexample.desktop
 
 ### RPM (`pkg_rpm`)
 
-`rules_pkg`'s `pkg_rpm` builds an `.rpm` from `pkg_files` / `pkg_mklink` mapping inputs, provided `rpmbuild` is installed on the host (**unrun — `rpmbuild` is not installed on this host**):
+`rules_pkg`'s `pkg_rpm` builds an `.rpm` from `pkg_files` / `pkg_mklink` mapping inputs. It needs `rpmbuild` on the host (on Debian and Ubuntu, `apt-get install rpm`) and these lines in `MODULE.bazel`; without them the build stops with "No matching toolchains found". The recipe was built this way with the files of `e2e/linux_example`; the package was not installed.
+
+```starlark
+rpmbuild = use_extension("@rules_pkg//toolchains/rpm:rpmbuild_configure.bzl", "find_system_rpmbuild_bzlmod")
+use_repo(rpmbuild, "rules_pkg_rpmbuild")
+
+register_toolchains("@rules_pkg_rpmbuild//:all")
+```
+
+In `BUILD.bazel`:
 
 ```starlark
 load("@rules_pkg//pkg:rpm.bzl", "pkg_rpm")
