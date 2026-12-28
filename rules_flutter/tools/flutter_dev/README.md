@@ -113,8 +113,9 @@ there. Its own options:
      `.dart_tool/flutter_dev/launch/<process id>/` that copies the executable (so `/proc/self/exe`
      and `$ORIGIN/lib` resolve inside the launch directory instead of `bazel-bin/`), links the
      bundle's `lib/` and `data/` entries, and points `data/flutter_assets/kernel_blob.bin` at
-     `.dart_tool/flutter_dev/seed.dill`. Passing that executable to `--use-application-binary` lets
-     the app start directly with `file:` URIs from `seed.dill`.
+     `.dart_tool/flutter_dev/seed.dill` (on Windows a copy, as the engine takes no link there).
+     Passing that executable to `--use-application-binary` lets the app start directly with
+     `file:` URIs from `seed.dill`.
 
    Elsewhere (iOS, macOS, `attach`, or when the seed cannot be used), once the app has started `flutter_dev` asks the stock tool for one hot restart (unless `--bazel-no-restart` or
    `--no-hot` is passed). The app starts with the kernel Bazel compiled, whose library URIs no
@@ -211,6 +212,7 @@ simulator runs the old app, its native code included. A run makes the copy afres
 did not change keeps its date, and the app's data on the device stays. Each session has its own copy,
 and a run removes the copies of sessions that have ended. A change of a file's mode alone (its size and
 content the same) is not installed.
+The copy is named after the app's program, by which the stock tool finds the app's lines in the log.
 
 ## Driving the app from a script
 

@@ -37,6 +37,17 @@ To run every hook without installing anything beyond Bazel:
 bazel run @multitool//tools/prek -- -C "$PWD" run --all-files
 ```
 
+## Before a push
+
+Commit, then run `./check` at the repository root. It runs what your changed files need of the hooks, the commit message
+policy, the ban-list lint, the lists of runnable targets, the documentation tests, format and lint of Dart files, and the
+small tests of the tools, and prints one line for each fault, with its cure. The pull request itself does not run all of
+these: some would stop your change only in the merge queue. `./check main` compares with another commit than `origin/main`.
+
+It is not all that CI runs. Its last lines name the jobs that the merge queue starts for your change, and what of them did
+not run. It needs Linux or macOS (on Windows use WSL), Bazel and prek, and for a changed workflow
+[yq](https://github.com/mikefarah/yq) version 4 and jq.
+
 ## Running the tool tests
 
 The tools under `flutter/private/tools` have their tests as `dart_test`

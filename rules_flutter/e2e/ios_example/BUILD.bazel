@@ -362,9 +362,11 @@ ios_device_opt_dsym_bundle(
 # `ios_device_opt_xcarchive_bundle`) so macOS CI checks
 # `Products/Applications/*.app`, `dSYMs/`, and `Info.plist` version metadata
 # without an Apple Distribution certificate or real provisioning profile.
+# Its name has an accent, which breaks a signature when the program has it too (#1817).
 flutter_ios_app(
     name = "app_release_archive_app",
     additional_deps = [":dsym_probe_framework"],
+    app_name = "Café",
     application = ":app_flutter_release_plain",
     bundle_id = "com.rulesflutter.ios.example.archive",
     entitlements = False,

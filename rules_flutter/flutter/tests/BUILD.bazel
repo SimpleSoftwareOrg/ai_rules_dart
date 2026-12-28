@@ -32,6 +32,7 @@ load(":aot_kernel_flags_test.bzl", "aot_kernel_flags_test_suite")
 load(":aot_memory_test.bzl", "aot_memory_test_suite")
 load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
+load(":apple_executable_name_test.bzl", "apple_executable_name_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
 load(":apple_privacy_bundles_test.bzl", "apple_privacy_bundles_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
@@ -730,6 +731,8 @@ desktop_export_test_suite(name = "desktop_export_test")
 flutter_dist_test_suite(name = "flutter_dist_test")
 
 desktop_symbols_test_suite(name = "desktop_symbols_test")
+
+apple_executable_name_test_suite(name = "apple_executable_name_test")
 
 apple_privacy_bundles_test_suite(name = "apple_privacy_bundles_test")
 
