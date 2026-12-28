@@ -47,7 +47,7 @@ Future<Map<String, String>> _captureState() async {
       : debugPrint.runtimeType.toString();
 
   return <String, String>{
-    'binding': b.runtimeType.toString(),
+    'automatedBinding': '${b is AutomatedTestWidgetsFlutterBinding}',
     'pubspecExists': '${File('pubspec.yaml').existsSync()}',
     'httpOverride': '${HttpOverrides.current?.runtimeType}',
     'golden': goldenDesc,
@@ -137,7 +137,7 @@ Future<Map<String, String>> _captureState() async {
 }
 
 Map<String, String> _expectedState(String expectedOnError) => <String, String>{
-  'binding': 'AutomatedTestWidgetsFlutterBinding',
+  'automatedBinding': 'true',
   'pubspecExists': 'true',
   'httpOverride': '_MockHttpOverrides',
   'golden': 'LocalFileComparator(endsWithTest=true)',

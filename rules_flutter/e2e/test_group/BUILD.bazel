@@ -48,6 +48,11 @@ _DEPS = [
         "mixed_unit_after",
         "dirty_all",
         "probe_state",
+        "mock_leaves",
+        "mock_finds",
+        "font_load",
+        "plain_binding",
+        "plain_needs_binding",
     ]
 ]
 
@@ -72,6 +77,7 @@ _DEPS = [
 flutter_test_group(
     name = "g_helped",
     size = "small",
+    binding = "none",
     tests = [
         ":t_helped_a",
         ":t_helped_b",
@@ -94,6 +100,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_normal_fail",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -106,6 +113,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_exit0",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -118,6 +126,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_exit1",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -130,6 +139,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_crash",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -142,6 +152,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_hang_async",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -154,6 +165,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_hang_sync",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -166,6 +178,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_empty",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -178,6 +191,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_skip",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -191,6 +205,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_late_err",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         ":t_late_err_a",
@@ -201,6 +216,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_plain_http",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         ":t_plain_http_a",
@@ -221,6 +237,7 @@ flutter_test_group(
 flutter_test_group(
     name = "g_setupall_fail",
     size = "small",
+    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -305,5 +322,95 @@ flutter_test_group(
         # do not sort
         ":t_dirty_all",
         ":t_probe_state",
+    ],
+)
+
+flutter_test_group(
+    name = "g_mocks",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_mock_leaves",
+        ":t_mock_finds",
+    ],
+)
+
+flutter_test_group(
+    name = "g_mocks_reverse",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_mock_finds",
+        ":t_mock_leaves",
+    ],
+)
+
+flutter_test_group(
+    name = "g_font",
+    size = "small",
+    binding = "none",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_font_load",
+        ":t_ok_a",
+    ],
+)
+
+flutter_test_group(
+    name = "g_plain_binding",
+    size = "small",
+    binding = "none",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_plain_binding",
+        ":t_plain_needs_binding",
+    ],
+)
+
+flutter_test_group(
+    name = "g_font_widget",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_font_load",
+        ":t_clean",
+    ],
+)
+
+flutter_test_group(
+    name = "g_main_binding",
+    size = "small",
+    binding = "none",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_ok_a",
+        ":t_clean",
+    ],
+)
+
+flutter_test_group(
+    name = "g_unclear_binding",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_plain_needs_binding",
+    ],
+)
+
+flutter_test_group(
+    name = "g_widget_binding",
+    size = "small",
+    binding = "widget",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_plain_needs_binding",
     ],
 )

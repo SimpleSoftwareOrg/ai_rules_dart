@@ -139,13 +139,13 @@ commands:
       test_xml_contains:
         - 'name="test/custom_gold_test.dart" tests="1" failures="0" errors="0"'
         - 'name="test/default_gold_check_test.dart" tests="1" failures="0" errors="0"'
-  - name: goldenFileComparator set by flutter_test_config wins
+  - name: comparator, mocks and fonts of flutter_test_config stay in every file
     os: [linux, macos]
     run: bazel test --test_output=errors //cfg_gold:g_cfg_gold
     expect:
       test_xml_contains:
-        - 'name="cfg_gold/test/cfg_gold_a_test.dart" tests="1" failures="0" errors="0"'
-        - 'name="cfg_gold/test/cfg_gold_b_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="cfg_gold/test/cfg_gold_a_test.dart" tests="2" failures="0" errors="0"'
+        - 'name="cfg_gold/test/cfg_gold_b_test.dart" tests="2" failures="0" errors="0"'
   - name: failing setUpAll marks file as run without incomplete error
     os: [linux, macos]
     run: bazel test --test_output=all //:g_setupall_fail
@@ -220,3 +220,56 @@ commands:
       test_xml_contains:
         - 'name="test/dirty_all_test.dart" tests="2" failures="0" errors="0"'
         - 'name="test/probe_state_test.dart" tests="2" failures="0" errors="0"'
+  - name: mock channels of one file do not reach the next, and those of main() reach only their own file
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_mocks //:g_mocks_reverse
+    min_tests_executed: 2
+    expect:
+      test_xml_contains:
+        - 'name="test/mock_leaves_test.dart" tests="2" failures="0" errors="0"'
+        - 'name="test/mock_finds_test.dart" tests="2" failures="0" errors="0"'
+  - name: a file that loads a font fails by name in a group without a binding
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_load_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0"'
+  - name: a file that loads a font fails by name in a group with a binding
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_widget
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_load_test.dart loads a font"
+  - name: a test that creates a binding fails by name in a group without one
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_plain_binding
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/plain_binding_test.dart creates a widget binding"
+  - name: a main() that creates a binding is refused by name in a group without one
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_main_binding
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/clean_test.dart creates a widget binding"
+  - name: a group without widget tests must say which binding its files find
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_unclear_binding
+    expect:
+      non_zero: true
+      test_log_contains:
+        - 'Set `binding = "none"`'
+  - name: the file that needs a binding and creates none fails alone
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:t_plain_needs_binding
+    expect:
+      non_zero: true
+  - name: a group that says it wants a binding has one
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:g_widget_binding

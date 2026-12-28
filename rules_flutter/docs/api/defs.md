@@ -757,7 +757,7 @@ for editing, `--debug`, coverage and golden updates.
 | Parameter | Required | Default | Description |
 | --- | --- | --- | --- |
 | `name` | Yes | — | The target's name. |
-| `**kwargs` | No | — | `tests`, the `flutter_test` targets, and common test attributes (`size`, `timeout`, `flaky`, `tags`). There is no `shard_count`. |
+| `**kwargs` | No | — | `tests`, the `flutter_test` targets, `binding` (`"none"` for files without a widget binding), and common test attributes (`size`, `timeout`, `flaky`, `tags`). There is no `shard_count`. |
 
 ### Attributes forwarded via `**kwargs`
 
@@ -766,4 +766,5 @@ Forwards keyword arguments to `flutter_group_test`.
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
 | `tests` | `LABEL_LIST` | Yes | — | Experimental. The `flutter_test` targets whose files run in this group. They must share the project directory, assets, defines, `track_widget_creation`, `enable_impeller`, `env`, `env_inherit`, tag selectors, `dart_test.yaml` and `flutter_test_config.dart`. |
+| `binding` | `STRING` | No | `"auto"` | Whether the files find a widget binding. `widget`: the group creates one before the first file. `none`: the group has none, and a file that creates one fails. `auto`: as `widget`, but the group fails when no file calls `testWidgets`, because its files may need `none`. No effect without `package:flutter_test`. |
 | `data` | `LABEL_LIST` | No | `[]` | Optional extra runtime data files for the group. |

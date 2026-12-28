@@ -296,6 +296,7 @@
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr pubspec_srcs LABEL_LIST default=[]
 @rules_flutter//flutter:defs.bzl flutter_test_assets rule
 @rules_flutter//flutter:defs.bzl flutter_test_group function [experimental]
+@rules_flutter//flutter:defs.bzl flutter_test_group kwarg binding STRING default="auto" [experimental]
 @rules_flutter//flutter:defs.bzl flutter_test_group kwarg data LABEL_LIST default=(none) [experimental]
 @rules_flutter//flutter:defs.bzl flutter_test_group kwarg tests LABEL_LIST mandatory [experimental]
 @rules_flutter//flutter:defs.bzl flutter_test_group param **kwargs [experimental]
