@@ -6,6 +6,8 @@
 /// reads the libraries.
 library;
 
+import 'dart:math' show Random;
+
 /// A library before and after an edit of one [kind], in one [form].
 final class DeclarationEdit {
   const DeclarationEdit(
@@ -15,6 +17,7 @@ final class DeclarationEdit {
     this.after, {
     this.part,
     this.reader,
+    this.readBy,
   });
 
   final String form;
@@ -28,6 +31,9 @@ final class DeclarationEdit {
 
   /// The one library that reads this one; null for those of [_readers].
   final String? reader;
+
+  /// Which of [_readers] read this one; all that can when null.
+  final Set<String>? readBy;
 
   /// The files of the library as [name], by file name.
   Map<String, String> files(String name, {required bool edited}) => {
@@ -47,7 +53,8 @@ final class DeclarationEdit {
         'its own': "import '$uri';\n$text"
       else
         for (final MapEntry(key: (what, needs), :value) in _readers.entries)
-          if (names.containsAll(needs.split(' ')))
+          if (names.containsAll(needs.split(' ')) &&
+              (readBy?.contains(what) ?? true))
             what: "import 'help.dart';\nimport '$uri';\n$value\n",
     };
   }
@@ -61,16 +68,74 @@ class A { const A(Object? o); }
 ''';
 
 /// Every form with every kind of edit that changes it, then the cases that are
-/// one edit each. Without [all], a head or a constructor other than the
-/// first meets only [_fewMembers].
-List<DeclarationEdit> declarationEdits({bool all = false}) => [
-  for (final MapEntry(key: form, value: text) in _forms(all).entries)
+/// one edit each.
+List<DeclarationEdit> declarationEdits() => [
+  for (final MapEntry(key: form, value: text) in _forms.entries)
     for (final MapEntry(key: kind, value: edit) in _edits.entries)
       if (edit(text) case (final String before, final String after)
           when before != after)
         DeclarationEdit(form, kind, before, after),
   ..._cases,
 ];
+
+/// The part of [declarationEdits] for a test that runs with every change: all
+/// edits of the forms that once were missed, read by what missed them, and
+/// [drawn] of the others, always the same ones.
+List<DeclarationEdit> fewDeclarationEdits({int drawn = 20}) {
+  final Set<String> kept = {...formsWithMissedValue, ...formsWithMissedMove};
+  final few = <DeclarationEdit>[];
+  final others = <DeclarationEdit>[];
+  for (final DeclarationEdit edit in declarationEdits()) {
+    if (!kept.contains(edit.form)) {
+      others.add(edit);
+      continue;
+    }
+    few.add(
+      DeclarationEdit(
+        edit.form,
+        edit.kind,
+        edit.before,
+        edit.after,
+        part: edit.part,
+        reader: edit.reader,
+        readBy: _readersThatMissed,
+      ),
+    );
+  }
+  return [...few, ...(others..shuffle(Random(1))).take(drawn)];
+}
+
+/// The forms of which the analyzer's API signature leaves out an initializer
+/// that a constant elsewhere is made of (#1719).
+const formsWithMissedValue = {
+  'class const P(), no constructor, field',
+  'class const P(), no constructor, two fields',
+  'class const P(), no constructor, late field',
+  'class const P(), body, field',
+  'class const P(), assert, field',
+  'class const P.n(), no constructor, field',
+  'class const P([int a = 0]), no constructor, field',
+  'class const P([final int a = 0]), no constructor, field',
+  'mixin class const P(), no constructor, field',
+  'final class const P(), no constructor, field',
+  'class const P<T>(), no constructor, field',
+  'class /* c */ const P(), no constructor, field',
+  'field reads a parameter',
+  'abstract superclass',
+  'sealed superclass',
+  'generic field',
+  'record',
+  'part of an expression',
+};
+
+/// The forms with a constant that fails elsewhere, where the finding says at
+/// which offset of this library (#1731).
+const formsWithMissedMove = {
+  'field reads a parameter',
+  'part of an expression',
+  'argument of a redirecting constructor',
+  'below more lines',
+};
 
 /// What is read, the names it needs, and the text.
 const _readers = {
@@ -94,16 +159,23 @@ const _readers = {
   ('type', 'T'): 'T z() => 1;',
 };
 
+/// Those of [_readers] that missed an edit of a form in [formsWithMissedValue]
+/// or [formsWithMissedMove].
+const _readersThatMissed = {
+  'constant',
+  'generic constant',
+  'named constant',
+  'annotation',
+  'second class',
+};
+
 /// `@` is a constant expression, `#` the metadata that holds one.
-Map<String, String> _forms(bool all) => {
+final Map<String, String> _forms = {
   ..._whole,
-  for (final (int h, String head) in _heads.indexed)
+  for (final head in _heads)
     for (final MapEntry(key: name, value: constructor) in _constructors.entries)
       for (final MapEntry(key: kind, value: member) in _members.entries)
-        if (all ||
-            h == 0 && constructor.isEmpty ||
-            (h == 0 || constructor.isEmpty) && _fewMembers.contains(kind))
-          '$head, $name, $kind': '$head { $constructor $member }',
+        '$head, $name, $kind': '$head { $constructor $member }',
 };
 
 const _heads = [
@@ -143,8 +215,6 @@ const _members = {
   'getter body': 'Object get m => @;',
   'annotated method': '# void m() {}',
 };
-
-const _fewMembers = {'field', 'untyped field', 'static constant'};
 
 const _whole = {
   'default': 'class const P([Object a = @]);',

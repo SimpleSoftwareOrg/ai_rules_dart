@@ -22,20 +22,19 @@ import 'api_signatures.dart';
 import 'declaration_edits.dart';
 import 'lib/worker_timing.dart';
 
-/// Every form, not only one for each part of it, and each kind on its own.
+/// Every form and case, and each kind on its own: at night. A test that runs
+/// with every change has what [fewDeclarationEdits] gives.
 final bool _all = Platform.environment['DECLARATION_EDITS'] == 'all';
 
-/// How many steps a series has. Each writes a thousand files several times,
-/// which takes Windows many times as long.
-final int _steps = _all
-    ? 30
-    : Platform.isWindows
-    ? 4
-    : 9;
+/// How many steps a series has. The third is by a worker that starts from what
+/// another stored.
+final int _steps = _all ? 30 : 3;
 
 const _version = '3.13';
 
-final List<DeclarationEdit> _edits = declarationEdits(all: _all);
+final List<DeclarationEdit> _edits = _all
+    ? declarationEdits()
+    : fewDeclarationEdits();
 
 final Map<String, List<DeclarationEdit>> _byKind = {
   for (final kind in {for (final edit in _edits) edit.kind})
@@ -67,7 +66,7 @@ void main() {
         if (kind == 'value') {
           expect(
             _named(edits, gaps(_analyzerSignature)),
-            contains('class const P(), no constructor, field'),
+            containsAll(formsWithMissedValue),
           );
         }
       }, timeout: longTest);
@@ -85,7 +84,7 @@ void main() {
   });
 
   for (final own in [true, false]) {
-    for (final fine in [false, true]) {
+    for (final fine in [false, if (_all) true]) {
       final where = own ? 'of the package' : 'of a dependency';
       group('lint after an edit $where, fine: $fine,', () {
         setUp(() => slotInstanceForTesting = 0);
@@ -96,7 +95,7 @@ void main() {
           if (!_all && !_alwaysAlone.contains(kind)) continue;
           test(kind, () async {
             final readers = _Readers(kind, edits, own: own, fine: fine);
-            expect(await _missedInAnEdit(readers, kind), <String>{});
+            expect(await _missedInAnEdit(readers, kind), isEmpty);
           }, timeout: longTest);
         }
 
@@ -118,13 +117,26 @@ void main() {
                 own: own,
                 fine: fine,
               );
-              expect(await _missedInAnEdit(readers, kind, faulty: true), {
-                'edited',
-                'another worker',
-              });
+              final Map<String, Set<String>> missed = await _missedInAnEdit(
+                readers,
+                kind,
+                faulty: true,
+              );
+              expect(missed.keys, ['edited', 'another worker']);
+              for (final Set<String> forms in missed.values) {
+                expect(
+                  forms,
+                  containsAll(
+                    kind == 'value'
+                        ? formsWithMissedValue
+                        : formsWithMissedMove,
+                  ),
+                );
+              }
             }, timeout: longTest);
           }
 
+          if (!_all) return;
           test('a series', () async {
             expect(
               await _missedInASeries(own: own, fine: fine, faulty: true),
@@ -160,11 +172,11 @@ Future<bool> _writtenAgain(String kind, List<DeclarationEdit> edits) async {
   return base64.encode(now.sum) == base64.encode((await ask(after)).sum);
 }
 
-/// The steps after which a worker finds something else than a fresh run: an
-/// edit of all forms at once, and back, for a worker that kept what it had
-/// and for one that finds what another stored. A [faulty] worker is told the
-/// digests of before the edit.
-Future<Set<String>> _missedInAnEdit(
+/// The steps after which a worker finds something else than a fresh run, with
+/// the forms: an edit of all forms at once, and back, for a worker that kept
+/// what it had and for one that finds what another stored. A [faulty] worker is
+/// told the digests of before the edit.
+Future<Map<String, Set<String>>> _missedInAnEdit(
   _Readers readers,
   String kind, {
   bool faulty = false,
@@ -183,7 +195,7 @@ Future<Set<String>> _missedInAnEdit(
   } else {
     expect(seen, isNotEmpty);
   }
-  final missed = <String>{};
+  final missed = <String, Set<String>>{};
   Future<_Findings> check(
     AnalysisCache cache,
     String step, {
@@ -196,7 +208,7 @@ Future<Set<String>> _missedInAnEdit(
       edited ? after : before,
     );
     if (wrong.isNotEmpty) {
-      missed.add(step);
+      missed[step] = {for (final what in wrong) what.split(': ').first};
       printOnFailure('$step: $wrong\n${now.timing}');
     }
     return now;
@@ -236,7 +248,7 @@ Future<void> _close(AnalysisCache worker) async {
 }
 
 /// The kinds that a run without [_all] also tries on their own.
-const _alwaysAlone = {'value', 'private names', 'body or none', 'moved'};
+const _alwaysAlone = {'value', 'moved'};
 
 /// The kinds that change no finding, and those that change none of a library
 /// that reads a dependency. In a package, moved lines change some: where a
