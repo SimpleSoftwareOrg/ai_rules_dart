@@ -46,6 +46,13 @@ To run every hook without installing anything beyond Bazel:
 bazel run @multitool//tools/prek -- -C "$PWD" run --all-files
 ```
 
+## Before a push
+
+Commit, then run `./check` at the repository root. It runs what your changed files need of the hooks, the commit message
+policy, the ban-list lint, the lists of runnable targets, the documentation tests, format and lint of Dart files, and the
+small tests of the tools, and prints one line for each fault, with its cure. The pull request itself does not run all of
+these: some would stop your change only in the merge queue. `./check main` compares with another commit than `origin/main`.
+
 ## Changing the public API
 
 What is public, and how a public name is deprecated and removed, is in

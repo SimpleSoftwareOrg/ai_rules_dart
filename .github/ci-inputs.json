@@ -46,6 +46,8 @@
     [".github/release.json", "other ci"],
     [".github/release_token_test.py", "other ci"],
     [".github/large_blobs*", "other ci"],
+    ["check", "other ci"],
+    [".github/check*.py", "other ci"],
     [".github/macos_*", "other ci"],
     [".github/perf_gate_*", "other ci"],
     [".github/ci_scope_fixtures/**", "other ci"],

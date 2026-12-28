@@ -27,7 +27,8 @@
 # allowlist: every write is the entry's own leak, and target telemetry
 # (.dart-tool, .config/dart, ...) always fails.
 #
-# Usage: ./run_home_test.sh (runs from this directory)
+# Usage: ./run_home_test.sh [--registry] (runs from this directory). With --registry it only checks that
+#        every runnable target stands in registry.tsv or audit.tsv, which is what `check` asks.
 # Env:   BAZEL (default: `bazel --max_idle_secs=60`) — the Bazel binary;
 #        no startup flags are passed when $BAZEL is set.
 #        RUN_HOME_SCRATCH (default: e2e/run_home/.scratch/) — parent dir
@@ -141,8 +142,9 @@ check_enumeration() {
     'kind(test, @rules_flutter//dart/...)' \
     'kind(test, @rules_flutter//flutter/...)'; do
     one=""
-    if ! one="$("${BAZ[@]}" query "$q" 2>/dev/null)"; then
+    if ! one="$("${BAZ[@]}" query "$q" 2>"$SCRATCH/query.log")"; then
       fail "enumeration query failed: $q"
+      grep ERROR "$SCRATCH/query.log" >&2 || true
       missing=1
       continue
     fi
@@ -284,6 +286,10 @@ build_row() {
 main() {
   cd "$HERE"
   check_enumeration
+  if [[ "${1:-}" == --registry ]]; then
+    [[ -z "$FAILURES" ]] || exit 1
+    return
+  fi
   local label args policy mode hosts
   while IFS=$'\t' read -r label args policy mode _; do
     # `run:linux` runs the row on Linux only, and says so elsewhere.
