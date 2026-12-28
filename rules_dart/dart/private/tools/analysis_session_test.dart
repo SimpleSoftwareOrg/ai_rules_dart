@@ -38,7 +38,7 @@ import 'package:analyzer/src/dart/element/element.dart'
 import 'package:analyzer/src/fine/library_manifest.dart' show LibraryManifest;
 import 'package:analyzer/src/fine/manifest_id.dart'
     show ManifestIdTableBuilder, ManifestItemId;
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:path/path.dart' as p;
 import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:rules_dart_worker/worker_tool_fs.dart';
@@ -3906,13 +3906,15 @@ Uint8List _encodeWorkRequest(
   }
   for (final MapEntry<String, Uint8List> e in inputs.entries) {
     final Uint8List pathBytes = utf8.encode(e.key);
+    // As Bazel sends it: in hexadecimal digits.
+    final Uint8List digest = utf8.encode('${Digest(e.value)}');
     final nested = WorkerWriter()
       ..varint((1 << 3) | 2)
       ..varint(pathBytes.length)
       ..raw(pathBytes)
       ..varint((2 << 3) | 2)
-      ..varint(e.value.length)
-      ..raw(e.value);
+      ..varint(digest.length)
+      ..raw(digest);
     final Uint8List nestedBytes = nested.takeBytes();
     body
       ..varint((2 << 3) | 2)
