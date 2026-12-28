@@ -536,6 +536,7 @@ bzl_library(
         ":download",
         ":local_sdk",
         ":repo_metadata",
+        ":versions",
     ],
 )
 
@@ -2563,6 +2564,22 @@ bzl_library(
         "@rules_dart//dart/internal:ide_files",
     ],
 )
+
+# The engine jar `flutter_android_aar` hands out. An alias, so a build fetches only its own mode's.
+[
+    alias(
+        name = "android_engine_jar_" + arch,
+        actual = select({
+            ":profile": "@flutter_android_engine_%s_profile//:flutter.jar" % arch,
+            "//conditions:default": "@flutter_android_engine_%s//:flutter.jar" % arch,
+        }),
+        visibility = ["//visibility:public"],
+    )
+    for arch in [
+        "arm64",
+        "x64",
+    ]
+]
 
 alias(
     name = "ide_sky_engine",

@@ -1880,8 +1880,8 @@ A host app built by Bazel from its own pin carries the AAR with
 `flutter_android_app(aars = [":module_aar"])` and names the Flutter engine and its Java embedding in
 its Gradle file, so that they are in the pin; `e2e/aar_host` is such an app and runs on the emulator
 in its test. See "A Flutter module in a native app" in [docs/android-model.md](docs/android-model.md).
-The `engine_maven` output group still hands out the pinned release `flutter.jar` of the rules' own
-engine repository, for a host that is not built from a pin.
+The `engine_maven` output group hands out the pinned `flutter.jar` of the rules' own engine
+repository, the release or the profile one like the AAR, for a host that is not built from a pin.
 
 ### Linux
 

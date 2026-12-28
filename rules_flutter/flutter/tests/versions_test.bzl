@@ -130,10 +130,10 @@ def _downloaded_artifact_paths():
     for mode in modes:
         paths.append(ios_engine_artifact_path(mode))
     for android_arch in ["arm", "arm64", "x64"]:
-        # The engine jar is fetched for `flutter_android_aar` only, in release mode, and not for
-        # 32-bit ARM, which has the AOT compiler alone.
+        # The engine jar is fetched for `flutter_android_aar` only, and not for 32-bit ARM, which
+        # has the AOT compiler alone.
         if android_arch != "arm":
-            paths.append(android_engine_artifact_path(android_arch, "release"))
+            paths += [android_engine_artifact_path(android_arch, mode) for mode in ["profile", "release"]]
         for mode in ["profile", "release"]:
             for cross_host in ["darwin-x64", "linux-x64", "windows-x64"]:
                 paths.append(gen_snapshot_cross_artifact_path("android-" + android_arch, mode, cross_host))
@@ -186,6 +186,17 @@ def _artifact_sha256_returns_recorded_value_test_impl(ctx):
         ARTIFACT_CHECKSUMS[_LATEST]["linux-x64/artifacts.zip"],
         flutter_artifact_sha256(_LATEST, "linux-x64/artifacts.zip"),
     )
+    return unittest.end(env)
+
+def _optional_artifact_sha256_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        ARTIFACT_CHECKSUMS[_LATEST]["linux-x64/artifacts.zip"],
+        flutter_artifact_sha256(_LATEST, "linux-x64/artifacts.zip", required = False),
+    )
+    asserts.equals(env, "", flutter_artifact_sha256(_LATEST, "missing/artifact.zip", required = False))
+    asserts.equals(env, "", flutter_artifact_sha256("9.99.9", "linux-x64/artifacts.zip", required = False))
     return unittest.end(env)
 
 def _artifact_checksum_probe_impl(ctx):
@@ -346,6 +357,7 @@ _t8_test = unittest.make(_merge_empty_tags_test_impl)
 _t9_test = unittest.make(_merge_custom_version_test_impl)
 _t10_test = unittest.make(_merge_custom_urls_test_impl)
 _t12_test = unittest.make(_sdk_archives_recorded_for_all_versions_test_impl)
+_t13_test = unittest.make(_optional_artifact_sha256_test_impl)
 
 def _merge_probe_impl(ctx):
     merge_custom_versions([struct(
@@ -543,6 +555,7 @@ def versions_test_suite(name):
         _t10_test,
         _t11_test,
         _t12_test,
+        _t13_test,
     )
 
     native.test_suite(
