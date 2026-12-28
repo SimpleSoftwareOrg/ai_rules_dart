@@ -294,16 +294,28 @@ Files that run long themselves gain little: 8 % with 10 files of 1 s each.
   `exclude_tags`, `env` and `env_inherit`. A member with `args` or native code
   assets is refused, and so are members that differ in having a `dart_test.yaml`
   in `data`, or in which package a package name stands for.
-- The `data` of all members is staged together: a file that reads what only
-  another member declares passes in the group and fails on its own. Keep running
-  the members' own targets somewhere, such as a nightly job.
+- **A test in a group can pass although it fails alone.** The `data` of all
+  members is staged together, for example: a file that reads what only another
+  member declares passes in the group. Only a run of the members alone finds
+  this, and without that run nothing does. So do not use groups without it. Run
+  this every night, and a wrong pass lasts at most a day:
+
+  ```sh
+  bazel test $(bazel query 'labels(tests, kind("^dart_group_test rule$", //...))')
+  ```
+
 - `--debug` and coverage stay with the separate targets: `bazel run` the file's
   own target. A group writes no coverage.
 
 `//...` matches the group and its members, so it runs every file twice. Tag
 either `manual`. With the group `manual` and named by CI, `bazel test //...` on
-your machine runs the separate targets. With the members `manual`, as above,
-`bazel coverage //...` skips them.
+your machine runs the separate targets. With the members `manual`, as above:
+
+- `bazel coverage //...` skips them.
+- A new `dart_test` tagged `manual` runs nowhere until you add it to a group.
+- `dart_analyze` and `dart_format` of version 1.13.0 and older do not check
+  them, and nothing says so: list them in a `dart_analysis_test` there. Newer
+  versions check them through the group.
 
 ## Tests that fail only sometimes
 
