@@ -62,6 +62,11 @@ dart_test(
     data = [
         ":tools",
         "//docs:api/README.md",
+        # The rules above hold these in hidden attributes. A change of one, or of a file that it imports, has to run this test.
+        "//flutter/private/tools:desktop_export",
+        "//flutter/private/tools:flutter_dist",
+        "//flutter/private/tools:macos_notarize",
+        "//flutter/private/tools:symbols_upload",
     ],
     env = {
         "RULES": "$(rlocationpath //docs:api/README.md)",

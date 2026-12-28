@@ -607,6 +607,11 @@
   },
   "facts": {
     "@@ai_rules_flutter+//flutter:extensions.bzl%flutter": {
+      "pub.plan.v1/hosted/args/2.7.0/d0481093c50b1da8910eb0bb301626d4d8eb7284aa739614d2b394ee09e3ea04/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/args-2.7.0.tar.gz",
+        "deps": [],
+        "sdk": "^3.3.0"
+      },
       "pub.plan.v1/hosted/async/2.13.1/e2eb0491ba5ddb6177742d2da23904574082139b07c1e33b8503b9f46f3e1a37/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/async-2.13.1.tar.gz",
         "deps": [
@@ -690,6 +695,14 @@
       "pub.plan.v1/hosted/meta/1.19.0/307249ce4ff29d58a18e97f6345f539382eb9c9c29ecda628900f31de0443dd9/https://pub.dev": {
         "archive_url": "https://pub.dev/api/archives/meta-1.19.0.tar.gz",
         "deps": [],
+        "sdk": "^3.5.0"
+      },
+      "pub.plan.v1/hosted/native_stack_traces/0.7.3/12d2da106f2466c29983ff3dab24299550585c03950dde8068d6c17c07351c34/https://pub.dev": {
+        "archive_url": "https://pub.dev/api/archives/native_stack_traces-0.7.3.tar.gz",
+        "deps": [
+          "args",
+          "path"
+        ],
         "sdk": "^3.5.0"
       },
       "pub.plan.v1/hosted/native_toolchain_c/0.19.6/120b6fc66acd8a5ddeaeb1e59b78836bb3ec9919bd9d9dfb1e2401985710c2c0/https://pub.dev": {
