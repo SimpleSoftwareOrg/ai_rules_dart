@@ -106,9 +106,10 @@ FlutterKernelModuleInfo = provider(
 def module_deps_of(ctx):
     """The dependency Targets a program's debug modules come from.
 
-    `flutter_application` and `flutter_test` compile their modules on
+    `flutter_application` and a tracked `flutter_test` compile their modules on
     `module_deps`, `deps` on the edge of `app_modules_transition` or
-    `test_modules_transition`; every other program on `deps`.
+    `test_modules_transition`; an untracked `flutter_test` on
+    `untracked_module_deps`; every other program on `deps`.
 
     Args:
       ctx: The rule context.
@@ -116,7 +117,7 @@ def module_deps_of(ctx):
     Returns:
       The list of Targets.
     """
-    return getattr(ctx.attr, "module_deps", None) or ctx.attr.deps
+    return getattr(ctx.attr, "module_deps", None) or getattr(ctx.attr, "untracked_module_deps", None) or ctx.attr.deps
 
 # The debug build's constant registrant URI: `package:flutter/src/dart_plugin_registrant.dart` reads it,
 # and only a program with a registrant imports that library, so the SDK `flutter` module always carries it.
@@ -136,7 +137,7 @@ TRACK_WIDGET_CREATION_FLAG = "--track-widget-creation"
 _TRACK_ATTR = {"track_widget_creation": attr.bool(doc = "Whether the target tracks widget creation.", default = False)}
 _DEBUG_MODULES_ATTR = {
     "_debug_modules": attr.label(
-        doc = "The private debug_modules setting: true in the configuration debug modules compile in.",
+        doc = "The private debug_modules setting: false on the edges of an application that compiles no module.",
         default = Label("//flutter/private/settings:debug_modules"),
         providers = [BuildSettingInfo],
     ),
@@ -1727,17 +1728,23 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         ),
     ]
 
+def _compiles_debug_modules(ctx):
+    if is_debug_build(ctx):
+        return True
+
+    # lint-allow: flutter-build-mode the configuration of the modules, not the mode of a program
+    return ctx.var["COMPILATION_MODE"] == "fastbuild" and ctx.attr._debug_modules[BuildSettingInfo].value
+
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The aspect of an application, a tracked `flutter_test` and a Linux integration test (it takes
-    # `track_widget_creation`) compiles modules only in `-c dbg` or in the configuration a debug application and a
-    # tracked `flutter_test` share (`fastbuild` with `debug_modules`): a profile or release program compiles
-    # whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with the
+    # `track_widget_creation`) compiles modules only in a debug build or in the configuration a debug application
+    # and a tracked `flutter_test` share (`fastbuild`): a profile or release application turns `debug_modules` off
+    # and compiles whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with the
     # `flutter_kernel_module_aspect` outputs for a library both reach in one configuration.
     app = hasattr(ctx.attr, "track_widget_creation")
     tracked = getattr(ctx.attr, "track_widget_creation", False)
     embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
-    debug = not app or is_debug_build(ctx) or ctx.attr._debug_modules[BuildSettingInfo].value
-    if DartInfo not in target or not debug:
+    if DartInfo not in target or (app and not _compiles_debug_modules(ctx)):
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's

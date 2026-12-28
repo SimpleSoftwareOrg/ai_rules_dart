@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_flag")
 load(":xcode_installed.bzl", "xcode_installed")
 
 # True in the configuration of an iOS app that takes its CocoaPods plugins from a pinned model
@@ -24,14 +24,24 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# True in the configuration debug kernel modules compile in: the `module_deps` edge of a debug
-# `flutter_application` and of a tracked `flutter_test` (`app_modules_transition`,
-# `test_modules_transition`), both in `fastbuild`. `flutter_app_kernel_module_aspect` compiles modules
-# under it or in `-c dbg`, so a release application in `fastbuild` registers none. Nobody sets it on a
-# command line.
+# False on both dependency edges of a profile or release `flutter_application` (`app_modules_transition`,
+# `app_deps_transition`), which compiles no module. True everywhere else, so that the configuration of a plain
+# `bazel test` is the one a debug `flutter_application` and a tracked `flutter_test` compile their modules in
+# (`fastbuild`). `flutter_app_kernel_module_aspect` reads it. Nobody sets it on a command line.
 bool_flag(
     name = "debug_modules",
-    build_setting_default = False,
+    build_setting_default = True,
+    scope = "target",
+    visibility = ["//flutter:__subpackages__"],
+)
+
+# What `--ios_multi_cpus` was before a rule's transition set it (`flutter_ios_simulator_debug_app`), behind a first
+# item "was"; empty where no rule set it. The edge debug modules compile on sets the option back: a module does not
+# read it, and an option that differs from the command line's gives the modules an output folder of their own.
+# Nobody sets it on a command line.
+string_list_flag(
+    name = "ios_multi_cpus_was",
+    build_setting_default = [],
     scope = "target",
     visibility = ["//flutter:__subpackages__"],
 )

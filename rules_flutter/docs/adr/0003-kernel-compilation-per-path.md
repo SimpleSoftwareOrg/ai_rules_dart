@@ -137,20 +137,33 @@ configures its closure once.
 
 - **One module configuration (`fastbuild`).** `app_modules_transition` (when
   `compilation_mode` is `dbg`) and `test_modules_transition` both set
-  `compilation_mode = "fastbuild"`, `plugins_from_model = True`, and normalize
-  the module platform (`_module_platform`: host platform for Apple/Android,
-  `dynamic_mode = "default"` for Android), and set the private
-  `debug_modules` setting. `flutter_app_kernel_module_aspect` compiles modules
-  only under `debug_modules` or in `-c dbg`, so a `fastbuild` (release)
-  application registers none, as before.
-- **A second edge on a tracked `flutter_test`.** `_flutter_test_initializer`
-  sets `module_deps` to `deps` only when `track_widget_creation = True`;
-  `module_deps` has `test_modules_transition` and
-  `flutter_app_kernel_module_aspect`, and the entry module compiles with
-  `--track-widget-creation`. `deps` keeps `defines_transition` with
-  `flutter_kernel_module_aspect` and `LAYERING_CHECK_ASPECT`, so an untracked
-  test's build graph is unchanged, and a tracked test configures its closure
-  twice (once per edge) and compiles its modules on `module_deps` only.
+  `compilation_mode = "fastbuild"`, normalize the module platform
+  (`_module_platform`: host platform for Apple/Android, `dynamic_mode =
+  "default"` for Android), and set back what no module reads and an edge above
+  may have set (`vm_product`, `plugins_from_model`, and `ios_multi_cpus` where a
+  rule and not the command line set it). The
+  result is the configuration of a plain `bazel test`, with every setting at its
+  default: a tracked test's `deps` and `module_deps` are configured once, and
+  the debug application takes the modules from there. The mark is on the other
+  side: a profile or release application turns the private `debug_modules`
+  setting off on both of its edges, and `flutter_app_kernel_module_aspect` then
+  registers no module.
+- **Native code of plugins.** In that configuration the module edge analyses the
+  native libraries of plugins for the host, which it did not before, and builds
+  none of them. On a Mac that includes every plugin's macOS side, so analysis of
+  a side that cannot be built passes (`flutter_apple_plugin_refused`), and
+  without Xcode there is none (`macos_without_xcode`).
+- **An edge of its own for the modules of a `flutter_test`.**
+  `_flutter_test_initializer` sets one of two attributes to `deps`:
+  `module_deps` when `track_widget_creation = True`, with
+  `test_modules_transition` and `flutter_app_kernel_module_aspect` (the entry
+  module then compiles with `--track-widget-creation`), else
+  `untracked_module_deps`, with `defines_transition` and
+  `flutter_kernel_module_aspect`. The other one stays empty: both aspects over
+  one closure would analyse every module twice, on each build that configures
+  the workspace again. `deps` has `defines_transition` and
+  `LAYERING_CHECK_ASPECT`. A tracked test configures its closure twice (once
+  per edge) only where the two edges differ: under `-c dbg`, for example.
 - **Sharing and isolation.** A tracked `flutter_test` without `defines` shares every
   dependency `.kmod` and `.koutline` action with a debug `flutter_application`
   (including flavored or define-bearing applications when
@@ -170,6 +183,4 @@ Rejected: Bazel's experimental output-path mapping, because it is experimental
 and would leave `flutter_test` untracked.
 
 Tradeoffs: a tracked test sees widget creation locations in widget error texts
-(matching stock `flutter test`), which is why it is opt-in in 1.x; and a
-tracked test configures its closure twice, once on `deps` and once on
-`module_deps`.
+(matching stock `flutter test`), which is why it is opt-in in 1.x.

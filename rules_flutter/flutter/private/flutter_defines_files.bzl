@@ -289,6 +289,47 @@ _APPLE_PLATFORM_OPTIONS = {
     "//command_line_option:macos_minimum_os": None,
     "//command_line_option:minimum_os_version": None,
 }
+
+# What no debug module reads and an edge above may have set: `dart_test` turns `vm_product` off for its own modules,
+# and an app with a pinned model turns `plugins_from_model` on.
+_PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
+_UNREAD_BY_MODULES = {
+    str(Label("@rules_dart//dart/private:vm_product")): True,
+    _PLUGINS_FROM_MODEL: False,
+}
+
+IOS_MULTI_CPUS = "//command_line_option:ios_multi_cpus"
+IOS_MULTI_CPUS_WAS = str(Label("//flutter/private/settings:ios_multi_cpus_was"))
+_WAS = "was"
+
+def ios_multi_cpus_set(settings, cpus):
+    """The settings of a transition that builds an iOS app for `cpus`, whatever the command line says.
+
+    Args:
+      settings: The incoming settings, with `IOS_MULTI_CPUS` and `IOS_MULTI_CPUS_WAS`.
+      cpus: The new value of `--ios_multi_cpus`.
+
+    Returns:
+      A dict of both settings, from which `ios_multi_cpus_restored` finds the old value.
+    """
+    return {
+        IOS_MULTI_CPUS: cpus,
+        IOS_MULTI_CPUS_WAS: settings[IOS_MULTI_CPUS_WAS] or [_WAS] + settings[IOS_MULTI_CPUS],
+    }
+
+def ios_multi_cpus_restored(settings):
+    """The settings of the edge debug modules compile on: `--ios_multi_cpus` as the command line has it.
+
+    Args:
+      settings: The incoming settings, with `IOS_MULTI_CPUS` and `IOS_MULTI_CPUS_WAS`.
+
+    Returns:
+      A dict of both settings.
+    """
+    was = settings[IOS_MULTI_CPUS_WAS]
+    return {IOS_MULTI_CPUS: was[1:] if was else settings[IOS_MULTI_CPUS], IOS_MULTI_CPUS_WAS: []}
+
+_IOS_CPUS = [IOS_MULTI_CPUS, IOS_MULTI_CPUS_WAS]
 _HOST_PLATFORM = "//command_line_option:host_platform"
 _HOST_CPU = "//command_line_option:host_cpu"
 
@@ -323,19 +364,23 @@ def _module_platform(settings):
     return neutral
 
 _SHARE = str(Label("//flutter:share_flavour_modules"))
-_PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
 _DEBUG_MODULES = str(Label("//flutter/private/settings:debug_modules"))
 
-# The one compilation mode debug modules compile in, for applications and tests: a module's bytes do not depend on
-# the mode, its output path does. `fastbuild` is what `bazel test` uses, so a test's closure is configured once.
-# `debug_modules` tells this configuration from a `fastbuild` (release) application's, which compiles no module.
-_MODULE_MODE = {_MODE: "fastbuild", _DEBUG_MODULES: True}
+# The one configuration debug modules compile in, for applications and tests: the one of a plain `bazel test`, with
+# every setting at its default, so that a test's closure is configured once and the app takes the test's modules. A
+# module's bytes do not depend on the mode, its output path does. What is special carries the mark: a profile or
+# release application, which compiles no module, turns `debug_modules` off on both of its edges.
+_MODULE_CONFIGURATION = _UNREAD_BY_MODULES | {_MODE: "fastbuild", _DEBUG_MODULES: True}
+
+def _no_modules(settings):
+    return {_DEBUG_MODULES: _is_debug(settings), HOOK_LINKING_SETTING: not _is_debug(settings)}
 
 def _app_modules_impl(settings, attr):
     if not _is_debug(settings):
-        return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE], _PLUGINS_FROM_MODEL: settings[_PLUGINS_FROM_MODEL], _DEBUG_MODULES: False, HOOK_LINKING_SETTING: True}
+        kept = {k: settings[k] for k in [_MODE] + _IOS_CPUS + _UNREAD_BY_MODULES.keys()}
+        return executable_defines_settings() | _platform_unchanged(settings) | kept | _no_modules(settings)
     base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
-    return base | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True, HOOK_LINKING_SETTING: False}
+    return base | _module_platform(settings) | ios_multi_cpus_restored(settings) | _MODULE_CONFIGURATION | {HOOK_LINKING_SETTING: False}
 
 # `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile in
 # `fastbuild` (shared with `flutter_test`) without the app's defines, flavor and `dart_defines`, so every flavour
@@ -343,25 +388,25 @@ def _app_modules_impl(settings, attr):
 # `//flutter:share_flavour_modules` false they are the configuration of the closure, and every module compiles with
 # them. An Apple app's platform is replaced by the host platform, so the iOS, iOS simulator and macOS apps share
 # every module; an Android app's platform likewise, and its `dynamic_mode = "off"` is reset to `"default"`, so the
-# split APKs' three ABIs share modules with each other and with host desktop builds. Debug module compiles also force
-# `plugins_from_model = True` so pure Dart module graphs never analyze native host plugin libraries (e.g. macOS
-# unbuildable stand-ins on an iOS app). In profile and release no module compiles, and the edge keeps the
-# configuration of `deps`.
+# split APKs' three ABIs share modules with each other and with host desktop builds. The edge analyses the plugins'
+# native libraries for the host, as a test's `deps` do, and builds none of them: on a Mac a macOS side that cannot be
+# built must therefore not fail its analysis (`flutter_apple_plugin_refused`, `macos_without_xcode`). In profile and
+# release no module compiles, and the edge keeps the configuration of `deps`.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES, HOOK_LINKING_SETTING] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _IOS_CPUS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES, HOOK_LINKING_SETTING] + _IOS_CPUS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
 )
 
 def _test_modules_impl(settings, attr):
-    return _target_settings(attr) | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True}
+    return _target_settings(attr) | _module_platform(settings) | ios_multi_cpus_restored(settings) | _MODULE_CONFIGURATION
 
 # `flutter_test.module_deps`, set only on a tracked test: the configuration of a debug application's modules, with
 # the test's own `defines`, so the test's modules are the application's.
 test_modules_transition = transition(
     implementation = _test_modules_impl,
-    inputs = [_PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU] + _IOS_CPUS + _APPLE_PLATFORM_OPTIONS.keys(),
+    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES] + _IOS_CPUS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {
@@ -394,14 +439,14 @@ def fixes_up_flavour(ctx):
     return bool(own_dart_env(ctx.attr.defines, effective_flavor(ctx) or "")) or dart_defines != None
 
 def _no_defines_impl(settings, _attr):
-    return executable_defines_settings() | {HOOK_LINKING_SETTING: not _is_debug(settings)}
+    return executable_defines_settings() | _no_modules(settings)
 
 # `flutter_application.deps`: everything but the debug modules (native code, plugins, assets, the layering
 # check), which reads no Dart environment, so every flavour of an app shares it.
 app_deps_transition = transition(
     implementation = _no_defines_impl,
     inputs = [_MODE, _FASTBUILD_MODE],
-    outputs = _SETTINGS + [HOOK_LINKING_SETTING],
+    outputs = _SETTINGS + [HOOK_LINKING_SETTING, _DEBUG_MODULES],
 )
 
 def _defines_impl(_settings, attr):

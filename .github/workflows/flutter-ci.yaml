@@ -1314,7 +1314,7 @@ jobs:
           - leg: gradle models 1
             shard: android-models-1
             folders: e2e/android_plugins
-            commands: list_debug_release test_debug_release
+            commands: list_debug_release test_debug_release mac_without_xcode
             timeout: 40
           - leg: gradle models 7
             shard: android-models-1

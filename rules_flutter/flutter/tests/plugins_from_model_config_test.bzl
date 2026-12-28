@@ -23,6 +23,7 @@ load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo")
 load("//flutter:defs.bzl", "flutter_application", "flutter_plugin", "flutter_pub_packages")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo", "FlutterInfo", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
+load("//flutter/private:flutter_apple_plugin_refused.bzl", "flutter_apple_plugin_refused")
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition")
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_model_application")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_kernel_module_aspect")
@@ -268,14 +269,6 @@ def _fake_windows_plugin_lib_impl(_ctx):
 
 _fake_windows_plugin_lib = rule(implementation = _fake_windows_plugin_lib_impl)
 
-def _failing_plugin_lib_impl(ctx):
-    fail(ctx.attr.message)
-
-_failing_plugin_lib = rule(
-    implementation = _failing_plugin_lib_impl,
-    attrs = {"message": attr.string(mandatory = True)},
-)
-
 def _exec_and_model_test_impl(ctx):
     """Checks exec tools share one configuration while target & pub_packages select()s behave properly."""
     env = analysistest.begin(ctx)
@@ -449,14 +442,14 @@ _pub_packages_host_probe = rule(
 )
 
 def _ios_debug_macos_host_test_impl(ctx):
-    """Checks iOS `-c dbg` on a macOS host keeps iOS apple_libs while suppressing unbuildable macOS in module_deps."""
+    """Checks iOS `-c dbg` on a macOS host keeps the iOS apple_libs, and its modules analyse beside a macOS side that cannot be built."""
     env = analysistest.begin(ctx)
     probe = analysistest.target_under_test(env)[_ProbeInfo]
     plugin_label = str(Label("//flutter/tests:_pfm_unbuildable_macos_plugin"))
     asserts.equals(env, ctx.attr.expected_deps_model, probe.deps_entries[plugin_label].plugins_from_model)
     asserts.equals(env, ("_pfm_apple_ios_lib",), probe.deps_entries[plugin_label].apple_libs)
-    asserts.true(env, probe.module_entries[plugin_label].plugins_from_model, "debug module_deps must force plugins_from_model=True")
-    asserts.equals(env, (), probe.module_entries[plugin_label].apple_libs)
+    asserts.false(env, probe.module_entries[plugin_label].plugins_from_model, "debug modules compile in the configuration of a plain `bazel test`")
+    asserts.equals(env, ("_pfm_unbuildable_macos",), probe.module_entries[plugin_label].apple_libs)
     return analysistest.end(env)
 
 _ios_debug_macos_host_test = analysistest.make(
@@ -478,21 +471,6 @@ _ios_mixed_model_macos_host_test = analysistest.make(
         "//command_line_option:host_platform": str(Label("//flutter/platforms:macos_arm64")),
         "//command_line_option:platforms": str(Label("@apple_support//platforms:ios_arm64")),
         _PLUGINS_FROM_MODEL: True,
-    },
-)
-
-def _real_macos_unbuildable_fails_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "unbuildable on macOS")
-    return analysistest.end(env)
-
-_real_macos_unbuildable_fails_test = analysistest.make(
-    _real_macos_unbuildable_fails_test_impl,
-    expect_failure = True,
-    config_settings = {
-        "//command_line_option:compilation_mode": "dbg",
-        "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
-        _PLUGINS_FROM_MODEL: False,
     },
 )
 
@@ -630,9 +608,11 @@ def plugins_from_model_config_test_suite(name):
         size = "small",
     )
 
-    _failing_plugin_lib(
+    flutter_apple_plugin_refused(
         name = "_pfm_unbuildable_macos",
         message = "unbuildable on macOS",
+        platform = "macos",
+        plugin = "pfm_unbuildable_macos_plugin",
         tags = ["manual"],
     )
     flutter_plugin(
@@ -669,11 +649,6 @@ def plugins_from_model_config_test_suite(name):
         expected_deps_model = True,
         size = "small",
     )
-    _real_macos_unbuildable_fails_test(
-        name = name + "_real_macos_unbuildable_fails",
-        target_under_test = ":_pfm_unbuildable_macos_plugin",
-        size = "small",
-    )
 
     native.test_suite(
         name = name,
@@ -685,6 +660,5 @@ def plugins_from_model_config_test_suite(name):
             ":" + name + "_pub_packages_macos_exec",
             ":" + name + "_ios_debug_macos_host",
             ":" + name + "_ios_mixed_model_macos_host",
-            ":" + name + "_real_macos_unbuildable_fails",
         ],
     )
