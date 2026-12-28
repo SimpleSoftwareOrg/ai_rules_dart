@@ -124,6 +124,9 @@ const _cards = 40;
 /// A worker that [stores] finds again after a restart what it kept. Another one
 /// must not.
 ///
+/// Without [restarts], one process serves the whole series: some faults show
+/// only after a long life.
+///
 /// A failing series is run again without some of its steps, to report a short
 /// one, until [shorten] is over.
 Future<void> sameAsFresh({
@@ -133,6 +136,7 @@ Future<void> sameAsFresh({
   int steps = _cards,
   int atLeast = 3,
   bool stores = false,
+  bool restarts = true,
   Duration shorten = const Duration(minutes: 1),
 }) async {
   final random = Random(seed);
@@ -149,11 +153,21 @@ Future<void> sameAsFresh({
   }
   var series = <_Step>[
     for (final Event event in events.take(steps))
-      (seed: random.nextInt(1 << 32), event: event),
+      (
+        seed: random.nextInt(1 << 32),
+        event: event == Event.restart && !restarts ? Event.none : event,
+      ),
   ];
 
   final counts = _Counts();
-  _Difference? found = await _run(start, edits, series, counts, stores);
+  _Difference? found = await _run(
+    start,
+    edits,
+    series,
+    counts,
+    stores: stores,
+    restarts: restarts,
+  );
   if (found == null) {
     final String? little = counts.tooLittle(atLeast);
     if (little == null) return;
@@ -172,7 +186,8 @@ Future<void> sameAsFresh({
         edits,
         less,
         _Counts(),
-        stores,
+        stores: stores,
+        restarts: restarts,
       );
       if (still == null) {
         at += size;
@@ -229,9 +244,10 @@ Future<_Difference?> _run(
   Future<KeptWorker> Function() start,
   Edits Function() edits,
   List<_Step> series,
-  _Counts counts,
-  bool stores,
-) async {
+  _Counts counts, {
+  required bool stores,
+  required bool restarts,
+}) async {
   final KeptWorker worker = await start();
   final steps = <String>['first request'];
   var length = 0;
@@ -273,7 +289,8 @@ Future<_Difference?> _run(
             event = Event.none;
             break;
           }
-          final int first = random.nextInt(3);
+          final int drawn = random.nextInt(3);
+          final int first = drawn == 1 && !restarts ? 2 : drawn;
           if (first == 0) await worker.idle();
           if (first == 1) await worker.restart();
           if (first < 2) {

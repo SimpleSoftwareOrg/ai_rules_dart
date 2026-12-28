@@ -30,8 +30,12 @@ final class LinkEdits implements Edits {
     for (var m = 0; m < 8; m++) {
       final int count = switch (m) {
         > 5 => 1,
-        // One each of the large ones would all fit into a small cache.
-        > 2 when large > 1 => 3,
+        // All it needs beside is skipped in its part, so that only the lengths
+        // of its own kernels decide which one the part is made for.
+        1 => 3,
+        // With one each of the large ones all would fit into a small cache, with
+        // three each all would be thrown out of it before they are used again.
+        > 2 when large > 1 => 2,
         _ => 1 + random.nextInt(3),
       };
       for (var k = 0; k < count; k++) {
@@ -63,7 +67,7 @@ final class LinkEdits implements Edits {
 
   /// The modules that have one file for all kernels, those whose keys the base
   /// has, and those whose keys the part has.
-  final Set<int> _bundled = {1, 4};
+  final Set<int> _bundled = {2, 4};
   final Set<int> _inBase = {0, 1};
   final Set<int> _inPart = {2};
 
@@ -83,9 +87,12 @@ final class LinkEdits implements Edits {
   String _kind = 'program';
   int _target = 7;
 
-  /// Of three lengths, so that some move what comes after them in a bundle.
-  static String _text(Random random) =>
-      '${random.nextInt(1 << 32)};'.padRight(12 + 4 * random.nextInt(3), '.');
+  /// Of three lengths, so that some move what comes after them in a bundle, and
+  /// so far apart that they decide which kernel a shared part is made for.
+  String _text(Random random) => '${random.nextInt(1 << 32)};'.padRight(
+    (large > 1 ? const [12, 16, 20] : const [12, 20, 300])[random.nextInt(3)],
+    '.',
+  );
 
   static void _toggle<T>(Set<T> set, T value) =>
       set.contains(value) ? set.remove(value) : set.add(value);
@@ -207,6 +214,12 @@ final class LinkEdits implements Edits {
       case 8 || 9 when _kind == 'delta' || _kind == 'split':
         _toggle(_kind == 'delta' ? _inBase : _inPart, random.nextInt(4));
         what = 'base $_inBase, part $_inPart';
+      // Their lengths decide what the part of a library holds.
+      case 8 || 9 when _kind == 'part':
+        final Map<String, _Kernel> own = _modules[_target];
+        final String name = own.keys.elementAt(random.nextInt(own.length));
+        own[name]!.text = _text(random);
+        what = 'm$_target/$name has a new text';
       case 10 when const {'program', 'delta', 'split'}.contains(_kind):
         final String file =
             {'delta': 'base', 'split': 'part'}[_kind] ?? 'platform';

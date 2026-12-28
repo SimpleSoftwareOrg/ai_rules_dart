@@ -87,6 +87,7 @@ void main(List<String> arguments) {
     KeptWorker Function(KeptWorker worker)? as,
     void Function(String line)? onTiming,
     bool inSandbox = false,
+    bool restarts = true,
   }) => sameAsFresh(
     start: () async {
       final KeptWorker worker = await ProcessWorker.start(
@@ -102,6 +103,7 @@ void main(List<String> arguments) {
     edits: () => LinkEdits([seed], large: large),
     seed: seed,
     steps: steps,
+    restarts: restarts,
   );
 
   /// The kernels of three modules take 0.2 to 0.4 MB each, and the worker may
@@ -130,6 +132,9 @@ void main(List<String> arguments) {
       test('seed $seed, in a sandbox', () {
         return run(seed, steps: 1600, inSandbox: true);
       });
+      test('seed $seed, one long life', () {
+        return run(seed, steps: 400, restarts: false);
+      });
       test('seed $seed, with room for few kernels', () {
         return runCrowded(seed, steps: 400);
       });
@@ -141,15 +146,15 @@ void main(List<String> arguments) {
     return;
   }
 
-  // Together they find each of 21 planted faults, most of them all three: what
+  // Together they find each of 23 planted faults, most of them all three: what
   // is served without a look at its digest or kept without a look at whether it
   // is what Bazel saw, also only right after a pause, a restart or a failure.
-  for (final seed in const [1, 4, 11]) {
+  for (final seed in const [2, 6, 12]) {
     test('seed $seed', () => run(seed));
   }
 
   // There a late file can look older than the request.
-  for (final seed in const [1, 4]) {
+  for (final seed in const [3, 6]) {
     test('seed $seed, in a sandbox', () => run(seed, inSandbox: true));
   }
 

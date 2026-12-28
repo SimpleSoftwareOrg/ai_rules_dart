@@ -40,7 +40,7 @@ dart_test(
     data = [":requests"],
     env = {"KEPT_STATE": "night"},
     main = "link_kept_state_test.dart",
-    shard_count = 4,
+    shard_count = 5,
     tags = ["manual"],
     deps = [
         "//dart/private/late_read:late_read_driver",

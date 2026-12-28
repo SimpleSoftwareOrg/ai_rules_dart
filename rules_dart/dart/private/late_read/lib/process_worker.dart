@@ -17,7 +17,6 @@ final class ProcessWorker implements KeptWorker {
     this._pause,
     this._onTiming,
     this._inSandbox,
-    this._process,
   );
 
   /// Starts the program of [action], with the [flags] beside those of the rule.
@@ -38,31 +37,24 @@ final class ProcessWorker implements KeptWorker {
     bool inSandbox = false,
   }) async {
     final replay = Replay(action, flags: flags, inSandbox: inSandbox);
-    return ProcessWorker._(
-      replay,
-      servedIn,
-      realPause,
-      onTiming,
-      inSandbox,
-      await _start(replay, realPause),
-    );
+    return ProcessWorker._(replay, servedIn, realPause, onTiming, inSandbox);
   }
 
-  static Future<WorkerProcess> _start(Replay replay, Duration? realPause) =>
-      WorkerProcess.start(
-        replay,
-        replay.flags,
-        environment: {
-          if (realPause == null) 'RULES_DART_WORKER_IDLE_MS': '250',
-        },
-      );
+  Future<WorkerProcess> _start() => WorkerProcess.start(
+    _replay,
+    _replay.flags,
+    environment: {if (_pause == null) 'RULES_DART_WORKER_IDLE_MS': '250'},
+  );
 
   final Replay _replay;
   final RegExp _servedIn;
   final Duration? _pause;
   final void Function(String line)? _onTiming;
   final bool _inSandbox;
-  WorkerProcess _process;
+
+  /// Null until its first request. A file that is late for that one may have
+  /// been saved before the program was up.
+  WorkerProcess? _process;
 
   /// The inputs in the execution root.
   Map<String, String> _saved = const {};
@@ -76,9 +68,10 @@ final class ProcessWorker implements KeptWorker {
     _save(request.files, seen?.files ?? request.files, looksOld: looksOld);
     // The time of a file's last change of any kind cannot be set.
     if (looksOld) await Future<void>.delayed(const Duration(milliseconds: 60));
-    _process.log.clear();
-    final Answer answer = await _answer(_process, request, seen ?? request);
-    final String line = await _process.logged(': timing ');
+    final WorkerProcess process = _process ??= await _start();
+    process.log.clear();
+    final Answer answer = await _answer(process, request, seen ?? request);
+    final String line = await process.logged(': timing ');
     _onTiming?.call(line);
     served = _servedOf(line);
     return answer;
@@ -164,19 +157,19 @@ final class ProcessWorker implements KeptWorker {
     if (_pause case final Duration pause) {
       await Future<void>.delayed(pause);
     } else {
-      await _process.logged('worker: idle step');
+      await _process!.logged('worker: idle step');
     }
   }
 
   @override
   Future<void> restart() async {
-    await _process.close();
-    _process = await _start(_replay, _pause);
+    await _process?.close();
+    _process = null;
   }
 
   @override
   Future<void> close() async {
-    await _process.kill();
+    await _process?.kill();
     _replay.root.deleteSync(recursive: true);
   }
 }
