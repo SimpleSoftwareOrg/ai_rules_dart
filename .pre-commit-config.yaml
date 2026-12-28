@@ -509,6 +509,12 @@ repos:
         language: system
         files: ^(docs/android_outputs_doc_test\.py|rules_flutter/(README\.md|docs/android-model\.md|flutter/private/android_model/(extension|rules|targets)\.bzl|flutter/private/android_model/tools/Sign\.java|e2e/hello_world/BUILD\.bazel))$
         pass_filenames: false
+      - id: apple-executable-name-test
+        name: names that break an Apple signature, against all of Unicode (6 s)
+        entry: python3 -I rules_flutter/flutter/tests/apple_executable_name_test.py
+        language: system
+        files: ^rules_flutter/flutter/(private/apple_executable_name\.bzl|tests/apple_executable_name_test\.py)$
+        pass_filenames: false
       - id: cli-parity-test
         name: cli-parity.md agent blocks against CI e2e specs
         entry: python3 -I docs/cli_parity_test.py

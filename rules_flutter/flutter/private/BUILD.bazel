@@ -272,6 +272,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "apple_executable_name",
+    srcs = ["apple_executable_name.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+)
+
+bzl_library(
     name = "apple_pin",
     srcs = ["apple_pin.bzl"],
     visibility = ["//flutter:__subpackages__"],
@@ -2123,6 +2129,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_executable_name",
         ":apple_runner_sources",
         ":apple_symbols",
         ":asset_catalog",
@@ -2214,6 +2221,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_executable_name",
         ":apple_runner_sources",
         ":apple_symbols",
         ":asset_catalog",
