@@ -112,6 +112,8 @@ Hardened Runtime flag, a non-adhoc signature, and a secure timestamp. Uses only
 `--keychain-profile` (from `xcrun notarytool store-credentials`); no passwords,
 Apple IDs, or API keys are accepted as attributes, flags, or action env vars.
 
+A debug app is refused when the command runs: `bazel test //...` stays green.
+
 Pass `--dry-run` to run all pre-upload `codesign` checks and print the exact
 `ditto`, `notarytool`, and `stapler` commands without uploading.
 

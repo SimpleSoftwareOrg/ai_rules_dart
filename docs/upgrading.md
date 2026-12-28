@@ -82,6 +82,22 @@ In a rule that has the app, read `ctx.attr.app[FlutterApplicationInfo].mode`: `"
 attrs = {...} | FLUTTER_KERNEL_COMPILE_ATTRS,
 ```
 
+### Unreleased: Commands that ship an app refuse a debug build, and an AAR is always a release (rules_flutter)
+
+**Who is affected:** scripts that run `flutter_macos_notarize` or `flutter_symbols_upload` with `-c dbg`,
+and builds of a `flutter_android_aar` with `-c dbg`.
+
+**Before / after:** the two commands took a debug app; now they stop and name the command with `-c opt`.
+`flutter_android_aar` failed with `-c dbg`; now it builds the release AAR whatever `-c` says, or the profile
+AAR with `--@rules_flutter//flutter:profile`. An Android app that takes an AAR through `aars` gets one of its
+own mode: profile for a `profile` variant, release for any other. Before, a release app built with the profile
+setting carried a profile AAR, which its engine cannot start.
+
+With `--@rules_flutter//flutter:fastbuild_mode=debug`, `flutter_dist` and `flutter_desktop_export` refuse an
+app that was built without `-c`, and an app for a real iPhone does not build without it.
+
+**What to do:** run the commands with `-c opt`.
+
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
 
 **Who is affected:** workspaces that apply the `dart_analyze` aspect and have a `dart_test_group` or a

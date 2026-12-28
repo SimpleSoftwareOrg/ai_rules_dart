@@ -41,7 +41,9 @@ BuildModeInfo = provider(
     doc = "Flutter's build mode in the configuration of the target that provides it.",
     fields = {
         "bazel_mode": "str: Bazel's `-c`, for messages.",
+        "debug_by_default": "bool: whether this is a debug build with neither `-c` nor `//flutter:fastbuild_mode` named.",
         "mode": "str: `\"debug\"`, `\"profile\"` or `\"release\"`.",
+        "plain_debug": "bool: whether this is a debug build without `-c`.",
         "profile_without_opt": "bool: whether `//flutter:profile` is set without `-c opt`, which an application refuses.",
     },
 )
@@ -51,11 +53,15 @@ def _flutter_build_mode_impl(ctx):
 
     # lint-allow: flutter-build-mode the one reader for rules and for `select()`
     compilation_mode = ctx.var["COMPILATION_MODE"]
-    mode = build_mode(compilation_mode, profile, ctx.attr._fastbuild_mode[BuildSettingInfo].value)
+    fastbuild_mode = ctx.attr._fastbuild_mode[BuildSettingInfo].value
+    mode = build_mode(compilation_mode, profile, fastbuild_mode)
+    plain_debug = compilation_mode == "fastbuild" and mode == "debug"
     return [
         BuildModeInfo(
             bazel_mode = compilation_mode,
+            debug_by_default = plain_debug and not fastbuild_mode,
             mode = mode,
+            plain_debug = plain_debug,
             profile_without_opt = profile and compilation_mode != "opt",
         ),
         config_common.FeatureFlagInfo(value = mode),

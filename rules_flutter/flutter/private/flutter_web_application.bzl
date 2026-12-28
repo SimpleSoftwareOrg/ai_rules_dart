@@ -44,6 +44,7 @@ load(
     "resolve_flutter_sdk_info",
     "sdk_dart_defines",
 )
+load("//flutter/private:debug_guard.bzl", "print_debug_notice")
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
@@ -594,6 +595,7 @@ def _flutter_web_bundle_impl(ctx):
     # the same way the native kernel path switches on COMPILATION_MODE.
     mode = web_build_mode(ctx)
     is_debug = mode == "debug"
+    print_debug_notice(ctx, mode)
     shake_icons = ctx.attr.tree_shake_icons and not is_debug
     shake_from_kernel = flutter_sdk_info.line.icon_tree_shaker == "const_finder"
 

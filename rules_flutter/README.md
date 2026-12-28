@@ -474,6 +474,24 @@ Some targets do not exist in debug. With the setting they fail in a plain build 
 | A `flutter_android_aar` | The same |
 | `$(rootpath :web)` of a `flutter_web_app` | `$(rootpaths :web)`: a debug web app is several files, a release one is one folder. A script that needs the folder needs a release: `-c opt` |
 
+So that no debug app goes out by accident:
+
+- `flutter_macos_notarize` and `flutter_symbols_upload` refuse a debug app when they run.
+- `flutter_dist` and `flutter_desktop_export` refuse one that was built without `-c`. With `-c dbg` they take it.
+- An app for a real iPhone fails to build without `-c`: iOS closes a debug app that is started from the home screen.
+- `flutter_android_aar` and `flutter_ios_xcframeworks` are release builds whatever `-c` says.
+
+A rule that is not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web folder) cannot know. Guard such a target:
+
+```starlark
+target_compatible_with = select({
+    "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+}),
+```
+
+`//...` then leaves it out of a debug build, and asking for it by name without `-c opt` fails.
+
 ### Building an app on purpose
 
 A release build compiles the whole app at once, again after every edit of any of its files. A debug build compiles only the packages that changed (a web app is compiled whole there too, but once instead of twice). So ask for the one you need:
@@ -1853,8 +1871,9 @@ flutter_android_aar(
 | `android_abi` | `"arm64-v8a"` (default) or `"x86_64"`. An unknown ABI fails analysis naming `android_abi`. |
 
 `<name>.aar` holds `jni/<abi>/libapp.so` (the AOT-compiled Dart library for `android_abi`),
-`assets/flutter_assets/`, `AndroidManifest.xml`, an empty `classes.jar` and an empty `R.txt`. Only
-release and profile builds: a debug build fails analysis.
+`assets/flutter_assets/`, `AndroidManifest.xml`, an empty `classes.jar` and an empty `R.txt`. It is
+a release build whatever `-c` says, or a profile build with `--@rules_flutter//flutter:profile`; there is no
+debug AAR. So `bazel build //...` compiles the module ahead of time: tag the target `manual` to leave it out.
 
 A host app built by Bazel from its own pin carries the AAR with
 `flutter_android_app(aars = [":module_aar"])` and names the Flutter engine and its Java embedding in

@@ -11,7 +11,9 @@ including its AOT compile and any FFI or native deps, always builds for the matc
 """
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "PLATFORM_CONSTRAINT_ATTRS", "android_elf_machine_for_abi", "android_platform_for_abi")
+load("//flutter/private:debug_guard.bzl", "print_debug_notice")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
@@ -301,6 +303,7 @@ def _flutter_android_bundle_impl(ctx):
     """Bundles Flutter compilation outputs for Android packaging."""
     app_info = ctx.attr.application[FlutterApplicationInfo]
     _check_variant_flavor(ctx, app_info)
+    print_debug_notice(ctx, app_info.mode)
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
     pinned = getattr(ctx.attr, "engine_revision", "")
     if pinned and flutter_sdk_info.engine_revision and pinned != flutter_sdk_info.engine_revision:
@@ -422,7 +425,7 @@ _ANDROID_BUNDLE_COMMON_ATTRS = {
         doc = "Function-transition allowlist the rule's platform transition requires.",
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
     ),
-} | PLATFORM_CONSTRAINT_ATTRS
+} | PLATFORM_CONSTRAINT_ATTRS | BUILD_MODE_ATTR
 
 _ANDROID_BUNDLE_INTERNAL_ATTRS = {
     "engine_revision": attr.string(

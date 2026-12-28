@@ -12,6 +12,7 @@ load("@rules_dart//dart:providers.bzl", "DartInfo")
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "MODULAR_KERNEL_ATTRS")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "KERNEL_COMPILE_ATTRS", "PLATFORM_CONSTRAINT_ATTRS", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
+load("//flutter/private:debug_guard.bzl", "print_debug_notice")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
 load("//flutter/private:flutter_defines_files.bzl", "debug_defines_transition")
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
@@ -76,7 +77,9 @@ def _flutter_aot_target_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
     min_os_version = resolve_deprecated_attr(ctx, "minimum_os_version", "min_os_version", "flutter_aot_target")
 
-    is_debug = flutter_build_mode(ctx) == "debug"
+    mode = flutter_build_mode(ctx)
+    is_debug = mode == "debug"
+    print_debug_notice(ctx, mode)
 
     _check_aot_cross_compile(flutter_sdk_info, is_debug)
 

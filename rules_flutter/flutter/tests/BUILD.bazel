@@ -52,6 +52,7 @@ load(":common_test.bzl", "common_test_suite")
 load(":compile_api_test.bzl", "compile_api_test_suite")
 load(":cpp_client_wrapper_test.bzl", "cpp_client_wrapper_test_suite")
 load(":custom_kernel_defines_test.bzl", "custom_kernel_defines_test_suite")
+load(":debug_guard_test.bzl", "debug_guard_test_suite")
 load(":debug_modular_app_test.bzl", "debug_modular_app_test_suite")
 load(":define_flagfiles_test.bzl", "define_flagfiles_test_suite")
 load(":defines_config_test.bzl", "defines_config_test_suite")
@@ -230,6 +231,8 @@ action_inputs_test_suite(name = "action_inputs_test")
 application_info_test_suite(name = "application_info_test")
 
 build_mode_test_suite(name = "build_mode_test")
+
+debug_guard_test_suite(name = "debug_guard_test")
 
 build_version_defines_test_suite(name = "build_version_defines_test")
 

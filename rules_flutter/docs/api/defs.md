@@ -178,6 +178,8 @@ Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) 
 
 Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.
 
+A debug app that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when the command runs: it would go to `build/.../debug`, and an installer that reads the release folder would pack an older app. `-c dbg` exports it.
+
 ### Attributes
 
 | Attribute | Type | Mandatory | Default | Description |
@@ -482,6 +484,9 @@ Each output is copied to `<out>/<app>-<key>-<mode>-<version>_<number>.<ext>`
 (with `+` replaced by `_`). Directory outputs (such as Linux, Windows, or
 Web bundles) are copied as writable folders with symlinks resolved and
 executable bits preserved. Writes `manifest.json` and `SHA256SUMS`.
+
+A debug output that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when `dist` runs; with
+`-c dbg` it is copied, with `debug` in its name.
 
 Targets whose platform cannot be built on the current host (decided from
 `HOST_CONSTRAINTS` rather than `select()`) are omitted from the build graph
