@@ -66,10 +66,7 @@ dart_binary(
     name = "stage_desktop",
     package_name = "flutter_dev",
     main = "tool/stage_desktop.dart",
-    deps = [
-        ":lib",
-        "@rules_dart//dart/internal:ide_path",
-    ],
+    deps = [":lib"],
 )
 
 _NOT_WINDOWS = select({

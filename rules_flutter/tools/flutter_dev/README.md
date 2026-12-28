@@ -109,13 +109,17 @@ there. Its own options:
      that
      seed kernel as `assets/flutter_assets/kernel_blob.bin`. `flutter_dev` passes `<app>_seed.apk`
      to `--use-application-binary` and the same seed `.dill` to `--initialize-from-dill`.
-   - On Linux and Windows desktop, `flutter_dev run` stages a launch directory under
-     `.dart_tool/flutter_dev/launch/<process id>/` that copies the executable (so `/proc/self/exe`
-     and `$ORIGIN/lib` resolve inside the launch directory instead of `bazel-bin/`), links the
-     bundle's `lib/` and `data/` entries, and points `data/flutter_assets/kernel_blob.bin` at
-     `.dart_tool/flutter_dev/seed.dill` (on Windows a copy, as the engine takes no link there).
-     Passing that executable to `--use-application-binary` lets the app start directly with
-     `file:` URIs from `seed.dill`.
+   - On Linux and Windows desktop, `flutter_dev run` starts the app from a folder of its own,
+     `.dart_tool/flutter_dev/launch/<process id>/`, where `data/flutter_assets/kernel_blob.bin` is
+     `.dart_tool/flutter_dev/seed.dill`, so the app starts directly with `file:` URIs. On Linux the
+     folder has a copy of the executable (so `/proc/self/exe` and `$ORIGIN/lib` resolve inside it)
+     and links to the rest.
+
+   On Windows an app always starts from such a folder, also without the seed, and the folder is a
+   copy of the whole app, as big as the app (80 to 100 MB for a small debug app). Windows does not
+   delete files that a running program has open, so while an app from `bazel-bin/` runs, the next
+   build fails. `flutter_dev` deletes the folder when the session ends. If it was itself ended hard,
+   or the app still runs, the next session of the project deletes it once the app is closed.
 
    Elsewhere (iOS, macOS, `attach`, or when the seed cannot be used), once the app has started `flutter_dev` asks the stock tool for one hot restart (unless `--bazel-no-restart` or
    `--no-hot` is passed). The app starts with the kernel Bazel compiled, whose library URIs no
