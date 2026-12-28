@@ -47,7 +47,7 @@ class Check:
         return os.path.join(self.logs, re.sub(r"\W+", "-", name) + ".log")
 
     def serve(self, workspace):
-        """One Bazel server at a time: three of them with their workers are too much for a machine with 16 GB."""
+        """One Bazel server at a time: each of them and its workers keep their memory after the command."""
         if self.server and self.server != workspace:
             subprocess.run(["bazel", "shutdown"], cwd=os.path.join(ROOT, self.server), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.server = workspace
