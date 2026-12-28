@@ -25,12 +25,19 @@ for attempt in 1 2 3; do
   if [ "$attempt" -eq 3 ]; then exit 1; fi
   sleep 5
 done
-xvfb-run -a -s "-screen 0 1280x800x24" "$bin/agent_e2e" \
-  --cwd=e2e/stock_dev_loop \
-  --device=linux \
-  --target=//:app_linux \
-  --flutter-dev="$bin/flutter_dev" \
-  --flutter="$flutter" \
-  --flutter-version="$ver" \
-  --start-timeout=600 \
-  --rpc-timeout=120
+# The app as it is; then one with a flavor and a version that is not the pubspec's, which it must read at every step.
+# The second gets a define of its own, so the stock tool compiles the whole app, the framework's constants too, and
+# restarts it after the launch: from Bazel's kernel the constants keep the values that Bazel gave them. Both apps are
+# debug builds.
+for app in "//:app_linux" "//:app_linux_flavored --expect-env=dev/7.8.9/42 -- --dart-define=DEV_LOOP=1"; do
+  # shellcheck disable=SC2086 # a target and its options
+  xvfb-run -a -s "-screen 0 1280x800x24" "$bin/agent_e2e" \
+    --cwd=e2e/stock_dev_loop \
+    --device=linux \
+    --flutter-dev="$bin/flutter_dev" \
+    --flutter="$flutter" \
+    --flutter-version="$ver" \
+    --start-timeout=600 \
+    --rpc-timeout=120 \
+    --target=$app
+done
