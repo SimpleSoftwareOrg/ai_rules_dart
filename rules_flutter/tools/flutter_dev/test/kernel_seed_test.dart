@@ -11,7 +11,7 @@ Uint8List _rebase(
   Uint8List c, {
   String? Function(String uri)? mapUri,
   Uint8List? Function(String uri)? sourceOf,
-  bool Function(String uri)? dropSource,
+  bool Function(String uri, Uint8List text)? dropSource,
   SeedStats? stats,
 }) {
   final b = BytesBuilder();
@@ -151,7 +151,8 @@ void main() {
       _rebase(
         c,
         mapUri: _app,
-        dropSource: (String uri) => uri.endsWith('dart_plugin_registrant.dart'),
+        dropSource: (String uri, _) =>
+            uri.endsWith('dart_plugin_registrant.dart'),
         sourceOf: (String uri) {
           asked.add(uri);
           return utf8.encode('replacement');
