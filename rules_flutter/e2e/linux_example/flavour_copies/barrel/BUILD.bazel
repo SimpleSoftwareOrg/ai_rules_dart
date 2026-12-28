@@ -1,0 +1,10 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Re-exports `package:flutter`.
+flutter_library(
+    name = "barrel",
+    package_name = "barrel",
+    srcs = ["lib/barrel.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)

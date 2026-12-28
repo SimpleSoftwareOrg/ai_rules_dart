@@ -36,6 +36,9 @@ whether it becomes the default.
    `package:flutter` and merged cycles without `path` members). When such a package changes version or commit, every
    dependant that reads its outline reruns because the whole outline decides instead of per-library digests. Workspace
    libraries, `path` packages and overridden packages with a BUILD file of their own keep their digests.
+   A debug application's modules still say per library what they used of such a package, in their environment record
+   (`module_env.dart`), so its flavour or version, which changes a constant of `package:flutter`, copies the modules that
+   do not use that constant.
 2. **Declaring less, soundly: closed outlines.** Built and measured below. Rejected shapes are listed after it.
 3. **Gates:** byte identity, an edit that must rebuild a dependent, the deletion of a used symbol, and an empty or unknown
    list meaning "all inputs used" are covered (see "Checked").

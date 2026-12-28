@@ -1,0 +1,10 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Reads `appFlavor`.
+flutter_library(
+    name = "direct",
+    package_name = "direct",
+    srcs = ["lib/direct.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)

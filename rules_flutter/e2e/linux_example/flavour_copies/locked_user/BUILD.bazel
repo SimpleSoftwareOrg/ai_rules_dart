@@ -1,0 +1,13 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Uses the library of `locked` that reads nothing of the environment.
+flutter_library(
+    name = "locked_user",
+    package_name = "locked_user",
+    srcs = ["lib/locked_user.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//flavour_copies/locked",
+        "@deps//:flutter",
+    ],
+)

@@ -1,0 +1,10 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Uses `package:flutter`, but nothing of it that reads the environment.
+flutter_library(
+    name = "plain",
+    package_name = "plain",
+    srcs = ["lib/plain.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)
