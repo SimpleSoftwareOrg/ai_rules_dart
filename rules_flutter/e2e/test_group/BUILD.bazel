@@ -48,8 +48,20 @@ _DEPS = [
         "mixed_unit_after",
         "dirty_all",
         "probe_state",
+        "lint_finding",
     ]
 ]
+
+# `dart analyze` and `dart format` each have a finding in a member that no pattern matches.
+flutter_test_group(
+    name = "g_lint",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        ":t_lint_finding",
+        ":t_ok_a",
+    ],
+)
 
 # Two tests with the same helper in `srcs`.
 [
