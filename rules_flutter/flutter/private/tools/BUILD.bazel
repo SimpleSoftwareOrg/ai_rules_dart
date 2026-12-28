@@ -913,6 +913,19 @@ _NOT_WINDOWS = [
     deps = ["@tool_deps//:test"] + extra_deps,
 ) for name, (tool, extra_deps) in _UNIT_TESTS.items()]
 
+dart_test(
+    name = "desktop_launcher_bat_test",
+    size = "small",
+    data = [":desktop_launcher.bat.tpl"],
+    env = {"DESKTOP_LAUNCHER_BAT": "$(rlocationpath :desktop_launcher.bat.tpl)"},
+    main = "test/desktop_launcher_bat_test.dart",
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
 # Pins the bytes `android_bundle`, `kernel_filter` and `macho_edit` write as
 # native executables to what their kernel builds wrote for the same input.
 dart_test(

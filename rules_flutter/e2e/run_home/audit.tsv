@@ -75,6 +75,7 @@
 @rules_flutter//flutter/private/tools:copy_local_file_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:dart_test_yaml_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:defines_files_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:desktop_launcher_bat_test	Dart unit test that starts the Windows launcher with a copy of cmd.exe; no CLI spawn
 @rules_flutter//flutter/private/tools:desktop_export_test	Dart unit test over temp dirs; no CLI spawn
 @rules_flutter//flutter/private/tools:app_archive_test	Dart unit test over temp dirs; no CLI spawn
 @rules_flutter//flutter/private/tools:zip_unpack_test	Dart unit test over temp dirs; no CLI spawn

@@ -369,7 +369,9 @@ void main() {
         'export_refused_',
       );
       addTearDown(() => workspace.deleteSync(recursive: true));
-      final bundle = Directory('${workspace.path}/bundle')..createSync();
+      final bundle = Directory(
+        '${workspace.path}${Platform.pathSeparator}bundle',
+      )..createSync();
       File('${bundle.path}/my_app').writeAsStringSync('debug');
       expect(
         () => executeExport(

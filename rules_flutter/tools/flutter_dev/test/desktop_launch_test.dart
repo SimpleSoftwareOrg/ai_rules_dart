@@ -9,12 +9,14 @@ void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('desktop_launch_test'));
   tearDown(() {
-    Process.runSync(
-      'chmod',
-      <String>['-R', 'u+w', tmp.path],
-      environment: Platform.environment,
-      includeParentEnvironment: false,
-    );
+    if (!Platform.isWindows) {
+      Process.runSync(
+        'chmod',
+        <String>['-R', 'u+w', tmp.path],
+        environment: Platform.environment,
+        includeParentEnvironment: false,
+      );
+    }
     tmp.deleteSync(recursive: true);
   });
 
@@ -146,6 +148,7 @@ void main() {
         reason: 'Bazel bundle output must never be modified',
       );
     },
+    testOn: '!windows',
   );
 
   test('rebuilds cleanly on every launch without serving stale files', () {
@@ -198,7 +201,7 @@ void main() {
       File(p.join(launchRoot, 'data', 'stale_data')).existsSync(),
       isFalse,
     );
-  });
+  }, testOn: '!windows');
 
   test(
     'each session has its own launch directory and cleans up ended sessions',
@@ -255,6 +258,7 @@ void main() {
         isFalse,
       );
     },
+    testOn: '!windows',
   );
 
   test('stages Windows .exe bundle layout with DLLs and kernel_blob.bin -> seed.dill', () {
@@ -285,17 +289,66 @@ void main() {
       FileSystemEntity.typeSync(staged!, followLinks: false),
       FileSystemEntityType.file,
     );
-    expect(
-      Link(p.join(launchRoot, 'flutter_windows.dll')).targetSync(),
-      p.join(tmp.path, 'win', 'app_win', 'flutter_windows.dll'),
+    final String dll = p.join(launchRoot, 'flutter_windows.dll');
+    final String kernel = p.join(
+      launchRoot,
+      'data',
+      'flutter_assets',
+      'kernel_blob.bin',
     );
-    expect(
-      Link(
-        p.join(launchRoot, 'data', 'flutter_assets', 'kernel_blob.bin'),
-      ).targetSync(),
-      seed.path,
-    );
+    expect(File(dll).readAsStringSync(), 'win-dll');
+    expect(File(kernel).readAsStringSync(), 'seed-win');
+    if (Platform.isWindows) {
+      // The engine does not start from a link.
+      expect(
+        FileSystemEntity.typeSync(kernel, followLinks: false),
+        FileSystemEntityType.file,
+      );
+    } else {
+      expect(
+        Link(dll).targetSync(),
+        p.join(tmp.path, 'win', 'app_win', 'flutter_windows.dll'),
+      );
+      expect(Link(kernel).targetSync(), seed.path);
+    }
   });
+
+  test('Windows: the launch folder of an ended session goes', () async {
+    final String project = p.join(tmp.path, 'project');
+    final File seed = writeFile('project/seed.dill', 'seed');
+    final File exe = writeFile('win/app/app.exe', 'exe');
+    final String assets = p.join('win', 'app', 'data', 'flutter_assets');
+    writeFile(p.join(assets, 'kernel_blob.bin'), 'kernel');
+    writeFile(p.join(assets, 'fonts', 'font.ttf'), 'font');
+    final Process running = await Process.start('ping', [
+      '-n',
+      '60',
+      '127.0.0.1',
+    ]);
+    addTearDown(running.kill);
+    final Process ended = await Process.start('cmd', ['/c', 'exit']);
+    await ended.exitCode;
+
+    String stage([int? session]) => stageDesktopLaunch(
+      exe.path,
+      project,
+      seed: seed.path,
+      session: session,
+    )!;
+    final String other = stage(running.pid);
+    final String gone = stage(ended.pid);
+    final String own = stage();
+    expect(File(own).existsSync(), isTrue);
+    expect(File(other).existsSync(), isTrue);
+    expect(Directory(p.dirname(gone)).existsSync(), isFalse);
+    expect(
+      File(
+        p.join(tmp.path, assets, 'fonts', 'font.ttf'),
+      ).existsSync(),
+      isTrue,
+      reason: 'the app that the folder linked to stays',
+    );
+  }, testOn: 'windows');
 
   test(
     'returns null for non-desktop bundles, bare executables, or missing seed',
@@ -354,5 +407,6 @@ void main() {
         isFalse,
       );
     },
+    testOn: '!windows',
   );
 }

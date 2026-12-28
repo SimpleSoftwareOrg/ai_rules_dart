@@ -236,7 +236,7 @@
       "E2E (hello_world, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/hello_world", "flutter:tools"]},
       "E2E (hello_world android, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/hello_world", "flutter:tools"]},
       "E2E (hello_world lockfile, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/hello_world", "flutter:tools"]},
-      "E2E (windows_example, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/codegen", "flutter:e2e/plugin_example", "flutter:e2e/windows_example", "flutter:tools"]},
+      "E2E (windows_example, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/codegen", "flutter:e2e/plugin_example", "flutter:e2e/windows_example", "flutter:tests", "flutter:tools"]},
       "E2E (build_hooks, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/build_hooks", "flutter:tools"]},
       "E2E (version_all, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/version_all", "flutter:e2e/windows_example", "flutter:tools"]},
       "E2E (other_line, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/other_line", "flutter:tools"]},
