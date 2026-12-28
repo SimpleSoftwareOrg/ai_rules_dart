@@ -434,7 +434,7 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 
 Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions), and for [time and memory](#building-an-app-on-purpose).
 
-In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. Tests, profile, and release builds are unaffected. The kernel of a test holds no source text of the packages it depends on, since each test process would load it: a failed `assert` in one of them names file, line and column, and `'<optimized out>'` in place of its condition. In a test with `track_widget_creation = True`, `--@rules_flutter//flutter:embed_test_sources` puts the text in, for one run or in `.bazelrc` (experimental); each test then loads the source text of everything it links. The asserts of `package:flutter` do not quote their condition either way where tests start from a snapshot (Linux and macOS).
+In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. `flutter_test`, profile, and release builds are unaffected; a Linux `flutter_integration_test` under `-c dbg` is built as an application and follows the setting. The kernel of a `flutter_test` holds no source text of the packages it depends on, since each test process would load it: a failed `assert` in one of them names file, line and column, and `'<optimized out>'` in place of its condition. In a test with `track_widget_creation = True`, `--@rules_flutter//flutter:embed_test_sources` puts the text in, for one run or in `.bazelrc` (experimental); each test then loads the source text of everything it links. The asserts of `package:flutter` do not quote their condition either way where tests start from a snapshot (Linux and macOS, unless `test_snapshot=false`). A debugger lacks the same text: see [Debugging a test](#debugging-a-test).
 
 A debug `flutter_application` (`-c dbg`) compiles its kernel modules in the `fastbuild` configuration, the one `bazel test` uses. A `flutter_test` with `track_widget_creation = True` compiles the same modules (tracked, as stock `flutter test` does), so `bazel test` and `bazel build -c dbg` share one set of compiled modules, unless the test sets `defines` of its own (see ADR 0003). By default a `flutter_test` is untracked and compiles its own modules, as in 1.1, which the application does not share; a tracked test configures its dependencies once more for the shared modules.
 
@@ -2687,6 +2687,12 @@ In VS Code, add an attach configuration to `.vscode/launch.json` and paste the p
 ```
 
 Set breakpoints in `lib/` or the test file, start the configuration, and resume when the debugger attaches. In IntelliJ and Android Studio, choose **Run -> Attach to Process** (or **Attach to Dart VM**) and enter the same URI in the Dart VM Service field, set breakpoints, then resume the isolate.
+
+The debugger reads the source of a package from the test's kernel, which holds only the test's own files: a frame in one of your packages or one from pub shows an empty document, with the right file and line in the stack. In a test with `track_widget_creation = True`, this puts the source in (experimental):
+
+```sh
+bazel run //:widget_test --@rules_flutter//flutter:embed_test_sources -- --debug
+```
 
 Do not set `DART_VM_OPTIONS`: the Flutter test VM reads it and fails with `Unrecognized flags: ...` instead of starting the test. Use `--debug` instead.
 
