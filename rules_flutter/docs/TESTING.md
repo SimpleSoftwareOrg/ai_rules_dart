@@ -121,9 +121,13 @@ The end-to-end check needs a device and the stock tool of the rules' Flutter rel
 (`flutter_dev` refuses another). `agent_e2e` copies `e2e/stock_dev_loop` into a temporary
 directory, starts it with `flutter_dev run --machine`, and verifies: first frame built, every
 `ext.rules_flutter.*` command of the debug agent, Dart edit + hot reload keeping widget state,
-`.arb` edit visible after hot reload, VM service breakpoint binding to a line, hot restart resetting
-state, Dart syntax error injection + recovery reload, and clean exit with zero orphan child
-processes. Nightly CI wires this automatically in `.github/workflows/flutter-full.yaml`
+`.arb` edit visible after hot reload, a debugger over the VM service (the source text of every
+loaded script is its file's; a breakpoint that is hit, and the line shown there; the lines of the
+stack; an expression evaluated in the frame; a step; coverage) in the program as built and again
+after the reloads, hot restart resetting state, Dart syntax error injection + recovery reload, and
+clean exit with zero orphan child processes. The Linux run is also a job of
+`.github/workflows/flutter-ci.yaml` (`dev-loop-linux`) on pushes to main that change what it reads.
+Nightly CI wires this automatically in `.github/workflows/flutter-full.yaml`
 (`e2e-hot-reload-linux`, `e2e-hot-reload-android`, `e2e-hot-reload-ios`—which boots an iOS
 simulator via `ios_simulator_boot.dart` when `--device=ios-simulator` is passed—and
 `e2e-hot-reload-macos`; live macOS CI runs await un-drafting). It prints a JSON report, tails the
