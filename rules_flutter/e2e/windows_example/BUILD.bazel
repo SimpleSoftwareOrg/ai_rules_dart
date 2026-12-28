@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_desktop_export", "flutter_library")
 load(
     "@rules_flutter//flutter:windows.bzl",
     "flutter_windows_app",
@@ -247,4 +247,11 @@ flutter_library(
     deps = [
         "@deps//:flutter",
     ],
+)
+
+# `bazel run //:export_windows` copies the app to build/, where packaging tools look.
+flutter_desktop_export(
+    name = "export_windows",
+    app = ":app",
+    tags = ["manual"],
 )

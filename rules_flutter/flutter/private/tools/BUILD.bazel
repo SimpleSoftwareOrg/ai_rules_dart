@@ -130,8 +130,6 @@ exports_files(
 # Launcher templates expanded by Linux and Windows bundle rules for `bazel run`.
 exports_files(
     [
-        "desktop_export_launcher.bat.tpl",
-        "desktop_export_launcher.sh.tpl",
         "desktop_launcher.bat.tpl",
         "desktop_launcher.sh.tpl",
     ],

@@ -863,7 +863,8 @@ List<String> _exportZipArchive({
 
 Future<void> main(List<String> args) async {
   String? configPath;
-  String? configRlocation;
+  final String? configRlocation =
+      Platform.environment['FLUTTER_DESKTOP_EXPORT_CONFIG'];
   String? cliDest;
   var dryRun = false;
 
@@ -871,8 +872,6 @@ Future<void> main(List<String> args) async {
     final String arg = args[i];
     if (arg == '--config' && i + 1 < args.length) {
       configPath = args[++i];
-    } else if (arg == '--config-rlocation' && i + 1 < args.length) {
-      configRlocation = args[++i];
     } else if (arg == '--dest' && i + 1 < args.length) {
       cliDest = args[++i];
     } else if (arg.startsWith('--dest=')) {
