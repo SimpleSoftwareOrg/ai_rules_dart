@@ -214,6 +214,7 @@ A single `flutter_test` does not change.
 
   A file that needs a binding class of its own: create it in `flutter_test_config.dart`.
 - Or take the file out of the group.
+- A group also refuses members that differ in `language_version`, or where only some state one: set the same on all.
 
 ### Unreleased: Which rules of your own see a debug build without `-c` (rules_flutter)
 
