@@ -139,13 +139,13 @@ commands:
       test_xml_contains:
         - 'name="test/custom_gold_test.dart" tests="1" failures="0" errors="0"'
         - 'name="test/default_gold_check_test.dart" tests="1" failures="0" errors="0"'
-  - name: comparator, mocks and fonts of flutter_test_config stay in every file
+  - name: comparator and fonts of flutter_test_config stay in every file
     os: [linux, macos]
     run: bazel test --test_output=errors //cfg_gold:g_cfg_gold
     expect:
       test_xml_contains:
-        - 'name="cfg_gold/test/cfg_gold_a_test.dart" tests="2" failures="0" errors="0"'
-        - 'name="cfg_gold/test/cfg_gold_b_test.dart" tests="2" failures="0" errors="0"'
+        - 'name="cfg_gold/test/cfg_gold_a_test.dart" tests="1" failures="0" errors="0"'
+        - 'name="cfg_gold/test/cfg_gold_b_test.dart" tests="1" failures="0" errors="0"'
   - name: failing setUpAll marks file as run without incomplete error
     os: [linux, macos]
     run: bazel test --test_output=all //:g_setupall_fail
@@ -220,56 +220,102 @@ commands:
       test_xml_contains:
         - 'name="test/dirty_all_test.dart" tests="2" failures="0" errors="0"'
         - 'name="test/probe_state_test.dart" tests="2" failures="0" errors="0"'
-  - name: mock channels of one file do not reach the next, and those of main() reach only their own file
-    os: [linux, macos]
-    run: bazel test --test_output=errors //:g_mocks //:g_mocks_reverse
-    min_tests_executed: 2
-    expect:
-      test_xml_contains:
-        - 'name="test/mock_leaves_test.dart" tests="2" failures="0" errors="0"'
-        - 'name="test/mock_finds_test.dart" tests="2" failures="0" errors="0"'
   - name: a file that loads a font fails by name in a group without a binding
     os: [linux, macos]
-    run: bazel test --test_output=all //:g_font
+    run: bazel test --test_output=all //:g_font_plain
     expect:
       non_zero: true
       test_log_contains:
         - "test/font_load_test.dart loads a font"
       test_xml_contains:
+        - 'name="test/font_load_test.dart" tests="2" failures="0" errors="1"'
         - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0"'
-  - name: a file that loads a font fails by name in a group with a binding
+  - name: a file that loads a font without awaiting it fails by name in a group with a binding
     os: [linux, macos]
     run: bazel test --test_output=all //:g_font_widget
     expect:
       non_zero: true
       test_log_contains:
-        - "test/font_load_test.dart loads a font"
+        - "test/font_unawaited_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_unawaited_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/clean_test.dart" tests="1" failures="0" errors="0"'
+  - name: the last file that loads a font fails by name too
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_last
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_unawaited_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_unawaited_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/clean_test.dart" tests="1" failures="0" errors="0"'
+  - name: a font that arrives while a later file runs is filed under the file that asked for it
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_late
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_late_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_late_test.dart" tests="1" failures="0" errors="1"'
+        - 'name="test/slow_ok_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: a font that main() loads fails by name
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_in_main
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_in_main_test.dart loads a font"
   - name: a test that creates a binding fails by name in a group without one
     os: [linux, macos]
     run: bazel test --test_output=all //:g_plain_binding
     expect:
       non_zero: true
       test_log_contains:
-        - "test/plain_binding_test.dart creates a widget binding"
-  - name: a main() that creates a binding is refused by name in a group without one
+        - "a test of test/plain_binding_test.dart creates a widget binding"
+      test_xml_contains:
+        - 'name="test/plain_binding_test.dart" tests="2" failures="0" errors="1"'
+  - name: a file with a binding class of its own is refused by name
     os: [linux, macos]
-    run: bazel test --test_output=all //:g_main_binding
+    run: bazel test --test_output=all //:g_live_binding
     expect:
       non_zero: true
       test_log_contains:
-        - "test/clean_test.dart creates a widget binding"
-  - name: a group without widget tests must say which binding its files find
+        - "test/live_binding_test.dart creates a widget binding of another class"
+  - name: a file with a binding class of its own is refused by name after another binding
     os: [linux, macos]
-    run: bazel test --test_output=all //:g_unclear_binding
+    run: bazel test --test_output=all //:g_live_binding_second
     expect:
       non_zero: true
       test_log_contains:
-        - 'Set `binding = "none"`'
-  - name: the file that needs a binding and creates none fails alone
+        - "test/live_binding_test.dart creates a widget binding of another class"
+  - name: the first file that uses services before its binding fails as it does alone
     os: [linux, macos]
-    run: bazel test --test_output=errors //:t_plain_needs_binding
+    run: bazel test --test_output=all //:g_services_before_binding
     expect:
       non_zero: true
-  - name: a group that says it wants a binding has one
+      test_log_contains:
+        - "Binding has not yet been initialized"
+        - "test/services_before_binding_test.dart"
+  - name: every file runs alone and in groups of three kinds, in two orders
     os: [linux, macos]
-    run: bazel test --test_output=errors //:g_widget_binding
+    run: bazel test --keep_going --build_event_json_file=events.json //:compare
+    expect:
+      non_zero: true
+  - name: compare finds the same results, but for the files of known.yaml
+    os: [linux, macos]
+    run: bazel run @rules_flutter//tools/compare_test_groups -- events.json --known=known.yaml
+    expect:
+      output_contains:
+        - "in 10 group(s): as alone or as known"
+  - name: compare without known.yaml is red and names the files that only pass in a group
+    os: [linux, macos]
+    run: bazel run @rules_flutter//tools/compare_test_groups -- events.json
+    expect:
+      non_zero: true
+      output_contains:
+        - "passes_only_in_group: test/mock_forgets_test.dart"
+        - "passes_only_in_group: test/plain_needs_binding_test.dart"
+        - "passes_only_in_group: test/services_before_binding_test.dart"
+        - "differs_in_group: test/font_load_test.dart"

@@ -265,9 +265,9 @@ def flutter_test_group(name, **kwargs):
 
     Args:
       name: The target's name.
-      **kwargs: `tests`, the `flutter_test` targets, `binding` (`"none"` for
-        files without a widget binding), and common test attributes (`size`,
-        `timeout`, `flaky`, `tags`). There is no `shard_count`.
+      **kwargs: `tests`, the `flutter_test` targets, and common test
+        attributes (`size`, `timeout`, `flaky`, `tags`). There is no
+        `shard_count`.
     """
     tests = kwargs.get("tests")
     pkg = native.package_name()

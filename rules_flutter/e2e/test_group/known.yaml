@@ -1,0 +1,12 @@
+# Files with another result in a group than alone, and why that is accepted. Only the run
+# alone finds the first kind: Dart and Flutter cannot reset or show what these files share.
+passes_only_in_group:
+  test/mixed_unit_before_test.dart: forgets the binding, which a widget file makes
+  test/mixed_unit_after_test.dart: forgets the binding, which a widget file makes
+  test/plain_needs_binding_test.dart: forgets the binding, which a widget file makes
+  test/services_before_binding_test.dart: forgets the binding, which a widget file makes
+  test/mock_forgets_test.dart: forgets a mock, which an earlier file sets
+differs_in_group:
+  test/font_load_test.dart: refused by name, because Flutter cannot unload a font
+  test/plain_http_a_test.dart: the binding of a widget file answers 400
+  test/plain_http_b_test.dart: the binding of a widget file answers 400

@@ -204,21 +204,10 @@ def _bootstrap_has_reset_and_gotchas_impl(ctx):
     # Shared flutter_test_config.dart wraps _runGroupMain.
     asserts.true(env, "import 'org-dartlang-app:///test/flutter_test_config.dart' as test_config;" in out)
     asserts.true(env, "test_config.testExecutable(_runGroupMain)" in out)
-    return unittest.end(env)
 
-def _bootstrap_binding_impl(ctx):
-    env = unittest.begin(ctx)
-    members = [("//:a", struct(test_import = "org-dartlang-app:///test/a_test.dart", test_path = "test/a_test.dart"))]
-    creates = "_binding = _GroupBinding();"
-    asks = "no file calls `testWidgets`"
-    for binding, expected in {
-        "auto": (True, True),
-        "widget": (True, False),
-        "none": (False, False),
-    }.items():
-        out = make_group_bootstrap_content(members, golden_comparator_import = "g.dart", binding = binding)
-        asserts.equals(env, expected, (creates in out, asks in out), binding)
-
+    # A binding of the group's own would hide a file that forgets it.
+    asserts.false(env, "TestWidgetsFlutterBinding.ensureInitialized()" in out)
+    asserts.false(env, "extends AutomatedTestWidgetsFlutterBinding" in out)
     return unittest.end(env)
 
 def _bootstrap_test_api_only_omits_flutter_impl(ctx):
@@ -233,7 +222,7 @@ def _bootstrap_test_api_only_omits_flutter_impl(ctx):
     asserts.false(env, "setSurfaceSize(null)" in out)
     asserts.false(env, "_groupFile" in out)
     asserts.false(env, "_startGroup" in out)
-    asserts.false(env, "_binding" in out)
+    asserts.false(env, "_fontZone" in out)
     return unittest.end(env)
 
 def _same_package_rule_name_impl(ctx):
@@ -256,7 +245,6 @@ def _same_package_rule_name_impl(ctx):
     return unittest.end(env)
 
 _bootstrap_reset_test = unittest.make(_bootstrap_has_reset_and_gotchas_impl)
-_bootstrap_binding_test = unittest.make(_bootstrap_binding_impl)
 _bootstrap_test_api_test = unittest.make(_bootstrap_test_api_only_omits_flutter_impl)
 _same_package_rule_name_test = unittest.make(_same_package_rule_name_impl)
 
@@ -269,7 +257,6 @@ def flutter_test_group_test_suite(name):
     small_unittest_suite(
         name + "_bootstrap",
         _bootstrap_reset_test,
-        _bootstrap_binding_test,
         _bootstrap_test_api_test,
         _same_package_rule_name_test,
     )

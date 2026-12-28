@@ -48,9 +48,16 @@ _DEPS = [
         "mixed_unit_after",
         "dirty_all",
         "probe_state",
-        "mock_leaves",
-        "mock_finds",
+        "widget_timeout",
+        "system_message",
+        "services_before_binding",
+        "mock_sets",
+        "mock_forgets",
+        "live_binding",
         "font_load",
+        "font_unawaited",
+        "font_late",
+        "font_in_main",
         "plain_binding",
         "plain_needs_binding",
     ]
@@ -77,7 +84,6 @@ _DEPS = [
 flutter_test_group(
     name = "g_helped",
     size = "small",
-    binding = "none",
     tests = [
         ":t_helped_a",
         ":t_helped_b",
@@ -100,7 +106,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_normal_fail",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -113,7 +118,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_exit0",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -126,7 +130,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_exit1",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -139,7 +142,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_crash",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -152,7 +154,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_hang_async",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -165,7 +166,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_hang_sync",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -178,7 +178,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_empty",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -191,7 +190,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_skip",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -205,7 +203,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_late_err",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         ":t_late_err_a",
@@ -216,7 +213,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_plain_http",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         ":t_plain_http_a",
@@ -237,7 +233,6 @@ flutter_test_group(
 flutter_test_group(
     name = "g_setupall_fail",
     size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
@@ -326,48 +321,13 @@ flutter_test_group(
 )
 
 flutter_test_group(
-    name = "g_mocks",
+    name = "g_font_plain",
     size = "small",
-    tags = ["manual"],
-    tests = [
-        # do not sort
-        ":t_mock_leaves",
-        ":t_mock_finds",
-    ],
-)
-
-flutter_test_group(
-    name = "g_mocks_reverse",
-    size = "small",
-    tags = ["manual"],
-    tests = [
-        # do not sort
-        ":t_mock_finds",
-        ":t_mock_leaves",
-    ],
-)
-
-flutter_test_group(
-    name = "g_font",
-    size = "small",
-    binding = "none",
     tags = ["manual"],
     tests = [
         # do not sort
         ":t_font_load",
         ":t_ok_a",
-    ],
-)
-
-flutter_test_group(
-    name = "g_plain_binding",
-    size = "small",
-    binding = "none",
-    tags = ["manual"],
-    tests = [
-        # do not sort
-        ":t_plain_binding",
-        ":t_plain_needs_binding",
     ],
 )
 
@@ -377,40 +337,158 @@ flutter_test_group(
     tags = ["manual"],
     tests = [
         # do not sort
-        ":t_font_load",
+        ":t_font_unawaited",
         ":t_clean",
     ],
 )
 
 flutter_test_group(
-    name = "g_main_binding",
+    name = "g_font_last",
     size = "small",
-    binding = "none",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_clean",
+        ":t_font_unawaited",
+    ],
+)
+
+flutter_test_group(
+    name = "g_font_late",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_font_late",
+        ":t_slow_ok_b",
+    ],
+)
+
+flutter_test_group(
+    name = "g_font_in_main",
+    size = "small",
     tags = ["manual"],
     tests = [
         # do not sort
         ":t_ok_a",
+        ":t_font_in_main",
+    ],
+)
+
+flutter_test_group(
+    name = "g_plain_binding",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_plain_binding",
+        ":t_plain_needs_binding",
+    ],
+)
+
+flutter_test_group(
+    name = "g_live_binding",
+    size = "small",
+    tags = ["manual"],
+    tests = [
+        # do not sort
+        ":t_live_binding",
         ":t_clean",
     ],
 )
 
 flutter_test_group(
-    name = "g_unclear_binding",
+    name = "g_live_binding_second",
     size = "small",
     tags = ["manual"],
     tests = [
         # do not sort
-        ":t_plain_needs_binding",
+        ":t_clean",
+        ":t_live_binding",
     ],
 )
 
 flutter_test_group(
-    name = "g_widget_binding",
+    name = "g_services_before_binding",
     size = "small",
-    binding = "widget",
     tags = ["manual"],
     tests = [
         # do not sort
-        ":t_plain_needs_binding",
+        ":t_services_before_binding",
+        ":t_clean",
+    ],
+)
+
+# The files that `compare` in e2e.yaml runs alone and in groups, in two orders. Not
+# here: files that end the tester or the group, and those that need a certain neighbour.
+_PLAIN = [
+    "ok_a",
+    "ok_c",
+    "exact",
+    "fail",
+    "empty",
+    "skip_one",
+    "skip_all",
+    "skip_group",
+    "slow_ok_b",
+    "setupall_fail",
+    "plain_http_a",
+    "plain_http_b",
+    "plain_needs_binding",
+    "font_load",
+]
+
+# The first and the last create the binding, which the others may forget.
+_WIDGET = [
+    "clean",
+    "dirty",
+    "custom_gold",
+    "default_gold_check",
+    "surface_dirty",
+    "surface_check",
+    "widget_http_a",
+    "widget_http_setupall_override",
+    "widget_http_b",
+    "mixed_unit_before",
+    "mixed_unit_after",
+    "dirty_all",
+    "probe_state",
+    "system_message",
+    "mock_sets",
+    "mock_forgets",
+    "services_before_binding",
+    "widget_timeout",
+]
+
+[
+    flutter_test_group(
+        name = "compare_%s%s" % (name, suffix),
+        size = "small",
+        tags = ["manual"],
+        tests = [":t_" + file for file in (files[::step])],
+    )
+    for name, files in {
+        "mixed": _PLAIN + _WIDGET,
+        "plain": _PLAIN,
+        "widget": _WIDGET,
+    }.items()
+    for suffix, step in {
+        "": 1,
+        "_reverse": -1,
+    }.items()
+]
+
+test_suite(
+    name = "compare",
+    tags = ["manual"],
+    tests = [":t_" + file for file in _PLAIN + _WIDGET] + [
+        ":compare_mixed",
+        ":compare_mixed_reverse",
+        ":compare_plain",
+        ":compare_plain_reverse",
+        ":compare_widget",
+        ":compare_widget_reverse",
+        "//cfg_binding:compare",
+        "//cfg_gold:compare",
     ],
 )

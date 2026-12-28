@@ -255,64 +255,21 @@ import 'package:flutter/widgets.dart';
 
 # The part of a group's entry that needs `flutter_test`.
 #
-# The group makes its own binding before the first `main()`: only a messenger of
-# its own can list the mock channels, because Flutter's keeps them private.
+# The files make the widget binding themselves, as they do alone: one that was
+# there before the first `main()` would hide a file that forgets it.
 _FLUTTER_HELPERS = """
-typedef _Mocks = Map<String, (MessageHandler, Object?)?>;
+const _fileKey = #flutterTestGroupFile;
+const _configFile = 'flutter_test_config.dart';
 
-class _GroupMessenger extends TestDefaultBinaryMessenger {
-  _GroupMessenger(super.delegate);
-
-  final _Mocks _mocks = {};
-
-  _Mocks get mocks => {..._mocks};
-
-  @override
-  void setMockMessageHandler(
-    String channel,
-    MessageHandler? handler, [
-    Object? identity,
-  ]) {
-    super.setMockMessageHandler(channel, handler, identity);
-    _mocks[channel] = handler == null ? null : (handler, identity);
-  }
-
-  void apply(_Mocks mocks) => mocks.forEach(
-    (channel, mock) => setMockMessageHandler(channel, mock?.$1, mock?.$2),
-  );
-
-  void restore(_Mocks mocks) =>
-      apply({for (final channel in _mocks.keys) channel: mocks[channel]});
-}
-
-class _GroupBinding extends AutomatedTestWidgetsFlutterBinding {
-  bool sawWidgetTest = false;
-
-  @override
-  _GroupMessenger createBinaryMessenger() =>
-      _GroupMessenger(super.createBinaryMessenger());
-
-  @override
-  _GroupMessenger get defaultBinaryMessenger =>
-      super.defaultBinaryMessenger as _GroupMessenger;
-
-  // `testWidgets` reads this while it declares a test.
-  @override
-  Timeout get defaultTestTimeout {
-    sawWidgetTest = true;
-    return super.defaultTestTimeout;
-  }
-}
-
-_GroupBinding? _binding;
+TestWidgetsFlutterBinding? _binding;
 GoldenFileComparator? _defaultGoldenComparator;
-int _fontLoads = 0;
 
 // What a file finds when it runs alone: the state after flutter_test_config.dart.
 late String _startFolder;
 late HttpOverrides? _startHttp;
 late GoldenFileComparator _startGolden;
 late DebugPrintCallback _startDebugPrint;
+late bool _startDisableShadows;
 
 // The same, read when the first file starts: all `main()`s ran, and
 // `WidgetInspectorService` changed the error handlers.
@@ -321,35 +278,27 @@ late FlutterExceptionHandler? _startOnError;
 late ErrorWidgetBuilder _startErrorWidget;
 late int _startImageCacheSize;
 late int _startImageCacheBytes;
-late _Mocks _startMocks;
-late AllMessagesHandler? _startAllMessages;
 
 bool get _hasConfigGolden => !identical(_startGolden, _defaultGoldenComparator);
 
-void _refuse(String message) => throw StateError('flutter_test_group: $message');
+Never _refuse(String message) => throw StateError('flutter_test_group: $message');
 
 void _startGroup() {
-  if (_binding == null && BindingBase.debugBindingType() != null) {
-    _refuse(
-      'flutter_test_config.dart creates a widget binding, and the group has '
-      '`binding = "none"`. Set `binding = "widget"`.',
-    );
-  }
+  _findBinding();
   _startFolder = Directory.current.path;
   _startHttp = HttpOverrides.current;
   _startGolden = goldenFileComparator;
   _startDebugPrint = debugPrint;
-  if (_binding case final binding?) {
-    binding.systemFonts.addListener(() => _fontLoads++);
-  } else {
-    ui.channelBuffers.setListener('flutter/system', (message, answer) {
-      final text = message == null
-          ? ''
-          : utf8.decode(Uint8List.sublistView(message));
-      if (text.contains('fontsChange')) _fontLoads++;
-      answer(null);
-    });
-  }
+  _startDisableShadows = debugDisableShadows;
+  _listenForFonts();
+}
+
+/// Whether there is a widget binding now that was not there before.
+bool _findBinding() {
+  if (_binding != null || BindingBase.debugBindingType() == null) return false;
+  final binding = WidgetsBinding.instance;
+  if (binding is TestWidgetsFlutterBinding) _binding = binding;
+  return true;
 }
 
 void _startFirstFile() {
@@ -360,15 +309,13 @@ void _startFirstFile() {
   if (_binding case final binding?) {
     _startImageCacheSize = binding.imageCache.maximumSize;
     _startImageCacheBytes = binding.imageCache.maximumSizeBytes;
-    _startMocks = binding.defaultBinaryMessenger.mocks;
-    _startAllMessages = binding.defaultBinaryMessenger.allMessagesHandler;
   }
 }
 
 /// Runs one file's `main()` in a group of its own.
 void _groupFile(String testPath, String failureSubdir, void Function() testMain) {
+  _files.add(testPath);
   group(testPath, () {
-    final messenger = _binding?.defaultBinaryMessenger;
     final goldenBeforeGroup = goldenFileComparator;
     if (!_hasConfigGolden) {
       goldens.installBazelGoldenFileComparator(
@@ -378,71 +325,142 @@ void _groupFile(String testPath, String failureSubdir, void Function() testMain)
       );
     }
     final goldenBefore = goldenFileComparator;
-    final mocksBefore = messenger?.mocks;
-    final allMessagesBefore = messenger?.allMessagesHandler;
     GoldenFileComparator? fileGolden;
-    _Mocks fileMocks = const {};
-    AllMessagesHandler? fileAllMessages;
-    int? fontLoads;
-    bool hadBinding = false;
+    bool? hadBinding;
 
     setUpAll(() async {
       _startFirstFile();
-      messenger?.restore(_startMocks);
-      messenger?.allMessagesHandler = _startAllMessages;
       await _resetBetweenFiles(testPath, failureSubdir, fileGolden);
-      messenger?.apply(fileMocks);
-      if (fileAllMessages != null) messenger?.allMessagesHandler = fileAllMessages;
       hadBinding = BindingBase.debugBindingType() != null;
-      fontLoads = _fontLoads;
     });
     // Registered before the file's own, so it runs after them.
-    tearDownAll(() {
-      if (!hadBinding) _refuseBinding(testPath);
-      if (fontLoads != null && fontLoads != _fontLoads) {
+    tearDownAll(() async {
+      await pumpEventQueue();
+      _endedFiles.add(testPath);
+      if (hadBinding == false && BindingBase.debugBindingType() != null) {
         _refuse(
-          '$testPath loads a font, and Flutter cannot unload it: the text of '
-          'later files gets another size. Load it in flutter_test_config.dart, '
-          'or leave the file out of the group.',
+          'a test of $testPath creates a widget binding, and later files would '
+          'find it. Put the file into a group with widget tests, or leave it '
+          'out.',
         );
       }
+      _refuseFonts();
     });
 
-    testMain();
+    _runMain(testPath, testMain);
 
-    _refuseBinding(testPath);
-    if (!identical(HttpOverrides.current, _startHttp)) {
-      _refuse(
-        '$testPath sets HttpOverrides.global in main(); set it in setUpAll or '
-        'leave the file out of the group.',
-      );
-    }
     if (!identical(goldenFileComparator, goldenBefore)) {
       fileGolden = goldenFileComparator;
     }
     goldenFileComparator = goldenBeforeGroup;
-    if (messenger != null) {
-      fileMocks = {
-        for (final MapEntry(key: channel, value: mock) in messenger.mocks.entries)
-          if (mock != mocksBefore![channel]) channel: mock,
-      };
-      if (messenger.allMessagesHandler != allMessagesBefore) {
-        fileAllMessages = messenger.allMessagesHandler;
-      }
-      messenger.restore(mocksBefore!);
-      messenger.allMessagesHandler = allMessagesBefore;
-    }
   });
 }
 
-void _refuseBinding(String testPath) {
-  if (_binding != null || BindingBase.debugBindingType() == null) return;
-  _refuse(
-    '$testPath creates a widget binding, and later files of this group would '
-    'find it. Leave the file out of the group, or set `binding = "widget"` '
-    'when all files need one.',
-  );
+void _runMain(String testPath, void Function() testMain) {
+  try {
+    runZoned(testMain, zoneValues: {_fileKey: testPath});
+  } on AssertionError catch (error) {
+    if (!'${error.message}'.startsWith('Binding is already initialized')) rethrow;
+    _refuseBindingClass(testPath);
+  }
+  if (_findBinding()) {
+    if (BindingBase.debugBindingType() != AutomatedTestWidgetsFlutterBinding) {
+      _refuseBindingClass(testPath);
+    }
+    if (HttpOverrides.current.runtimeType.toString() == '_MockHttpOverrides') {
+      _startHttp = HttpOverrides.current;
+    }
+    _listenForFonts();
+  }
+  if (!identical(HttpOverrides.current, _startHttp)) {
+    _refuse(
+      '$testPath sets HttpOverrides.global in main(); set it in setUpAll or '
+      'leave the file out of the group.',
+    );
+  }
 }
+
+Never _refuseBindingClass(String testPath) => _refuse(
+  '$testPath creates a widget binding of another class than '
+  'AutomatedTestWidgetsFlutterBinding, and the files of a group share one. '
+  'Create it in $_configFile, or leave the file out of the group.',
+);
+
+final Set<String> _files = {};
+final Set<String> _endedFiles = {};
+
+// Files that loaded a font which the end of a file has not reported yet.
+final Set<String> _fontFiles = {};
+
+Zone? _fontCaller;
+
+// Flutter calls the listener in its own zone; `run` still sees who called.
+final Zone _fontZone = Zone.root.fork(
+  specification: ZoneSpecification(
+    run: <R>(self, parent, zone, action) {
+      _fontCaller = Zone.current;
+      return parent.run(zone, action);
+    },
+  ),
+);
+
+/// Takes the place of the binding's listener, and calls the binding.
+void _listenForFonts() {
+  final outer = Zone.current;
+  _fontZone.run(() {
+    ui.channelBuffers.setListener('flutter/system', (data, answer) {
+      final caller = _fontCaller ?? outer;
+      final Object? message = SystemChannels.system.codec.decodeMessage(data);
+      if (message case {'type': 'fontsChange'}) _fontLoaded(caller);
+      outer.run(() async {
+        if (message != null) {
+          // ignore: invalid_use_of_protected_member
+          await _binding?.handleSystemMessage(message);
+        }
+        answer(null);
+      });
+    });
+  });
+}
+
+void _fontLoaded(Zone caller) {
+  final file = _fileOf(caller);
+  if (file == _configFile) return;
+  if (!_endedFiles.contains(file) || caller[#test.invoker] == null) {
+    _fontFiles.add(file);
+    return;
+  }
+  // The test's own zone files the error under the test, though it has ended.
+  var zone = caller;
+  while (zone.parent?[#test.invoker] != null) {
+    zone = zone.parent!;
+  }
+  zone.handleUncaughtError(StateError(_fontMessage(file)), StackTrace.current);
+}
+
+String _fileOf(Zone caller) {
+  final String test;
+  try {
+    test = caller.run(() => TestHandle.current).name;
+  } on OutsideTestException {
+    return caller[_fileKey] as String? ?? 'a file';
+  }
+  // A test of no file is the `setUpAll` of flutter_test_config.dart.
+  return _files.where((file) => test.startsWith('$file ')).firstOrNull ??
+      _configFile;
+}
+
+void _refuseFonts() {
+  if (_fontFiles.isEmpty) return;
+  final files = _fontFiles.join(', ');
+  _fontFiles.clear();
+  throw StateError(_fontMessage(files));
+}
+
+String _fontMessage(String files) =>
+    'flutter_test_group: $files loads a font, and Flutter cannot unload it: the '
+    'text of later files gets another size. Load it in $_configFile before '
+    '`testMain()`, or leave the file out of the group.';
 
 String _resolveMemberTestFile(String testPath) {
   final String? runfilesRoot = Platform.environment['FLUTTER_TEST_RUNFILES_ROOT'];
@@ -486,7 +504,7 @@ Future<void> _resetBetweenFiles(
   final binding = _binding;
   if (binding == null) {
     debugPrint = _startDebugPrint;
-    debugDisableShadows = false;
+    debugDisableShadows = _startDisableShadows;
   } else {
     // The binding's values, not those from before it: every widget test checks them.
     debugPrint = binding.debugPrintOverride;
@@ -502,7 +520,9 @@ Future<void> _resetBetweenFiles(
       ..clearLiveImages()
       ..maximumSize = _startImageCacheSize
       ..maximumSizeBytes = _startImageCacheBytes;
-    binding.resetFirstFrameSent();
+    if (binding is AutomatedTestWidgetsFlutterBinding) {
+      binding.resetFirstFrameSent();
+    }
     binding.resetGestureBinding();
     binding.testTextInput.reset();
   }
@@ -569,16 +589,7 @@ Future<void> _resetBetweenFiles(
 }
 """
 
-_REFUSE_UNCLEAR_BINDING = """  if (!_binding!.sawWidgetTest) {
-    _refuse(
-      'no file calls `testWidgets`. Set `binding = "none"` on the group if its '
-      'files need no widget binding, or `binding = "widget"` if they do: with '
-      'one, a test that forgets to create it passes here and fails alone.',
-    );
-  }
-"""
-
-def make_group_bootstrap_content(members, golden_comparator_import = None, test_config_import = None, binding = "auto"):
+def make_group_bootstrap_content(members, golden_comparator_import = None, test_config_import = None):
     """Generates the bootstrap source that calls each member's `main()` in its own `group()`.
 
     Public inside `//flutter/...` so tests and the 14-package verification
@@ -591,7 +602,6 @@ def make_group_bootstrap_content(members, golden_comparator_import = None, test_
         None for a `test_api`-only group.
       test_config_import: Import URI of the shared `flutter_test_config.dart`,
         or None.
-      binding: The rule's `binding`; has no effect in a `test_api`-only group.
 
     Returns:
       Dart source string.
@@ -612,29 +622,24 @@ def make_group_bootstrap_content(members, golden_comparator_import = None, test_
         else:
             calls.append("  group(%s, () {\n    %s.main();\n  });" % (_dart_string(test_path), alias))
 
-    test_import = "import 'package:flutter_test/flutter_test.dart';" if has_flutter else "import 'package:test_api/scaffolding.dart';"
+    test_import = "import 'package:flutter_test/flutter_test.dart';\nimport 'package:test_api/hooks.dart';" if has_flutter else "import 'package:test_api/scaffolding.dart';"
     golden_import = "import %s as goldens;\n" % _dart_string(golden_comparator_import) if has_flutter else ""
     prepare = ""
     start = ""
-    finish = ""
     if has_flutter:
         prepare = (
             "    goldens.installBazelGoldenFileComparator();\n" +
             "    _defaultGoldenComparator = goldenFileComparator;\n"
         )
         start = "  _startGroup();\n"
-        finish = _REFUSE_UNCLEAR_BINDING if binding == "auto" else ""
     if test_config_import:
         config_import = "import %s as test_config;\n" % _dart_string(test_config_import)
         returned = "() => test_config.testExecutable(_runGroupMain)"
+        if has_flutter:
+            returned = "() => runZoned(\n      () => test_config.testExecutable(_runGroupMain),\n      zoneValues: {_fileKey: _configFile},\n    )"
     else:
         config_import = ""
         returned = "_runGroupMain"
-    if has_flutter and binding != "none":
-        # Not earlier: the binding's `HttpOverrides` would answer the connection to the harness.
-        returned = "() {\n      _binding = _GroupBinding();\n      return %s();\n    }" % (
-            "(%s)" % returned if test_config_import else returned
-        )
 
     return """// GENERATED by flutter_test_group — do not edit.
 import 'dart:async';
@@ -663,7 +668,7 @@ void _catchIsolateErrors() {{
 {helpers}
 Future<void> _runGroupMain() async {{
 {start}{calls}
-{finish}}}
+}}
 
 Future<void> main() async {{
   final portStr = Platform.environment['FLUTTER_TEST_HARNESS_PORT'];
@@ -693,7 +698,6 @@ Future<void> main() async {{
         helpers = _FLUTTER_HELPERS if has_flutter else "",
         prepare = prepare,
         start = start,
-        finish = finish,
         calls = "\n".join(calls),
         returned = returned,
     )
@@ -728,7 +732,6 @@ def _flutter_test_group_impl(ctx):
             members,
             golden_comparator_import = staged_comparator.basename if staged_comparator else None,
             test_config_import = test_config_uri,
-            binding = ctx.attr.binding,
         ),
     )
 
@@ -808,14 +811,6 @@ flutter_group_test = rule(
         "data": attr.label_list(
             allow_files = True,
             doc = "Optional extra runtime data files for the group.",
-        ),
-        "binding": attr.string(
-            default = "auto",
-            doc = "Whether the files find a widget binding. `widget`: the group creates one before the " +
-                  "first file. `none`: the group has none, and a file that creates one fails. `auto`: as " +
-                  "`widget`, but the group fails when no file calls `testWidgets`, because its files " +
-                  "may need `none`. No effect without `package:flutter_test`.",
-            values = ["auto", "none", "widget"],
         ),
         "_extra_dart_defines": attr.label(
             doc = "The //flutter:extra_dart_defines build setting, appended after the members' defines.",

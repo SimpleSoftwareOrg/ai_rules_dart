@@ -884,7 +884,6 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `flutter_test_group` (macro or function) **experimental**
   - `name` (parameter)
   - `**kwargs`: the other attributes of rule `flutter_group_test`
-    - `binding` (attribute)
     - `data` (attribute)
     - `tests` (attribute) **experimental**
 

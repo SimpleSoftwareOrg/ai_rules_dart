@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const configChannel = MethodChannel('config');
 const configSetUpChannel = MethodChannel('config/setUpAll');
 
 class ConfigGoldenComparator extends GoldenFileComparator {
@@ -20,9 +19,8 @@ class ConfigGoldenComparator extends GoldenFileComparator {
 
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   goldenFileComparator = ConfigGoldenComparator();
-  final messenger = TestWidgetsFlutterBinding.ensureInitialized()
-      .defaultBinaryMessenger;
-  messenger.setMockMethodCallHandler(configChannel, (_) async => 'config');
+  final messenger =
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
   setUpAll(() async {
     messenger.setMockMethodCallHandler(
       configSetUpChannel,
