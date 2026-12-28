@@ -184,7 +184,7 @@ class CheckTest(unittest.TestCase):
         out = self.run_without_bazel(check, lambda check: found.update(c.linted(check, "rules_flutter")), answer=answer)
         self.assertEqual(found, {"//docs:api_docs_test", "//docs:other", "//tools/doc_check:lib", "//docs:readme_test"})
         self.assertEqual(re.findall("^FAULT .*", out, re.MULTILINE), [
-            "FAULT rules_flutter/tools/gone.dart is gone, and //flutter/tests:x_test in rules_flutter names it. Cure: take it out of the BUILD file, or bring it back"])
+            "FAULT rules_flutter/tools/gone.dart is gone, but still named by //flutter/tests:x_test in rules_flutter. Cure: take it out of the BUILD file, or bring it back"])
         self.assertEqual(check.left, ["format and lint of rules_flutter/tools/doc_check/failure.dart: no Dart target of rules_flutter names it"])
 
     def test_the_first_error_of_bazel_stands_for_those_that_follow_from_it(self):

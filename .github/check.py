@@ -318,10 +318,10 @@ def linted(check, workspace):
         check.seen.add(path)
         if users.get(of):
             by = sorted(name for name, _ in users[of])
-            check.fault(f"{path} is gone, and {by[0]}{f' and {len(by) - 1} more' if len(by) > 1 else ''} in {workspace} names it", "take it out of the BUILD file, or bring it back")
+            check.fault(f"{path} is gone, but still named by {by[0]}{f' and {len(by) - 1} more' if len(by) > 1 else ''} in {workspace}", "take it out of the BUILD file, or bring it back")
     found = {path: {name for name, kind in users.get(of, ()) if kind.startswith(("dart_", "flutter_"))} for path, of in dart_files.items()}
     check.left += [f"format and lint of {path}: no Dart target of {workspace} names it" for path, by in found.items() if not by]
-    check.seen.update(path for path, by in found.items() if by)
+    check.seen.update(found)
     documentation = tool_tests.Graph(lines, ["//docs/..."])
     return set(tool_tests.tests_of(workspace, documentation, [p[len(workspace) + 1:] for p in dart_files])[0]).union(*found.values())
 
@@ -335,7 +335,7 @@ def reaching(check, workspace):
     if graph is None or files is None:
         return set(graph.tests) if graph else set()
     tests, alone = tool_tests.tests_of(workspace, graph, files)
-    check.seen.update(f"{workspace}/{file}" for file in files if file not in alone)
+    check.seen.update(f"{workspace}/{file}" for file in files)
     check.left += [f"tests of {workspace}/{file}: no tool test reaches it" for file in alone]
     return set(tests)
 
@@ -449,7 +449,7 @@ def main():
     started = {p for workflow in JOBS for paths in check.queue(workflow, check.paths).values() for p in paths}
     alone = [p for p in check.paths if p in started - check.seen]
     if alone:
-        check.left.append(f"{len(alone)} changed files that only the hooks and the ban-list lint looked at: {' '.join(alone[:20])}{' ...' if len(alone) > 20 else ''}")
+        check.left.append(f"only the hooks and the ban-list lint looked at {len(alone)} of the changed files: {' '.join(alone[:20])}{' ...' if len(alone) > 20 else ''}")
     for left in dict.fromkeys(check.left):
         print(f"LEFT  {left}")
     lines, some, none = queue_lines(check)
