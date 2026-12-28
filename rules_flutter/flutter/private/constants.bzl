@@ -19,6 +19,16 @@ visibility(["//flutter/..."])
 IOS_MINIMUM_OS_VERSION = "15.0"
 MACOS_MINIMUM_OS_VERSION = "12.0"
 
+# First line of every Dart file the rules write into a user's package, never of a file of the user's.
+# (The web plugin registrant is the stock tool's text, which has a line of its own or needs none.)
+#
+# Such a file is compiled with the language version of the user's package, the lower bound in its
+# pubspec.yaml, which may be older than the syntax we write. With this line it names its own version.
+# It has to be at least what those files use (3.3, extension types) and at most the Dart of the oldest
+# Flutter line (3.44: Dart 3.12), where `e2e/oldest_line` compiles them. `goldens/comparator.dart` is a
+# source file and repeats the line; `generated_dart_version_test` compares them all.
+GENERATED_DART_VERSION = "// @dart = 3.11"
+
 # Default Android SDK version targets.
 ANDROID_MIN_SDK_VERSION = "21"
 ANDROID_TARGET_SDK_VERSION = "35"
