@@ -19,6 +19,9 @@ jobs:
   which:
     name: which tool tests (${{ inputs.module }})
     runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-misc-tool-tests${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 15
     outputs:
       tests: ${{ steps.which.outputs.tests }}
@@ -49,6 +52,9 @@ jobs:
     needs: which
     if: needs.which.outputs.tests != ''
     runs-on: ${{ matrix.os }}
+#u|    concurrency:
+#u|      group: ${{ matrix.os == 'macos-latest' && 'rb-mac-tool-tests' || 'rb-misc-tool-tests' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
     timeout-minutes: 60
     strategy:
       fail-fast: false

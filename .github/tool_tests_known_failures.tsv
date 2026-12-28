@@ -27,7 +27,6 @@ windows	rules_flutter//flutter/private/tools:seed_kernel_test	the test writes fi
 windows	rules_flutter//flutter/private/tools:web_template_test	expects / in the paths of a .deps file
 windows	rules_flutter//tools/e2e_runner:runner_test	expects / in a resolved path
 windows	rules_flutter//tools/e2e_runner:staging_test	expects /repo for a path without a drive, and copies through a link
-windows	rules_flutter//tools/real_apps:launch_test	one case looks for its data file in a runfiles folder
 windows	rules_flutter//tools/swiftpm_pin:check_test	looks for its data files in a runfiles folder
 windows	rules_flutter//tools/swiftpm_pin:pin_test	looks for its data files in a runfiles folder
 windows	rules_flutter//tools/update_flutter_version:assets_tool_pin_test	expects file:///sdk for a path without a drive
