@@ -1,7 +1,6 @@
 """An app in a mode nobody meant: the notice of a debug app, the refusals of what ships one, and of a mixed app.
 
-A build without `-c` is a debug build under `//flutter:fastbuild_mode=debug`. It looks like the release it used to
-be, so three things keep it from a user's customers:
+A build without `-c` is a debug build. Before rules_flutter 1.15.0 it was a release, and the two look alike, so three things keep it from a user's customers:
 
 - a notice where an app is made (`print_debug_notice`), while the setting is not named;
 - a refusal when a command that ships an app is RUN (`ship_refusal`). Building or testing `//...` stays green;

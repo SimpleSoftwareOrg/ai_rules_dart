@@ -85,7 +85,7 @@ flutter_test(name = "widget_test", package_name = "my_app", main = "test/widget_
 ```sh
 bazel test //...
 ```
-A build of an app without `-c dbg` is a release build: it compiles the whole app ahead of time, which takes much more time and memory than a debug build ([how to build an app on purpose](#building-an-app-on-purpose)).
+A build of an app without `-c` is a debug build. The app that you ship needs `-c opt`, which compiles it whole and takes much more time and memory ([how to build an app on purpose](#building-an-app-on-purpose)).
 
 On Linux, widget tests start from a framework that is compiled already. That takes 252 MB of disk and 100 to 175 MB of memory for each running test; to save it, add `build --@rules_flutter//flutter:test_snapshot_kind=core` to `.bazelrc` ([when to do that](#compiled-framework-snapshot)).
 
@@ -111,7 +111,7 @@ bazel test //...
 | FFI plugin | A `flutter_plugin` with a `TODO` naming its `src/` folder for the native library, and a `flutter_test` target for each test file. The example app is ignored in `.bazelignore` until [#1501](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1501). |
 | Module (add-to-app) | Nothing: refused with links to [Add-to-app iOS xcframeworks](docs/ios-add-to-app.md) and the [Android AAR section](#android-library-aar-for-a-native-host-app). |
 
-`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...`, or, for an app without tests, a debug build that names the app. In a new project neither compiles the app for release: `init` tags those targets `manual` and prints their build commands apart. In a project that had its app targets before, `bazel test //...` still does, until you [add the tag to them](#building-an-app-on-purpose). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
+`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...`, or, for an app without tests, a debug build that names the app. In a new project neither compiles the whole app: `init` tags the targets that do `manual` and prints their build commands apart. In a project that had its app targets before, `bazel test //...` still compiles a web app and the release apps whole, until you [add the tag to them](#building-an-app-on-purpose). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
 
 ## Next step
 
@@ -427,12 +427,12 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 
 | Flag | Mode | Dart compilation | Use it for |
 |---|---|---|---|
+| none (fastbuild) | Debug, or what [`fastbuild_mode`](#a-build-without--c) says | Kernel `.dill`, run by the JIT | Checking that the app compiles |
 | `-c dbg` | Debug | Kernel `.dill`, run by the JIT | Development, hot reload |
-| none (fastbuild) | Release, or what [`fastbuild_mode`](#a-build-without--c) says | AOT native code in a release | Checking that the release compiles |
 | `-c opt` | Release | AOT native code, stripped | Production |
 | `-c opt --@rules_flutter//flutter:profile` | Profile | AOT native code, stripped, with the Dart VM service | Measuring performance with DevTools |
 
-Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions), and for [time and memory](#building-an-app-on-purpose).
+Before rules_flutter 1.15.0 a plain `bazel build` was a release build. To ship an app, add `-c opt`. An Android app follows its `variant`, not `-c`.
 
 In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. `flutter_test`, profile, and release builds are unaffected; a Linux `flutter_integration_test` under `-c dbg` is built as an application and follows the setting. The kernel of a `flutter_test` holds no source text of the packages it depends on, since each test process would load it: a failed `assert` in one of them names file, line and column, and `'<optimized out>'` in place of its condition. In a test with `track_widget_creation = True`, `--@rules_flutter//flutter:embed_test_sources` puts the text in, for one run or in `.bazelrc` (experimental); each test then loads the source text of everything it links. The asserts of `package:flutter` do not quote their condition either way where tests start from a snapshot (Linux and macOS, unless `test_snapshot=false`). A debugger lacks the same text: see [Debugging a test](#debugging-a-test).
 
@@ -450,26 +450,23 @@ build:profile -c opt --@rules_flutter//flutter:profile
 
 | Value | A build without `-c` |
 |---|---|
-| `debug` | A debug build, the same app as with `-c dbg` |
-| `release` | A release build |
-| empty (the default) | A release build |
+| empty (the default) | A debug build, the same app as with `-c dbg`. One line for each app says so |
+| `debug` | The same, without that line |
+| `release` | A release build, as before rules_flutter 1.15.0 |
 
-To get debug builds without typing `-c dbg`, add this line to `.bazelrc`:
+Put your choice in `.bazelrc`. `init` writes this line for a new project:
 
 ```
 common --@rules_flutter//flutter:fastbuild_mode=debug
 ```
 
-`bazel test //...` then builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting.
+In a debug build `bazel test //...` builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting.
 
 The setting is about Flutter apps only. A `dart_binary` and native code (C++, Swift) follow Bazel's `-c`: in a plain build a `dart_binary` runs without asserts, and native code has less debug information than with `-c dbg`.
 
 In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for. `@rules_flutter//flutter:release` matches `-c opt` only, so a plain build that is a release matches neither: give the `select()` a `//conditions:default`.
 
-Two things are different in a debug build:
-
-- `$(rootpath :web)` of a `flutter_web_app` fails, as it does with `-c dbg`: a debug web app is several files, a release one is one folder. Write `$(rootpaths :web)`. A script that needs the folder needs a release: `-c opt`.
-- The size file of an app with `analyze_size = True` does not exist. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
+The size file of an app with `analyze_size = True` does not exist in a debug build. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
 
 So that no debug app goes out by accident:
 
@@ -498,16 +495,24 @@ target_compatible_with = select({
 A release build compiles the whole app at once, again after every edit of any of its files. A debug build compiles only the packages that changed (a web app is compiled whole there too, but once instead of twice). So ask for the one you need:
 
 ```sh
-bazel build -c dbg //:my_app_linux       # debug; the same for macOS, Windows and web
+bazel build //:my_app_linux              # debug; the same for macOS, Windows and web
+bazel build -c opt //:my_app_linux       # release
 bazel build //:my_app_android            # debug: an Android app's `variant` decides, not `-c`
-bazel build //:my_app_linux              # release
 bazel build //:my_app_android_release    # release, with `variant = "release"`
 ```
 
-`bazel test //...` builds every target that the pattern matches, not only the tests, and in release mode. Tag what compiles the app for release `manual`, and patterns pass over it:
+`bazel-bin` points to the output of the last command. After `bazel build -c opt //:my_app_linux`, a `bazel test //...` can point the same path to the debug app. Copy a release from `bazel-bin` directly after its `-c opt` build, or ask for the path, which stays the same:
+
+```sh
+bazel cquery -c opt --output=files //:my_app_linux
+```
+
+Give `cquery` the same flags as the build: for an Android release that you build without `-c`, leave `-c opt` out. If your `.bazelrc` turns on the lint checks, their files are listed too.
+
+`bazel test //...` builds every target that the pattern matches, not only the tests. Some of them compile the whole app even without `-c opt`: a web app, an Android app whose `variant` is a release, an AAR and an XCFramework. Tag these `manual`, and patterns pass over them. A desktop app needs the tag only if you do not want to link it in every run:
 
 ```starlark
-flutter_application(name = "my_app", main = "lib/main.dart", tags = ["manual"], deps = [":lib"])
+flutter_application(name = "my_app", main = "lib/main.dart", deps = [":lib"])
 
 flutter_android_app(name = "my_app_android_release", application = ":my_app", tags = ["manual"], variant = "release")
 
@@ -520,7 +525,7 @@ flutter_web_app(name = "my_app_web", package_name = "my_app", tags = ["manual"],
 
 The iOS and macOS apps are `manual` unless you set `tags`. A target that depends on a `manual` one still builds it.
 
-`init` writes the tags for a new project, and Gazelle tags a new `flutter_application`. **Neither changes the tags of a target that is already there.** In an existing project add this line to each target of the kinds above (Gazelle keeps it):
+`init` writes the tags for a new project. Gazelle tags a new `flutter_application`, which since rules_flutter 1.15.0 needs none: take the tag away, and `bazel test //...` checks that the app compiles. **Neither changes the tags of a target that is already there.** In an existing project add this line to each target of the kinds above (Gazelle keeps it):
 
 ```starlark
     tags = ["manual"],
@@ -548,7 +553,7 @@ The lines with `Target:` name the apps. An empty answer means none, an error mea
 
 **If `bazel test //...` was your only check that the app builds**, name the app in CI from now on:
 
-- On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build -c dbg //:my_app_linux`. It finds an app that no longer compiles or bundles.
+- On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build //:my_app_linux`. It finds an app that no longer compiles or bundles.
 - In the merge queue or once a night, the release builds you ship. Only they find what goes wrong in AOT compilation, R8 or signing.
 
 **Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, unless it is a member of a test group that the command builds, so keep the app's code in a `flutter_library`.
@@ -970,7 +975,7 @@ On Windows, Dart AOT code (`data/app.so`) is an ELF library whose split debug in
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
-| `:app` | The directory `app_web/` to serve: `index.html`, `flutter_bootstrap.js`, the dart2wasm module and its dart2js fallback. Debug also gives the SDK's DDC files, without compiled app code. | `dump_info` (dart2js's `--dump-info` JSON when `dump_info = True`, else empty) |
+| `:app` | The directory `app_web/` to serve: `index.html`, `flutter_bootstrap.js`, the dart2wasm module and its dart2js fallback (none in a debug build, see `js_fallback`) | `dump_info` (dart2js's `--dump-info` JSON when `dump_info = True`, else empty) |
 
 ### macOS
 
@@ -1411,9 +1416,9 @@ For headless macOS CI signing (temporary keychains, `.p12` certificates, `fastla
 There is no way to run a release iOS build without a signing credential. That matters because release-only problems, such as [missing permissions](#release-builds-and-permissions), show up when you run the app, not when you read the code.
 
 - **Device, `-c opt`.** The real thing. Needs a provisioning profile.
-- **Simulator, `-c opt`.** Refused at analysis: "The iOS simulator runs debug builds only". So is the default `fastbuild`. The simulator engine runs kernel under the JIT and cannot load an AOT snapshot, so such a bundle would install, launch, and show a blank white screen with only `Engine run configuration was invalid` in the system log. `flutter build ios --simulator --release` refuses it too.
+- **Simulator, `-c opt`.** Refused at analysis: "The iOS simulator runs debug builds only". The simulator engine runs kernel under the JIT and cannot load an AOT snapshot, so such a bundle would install, launch, and show a blank white screen with only `Engine run configuration was invalid` in the system log. `flutter build ios --simulator --release` refuses it too.
 
-Use `-c dbg` on the simulator and a device for release. A test that needs a simulator bundle under a plain `bazel test //...` gets one from `flutter_ios_simulator_build`, which builds its `targets` with `-c dbg` whatever the command line says. Name it in a test's `data`, or use `flutter_ios_simulator_build_test` in place of a `build_test`:
+Use a debug build on the simulator and a device for release. A build for a device without `-c` is refused too: say `-c dbg` or `-c opt`. A test that needs a simulator bundle whatever `-c` says gets one from `flutter_ios_simulator_build`, which builds its `targets` with `-c dbg` whatever the command line says. Name it in a test's `data`, or use `flutter_ios_simulator_build_test` in place of a `build_test`:
 
 ```starlark
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_simulator_build_test")
@@ -2142,7 +2147,7 @@ flutter_web_app(
 )
 ```
 
-Unlike the other platforms, the web macro takes `main` and `deps` directly rather than a `flutter_application`. Web compilation goes through dart2wasm or dart2js, which is a different pipeline from the AOT one. `bazel build -c dbg` of a web app compiles the whole program with its `compiler` (dart2wasm by default) after every edit; `flutter_dev run -d chrome` (see [The dev loop](#the-dev-loop)) is the fast way during development.
+Unlike the other platforms, the web macro takes `main` and `deps` directly rather than a `flutter_application`. Web compilation goes through dart2wasm or dart2js, which is a different pipeline from the AOT one. A debug build of a web app (`bazel build`, or with `-c dbg`) compiles the whole program with its `compiler` (dart2wasm by default) after every edit; `flutter_dev run -d chrome` (see [The dev loop](#the-dev-loop)) is the fast way during development.
 
 | Attribute | Description |
 |---|---|
@@ -2152,7 +2157,7 @@ Unlike the other platforms, the web macro takes `main` and `deps` directly rathe
 | `pubspec`, `pubspec_srcs`, `pub_packages` | As on `flutter_application`. `pubspec` defaults to the package's `pubspec.yaml`, and the macro adds the files under `web/` to `pubspec_srcs`. See [Assets](docs/assets.md). |
 | `base_href` | Substituted for `$FLUTTER_BASE_HREF` in `web/index.html`. Defaults to `"/"`. |
 | `web_defines` | Values for `{{NAME}}` placeholders in `web/index.html` and `web/flutter_bootstrap.js`, as `flutter build web --web-define` takes them. |
-| `js_fallback` | Whether the dart2js fallback for browsers without WasmGC is compiled beside the WASM build. `"auto"` (default) compiles it in profile and release and skips it under `-c dbg`, as `flutter run -d chrome --wasm` does; `"true"` and `"false"` hold in every mode. The fallback is a second whole-program compile, as costly in time and memory as the WASM one. |
+| `js_fallback` | Whether the dart2js fallback for browsers without WasmGC is compiled beside the WASM build. `"auto"` (default) compiles it in profile and release and skips it in a debug build, `-c dbg` or no `-c`, as `flutter run -d chrome --wasm` does; `"true"` and `"false"` hold in every mode. The fallback is a second whole-program compile, as costly in time and memory as the WASM one. Without it the app starts in current versions of Chrome, Edge, Firefox and Safari; where it cannot start, the page of a debug build says why. Both need the `flutter.js` of the bundle: in a debug build, a page that loads another one, from a CDN for example, stays blank in Firefox and Safari. |
 | `pwa` | Ship `flutter_service_worker.js` and register it. Defaults to `True`. The worker adds no offline caching. Like `flutter build web`, which [deprecated its caching worker](https://github.com/flutter/flutter/issues/156910), it unregisters itself and reloads its clients, which frees visitors still holding a caching worker from an older deployment. |
 
 The macro always compiles with dart2wasm and renders with skwasm. Compiler settings such as `optimization_level_wasm` and `minify_wasm` pass through to `flutter_web_bundle`. For dart2js or CanvasKit, use `flutter_web_bundle` directly.
@@ -2325,7 +2330,7 @@ unzip -oq bazel-bin/my_app_ios.ipa -d /tmp/ipa && \
   plutil -p "/tmp/ipa/Payload/my_app_ios.app/Info.plist"
 ```
 
-Remember that a plain `bazel build` is a release build, so it already takes the release side of each of these choices. `e2e/macos_example`, `e2e/android_example`, and `e2e/ios_example` each have a test that reads the built artifact this way.
+Build with `-c opt` first: a plain `bazel build` is a debug build and takes the debug side of each of these choices. `e2e/macos_example`, `e2e/android_example`, and `e2e/ios_example` each have a test that reads the built artifact this way.
 
 For distribution profiles, `.xcarchive` packaging with dSYMs, and TestFlight / App Store Connect uploads on iOS, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md).
 

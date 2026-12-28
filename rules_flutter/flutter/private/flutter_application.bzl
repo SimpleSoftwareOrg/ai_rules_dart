@@ -2,8 +2,8 @@
 
 Chains: sources → kernel .dill → AOT native code → asset bundle.
 
-In debug mode (-c dbg): produces kernel .dill + assets (JIT, no gen_snapshot).
-In fastbuild/opt mode: produces AOT native code + assets (release).
+In debug mode (-c dbg, or no -c): produces kernel .dill + assets (JIT, no gen_snapshot).
+In release mode (-c opt): produces AOT native code + assets.
 With -c opt and `--@rules_flutter//flutter:profile`: AOT for profile mode,
 compiled by the profile gen_snapshot the toolchain selects.
 

@@ -5,6 +5,9 @@ commands:
     min_tests_executed: 56
     expect:
       exit_code: 0
+  - name: an application compiles ahead of time in a release build
+    run: bazel test -c opt //:aot_build_test --test_output=errors
+    min_tests_executed: 1
   - name: a test holds the source text of its packages when asked
     run: bazel test //assert_text:assert_text_test --@rules_flutter//flutter:embed_test_sources --test_env=EMBED_TEST_SOURCES=true --test_output=errors
     min_tests_executed: 1

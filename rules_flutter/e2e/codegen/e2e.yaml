@@ -115,10 +115,11 @@ commands:
   # The first step left the generated files of `//dep_lib` in two output
   # folders: its own build's, and the one `//:app` builds its `deps` in. The
   # edit makes the first copy old. Without a sandbox the compile sees both, and
-  # must read the one that it declares.
+  # must read the one that it declares. A release, whose kernel is one compile of
+  # the whole app; the setting keeps the first step's output folder, `-c opt` not.
   - name: an app reads its own build of a dependency's generated file without a sandbox
     os: [linux]
-    run: bazel build //:app --strategy=FlutterKernelCompile=local
+    run: bazel build //:app --strategy=FlutterKernelCompile=local --@rules_flutter//flutter:fastbuild_mode=release
     replace_in_files:
       - path: dep_lib/lib/catalog.dart
         from: '  final String name;'

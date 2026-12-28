@@ -20,5 +20,8 @@ def _refused_impl(ctx):
 simulator_fastbuild_refused_test = analysistest.make(
     _refused_impl,
     expect_failure = True,
-    config_settings = {"//command_line_option:compilation_mode": "fastbuild"},
+    config_settings = {
+        "//command_line_option:compilation_mode": "fastbuild",
+        str(Label("@rules_flutter//flutter:fastbuild_mode")): "release",
+    },
 )

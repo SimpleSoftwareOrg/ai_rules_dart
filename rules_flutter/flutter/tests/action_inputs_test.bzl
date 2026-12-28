@@ -492,7 +492,10 @@ def _web_guard_inputs_test_impl(ctx):
             _assert_web_guarded(env, action, mnemonic)
     return analysistest.end(env)
 
-_web_guard_inputs_test = analysistest.make(_web_guard_inputs_test_impl)
+_web_guard_inputs_test = analysistest.make(
+    _web_guard_inputs_test_impl,
+    config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
+)
 
 def _pub_runfiles_test_impl(ctx):
     """`//flutter:pub` runfiles carry `dartdev`, not the full Dart/patched SDK."""
@@ -903,7 +906,10 @@ _flutter_test_comma_modular_test = analysistest.make(
 )
 _flutter_comma_defines_fallback_test = analysistest.make(
     _comma_defines_fallback_test_impl,
-    config_settings = {str(Label("//flutter:extra_dart_defines")): ["FOO=a,b"]},
+    config_settings = {
+        str(Label("//flutter:extra_dart_defines")): ["FOO=a,b"],
+        str(Label("//flutter:fastbuild_mode")): "release",
+    },
 )
 _dart_extra_defines_ignored_test = analysistest.make(
     _dart_extra_defines_ignored_test_impl,
@@ -915,7 +921,11 @@ _dart_extra_defines_ignored_test = analysistest.make(
 )
 _OPT = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): False}
 _DBG = {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False}
-_FASTBUILD = {"//command_line_option:compilation_mode": "fastbuild", str(Label("//flutter:profile")): False}
+_FASTBUILD = {
+    "//command_line_option:compilation_mode": "fastbuild",
+    str(Label("//flutter:fastbuild_mode")): "release",
+    str(Label("//flutter:profile")): False,
+}
 
 _application_opt_inputs_test = analysistest.make(_application_opt_inputs_test_impl, config_settings = _OPT)
 _application_opt_bundle_inputs_test = analysistest.make(_application_opt_bundle_inputs_test_impl, attrs = FLUTTER_LINE_ATTR, config_settings = _OPT)

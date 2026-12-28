@@ -356,6 +356,9 @@ def _manifest_action_analysis_test_impl(ctx):
 
 _manifest_action_analysis_test = analysistest.make(_manifest_action_analysis_test_impl)
 
+# The target's configuration and that of an app's dependencies differ in a release build. In a debug build they are one.
+_RELEASE = {str(Label("//flutter:fastbuild_mode")): "release"}
+
 _third_configuration = transition(
     implementation = lambda _settings, _attr: {"//command_line_option:compilation_mode": "dbg"},
     inputs = [],
@@ -416,6 +419,7 @@ def _configurations_test_impl(ctx):
 _configurations_test = analysistest.make(
     _configurations_test_impl,
     attrs = {"configurations": attr.int(mandatory = True), "third": attr.string_list()},
+    config_settings = _RELEASE,
 )
 
 def _one_path_twice_test_impl(ctx):
@@ -424,7 +428,7 @@ def _one_path_twice_test_impl(ctx):
     asserts.expect_failure(env, "conflicting generated inputs at org-dartlang-app:///flutter/tests/two_main.g.dart: ")
     return analysistest.end(env)
 
-_one_path_twice_test = analysistest.make(_one_path_twice_test_impl, expect_failure = True)
+_one_path_twice_test = analysistest.make(_one_path_twice_test_impl, expect_failure = True, config_settings = _RELEASE)
 _unit_direct_nones_test = unittest.make(_manifest_write_direct_with_nones_test_impl)
 _unit_full_test = unittest.make(_manifest_full_fields_test_impl)
 _unit_from_dill_test = unittest.make(_manifest_from_dill_and_minimal_test_impl)

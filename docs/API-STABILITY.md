@@ -81,7 +81,8 @@ From 1.0.0, each module follows [Semantic Versioning](https://semver.org/):
   warnings (see [Wrong results](#wrong-results)).
 - **Patch** (1.x.y): fixes only. No public name, attribute, default or flag changes.
 
-A new default of public API is a breaking change, with one exception, for a minor release.
+A new default of public API is a breaking change, with two exceptions for a minor release: a default that changes no
+result, and once, the meaning of a build without `-c`.
 
 ### Defaults that change no result
 
@@ -103,6 +104,14 @@ To go back, set the old value, for example `build --@rules_flutter//flutter:test
 
 On macOS `test_snapshot_kind` is always `"core"` again from rules_flutter 1.9.1 on: with 1.9.0, tests crashed at startup
 on some Macs.
+
+### A build without `-c` (rules_flutter 1.15.0)
+
+Before 1.15.0 `bazel build` without `-c` made a release build of a Flutter app; from 1.15.0 on it makes a debug build.
+This changes a result, so by the rule above it belongs in 2.0.0. It is an exception, decided once and for this default
+alone: hardly anybody expects a release from a plain build, one setting in `.bazelrc` brings the old meaning back for all
+of 1.x (`common --@rules_flutter//flutter:fastbuild_mode=release`), and the commands of the rules that ship an app refuse
+a debug build that nobody asked for. `-c dbg`, `-c opt` and the `variant` of an Android app keep their meaning.
 
 ### Breaking changes
 

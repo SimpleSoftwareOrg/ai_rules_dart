@@ -18,7 +18,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 visibility(["//flutter/..."])
 
 # What a plain build is while `//flutter:fastbuild_mode` says nothing.
-_DEFAULT_FASTBUILD_MODE = "release"
+_DEFAULT_FASTBUILD_MODE = "debug"
 
 def build_mode(compilation_mode, profile = False, fastbuild_mode = ""):
     """Flutter's build mode for a configuration.

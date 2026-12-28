@@ -44,7 +44,7 @@ def _builds_impl(ctx):
     asserts.true(env, [f for f in files if f.basename.endswith("_libapp.so")], "the bundle carries the AOT library: %s" % files)
     return analysistest.end(env)
 
-_builds_test = analysistest.make(_builds_impl)
+_builds_test = analysistest.make(_builds_impl, config_settings = {"//command_line_option:compilation_mode": "opt"})
 
 def _fails_impl(ctx):
     env = analysistest.begin(ctx)

@@ -26,7 +26,7 @@ bool_flag(
 # True in the configuration debug kernel modules compile in: the `module_deps` edge of a debug
 # `flutter_application` and of a tracked `flutter_test` (`app_modules_transition`,
 # `test_modules_transition`), both in `fastbuild`. `flutter_app_kernel_module_aspect` compiles modules
-# under it or in `-c dbg`, so a `fastbuild` (release) application registers none. Nobody sets it on a
+# under it or in `-c dbg`, so a release application in `fastbuild` registers none. Nobody sets it on a
 # command line.
 bool_flag(
     name = "debug_modules",

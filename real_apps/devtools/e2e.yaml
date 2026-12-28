@@ -4,7 +4,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: release web app, checked
     os: [linux]
-    run: bazel build //packages/devtools_app:app //packages/devtools_app:app_check
+    run: bazel build -c opt //packages/devtools_app:app //packages/devtools_app:app_check
   - name: widget and package tests
     os: [linux]
     run: bazel test //packages/devtools_app/... //packages/devtools_app_shared/... --test_output=errors

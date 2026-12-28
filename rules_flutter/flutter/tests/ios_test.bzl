@@ -40,6 +40,7 @@ visibility(["//flutter/tests/..."])
 
 def _ios_device_transition_impl(_settings, _attr):
     return {
+        "//command_line_option:compilation_mode": "opt",
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
     }
 
@@ -47,6 +48,7 @@ _ios_device_transition = transition(
     implementation = _ios_device_transition_impl,
     inputs = [],
     outputs = [
+        "//command_line_option:compilation_mode",
         "//command_line_option:platforms",
     ],
 )
@@ -90,6 +92,7 @@ _simulator_fastbuild_refused_test = analysistest.make(
     config_settings = {
         "//command_line_option:compilation_mode": "fastbuild",
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_x64")),
+        str(Label("//flutter:fastbuild_mode")): "release",
         str(Label("//flutter:profile")): False,
     },
 )

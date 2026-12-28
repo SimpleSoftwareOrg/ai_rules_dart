@@ -20,6 +20,7 @@ exports_files(
 exports_files(
     [
         "debug_build.bzl",
+        "debug_guard.bzl",
         "flutter_application.bzl",
         "flutter_assets_tool.bzl",
         "flutter_drive_test.bzl",

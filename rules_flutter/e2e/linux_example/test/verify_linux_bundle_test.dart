@@ -84,6 +84,13 @@ void main() {
   final hasAotLib = File('$bundlePath/lib/libapp.so').existsSync();
   final hasKernelBlob = File('$bundlePath/data/flutter_assets/kernel_blob.bin')
       .existsSync();
+  // A release step says so: without its `-c opt` it gets a debug one.
+  if (hasKernelBlob && Platform.environment['EXPECTED_MODE'] == 'release') {
+    stderr.writeln(
+      'FAIL: this step wants the release, but the bundle is a debug one',
+    );
+    failed = true;
+  }
   if (hasAotLib) {
     check(
       'AOT snapshot (release)',

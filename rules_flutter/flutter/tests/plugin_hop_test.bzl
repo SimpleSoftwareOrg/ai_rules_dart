@@ -94,13 +94,16 @@ def _library_impl(ctx):
     )
     return analysistest.end(env)
 
+_RELEASE = {str(Label("//flutter:fastbuild_mode")): "release"}
+
 _app_test = analysistest.make(
     _app_impl,
+    config_settings = _RELEASE,
     attrs = {"direct": attr.bool(doc = "Whether the application names the plugin.")},
 )
 _android_registrant_test = analysistest.make(
     _android_registrant_impl,
-    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64"))},
+    config_settings = _RELEASE | {"//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64"))},
     extra_target_under_test_aspects = [aot_kernel_inspect_aspect],
 )
 _library_test = analysistest.make(_library_impl)
