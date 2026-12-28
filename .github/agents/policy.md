@@ -56,8 +56,8 @@ two fixes), choose by these, in order:
    the target and the fix over guessing.
 2. No silent breaking change. A change that can make a working build fail, or change its
    outputs, is either opt-in, or it ships with `!` in the subject, a `Changelog:` line that
-   says what users do and, in the same commit, an entry in `docs/upgrading.md` (CI fails a
-   breaking commit without one); prefer opt-in when both are reasonable.
+   says what users do and, in the same commit, an entry in `docs/upgrading/unreleased/` (CI
+   fails a breaking commit without one); prefer opt-in when both are reasonable.
 3. Follow the ADRs (`rules_dart/docs/adr`, `rules_flutter/docs/adr`) and the two-tier API
    pattern (convenience macro over composable rules). A choice that contradicts an ADR needs a
    new ADR in the same PR.
@@ -146,7 +146,7 @@ changes how a release is built or published. A PR that touches them needs both r
     with no blank line between them (CI refuses the push otherwise; #260 lost a round to it);
   - a `Co-Authored-By:` trailer that names the actual running model (never a stale or copied
     example model name), such as `Co-Authored-By: <Model Name> <noreply@...>`;
-  - a breaking change also changes `docs/upgrading.md` in the same commit.
+  - a breaking change also adds its file in `docs/upgrading/unreleased/` in the same commit.
 - Until #941 merges, the hook `windows-repo-cache-test` can stage the deletion of every file
   during `git commit`. Run `git diff --cached --stat` right before and right after each commit.
   If it shows deletions you did not make, undo a commit that recorded them

@@ -48,6 +48,12 @@ Do these in order, from the workspace root. Skip a step that names something you
 
    A failure that names a rule, an attribute or a file of the rules: look for it in the entries below.
 
+## Not released yet
+
+The changes on `main` that no release has yet are in
+[docs/upgrading/unreleased](https://github.com/SimpleSoftwareOrg/ai_rules_dart/tree/main/docs/upgrading/unreleased),
+one file each. They come to this page with their release.
+
 ## Breaking changes
 
 ### Unreleased: A `flutter_test_group` fails when a file loads a font or creates a binding it cannot share (rules_flutter)
@@ -522,31 +528,5 @@ larger ones:
 
 ## Writing an entry
 
-A commit marked breaking (`!` in its subject, see `AGENTS.md`) must change this page: the `PR commit messages`
-check fails a pull request with one that does not (`.github/upgrade_entry.sh`). Add the entry in the same commit,
-at the top of [Breaking changes](#breaking-changes), in this form:
-
-````markdown
-### rules_dart 1.0.0: `dart_library.old_name` is now `new_name`
-
-**Who:** every `dart_library` that sets `old_name`.
-
-**Before:**
-
-```starlark
-dart_library(name = "lib", old_name = "x")
-```
-
-**After:**
-
-```starlark
-dart_library(name = "lib", new_name = "x")
-```
-
-```sh
-buildozer 'rename old_name new_name' //...:%dart_library
-```
-````
-
-Use the version the change is released in. When the release number is not known yet, write the next one and
-correct it at release. A change in both modules names both (`rules_dart 1.0.0, rules_flutter 1.0.0`).
+Each entry is a file of its own until its release: see
+[Writing an upgrade entry](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/upgrading/unreleased/README.md).

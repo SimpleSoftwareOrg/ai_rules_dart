@@ -58,6 +58,7 @@ inert_both() {
     # Run by pr-commit-messages.yaml and, its test, by prek in dart-ci's unconditional `pre-commit` job.
     .github/large_blobs.sh | .github/large_blobs_test.sh) return 0 ;;
     .github/upgrade_entry.sh | .github/upgrade_entry_test.sh) return 0 ;;
+    .github/upgrade_entries.py | .github/upgrade_entries_test.py) return 0 ;;
     # The agent pipeline (.github/agents/README.md): the dispatcher, the agent run, the reviewer,
     # the Mac mini route they and the Full workflows call, and the instructions they hand to a
     # model at run time. No job of dart-ci.yaml or flutter-ci.yaml reads or calls one of them

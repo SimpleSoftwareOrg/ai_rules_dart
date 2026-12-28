@@ -50,7 +50,8 @@ expect "dart: the classifier test" dart 1 "relevant .github/ci_scope_test.sh" ".
 expect "dart: shared CI scripts" dart 1 "relevant .github/scripts/ci_remote_cache.sh" ".github/scripts/ci_remote_cache.sh"
 expect "dart: a new top-level directory" dart 1 "relevant newdir/file" "newdir/file"
 expect "dart: the large-blob check" dart 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
-expect "dart: the upgrade-entry check" dart 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh"
+expect "dart: the upgrade-entry check" dart 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh" \
+  ".github/upgrade_entries.py" ".github/upgrade_entries_test.py"
 expect "dart: pre-commit config" dart 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 expect "dart: nested README is not a top-level note" dart 1 "relevant rules_dart/dart/README.md" "rules_dart/dart/README.md"
 
@@ -82,7 +83,8 @@ expect "flutter: the classifier itself" flutter 1 "relevant .github/ci_scope.sh"
 expect "flutter: shared CI scripts" flutter 1 "relevant .github/scripts/ci_cache_report.sh" ".github/scripts/ci_cache_report.sh"
 expect "flutter: a new top-level directory" flutter 1 "relevant newdir/file" "newdir/file"
 expect "flutter: the large-blob check" flutter 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
-expect "flutter: the upgrade-entry check" flutter 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh"
+expect "flutter: the upgrade-entry check" flutter 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh" \
+  ".github/upgrade_entries.py" ".github/upgrade_entries_test.py"
 expect "flutter: pre-commit config" flutter 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 
 # --- flutter-others: what only Apple jobs can see is inert for the Android, example, web and Windows legs ---
@@ -257,11 +259,12 @@ $(git -C "$r" ls-files "$mod/*BUILD" "$mod/*BUILD.bazel" "$mod/*e2e.yaml" "$mod/
   done
   hits="$hits
 $(git -C "$r" ls-files '*.bzl' ':!:rules_dart/third_party' ':!:rules_flutter/flutter/tests/swiftpm_package_test.bzl' | (cd "$r" && xargs grep -nHF -f "$quoted" 2>/dev/null) | grep -vE "$nocomment" || true)"
-  # .github/old_links_test.py reads the SECURITY.md files, but runs in dart-ci's unconditional `pre-commit` job.
+  # .github/old_links_test.py reads the SECURITY.md files, and .github/upgrade_entries.py docs/upgrading.md, but both
+  # run in dart-ci's unconditional `pre-commit` job.
   # A GitHub blob URL ending in `.md` is skipped by the literal `.md` pattern; `names.paths` below still checks
   # whether the linked repository path is inert.
   hits="$hits
-$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:.github/ci_select*.py' ':!:.github/ci_gate*.py' ':!:.github/tool_tests*.py' ':!:.github/old_links_test.py' ':!:.github/android_pin_workflow_test.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null | grep -vE "https://github\.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/[^[:space:]'\"\`]+\.md['\"\`]" || true; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
+$(git -C "$r" ls-files 'rules_*/*.dart' 'rules_*/*.py' '.github/*.py' ':!:.github/ci_select*.py' ':!:.github/ci_gate*.py' ':!:.github/tool_tests*.py' ':!:.github/old_links_test.py' ':!:.github/upgrade_entries*.py' ':!:.github/android_pin_workflow_test.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | (cd "$r" && xargs grep -nHE "ai-docs|\.md['\"\`]|\*\.md|closed_outlines_survey" 2>/dev/null | grep -vE "https://github\.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/[^[:space:]'\"\`]+\.md['\"\`]" || true; cd "$r" && git ls-files 'rules_*/*.dart' 'rules_*/*.py' ':!:rules_dart/third_party' ':!:rules_flutter/third_party' ':!:rules_dart/tools/release/*' ':!:rules_dart/tools/inventory/test/subsystems_test.dart' ':!:rules_dart/tool/doc_check/*' ':!:rules_flutter/tools/doc_check/*' ':!:rules_flutter/ai-docs/performance/harness/*' | xargs grep -nHF -f "$names.paths" 2>/dev/null) | grep -vE "$nocomment" || true)"
   # a glob in the BUILD file of a directory that holds an inert path, or contains one
   git -C "$r" ls-files | grep -v '^\.github/ci_scope_fixtures/' | while IFS= read -r f; do
     case "$f" in *.md | */ai-docs/* | */docs/*.md | rules_dart/tools/closed_outlines_survey.sh) ;; *) continue ;; esac

@@ -50,10 +50,10 @@ Changelog: Because users hit X, we now Y                                    # wh
 **Where.** The trailer goes in the final paragraph of the message with the
 other trailers, with no blank line inside that paragraph. Mark breaking changes
 with `!` in the subject (`feat(ios)!: ...`), not a `BREAKING CHANGE:` footer,
-which git does not treat as a trailer. A breaking commit also adds its entry to
-`docs/upgrading.md` in the repository root (who is affected, before and after,
-a `buildozer` command when one exists; see "Writing an entry" there): the
-`PR commit messages` check fails a breaking commit that does not change it.
+which git does not treat as a trailer. A breaking commit also adds its entry, a
+file of its own in `docs/upgrading/unreleased/<module>/` in the repository root
+(who is affected, before and after, what to do; see the `README.md` there): the
+`PR commit messages` check fails a breaking commit without one.
 
 **Which module.** This repository holds two modules, each released on its own
 tag line (`rules_dart-v…`, `rules_flutter-v…`) with its own notes. A commit's
@@ -153,8 +153,8 @@ anything (RELEASING.md, "Verification dispatches pass `legs`").
    modifies, or tests plugin support or refusals.
 7. **Breaking commits & trailers.** `.github/upgrade_entry.sh` checks every
    commit individually (including inside merge queues and consolidated
-   branches): every commit whose subject contains `!` must edit root
-   `docs/upgrading.md` in that same commit, and `check_commit_messages.dart`
+   branches): every commit whose subject contains `!` must add an entry
+   in root `docs/upgrading/unreleased/` in that same commit, and `check_commit_messages.dart`
    (`bazel run //tools/changelog:check`) requires `Changelog:` and
    `Co-Authored-By:` in one single final trailer paragraph with zero blank lines
    inside.
