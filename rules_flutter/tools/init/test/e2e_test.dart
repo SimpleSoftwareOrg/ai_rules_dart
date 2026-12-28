@@ -579,6 +579,64 @@ FAIL: //:widget_test (see /another/missing/test.log)
     );
   });
 
+  test(
+    'a second run ends the servers of the first and deletes its read-only tree',
+    () async {
+      final Directory dir = Directory.systemTemp.createTempSync(
+        'init_e2e_again_',
+      );
+      addTearDown(() {
+        Process.runSync('chmod', <String>['-R', 'u+rwx', dir.path]);
+        dir.deleteSync(recursive: true);
+      });
+      void write(String path, String content) => File(p.join(dir.path, path))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(content);
+      write('rules_flutter/flutter/private/sdk_lines.bzl', _sdkLines);
+      write('rules_flutter/flutter/private/versions.bzl', _versions);
+      write(
+        'rules_flutter/MODULE.bazel',
+        'bazel_dep(name = "ai_rules_dart", version = "1.3.0")\n',
+      );
+      // Notes each call and fails, so the run ends at its first `bazel run`.
+      write('bazel', '#!/bin/sh\necho "\$*" >> "${dir.path}/calls"\nexit 1\n');
+      Process.runSync('chmod', <String>['+x', p.join(dir.path, 'bazel')]);
+
+      final String out = p.join(dir.path, 'out');
+      write('out/.init_e2e', '');
+      write('out/_app_ob/server/server.pid.txt', '1');
+      write('out/_app_ob/external/repo/old', '');
+      Process.runSync('chmod', <String>[
+        '-R',
+        'a-w',
+        p.join(out, '_app_ob', 'external'),
+      ]);
+
+      final err = StringBuffer();
+      final int code = await runInitE2e(
+        <String>[
+          '--line=3.47',
+          '--out=$out',
+          '--rules-flutter=${dir.path}/rules_flutter',
+          '--rules-dart=${dir.path}/rules_dart',
+          '--bazel=${dir.path}/bazel',
+        ],
+        out: StringBuffer(),
+        err: err,
+        environment: Platform.environment,
+      );
+      expect(code, 1);
+      expect(err.toString(), contains('fetching Flutter 3.47.9 failed'));
+      expect(Directory(p.join(out, '_app_ob')).existsSync(), isFalse);
+      final List<String> calls = File(
+        p.join(dir.path, 'calls'),
+      ).readAsLinesSync();
+      expect(calls.first, '--output_base=$out/_app_ob shutdown');
+      expect(calls[1], startsWith('--output_base=$out/_bootstrap_ob run '));
+    },
+    skip: Platform.isWindows ? 'a POSIX script and POSIX modes' : false,
+  );
+
   test('requires build platforms per template', () {
     const android = InitCommand(
       raw: 'bazel build //:init_e2e_android',
