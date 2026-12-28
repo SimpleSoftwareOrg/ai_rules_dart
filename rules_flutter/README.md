@@ -460,7 +460,19 @@ To get debug builds without typing `-c dbg`, add this line to `.bazelrc`:
 common --@rules_flutter//flutter:fastbuild_mode=debug
 ```
 
-`bazel test //...` then builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting. In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for.
+`bazel test //...` then builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting.
+
+The setting is about Flutter apps only. A `dart_binary` and native code (C++, Swift) follow Bazel's `-c`: in a plain build a `dart_binary` runs without asserts, and native code has less debug information than with `-c dbg`.
+
+In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for. `@rules_flutter//flutter:release` matches `-c opt` only, so a plain build that is a release matches neither: give the `select()` a `//conditions:default`.
+
+Some targets do not exist in debug. With the setting they fail in a plain build as they do with `-c dbg`:
+
+| Target | What to write |
+|---|---|
+| An app with `analyze_size = True` | Build it with `-c opt`. If `bazel build //...` should pass without `-c`, give it `tags = ["manual"]` |
+| A `flutter_android_aar` | The same |
+| `$(rootpath :web)` of a `flutter_web_app` | `$(rootpaths :web)`: a debug web app is several files, a release one is one folder. A script that needs the folder needs a release: `-c opt` |
 
 ### Building an app on purpose
 
