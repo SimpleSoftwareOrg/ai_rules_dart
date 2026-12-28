@@ -2051,8 +2051,8 @@ jobs:
           MSYS2_ARG_CONV_EXCL: "*"
           TARGETS: //... except filter('android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)
         run: *hello-world-part
-      # The commands of e2e.yaml files for Windows that no other leg runs (ci_parts_test.py, `unrun`). Three legs:
-      # as one it took 23 min cold, the longest job of a merge group.
+      # The commands of e2e.yaml files for Windows that no other leg runs (ci_parts_test.py, `unrun`). Those of
+      # windows_example come last in its leg: as one leg they took 23 min cold, the longest job of a merge group.
       - name: Run e2e/build_hooks
         if: ${{ !cancelled() && matrix.leg == 'build_hooks' }}
         shell: bash
@@ -2063,12 +2063,6 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/version_all --bazel=bazel "--command=flag override changes app_version on Windows"
-      - name: Run e2e/windows_example
-        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
-        shell: bash
-        env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: |
-          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/windows_example --bazel=bazel "--command=each Windows app prints the beta notice" "--command=the beta notice turns off" "--command=a generated registrant registers the plugin that the committed one lacks"
       # The registrant check and the beta notice on Windows (#445). `//stale_registrant:app`
       # is `manual`: its checked-in registrant misses the plugin `native_greeter`, so the
       # build must fail and say so. This is the leg's first analysis, so the notice prints.
@@ -2173,6 +2167,11 @@ jobs:
         run: |
           ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build //dep_lib //dep_part
           ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:flutter_codegen_test --test_output=errors
+      - name: Run e2e/windows_example
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/windows_example --bazel=bazel "--command=each Windows app prints the beta notice" "--command=the beta notice turns off" "--command=a generated registrant registers the plugin that the committed one lacks"
       # The listed line that is not the default (Flutter 3.50.1, Dart 3.14.0;
       # the default is 3.47.7): its Windows archives are fetched only here. The widget test and the release web
       # build run; its Android targets (a debug and a release APK) and the Linux
