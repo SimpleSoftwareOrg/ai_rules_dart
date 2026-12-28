@@ -44,6 +44,9 @@ FLUTTER_VERSIONS = {
 }
 ''';
 
+/// [path] as this system writes it: on Windows, one without a drive is on the current drive.
+String _host(String path) => p.normalize(p.absolute(path));
+
 void main() {
   test('resolves each line from the SDK tables to its highest patch', () {
     final List<FlutterLineRelease> releases = parseFlutterLineReleases(
@@ -473,9 +476,9 @@ FAIL: //:widget_test (see /another/missing/test.log)
       fallbackCwd: '/elsewhere',
     );
     expect(options.line, '3.47');
-    expect(options.outDir, '/tmp/init-e2e-3.47');
-    expect(options.rulesFlutter, '/repo/rules_flutter');
-    expect(options.rulesDart, '/repo/rules_dart');
+    expect(options.outDir, _host('/tmp/init-e2e-3.47'));
+    expect(options.rulesFlutter, _host('/repo/rules_flutter'));
+    expect(options.rulesDart, _host('/repo/rules_dart'));
     expect(options.bazel, 'bazel');
     expect(options.org, 'dev.rdf');
     expect(options.projectName, 'init_e2e');
@@ -511,8 +514,8 @@ FAIL: //:widget_test (see /another/missing/test.log)
       fallbackCwd: '/elsewhere',
     );
     expect(explicit.matrix, isTrue);
-    expect(explicit.rulesFlutter, '/a/rf');
-    expect(explicit.rulesDart, '/b/rd');
+    expect(explicit.rulesFlutter, _host('/a/rf'));
+    expect(explicit.rulesDart, _host('/b/rd'));
     expect(explicit.bazel, '/bin/bazel');
     expect(explicit.line, isNull);
     expect(explicit.template, 'app');
