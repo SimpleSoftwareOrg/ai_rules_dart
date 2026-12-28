@@ -605,16 +605,16 @@ bool _isSameDigest(Uint8List a, Uint8List b) {
 /// To hash such a file would cost more than most of what is done with it, and
 /// nobody edits it. But a worker may go on with a request that Bazel gave up (a
 /// stopped build with `--worker_sandboxing`, the slower branch of dynamic
-/// execution, a link in a multiplexed worker) while the next build writes the
-/// file again. So below `bazel-out` the time of the last change decides: Bazel
+/// execution) while the next build writes the file again. So below `bazel-out` the time of the last change decides: Bazel
 /// sends a request once its inputs are written, and a file written later has a
 /// later time. It is taken after the read, as a change between the two would
 /// else go unseen; a change after the read only costs a hash.
 ///
 /// Not covered: what is written in the few milliseconds before the program
 /// starts, a clock that is set back, an output tree on a network drive with a
-/// clock of its own, and on Windows, where only the time of the last write
-/// counts, a file that is moved there with an old one.
+/// clock of its own, a link that leads to another old file than before, a whole
+/// folder of old files that is moved there, and on Windows, where only the time
+/// of the last write counts, a file that is moved there with an old one.
 ///
 /// Not for sources: one below `bazel-out` may be a link to a file that somebody
 /// edits, after Bazel looked at it and before the request.

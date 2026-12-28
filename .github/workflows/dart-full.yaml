@@ -675,7 +675,7 @@ jobs:
           retention-days: 7
   # What the workers rely on in Bazel, with a real one: which worker it ends when a build is interrupted, and that a
   # worker which goes on with its request in a sandbox keeps nothing wrong of it (#1770). The oldest Bazel we
-  # support, the one of the repository, and the next release.
+  # support, the one of the repository, the newest one, and the next release.
   interrupted-worker-nightly:
     name: Interrupted workers (Bazel ${{ matrix.bazel || 'of the repository' }}, nightly)
     if: inputs.legs != 'macos' && github.ref_type != 'tag' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -683,7 +683,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bazel: ["", "9.0.0", "last_rc"]
+        bazel: ["", "9.0.0", "latest", "last_rc"]
 #u|    concurrency:
 #u|      # A nightly or a dispatch is a release's proof: its jobs take a slot of their own, never one that background work or
 #u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.

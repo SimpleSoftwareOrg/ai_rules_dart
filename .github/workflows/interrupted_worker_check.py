@@ -63,12 +63,13 @@ def read(path):
         return file.read()
 
 
-def wait(what, holds, seconds=60):
+def wait(what, holds, seconds=60, pause=0.02):
     end = time.monotonic() + seconds
-    while not holds():
+    while not (found := holds()):
         if time.monotonic() > end:
             raise TimeoutError(what)
-        time.sleep(0.02)
+        time.sleep(pause)
+    return found
 
 
 def kill(process, how):
@@ -134,16 +135,22 @@ class Rounds:
     def children(self):
         """The processes of the server: number and command."""
         server = read(f"{self.base}/server/server.pid.txt").decode().strip()
-        listed = subprocess.run(["ps", "-eo", "pid=,ppid=,stat=,args="], capture_output=True, text=True, check=True).stdout
-        rows = [line.split(None, 3) for line in listed.splitlines()]
-        return [(int(row[0]), row[3]) for row in rows if row[1] == server and not row[2].startswith("Z")]
+        found = []
+        for thread in glob.glob(f"/proc/{server}/task/*/children"):
+            with contextlib.suppress(OSError):
+                for child in read(thread).split():
+                    with contextlib.suppress(OSError):
+                        if command := read(f"/proc/{int(child)}/cmdline"):
+                            found.append((int(child), command.replace(b"\0", b" ").decode()))
+        return found
 
     def workers(self, action):
         program, name, _ = ACTIONS[action]
         found = []
         for pid, command in self.children():
-            if program in command and "--persistent_worker" in command and f"-{name}.log" in os.readlink(f"/proc/{pid}/fd/2"):
-                found.append(pid)
+            with contextlib.suppress(OSError):
+                if program in command and "--persistent_worker" in command and f"-{name}.log" in os.readlink(f"/proc/{pid}/fd/2"):
+                    found.append(pid)
         return found
 
     def write(self, action, version, number):
@@ -168,16 +175,9 @@ class Rounds:
             return f"the output does not hold version {version} alone"
         return None
 
-    def round(self, action, number, runs_on):
-        """One interrupt. Returns the folder of the worker."""
-        _, _, says = ACTIONS[action]
-        # Only a is left for the worker when it is held, and it has not made v: it
-        # would keep what it made. So v is made, and then w by a new worker.
-        self.write(action, "A", number)
+    def hold(self, action, number, runs_on):
+        """Stops the worker that will get package a, and starts that build."""
         if action != "link":
-            self.prepare(action, "//zz:only_v")
-            for worker in self.workers(action):
-                kill(worker, signal.SIGKILL)
             put(f"{self.folder}/zz/w/lib/w.dart", f"/// Counts.\nint w() => {number};\n")
             self.prepare(action, "//zz/w" if action == "lint" else "//zz:only_w")
         held = self.workers(action)
@@ -188,13 +188,48 @@ class Rounds:
             raise AssertionError(f"no worker of the {action}, this proves nothing:\n{self.log()[-1500:]}\n{self.children()}")
         for other in held[1:]:
             kill(other, signal.SIGKILL)
-        held = held[0]
-        folder = os.readlink(f"/proc/{held}/cwd")
-        log = os.readlink(f"/proc/{held}/fd/2")
+        os.kill(held[0], signal.SIGSTOP)
+        return held[0], self.start(action)
+
+    def hold_at_start(self, action):
+        """Starts that build, and stops its new worker before it serves anything.
+
+        Returns None when the worker was faster.
+        """
+        known = self.workers(action)
+        for worker in known:
+            kill(worker, signal.SIGKILL)
+        given_up = self.start(action)
+        held = wait(f"no new worker of the {action}", lambda: [worker for worker in self.workers(action) if worker not in known], pause=0)[0]
         os.kill(held, signal.SIGSTOP)
+        time.sleep(0.1)
+        if b": timing " not in read(os.readlink(f"/proc/{held}/fd/2")):
+            return held, given_up
+        kill(held, signal.SIGCONT)
+        given_up.wait(timeout=LIMIT)
+        return None
+
+    def round(self, action, number, runs_on, at_start=False):
+        """One interrupt. Returns the folder of the worker."""
+        _, _, says = ACTIONS[action]
+        for attempt in range(20):
+            # Only a is left for the worker when it is held, and it has not made v:
+            # it would keep what it made.
+            number = f"{number}+" if attempt else number
+            self.write(action, "A", number)
+            if action != "link":
+                self.prepare(action, "//zz:only_v")
+                for worker in self.workers(action):
+                    kill(worker, signal.SIGKILL)
+            if found := self.hold_at_start(action) if at_start else self.hold(action, number, runs_on):
+                break
+        else:
+            raise AssertionError("each new worker was faster: this proves nothing")
+        held, given_up = found
         try:
+            folder = os.readlink(f"/proc/{held}/cwd")
+            log = os.readlink(f"/proc/{held}/fd/2")
             before = read(log).count(b": timing ")
-            given_up = self.start(action)
             wait(f"no start of the {action}", lambda: says in self.log() or given_up.poll() is not None)
             time.sleep(1)
             # With dynamic execution, it may have ended with the other try.
@@ -242,20 +277,23 @@ def main(arguments):
         workspace(rules, folder)
         rounds = Rounds(folder, flags)
         for action in ACTIONS:
+            number = 0
             try:
-                rounds.write(action, "B", 0)
+                rounds.write(action, "B", number)
                 code = rounds.build(action)
                 if code:
                     raise AssertionError(f"the first build ends with {code}:\n{rounds.log()[-3000:]}")
-                for number in (1, 2):
-                    where = rounds.round(action, number, action in runs_on)
+                # The last two hold a new worker: Bazel makes the sandbox, starts the
+                # program and sends the first request, in this order.
+                for number in (1, 2, 3, 4) if name == "sandbox-singleplex" else (1, 2):
+                    where = rounds.round(action, number, action in runs_on, at_start=number > 2)
                     if is_sandbox(where) != (action in runs_on):
                         raise AssertionError(f"the worker runs in {where}")
                 what = "runs on" if action in runs_on else "ends with its request"
                 print(f"ok    {name}, {action}: the worker {what}; folder {where.removeprefix(rounds.base)}", flush=True)
             except (AssertionError, TimeoutError, subprocess.SubprocessError, OSError, IndexError) as error:
                 failed = True
-                print(f"WRONG {name}, {action}: {error!r}\n{rounds.log()[-1500:]}\n{rounds.children()}", flush=True)
+                print(f"WRONG {name}, {action}, round {number}: {error!r}\n{rounds.log()[-1500:]}\n{rounds.children()}", flush=True)
                 if rounds.running.poll() is None:
                     os.killpg(rounds.running.pid, signal.SIGKILL)
         subprocess.run([os.environ.get("BAZEL", "bazel"), f"--output_base={rounds.base}", "shutdown"], cwd=folder, check=False)
