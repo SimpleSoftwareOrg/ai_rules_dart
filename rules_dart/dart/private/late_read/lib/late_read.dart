@@ -218,6 +218,8 @@ final class Replay {
         action._outputs,
       );
 
+  Map<String, bool> _lastOutputs = const {};
+
   /// Has [worker] answer a request with these [arguments], told that its inputs
   /// are [seen]. The [outputs], by path, are folders where they say so.
   Future<Answer> answer(
@@ -226,7 +228,10 @@ final class Replay {
     Map<String, Uint8List> seen,
     Map<String, bool> outputs,
   ) async {
-    outputs.forEach((path, isDirectory) {
+    // Also those of the request before, so that a late write to them shows.
+    final Map<String, bool> gone = {..._lastOutputs, ...outputs};
+    _lastOutputs = outputs;
+    gone.forEach((path, isDirectory) {
       final to = '${root.path}/$path';
       if (isDirectory) {
         final directory = Directory(to);
