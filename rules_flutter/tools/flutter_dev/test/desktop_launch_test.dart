@@ -151,6 +151,25 @@ void main() {
     testOn: '!windows',
   );
 
+  test("links an asset folder with the program's name", () {
+    final File seed = writeFile('project/seed.dill', 'seed');
+    final File exe = writeFile('out/counter/counter', 'elf');
+    const assets = 'data/flutter_assets';
+    writeFile('out/counter/$assets/kernel_blob.bin', 'kernel');
+    final File level = writeFile('out/counter/$assets/counter/level', '1');
+    final String staged = stageDesktopLaunch(
+      exe.path,
+      p.join(tmp.path, 'project'),
+      seed: seed.path,
+    )!;
+    expect(FileSystemEntity.isLinkSync(staged), isFalse);
+    expect(File(staged).readAsStringSync(), 'elf');
+    expect(
+      Link(p.join(p.dirname(staged), assets, 'counter')).targetSync(),
+      level.parent.path,
+    );
+  }, testOn: '!windows');
+
   test('rebuilds cleanly on every launch without serving stale files', () {
     final String project = p.join(tmp.path, 'project');
     final File seed1 = writeFile(

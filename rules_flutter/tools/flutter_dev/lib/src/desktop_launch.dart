@@ -48,10 +48,11 @@ String? stageDesktopLaunch(
   if (stage.existsSync()) _removeStage(stage);
 
   final String program = p.basename(binary);
+  // An asset folder can have the program's name, so the program is named by its path.
   _stage(
     bundle,
     stage,
-    copied: Platform.isWindows ? null : {program},
+    copied: Platform.isWindows ? null : p.join(bundle.path, program),
     replaced: {if (seed != null) kernel: File(seed).absolute.path},
   );
   final String result = p.join(stage.path, program);
@@ -75,12 +76,13 @@ Future<void> removeDesktopLaunch(String projectDir) async {
 }
 
 /// Puts what is in [source] into the new folder [dest], and for a path in [replaced] what it names.
-/// Files are copied when [copied] is null or has their name, else linked. Folders on the way to a
-/// path in [replaced] are made; others are linked as a whole unless [copied] is null.
+/// Every file is copied when [copied] is null, else only the one with this path, and the rest is
+/// linked. Folders on the way to a path in [replaced] are made; others are linked as a whole unless
+/// [copied] is null.
 void _stage(
   Directory source,
   Directory dest, {
-  required Set<String>? copied,
+  required String? copied,
   required Map<String, String> replaced,
 }) {
   dest.createSync(recursive: true);
@@ -97,7 +99,7 @@ void _stage(
         copied: copied,
         replaced: replaced,
       );
-    } else if (copied == null || copied.contains(p.basename(from))) {
+    } else if (copied == null || copied == entity.path) {
       File(from).copySync(to);
     } else {
       Link(to).createSync(from);
