@@ -5,6 +5,13 @@ import 'package:flutter_dev/src/options.dart';
 import 'package:flutter_dev/src/stock_tool.dart';
 import 'package:test/test.dart';
 
+/// [path] as this system writes it: the tool gives `\` on Windows, also where a test joined with `/`.
+String _host(String path) =>
+    Platform.isWindows ? path.replaceAll('/', r'\') : path;
+
+/// What separates the folders of `PATH` on this system.
+final String _separator = Platform.isWindows ? ';' : ':';
+
 void main() {
   late Directory tmp;
   // Resolved, because the PATH lookup resolves symlinks and the system temp directory can be
@@ -19,9 +26,10 @@ void main() {
   tearDown(() => tmp.deleteSync(recursive: true));
 
   /// A directory shaped like a Flutter SDK, with [version] in its cache file.
-  String sdk(String name, {String? version, bool windows = false}) {
-    final root = '${tmp.path}/$name';
-    File('$root/bin/${windows ? 'flutter.bat' : 'flutter'}')
+  String sdk(String name, {String? version, bool? windows}) {
+    final String root = _host('${tmp.path}/$name');
+    final bool bat = windows ?? Platform.isWindows;
+    File('$root/bin/${bat ? 'flutter.bat' : 'flutter'}')
         .createSync(recursive: true);
     if (version != null) {
       File('$root/bin/cache/flutter.version.json')
@@ -66,7 +74,7 @@ void main() {
     expect(
       StockTool.find(
         self: '/x',
-        environment: <String, String>{'PATH': '/nowhere:$c/bin'},
+        environment: <String, String>{'PATH': '/nowhere$_separator$c/bin'},
       ).root,
       c,
     );
@@ -127,7 +135,7 @@ void main() {
         self: '/x',
         environment: <String, String>{
           'FLUTTER_ROOT': shim,
-          'PATH': '$shim/bin:$real/bin',
+          'PATH': '$shim/bin$_separator$real/bin',
         },
       ).root,
       real,
@@ -153,11 +161,12 @@ void main() {
   });
 
   test('skips mismatched PATH SDK to find matching unpacked cache SDK', () {
-    final String wrong = sdk('wrong', version: '3.44.0');
+    final String wrong = sdk('wrong', version: '3.44.0', windows: false);
     final cacheHome = '${tmp.path}/xdg_cache';
     final String cached = sdk(
       'xdg_cache/rules_flutter/sdk/3.50.3',
       version: '3.50.3',
+      windows: false,
     );
     final tool = StockTool.find(
       self: '/x',
@@ -169,7 +178,7 @@ void main() {
       wantedVersion: '3.50.3',
       isWindows: false,
     );
-    expect(tool.root, cached);
+    expect(_host(tool.root), cached);
     expect(tool.source, StockFlutterSource.cache);
   });
 
