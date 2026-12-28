@@ -1227,12 +1227,9 @@ void main(List<String> args) {
             // Bazel has never sent this digest before.
             file.writeAsStringSync('$good ');
             final Map<String, Uint8List> sent = digests(at);
-            // After the request, whenever the worker looks.
-            file
-              ..writeAsStringSync(late)
-              ..setLastModifiedSync(
-                DateTime.now().add(const Duration(hours: 1)),
-              );
+            // After the request was sent, and long before the worker sees it.
+            file.writeAsStringSync(late);
+            await Future<void>.delayed(const Duration(milliseconds: 100));
             expect(await link(sent), answer, reason: path);
             file.writeAsStringSync('$good ');
             expect(

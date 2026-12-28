@@ -999,7 +999,7 @@ jobs:
           "--command=Flutter 3.50.1, the app's Dart program compiles on Linux, in profile"
           "--command=a model written for another version of a plugin is refused"
       # A plugin of the workspace taken by `path:` (docs/apple-model.md): e2e/ios_path_plugin's
-      # graph analyses on both Flutter lines (the debug apps, one with every pod in its binary, and
+      # graph analyses on all three Flutter lines (the debug apps, one with every pod in its binary, and
       # the device app in release and profile), and its refusals fire by name: Info.plist entries,
       # a prepare_command, a file added without a pin, a listed file gone, a plugin from git or
       # outside the workspace, a module map naming a non-public header, with the pin target still building. Its builds, launches and edit
@@ -1009,20 +1009,6 @@ jobs:
         if: matrix.leg == 'apple'
         run: >
           .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_path_plugin --bazel=bazel
-          "--command=the app and every pod analyse on Linux"
-          "--command=the device app analyses on Linux, in release"
-          "--command=the device app analyses on Linux, in profile"
-          "--command=Flutter 3.50.1, the app and every pod analyse on Linux"
-          "--command=Flutter 3.50.1, the device app analyses on Linux, in release"
-          "--command=Flutter 3.50.1, the device app analyses on Linux, in profile"
-          "--command=a pod whose podspec adds Info.plist entries is refused"
-          "--command=a path pod whose podspec has a prepare_command is refused"
-          "--command=a file added to the path plugin without a new pin is refused"
-          "--command=a model that lists a file the path plugin does not have is refused"
-          "--command=a git plugin without url and resolved-ref is refused"
-          "--command=a plugin outside the workspace is refused"
-          "--command=a pod whose own module map names a header it does not have is refused"
-          "--command=the pin tool still builds while the model is refused"
       # An app in the middle of the move from CocoaPods to SwiftPM (docs/swiftpm-user-guide.md, "Mixed
       # pods and packages"): plugins from both models, a pod of the Podfile, a pod of the app's own
       # directory, a package of the app's own Xcode project, an extension with both and an FFI plugin
@@ -1725,6 +1711,8 @@ jobs:
       windows: ${{ steps.diff.outputs.windows }}
       flutter: ${{ steps.diff.outputs.flutter }}
       snippets: ${{ steps.diff.outputs.snippets }}
+      # A file of a tool folder changed (tool_tests.py): the job `tool-tests` runs.
+      tools: ${{ steps.tools.outputs.rules_flutter }}
       # A merge group whose pull request leaves this module alone: the base of the group ahead that proves it.
       group_ahead: ${{ steps.diff.outputs.group_ahead }}
       # The two legs that save a disk cache on main. Same as `flutter`, except on a push whose tree a
@@ -1888,6 +1876,10 @@ jobs:
             esac
           done <<< "$files"
           echo "windows=$relevant" >> "$GITHUB_OUTPUT"
+      - name: Does the pull request change a tool
+        id: tools
+        if: github.event_name == 'pull_request' && env.DRAFT != 'true'
+        run: python3 .github/tool_tests.py --changed HEAD^1 >> "$GITHUB_OUTPUT"
       # The tree this pull request run tests, for the push run of the merge commit to find
       # (push_skip.sh reads it from the name of this step). Not recorded when legs were skipped for an
       # Apple-only change: main then runs them.
@@ -1947,6 +1939,16 @@ jobs:
           # The jobs that the selection leaves out: the plan logs only the minutes of the others, for the plans after it.
           SKIP: ${{ steps.select.outputs.skip }}
         run: python3 .github/runner_slots.py --plan flutter-ci.yaml >> "$GITHUB_OUTPUT"
+  # The tests of the tools that a pull request changes, on three systems: tool-tests.yaml says what and why.
+  tool-tests:
+    name: tool tests
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.tools == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tool-tests.yaml
+    with:
+      module: rules_flutter
   e2e-windows:
     defaults:
       run:
@@ -1967,7 +1969,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line]
+        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line, build_hooks, version_all]
     env:
       DISK_CACHE_DIR: D:/_bazel-disk
     steps:
@@ -2065,6 +2067,22 @@ jobs:
           MSYS2_ARG_CONV_EXCL: "*"
           TARGETS: //... except filter('android', //...) except attr('tags', '[^a-z0-9_-]manual[^a-z0-9_-]', //...)
         run: *hello-world-part
+      # The commands of e2e.yaml files for Windows that no other leg runs (ci_parts_test.py, `unrun`). Two legs,
+      # none of them in the leg windows_example (11 min): as one they took 23 min, the longest job of a merge group.
+      - name: Run e2e/build_hooks
+        if: ${{ !cancelled() && matrix.leg == 'build_hooks' }}
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
+      - name: Run e2e/version_all, e2e/windows_example
+        if: ${{ !cancelled() && matrix.leg == 'version_all' }}
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: |
+          status=0
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/version_all --bazel=bazel "--command=flag override changes app_version on Windows" || status=1
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/windows_example --bazel=bazel "--command=each Windows app prints the beta notice" "--command=the beta notice turns off" "--command=a generated registrant registers the plugin that the committed one lacks" || status=1
+          exit "$status"
       # The registrant check and the beta notice on Windows (#445). `//stale_registrant:app`
       # is `manual`: its checked-in registrant misses the plugin `native_greeter`, so the
       # build must fail and say so. This is the leg's first analysis, so the notice prints.
@@ -2575,7 +2593,7 @@ jobs:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
-    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-init, e2e-windows, quick, snippet-tests, examples]
+    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-init, e2e-windows, quick, snippet-tests, examples, tool-tests]
     if: always()
     permissions:
       # The proofs of the jobs left out: earlier runs and their jobs.

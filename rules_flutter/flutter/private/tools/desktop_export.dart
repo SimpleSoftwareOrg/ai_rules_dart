@@ -525,24 +525,32 @@ void _moveFile(File file, String path) {
   }
 }
 
-/// Moves [app] to [destDir] and compares what is there with the archive
-/// [zipBytes].
-List<String> _moveApp(Directory app, String destDir, Uint8List zipBytes) {
+/// Moves [app] to [destDir] and compares what is there with the entries
+/// [unpacked] of the archive [zipBytes].
+List<String> _moveApp(
+  Directory app,
+  String destDir,
+  Uint8List zipBytes,
+  Set<String> unpacked,
+) {
   final written = <String>[];
   try {
     _copyDirectoryTree(app, Directory(destDir), move: true, written: written);
-    final prefix = '${_normalizeForwardSlashes(app.path).split('/').last}/';
-    final Set<String> wanted = written.toSet();
-    checkUnpacked(zipBytes, (name) {
-      if (!name.startsWith(prefix)) return null;
-      final String rel = name.substring(prefix.length);
-      return wanted.contains(rel) ? _joinPaths(destDir, rel) : null;
-    });
+    checkUnpacked(
+      zipBytes,
+      (name) => unpacked.contains(name)
+          ? _joinPaths(destDir, name.substring(name.indexOf('/') + 1))
+          : null,
+    );
   } on Exception {
     // An export that failed leaves no links behind.
     for (final rel in written) {
       final link = Link(_joinPaths(destDir, rel));
-      if (link.existsSync()) link.deleteSync();
+      try {
+        if (link.existsSync()) link.deleteSync();
+      } on FileSystemException {
+        // The others still go, and the first error is the one to report.
+      }
     }
     rethrow;
   }
@@ -707,15 +715,17 @@ List<String> _exportZipArchive({
   final Directory staging = _createStaging(Directory(destDir).parent);
   try {
     // The app that was exported before stays until the new one is complete.
+    final unpacked = <String>{};
     final Directory app = unpackApp(
       bytes,
       staging,
+      unpacked: unpacked,
       note: (line) => out?.writeln('flutter_desktop_export: $line'),
     );
     final Set<String> planned = _collectRelativeFilesAndLinks(app).toSet();
     onChange?.call();
     _removeStaleTrackedEntries(destDir, previousEntries, planned);
-    return _moveApp(app, destDir, bytes);
+    return _moveApp(app, destDir, bytes, unpacked);
   } on FormatException catch (e) {
     throw FormatException('refusing to unpack ${zipFile.path}: ${e.message}');
   } finally {

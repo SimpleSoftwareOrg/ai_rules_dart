@@ -160,6 +160,42 @@ typedef _Rewrite = ({String path, int turn, void Function() change});
 _Rewrite? _rewrite;
 int _reads = 0;
 
+/// When a summary is written again, for a request that names it as it was.
+enum _Late {
+  /// Just before the worker sees the request.
+  asked,
+
+  /// Long before, as the program was held up.
+  longBefore,
+
+  /// While the worker writes the answer before, and is held up then.
+  duringAnswer,
+}
+
+/// Calls [onWrite] when an answer is written, before it is.
+final class _WatchedSink implements IOSink {
+  _WatchedSink(StreamSink<List<int>> sink) : _sink = IOSink(sink);
+
+  final IOSink _sink;
+  void Function()? onWrite;
+
+  @override
+  void add(List<int> data) {
+    onWrite?.call();
+    _sink.add(data);
+  }
+
+  @override
+  Future<void> flush() => _sink.flush();
+
+  @override
+  Future<void> close() => _sink.close();
+
+  @override
+  Never noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('${invocation.memberName}');
+}
+
 /// Counts the reads of the file in [_rewrite].
 final class _Watching extends IOOverrides {
   @override
@@ -257,13 +293,22 @@ void main() {
     ('lint', _lint),
     ('summary', _summary),
   ]) {
-    for (final cacheMb in [0, 64]) {
+    for (final (int cacheMb, _Late late) in [
+      for (final cacheMb in [0, 64])
+        for (final late in _Late.values) (cacheMb, late),
+    ]) {
       test('$kind by the worker itself, --analysis-cache-mb=$cacheMb: a late '
-          'dep.sum', () async {
-        final dep = Directory(p.join(tmp.path, 'dep'));
+          'dep.sum, ${late.name}', () async {
+        final Directory before = Directory.current;
+        addTearDown(() => Directory.current = before);
+        Directory.current = tmp;
+        // As Bazel names it.
+        const named = 'bazel-out/dep';
+        final dep = Directory(p.absolute(named));
+        final sum = File(p.join(dep.path, 'dep.sum'));
         final input = StreamController<List<int>>();
         final output = StreamController<List<int>>();
-        final sink = IOSink(output.sink);
+        final sink = _WatchedSink(output.sink);
         final Future<void> done = runPersistentWorker(
           [
             '--analysis-cache-mb=$cacheMb',
@@ -285,14 +330,18 @@ void main() {
           await input.close();
           await output.close();
         });
-        Future<void> check(_Request asked, String reason) async {
+        Future<({int code, String printed})> ask(_Request asked) async {
           final Uint8List sent = encodeWorkRequestForTest(
             arguments: asked.args,
             inputs: asked.digests,
           );
           input.add([...encodeVarintForTest(sent.length), ...sent]);
           expect(await answers.moveNext(), isTrue);
-          final ({int code, String printed}) kept = _response(answers.current);
+          return _response(answers.current);
+        }
+
+        Future<void> check(_Request asked, String reason) async {
+          final ({int code, String printed}) kept = await ask(asked);
           final Uint8List? written = _written();
           final _Answer fresh = await _ask(asked);
           expect(kept.printed, fresh.printed, reason: reason);
@@ -300,12 +349,30 @@ void main() {
           expect(written, _written(), reason: reason);
         }
 
-        await summarizeLibraries(dep, {'d.dart': _int});
-        final _Request asked = request(dep.path, '');
         await summarizeLibraries(dep, {'d.dart': _string});
+        final Uint8List wrong = sum.readAsBytesSync();
+        await summarizeLibraries(dep, {'d.dart': _int});
+        expect(sum.readAsBytesSync(), isNot(wrong));
+        final _Request asked = request(named, '');
+        const heldUp = Duration(milliseconds: 100);
+        switch (late) {
+          case _Late.asked:
+            sum.writeAsBytesSync(wrong);
+          case _Late.longBefore:
+            sum.writeAsBytesSync(wrong);
+            await Future<void>.delayed(heldUp);
+          case _Late.duringAnswer:
+            await summarizeLibraries(dep, {'d.dart': _otherInt});
+            sink.onWrite = () {
+              sum.writeAsBytesSync(wrong);
+              sleep(heldUp);
+            };
+            await ask(request(named, ''));
+            sink.onWrite = null;
+        }
         await check(asked, 'late');
         await summarizeLibraries(dep, {'d.dart': _int});
-        await check(request(dep.path, ''), 'after');
+        await check(request(named, ''), 'after');
         await input.close();
         await done;
         await answers.cancel();

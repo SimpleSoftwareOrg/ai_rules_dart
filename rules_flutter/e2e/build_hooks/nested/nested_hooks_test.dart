@@ -7,7 +7,7 @@ import 'package:native_add/native_add.dart';
 
 void main() {
   test('the test runs in its package directory', () {
-    expect(Directory.current.path, endsWith('/nested'));
+    expect(Directory.current.uri.path, endsWith('/nested/'));
   });
 
   test('native_add adds in C', () {

@@ -123,6 +123,13 @@ void main() {
           'workers',
           'multiplex-workers',
         ),
+        // One that is allowed may still not declare this.
+        'rules_flutter/flutter/private/sandboxed.bzl': worker
+            .replaceFirst(
+              '    "',
+              '    # lint-allow: worker-table a worker of the table\n    "',
+            )
+            .replaceFirst('}', '    "supports-multiplex-sandboxing": "1",\n}'),
       });
       expect(
         [for (final f in findings) f.display],
@@ -131,6 +138,9 @@ void main() {
             'rules_flutter/flutter/private/multiplex.bzl:2: [worker-table]',
           ),
           startsWith('rules_flutter/flutter/private/new.bzl:2: [worker-table]'),
+          startsWith(
+            'rules_flutter/flutter/private/sandboxed.bzl:4: [worker-table]',
+          ),
         ],
       );
     });
