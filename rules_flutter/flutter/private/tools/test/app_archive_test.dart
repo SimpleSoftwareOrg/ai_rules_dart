@@ -36,7 +36,7 @@ void main() {
     expect(dir.listSync(), written ? isNotEmpty : isEmpty);
   }
 
-  /// Nothing is [written] unless only the disk can tell.
+  /// [written]: the check after unpacking refuses it, not the one before.
   void refused(
     String name,
     List<ZipEntry> entries,
@@ -131,7 +131,7 @@ void main() {
       _link('My.app/a', 'b'),
       _file('My.app/a/c'),
     ], 'also a folder');
-    refused('a file below a link of another case', [
+    refused('a file below a link, whatever the case of its letters', [
       _link('My.app/A', 'b'),
       _file('My.app/a/c'),
     ], 'also a folder');
@@ -163,7 +163,7 @@ void main() {
       _link('My.app/Contents/a', '../../b'),
     ], 'outside');
     refused(
-      'one that leaves through another link',
+      'one that leads out of the app in the end',
       [
         _link('My.app/Contents/x/up', '..'),
         _link('My.app/Contents/a', 'x/up/../../b'),

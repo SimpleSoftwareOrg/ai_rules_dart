@@ -13,16 +13,15 @@ import 'zip_unpack.dart';
 /// Links followed for one target before it counts as endless, as on macOS.
 const int _maxLinkSteps = 32;
 
-/// Characters that no app needs in a name, and that systems read differently.
+/// Characters that no app needs in a name.
 final RegExp _unsafeCharacters = RegExp(r'[\x00-\x1f\x7f\\]');
 
 /// Unpacks the app archive [zipBytes] into the empty folder [into] and returns
 /// the folder of the app.
 ///
 /// Throws a [FormatException] when the archive lists something that no app
-/// needs, before anything is written. Links come last, so that no file is
-/// written through one. Then every link is followed on the disk, for only the
-/// disk knows which names are the same: one that leaves the app is refused.
+/// needs, before anything is written. Then every link is followed on the disk,
+/// which has the last word: one that leaves the app is refused.
 Directory unpackApp(Uint8List zipBytes, Directory into) {
   final List<ZipRawEntry> entries = readZipRawEntries(
     zipBytes,
@@ -46,6 +45,8 @@ Directory unpackApp(Uint8List zipBytes, Directory into) {
     File(path).parent.createSync(recursive: true);
     if (!entry.isSymlink) writeZipFile(entry, path);
   }
+  // Links come last, so that no file is ever written through one. No test on
+  // Linux can hold this order: the check of the names is enough there.
   for (final MapEntry(key: path, value: target) in links.entries) {
     Link('${into.path}/$path').createSync(target);
   }
@@ -156,7 +157,6 @@ void _followLink(Iterable<String> path, String target, [Directory? app]) {
     final String name = todo.removeAt(0);
     if (name.isEmpty || name == '.') continue;
     if (name == '..') {
-      // Another system may find the name, and a link there.
       if (missing) refuse('goes back from a name that is not there');
       if (at.isEmpty) refuse('points outside the app');
       at.removeLast();
