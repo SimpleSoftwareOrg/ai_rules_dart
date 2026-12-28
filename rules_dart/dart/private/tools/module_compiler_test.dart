@@ -11440,6 +11440,121 @@ void main() => print(
     });
   });
 
+  // https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1789. When the
+  // first of these fails, the SDK keeps the value: the comments that name the
+  // issue can go then.
+  group('the default value of a signature taken from a signature', () {
+    const library = {
+      'a.dart': r'''
+enum L { a, b }
+
+mixin D {
+  String describe({L minLevel = L.b}) => 'D $minLevel';
+}
+
+abstract class T with D {
+  const T();
+}
+''',
+      'w.dart': '''
+import 'a.dart';
+
+class X {
+  const X();
+  String describe() => 'X';
+}
+
+abstract class P extends X implements T {}
+''',
+      'o.dart': '''
+import 'w.dart';
+
+abstract class O extends X implements P {}
+''',
+    };
+    const program = r'''
+import 'o.dart';
+
+class N implements O {
+  @override
+  dynamic noSuchMethod(Invocation i) => '${i.namedArguments.values}';
+}
+
+void main() => print((N() as O).describe());
+''';
+
+    setUp(() {
+      for (final MapEntry(key: file, value: text) in library.entries) {
+        _write('sig/lib/$file', text);
+      }
+      _write(
+        'app/main.dart',
+        program.replaceFirst("'o.dart'", "'package:sig/o.dart'"),
+      );
+    });
+
+    String run([List<String> modules = const ['sig']]) {
+      _compile(_entryArgs('app/main.dart', deps: modules));
+      return _lines(
+        _runLinked('out/entry.kmod', [
+          for (final String name in modules) 'out/$name.kmod',
+        ]),
+      );
+    }
+
+    test('is lost in a compile of the whole, as in stock Dart', () {
+      for (final MapEntry(key: file, value: text) in library.entries) {
+        _write('stock/$file', text);
+      }
+      _write('stock/main.dart', program);
+      expect(
+        _lines(
+          Process.runSync(_dart, [
+            'stock/main.dart',
+          ], workingDirectory: _ws.path),
+        ),
+        '(null)\n',
+      );
+      _compile(_moduleArgs('sig'));
+      expect(run(), '(null)\n');
+    });
+
+    test('is there when the first signature comes from another module', () {
+      File('${_ws.path}/sig/lib/o.dart').deleteSync();
+      _write(
+        'upper/lib/o.dart',
+        library['o.dart']!.replaceFirst("'w.dart'", "'package:sig/w.dart'"),
+      );
+      _edit('app/main.dart', 'package:sig/', 'package:upper/');
+      _compile(_moduleArgs('sig'));
+      _compile(_moduleArgs('upper', deps: ['sig']));
+      expect(run(['upper', 'sig']), '(L.b)\n');
+    });
+
+    test('is there in a module that compiles in groups', () async {
+      final _Worker worker = await _Worker.start(
+        flags: ['--group-from-mb=0.000001', '--group-kb=0'],
+      );
+      expect((await worker.request(_moduleArgs('sig'))).exitCode, 0);
+      expect(await worker.close(), 0);
+      expect(run(), '(L.b)\n');
+    });
+
+    for (final file in ['w.dart', 'o.dart']) {
+      test('is there after an edit of $file in a kept module', () async {
+        final _Worker worker = await _Worker.start(
+          flags: ['--keep-module-min-sources=1'],
+        );
+        expect((await worker.request(_moduleArgs('sig'))).exitCode, 0);
+        expect(run(), '(null)\n');
+        _write('sig/lib/$file', '${library[file]}\nint more() => 1;\n');
+        expect((await worker.request(_moduleArgs('sig'))).exitCode, 0);
+        expect(await worker.close(), 0);
+        expect(run(), '(L.b)\n');
+      });
+    }
+  });
+
   group('the product build of a module is the test build of every module that '
       'reads no `dart.vm.product`', () {
     // `reader` reads `dart.vm.product`; `user` folds it into its own
