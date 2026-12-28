@@ -316,9 +316,7 @@ dependencies and the C toolchain. Three things on the lock tag
   `hook_data = {"@sqlite3//:sqlite3.c": "sqlite3"}`.
 - **`hook_network`**: packages whose hook may use the network. A hook runs
   offline (`block-network`) by default, and one that downloads fails with a
-  message naming the package. Windows does not enforce this yet: there the
-  hook can download, and the build passes ([#1803](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1803)).
-  Listing the package gives that one action the network
+  message naming the package. Listing it gives that one action the network
   (`requires-network`) and nothing else. What it downloads is then neither
   pinned nor cached by content: the action's key is its inputs, so a changed
   download upstream does not rerun it, and a fresh machine or a cache miss
