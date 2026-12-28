@@ -7,6 +7,7 @@
 /// `/proc/self/exe` and `$ORIGIN/lib` resolve inside the launch directory instead of into
 /// `bazel-bin/`) and links `lib/`, `data/`, and `data/flutter_assets/kernel_blob.bin` -> `seed.dill`
 /// lets the app start directly from the seed's `file:` URIs without a post-launch hot restart.
+/// On Windows `kernel_blob.bin` is a copy.
 library;
 
 import 'dart:io';
@@ -115,7 +116,11 @@ void _stageAssetsDir({
   )) {
     final String name = p.basename(entity.path);
     final String dest = p.join(destAssets.path, name);
-    if (name == 'kernel_blob.bin') {
+    if (name == 'kernel_blob.bin' && Platform.isWindows) {
+      // The engine asks for a file there, and on Windows a link is none for it (`fml::IsFile`).
+      // It opens everything else in the bundle without asking, and Windows follows the links.
+      File(seed).copySync(dest);
+    } else if (name == 'kernel_blob.bin') {
       _linkOrCopy(seed, dest);
     } else {
       _linkOrCopy(entity.path, dest);
@@ -212,7 +217,7 @@ void _deleteReadOnlyTree(Directory dir) {
 }
 
 void _removeEndedStages(Directory root, int own) {
-  if (Platform.isWindows || !root.existsSync()) return;
+  if (!root.existsSync()) return;
   for (final FileSystemEntity e in root.listSync(followLinks: false)) {
     final int? session = int.tryParse(p.basename(e.path));
     if (e is! Directory || session == null || session == own) continue;
@@ -227,6 +232,15 @@ void _removeEndedStages(Directory root, int own) {
 
 bool _isRunning(int session) {
   try {
+    if (Platform.isWindows) {
+      final ProcessResult tasks = Process.runSync(
+        'tasklist',
+        <String>['/FI', 'PID eq $session', '/NH'],
+        environment: Platform.environment,
+        includeParentEnvironment: false,
+      );
+      return tasks.exitCode != 0 || '${tasks.stdout}'.contains(' $session ');
+    }
     return Process.runSync(
           'kill',
           <String>['-0', '$session'],

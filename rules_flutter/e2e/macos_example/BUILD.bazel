@@ -147,7 +147,8 @@ flutter_macos_app(
 # An app on two packages whose native code arrives through build hooks
 # (#427): objective_c, whose own hook builds objective_c.dylib on the Mac, and
 # sqlite3, whose library is rules_dart's Bazel-built replacement on Apple
-# OSes. :verify_macos_hooks_app_test checks the bundle and runs it.
+# OSes. :verify_macos_hooks_app_test checks the bundle and runs it. Its name
+# has an accent, which breaks a signature when the program has it too (#1817).
 flutter_application(
     name = "hooks_flutter",
     package_name = "macos_example",
@@ -164,7 +165,7 @@ flutter_application(
 
 flutter_macos_app(
     name = "app_hooks",
-    app_name = "Hooks App",
+    app_name = "Café Hooks",
     application = ":hooks_flutter",
     bundle_id = "com.example.flutterapp.hooks",
     target_compatible_with = ["@platforms//os:macos"],

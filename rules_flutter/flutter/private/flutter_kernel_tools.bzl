@@ -41,7 +41,7 @@ def is_same_sdk(exec_tools, flutter_sdk_info):
         return exec_version == flutter_version
     return False
 
-def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None, closure_file = True, closure_defines = True, prebuilt_module = False):
+def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None, closure_file = True, closure_defines = True, prebuilt_module = False, texts = False):
     """Selects kernel module tools matching `flutter_sdk_info`'s bundled Dart SDK.
 
     The module compiler is built from the tag of the Dart SDK that runs it, and
@@ -62,6 +62,8 @@ def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None, closur
         inside `--closure-file`.
       prebuilt_module: Whether the fallback `module_compiler` accepts
         `--prebuilt-module` and `--pack-output`.
+      texts: Whether the fallback `module_compiler` accepts `--output-texts`, and
+        the link tool built with it `--texts`.
 
     Returns:
       A kernel tools struct whose `dartaotruntime` and `module_compiler` are
@@ -86,6 +88,7 @@ def find_flutter_kernel_module_tools(flutter_sdk_info, exec_tools = None, closur
         closure_file = closure_file,
         closure_defines = closure_defines,
         prebuilt_module = prebuilt_module,
+        texts = texts,
     )
 
 def flutter_kernel_tools_for(ctx, flutter_sdk_info):
@@ -107,6 +110,7 @@ def flutter_kernel_tools_for(ctx, flutter_sdk_info):
         closure_file = getattr(flutter_tc, "dart_module_compiler_closure_file", True) if flutter_tc != None else True,
         closure_defines = getattr(flutter_tc, "dart_module_compiler_closure_defines", False) if flutter_tc != None else False,
         prebuilt_module = getattr(flutter_tc, "dart_module_compiler_prebuilt", False) if flutter_tc != None else False,
+        texts = getattr(flutter_tc, "dart_module_compiler_texts", False) if flutter_tc != None else False,
     )
 
 def no_flutter_module_compiler_error(label, flutter_sdk_info):

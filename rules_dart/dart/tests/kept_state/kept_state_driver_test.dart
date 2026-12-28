@@ -10,35 +10,55 @@ import 'package:test/test.dart';
 
 /// Files with numbers. The action copies all but `extra`.
 final class _Numbers implements Edits {
-  _Numbers(this.what, this._files);
+  _Numbers(this._files, {this.edit = 'start', this.missing, this.more});
+
+  final Map<String, String> _files;
+
+  /// An edit that does nothing.
+  final String? missing;
+
+  /// A kind of request that is never made.
+  final String? more;
 
   @override
-  final String what;
-  final Map<String, String> _files;
+  List<String> get edits => [..._files.keys, ?missing];
+
+  @override
+  List<String> get requests => ['copy', ?more];
+
+  @override
+  String get request => 'copy';
+
+  @override
+  final String edit;
+
+  @override
+  String get what => '$edit is ${_files[edit]}';
 
   @override
   Request get now => (
     arguments: const ['copy'],
     files: _files,
-    outputs: const ['out', 'unused'],
+    outputs: const {'out': false, 'unused': false},
     unusedInputs: 'unused',
   );
 
   @override
-  Edits step(Random random) {
-    final String name = _files.keys.elementAt(random.nextInt(_files.length));
-    final value = '${random.nextInt(1000)}';
-    return _Numbers('$name is $value', {..._files, name: value});
-  }
+  Edits step(Random random, String kind) => _Numbers(
+    {..._files, if (kind != missing) kind: '${random.nextInt(1000)}'},
+    edit: kind,
+    missing: missing,
+    more: more,
+  );
 }
 
 /// The edits of a person who only saves what no action reads.
 final class _Extras extends _Numbers {
-  _Extras(super.what, super._files);
+  _Extras(super._files);
 
   @override
-  Edits step(Random random) =>
-      _Extras('extra', {..._files, 'extra': '${random.nextInt(1000)}'});
+  Edits step(Random random, String kind) =>
+      _Extras({..._files, 'extra': '${random.nextInt(1000)}'});
 }
 
 enum _Fault {
@@ -178,6 +198,8 @@ final class _Fake implements KeptWorker {
   Future<void> close() async {}
 }
 
+const Map<String, String> _start = {'a': '1', 'b': '2', 'c': '3', 'extra': ''};
+
 Future<void> _run(
   _Fault? fault, {
   Edits Function()? edits,
@@ -185,10 +207,7 @@ Future<void> _run(
   int steps = 40,
 }) => sameAsFresh(
   start: () async => _Fake(fault),
-  edits:
-      edits ??
-      () =>
-          _Numbers('start', const {'a': '1', 'b': '2', 'c': '3', 'extra': ''}),
+  edits: edits ?? () => _Numbers(_start),
   seed: 1,
   steps: steps,
   shorten: shorten,
@@ -229,12 +248,22 @@ void main() {
 
   test('a series that changes nothing proves nothing', () {
     expect(
-      _run(
-        null,
-        edits: () =>
-            _Extras('start', const {'a': '1', 'b': '2', 'c': '3', 'extra': ''}),
-      ),
+      _run(null, edits: () => _Extras(_start)),
       _fails('0 of 40 steps changed the answer'),
+    );
+  });
+
+  test('an edit that does nothing proves nothing', () {
+    expect(
+      _run(null, edits: () => _Numbers(_start, missing: 'd')),
+      _fails('the edit "d" changed the answer 0 times'),
+    );
+  });
+
+  test('a series without a kind of request proves nothing', () {
+    expect(
+      _run(null, edits: () => _Numbers(_start, more: 'move')),
+      _fails('the request "move" changed the answer 0 times'),
     );
   });
 

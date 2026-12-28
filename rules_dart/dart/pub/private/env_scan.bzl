@@ -301,6 +301,53 @@ def scan_dart_env_keys(text):
 
     return sorted(keys.keys())
 
+def scan_lib_env_files(ctx, root = ""):
+    """The env reads of each `lib/**/*.dart` file in a repository directory.
+
+    Args:
+      ctx: A `repository_ctx` supporting `ctx.path` and `ctx.read`.
+      root: Optional package subdirectory (`""` for repository root).
+
+    Returns:
+      A dict from the path of each file that reads the environment, below
+      `root`, to what `scan_dart_env_keys` finds in it. `lib` itself maps to
+      `["*"]` when it holds more files than one scan reads.
+    """
+    lib_dir = ctx.path("lib" if not root else root + "/lib")
+    if not lib_dir.exists or not lib_dir.is_dir:
+        return {}
+
+    found = {}
+    stack = [(lib_dir, "lib")]
+    for _ in range(_MAX_LIB_SCAN_STEPS):
+        if not stack:
+            break
+        current, rel = stack.pop()
+        for entry in sorted(current.readdir(), key = lambda e: str(e)):
+            path = rel + "/" + entry.basename
+            if entry.is_dir:
+                stack.append((entry, path))
+            elif entry.basename.endswith(".dart"):
+                keys = scan_dart_env_keys(ctx.read(entry, watch = "no"))
+                if keys:
+                    found[path] = keys
+    if stack:
+        found["lib"] = ["*"]
+    return found
+
+def merge_file_env_keys(files):
+    """The env keys a package reads, from what `scan_lib_env_files` returns.
+
+    Args:
+      files: The dict `scan_lib_env_files` returns.
+
+    Returns:
+      `["*"]` if any file has a non-literal/dynamic read, else the sorted list
+      of literal environment keys read across the files.
+    """
+    keys = {key: True for of_file in files.values() for key in of_file}
+    return ["*"] if "*" in keys else sorted(keys)
+
 def scan_lib_env_keys(ctx, root = ""):
     """Scans all `lib/**/*.dart` files in a repository directory for env reads.
 
@@ -312,29 +359,36 @@ def scan_lib_env_keys(ctx, root = ""):
       `["*"]` if any file has a non-literal/dynamic read, else the sorted list
       of literal environment keys read across `lib/**/*.dart`.
     """
-    lib_rel = "lib" if not root else root + "/lib"
-    lib_dir = ctx.path(lib_rel)
-    if not lib_dir.exists or not lib_dir.is_dir:
-        return []
+    return merge_file_env_keys(scan_lib_env_files(ctx, root))
 
-    found = {}
-    stack = [lib_dir]
-    for _ in range(_MAX_LIB_SCAN_STEPS):
-        if not stack:
+def _word_at(text, start):
+    end = start
+    for _ in range(len(text) - start):
+        if not _is_ident_char(text[end]):
             break
-        current = stack.pop()
-        for entry in sorted(current.readdir(), key = lambda e: str(e)):
-            if entry.is_dir:
-                stack.append(entry)
-            elif entry.basename.endswith(".dart"):
-                file_keys = scan_dart_env_keys(ctx.read(entry, watch = "no"))
-                if "*" in file_keys:
-                    return ["*"]
-                for k in file_keys:
-                    found[k] = True
-    if stack:
-        return ["*"]
-    return sorted(found.keys())
+        end += 1
+    return text[start:end]
+
+def needs_other_files(text):
+    """Whether a Dart file has an `import`, an `export` or a `part`, or may have one.
+
+    Directives come before every declaration, so what follows the `library`
+    directive, if there is one, decides. Whatever is not plainly the start of
+    a declaration counts as one: an annotation may belong to a directive.
+
+    Args:
+      text: Dart source file text.
+
+    Returns:
+      A bool.
+    """
+    at = _skip_ws_and_comments(text, 0)
+    if _word_at(text, at) == "library":
+        end = text.find(";", at)
+        if end < 0 or "/" in text[at:end]:
+            return True
+        at = _skip_ws_and_comments(text, end + 1)
+    return at < len(text) and _word_at(text, at) in ("", "augment", "export", "import", "library", "part")
 
 def dep_env_bzl_label(dep_label):
     """Maps a generated spoke/explicit/SCC dependency label to its `env_keys.bzl`.

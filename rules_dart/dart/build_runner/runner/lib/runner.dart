@@ -322,6 +322,13 @@ class _SentInputs {
   }
 
   String readText(String path) => utf8.decode(read(path));
+
+  /// The bytes of [path], and whether what is made of them may be kept under
+  /// its digest: not once any input was read that is not [asSent].
+  ({Uint8List bytes, bool asSent}) readToKeep(String path) {
+    final Uint8List bytes = read(path);
+    return (bytes: bytes, asSent: asSent);
+  }
 }
 
 /// What `isAsSent` of the other workers says, with the SHA-256 of `crypto`. The
@@ -580,6 +587,7 @@ class _Runner {
             packages,
             sdkSummary: request.sdkSummary!,
             sdkSummaryDigest: digests?[request.sdkSummary],
+            readSummary: sent.readToKeep,
           ),
           // Set Directory.current to the staged root package directory before
           // `BuildSpec.load`, because builder factories may inspect files on
@@ -593,7 +601,7 @@ class _Runner {
       // Also for a kept state: its first build may not have read the summary,
       // and a previous build may have deleted or replaced it.
       if (!TargetAnalysis.isShared) {
-        await _seedSdkSummary(state, request, digests);
+        await _seedSdkSummary(state, request, digests, sent);
       }
       allPlanned = isNew
           ? state.allOutputsPlannedInitial(root, request.outputs.keys)
@@ -779,6 +787,7 @@ class _Runner {
     _TargetState state,
     _Request request,
     Map<String, String>? digests,
+    _SentInputs sent,
   ) async {
     final summary = request.sdkSummary!;
     final seed = '$summary ${digests?[summary]}';
@@ -796,7 +805,8 @@ class _Runner {
     // replaces the first. The bytes are written rather than copied: a copy
     // keeps the Bazel output's read-only mode, which Windows then refuses
     // to delete or overwrite.
-    _writeWritableBytesSync(target, File(summary).readAsBytesSync());
+    final (:Uint8List bytes, :bool asSent) = sent.readToKeep(summary);
+    _writeWritableBytesSync(target, bytes);
     final config = await loadPackageConfigUri(
       Uri.parse(buildProcessState.packageConfigUri),
     );
@@ -809,7 +819,7 @@ class _Runner {
         'build_runner': packagePath('build_runner'),
       }),
     );
-    state.diskStage.seededSummary = seed;
+    state.diskStage.seededSummary = asSent ? seed : null;
   }
 }
 

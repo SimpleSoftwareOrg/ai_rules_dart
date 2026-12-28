@@ -7,7 +7,6 @@
 library;
 
 import 'dart:collection';
-import 'dart:io';
 import 'dart:typed_data';
 
 // ignore_for_file: implementation_imports
@@ -75,19 +74,24 @@ class TargetAnalysis {
 
   /// The resolvers of a target whose packages are [packages].
   ///
-  /// [sdkSummaryDigest] stands for the content of the file [sdkSummary].
-  /// Without one, nothing is shared.
+  /// [sdkSummaryDigest] stands for the content of the file [sdkSummary], which
+  /// [readSummary] reads. Without a digest, or when the file was saved after
+  /// Bazel looked at it, nothing is shared.
   Resolvers resolversFor(
     PackageConfig packages, {
     required String sdkSummary,
     required String? sdkSummaryDigest,
+    required ({Uint8List bytes, bool asSent}) Function(String path) readSummary,
   }) {
-    _SdkAnalysis read() => _SdkAnalysis(File(sdkSummary).readAsBytesSync());
-    if (sdkSummaryDigest == null || sdkSummaryDigest.isEmpty) {
-      return _SharingResolvers(packages, read(), AnalysisDriverModel());
-    }
     final key = '$sdkSummary $sdkSummaryDigest';
-    final sdk = _stores[key] = _stores.remove(key) ?? read();
+    _SdkAnalysis? sdk = _stores.remove(key);
+    var keeps = true;
+    if (sdk == null) {
+      final (:Uint8List bytes, :bool asSent) = readSummary(sdkSummary);
+      sdk = _SdkAnalysis(bytes);
+      keeps = asSent && (sdkSummaryDigest ?? '').isNotEmpty;
+    }
+    if (keeps) _stores[key] = sdk;
     if (_stores.length > _maxStores) _stores.remove(_stores.keys.first);
     return _SharingResolvers(packages, sdk, AnalysisDriverModel());
   }

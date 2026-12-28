@@ -12,11 +12,12 @@ git rev-parse --verify -q "$1^{commit}" > /dev/null && git rev-parse --verify -q
 # The same subject check_commit_messages.dart reads as breaking: `type!:` or `type(scope)!:`.
 breaking='^[a-z]+(\([^)]+\))?!: '
 missing=""
+commits="$(git log --no-merges --format='%H %s' "$1..$2")"
 while IFS=' ' read -r sha subject; do
   [[ "$subject" =~ $breaking ]] || continue
   [ -n "$(git diff-tree --no-commit-id --name-only -r "$sha" -- "$page")" ] && continue
   missing="$missing${sha:0:12} $subject"$'\n'
-done < <(git log --no-merges --format='%H %s' "$1..$2")
+done <<< "$commits"
 if [ -n "$missing" ]; then
   echo "Breaking commits that do not change $page:"
   printf '%s' "$missing"

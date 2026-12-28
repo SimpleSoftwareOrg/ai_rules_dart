@@ -259,6 +259,36 @@ def _setup_fixtures():
         tags = ["manual"],
     )
 
+_GeneratedDartInfo = provider(
+    doc = "The Dart files a target's own actions write.",
+    fields = {"files": "list[File]"},
+)
+
+def _generated_dart_aspect_impl(target, _ctx):
+    return [_GeneratedDartInfo(files = [
+        f
+        for a in target.actions
+        for f in a.outputs.to_list()
+        if f.extension == "dart"
+    ])]
+
+_generated_dart_aspect = aspect(implementation = _generated_dart_aspect_impl)
+
+def _generated_dart_files_impl(ctx):
+    files = []
+    for target in ctx.attr.targets:
+        written = target[_GeneratedDartInfo].files
+        if not written:
+            fail("%s writes no Dart file" % target.label)
+        files += written
+    return [DefaultInfo(files = depset(files))]
+
+generated_dart_files = rule(
+    implementation = _generated_dart_files_impl,
+    doc = "Every `.dart` file the actions of `targets` write, for `generated_dart_version_test`.",
+    attrs = {"targets": attr.label_list(aspects = [_generated_dart_aspect])},
+)
+
 def language_version_test_suite(name):
     """Instantiate the fixtures and the analysis tests over them.
 

@@ -5,7 +5,7 @@
 /// the Mac) and `libsqlite3.dylib` (rules_dart's replacement of sqlite3's
 /// hook) are in Contents/Frameworks, objective_c's with the install name
 /// `@rpath/objective_c.dylib`, and `codesign --verify --deep --strict`
-/// accepts the app.
+/// accepts the app, though its name has an accent (#1817).
 ///
 /// The run: the app's binary is launched directly and must print
 /// `macos_example_hooks sqlite=HELLO objc=hello`: both libraries loaded and
@@ -26,7 +26,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-const _bundleName = 'Hooks App';
+const _bundleName = 'Café Hooks';
 const _expected = 'macos_example_hooks sqlite=HELLO objc=hello';
 const _timeout = Duration(seconds: 30);
 
@@ -97,7 +97,7 @@ Future<void> main() async {
     }
     if (failed) exit(1);
 
-    final binary = '$appPath/Contents/MacOS/$_bundleName';
+    final binary = '$appPath/Contents/MacOS/Runner';
     print('Launching $binary ...');
     app = await Process.start(binary, const []);
     final line = Completer<String>();
