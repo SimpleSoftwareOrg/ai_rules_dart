@@ -1,0 +1,33 @@
+# Tool tests that fail on a system, for tool_tests.py: system, workspace//label and the first cause, with tabs between. Issue: #1793.
+# A listed test runs all the same, and the job fails when it passes: take it off then.
+# Whoever adds a line says in the pull request why the test is not repaired instead.
+macos	rules_flutter//flutter/private/tools:desktop_export_test	expects another kind of error than the one of ditto
+windows	rules_flutter//flutter/private/android_model/testing:cmake_test	expects paths without a drive letter
+windows	rules_flutter//flutter/private/android_model/testing:crashlytics_upload_test	one case needs the executable bit of Linux and macOS
+windows	rules_flutter//flutter/private/android_model/testing:pin_check_test	does not find a line of the message, probably for its line end
+windows	rules_flutter//flutter/private/tools:android_emulator_boot_test	starts /bin/chmod for its stand-in programs
+windows	rules_flutter//flutter/private/tools:android_emulator_snapshot_test	starts /bin/chmod, and expects / in a path of a message
+windows	rules_flutter//flutter/private/tools:bazel_test_protocol_test	expects /r/... for a path without a drive
+windows	rules_flutter//flutter/private/tools:chmod_test	has no case for Windows, so no test runs
+windows	rules_flutter//flutter/private/tools:flutter_cli_test	its made-up SDK has no flutter.bat
+windows	rules_flutter//flutter/private/tools:flutter_dist_test	expects / in a resolved path
+windows	rules_flutter//flutter/private/tools:flutter_drive_runner_test	starts /bin/chmod for its stand-in programs
+windows	rules_flutter//flutter/private/tools:flutter_integration_test_android_test	one case looks for /dev/kvm in the message of another path
+windows	rules_flutter//flutter/private/tools:flutter_integration_test_ios_test	does not end, and the time limit stops it
+windows	rules_flutter//flutter/private/tools:flutter_integration_test_runner_test	makes its folder in /tmp
+windows	rules_flutter//flutter/private/tools:flutter_test_coverage_test	expects / and \ in other places of a path
+windows	rules_flutter//flutter/private/tools:flutter_test_runner_test	expects SF:/pkg/a.dart for a path without a drive
+windows	rules_flutter//flutter/private/tools:kernel_define_flagfiles_test	its stand-in compiler writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:kernel_filter_test	the test writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:kernel_read_set_test	the test writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:macho_edit_test	has no LLVM tools on Windows, and one link of its app does not resolve
+windows	rules_flutter//flutter/private/tools:native_exe_output_test	looks for the tools without .exe
+windows	rules_flutter//flutter/private/tools:run_home_test	its bash case goes on after it found no bash
+windows	rules_flutter//flutter/private/tools:seed_kernel_test	the test writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:web_template_test	expects / in the paths of a .deps file
+windows	rules_flutter//tools/e2e_runner:runner_test	expects / in a resolved path
+windows	rules_flutter//tools/e2e_runner:staging_test	expects /repo for a path without a drive, and copies through a link
+windows	rules_flutter//tools/real_apps:launch_test	one case looks for its data file in a runfiles folder
+windows	rules_flutter//tools/swiftpm_pin:check_test	looks for its data files in a runfiles folder
+windows	rules_flutter//tools/swiftpm_pin:pin_test	looks for its data files in a runfiles folder
+windows	rules_flutter//tools/update_flutter_version:assets_tool_pin_test	expects file:///sdk for a path without a drive

@@ -223,6 +223,12 @@ repos:
         additional_dependencies: ["pyyaml==6.0.3"]
         files: ^(\.github/workflows/(ci_parts_test\.py|(dart|flutter)-(ci|full)\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|test_targets\.txt)|rules_(dart|flutter)/e2e/.*BUILD\.bazel)$
         pass_filenames: false
+      - id: tool-tests-test
+        name: tool tests of a pull request, and their list of known failures
+        entry: python3 -I .github/tool_tests_test.py
+        language: system
+        files: ^(\.github/tool_tests.*|rules_(dart|flutter)/(.*/)?BUILD\.bazel)$
+        pass_filenames: false
       - id: ci-part-times-test
         name: slow CI jobs report tests
         entry: python3 -I .github/scripts/ci_part_times.py --selftest
