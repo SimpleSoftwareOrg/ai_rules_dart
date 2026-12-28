@@ -44,6 +44,9 @@ echo 8 > src.txt && echo "entry 3" >> docs/upgrading.md; side="$(commit "feat!: 
 git checkout -q - && echo 9 > other.txt && commit "chore: main moves" > /dev/null
 git merge -q --no-ff -m "Merge branch 'side'!: x" side; merged="$(git rev-parse HEAD)"
 expect "a merge of a breaking commit with its entry" 0 "every breaking commit" "$bang" "$merged"
+# `git log` dies: the script does not know the commits, and must not say that all is well.
+mkdir bin && printf '#!/bin/sh\n[ "$1" != log ] || kill -9 $$\nPATH="${PATH#*:}" exec git "$@"\n' > bin/git && chmod +x bin/git
+PATH="$PWD/bin:$PATH" expect "a git that is killed" 137 "" "$good" "$noscope"
 expect "no commit" 2 "not a commit" "$base" nope
 expect "one argument" 2 "usage" "$base"
 [ "$fails" = 0 ] && echo "upgrade_entry_test: ok"

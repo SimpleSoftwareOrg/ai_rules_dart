@@ -61,6 +61,8 @@ NOT_HERE = {
     "dart-ci.yaml": {
         "test-windows": "another system", "format-hermeticity": "builds under every strategy", "quick-a": "fetches that must fail", "quick-b": "strict builds",
         "quick-c": "builds that must fail", "quick-e": "builds everything twice", "quick-f": "runs tests with coverage", "ops-tests": "tests of the runner's image",
+        "e2e-floor": "end-to-end", "test-windows-main": "another system", "test-windows-launch": "another system", "test-windows-cache": "another system",
+        "test-windows-runner": "another system",
         "snippet-tests": "builds the README's workspace", "examples": "builds the examples",
     },
     "flutter-ci.yaml": {
@@ -68,6 +70,9 @@ NOT_HERE = {
         "e2e-init": "end-to-end", "e2e-windows": "another system", "snippet-tests": "builds the README's workspace", "examples": "builds the examples",
     },
 }
+# Jobs that run in the queue without the gate, so check does not list them.
+BESIDES = {"changes": "asks the gate", "fail-fast": "stops the others", "conclusion": "reads the others", "pre-commit": "the hooks, which check runs",
+           "ban-list-lint": "the ban-list lint without the job `test`, which check runs"}
 
 
 def rule(name, kind, *inputs):
@@ -90,11 +95,16 @@ def due(check):
 
 
 class CheckTest(unittest.TestCase):
-    def test_every_job_of_the_queue_has_a_part_here_or_a_reason(self):
-        gate = c.ci_gate.load_json(c.ci_gate.OWNERS)["gate"]
-        self.assertEqual(set(gate), set(c.JOBS))
-        for workflow, jobs in gate.items():
-            self.assertEqual(sorted(jobs), sorted([*c.JOBS[workflow], *NOT_HERE[workflow]]), workflow)
+    def test_every_job_that_the_workflows_start_in_the_queue_is_listed_and_has_a_part_here_or_a_reason(self):
+        for workflow in c.JOBS:
+            with open(os.path.join(c.ROOT, ".github/workflows", workflow), encoding="utf-8") as text:
+                jobs = re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", text.read().partition("\njobs:\n")[2], re.DOTALL | re.MULTILINE)
+            when = {name: " ".join(re.findall(r"^    if: (.*)", body, re.MULTILINE)) for name, body in jobs}
+            queued = {name for name, condition in when.items() if "event_name == " not in condition or "event_name == 'merge_group'" in condition}
+            self.assertGreater(len(queued), 10)
+            self.assertEqual(queued - set(BESIDES), {*c.JOBS[workflow], *NOT_HERE[workflow]}, workflow)
+            # A change that starts everything.
+            self.assertEqual(queued - set(BESIDES), set(change("rules_dart/MODULE.bazel").queue(workflow, ["rules_dart/MODULE.bazel"])), workflow)
 
     def test_the_gate_says_which_steps_run(self):
         dart = {"every target of rules_dart", "every branch of every select in rules_dart", "every target of rules_dart/tools", "docs of rules_dart",
@@ -126,8 +136,8 @@ class CheckTest(unittest.TestCase):
         self.assertGreater(len(folders), 100)
         check = change()
         for path in folders.values():
-            step = f"format, lint and small tests in {c.workspace_of(path)}"
-            workflow, job = next((w, j) for w, jobs in c.JOBS.items() for j, (parts, _) in jobs.items() if step in parts)
+            step = f" and small tests in {c.workspace_of(path)}"
+            workflow, job = next((w, j) for w, jobs in c.JOBS.items() for j, (parts, _) in jobs.items() if any(p.endswith(step) for p in parts))
             self.assertIn(job, check.queue(workflow, [path]), path)
 
     def test_the_runner_budget_reads_only_what_starts_it(self):
@@ -172,9 +182,16 @@ class CheckTest(unittest.TestCase):
         lines, some, none = c.queue_lines(check)
         self.assertEqual((some, none), (1, 10))
         self.assertIn("a part ran here: quick (not `bazel mod tidy`", lines[0])
+        # A step of the job that did not run is named too.
+        check = change("rules_dart/dart/extensions.bzl")
+        check.ran = {"ban-list lint": True, "docs of rules_dart": False}
+        self.assertIn(" test (not every target of rules_dart/tools, format and small tests in rules_dart/tools, format, lint and small tests in rules_dart, "
+                      "the unit tests of the rules (`cd rules_dart && bazel test //dart/tests/...`), the end-to-end tests)", c.queue_lines(check)[0][0])
+        check = change("rules_flutter/MODULE.bazel")
+        self.run_without_bazel(check, lambda check: c.analysis(check, "rules_flutter"))
         self.assertIn("unit-tests", lines[1])
         with mock.patch.dict(c.JOBS["flutter-ci.yaml"], clear=True):  # as for a job that nobody told check.py about
-            self.assertIn("not run here: unit-tests, ", c.queue_lines(check)[0][0])
+            self.assertIn("not run here: e2e-init, ", c.queue_lines(check)[0][0])
 
     def test_a_deleted_file_that_a_target_names_is_a_fault_and_a_dart_file_belongs_to_the_targets_of_all_packages(self):
         check = change("rules_flutter/tools/gone.dart", "rules_flutter/tools/also_gone.dart", "rules_flutter/tools/doc_check/api_docs_test.dart",
@@ -210,7 +227,7 @@ ERROR: command succeeded, but not all targets were analyzed""".splitlines()), (
 
     def test_the_cure_of_a_missing_tool_and_of_a_lost_download(self):
         for line, cure in {
-            "runner-budget: yq is missing": "install yq, version 4 of mikefarah",
+            "runner-budget: yq is missing": "install yq",
             "python3 is missing": "install python3",
             "large_blobs.sh: line 3: git: command not found": "install git",
             "ERROR: Error downloading [https://x/y.zip] to /z: Read timed out": "a download failed on the network: run `./check` again",
@@ -231,6 +248,23 @@ ERROR: command succeeded, but not all targets were analyzed""".splitlines()), (
         self.assertEqual(out.getvalue().splitlines(), [
             "FAULT commit messages: x.bzl:1:2: name 'y' is not defined. Cure: repair the file that it names", "      | ban-list lint: the same error as above"])
         self.assertEqual((check.faults, check.ran), (1, {"commit messages": False, "ban-list lint": False}))
+
+    def test_lint_is_claimed_only_where_the_analyzer_runs(self):
+        for workspace in c.WORKSPACES:
+            with open(os.path.join(c.ROOT, workspace, ".bazelrc"), encoding="utf-8") as text:
+                self.assertEqual("--output_groups=+dart_analyze" in text.read(), workspace != c.UNLINTED, workspace)
+        check = change("rules_dart/tools/inventory/lib/lint.dart")
+        self.run_without_bazel(check, lambda check: c.linted(check, c.UNLINTED))
+        self.assertIn("lint does not run for rules_dart/tools, in CI either: 1 changed Dart files", check.left)
+
+    def test_a_git_that_dies_ends_the_check(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            with open(os.path.join(scratch, "git"), "w", encoding="utf-8") as fake:
+                fake.write("#!/bin/sh\nkill -9 $$\n")
+            os.chmod(os.path.join(scratch, "git"), 0o755)
+            with mock.patch.dict(os.environ, PATH=f"{scratch}:{os.environ['PATH']}"):
+                for ask in (lambda: c.git("status", "--porcelain"), lambda: c.git("merge-base", "a", "HEAD", fine=(0, 1, 128)), lambda: c.only_run(["a.dart"])):
+                    self.assertRaisesRegex(SystemExit, "ended with -9, so this check is not complete", ask)
 
     def test_windows_is_told_in_one_sentence(self):
         with mock.patch.object(sys, "platform", "win32"), self.assertRaisesRegex(SystemExit, "^check: it does not run on Windows: [^\\n]*$"):
