@@ -7,7 +7,7 @@ ver="$1" sha="$2"
 # The driver edits app_en.arb; without an English locale (LANG=C.UTF-8) GLib picks the first supported locale, de, so
 # the app shows German text.
 export LIBGL_ALWAYS_SOFTWARE=1 LANGUAGE=en_US
-bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
+bash .github/scripts/e2e_with_fetch_retry.sh bazel build //tools/flutter_dev:flutter_dev //tools/flutter_dev:agent_e2e
 bin="$(bazel info bazel-bin)/tools/flutter_dev"
 bazel shutdown
 sdk_dir="$RUNNER_TEMP/flutter-sdk/$ver"

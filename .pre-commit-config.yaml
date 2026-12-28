@@ -221,7 +221,7 @@ repos:
         entry: python .github/workflows/ci_parts_test.py
         language: python
         additional_dependencies: ["pyyaml==6.0.3"]
-        files: ^(\.github/workflows/(ci_parts_test\.py|(dart|flutter)-(ci|full)\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e[^/]*\.yaml|test_targets\.txt)|rules_(dart|flutter)/e2e/.*BUILD\.bazel)$
+        files: ^(\.github/workflows/(ci_parts_test\.py|[^/]*\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e[^/]*\.yaml|test_targets\.txt)|rules_(dart|flutter)/e2e/.*BUILD\.bazel)$
         pass_filenames: false
       - id: tool-tests-test
         name: tool tests of a pull request, and their list of known failures
@@ -454,7 +454,7 @@ repos:
         name: ci retry on a fetch failure and fetch resilience tests
         entry: bash .github/ci_retry_on_fetch_failure_test.sh
         language: system
-        files: ^\.github/(ci_retry_on_fetch_failure_test\.sh|scripts/ci_(retry_on_fetch_failure|fetch_resilience)\.sh)$
+        files: ^\.github/(ci_retry_on_fetch_failure_test\.sh|scripts/(ci_(retry_on_fetch_failure|fetch_resilience)\.sh|retry_bin/bazel))$
         pass_filenames: false
       - id: prek-run-test
         name: the pre-commit job's hooks cannot hold it (prek_run.sh) tests

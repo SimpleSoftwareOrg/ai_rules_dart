@@ -415,6 +415,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -699,6 +701,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -855,6 +859,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1177,6 +1183,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1406,6 +1414,8 @@ jobs:
             # One emulator at a time (the workspace's .bazelrc allows two);
             # the user rc is read after it.
             test --local_test_jobs=1
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1576,6 +1586,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1648,6 +1660,9 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      # Without the retrying `bazel` on PATH: this job stops the Bazel commands that it starts.
+      - name: Make repository fetches resilient
+        run: GITHUB_PATH= ../.github/scripts/ci_fetch_resilience.sh
       - name: Install Xvfb and Linux desktop runtime dependencies
         run: |
           sudo apt-get update -qq
@@ -1687,6 +1702,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -2309,6 +2326,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: bazel mod tidy --lockfile_mode=refresh
         if: ${{ !cancelled() }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel mod tidy --lockfile_mode=refresh
@@ -2423,6 +2442,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Verify extracted Flutter README and migration guide workspaces
         run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
   # Copy examples/flutter_app outside the repo and build/test it against the checked-out rules_flutter and rules_dart.
@@ -2450,6 +2471,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Test and build standalone copy of examples/flutter_app
         working-directory: examples/flutter_app
         shell: bash

@@ -57,6 +57,13 @@ jobs:
         run: |
           set -euo pipefail
           fail() { echo "::error::$*"; exit 1; }
+          # A read that failed is tried once more: one error of the API took a pull request out of the queue (2026-12-18).
+          # The body of an error goes to stdout too, so only the last answer is passed on.
+          gh() {
+            local out
+            out="$(command gh "$@")" || { sleep 10; out="$(command gh "$@")" || return; }
+            printf '%s\n' "$out"
+          }
           # review_run <link> <pr> <head>: nothing when the github-actions[bot] status with that link comes from a run
           # that reviewed this head (above), else why not.
           review_run() {
