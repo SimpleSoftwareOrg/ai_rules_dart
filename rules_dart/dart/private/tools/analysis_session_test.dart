@@ -2183,6 +2183,107 @@ void main() {
       expect(Directory(analyzeRoot).listSync(), isEmpty);
     });
 
+    test('the log names why a summary was not replayed or recorded', () async {
+      final worker = _TimedWorker(tmp.createTempSync('named_worker').path);
+      final files = {'a.dart': 'int a() => 1;\n', 'b.dart': 'int b() => 1;\n'};
+      final String first = await worker.summarize('named', files);
+      expect(first, contains('missed=no-record'));
+      expect(first, contains('record=kept records=1'));
+      expect(
+        await worker.summarize('named', files, digests: false),
+        contains('record=no-digest'),
+      );
+      files['a.dart'] = 'num a() => 1;\n';
+      expect(await worker.summarize('named', files), contains('missed=api'));
+      await worker.summarize('other', files);
+      await worker.idled();
+      expect(
+        worker.printed,
+        contains('idle-trim: recorded summaries dropped: 1'),
+      );
+      expect(
+        await worker.summarize('named', files),
+        contains('missed=no-record'),
+      );
+      await worker.close();
+    });
+
+    test(
+      'a body edit after an idle spell is answered from the record',
+      () async {
+        final worker = _TimedWorker(tmp.createTempSync('idle_worker').path);
+        final files = {
+          'a.dart': 'int a() => 1;\n',
+          'b.dart': 'int b() => 1;\n',
+        };
+        await worker.summarize('idle', files);
+        await worker.idled();
+        files['a.dart'] = 'int a() => 2;\n';
+        expect(await worker.summarize('idle', files), contains('replay=hit'));
+        await worker.idled();
+        files['a.dart'] = 'num a() => 2;\n';
+        expect(await worker.summarize('idle', files), contains('missed=api'));
+        await worker.close();
+      },
+    );
+
+    test(
+      'a worker over its limit answers a body edit from the record',
+      () async {
+        final worker = _TimedWorker(
+          tmp.createTempSync('pressed_worker').path,
+          flags: ['--analysis-max-rss-mb=100'],
+          currentRssBytes: () => 150 << 20,
+        );
+        final files = {
+          'a.dart': 'int a() => 1;\n',
+          'b.dart': 'int b() => 1;\n',
+        };
+        expect(await worker.summarize('pressed', files), contains('max-rss'));
+        for (final body in [2, 3]) {
+          files['a.dart'] = 'int a() => $body;\n';
+          final String line = await worker.summarize('pressed', files);
+          expect(line, allOf(contains('replay=hit'), contains('max-rss')));
+        }
+        files['a.dart'] = 'num a() => 3;\n';
+        expect(
+          await worker.summarize('pressed', files),
+          contains('missed=api'),
+        );
+        await worker.close();
+      },
+    );
+
+    test(
+      'a worker over its limit keeps a large package open after a replay',
+      () async {
+        final worker = _TimedWorker(
+          tmp.createTempSync('large_pressed_worker').path,
+          flags: ['--analysis-max-rss-mb=100'],
+          currentRssBytes: () => 150 << 20,
+        );
+        final files = {
+          'a.dart': 'int a() => 1;\n',
+          'large.dart': "const large = '${'x' * (17 << 20)}';\n",
+        };
+        await worker.summarize('large', files);
+        for (final body in [2, 3]) {
+          files['a.dart'] = 'int a() => $body;\n';
+          final String line = await worker.summarize('large', files);
+          expect(line, allOf(contains('replay=hit'), contains('max-rss')));
+        }
+        files['a.dart'] = 'num a() => 3;\n';
+        expect(
+          await worker.summarize('large', files),
+          allOf(contains('missed=api'), contains('session=hit')),
+        );
+        await worker.close();
+      },
+      skip: Platform.isWindows
+          ? 'summary sessions are disabled on Windows'
+          : false,
+    );
+
     test('runSingleRequest strips --analysis-max-rss-mb and rejects invalid values', () async {
       final RequestTarget cleanTarget = target('single_req_rss')
         ..files['f0.dart'] = 'int ok() => 1;\n';
@@ -3875,6 +3976,138 @@ void _expectSameManifests(
       ...bytes.sublist(reader.offset, bytes.length - 8),
     ],
     ids: ids,
+  );
+}
+
+/// A worker that is asked for summaries and tells of each request.
+final class _TimedWorker {
+  _TimedWorker(
+    String sessionTempDir, {
+    List<String> flags = const [],
+    int Function()? currentRssBytes,
+  }) {
+    _answers = StreamIterator(WorkerFrames(_output.stream));
+    _done = IOOverrides.runZoned(
+      () => runPersistentWorker(
+        [
+          '--persistent_worker',
+          workerTimingFlag,
+          '--analysis-store-min-inputs=0',
+          '--analysis-session-min-files=1',
+          ...flags,
+        ],
+        input: _input.stream,
+        output: _sink,
+        sessionTempDir: sessionTempDir,
+        currentRssBytes: currentRssBytes,
+        idleTrimDelay: _idleTrimDelay,
+      ),
+      stderr: () => _Log(printed),
+    );
+  }
+
+  static const _idleTrimDelay = Duration(milliseconds: 500);
+
+  final _input = StreamController<List<int>>();
+  final _output = StreamController<List<int>>();
+  late final _sink = IOSink(_output.sink);
+  late final StreamIterator<Uint8List> _answers;
+  late final Future<void> _done;
+
+  /// What the worker wrote to stderr.
+  final List<String> printed = [];
+  int _requests = 0;
+
+  /// Summarizes [files] of package [name], expects what a run without a worker
+  /// writes, and returns the request's timing line. Without [digests] it sends
+  /// none, as Bazel does for no input.
+  Future<String> summarize(
+    String name,
+    Map<String, String> files, {
+    bool digests = true,
+  }) async {
+    final ({List<String> args, Map<String, Uint8List> digests}) request =
+        _summaryRequest(name, files);
+    _input.add(
+      _encodeWorkRequest(
+        ++_requests,
+        request.args,
+        digests ? request.digests : const {},
+      ),
+    );
+    expect(await _answers.moveNext(), isTrue);
+    final ({int exitCode, String output}) answer = _decodeWorkResponse(
+      _answers.current,
+    );
+    expect(answer.exitCode, 0, reason: answer.output);
+    final String line = printed.lastWhere((line) => line.contains('total='));
+    // Digests, as a matcher takes long for the bytes of a large summary.
+    List<Digest> written() => [
+      for (final ext in ['sum', 'digest', 'unused'])
+        sha256.convert(
+          File(p.join(tmp.path, name, 'out.$ext')).readAsBytesSync(),
+        ),
+    ];
+    final List<Digest> kept = written();
+    final out = StringBuffer();
+    final int code = await runSingleRequest(
+      request.args,
+      outSink: out,
+      errSink: out,
+      resourceProvider: PhysicalResourceProvider.INSTANCE,
+    );
+    expect(code, 0, reason: '$out');
+    expect(kept, written(), reason: line);
+    return line;
+  }
+
+  /// Waits until the worker trimmed what it keeps.
+  Future<void> idled() => Future.delayed(_idleTrimDelay * 3);
+
+  Future<void> close() async {
+    await _input.close();
+    await _done;
+    await _answers.cancel();
+    await _sink.close();
+    await _output.close();
+  }
+}
+
+/// A request that summarizes [files] of package [name].
+({List<String> args, Map<String, Uint8List> digests}) _summaryRequest(
+  String name,
+  Map<String, String> files,
+) {
+  final String dir = p.join(tmp.path, name);
+  final String stage = p.join(dir, 'stage');
+  String input(String file) => p.join(dir, 'in', file);
+  for (final MapEntry(:key, :value) in files.entries) {
+    File(input(key))
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(value);
+  }
+  return (
+    args: [
+      'summarize',
+      ...['--sdk', sdkDir.path, '--sdk-summary', sdkSummary.path],
+      ...['--stage-dir', stage, '--summary-root', stage],
+      ...['--packages', p.join(stage, 'package_config.json')],
+      ...['--out', p.join(dir, 'out.sum')],
+      ...['--digest-out', p.join(dir, 'out.digest')],
+      ...['--unused-inputs-out', p.join(dir, 'out.unused')],
+      for (final String file in files.keys) ...[
+        ...['--source', p.join(stage, 'lib', file)],
+        ...['--stage-from', input(file)],
+        ...['--uri', 'package:$name/$file'],
+      ],
+      ...['--package-record', '$name\t\t3.10', '--own-root', '$name\t$stage'],
+    ],
+    digests: {
+      for (final path in [sdkSummary.path, ...files.keys.map(input)])
+        p.normalize(path): Uint8List.fromList(
+          sha256.convert(File(path).readAsBytesSync()).bytes,
+        ),
+    },
   );
 }
 

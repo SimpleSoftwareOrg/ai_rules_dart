@@ -1682,13 +1682,16 @@ final class SummaryRecords {
     return r;
   }
 
-  void put(String key, SummaryRecord record) {
+  /// Keeps [record], unless it alone is larger than [maxBytes]; returns whether
+  /// it did.
+  bool put(String key, SummaryRecord record) {
     final SummaryRecord? old = _records.remove(key);
     if (old != null) _bytes -= old.bytes;
-    if (record.bytes > maxBytes) return;
+    if (record.bytes > maxBytes) return false;
     _records[key] = record;
     _bytes += record.bytes;
     trimTo(maxBytes);
+    return true;
   }
 
   /// Evicts least recently used records until total bytes are at most
@@ -1697,6 +1700,15 @@ final class SummaryRecords {
     while (_bytes > targetBytes && _records.isNotEmpty) {
       _bytes -= _records.remove(_records.keys.first)!.bytes;
     }
+  }
+
+  /// Evicts every record but the most recently used one; returns how many.
+  int trimToLatest() {
+    final int before = _records.length;
+    while (_records.length > 1) {
+      _bytes -= _records.remove(_records.keys.first)!.bytes;
+    }
+    return before - _records.length;
   }
 
   void clear() {

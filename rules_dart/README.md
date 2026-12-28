@@ -1779,11 +1779,15 @@ Both run as persistent workers that keep state between requests:
   (`--analysis-session-min-files=N`) open between builds, so a body edit in a
   20,000-file package is checked in about a quarter of a second, within
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
-  and 1,600 more per package), and writes a package's summary again only
-  when an edit changed its API; the summary worker keeps such a package
-  open the same way. The analyze worker does not keep a package open that has
-  files of its own in a directory an `analyzer: exclude:` names without `/**`
-  (`lib/gen`, `**/gen`), as an edit can change which of them are reported:
+  and 1,600 more per package). It writes a package's summary again only when an
+  edit changed its API or when it no longer has the record of the last one:
+  after 45 seconds without a request, or over its memory limit, a worker keeps
+  only its newest record, and the next edit of a small package may reach another
+  worker of the pool, which has none. The summary worker keeps a package of
+  1,024 or more files open the same way. The analyze worker does not keep a
+  package open that has files of its own in a directory an `analyzer: exclude:`
+  names without `/**` (`lib/gen`, `**/gen`), as an edit can change which of them
+  are reported:
   write `lib/gen/**`, which also leaves out a part there whose library is
   elsewhere. With
   `--analysis-cache-dir=<dir>` — an absolute path, or a path relative to Bazel's
@@ -1887,7 +1891,11 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   (`hit`, `new`, `swapped`, `relinked`, or `none`) and `reopen` when a kept
   session had to reopen (`inputs`, `key`, `stale`, `changed:<file>`, or
   `swap:<error>`); `replay` (`hit` or `miss`) and `memo` (`hit` or `miss`) for
-  its summary replay and summary memo caches; plus the shared cache store's
+  its summary replay and summary memo caches; `missed`, why nothing was
+  replayed (`no-record`, `api`, `sources`, `dep-source`, or `outputs`);
+  `record`, what became of the new record (`kept`, `late`, `too-large`,
+  `sources`, `no-digest`, `dep-dir`, `no-store`, or `no-unused`), and
+  `records`, how many the worker holds; plus the shared cache store's
   `hits`, `misses`, `puts`, `storeMb`, and `storeEntries`, and `rss`.
 - `format_runner` counts the `files` of a format check, how many of them it
   `remembered` as formatted, and how many the formatter `checked`.

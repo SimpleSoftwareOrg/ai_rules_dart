@@ -392,6 +392,11 @@ String timingSubject(List<String> args) {
 /// Drops transient byte caches during worker idle windows without closing active
 /// analysis sessions, then compacts the heap so the pages they held go back to
 /// the system ([compactHeap]).
+///
+/// The latest recorded summary stays: it is small beside the session of its
+/// package, and without it the next edit of a body links the package again. The
+/// summary worker of a large package is idle for longer than the delay while
+/// the package is still being linted.
 void _trimIdleCaches(
   SummaryByteCache summaryCache,
   AnalysisCache? analysisCache, {
@@ -399,7 +404,10 @@ void _trimIdleCaches(
 }) {
   summaryCache.clear();
   if (analysisCache != null) {
-    analysisCache.summaryRecords.trimTo(0);
+    final int records = analysisCache.summaryRecords.trimToLatest();
+    if (report && records > 0) {
+      stderr.writeln('idle-trim: recorded summaries dropped: $records');
+    }
     analysisCache.summarizeMemo.clear();
     if (analysisCache.store.disk != null) {
       analysisCache.store.evictCold();
@@ -409,6 +417,10 @@ void _trimIdleCaches(
 }
 
 /// Evicts caches and stale open sessions when RSS exceeds `--analysis-max-rss-mb`.
+/// The latest recorded summary stays, as in [_trimIdleCaches]. It counts as
+/// evicted all the same: a request answered from it leaves nothing else to
+/// evict, and closing the open package for that costs the next edit of a
+/// signature far more than the record holds.
 Future<void> _evictForRssPressure(
   SummaryByteCache summaryCache,
   AnalysisCache? analysisCache,
@@ -416,8 +428,9 @@ Future<void> _evictForRssPressure(
   int evictedBytes = summaryCache.totalBytes;
   summaryCache.clear();
   if (analysisCache == null) return;
-  evictedBytes += analysisCache.summaryRecords.bytes;
-  analysisCache.summaryRecords.clear();
+  final SummaryRecords records = analysisCache.summaryRecords;
+  evictedBytes += records.bytes;
+  records.trimToLatest();
   analysisCache.summarizeMemo.clear();
   if (analysisCache.store.disk != null) {
     evictedBytes += analysisCache.store.evictCold();
@@ -1115,9 +1128,10 @@ Future<int> _summarize(
     sent: identity == null ? null : SentFiles(cache.inputDigests),
   );
   if (identity != null) {
-    final bool replayed = _replaySummary(args, identity.key, stageDir, noted);
-    cache.timing?.fact('replay', replayed ? 'hit' : 'miss');
-    if (replayed) return 0;
+    final String? missed = _replaySummary(args, identity.key, stageDir, noted);
+    cache.timing?.fact('replay', missed == null ? 'hit' : 'miss');
+    if (missed == null) return 0;
+    cache.timing?.fact('missed', missed);
     final AnalysisSessions? sessions = cache.cache?.sessions;
     if (sessions != null &&
         args.all('source').length + args.all('dep-source').length >=
@@ -1470,14 +1484,21 @@ Future<int> _summarizeFromSession(
   _RequestCache cache,
 ) {
   final Map<String, Uint8List> digests = cache.inputDigests;
-  if (cache.cache == null || digests.isEmpty) return null;
-  if (digests.values.any((d) => d.isEmpty)) return null;
-  if (args.all('dep-dir').isNotEmpty) return null;
+  if (cache.cache == null) return null;
+  ({String key, Set<String> sources})? none(String why) {
+    cache.timing?.fact('record', why);
+    return null;
+  }
+
+  if (digests.isEmpty || digests.values.any((d) => d.isEmpty)) {
+    return none('no-digest');
+  }
+  if (args.all('dep-dir').isNotEmpty) return none('dep-dir');
   final sources = <String>{
     for (final String f in args.all('stage-from')) _absNorm(f),
     for (final String f in args.all('dep-from')) _absNorm(f),
   };
-  if (!sources.every(digests.containsKey)) return null;
+  if (!sources.every(digests.containsKey)) return none('no-digest');
   final String key = summaryIdentityKey(
     cwd: Directory.current.path,
     rawArgs: rawArgs,
@@ -1555,8 +1576,9 @@ final Uint8List _hexDigits = ascii.encode('0123456789abcdef');
 /// Writes what the recorded request of the same identity wrote, when every
 /// source whose digest changed since is one of the package's own and has the
 /// API signature recorded for it. Leaves [stageDir] existing and empty, as
-/// a request that stages does.
-bool _replaySummary(
+/// a request that stages does. Returns null then, and otherwise why it cannot,
+/// as the timing line names it.
+String? _replaySummary(
   AnalyzerArgs args,
   String key,
   String stageDir,
@@ -1564,7 +1586,7 @@ bool _replaySummary(
 ) {
   final AnalysisCache analysisCache = cache.cache!;
   final SummaryRecord? record = analysisCache.summaryRecords.get(key);
-  if (record == null) return false;
+  if (record == null) return 'no-record';
   final Map<String, Uint8List> digests = cache.inputDigests;
   final SentFiles sent = cache.sent!;
   final List<String> inputs = args.all('stage-from');
@@ -1573,25 +1595,25 @@ bool _replaySummary(
     for (final String f in inputs) _absNorm(f),
     for (final String f in args.all('dep-from')) _absNorm(f),
   ];
-  if (allInputs.length != record.sources.length) return false;
+  if (allInputs.length != record.sources.length) return 'sources';
   final updated = <String, ({Uint8List digest, Uint8List api})>{};
   for (var i = 0; i < allInputs.length; i++) {
     final String from = allInputs[i];
     final ({Uint8List digest, Uint8List api})? was = record.sources[from];
-    if (was == null) return false;
+    if (was == null) return 'sources';
     final Uint8List now = digests[from]!;
     if (_sameDigest(was.digest, now)) continue;
     // A dependency source has no `--uri` to place it in its package.
-    if (i >= inputs.length || i >= uris.length) return false;
+    if (i >= inputs.length || i >= uris.length) return 'dep-source';
     final Uint8List? api = _fileApiSignature(from, uris[i], args, sent);
-    if (api == null || !_sameDigest(api, was.api)) return false;
+    if (api == null || !_sameDigest(api, was.api)) return 'api';
     updated[from] = (digest: now, api: api);
   }
   final String? digestOut = args.optional('digest-out');
   final String? unusedOut = args.optional('unused-inputs-out');
   if ((digestOut != null && record.digest == null) ||
       (unusedOut != null && record.unused == null)) {
-    return false;
+    return 'outputs';
   }
   Directory(stageDir).createSync(recursive: true);
   _emptyDirectory(stageDir);
@@ -1600,7 +1622,7 @@ bool _replaySummary(
   if (unusedOut != null) File(unusedOut).writeAsStringSync(record.unused!);
   if (_readAsSent(cache)) record.sources.addAll(updated);
   cache.timing?.fact('changed', updated.length);
-  return true;
+  return null;
 }
 
 /// Records what the summarize request just wrote, with the analyzer's API
@@ -1611,7 +1633,8 @@ void _recordSummary(
   Map<String, Uint8List> byStaged,
   _RequestCache cache,
 ) {
-  if (!_readAsSent(cache)) return;
+  void outcome(String what) => cache.timing?.fact('record', what);
+  if (!_readAsSent(cache)) return outcome('late');
   final String packagesDir = p.dirname(
     p.normalize(p.absolute(args.single('packages'))),
   );
@@ -1623,19 +1646,19 @@ void _recordSummary(
     ...args.all('stage-from'),
     ...args.all('dep-from'),
   ];
-  if (staged.length != inputs.length) return;
+  if (staged.length != inputs.length) return outcome('sources');
   final sources = <String, ({Uint8List digest, Uint8List api})>{};
   for (var i = 0; i < staged.length; i++) {
     final Uint8List? api =
         byStaged[_normalizeSummarizeSource(staged[i], packagesDir)];
     final Uint8List? digest = cache.inputDigests[_absNorm(inputs[i])];
-    if (api == null || digest == null) return;
+    if (api == null || digest == null) return outcome('sources');
     sources[_absNorm(inputs[i])] = (digest: digest, api: api);
   }
   String? read(String? path) => path != null && File(path).existsSync()
       ? File(path).readAsStringSync()
       : null;
-  cache.cache!.summaryRecords.put(
+  final bool kept = cache.cache!.summaryRecords.put(
     key,
     SummaryRecord(
       sources: sources,
@@ -1644,6 +1667,8 @@ void _recordSummary(
       unused: read(args.optional('unused-inputs-out')),
     ),
   );
+  outcome(kept ? 'kept' : 'too-large');
+  cache.timing?.fact('records', cache.cache!.summaryRecords.length);
 }
 
 /// The API signature of the source at [path], whose library URI is [uri],
@@ -2210,7 +2235,13 @@ Future<int> _finishStagedSummary(
     dispose: dispose,
   );
   File(args.single('out')).writeAsBytesSync(bytes);
-  if (apiSignatures != null) onApiSignatures?.call(apiSignatures);
+  if (onApiSignatures != null) {
+    if (apiSignatures != null) {
+      onApiSignatures(apiSignatures);
+    } else {
+      cache.timing?.fact('record', store == null ? 'no-store' : 'no-unused');
+    }
+  }
   if (store != null) {
     cache.timing
       ?..fact('mode', 'summarize')
