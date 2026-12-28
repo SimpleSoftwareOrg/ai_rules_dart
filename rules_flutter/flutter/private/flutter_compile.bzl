@@ -6,6 +6,7 @@ Flutter compilation differs from vanilla Dart in that it uses:
 """
 
 load("//flutter:providers.bzl", "resolve_flutter_sdk_info")
+load("//flutter/private:aot_memory.bzl", "aot_kernel_resource_set")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME", "app_scheme_location", "unhidden_roots", "validate_filesystem_roots")
 load(
     "//flutter/private:flutter_compile_params.bzl",
@@ -267,8 +268,8 @@ def _run_kernel_action(ctx, run):
             (the declared-inputs manifest), `direct_inputs` and `outputs` (from
             `_kernel_action_inputs`), `env` (the sandboxed environment),
             `dartaotruntime`, `kernel_filter_tool` and `frontend_server` (the
-            executables), `resource_set` (host-resource constraints, or None to
-            keep byte-identical actions).
+            executables), `resource_set` (the resources to book, or None for
+            Bazel's default).
     """
     run_kwargs = dict(
         executable = run.kernel_filter_tool,
@@ -594,9 +595,10 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills, 
         dills: The struct from `flutter_kernel_dills`: the precompiled dills
             the compile builds on, if any.
         resource_set: Optional value passed to
-            `ctx.actions.run(resource_set = ...)` constraining the compile
-            action's host resources. Unset by default, so existing callers
-            keep byte-identical actions.
+            `ctx.actions.run(resource_set = ...)`: the CPU and memory that
+            Bazel counts for the compile. By default an AOT compile books
+            400 MB and 0.3 MB per input, and any other has Bazel's own
+            default.
     """
     _check_kernel_request(ctx, sources, options)
 
@@ -676,5 +678,5 @@ def flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills, 
         dartaotruntime = tools.dartaotruntime,
         kernel_filter_tool = tools.kernel_filter_tool,
         frontend_server = tools.frontend_server,
-        resource_set = resource_set,
+        resource_set = resource_set or (aot_kernel_resource_set if options.aot else None),
     ))

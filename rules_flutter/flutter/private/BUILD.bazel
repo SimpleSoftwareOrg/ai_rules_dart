@@ -246,6 +246,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "aot_memory",
+    srcs = ["aot_memory.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "apple_backend",
     srcs = ["apple_backend.bzl"],
     visibility = ["//visibility:public"],
@@ -515,6 +521,7 @@ bzl_library(
     name = "flutter_aot_compile",
     srcs = ["flutter_aot_compile.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":aot_memory"],
 )
 
 bzl_library(
@@ -635,6 +642,7 @@ bzl_library(
     srcs = ["flutter_compile.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_memory",
         ":app_entrypoint",
         ":flutter_compile_params",
         "//flutter:providers",
