@@ -94,10 +94,12 @@ const artifactSections = [
     ],
   ),
   ArtifactSection(
-    'Android engine (the release flutter.jar that `flutter_android_aar` hands out)',
+    'Android engine (the flutter.jar that `flutter_android_aar` hands out)',
     [
       'android-arm64-release/artifacts.zip',
       'android-x64-release/artifacts.zip',
+      'android-arm64-profile/artifacts.zip',
+      'android-x64-profile/artifacts.zip',
     ],
   ),
   // The gen_snapshot that runs on the build host and targets Android. Flutter

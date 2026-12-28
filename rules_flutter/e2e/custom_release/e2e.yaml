@@ -36,3 +36,10 @@ commands:
     expect:
       non_zero: true
       output_contains: "the tools pin's module_compiler is for Dart 3.13.4, but this Flutter SDK has Dart"
+  - name: an engine jar without a checksum fails where it is fetched, and says what to add
+    run: bazel build @nopin_android_engine_arm64_profile//:flutter.jar
+    expect:
+      non_zero: true
+      output_contains:
+        - No sha256 recorded for android-arm64-profile/artifacts.zip in Flutter 3.47.50
+        - that tag's artifact_sha256 in the root module

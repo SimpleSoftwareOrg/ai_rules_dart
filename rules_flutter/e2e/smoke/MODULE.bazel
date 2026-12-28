@@ -73,9 +73,11 @@ flutter.version(
         "ios-release/artifacts.zip": "74ae4aafa7dcef5a96d0a7bddd727fb8c2bf73617d45cb01440c5820952cbf43",
         "ios-profile/artifacts.zip": "23ff396ef2f16be8d6f80c49b318fbde5df8dd4166a93da9c61548bf1a250b75",
         "ios/artifacts.zip": "10b01650085f8c8392d131bb426c8ee4d07025bfbd06a2e6e8ba2fe59c58c4e0",
-        # Android engine (the release flutter.jar that `flutter_android_aar` hands out)
+        # Android engine (the flutter.jar that `flutter_android_aar` hands out)
         "android-arm64-release/artifacts.zip": "8f66c3d33d4da133e74912625c201a7ec2f150939646b71a3f1aa84d41e512ae",
         "android-x64-release/artifacts.zip": "5501d422d8773b0e3d27e5b4b127f4303f663ea32bb1f392e66c79d12cac9146",
+        "android-arm64-profile/artifacts.zip": "60f5a38d7c51248576fbb751a72339a1705eeae6035fc55b6f864d8d425a4224",
+        "android-x64-profile/artifacts.zip": "315653fee20c827f6bc414b37d6d6a9ff58a2b92a71fa4d038602365a6df69b1",
         # Android cross-compile gen_snapshot (release)
         "android-arm-release/darwin-x64.zip": "6a382f0dd3da769690ef727c77cd8d97450fd4ae621027270472fbd850fa0a52",
         "android-arm-release/linux-x64.zip": "342db78157fbcfb5be59115160f9b4db47b7415d9bbb60ce7dc540000ae89401",

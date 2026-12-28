@@ -82,7 +82,7 @@ name. A `local_path` in a non-root module is always an error.
 Only the root module may register versions `versions.bzl` does not list — an
 older stable, a rebuild, an enterprise engine. Budget for it up front: every
 release needs its `engine_revision`, `source_sha256`, `material_fonts_url`,
-and one `artifact_sha256` entry per artifact the repositories fetch — 60 for
+and one `artifact_sha256` entry per artifact the repositories fetch — 62 for
 each listed release, the same set `ARTIFACT_CHECKSUMS` lists per stock version
 (`e2e/smoke`'s `3.47.70` tag copies the default 3.47.9's set verbatim):
 
