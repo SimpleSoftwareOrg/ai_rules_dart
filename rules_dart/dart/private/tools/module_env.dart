@@ -140,15 +140,15 @@ class EnvReads {
   /// value, null for none; with `exports`, when the module has no library
   /// digests; and with `uses`: by the outline of a dependency module whose
   /// library digests are no inputs, the import URI of each of its libraries
-  /// the compile used. The compile used all of such a module that has no
-  /// entry. A module that leaves libraries out has [unused]: the inputs its
-  /// unused-inputs list does not name, though no flavour changes the module
-  /// through them.
+  /// the compile used, but for one the module only exports, through which no
+  /// flavour changes it. The compile used all of such a module that has no
+  /// entry. With [unused]: the inputs the module's unused-inputs list does not
+  /// name, though no flavour changes the module through them.
   void write(
     String path, {
     ModuleExports? exports,
     Map<String, Set<String>> uses = const {},
-    List<String>? unused,
+    List<String> unused = const [],
   }) {
     final List<String> keys = read.keys.toList()..sort();
     File(path).writeAsStringSync(
@@ -158,7 +158,7 @@ class EnvReads {
         'read': {for (final String key in keys) key: read[key]},
         'exports': ?exports,
         if (uses.isNotEmpty) 'uses': {for (final String outline in uses.keys.toList()..sort()) outline: uses[outline]!.toList()..sort()},
-        'unused': ?unused,
+        if (unused.isNotEmpty) 'unused': unused,
       })}\n',
     );
   }
