@@ -13,6 +13,7 @@ import 'package:real_apps/app.dart';
 import 'package:real_apps/build.dart';
 import 'package:real_apps/launch.dart';
 import 'package:real_apps/screen.dart';
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 /// A screen of [width] x [height] in one color, with [paint] applied.
@@ -32,6 +33,12 @@ Screen _screen(
   paint?.call(rgba);
   return Screen(width, height, rgba);
 }
+
+/// What `simctl list -j runtimes` says of one runtime with one iPhone.
+const String _runtimes =
+    '{"runtimes": [{"identifier": "r", "version": "27.0", "platform": "iOS", '
+    '"isAvailable": true, "supportedDeviceTypes": [{"identifier": "t", '
+    '"name": "iPhone 18", "productFamily": "iPhone"}]}]}';
 
 /// An app that starts in the iOS simulator.
 RealApp _demo(String directory) => RealApp(
@@ -581,6 +588,7 @@ launch:
       after: const Duration(milliseconds: 1),
       gone: const Duration(milliseconds: 100),
       slow: const Duration(milliseconds: 60),
+      patience: const Duration(milliseconds: 200),
     );
 
     final Screen page = _screen(480, 800, paint: _pattern);
@@ -758,6 +766,8 @@ launch:
 
     group('silence', () {
       const silent = DeviceSilentException('no answer in 120s');
+      void after(int milliseconds, void Function() then) =>
+          Timer(Duration(milliseconds: milliseconds), then);
       final Matcher isSilent = throwsA(isA<DeviceSilentException>());
 
       test('is waited out', () async {
@@ -848,30 +858,75 @@ launch:
         );
       });
 
-      test('of an app that drew nothing for a minute is not', () async {
-        // Seen while the device still answered.
-        final seen = _FakeDevice(
-          screens: [page],
-          frame: 'no first frame',
-          spoke: false,
-        );
-        unawaited(
-          Future<void>.delayed(
-            const Duration(milliseconds: 200),
-            () => seen.pidsThen = silent,
-          ),
-        );
-        await isTheApps(seen, 'no first frame');
-        // Asked of the app itself while the device did not.
+      test('of an app that lacks something for two minutes is not', () async {
         await isTheApps(
-          _FakeDevice(
-            screens: [page],
-            pids: [silent],
-            frame: 'no first frame',
-          ),
+          _FakeDevice(screens: [page], pids: [silent], frame: 'no first frame'),
           'no first frame',
         );
+        await isTheApps(
+          _FakeDevice(screens: [page], pids: [silent], front: 'a dialog'),
+          'the app is not in front: a dialog',
+        );
       });
+
+      test('of a machine that stalls is not blamed on the app', () async {
+        // The app was late when the device fell silent. Asked again and again
+        // it has drawn, then come to the front.
+        final device = _FakeDevice(
+          screens: [page],
+          frame: 'no first frame',
+          front: 'a dialog',
+        );
+        after(200, () => device.pidsThen = silent);
+        var asked = 0;
+        device.onFrame = () {
+          if (device.pidsThen != silent) return;
+          asked++;
+          if (asked == 2) device.frame = null;
+          if (asked == 3) device.front = null;
+        };
+        await expectLater(watch(device), isSilent);
+      });
+
+      test('of an app that never spoke: late is what was seen', () async {
+        // After [slow], 60 ms, or before it.
+        for (final (int at, bool failed) in [(200, true), (20, false)]) {
+          for (final (String? frame, String? front, String fault) in [
+            ('no first frame', null, 'no first frame'),
+            (null, 'a dialog', 'the app is not in front: a dialog'),
+          ]) {
+            final device = _FakeDevice(
+              screens: [page],
+              frame: frame,
+              front: front,
+              spoke: false,
+            );
+            after(at, () => device.pidsThen = silent);
+            await (failed
+                ? isTheApps(device, fault)
+                : expectLater(watch(device), isSilent));
+          }
+        }
+      });
+
+      test('after the first screen: the app is asked too', () async {
+        final device = _FakeDevice(
+          screens: [page],
+          pids: [100, 100, silent],
+        );
+        // It was drawn twice, then its Dart VM service is gone.
+        device.onPicture = () {
+          if (device.screenCalls == 2) device.frame = 'no VM service';
+        };
+        await isTheApps(device, 'after its first screen: no VM service');
+      });
+    });
+
+    test('the logs decide nothing', () async {
+      final device = _FakeDevice(screens: [page], logsFail: true);
+      final LaunchResult r = await watch(device);
+      expect(r.status, LaunchStatus.started, reason: r.message);
+      expect(device.logs, 1);
     });
   });
 
@@ -937,25 +992,29 @@ launch:
       expect(await machineState(), contains(RegExp('vm_stat|Pages free')));
     });
 
-    test('a failed install ends the launch, after Bazel ended', () async {
+    /// Launches an app with scripts in place of Bazel, `unzip` and `xcrun`.
+    /// [xcrun] holds the cases of `simctl` that differ. Returns the result
+    /// and the commands.
+    Future<({LaunchResult result, List<String> did})> launch(
+      String xcrun,
+    ) async {
       final events = File(p.join(tmp.path, 'events'));
       final tools = Directory(p.join(tmp.path, 'tools'))..createSync();
-      final log = 'echo "\$*" >> "${events.path}"';
+      final log = '>> "${events.path}"';
       script(
         'tools/unzip',
-        'echo unzip >> "${events.path}"\nmkdir -p "\$4/Payload/Demo.app"',
+        'echo unzip $log; mkdir -p "\$4/Payload/Demo.app"',
       );
       script('tools/xcrun', '''
-$log
+echo "\$1 \$2" $log
 case "\$2" in
-  list) echo '{"runtimes": [{"identifier": "r", "version": "27.0", "platform": "iOS", "isAvailable": true, "supportedDeviceTypes": [{"identifier": "t", "name": "iPhone 18", "productFamily": "iPhone"}]}]}' ;;
+$xcrun
+  list) echo '$_runtimes' ;;
   create) echo UDID ;;
-  install) echo "Unable to Install" >&2; exit 22 ;;
 esac''');
       final String bazel = script('bazel', '''
-shift
-echo "bazel \$1" >> "${events.path}"
-case "\$1" in
+echo "bazel \$2" $log
+case "\$2" in
   info) echo /execroot ;;
   cquery) echo bin/app.ipa ;;
 esac''');
@@ -972,15 +1031,19 @@ esac''');
           shotsDir: p.join(tmp.path, 'shots'),
           bazel: bazel,
           tools: tools.path,
+          answersIn: const Duration(seconds: 2),
         ),
       );
-      expect(results.single.status, LaunchStatus.failed);
-      expect(results.single.message, contains('Unable to Install'));
-      final List<String> did = [
-        for (final String e in events.readAsLinesSync())
-          e.split(' ').take(2).join(' '),
-      ];
-      expect(did, [
+      return (result: results.single, did: events.readAsLinesSync());
+    }
+
+    const denied = '  install) echo "Unable to Install" >&2; exit 22 ;;';
+
+    test('a failed install ends the launch, after Bazel ended', () async {
+      final ({LaunchResult result, List<String> did}) r = await launch(denied);
+      expect(r.result.status, LaunchStatus.failed);
+      expect(r.result.message, contains('Unable to Install'));
+      expect(r.did, [
         'bazel info',
         'bazel build',
         'bazel cquery',
@@ -994,6 +1057,45 @@ esac''');
         'simctl shutdown',
         'simctl delete',
       ]);
+    });
+
+    test('a silent shutdown ends in time, and delete follows', () async {
+      final clock = Stopwatch()..start();
+      final ({LaunchResult result, List<String> did}) r = await launch(
+        '$denied\n  shutdown) exec sleep 60 ;;',
+      );
+      expect(clock.elapsed, lessThan(const Duration(seconds: 30)));
+      expect(r.result.message, contains('Unable to Install'));
+      expect(r.did.last, 'simctl delete');
+    });
+
+    test('an xcrun that is gone at the end decides nothing', () async {
+      final String xcrun = p.join(tmp.path, 'tools', 'xcrun');
+      final ({LaunchResult result, List<String> did}) r = await launch(
+        '  install) rm "$xcrun"; echo "Unable to Install" >&2; exit 22 ;;',
+      );
+      expect(r.result.status, LaunchStatus.failed);
+      expect(r.result.message, contains('Unable to Install'));
+      expect(r.did.last, 'simctl install');
+    });
+
+    test('the log stream leaves nothing that holds the tool', () async {
+      String wrote(String name) => p.join(tmp.path, name);
+      // It ignores a polite end, and its children have its pipes.
+      final ({LaunchResult result, List<String> did}) r = await launch('''
+  spawn)
+    trap '' TERM
+    echo Filtering
+    (sleep 3; echo late && echo x > "${wrote('out')}") &
+    (sleep 3; echo late >&2 && echo x > "${wrote('err')}") &
+    sleep 3
+    echo x > "${wrote('alive')}" ;;
+  launch) echo denied >&2; exit 4 ;;''');
+      expect(r.result.message, contains('denied'));
+      await Future<void>.delayed(const Duration(seconds: 4));
+      for (final name in ['out', 'err', 'alive']) {
+        expect(File(wrote(name)).existsSync(), isFalse, reason: name);
+      }
     });
   }, testOn: '!windows');
 
@@ -1039,6 +1141,7 @@ esac''');
       List<Exception?> boots = const [null, null],
       List<Exception?> starts = const [null, null],
       LaunchStatus status = LaunchStatus.started,
+      bool cleanUpFails = false,
     }) async {
       final events = <String>[];
       final LaunchResult result = await launchOn(
@@ -1052,6 +1155,8 @@ esac''');
             events: events,
             bootError: boots[n],
             startError: starts[n],
+            logsFail: cleanUpFails,
+            disposeFails: cleanUpFails,
           );
         },
         (name) => '$name.png',
@@ -1098,6 +1203,15 @@ esac''');
       }
     });
 
+    test('a clean-up that fails decides nothing', () async {
+      final ({LaunchResult result, List<String> events}) r = await run(
+        starts: [silent, null],
+        cleanUpFails: true,
+      );
+      expect(r.events, both);
+      expect(r.result.status, LaunchStatus.started);
+    });
+
     test('two silent devices fail, without a third', () async {
       final ({LaunchResult result, List<String> events}) r = await run(
         starts: [silent, silent],
@@ -1139,7 +1253,7 @@ esac''');
       launch: () async => answer ?? (throw silent),
       pid: () async => running is Exception ? throw running : running as int?,
       ran: () => ran,
-      firstFrame: () async => frame,
+      missing: () async => frame,
     );
 
     test('an answer in time is a start without a note', () async {
@@ -1189,7 +1303,11 @@ esac''');
     test('reads what is in front and where the VM service is', () async {
       final stream = StreamController<List<int>>();
       final file = File(p.join(tmp.path, 'shots', 'log.txt'));
-      final log = SimulatorLog(stream.stream, file.path);
+      final log = SimulatorLog(
+        stream.stream,
+        const Stream.empty(),
+        file.path,
+      );
       stream.add(
         utf8.encode(
           'Calculated state for app<a.b((null))>: running-active '
@@ -1209,7 +1327,11 @@ esac''');
     test('a line after the end is left out, not an error', () async {
       final stream = StreamController<List<int>>();
       final file = File(p.join(tmp.path, 'log.txt'));
-      final log = SimulatorLog(stream.stream, file.path);
+      final log = SimulatorLog(
+        stream.stream,
+        const Stream.empty(),
+        file.path,
+      );
       stream.add(utf8.encode('first\n'));
       await log.started;
       final Future<void> closed = log.close();
@@ -1295,13 +1417,11 @@ esac''');
   });
 
   test('the AVD is the one of flutter_integration_test', () {
-    final String srcdir = Platform.environment['TEST_SRCDIR']!;
-    final String workspace = Platform.environment['TEST_WORKSPACE']!;
+    // Windows has no runfiles tree, only their manifest.
     final String launcher = File(
-      p.join(
-        srcdir,
-        workspace,
-        'flutter/private/tools/flutter_integration_test_android.dart',
+      Runfiles.create().rlocation(
+        '${Platform.environment['TEST_WORKSPACE']}/flutter/private/tools/'
+        'flutter_integration_test_android.dart',
       ),
     ).readAsStringSync();
     final String body = RegExp(
@@ -1346,6 +1466,8 @@ class _FakeDevice implements LaunchDevice {
     this.startError,
     this.startTakes = Duration.zero,
     this.spoke = true,
+    this.logsFail = false,
+    this.disposeFails = false,
   }) : pidsThen = pids.last;
 
   final List<Object> screens;
@@ -1358,8 +1480,12 @@ class _FakeDevice implements LaunchDevice {
   final bool spoke;
   final List<Object?> pids;
   Object? pidsThen;
-  final String? front;
+  String? front;
   String? frame;
+  final bool logsFail;
+  final bool disposeFails;
+  void Function()? onPicture;
+  void Function()? onFrame;
   var _screen = 0;
   var _pid = 0;
   int pictures = 0;
@@ -1393,10 +1519,15 @@ class _FakeDevice implements LaunchDevice {
   @override
   Future<String?> foreground(String id) async => front;
   @override
-  Future<String?> firstFrame(String id) async => frame;
+  Future<String?> firstFrame(String id) async {
+    onFrame?.call();
+    return frame;
+  }
+
   @override
   Future<Screen> screen() async {
     screenCalls++;
+    onPicture?.call();
     final Object next =
         screens[_screen < screens.length ? _screen++ : screens.length - 1];
     if (next is _Slow) await next.then();
@@ -1411,10 +1542,14 @@ class _FakeDevice implements LaunchDevice {
   Future<void> collectLogs() async {
     logs++;
     events?.add('logs $name');
+    if (logsFail) throw const FileSystemException('no space');
   }
 
   @override
-  Future<void> dispose() async => events?.add('dispose $name');
+  Future<void> dispose() async {
+    events?.add('dispose $name');
+    if (disposeFails) throw const ProcessException('xcrun', []);
+  }
 }
 
 /// A picture that fails with [error] after [then].

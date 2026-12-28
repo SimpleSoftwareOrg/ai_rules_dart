@@ -18,6 +18,9 @@ Map<String, Object?> _config(Map<String, String> roots) => <String, Object?>{
   ],
 };
 
+/// The `file:` URI of [path], as the seed names a source.
+String _uri(String path) => Uri.file(path).toString();
+
 void main() {
   group('seedMismatch', () {
     const env = <String, String>{
@@ -285,11 +288,11 @@ void main() {
         expect(
           <String, String>{for (final s in got.sources) s.uri: s.text},
           <String, String>{
-            'file://$ws/app/lib/main.dart': '',
-            'file://$ws/app/lib/old.dart': '// $ws/app/lib/old.dart\n',
-            'file://$ws/app/lib/missing.dart': '',
-            'file://$flutter/lib/src/dart_plugin_registrant.dart': '',
-            'file://$ws/app/_flutter_debug_agent/plugin_registrant.dart': '',
+            _uri('$ws/app/lib/main.dart'): '',
+            _uri('$ws/app/lib/old.dart'): '// $ws/app/lib/old.dart\n',
+            _uri('$ws/app/lib/missing.dart'): '',
+            _uri('$flutter/lib/src/dart_plugin_registrant.dart'): '',
+            _uri('$ws/app/_flutter_debug_agent/plugin_registrant.dart'): '',
           },
         );
         expect(seed.stats.toString(), contains('sources=1'));
@@ -326,10 +329,10 @@ void main() {
         expect(
           <String, String>{for (final s in got.sources) s.uri: s.text},
           <String, String>{
-            'file://$ws/app/lib/main.dart': '',
-            'file://$ws/app/lib/old.dart': '// embedded old\n',
-            'file://$flutter/lib/src/dart_plugin_registrant.dart': '',
-            'file://$ws/app/_flutter_debug_agent/plugin_registrant.dart':
+            _uri('$ws/app/lib/main.dart'): '',
+            _uri('$ws/app/lib/old.dart'): '// embedded old\n',
+            _uri('$flutter/lib/src/dart_plugin_registrant.dart'): '',
+            _uri('$ws/app/_flutter_debug_agent/plugin_registrant.dart'):
                 '// bazel registrant\n',
           },
         );
@@ -404,8 +407,8 @@ void main() {
       expect(
         <String, String>{for (final s in got.sources) s.uri: s.text},
         <String, String>{
-          'file://$pkgDir/lib/checked.dart': '// checked\n',
-          'file://$pkgDir/lib/gen.dart': '',
+          _uri('$pkgDir/lib/checked.dart'): '// checked\n',
+          _uri('$pkgDir/lib/gen.dart'): '',
         },
       );
       expect(seed.stats.toString(), contains('sources=1'));
@@ -446,9 +449,9 @@ void main() {
       expect(
         <String, String>{for (final s in got.sources) s.uri: s.text},
         <String, String>{
-          'file://$ws/packages/counter_lib/lib/counter_lib.dart':
+          _uri('$ws/packages/counter_lib/lib/counter_lib.dart'):
               '// counter_lib\n',
-          'file://$ws/packages/counter_lib/lib/edited.dart': '',
+          _uri('$ws/packages/counter_lib/lib/edited.dart'): '',
         },
       );
       expect(seed.stats.toString(), contains('sources=1'));

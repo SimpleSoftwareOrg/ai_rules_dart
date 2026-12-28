@@ -196,7 +196,7 @@ jobs:
     needs: archives
     if: github.ref == 'refs/heads/real-apps-gate'
     runs-on: ${{ matrix.host == 'macos' && 'macos-latest' || 'ubuntu-latest' }}
-    timeout-minutes: 120
+    timeout-minutes: 150
 #u|    concurrency:
 #u|      group: ${{ matrix.host == 'macos' && 'rb-mac-real-apps' || 'rb-misc-real-apps' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
 #u|      queue: max

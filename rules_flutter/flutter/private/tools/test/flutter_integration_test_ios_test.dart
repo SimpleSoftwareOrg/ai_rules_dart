@@ -18,7 +18,8 @@ import 'package:test/test.dart';
 import '../flutter_integration_test_ios.dart' as ios;
 import '../flutter_integration_test_launcher.dart' as launcher;
 import '../flutter_integration_test_runner.dart' as runner;
-import '../zip_writer.dart' show ZipEntry, encodeDeterministicZip;
+import '../zip_writer.dart'
+    show ZipEntry, encodeDeterministicZip, streamingFileThreshold;
 
 /// A canned `simctl` child: output plus an optional hang (an exit that never
 /// arrives, so the driver's deadline fires and must kill the child).
@@ -797,6 +798,33 @@ void main() {
       expect(binary.readAsStringSync(), contains('exit 0'));
       expect(File('$appDir/Info.plist').existsSync(), isTrue);
       expect(Link('$appDir/Frameworks/Link').targetSync(), 'Target');
+    });
+
+    test('extracts a file too large to hold in memory', () {
+      final large = Uint8List(streamingFileThreshold + 1)..last = 1;
+      final String appDir = ios.extractIpaApp(
+        ipaBytes: encodeDeterministicZip([
+          ZipEntry(path: 'Payload/TestApp.app/large', data: large),
+        ]),
+        destDir: tmp,
+      );
+      expect(File('$appDir/large').lengthSync(), large.length);
+    });
+
+    test('fails when a file is not what the .ipa lists', () {
+      expect(
+        () => ios.extractIpaApp(
+          ipaBytes: encodeDeterministicZip([
+            ZipEntry(
+              path: 'Payload/TestApp.app/file',
+              data: utf8.encode('content'),
+              crc32Override: 1,
+            ),
+          ]),
+          destDir: tmp,
+        ),
+        throwsA(isA<FileSystemException>()),
+      );
     });
 
     test('extracts rules_apple-style directory entries', () {

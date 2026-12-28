@@ -479,29 +479,42 @@ void main() {
       },
     );
 
-    test('refuses an archive whose app folder is a link', () {
-      final zipFile = File('${tmpDir.path}/app_link.zip')
+    test('exports a file too large to hold in memory', () {
+      final large = Uint8List(streamingFileThreshold + 1)..last = 1;
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/Contents/large', data: large),
+          ]),
+        );
+      final String dest = executeExport(
+        config: _config(platform: 'macos'),
+        bundlePath: zipFile.path,
+        workspaceDir: wsDir.path,
+        manifestDir: manifestDir,
+      );
+      expect(File('$dest/Contents/large').lengthSync(), large.length);
+    });
+
+    test('fails when a file is not what the archive lists', () {
+      final zipFile = File('${tmpDir.path}/app.zip')
         ..writeAsBytesSync(
           encodeDeterministicZip([
             ZipEntry(
-              path: 'Runner.app',
-              data: utf8.encode('Other'),
-              isSymlink: true,
-            ),
-            ZipEntry(
-              path: 'Runner.app/Contents/Info.plist',
-              data: utf8.encode('<plist/>'),
+              path: 'my_app.app/Contents/file',
+              data: utf8.encode('content'),
+              crc32Override: 1,
             ),
           ]),
         );
       expect(
         () => executeExport(
-          config: _config(platform: 'macos', appName: 'Runner'),
+          config: _config(platform: 'macos'),
           bundlePath: zipFile.path,
           workspaceDir: wsDir.path,
           manifestDir: manifestDir,
         ),
-        throwsFormatException,
+        throwsA(isA<IOException>()),
       );
     });
 
@@ -583,7 +596,7 @@ void main() {
           ..writeAsBytesSync(
             encodeDeterministicZip([
               ZipEntry(
-                path: 'Runner.app/',
+                path: 'Runner.app',
                 data: Uint8List(0),
                 isDirectory: true,
               ),

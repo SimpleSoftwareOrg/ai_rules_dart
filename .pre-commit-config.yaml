@@ -340,6 +340,12 @@ repos:
         language: system
         files: ^\.github/workflows/last_rc_check(_test)?\.py$
         pass_filenames: false
+      - id: ci-main-red-test
+        name: red jobs on main open one issue for each workflow tests
+        entry: bash .github/workflows/ci_main_red_test.sh
+        language: system
+        files: ^\.github/workflows/(ci_main_red_test\.sh|ci-main-red\.yaml|(dart|flutter)-(ci|full)\.yaml)$
+        pass_filenames: false
       - id: last-rc-issue-test
         name: bazel last_rc issue reporter tests
         entry: bash .github/workflows/last_rc_issue_test.sh

@@ -1063,7 +1063,7 @@ esac
 #!/bin/sh
 echo "bazel \$*" >> $_log
 if [ "\$1" = "query" ]; then
-  echo "flutter_linux_bundle_rule rule //apps/a:app"
+  echo "${Platform.isMacOS ? 'macos_application' : 'flutter_linux_bundle_rule'} rule //apps/a:app"
   echo "rdf_apk rule //apps/b:app"
   echo "rdf_apk rule //apps/b:app_seed"
   exit 0

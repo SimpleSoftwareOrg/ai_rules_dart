@@ -12,6 +12,7 @@ import 'flutter_integration_test_launcher.dart';
 import 'ios_simulator_boot.dart';
 import 'test_support.dart';
 import 'zip_reader.dart';
+import 'zip_unpack.dart';
 import 'zip_writer.dart' show ZipEntry;
 
 export 'ios_simulator_boot.dart';
@@ -147,6 +148,12 @@ String extractIpaApp({
     if (rel.isEmpty) continue;
     _writeIpaEntry(destDir, appName, rel, entry);
   }
+  checkUnpacked(
+    ipaBytes,
+    (name) => name.startsWith(prefix)
+        ? '${destDir.path}/$appName/${name.substring(prefix.length)}'
+        : null,
+  );
   return '${destDir.path}/$appName';
 }
 
@@ -200,7 +207,7 @@ void _writeIpaEntry(
     _writeIpaSymlink(destPath, entry);
     return;
   }
-  File(destPath).writeAsBytesSync(entry.data);
+  writeZipFile(entry, destPath);
   if (entry.isExecutable) {
     // 0x1ed: the executable bit the archive recorded, as a full rwxr-xr-x.
     chmodlib.chmodFile(destPath, 0x1ed);
