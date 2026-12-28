@@ -1158,6 +1158,7 @@ def _module_pack_use_test_impl(ctx):
     pack = _fake_file("external/tools/files/flutter.pack")
     takes_pack = struct(prebuilt_module = True)
     case = dict(
+        target_name = "flutter",
         package_name = "flutter",
         workspace_name = "deps__flutter",
         tracked = False,
@@ -1172,6 +1173,7 @@ def _module_pack_use_test_impl(ctx):
     asserts.equals(env, struct(pack = None, write = True), module_pack_use(**(case | {"pack_output": True, "pack": None})))
     asserts.equals(env, struct(pack = None, write = False), module_pack_use(**(case | {"pack": None})))
     for change in [
+        {"target_name": "flutter_app_env"},
         {"package_name": "flutter_test"},
         {"package_name": ""},
         {"workspace_name": ""},
