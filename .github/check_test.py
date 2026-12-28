@@ -169,15 +169,17 @@ class CheckTest(unittest.TestCase):
 
     def test_a_deleted_file_that_a_target_names_is_a_fault_and_a_dart_file_belongs_to_the_targets_of_all_packages(self):
         check = change("rules_flutter/tools/gone.dart", "rules_flutter/tools/also_gone.dart", "rules_flutter/tools/doc_check/api_docs_test.dart",
-                       "rules_flutter/tools/doc_check/failure.dart")
+                       "rules_flutter/tools/doc_check/failure.dart", "rules_flutter/tools/doc_check/markdown.dart")
         answer = "\n".join([
             rule("//docs:api_docs_test", "dart_test", "//tools/doc_check:api_docs_test.dart"), rule("//docs:genrule", "genrule", "//tools/doc_check:api_docs_test.dart"),
             rule("//docs:files", "filegroup", "//tools/doc_check:api_docs_test.dart"), rule("//docs:other", "dart_library", "//docs:files"),
+            rule("//tools/doc_check:lib", "dart_library", "//tools/doc_check:markdown.dart"), rule("//docs:readme_test", "dart_test", "//tools/doc_check:lib"),
+            json.dumps({"type": "SOURCE_FILE", "sourceFile": {"name": "//tools/doc_check:markdown.dart"}}),
             rule("//flutter/tests:x_test", "dart_test", c.label("rules_flutter", "tools/gone.dart")),
         ])
         found = set()
         out = self.run_without_bazel(check, lambda check: found.update(c.linted(check, "rules_flutter")), answer=answer)
-        self.assertEqual(found, {"//docs:api_docs_test", "//docs:other"})
+        self.assertEqual(found, {"//docs:api_docs_test", "//docs:other", "//tools/doc_check:lib", "//docs:readme_test"})
         self.assertEqual(re.findall("^FAULT .*", out, re.MULTILINE), [
             "FAULT rules_flutter/tools/gone.dart is gone, and //flutter/tests:x_test in rules_flutter names it. Cure: take it out of the BUILD file, or bring it back"])
         self.assertEqual(check.left, ["format and lint of rules_flutter/tools/doc_check/failure.dart: no Dart target of rules_flutter names it"])

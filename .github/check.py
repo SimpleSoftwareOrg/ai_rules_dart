@@ -296,7 +296,8 @@ def users_of(lines):
 
 
 def linted(check, workspace):
-    """The targets that name a changed Dart file of the workspace. A deleted file that a target still names is a fault."""
+    """The targets that name a changed Dart file of the workspace, and the documentation tests that reach one. A deleted
+    file that a target still names is a fault."""
     mine = {p: label(workspace, p[len(workspace) + 1:]) for p in check.paths if workspace_of(p) == workspace}
     dart_files = {p: of for p, of in mine.items() if p.endswith(".dart") and os.path.exists(os.path.join(ROOT, p))}
     gone = {p: of for p, of in mine.items() if not os.path.exists(os.path.join(ROOT, p))}
@@ -315,7 +316,8 @@ def linted(check, workspace):
     found = {path: {name for name, kind in users.get(of, ()) if kind.startswith(("dart_", "flutter_"))} for path, of in dart_files.items()}
     check.left += [f"format and lint of {path}: no Dart target of {workspace} names it" for path, by in found.items() if not by]
     check.seen.update(path for path, by in found.items() if by)
-    return set().union(*found.values())
+    documentation = tool_tests.Graph(lines, ["//docs/..."])
+    return set(tool_tests.tests_of(workspace, documentation, [p[len(workspace) + 1:] for p in dart_files])[0]).union(*found.values())
 
 
 def reaching(check, workspace):
