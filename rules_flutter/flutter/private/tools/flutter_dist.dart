@@ -425,6 +425,11 @@ List<_ResolvedSource> _collectSources(
   for (final raw in rawArtifacts) {
     final entry = raw! as Map<String, Object?>;
     final key = entry['key']! as String;
+    // `--add` with the same key puts another file in its place.
+    final String refusal = entry['refusal'] as String? ?? '';
+    if (refusal.isNotEmpty && !options.adds.containsKey(key)) {
+      throw DistException(refusal);
+    }
     final platform = entry['platform']! as String;
     final mode = entry['mode']! as String;
     String buildName = (entry['build_name'] as String?) ?? '';

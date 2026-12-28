@@ -221,7 +221,13 @@ repos:
         entry: python .github/workflows/ci_parts_test.py
         language: python
         additional_dependencies: ["pyyaml==6.0.3"]
-        files: ^(\.github/workflows/(ci_parts_test\.py|(dart|flutter)-(ci|full)\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e\.yaml|test_targets\.txt)|rules_(dart|flutter)/e2e/.*BUILD\.bazel)$
+        files: ^(\.github/workflows/(ci_parts_test\.py|(dart|flutter)-(ci|full)\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e[^/]*\.yaml|test_targets\.txt)|rules_(dart|flutter)/e2e/.*BUILD\.bazel)$
+        pass_filenames: false
+      - id: tool-tests-test
+        name: tool tests of a pull request, and their list of known failures
+        entry: python3 -I .github/tool_tests_test.py
+        language: system
+        files: ^(\.github/tool_tests.*|rules_(dart|flutter)/(.*/)?BUILD\.bazel)$
         pass_filenames: false
       - id: ci-part-times-test
         name: slow CI jobs report tests
@@ -344,7 +350,7 @@ repos:
         name: red jobs on main open one issue for each workflow tests
         entry: bash .github/workflows/ci_main_red_test.sh
         language: system
-        files: ^\.github/workflows/(ci_main_red_test\.sh|ci-main-red\.yaml|(dart|flutter)-(ci|full)\.yaml)$
+        files: ^\.github/workflows/(ci_main_red_test\.sh|ci-main-red\.yaml|((dart|flutter)-(ci|full)|tool-tests-nightly)\.yaml)$
         pass_filenames: false
       - id: last-rc-issue-test
         name: bazel last_rc issue reporter tests

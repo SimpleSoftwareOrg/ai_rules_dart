@@ -82,6 +82,8 @@ void main() {
         'debug = ctx.var.get("COMPILATION_MODE") == "dbg"',
         'config_setting(name = "d", values = {"compilation_mode": "dbg"})',
         'debug = settings["//command_line_option:compilation_mode"] == "dbg"',
+        'debug = s["//command_line_option:compilation_mode"] == "dbg"',
+        'mode = old.get("//command_line_option:compilation_mode")',
         '_MODE = "//command_line_option:compilation_mode"',
       ]) {
         final List<Finding> findings = _lint({
@@ -164,6 +166,7 @@ void main() {
       _lint({
         'rules_flutter/flutter/private/new.bzl':
             'def f(settings, attr):\n'
+            '    result["//command_line_option:compilation_mode"] = "opt"\n'
             '    return {"//command_line_option:compilation_mode": "opt"}\n'
             't = transition(\n'
             '    implementation = f,\n'

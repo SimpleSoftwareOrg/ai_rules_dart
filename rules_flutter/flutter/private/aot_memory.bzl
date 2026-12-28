@@ -16,17 +16,28 @@ sources:
 | 1,761 | 795 MB | 928 MB | 258 MB | 300 MB |
 | 2,083 (a real app) | 1,043 MB | 1,024 MB | 308 MB | 400 MB |
 | 3,737 | 1,402 MB | 1,521 MB | 480 MB | 550 MB |
+| 7,096, little of the app used | 1,560 MB | 2,528 MB | 110 MB | 1,100 MB |
 | 9,741 | 2,932 MB | 3,322 MB | 1,384 MB | 1,100 MB |
 | 9,741, 28% of the app used | 2,272 MB | 3,322 MB | 441 MB | 1,100 MB |
-| 18,709 | 5,307 MB | 6,000 MB | 4,532 MB | 2,200 MB |
-| 18,709, 28% of the app used | 4,269 MB | 6,000 MB | 622 MB | 2,200 MB |
-| 18,741, half the bytes | 3,153 MB | 6,000 MB | 1,767 MB | 2,200 MB |
+| 13,346, little of the app used | 2,806 MB | 4,403 MB | 135 MB | 1,600 MB |
+| 18,709 | 5,307 MB | 6,012 MB | 4,532 MB | 2,200 MB |
+| 18,709, 28% of the app used | 4,269 MB | 6,012 MB | 622 MB | 2,200 MB |
+| 18,741, half the bytes | 3,153 MB | 6,022 MB | 1,767 MB | 2,200 MB |
+| 22,721, little of the app used | 4,687 MB | 7,216 MB | 195 MB | 3,200 MB |
 
-All but one are generated apps. The number of files is only a stand-in: the
-kernel compile follows the bytes of source, gen_snapshot more the code that the
-app uses, and Bazel knows neither. So both bookings stop near the highest peak that
-was measured. Beyond it a booking would be a guess, and too high is no safe
-side: an action that books more than the budget waits for all other local work.
+All but one are generated apps. The three with "little used" are one app at
+three sizes, the highest of three runs each. The number of files is only a
+stand-in: the kernel compile follows the bytes of source, gen_snapshot more the
+code that the app uses, and Bazel knows neither.
+
+The kernel compile's peak grows in a straight line, by 0.2 MB for each source
+in that app and by up to 0.27 MB in an app that uses all of its code. So its
+booking follows the steeper line past the largest app measured, and stops at
+14,000 MB, what twice as many sources book: there a straight line is a guess.
+Too low is not safe, because then Bazel starts more compiles than the memory
+holds. Too high is not free either: an action that books more than the budget
+waits until no other local work runs. gen_snapshot stops at 4,500 MB, near the
+highest peak that was measured, because no count of it needed more.
 """
 
 visibility(["//flutter/..."])
@@ -41,7 +52,7 @@ def aot_kernel_resource_set(_os, inputs_size):
     Returns:
         A resource dict: one CPU, and memory in MB.
     """
-    return {"cpu": 1, "memory": min(400 + inputs_size * 3 // 10, 6000)}
+    return {"cpu": 1, "memory": min(400 + inputs_size * 3 // 10, 14000)}
 
 # gen_snapshot has one input, the kernel, so its input count says nothing. Bazel takes only a top-level function as
 # `resource_set`, so there is one for each step.

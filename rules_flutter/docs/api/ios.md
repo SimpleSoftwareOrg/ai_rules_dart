@@ -196,7 +196,7 @@ load("@rules_flutter//flutter:ios.bzl", "flutter_symbols_upload")
 
 Creates a runnable `bazel run` target that collects an iOS app's `.dSYM` bundles (`--apple_generate_dsym`) and optional Dart symbol files (`split_debug_info = True` / `obfuscate = True`) and invokes a symbol upload tool outside the build.
 
-Run with `bazel run -c opt --apple_generate_dsym //:<name>` (or pass `-- --dry-run` to print the command and every path without uploading). Authentication tokens are never read from `BUILD` files or build actions; they are inherited from the runtime environment when `bazel run` executes.
+Run with `bazel run -c opt --apple_generate_dsym //:<name>` (or pass `-- --dry-run` to print the command and every path without uploading). Authentication tokens are never read from `BUILD` files or build actions; they are inherited from the runtime environment when `bazel run` executes. A debug app is refused when the command runs.
 
 ### Attributes
 

@@ -457,10 +457,12 @@ dart_test(
     ],
     main = "test/verify_macos_release_symbols_test.dart",
     target_compatible_with = ["@platforms//os:macos"],
+    deps = ["@deps//:native_stack_traces"],
 )
 
 # Launches :app_release outside the darwin sandbox, captures its obfuscated
-# release stack trace, and symbolizes it against :app_release_symbols.
+# release stack trace, and decodes it with :app_release_symbols as
+# docs/crash-symbols.md says.
 dart_test(
     name = "verify_macos_release_stack_trace_test",
     size = "medium",
@@ -475,6 +477,7 @@ dart_test(
         "manual",
     ],
     target_compatible_with = ["@platforms//os:macos"],
+    deps = ["@deps//:native_stack_traces"],
 )
 
 dart_analysis_test(

@@ -23,6 +23,7 @@ ExportConfig _config({
   String appName = 'my_app',
   String packageDir = '',
   String destAttr = '',
+  String refusal = '',
 }) {
   return ExportConfig(
     platform: platform,
@@ -33,6 +34,7 @@ ExportConfig _config({
     packageDir: packageDir,
     destAttr: destAttr,
     bundleRlocation: '_main/bundle',
+    refusal: refusal,
   );
 }
 
@@ -61,6 +63,41 @@ base class _OtherDisk extends IOOverrides {
   @override
   FileSystemEntityType fseGetTypeSync(String path, bool followLinks) =>
       super.fseGetTypeSync(_onDisk(path), followLinks);
+}
+
+/// A disk that does not delete the first link that it is asked to.
+base class _StuckLinkDisk extends IOOverrides {
+  bool stuck = false;
+
+  @override
+  Link createLink(String path) => _StuckLink(super.createLink(path), this);
+}
+
+class _StuckLink implements Link {
+  _StuckLink(this._link, this._disk);
+
+  final Link _link;
+  final _StuckLinkDisk _disk;
+
+  @override
+  void createSync(String target, {bool recursive = false}) =>
+      _link.createSync(target, recursive: recursive);
+
+  @override
+  bool existsSync() => _link.existsSync();
+
+  @override
+  String targetSync() => _link.targetSync();
+
+  @override
+  void deleteSync({bool recursive = false}) {
+    if (_disk.stuck) return _link.deleteSync(recursive: recursive);
+    _disk.stuck = true;
+    throw FileSystemException('cannot be deleted', _link.path);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -326,6 +363,33 @@ void main() {
         expect(userFile.readAsStringSync(), 'keep me');
       },
     );
+
+    test('a refused app is not exported, and nothing is written', () {
+      final Directory workspace = Directory.systemTemp.createTempSync(
+        'export_refused_',
+      );
+      addTearDown(() => workspace.deleteSync(recursive: true));
+      final bundle = Directory('${workspace.path}/bundle')..createSync();
+      File('${bundle.path}/my_app').writeAsStringSync('debug');
+      expect(
+        () => executeExport(
+          config: _config(
+            platform: 'linux',
+            refusal: '//:app is a debug build',
+          ),
+          bundlePath: bundle.path,
+          workspaceDir: workspace.path,
+        ),
+        throwsA(
+          isA<ExportRefused>().having(
+            (e) => e.message,
+            'message',
+            '//:app is a debug build',
+          ),
+        ),
+      );
+      expect(workspace.listSync().single.path, bundle.path);
+    });
 
     test('--dry-run prints plan and writes nothing to disk', () {
       File('${srcDir.path}/my_app').writeAsStringSync('bin');
@@ -702,6 +766,72 @@ void main() {
       export('e');
       expect(target.listSync(followLinks: false), hasLength(3));
     }, testOn: 'linux');
+
+    group('between the unpacking and the target,', () {
+      late Directory target;
+
+      /// Exports three links and a file; [change] gets the unpacked file.
+      void export(void Function(File file) change) {
+        target = Directory('${wsDir.path}/my_app.app');
+        final zipFile = File('${tmpDir.path}/app.zip')
+          ..writeAsBytesSync(
+            encodeDeterministicZip([
+              ZipEntry(path: 'my_app.app/file', data: utf8.encode('content')),
+              for (final name in ['a', 'b', 'c'])
+                ZipEntry(
+                  path: 'my_app.app/$name',
+                  data: utf8.encode('file'),
+                  isSymlink: true,
+                ),
+            ]),
+          );
+        executeExport(
+          config: _config(platform: 'macos', destAttr: 'my_app.app'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+          onChange: () => change(
+            wsDir
+                .listSync(recursive: true, followLinks: false)
+                .whereType<File>()
+                .singleWhere((file) => file.path.endsWith('my_app.app/file')),
+          ),
+        );
+      }
+
+      test('misses a file that has another name now', () {
+        expect(
+          () => export((file) => file.renameSync('${file.path}2')),
+          throwsA(
+            isA<FileSystemException>().having(
+              (e) => e.message,
+              'message',
+              contains('Not unpacked: "my_app.app/file"'),
+            ),
+          ),
+        );
+      });
+
+      test('deletes the other links when one stays, and keeps the error', () {
+        expect(
+          () => IOOverrides.runWithIOOverrides(
+            () => export((file) => file.writeAsStringSync('CONTENT')),
+            _StuckLinkDisk(),
+          ),
+          throwsA(
+            isA<FileSystemException>().having(
+              (e) => e.message,
+              'message',
+              contains('other content'),
+            ),
+          ),
+        );
+        expect(
+          target.listSync(followLinks: false).whereType<Link>(),
+          hasLength(1),
+        );
+      });
+    }, testOn: '!windows');
 
     test('refuses to overwrite an existing untracked directory', () {
       File('${srcDir.path}/collision').writeAsStringSync('bundle file');

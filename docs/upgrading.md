@@ -65,8 +65,70 @@ and as the file inside the `.dSYM` folder.
 **What to do:** for an iPhone app nothing, unless a script of yours names the program's file. Give a Mac app
 a program name of its own, for example `executable_name = "Cafe"`. Otherwise `killall Café` and `pkill Café`
 find nothing any more, and `pkill -x Runner` ends every app whose program has that name. A `select()` as
-`app_name` or `executable_name` is not checked: give such an app a plain `executable_name` yourself. An `executable_name` with such a letter is now an error of the build. An app
-extension or a watch app of your own has the same fault: give it a plain `executable_name` too.
+`app_name` or `executable_name` is not checked: give such an app a plain `executable_name` yourself.
+An `executable_name` with such a letter is now an error of the build. An app extension or a watch app of
+your own has the same fault: give it a plain `executable_name` too.
+
+### Unreleased: A build without `-c` can be a debug build, and which rules of your own see it (rules_flutter)
+
+**Who is affected:** workspaces that decide something by the compilation mode themselves. Nothing changes
+until you set `--@rules_flutter//flutter:fastbuild_mode=debug`. There are two kinds:
+
+- a `config_setting` of your own on `compilation_mode`, or a rule that reads `ctx.var["COMPILATION_MODE"]`;
+- a rule that calls `flutter_kernel_compile_action` and does not have `FLUTTER_KERNEL_COMPILE_ATTRS` in its
+  `attrs`, but copies of single attributes.
+
+**Before / after:** with that setting a build without `-c` is a debug build of the app, but Bazel's
+`compilation_mode` is still `fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app
+its release side. A rule with `FLUTTER_KERNEL_COMPILE_ATTRS` follows the setting, also when it compiles
+ahead of time: the code then has its asserts on, as with `-c dbg`. A rule without them cannot see the
+setting: as before, only `-c dbg` turns the asserts on.
+
+**What to do:** in a `select()`, use the setting of the rules in place of your own:
+
+```starlark
+select({
+    "@rules_flutter//flutter:debug": [...],
+    "//conditions:default": [...],
+})
+```
+
+In a rule that has the app, read `ctx.attr.app[FlutterApplicationInfo].mode`: `"debug"`, `"profile"` or
+`"release"`. In a rule over `flutter_kernel_compile_action`, add the attributes, as the documentation of
+`flutter:utils.bzl` shows:
+
+```starlark
+attrs = {...} | FLUTTER_KERNEL_COMPILE_ATTRS,
+```
+
+### Unreleased: Commands that ship an app refuse a debug build, and an AAR is always a release (rules_flutter)
+
+**Who is affected:** scripts that run `flutter_macos_notarize` with `-c dbg`; Android apps that take a
+`flutter_android_aar`, and builds of one with `-c dbg`; workspaces with a transition of their own around a
+`flutter_application`; Linux integration tests with `profile = True`.
+
+**Before / after:** `flutter_macos_notarize` took a debug app; now it stops and names the command with `-c opt`.
+`flutter_android_aar` failed with `-c dbg`; now it builds the release AAR whatever `-c` says, or the profile
+AAR with `--@rules_flutter//flutter:profile`. An Android app that takes an AAR through `aars` gets one of
+the mode of the Flutter engine that its Gradle file names. Before, a release app built with the profile setting
+carried a profile AAR, which its engine cannot start. With the debug engine the app does not build: there is no
+debug AAR.
+
+An app does not build when its `flutter_application` has another mode than the app around it, as with a
+transition of your own around the `flutter_application` alone. Before, it built and could not start.
+
+With `--@rules_flutter//flutter:fastbuild_mode=debug`, `flutter_dist`, `flutter_desktop_export` and
+`flutter_symbols_upload` refuse an app that was built without `-c`, and an app for a real iPhone does not
+build without it.
+
+A Linux `flutter_integration_test` with `profile = True` is now a profile app under every `-c`. Before, only its
+program was: the engine followed the build, and with `-c dbg` the test did not compile. `//...` therefore
+builds the packages, plugins and engine files of such a test a second time, in profile mode, unless the whole
+build is `-c opt --@rules_flutter//flutter:profile`.
+
+**What to do:** notarize with `-c opt`. Name the `_release` artifacts of `io.flutter` in the Gradle file
+of an app that takes an AAR, for its debug variant too, and run the pin again. Put a transition of your own
+around the app (`flutter_linux_app`, `flutter_ios_app`, ...), so that its `flutter_application` follows it.
 
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
 

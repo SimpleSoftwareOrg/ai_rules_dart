@@ -28,13 +28,13 @@ If you already have a Flutter project, paste the release notes' `MODULE.bazel` b
 ```starlark
 # MODULE.bazel
 bazel_dep(name = "ai_rules_flutter", version = "1.3.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
 archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-1.3.0",
     integrity = "sha256-Kpz05aZR+EY26oAX3zIcU53inGPwcPlivq8tk+WyoqQ=",
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.3.0/rules_flutter-v1.3.0.tar.gz"])
-archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.13.0",
-    integrity = "sha256-PH4f6OcOlpeFqwCF/O0nNcOQReKdIF15KoM0N/pw1ZU=",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.13.0/rules_dart-v1.13.0.tar.gz"])
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.13.1",
+    integrity = "sha256-mI5rsgupyriMKavN03vWKqoH9sk5ya5d8FE4jXNUVBQ=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.13.1/rules_dart-v1.13.1.tar.gz"])
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.9")
 use_repo(flutter, "flutter_toolchains")
@@ -197,7 +197,7 @@ stays supported, and which platforms are stable, beta or experimental:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
@@ -255,12 +255,12 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.13.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.13.1, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
@@ -428,7 +428,7 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 | Flag | Mode | Dart compilation | Use it for |
 |---|---|---|---|
 | `-c dbg` | Debug | Kernel `.dill`, run by the JIT | Development, hot reload |
-| none (fastbuild) | Release | AOT native code | Checking that the release compiles |
+| none (fastbuild) | Release, or what [`fastbuild_mode`](#a-build-without--c) says | AOT native code in a release | Checking that the release compiles |
 | `-c opt` | Release | AOT native code, stripped | Production |
 | `-c opt --@rules_flutter//flutter:profile` | Profile | AOT native code, stripped, with the Dart VM service | Measuring performance with DevTools |
 
@@ -443,6 +443,55 @@ Profile mode is `flutter run --profile`: release-speed code that still serves th
 ```
 build:profile -c opt --@rules_flutter//flutter:profile
 ```
+
+### A build without `-c`
+
+`--@rules_flutter//flutter:fastbuild_mode` says what a plain `bazel build` of an app is:
+
+| Value | A build without `-c` |
+|---|---|
+| `debug` | A debug build, the same app as with `-c dbg` |
+| `release` | A release build |
+| empty (the default) | A release build |
+
+To get debug builds without typing `-c dbg`, add this line to `.bazelrc`:
+
+```
+common --@rules_flutter//flutter:fastbuild_mode=debug
+```
+
+`bazel test //...` then builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting.
+
+The setting is about Flutter apps only. A `dart_binary` and native code (C++, Swift) follow Bazel's `-c`: in a plain build a `dart_binary` runs without asserts, and native code has less debug information than with `-c dbg`.
+
+In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for. `@rules_flutter//flutter:release` matches `-c opt` only, so a plain build that is a release matches neither: give the `select()` a `//conditions:default`.
+
+Two things are different in a debug build:
+
+- `$(rootpath :web)` of a `flutter_web_app` fails, as it does with `-c dbg`: a debug web app is several files, a release one is one folder. Write `$(rootpaths :web)`. A script that needs the folder needs a release: `-c opt`.
+- The size file of an app with `analyze_size = True` does not exist. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
+
+So that no debug app goes out by accident:
+
+- `flutter_macos_notarize` refuses a debug app when it runs.
+- `flutter_dist`, `flutter_desktop_export` and `flutter_symbols_upload` refuse one that was built without `-c`. With `-c dbg` they take it.
+- An app for a real iPhone fails to build without `-c`: iOS closes a debug app that is started from the home screen.
+- `flutter_android_aar` and `flutter_ios_xcframeworks` are release builds whatever `-c` says.
+
+A Flutter engine runs the code of its own mode only. So an app whose `flutter_application` was built in another mode than the app around it fails to build. That happens with a transition of your own around the `flutter_application` alone. Put it around the app (`flutter_linux_app`, `flutter_ios_app`, ...) and both follow it.
+
+One case is not noticed: an `ios_application` or `macos_application` that you write yourself, with a transition around our framework target alone. `additional_contents` of a `macos_application` takes any file, and the rule of rules_apple does not know the mode of our framework.
+
+A rule that is not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web folder) cannot know. Guard such a target:
+
+```starlark
+target_compatible_with = select({
+    "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+    "//conditions:default": [],
+}),
+```
+
+`//...` then leaves it out of a debug build, and asking for it by name without `-c opt` fails.
 
 ### Building an app on purpose
 
@@ -849,7 +898,7 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 
 | Feature | Modules | Notes |
 |---|---|---|
-| Every app | `ai_rules_dart` 1.13.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
+| Every app | `ai_rules_dart` 1.13.1 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
 | Repository tools | Resolved inside `rules_flutter` | `rules_flutter_tool_deps` is the ruleset's own isolated `pub.from_lock` hub in rules_dart's `pub` extension, shipped with its plan, so a consumer makes no pub request for it and never names it. |
@@ -1823,8 +1872,9 @@ flutter_android_aar(
 | `android_abi` | `"arm64-v8a"` (default) or `"x86_64"`. An unknown ABI fails analysis naming `android_abi`. |
 
 `<name>.aar` holds `jni/<abi>/libapp.so` (the AOT-compiled Dart library for `android_abi`),
-`assets/flutter_assets/`, `AndroidManifest.xml`, an empty `classes.jar` and an empty `R.txt`. Only
-release and profile builds: a debug build fails analysis.
+`assets/flutter_assets/`, `AndroidManifest.xml`, an empty `classes.jar` and an empty `R.txt`. It is
+a release build whatever `-c` says, or a profile build with `--@rules_flutter//flutter:profile`; there is no
+debug AAR. So `bazel build //...` compiles the module ahead of time: tag the target `manual` to leave it out.
 
 A host app built by Bazel from its own pin carries the AAR with
 `flutter_android_app(aars = [":module_aar"])` and names the Flutter engine and its Java embedding in
@@ -2921,7 +2971,7 @@ The bundle id defaults to `com.example.<package path>.<name>.<label hash>` — t
 | `renderer` | Web renderer (`"canvaskit"` or `"skwasm"`). Defaults to matching `compiler`. |
 | `gtk_app_id` | Linux GTK application identifier (`platform = "linux"`). Defaults to `"com.example.flutter_integration_test"`. |
 | `window_title` | Linux GTK window title (`platform = "linux"`). Defaults to the target name. |
-| `profile` | Compile the test app in profile mode (`False` by default). On `platform = "android"`, also maps `android_variant` to its profile build type (`"debug"` -> `"profile"`, `"<flavor>Debug"` -> `"<flavor>Profile"`, keeping `"profile"` / `"<flavor>Profile"` unchanged; fails on non-debug/profile variants such as `"release"`). The pin must include that profile variant. |
+| `profile` | Build the test app in profile mode (`False` by default). On `platform = "linux"`, the app, its engine and its packages are built with `-c opt --@rules_flutter//flutter:profile`, whatever the command line says. On `platform = "android"`, it maps `android_variant` to its profile build type (`"debug"` -> `"profile"`, `"<flavor>Debug"` -> `"<flavor>Profile"`, keeping `"profile"` / `"<flavor>Profile"` unchanged; fails on non-debug/profile variants such as `"release"`). The pin must include that profile variant. |
 | `android_app` | Required for `platform = "android"`: `flutter_android_app` of the pin's `defs.bzl`, passed as the function. |
 | `android_variant` | The app variant to build (`platform = "android"`). Defaults to `"debug"`; `"devDebug"` for a flavor; `"profile"` or `"devProfile"` for profile mode. With `profile = True`, debug variants map to their profile counterpart; setting `"profile"` or `"<flavor>Profile"` directly also builds the Dart payload in profile mode. |
 | `ios_bundle_id` | iOS CFBundleIdentifier (`platform = "ios"`). Defaults to `"com.example.<package path>.<name>.<label hash>"` (label hash keeps distinct targets distinct), used verbatim when set. |

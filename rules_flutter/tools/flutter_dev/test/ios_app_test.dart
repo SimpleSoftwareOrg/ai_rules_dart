@@ -113,7 +113,7 @@ void main() {
     final String app = bundle('out1');
     Process.runSync('chmod', <String>['-R', 'u+w', app]);
     File('$app/Info.plist').writeAsStringSync(
-      '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+      '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict> '
       '<key>CFBundleExecutable</key><string>Größe</string></dict></plist>',
     );
     Process.runSync('plutil', <String>[
