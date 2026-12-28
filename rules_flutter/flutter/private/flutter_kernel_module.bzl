@@ -2501,6 +2501,25 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         _publish_outline(ctx, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)
 
+def warn_of_whole_flutter(ctx, nodes, version_defines, warn = print):
+    """Tells an application that its flavor or version compiles all of `package:flutter` again.
+
+    A version may stand in the pubspec, which no analysis reads, so an application without one is told too: the
+    text says whom it concerns.
+
+    Args:
+        ctx: The application's rule context.
+        nodes: The recipes of the application's modules.
+        version_defines: The application's version defines File, or None.
+        warn: `print`, replaceable for tests.
+    """
+    if version_defines == None and not effective_flavor(ctx):
+        return
+    for label in [node.label for node in nodes if node.whole_flutter]:
+        warn(("WARNING: %s: this Flutter SDK's package:flutter is one target, so an application with a flavor or a " +
+              "version compiles all of it again. An application without them loses nothing. The BUILD.bazel file " +
+              "of %s says why.") % (ctx.label, label))
+
 def flavour_module_kernels(ctx, infos, version_defines = None):
     """An application's debug modules for its flavour, fixed up from the shared ones.
 
@@ -2528,12 +2547,7 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
 
     # lint-allow: depset-flatten terminal: an application fixes up each module of its closure for its flavour, once
     nodes = depset(order = "postorder", transitive = [i.recipes for i in infos]).to_list()
-    if version_defines != None or effective_flavor(ctx):
-        for label in [node.label for node in nodes if node.whole_flutter]:
-            # A version may stand in the pubspec, which no analysis reads: the text holds for an app without one too.
-            # buildifier: disable=print
-            print(("WARNING: %s: this Flutter SDK's package:flutter is one target, so a flavor or a version of the app " +
-                   "compiles all of it again. The BUILD.bazel file of %s says why.") % (ctx.label, label))
+    warn_of_whole_flutter(ctx, nodes, version_defines)
     done = {}
     for node in nodes:
         deps = [done[d] for d in node.dep_ids]

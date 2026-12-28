@@ -26,6 +26,7 @@ load("//flutter/private:flutter_pub_package_helpers.bzl", "NO_LIBRARY_DIGESTS_PA
 load("//flutter/private:flutter_sky_engine_repo.bzl", "list_local_files")
 load("//flutter/private:local_sdk.bzl", "link_local_dir", "link_local_file", "resolve_local_sdk_root")
 load("//flutter/private:repo_metadata.bzl", "download_mode_metadata")
+load("//flutter/private:versions.bzl", "FLUTTER_SDK_ARCHIVES")
 
 visibility(["//flutter/...", "//tools/module_pack_fixture"])
 
@@ -79,6 +80,28 @@ def undivided_error(name, version, app_env):
         version,
         app_env.problem or "no library reads " + ", ".join(APP_ENV_KEYS),
     )
+
+def divide_flutter(repository_ctx, env_files, refuse = fail):
+    """What `app_env_libraries` returns for the SDK's `package:flutter`; a listed version must be divided.
+
+    These rules know the source of a version they list. Any other SDK (a local
+    one, a `flutter.version`) keeps one target when it cannot be divided, and
+    `warn_of_whole_flutter` tells the application.
+
+    Args:
+        repository_ctx: The repository context.
+        env_files: What `scan_lib_env_files` returns.
+        refuse: `fail`, replaceable for tests.
+
+    Returns:
+        What `app_env_libraries` returns.
+    """
+    app_env = app_env_libraries(env_files, lambda path: repository_ctx.read(path, watch = "no"))
+    version = repository_ctx.attr.flutter_version
+    error = undivided_error(repository_ctx.name, version, app_env)
+    if error and version in FLUTTER_SDK_ARCHIVES:
+        refuse(error)
+    return app_env
 
 def make_flutter_sdk_build_content(name, deps, language_version, hub_name, env_keys = False, library_digests = True, app_env = None):
     """Generate BUILD content for a Flutter SDK spoke.
@@ -301,12 +324,7 @@ def _flutter_sdk_package_impl(repository_ctx):
 
     env_files = scan_lib_env_files(repository_ctx)
     own_env_keys = merge_file_env_keys(env_files)
-    app_env = None
-    if package_name == "flutter":
-        app_env = app_env_libraries(env_files, lambda path: repository_ctx.read(path, watch = "no"))
-        error = undivided_error(repository_ctx.name, repository_ctx.attr.flutter_version, app_env)
-        if repository_ctx.attr.listed_version and error:
-            fail(error)
+    app_env = divide_flutter(repository_ctx, env_files) if package_name == "flutter" else None
     dep_env_labels = None
     if repository_ctx.attr.hub_packages != None:
         hub_pkgs = {
@@ -340,14 +358,9 @@ flutter_sdk_package = repository_rule(
     attrs = {
         "flutter_version": attr.string(
             doc = "Flutter SDK version, for error messages. Empty means a local " +
-                  "SDK (with `local_path`).",
+                  "SDK (with `local_path`). `package:flutter` of a version these " +
+                  "rules list must be divisible (`divide_flutter`).",
             default = "",
-        ),
-        "listed_version": attr.bool(
-            doc = "Whether `flutter_version` is one of the versions these rules list, " +
-                  "whose source they know. One whose `package:flutter` cannot be divided by " +
-                  "`app_env_libraries` then fails; with any other SDK it is one target.",
-            default = False,
         ),
         "package_name": attr.string(
             doc = "The package name within the Flutter SDK (e.g. 'flutter', 'flutter_test').",
@@ -472,8 +485,8 @@ def declare_sdk_spokes(plan, packages, sdk, rule = flutter_sdk_package):
     Args:
         plan: The hub, with `hub_name`.
         packages: The SDK package names that get a spoke.
-        sdk: Struct with `version`, `local_path`, `source_label` (empty for
-            a local SDK) and `listed`, whether the rules list the version.
+        sdk: Struct with `version`, `local_path` and `source_label`
+            (empty for a local SDK).
         rule: The repository rule to declare; replaceable for tests.
     """
     hub_packages = getattr(plan, "hub_packages", None)
@@ -482,7 +495,6 @@ def declare_sdk_spokes(plan, packages, sdk, rule = flutter_sdk_package):
             name = plan.hub_name + "__" + name,
             package_name = name,
             flutter_version = sdk.version,
-            listed_version = sdk.listed,
             local_path = sdk.local_path,
             sdk_source = sdk.source_label or None,
             hub_name = plan.hub_name,

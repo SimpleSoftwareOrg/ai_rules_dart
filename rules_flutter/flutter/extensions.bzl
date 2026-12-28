@@ -478,7 +478,7 @@ def _register_local_toolchain(name, local_path, lock_flutter_constraints, tools_
         name = name + "_sdk_source",
         local_path = local_path,
     )
-    return struct(version = "", local_path = local_path, source_label = "", listed = False)
+    return struct(version = "", local_path = local_path, source_label = "")
 
 def _register_download_toolchain(name, selected, merged, prebuilt_tools, tools_pin = None):
     """Registers one downloaded toolchain and its asset tool repo."""
@@ -516,12 +516,7 @@ def _register_download_toolchain(name, selected, merged, prebuilt_tools, tools_p
         sdk_source = source_label,
         **_asset_tool_pin_attrs(tools_pin)
     )
-    return struct(
-        version = selected,
-        local_path = "",
-        source_label = source_label,
-        listed = selected in FLUTTER_SDK_ARCHIVES,
-    )
+    return struct(version = selected, local_path = "", source_label = source_label)
 
 def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_constraints, version_pins = {}):
     """Registers every requested toolchain; returns name → selected info."""
