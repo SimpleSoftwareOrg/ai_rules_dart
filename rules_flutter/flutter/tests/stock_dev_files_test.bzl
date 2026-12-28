@@ -1,7 +1,7 @@
 """Analysis tests: the `flutter_dev_files` aspect's groups for `flutter_dev`.
 
-- `flutter_stock_dev` holds the application's package config, its `dart_defines` file and the
-  JSON that names them with the defines the application compiled with, in every mode, and nothing
+- `flutter_stock_dev` holds the application's package config, its `dart_defines` file, its version and
+  the JSON that names them with the defines the application compiled with, in every mode, and nothing
   else of the application (no kernel), so a web session builds no kernel;
 - `flutter_stock_dev_seed` holds a debug application's kernel, which `flutter_dev` starts the
   stock compiler from, and the JSON names it with its widget tracking; a release application has
@@ -56,6 +56,7 @@ def _groups_impl(ctx):
         [
             "_stock_dev_app.flutter_stock_dev.json",
             "_stock_dev_app.package_config.json",
+            "_stock_dev_app.version.json",
             "_stock_dev_defines.dart_defines",
         ],
         _basenames(target, "flutter_stock_dev"),
@@ -87,6 +88,8 @@ def _assert_defines(env, target):
     asserts.equals(env, ["APP_ENV=dev", "FLUTTER_APP_FLAVOR=dev"], record["defines"])
     files = [f for f in target[OutputGroupInfo].flutter_stock_dev.to_list() if f.extension == "dart_defines"]
     asserts.equals(env, [record["definesFile"]], [f.path for f in files])
+    versions = [f.path for f in target[OutputGroupInfo].flutter_stock_dev.to_list() if f.basename.endswith(".version.json")]
+    asserts.equals(env, [record["versionFile"]], versions)
 
 _groups_test = analysistest.make(_groups_impl, config_settings = _DBG)
 
@@ -126,6 +129,7 @@ def _pub_packages_impl(ctx):
             "_stock_dev_pub_packages_app.flutter_stock_dev.json",
             "_stock_dev_pub_packages_app.flutter_stock_dev_pub_packages.jsonl",
             "_stock_dev_pub_packages_app.package_config.json",
+            "_stock_dev_pub_packages_app.version.json",
         ],
         _basenames(target, "flutter_stock_dev"),
     )
@@ -180,6 +184,7 @@ def _web_bundle_impl(ctx):
     )
     record = target[FlutterStockDevInfo].record
     asserts.true(env, record["web"])
+    asserts.equals(env, None, record["versionFile"])
     asserts.true(env, record["debug"])
     asserts.equals(env, None, record["kernel"])
     asserts.equals(env, None, record["trackWidgetCreation"])

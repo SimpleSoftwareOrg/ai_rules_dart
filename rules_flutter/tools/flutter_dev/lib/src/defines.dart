@@ -5,6 +5,7 @@
 /// tool's own compiles (a hot restart, a reload, the web) then see what the app Bazel built saw.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_dev/src/options.dart';
@@ -166,6 +167,25 @@ List<String> appDefineArgs(Map<String, String> environment, StockArgs given) {
           .toList()
         ..sort();
   return <String>[for (final k in keys) '--dart-define=$k=${environment[k]}'];
+}
+
+/// The options that give the stock tool the version the application compiled with, read from its
+/// [versionFile]: the stock tool itself knows only the pubspec's, which it compiles the framework's
+/// constants with when it does not start from Bazel's kernel, and refuses these keys in
+/// `--dart-define`. They reach its compiler after its own values, and the last one wins. A value
+/// with a comma is left out, since the option splits there.
+List<String> appVersionArgs(String versionFile) {
+  final version =
+      jsonDecode(File(versionFile).readAsStringSync()) as Map<String, Object?>;
+  return <String>[
+    for (final (String key, String define) in const <(String, String)>[
+      ('build_name', 'FLUTTER_BUILD_NAME'),
+      ('build_number', 'FLUTTER_BUILD_NUMBER'),
+    ])
+      if (version[key] case final String value
+          when value.isNotEmpty && !value.contains(','))
+        '--extra-front-end-options=-D$define=$value',
+  ];
 }
 
 /// The `--web-define`s that give the stock tool, run with [given], the web bundle's [webDefines]:

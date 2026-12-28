@@ -619,6 +619,35 @@ esac
       }
     });
 
+    test("run gets the app's version and keeps the seed; attach has no option for it", () async {
+      const st = 'bazel-out/k8-dbg-ST-1/bin';
+      final record = File('$execRoot/$st/app_flutter.flutter_stock_dev.json');
+      record.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          ...jsonDecode(record.readAsStringSync()) as Map<String, Object?>,
+          'versionFile': '$st/app_flutter.version.json',
+        }),
+      );
+      _write(
+        '$execRoot/$st/app_flutter.version.json',
+        '{"build_name":"7.8.9","build_number":"42"}',
+      );
+      expect(
+        await flutterLine(<String>['run', '--machine']),
+        allOf(
+          contains(seed),
+          endsWith(
+            '$_appDefines --extra-front-end-options=-DFLUTTER_BUILD_NAME=7.8.9 '
+            '--extra-front-end-options=-DFLUTTER_BUILD_NUMBER=42 --machine',
+          ),
+        ),
+      );
+      expect(
+        await flutterLine(<String>['attach', '--machine']),
+        endsWith('$_appDefines --machine'),
+      );
+    });
+
     test("none with a defines file of the user's, and no seed", () async {
       expect(
         await flutterLine(<String>[
