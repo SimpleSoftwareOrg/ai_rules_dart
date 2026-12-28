@@ -466,13 +466,10 @@ The setting is about Flutter apps only. A `dart_binary` and native code (C++, Sw
 
 In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for. `@rules_flutter//flutter:release` matches `-c opt` only, so a plain build that is a release matches neither: give the `select()` a `//conditions:default`.
 
-Some targets do not exist in debug. With the setting they fail in a plain build as they do with `-c dbg`:
+Two things are different in a debug build:
 
-| Target | What to write |
-|---|---|
-| An app with `analyze_size = True` | Build it with `-c opt`. If `bazel build //...` should pass without `-c`, give it `tags = ["manual"]` |
-| A `flutter_android_aar` | The same |
-| `$(rootpath :web)` of a `flutter_web_app` | `$(rootpaths :web)`: a debug web app is several files, a release one is one folder. A script that needs the folder needs a release: `-c opt` |
+- `$(rootpath :web)` of a `flutter_web_app` fails, as it does with `-c dbg`: a debug web app is several files, a release one is one folder. Write `$(rootpaths :web)`. A script that needs the folder needs a release: `-c opt`.
+- The size file of an app with `analyze_size = True` does not exist. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
 
 So that no debug app goes out by accident:
 
@@ -480,6 +477,8 @@ So that no debug app goes out by accident:
 - `flutter_dist` and `flutter_desktop_export` refuse one that was built without `-c`. With `-c dbg` they take it.
 - An app for a real iPhone fails to build without `-c`: iOS closes a debug app that is started from the home screen.
 - `flutter_android_aar` and `flutter_ios_xcframeworks` are release builds whatever `-c` says.
+
+A Flutter engine runs the code of its own mode only. So an app whose `flutter_application` was built in another mode than the app around it fails to build. That happens with a transition of your own around the `flutter_application` alone. Put it around the app (`flutter_linux_app`, `flutter_ios_app`, ...) and both follow it.
 
 A rule that is not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web folder) cannot know. Guard such a target:
 

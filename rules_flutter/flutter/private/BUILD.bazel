@@ -645,6 +645,7 @@ bzl_library(
     deps = [
         ":code_assets",
         ":common",
+        ":debug_guard",
         ":flutter_aot_compile",
         ":flutter_bundle",
         ":flutter_defines_files",

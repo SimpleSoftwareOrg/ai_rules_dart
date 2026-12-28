@@ -33,7 +33,7 @@ load("//flutter/private:apple_privacy_bundles.bzl", "plan_privacy_manifest_bundl
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
 load("//flutter/private:code_assets.bzl", "native_asset_framework_name")
 load("//flutter/private:constants.bzl", "IOS_MINIMUM_OS_VERSION")
-load("//flutter/private:debug_guard.bzl", "plain_iphone_error")
+load("//flutter/private:debug_guard.bzl", "check_one_mode", "plain_iphone_error", "shown_app")
 load("//flutter/private:validation.bzl", "warn_minimum_os_version_mismatch")
 
 visibility(["//flutter/..."])
@@ -448,6 +448,7 @@ def _flutter_ios_framework_impl(ctx):
     plain_error = plain_iphone_error(app_info.mode, is_device, ctx.attr._build_mode[BuildModeInfo])
     if plain_error:
         fail(plain_error)
+    check_one_mode(ctx, app_info, target = shown_app(ctx.label, "_app_framework"))
 
     ctx.actions.write(framework_plist, _APP_FRAMEWORK_INFO_PLIST.format(minimum_os_version = minimum_os_version))
 

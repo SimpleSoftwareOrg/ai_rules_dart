@@ -13,7 +13,7 @@ including its AOT compile and any FFI or native deps, always builds for the matc
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "PLATFORM_CONSTRAINT_ATTRS", "android_elf_machine_for_abi", "android_platform_for_abi")
-load("//flutter/private:debug_guard.bzl", "print_debug_notice")
+load("//flutter/private:debug_guard.bzl", "check_one_mode", "print_debug_notice")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
@@ -68,6 +68,9 @@ def _android_platform_transition_impl(settings, attr):
         features.append("analyze_size")
     result["//command_line_option:features"] = features
     mode = getattr(attr, "flutter_mode", "")
+    if not mode and getattr(attr, "analyze_size", False) and not settings[_PROFILE_FLAG]:
+        # Only AOT code has sizes, so a plain build and `-c dbg` make a release of it too.
+        mode = "release"
     if mode:
         result["//command_line_option:compilation_mode"] = _MODE_SETTINGS[mode][0]
         result[_PROFILE_FLAG] = _MODE_SETTINGS[mode][1]
@@ -303,6 +306,8 @@ def _flutter_android_bundle_impl(ctx):
     """Bundles Flutter compilation outputs for Android packaging."""
     app_info = ctx.attr.application[FlutterApplicationInfo]
     _check_variant_flavor(ctx, app_info)
+    variant = getattr(ctx.attr, "variant", "")
+    check_one_mode(ctx, app_info, how = ", as its variant `%s` says" % variant if variant else "")
     print_debug_notice(ctx, app_info.mode)
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
     pinned = getattr(ctx.attr, "engine_revision", "")
@@ -395,7 +400,8 @@ def _flutter_android_bundle_impl(ctx):
     size_depset = _bundle_size_depset(ctx)
     size_files = size_depset.to_list()
     if size_files:
-        outputs.extend(size_files)
+        if app_info.mode != "debug":
+            outputs.extend(size_files)
         output_groups["analyze_size"] = size_depset
     output_groups.update(_bundle_release_groups(ctx))
 
@@ -407,7 +413,7 @@ def _flutter_android_bundle_impl(ctx):
 
 _ANDROID_BUNDLE_COMMON_ATTRS = {
     "analyze_size": attr.bool(
-        doc = "Whether to transition application with analyze_size feature and forward analyze_size output group.",
+        doc = "Whether to analyse the size of the application's AOT code (`analyze_size` output group). The bundle is then a release build whatever `-c` says, or a profile build with `-c opt --@rules_flutter//flutter:profile`.",
         default = False,
     ),
     "application": attr.label(
@@ -566,12 +572,9 @@ def _flutter_android_aar_impl(ctx):
             ", ".join(_AAR_ABIS),
         ))
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    if app_info.mode == "debug" or not app_info.aot_output:
-        # The rule's own transition asks for `-c opt`; an application with a transition of its own could undo it.
-        fail((
-            "flutter_android_aar {}: debug mode is not supported. A debug AAR needs the JIT " +
-            "kernel, which this rule does not package, and {} is a debug build."
-        ).format(ctx.label, ctx.attr.application.label))
+
+    # The rule's own transition asks for `-c opt`; an application with a transition of its own could undo it.
+    check_one_mode(ctx, app_info, how = " (an AAR is never a debug build)")
     manifest = _aar_manifest(ctx, android_package)
     flutter_assets = app_info.flutter_assets
     aar = ctx.actions.declare_file(ctx.label.name + ".aar")
@@ -654,7 +657,7 @@ and `application` to the matching `//flutter/platforms` target, packages
             doc = "Function-transition allowlist the rule's platform transition requires.",
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
         ),
-    },
+    } | BUILD_MODE_ATTR,
     toolchains = [
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
@@ -672,5 +675,5 @@ Output groups:
 Always a release build, whatever `-c` says, or a profile build with
 `--@rules_flutter//flutter:profile`: there is no debug AAR. So `bazel build //...` compiles the
 module ahead of time; tag the target `manual` to leave it out. An app that carries the AAR
-(`flutter_android_app.aars`) builds it as profile for a `profile` variant and as release for any other.""",
+(`flutter_android_app.aars`) builds it in the mode of the Flutter engine its Gradle file names.""",
 )

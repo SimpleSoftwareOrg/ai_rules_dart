@@ -26,7 +26,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
 load("//flutter/private:cc_runner_compile.bzl", "compile_and_link_runner", "make_runner_engine", "make_runner_extras", "make_runner_flags")
 load("//flutter/private:common.bzl", "assemble_desktop_bundle_config", "make_desktop_bundle_artifacts", "make_desktop_bundle_libs", "resolve_flutter_sdk_info")
-load("//flutter/private:debug_guard.bzl", "print_debug_notice")
+load("//flutter/private:debug_guard.bzl", "check_one_mode", "print_debug_notice")
 load("//flutter/private:desktop_beta.bzl", "REGISTRANT_CHECK_ATTRS", "desktop_beta_notice", "registrant_check", "shown_label")
 load("//flutter/private:desktop_launcher.bzl", "DESKTOP_LAUNCHER_ATTRS", "create_desktop_launcher")
 load("//flutter/private:desktop_symbols.bzl", "desktop_app_symbols_outputs")
@@ -668,6 +668,7 @@ flutter_linux_runner_lib = rule(
 
 def _flutter_linux_bundle_impl(ctx):
     app_info = ctx.attr.application[FlutterApplicationInfo]
+    check_one_mode(ctx, app_info)
     flutter_assets = app_info.flutter_assets
     icu_data = app_info.icu_data
     code_assets = app_info.bundled_code_assets

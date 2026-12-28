@@ -1,4 +1,4 @@
-"""A debug app that nobody asked for: the notice, and the refusals of what ships an app.
+"""An app in a mode nobody meant: the notice of a debug app, the refusals of what ships one, and of a mixed app.
 
 A build without `-c` is a debug build under `//flutter:fastbuild_mode=debug`. It looks like the release it used to
 be, so three things keep it from a user's customers:
@@ -6,6 +6,10 @@ be, so three things keep it from a user's customers:
 - a notice where an app is made (`print_debug_notice`), while the setting is not named;
 - a refusal when a command that ships an app is RUN (`ship_refusal`). Building or testing `//...` stays green;
 - a refusal at analysis for a real iPhone (`plain_iphone_error`), where a debug app closes at once from the home screen.
+
+An application follows its own configuration and the engine beside it follows the bundle's. Every rule that puts the two
+together calls `check_one_mode`: with a transition around the application alone the two differ, and such an app builds
+but cannot start.
 """
 
 load("//flutter/private:build_mode.bzl", "BuildModeInfo")
@@ -95,3 +99,84 @@ def plain_iphone_error(mode, is_device, build):
         return None
     return ("This is a debug build, because no -c was given. For the store or a tester add `-c opt`. For a debug " +
             "app on a device add `-c dbg` and start it with flutter_dev or Xcode.")
+
+def mixed_mode_error(bundle, mode, application, app_mode, how = ""):
+    """The analysis error for an application compiled in another mode than the bundle around it, or `None`.
+
+    Args:
+        bundle: The target that puts the application beside an engine, as `shown_label` writes it.
+        mode: The mode of that target's configuration, which its engine follows.
+        application: The `flutter_application`, as `shown_label` writes it.
+        app_mode: The application's mode.
+        how: What sets the bundle's mode, when it is not the build.
+
+    Returns:
+        The text, or `None`.
+    """
+    if app_mode == mode:
+        return None
+    return ("%s is a %s build%s, but its application %s is a %s build. The app would get the %s engine, which " +
+            "cannot run that code. A transition of your own sets `-c` or a setting of rules_flutter for the " +
+            "application alone: put it around %s, so that both follow it, or remove it.") % (
+        bundle,
+        mode,
+        how,
+        application,
+        app_mode,
+        mode,
+        bundle,
+    )
+
+def check_one_mode(ctx, app_info, target = None, how = ""):
+    """Fails when the rule's application is compiled in another mode than the rule's own configuration.
+
+    Args:
+        ctx: The rule's context, which has `BUILD_MODE_ATTR` and an `application`.
+        app_info: `FlutterApplicationInfo` of that application.
+        target: The name to show when it is not the rule's own.
+        how: What sets the rule's mode, when it is not the build.
+    """
+    error = mixed_mode_error(
+        target or shown_label(ctx.label),
+        ctx.attr._build_mode[BuildModeInfo].mode,
+        shown_label(ctx.attr.application.label),
+        app_info.mode,
+        how,
+    )
+    if error:
+        fail(error)
+
+# The tool behind `debug_size_file`.
+FAIL_TOOL_ATTR = {
+    "_fail_tool": attr.label(
+        default = Label("//flutter/private/tools:apple_symbols"),
+        executable = True,
+        cfg = "exec",
+        doc = "Host tool that prints why a file does not exist in this mode.",
+    ),
+}
+
+def debug_size_file(ctx):
+    """The size analysis of a debug build: a file whose action fails and says what to do.
+
+    A debug build runs no `gen_snapshot`, so it has no sizes. The file is in the `analyze_size` output group alone, so
+    `bazel build //...` passes and only who asks for the sizes gets the error.
+
+    Args:
+        ctx: The rule's context, which has `FAIL_TOOL_ATTR`.
+
+    Returns:
+        The `File`.
+    """
+    out = ctx.actions.declare_file(ctx.label.name + "_size.json")
+    label = shown_label(ctx.label)
+    ctx.actions.run(
+        executable = ctx.executable._fail_tool,
+        arguments = ["fail", ("%s: a debug build has no size analysis, because it has no AOT code. Build it with " +
+                              "`-c opt`: bazel build -c opt %s --output_groups=analyze_size") % (label, label)],
+        outputs = [out],
+        mnemonic = "FlutterDebugSizeMissing",
+        progress_message = "Checking the size analysis of %{label}",
+        toolchain = None,
+    )
+    return out

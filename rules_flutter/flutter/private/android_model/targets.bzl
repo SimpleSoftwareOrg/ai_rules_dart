@@ -1459,6 +1459,22 @@ def _engine_revision(artifacts):
             return a.split("/")[3].removeprefix("1.0.0-")
     return ""
 
+def engine_mode_of(artifacts):
+    """The mode of the Flutter engine on a classpath (`io.flutter:flutter_embedding_<mode>`).
+
+    A native app names the engine of a Flutter module in its own Gradle file, so it can differ from the variant's mode.
+
+    Args:
+        artifacts: The keys of the classpath's artifacts in the pin.
+
+    Returns:
+        `"debug"`, `"profile"` or `"release"`, and `""` for a classpath without an engine.
+    """
+    for a in artifacts:
+        if a.startswith("io/flutter/flutter_embedding_"):
+            return a.split("/")[2].removeprefix("flutter_embedding_")
+    return ""
+
 def _version(v, model):
     """versionCode and versionName as stock gives them, as templates the build fills in.
 
@@ -2019,9 +2035,10 @@ def android_model_app(
     aar_manifests = []
     aar_classes = []
     aar_parts = []
+    engine_mode = engine_mode_of(rt_artifacts)
     for i, aar in enumerate(aars):
         parts = "%s_aar%d" % (name, i)
-        rdf_aar_parts(name = parts, aar = aar, flutter_mode = mode, tool = hub + "tool", **t)
+        rdf_aar_parts(name = parts, aar = aar, engine_mode = engine_mode, flutter_mode = engine_mode or mode, tool = hub + "tool", **t)
         for group in ("manifest", "classes", "part"):
             rdf_output_group(name = "%s_%s" % (parts, group), src = ":" + parts, group = group, **t)
         aar_manifests.append(":%s_manifest" % parts)

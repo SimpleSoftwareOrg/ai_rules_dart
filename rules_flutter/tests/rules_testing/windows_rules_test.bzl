@@ -272,7 +272,7 @@ def _windows_bundle_test_impl(env, target):
 def _windows_bundle_test(name):
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
@@ -316,7 +316,7 @@ def _windows_app_test_impl(env, target):
 def _windows_app_test(name):
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
@@ -348,7 +348,7 @@ def _windows_apps_share_app_name_test(name):
     # Each bundle sits under its target's directory, so they do not collide.
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
@@ -515,7 +515,7 @@ def _windows_app_executable_test_impl(env, target):
 def _windows_bundle_executable_test(name):
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
@@ -543,7 +543,7 @@ def _windows_bundle_executable_test(name):
 def _windows_app_executable_test(name):
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
@@ -654,7 +654,7 @@ def _windows_app_exclude_plugins_conflict_test_impl(env, target):
 def _windows_app_exclude_plugins_conflict_test(name):
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
     )
     flutter_windows_app(
@@ -772,7 +772,7 @@ def _windows_additional_contents_test_impl(env, target):
 def _windows_additional_contents_fixtures(name):
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
@@ -857,7 +857,7 @@ def _windows_additional_contents_failure_impl(env, target):
 def _make_windows_failure_test(name, additional_contents_fn, expected_messages):
     fake_application(
         name = name + "_app",
-        debug = False,
+        debug = True,
         tags = ["manual"],
         target_compatible_with = ["@platforms//os:windows"],
     )
