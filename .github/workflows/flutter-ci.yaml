@@ -2140,8 +2140,13 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: |
-          ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b run //:export_windows
+          export_() { ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b run -c "$1" //:export_windows; }
+          export_ dbg
           test -s build/windows/x64/runner/Debug/app.exe
+          test -s build/windows/x64/runner/Debug/data/flutter_assets/kernel_blob.bin
+          export_ opt
+          test -s build/windows/x64/runner/Release/app.exe
+          test -s build/windows/x64/runner/Release/data/app.so
       - name: bazel test //:windows_bundle_build_test (e2e/plugin_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/plugin_example

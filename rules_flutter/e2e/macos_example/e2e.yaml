@@ -50,9 +50,15 @@ commands:
     run: bazel test //:verify_macos_release_stack_trace_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
     min_tests_executed: 1
   # Last, for it writes the app into this folder.
-  - name: bazel run copies the app to the folder of flutter build
+  - name: bazel run copies the debug app to the folder of flutter build
     os: [macos]
-    run: bazel run //:export_macos
+    run: bazel run -c dbg //:export_macos
     expect:
       exit_code: 0
       output_contains: build/macos/Build/Products/Debug/
+  - name: bazel run copies the release app to the folder of flutter build
+    os: [macos]
+    run: bazel run -c opt //:export_macos
+    expect:
+      exit_code: 0
+      output_contains: build/macos/Build/Products/Release/
