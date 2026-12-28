@@ -9,8 +9,13 @@
 /// each file by its content: a changed file gets another date and is installed; one that did not
 /// change keeps its date and is not copied again; the build output stays as Bazel wrote it, and
 /// the app's data on the device stays.
+///
+/// The copy's folder has the name of the app's program. The stock tool looks for the address of the
+/// VM service in the lines that a program with the folder's name wrote to the log, and waits forever
+/// when the two names differ.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -29,8 +34,14 @@ bool isIosAppBundle(String path) =>
 /// or an iOS `.app`, a copy in [projectDir]'s [iosAppDir]`/<session>` with the dates of
 /// [contentDate]; otherwise null (the stock tool takes [binary] as it is). [session] is this
 /// process's id unless a test gives another. The stages of sessions whose process has ended are
-/// removed; those of running ones are left alone.
-String? stageIosApp(String binary, String projectDir, {int? session}) {
+/// removed; those of running ones are left alone. [programName] reads the program's name from an
+/// `Info.plist`; without one the folder keeps the app's name.
+String? stageIosApp(
+  String binary,
+  String projectDir, {
+  int? session,
+  String? Function(String plist) programName = _programName,
+}) {
   final bool ipa = binary.endsWith('.ipa') && File(binary).existsSync();
   if (!ipa && !isIosAppBundle(binary)) return null;
   final int own = session ?? pid;
@@ -86,7 +97,27 @@ String? stageIosApp(String binary, String projectDir, {int? session}) {
   ).listSync(recursive: true, followLinks: false)) {
     if (e is File) e.setLastModifiedSync(contentDate(e));
   }
-  return app;
+  final String? program = programName('$app/Info.plist');
+  if (program == null) return app;
+  final String named = '${File(app).parent.path}/$program.app';
+  return app == named ? app : Directory(app).renameSync(named).path;
+}
+
+/// `CFBundleExecutable` of [plist], or null when there is none or no `plutil` (not a Mac).
+String? _programName(String plist) {
+  try {
+    final ProcessResult r = Process.runSync(
+      '/usr/bin/plutil',
+      <String>['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plist],
+      environment: Platform.environment,
+      includeParentEnvironment: false,
+      stdoutEncoding: utf8,
+    );
+    final String name = (r.stdout as String).trim();
+    return r.exitCode != 0 || name.isEmpty ? null : name;
+  } on ProcessException {
+    return null;
+  }
 }
 
 /// Deletes [stage], made writable first: a run that ended between the copy of a read-only build

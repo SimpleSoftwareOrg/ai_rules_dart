@@ -92,6 +92,41 @@ void main() {
     expect(binary.lastModifiedSync().toUtc(), contentDate(binary));
   });
 
+  test('the copy is named after the program, which the stock tool looks for in the log', () {
+    final project = '${tmp.path}/project';
+    String? read;
+    final String? app = stageIosApp(
+      bundle('out1'),
+      project,
+      programName: (plist) {
+        read = File(plist).readAsStringSync();
+        return 'Runner';
+      },
+    );
+    expect(read, '<plist/>');
+    expect(app, '$project/$iosAppDir/$pid/Runner.app');
+    expect(File('$app/app').readAsStringSync(), 'native-A');
+    expect(Directory('$project/$iosAppDir/$pid/app.app').existsSync(), isFalse);
+  });
+
+  test('on a Mac the name comes from Info.plist', () {
+    final String app = bundle('out1');
+    Process.runSync('chmod', <String>['-R', 'u+w', app]);
+    File('$app/Info.plist').writeAsStringSync(
+      '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
+      '<key>CFBundleExecutable</key><string>Größe</string></dict></plist>',
+    );
+    Process.runSync('plutil', <String>[
+      '-convert',
+      'binary1',
+      '$app/Info.plist',
+    ]);
+    expect(
+      stageIosApp(app, '${tmp.path}/project'),
+      endsWith('/$pid/Größe.app'),
+    );
+  }, testOn: 'mac-os');
+
   test(
     'a read-only stage, left by a run that ended before its chmod, is replaced',
     () {
