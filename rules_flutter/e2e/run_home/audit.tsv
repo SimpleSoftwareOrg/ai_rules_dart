@@ -76,6 +76,7 @@
 @rules_flutter//flutter/private/tools:copy_local_file_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:dart_test_yaml_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:defines_files_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:desktop_launcher_bat_test	Dart unit test that starts the Windows launcher with a copy of cmd.exe; no CLI spawn
 @rules_flutter//flutter/private/tools:desktop_export_test	Dart unit test over temp dirs; no CLI spawn
 @rules_flutter//flutter/private/tools:app_archive_test	Dart unit test over temp dirs; no CLI spawn
 @rules_flutter//flutter/private/tools:zip_unpack_test	Dart unit test over temp dirs; no CLI spawn
@@ -133,6 +134,8 @@
 #   script re-enumerates them only when the queries succeed and otherwise
 #   says so.
 @rules_flutter//tools/changelog:check	dev tooling outside this task's paths; needs a follow-up for CLI spawns
+@rules_flutter//tools/compare_test_groups:compare_test_groups	compares the test results of one `bazel test`; reads the event file and the test.xml files, spawns nothing and writes nothing
+@rules_flutter//tools/compare_test_groups:compare_test_groups_test	Dart unit test over temporary result files; no CLI spawn and no HOME writes
 @rules_flutter//tools/repo_contents_cache:repo_contents_cache	dev tooling outside this task's paths; spawns only `bazel fetch` into temporary output bases
 @rules_flutter//tools/repo_contents_cache:cache_check_test	Dart unit test over fake directory trees; no CLI spawn and no HOME writes
 @rules_flutter//tools/update_flutter_version:update_flutter_version	dev tooling outside this task's paths; needs a follow-up for CLI spawns

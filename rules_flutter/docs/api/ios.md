@@ -439,7 +439,7 @@ service list is preserved.
 | `application` | Yes | — | A `flutter_application` target (required). Its flavor is the iOS app's flavor; declare one `flutter_application` and one `flutter_ios_app` per flavor, as there is no second way to set it. |
 | `bundle_id` | Yes | — | CFBundleIdentifier (required — rules_apple constraint). |
 | `families` | No | `["iphone", "ipad"]` | Device families. Defaults to `["iphone", "ipad"]`, as `flutter create`'s project (`TARGETED_DEVICE_FAMILY = "1,2"`). `["iphone"]` builds an iPhone-only app, which runs in a small window on iPadOS. The App Store does not let an app that supported iPad drop it later. With `"ipad"` (or a `select()`), the template's 76x76@1x iPad icon is left out of a copy of the icon set, as actool rejects it through rules_apple; see `ipad_app_icon.bzl`. |
-| `app_name` | No | `None` | User-facing display name. Defaults to name. |
+| `app_name` | No | `None` | User-facing display name. Defaults to name. The program inside the app has this name too, or `Runner` when `codesign` would not find it: with an accent, in Korean, and so on. `executable_name` sets another one. A `select()` is not checked. |
 | `minimum_os_version` | No | `None` | Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`. |
 | `info_plist` | No | `None` | Override conventional ios/Runner/Info.plist. The macro substitutes `$(PRODUCT_MODULE_NAME)` with the runner's module name (unless overridden in `info_plist_values`); an overriding plist that spells `UISceneDelegateClassName` out as `Runner.SceneDelegate` will not find the scene delegate. Keep the `$(PRODUCT_MODULE_NAME)` variable, or write `<name>.SceneDelegate`. A device build adds `UIRequiredDeviceCapabilities = [arm64]`, as Xcode does, unless the plist declares that key; a declared value is kept as it is. |
 | `info_plist_values` | No | `{}` | Mapping from `$(VAR)` / `${VAR}` placeholder names to replacement strings applied to `Info.plist` and entitlements files. Values are XML-escaped and cannot contain nested `$(...)` or `${...}` references. Accepts `select()`. |
@@ -757,8 +757,8 @@ flutter_ios_simulator_build_test(name, targets, **kwargs)
 
 A build test of iOS simulator apps, built with `-c dbg`.
 
-A plain `build_test` of a simulator app fails under a default
-`bazel test //...`, because the app is refused outside debug mode. See
+A plain `build_test` of a simulator app fails under
+`bazel test -c opt //...`, because the app is refused outside debug mode. See
 `flutter_ios_simulator_build`.
 
 ### Parameters

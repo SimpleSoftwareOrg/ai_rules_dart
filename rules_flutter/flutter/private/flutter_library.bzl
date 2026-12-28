@@ -59,6 +59,48 @@ def flutter_analyzable_info(ctx, package_name, lib_root, base_info = None):
         code_assets = ctx.attr.code_assets,
     )
 
+def _record_owner(ctx):
+    """The label that owns the target's package record: its own, or its `package_part`'s.
+
+    With one owner the closure facts call the closure clean, and the readers
+    of a clean closure skip the checks for a split package. `_check_part`
+    makes up for them.
+
+    Args:
+      ctx: The rule context.
+
+    Returns:
+      A `Label`.
+    """
+    return ctx.label if ctx.attr.package_part == None else ctx.attr.package_part.label
+
+def _check_part(ctx, info):
+    """Fails unless the target and its `package_part` are one package with no file in both.
+
+    Args:
+      ctx: The rule context.
+      info: The target's own `DartInfo`.
+    """
+    part = ctx.attr.package_part
+    if part == None:
+        return
+    problem = None
+    if (part.label.repo_name, part.label.package) != (ctx.label.repo_name, ctx.label.package):
+        problem = "is in another Bazel package"
+    elif part.label not in [dep.label for dep in ctx.attr.deps]:
+        problem = "is not in `deps`"
+    elif part[DartInfo].owned_packages != info.owned_packages:
+        problem = "states another package record"
+    else:
+        own = {f.path: True for f in ctx.files.srcs + ctx.files.resources}
+
+        # lint-allow: depset-flatten the part's own files, a few
+        both = [f.short_path for f in part[DefaultInfo].files.to_list() if f.path in own]
+        if both:
+            problem = "lists `%s` too" % both[0]
+    if problem != None:
+        fail("%s: `package_part` %s %s." % (ctx.label, part.label, problem))
+
 def _flutter_library_impl(ctx):
     """Rule implementation for `flutter_library`."""
     check_library_module_compiler(ctx)
@@ -96,7 +138,7 @@ def _flutter_library_impl(ctx):
     # `dart_library`: its output directory goes on the package record.
     hooks = declare_hooks(ctx, ctx.files.srcs, ctx.files.resources)
     info = dart_info(
-        label = ctx.label,
+        label = _record_owner(ctx),
         package = dart_package_identity(
             package_name = package_name,
             lib_root = lib_root,
@@ -111,6 +153,7 @@ def _flutter_library_impl(ctx):
         link_hook = ctx.file.link_hook,
         hooks = hooks,
     )
+    _check_part(ctx, info)
     register_hook_actions(ctx, hooks, info.owned_packages[0], [dep[DartInfo] for dep in ctx.attr.deps])
     return [
         DefaultInfo(
@@ -163,6 +206,10 @@ flutter_library = rule(
         "resources": attr.label_list(
             doc = "Non-Dart files this package ships inside `lib/` — part of its published surface, but never compiled. Anything under `lib/` is addressable as `package:<name>/<path>` whatever its extension, so these are members of the package: they ride `DartInfo.transitive_resources` and are staged wherever the whole package is staged (the analyzer's project tree, `dart_test`/`dart_binary` runfiles), mirroring `dart_library`. `.dart` files belong in `srcs`.",
             allow_files = True,
+        ),
+        "package_part": attr.label(
+            doc = "Experimental. A target of the same Bazel package that holds some libraries of this package. Only for generated packages: this target must be the only one that can reach it.",
+            providers = [DartInfo],
         ),
         "package_name": attr.string(
             doc = "The Dart package name. If omitted, defaults to the last component of the Bazel package path.",

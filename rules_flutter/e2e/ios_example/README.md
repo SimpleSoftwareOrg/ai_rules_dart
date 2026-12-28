@@ -167,9 +167,10 @@ bazel build //:app_extensions_device -c opt --ios_multi_cpus=arm64
 |-----------------|--------|--------|
 | `-c dbg` | Simulator (`sim_arm64`) | JIT debug build — fast iteration |
 | `-c dbg` | Device (`arm64`) | JIT debug build — requires debug engine on device |
-| (default / `-c fastbuild`) | Device (`arm64`) | AOT release build |
+| (default / `-c fastbuild`) | Simulator (`sim_arm64`) | The same as `-c dbg` |
+| (default / `-c fastbuild`) | Device (`arm64`) | Refused: add `-c dbg` or `-c opt` |
 | `-c opt` | Device (`arm64`) | AOT optimized release build |
-| (default / `-c opt`) | Simulator (`sim_arm64`) | Builds and installs, but **cannot run** — see below |
+| `-c opt` | Simulator (`sim_arm64`) | Builds and installs, but **cannot run** — see below |
 
 "Cannot run" on the simulator does not look like a failure. `xcrun simctl
 install` and `launch` both return 0 and print a pid, the process stays alive,

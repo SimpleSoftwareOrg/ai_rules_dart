@@ -82,7 +82,7 @@ name. A `local_path` in a non-root module is always an error.
 Only the root module may register versions `versions.bzl` does not list — an
 older stable, a rebuild, an enterprise engine. Budget for it up front: every
 release needs its `engine_revision`, `source_sha256`, `material_fonts_url`,
-and one `artifact_sha256` entry per artifact the repositories fetch — 60 for
+and one `artifact_sha256` entry per artifact the repositories fetch — 62 for
 each listed release, the same set `ARTIFACT_CHECKSUMS` lists per stock version
 (`e2e/smoke`'s `3.47.70` tag copies the default 3.47.9's set verbatim):
 
@@ -102,6 +102,11 @@ flutter.toolchain(
     flutter_version = "3.47.70",
 )
 ```
+
+`android-arm64-profile/artifacts.zip` and `android-x64-profile/artifacts.zip`
+came later than the others. A release registered without them keeps working:
+only `--output_groups=engine_maven` of a profile `flutter_android_aar` needs
+them, and its error names the entry to add.
 
 `merge_custom_versions()` folds root registrations into copies of the stock
 tables, so every repository rule keeps reading through the same lookup

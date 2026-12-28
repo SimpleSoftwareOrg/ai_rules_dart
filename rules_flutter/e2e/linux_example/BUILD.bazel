@@ -16,6 +16,7 @@ load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load(":bundle_info_test.bzl", "linux_bundle_info_test", "linux_bundle_probe")
 load(":debug_kernel.bzl", "debug_kernel", "fixup_markers")
 load(":extra_dir.bzl", "extra_dir")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
 
@@ -51,6 +52,7 @@ flutter_linux_app(
     name = "app_release",
     application = ":app_flutter_release",
     gtk_app_id = "com.example.linuxexample",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
 )
 
@@ -58,6 +60,7 @@ filegroup(
     name = "app_release_debug_info",
     srcs = [":app_release"],
     output_group = "debug_info",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
 )
 
@@ -65,20 +68,36 @@ filegroup(
     name = "app_release_obfuscation_map",
     srcs = [":app_release"],
     output_group = "obfuscation_map",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+# `bazel test //...` names no mode; the tests below read a release build.
+release_build(
+    name = "release_app",
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [
+        ":app_release",
+        ":app_release_debug_info",
+        ":app_release_obfuscation_map",
+    ],
+)
+
+release_build(
+    name = "release_symbols",
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [":app_release_symbols"],
 )
 
 dart_test(
     name = "verify_linux_release_symbols_test",
     size = "small",
     data = [
-        ":app_release",
-        ":app_release_debug_info",
-        ":app_release_obfuscation_map",
-        ":app_release_symbols",
+        ":release_app",
+        ":release_symbols",
     ],
     env = {
-        "RELEASE_SYMBOLS": "$(rlocationpaths :app_release_symbols)",
+        "RELEASE_SYMBOLS": "$(rlocationpaths :release_symbols)",
     },
     main = "test/verify_linux_release_symbols_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
@@ -278,12 +297,18 @@ flutter_dist(
     tags = ["manual"],
 )
 
+release_build(
+    name = "release_dist",
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [":dist"],
+)
+
 dart_test(
     name = "verify_linux_dist_test",
     size = "small",
-    data = [":dist"],
+    data = [":release_dist"],
     env = {
-        "DIST_BIN": "$(rlocationpath :dist)",
+        "DIST_BIN": "$(rlocationpath :release_dist)",
     },
     main = "test/verify_linux_dist_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
@@ -360,6 +385,7 @@ flutter_library(
         "//defines_env",
         "//flavour_copies/defined",
         "//flavour_copies/direct",
+        "//flavour_copies/direct_import",
         "//flavour_copies/left_out",
         "//flavour_copies/left_out_stub",
         "//flavour_copies/locked_reader",
@@ -523,8 +549,9 @@ dart_test(
 
 # An app with only a flavor, only a version and only defines, over libraries
 # that use `package:flutter`: which of the shared debug modules each compiles
-# again, and that its kernel is the one it links without sharing. `flutter`
-# itself reads the flavor and the version.
+# again, and that its kernel is the one it links without sharing. The
+# libraries of `package:flutter` that read the flavor and the version are a
+# target of their own, `flutter_app_env`; `flutter` holds the others.
 [
     flutter_application(
         name = "app_copies_" + environment,
@@ -539,6 +566,7 @@ dart_test(
         deps = [
             "//flavour_copies/defined",
             "//flavour_copies/direct",
+            "//flavour_copies/direct_import",
             "//flavour_copies/left_out",
             "//flavour_copies/left_out_stub",
             "//flavour_copies/locked_reader",
@@ -659,7 +687,12 @@ pkg_files(
     attributes = pkg_attributes(mode = "0755"),
     prefix = "/opt/linux-example",
     strip_prefix = strip_prefix.from_pkg("app/app"),
-    target_compatible_with = ["@platforms//os:linux"],
+    # Not of a debug app, which a build without `-c` makes. What packages these
+    # files (`:app_tar`, `:app_deb`) follows.
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
 )
 
 pkg_mklink(

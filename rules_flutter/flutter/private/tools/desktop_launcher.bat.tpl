@@ -43,7 +43,6 @@ if not defined BUNDLE_DIR (
   exit /b 1
 )
 
-set "BUNDLE_DIR=%BUNDLE_DIR:\b=\%"
 set "BUNDLE_DIR=%BUNDLE_DIR:/=\%"
 if "%BUNDLE_DIR:~-1%"=="\" set "BUNDLE_DIR=%BUNDLE_DIR:~0,-1%"
 

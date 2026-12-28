@@ -5,12 +5,15 @@ load("@rules_dart//dart:defs.bzl", "dart_test")
 load("//flutter:defs.bzl", "flutter_aot_target", "flutter_symbols_archive")
 
 def _platform_transition_impl(_settings, attr):
-    return {"//command_line_option:platforms": str(attr.platform)}
+    return {
+        "//command_line_option:compilation_mode": "opt",
+        "//command_line_option:platforms": str(attr.platform),
+    }
 
 _platform_transition = transition(
     implementation = _platform_transition_impl,
     inputs = [],
-    outputs = ["//command_line_option:platforms"],
+    outputs = ["//command_line_option:compilation_mode", "//command_line_option:platforms"],
 )
 
 def _with_platform_impl(ctx):
@@ -176,7 +179,7 @@ def symbols_archive_test_suite(name):
         target_under_test = ":" + name + "_version_file_archive",
     )
 
-    # Real ELF symbols produced by `:aot_split_debug_target` (Linux x64) plus
+    # Real ELF symbols produced by `:aot_split_debug_release` (Linux x64) plus
     # real Android multi-ABI ELF32/ELF64 symbols cross-compiled via gen_snapshot.
     flutter_aot_target(
         name = name + "_multi_abi_aot",
@@ -206,7 +209,7 @@ def symbols_archive_test_suite(name):
             ":aot_split_debug_symbols",
             ":aot_split_debug_map",
             # Identical duplicate from OutputGroupInfo directly must deduplicate cleanly.
-            ":aot_split_debug_target",
+            ":aot_split_debug_release",
             ":" + name + "_aot_android_arm",
             ":" + name + "_aot_android_arm64",
             ":" + name + "_aot_android_x64",

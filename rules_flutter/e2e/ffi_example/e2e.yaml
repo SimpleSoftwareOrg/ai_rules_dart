@@ -7,5 +7,5 @@ commands:
   # built (install name `@rpath/...`, signed), and launched it answers.
   - name: the macOS app runs the library of a package's own build hook
     os: [macos]
-    run: bazel test //:verify_macos_bundle_test //:verify_macos_runtime_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+    run: bazel test -c opt //:verify_macos_bundle_test //:verify_macos_runtime_test --test_env=EXPECTED_MODE=release --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
     min_tests_executed: 2

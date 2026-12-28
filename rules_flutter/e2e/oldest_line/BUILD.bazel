@@ -6,6 +6,7 @@ load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test", "flutter_test_group")
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:web.bzl", "flutter_web_app")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
 
@@ -50,12 +51,17 @@ flutter_test_group(
     tests = [":widget_test"],
 )
 
-# The release web build (`bazel test` builds it in release mode): dart2js, the icon font shaken.
 flutter_web_app(
     name = "web",
     package_name = "oldest_line",
     compiler = "dart2js",
     deps = [":lib"],
+)
+
+# dart2js in release mode, the icon font shaken.
+release_build(
+    name = "web_release",
+    targets = [":web"],
 )
 
 # `bazel run //:android_pin` writes android_model.json from the app's Android project.
@@ -118,11 +124,11 @@ dart_test(
     size = "small",
     data = [
         ":android_release_apk",
-        ":web",
+        ":web_release",
     ],
     env = {
         "RELEASE_APK": "$(rootpath :android_release_apk)",
-        "WEB_DIR": "$(rootpath :web)",
+        "WEB_DIR": "$(rootpath :web_release)",
     },
     main = "test/icon_font_test.dart",
 )

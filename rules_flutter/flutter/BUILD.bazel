@@ -55,9 +55,10 @@ bool_flag(
 )
 
 # What a build without `-c` (`-c fastbuild`) of a Flutter app is: `debug`, the same app as `-c dbg`, or `release`.
-# Empty means the default, which is release. `-c dbg`, `-c opt` and an Android app's `variant` do not read it:
+# Empty means the default, which is debug, with one line that says so. `-c dbg`, `-c opt` and an Android app's
+# `variant` do not read it. To have a release, as before rules_flutter 1.15.0:
 #
-#   common --@rules_flutter//flutter:fastbuild_mode=debug
+#   common --@rules_flutter//flutter:fastbuild_mode=release
 #
 # Not in the exec configuration (`scope`): a tool is the same tool for every value.
 string_flag(
@@ -123,7 +124,7 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Debug mode: `-c dbg`, and a build without `-c` where `:fastbuild_mode` makes that one debug. For select(), beside
+# Debug mode: `-c dbg`, and a build without `-c` unless `:fastbuild_mode` makes that one a release. For select(), beside
 # `:release`; a build without `-c` that is a release matches neither.
 alias(
     name = "debug",
@@ -161,13 +162,29 @@ bool_flag(
 # Whether a debug application embeds source text for its dependency libraries in
 # its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
 # package sources. False omits non-entry source text for smaller, faster debug
-# builds. A `flutter_test` with `track_widget_creation = True` embeds it too;
-# other tests, profile, and release builds are unaffected:
+# builds. `flutter_test`, profile, and release builds are unaffected; a Linux
+# `flutter_integration_test` under `-c dbg` is built as an application and
+# follows the setting:
 #
 #   bazel build -c dbg //app --@rules_flutter//flutter:embed_sources=false
 bool_flag(
     name = "embed_sources",
     build_setting_default = True,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
+# Experimental. Whether the kernel of a `flutter_test` with
+# `track_widget_creation = True` holds the source text of the packages it links.
+# A failed `assert` in one of them then quotes its condition, and a debugger
+# attached with `--debug` shows its source. The price: each test process loads
+# the source text of everything it links. Needs
+# `embed_sources`:
+#
+#   bazel test //app:my_test --@rules_flutter//flutter:embed_test_sources
+bool_flag(
+    name = "embed_test_sources",
+    build_setting_default = False,
     scope = "target",
     visibility = ["//visibility:public"],
 )

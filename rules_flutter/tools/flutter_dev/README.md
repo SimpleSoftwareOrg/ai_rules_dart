@@ -88,10 +88,11 @@ there. Its own options:
    (`--initialize-from-dill=.dart_tool/flutter_dev/seed.dill`), so its first compile is
    incremental instead of the whole program again. The seed is that kernel with the stock tool's
    file URIs, the text of every file older than the build, and the source text cleared for files
-   newer than the build and for `package:flutter/src/dart_plugin_registrant.dart` (even when the
+   that changed since the build began and for `package:flutter/src/dart_plugin_registrant.dart` (even when the
    incoming kernel embeds source text via `@rules_flutter//flutter:embed_sources`), so the stock
    compiler recompiles them with its own defines (including `-Dflutter.dart_plugin_registrant` for
-   hot restart). On first launch from the seed, the compiled constant in
+   hot restart). A seed that left such a newer file without text is written again in the next session.
+   On first launch from the seed, the compiled constant in
    `dart_plugin_registrant.dart` still runs Bazel's registrant. It is only used when the stock tool
    would compile the same: no
    `--dart-define` that changes a define of the app's or adds one, widget tracking as the rule
@@ -112,8 +113,9 @@ there. Its own options:
      `.dart_tool/flutter_dev/launch/<process id>/` that copies the executable (so `/proc/self/exe`
      and `$ORIGIN/lib` resolve inside the launch directory instead of `bazel-bin/`), links the
      bundle's `lib/` and `data/` entries, and points `data/flutter_assets/kernel_blob.bin` at
-     `.dart_tool/flutter_dev/seed.dill`. Passing that executable to `--use-application-binary` lets
-     the app start directly with `file:` URIs from `seed.dill`.
+     `.dart_tool/flutter_dev/seed.dill` (on Windows a copy, as the engine takes no link there).
+     Passing that executable to `--use-application-binary` lets the app start directly with
+     `file:` URIs from `seed.dill`.
 
    Elsewhere (iOS, macOS, `attach`, or when the seed cannot be used), once the app has started `flutter_dev` asks the stock tool for one hot restart (unless `--bazel-no-restart` or
    `--no-hot` is passed). The app starts with the kernel Bazel compiled, whose library URIs no
@@ -210,6 +212,7 @@ simulator runs the old app, its native code included. A run makes the copy afres
 did not change keeps its date, and the app's data on the device stays. Each session has its own copy,
 and a run removes the copies of sessions that have ended. A change of a file's mode alone (its size and
 content the same) is not installed.
+The copy is named after the app's program, by which the stock tool finds the app's lines in the log.
 
 ## Driving the app from a script
 

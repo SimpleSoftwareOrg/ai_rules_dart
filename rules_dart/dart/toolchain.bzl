@@ -416,6 +416,8 @@ def _dart_toolchain_impl(ctx):
         module_compiler_closure_relative = supports_closure_relative,
         module_compiler_closure_defines = supports_closure_defines,
         module_compiler_prebuilt = module_compiler_abi >= 4,
+        # `--output-texts`; the `kernel_link` of every rules_dart that sets this field takes `--texts`.
+        module_compiler_texts = module_compiler_abi >= 5,
         template_variables = template_variables,
         default = default,
     )

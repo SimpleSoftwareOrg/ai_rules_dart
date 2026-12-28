@@ -51,6 +51,8 @@
 #   e2e-init:            fresh `flutter create` project per listed Flutter line:
 #     init, its printed next steps, tests, debug APK, web and Linux bundles,
 #     and a second init that changes no file
+#   dev-loop-linux:      hot reload, restart and the debugger on a Linux desktop (agent_e2e),
+#     on pushes to main only
 #   e2e-linux-integration: integration_web, integration_linux,
 #     federated_plugins, min_versions (Dart app, kernel and dart_test targets
 #     plus the Android leg against every declared dependency floor; the Apple
@@ -413,6 +415,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -697,6 +701,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -771,6 +777,13 @@ jobs:
         if: matrix.leg == 'codegen'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/test_group --bazel=bazel
+      # A new Flutter version must not break the guards of a group quietly.
+      - name: Run e2e/test_group on the other Flutter lines (nightly)
+        if: github.event_name != 'push' && github.event_name != 'merge_group' && matrix.leg == 'codegen'
+        timeout-minutes: 45
+        env:
+          WITH_TIMEOUT: "2400"
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/test_group_lines.sh
       - name: Disk report (after e2e/codegen)
         if: always() && matrix.leg == 'codegen'
         uses: ./rules_flutter/.github/actions/disk-report
@@ -846,6 +859,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1168,6 +1183,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1397,6 +1414,8 @@ jobs:
             # One emulator at a time (the workspace's .bazelrc allows two);
             # the user rc is read after it.
             test --local_test_jobs=1
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1567,6 +1586,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1613,6 +1634,42 @@ jobs:
   # the checkout, runs init, applies its printed MODULE.bazel additions and
   # next steps, runs the tests and builds the targets init wrote, then commits
   # the project and proves a second init leaves `git status --porcelain` empty.
+  # The dev loop of a developer's day on a Linux desktop: hot reload, restart and the debugger, driven through the stock
+  # tool (agent_e2e). Only on pushes to main that change what it reads; the nightly (flutter-full.yaml) runs it on two
+  # Flutter lines, on Android, iOS and macOS, and with its red case.
+  dev-loop-linux:
+    needs: changes
+    if: (github.event_name == 'push' && needs.changes.outputs.main_only == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'dev-loop-linux')
+    defaults:
+      run:
+        working-directory: rules_flutter
+    name: Dev loop (Linux desktop)
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      group: rb-${{ fromJSON('["ci-01","ci-02","ci-03","ci-04","ci-05","ci-06","ci-07","ci-08","ci-09","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23","ci-24","ci-25","ci-26","ci-27","ci-28","ci-29","ci-30","ci-31","ci-32","ci-33","ci-34","ci-35","ci-36","ci-37","ci-38","ci-39","ci-40","ci-41","ci-42","ci-43","ci-44","ci-45","ci-46","ci-47","ci-48","ci-49","ci-50","ci-51","ci-52","ci-53","ci-54","ci-55","ci-56","ci-57","ci-58","ci-59","ci-60","ci-61","ci-62","ci-63","ci-64","ci-65","ci-66","ci-67","ci-68","ci-69","ci-70","ci-71","ci-72","ci-73","ci-74","ci-75","ci-76","ci-77","ci-78","ci-79","ci-80","ci-81","ci-82","ci-83","ci-84","ci-85","ci-86","ci-87","ci-88","ci-89","ci-90","ci-91","ci-92","ci-93","ci-94","ci-95","ci-96","ci-97","ci-98","ci-99"]')[fromJSON(needs.changes.outputs.slots || '{}')['dev-loop-linux']['']] || 'ci-01' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable Linux sandbox user namespaces
+        run: .github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_flutter
+          repository-cache: false
+          cache-save: false
+          bazelrc: |
+            common --http_timeout_scaling=2
+      # Without the retrying `bazel` on PATH: this job stops the Bazel commands that it starts.
+      - name: Make repository fetches resilient
+        run: GITHUB_PATH= ../.github/scripts/ci_fetch_resilience.sh
+      - name: Install Xvfb and Linux desktop runtime dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            xvfb libgtk-3-0 libgl1-mesa-dri libegl1 libgles2 ninja-build clang cmake pkg-config
+      - name: Hot reload and debugger on Linux desktop
+        run: .github/scripts/dev_loop_linux.sh 3.47.9 25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a
   e2e-init:
     needs: changes
     if: (github.event_name != 'pull_request' && needs.changes.outputs.flutter == 'true') && !contains(fromJSON(needs.changes.outputs.skip || '[]'), 'e2e-init')
@@ -1645,6 +1702,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -2132,7 +2191,7 @@ jobs:
             "${run[@]}" analyze no_such_directory || rc=$?
             [ "$rc" = 64 ] || { echo "::error::analyze of a missing directory exits $rc with $tree, not 64"; exit 1; }
           done
-      # `bazel test //...` above builds the release app and starts none: a profile app did not compile from
+      # `bazel test //...` above builds one app and starts none: a profile app did not compile from
       # 1.0.0 to 1.7.0, and nothing said so. Each app must show a window (e2e/_windows_test).
       - name: The debug, release and profile apps start (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
@@ -2142,7 +2201,7 @@ jobs:
         run: |
           check="$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")"
           failed=""
-          for mode in "-c fastbuild" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
+          for mode in "-c opt" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
             echo "::group::$mode"
             # shellcheck disable=SC2086 # $mode is one or two flags
             { ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build $mode //:app &&
@@ -2151,6 +2210,21 @@ jobs:
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "::error::the app does not build or start with:$failed"; exit 1; }
+      # `flutter_dev run` starts a debug app from a folder of its own, made of links. From 1.1.0 to 1.14.1 no app
+      # started there (#1829): the engine does not take a link for kernel_blob.bin.
+      - name: The app starts from the launch folder of flutter_dev (e2e/windows_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: |
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build -c dbg //:app
+          bin="$(bazel --output_user_root=C:/b info -c dbg bazel-bin)"
+          exe="$(bazel --output_user_root=C:/b run @rules_flutter//tools/flutter_dev:stage_desktop -- "${bin%$'\r'}/app/app/app.exe" "$(cygpath -m "$PWD")")"
+          exe="${exe%$'\r'}"
+          # Only with links does this show anything.
+          [ -L "$(cygpath -u "$(dirname "$exe")")/flutter_windows.dll" ] || { echo "::error::no links in $(dirname "$exe")"; exit 1; }
+          bazel --output_user_root=C:/b run @rules_flutter//dart -- "$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")" "$exe" hello_world
       # Up to 1.13.0 the tool behind `bazel run` did not start on any system.
       - name: bazel run copies the app to the folder of flutter build (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
@@ -2192,19 +2266,19 @@ jobs:
       # build run; its Android targets (a debug and a release APK) and the Linux
       # bundle build on Linux in `e2e-linux-android`, and the APK build's JVM
       # does not fit this runner (see the hello_world step above).
-      - name: bazel test //:widget_test //:web (e2e/other_line)
+      - name: bazel test //:widget_test //:web_release (e2e/other_line)
         if: ${{ !cancelled() && matrix.leg == 'other_line' }}
         working-directory: rules_flutter/e2e/other_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), the same two targets.
-      - name: bazel test //:widget_test //:web (e2e/oldest_line)
+      - name: bazel test //:widget_test //:web_release (e2e/oldest_line)
         if: ${{ !cancelled() && matrix.leg == 'oldest_line' }}
         working-directory: rules_flutter/e2e/oldest_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       - name: Report cache sizes
         if: always()
         shell: bash
@@ -2252,6 +2326,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: bazel mod tidy --lockfile_mode=refresh
         if: ${{ !cancelled() }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel mod tidy --lockfile_mode=refresh
@@ -2366,6 +2442,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Verify extracted Flutter README and migration guide workspaces
         run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
   # Copy examples/flutter_app outside the repo and build/test it against the checked-out rules_flutter and rules_dart.
@@ -2393,6 +2471,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Test and build standalone copy of examples/flutter_app
         working-directory: examples/flutter_app
         shell: bash
@@ -2593,7 +2673,7 @@ jobs:
     # A required check of main by this name (.github/agents/README.md). Another name for an agent's
     # draft: nothing ran, so the required check must stay missing, not pass.
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'claude/issue-') && 'Flutter CI (draft, nothing ran)' || 'Flutter CI conclusion' }}
-    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, e2e-init, e2e-windows, quick, snippet-tests, examples, tool-tests]
+    needs: [full, changes, e2e-macos-apple, e2e-macos-toolchain, unit-tests, flake-sweep, e2e-linux-app, e2e-linux-small, e2e-linux-examples, e2e-linux-integration, e2e-linux-android, dev-loop-linux, e2e-init, e2e-windows, quick, snippet-tests, examples, tool-tests]
     if: always()
     permissions:
       # The proofs of the jobs left out: earlier runs and their jobs.

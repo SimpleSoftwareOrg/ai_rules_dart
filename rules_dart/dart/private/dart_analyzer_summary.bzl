@@ -402,6 +402,10 @@ def closure_owner_index(info, deps):
     `owner_index`: one name or root owned twice anywhere below is a fact no
     flag carried from the direct dependencies can rule out.
 
+    A dependency may hold a part of the target's own package: rules_flutter's
+    `flutter_library.package_part`, which owns the record of both. That rule
+    fails when they share a file, so its summary is read as any other.
+
     Args:
       info: The target's `DartInfo`.
       deps: The targets `closure_attrs` returns.

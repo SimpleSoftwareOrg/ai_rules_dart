@@ -19,6 +19,7 @@ _DEPS = [
     for name in [
         "cfg_gold_a",
         "cfg_gold_b",
+        "cfg_main_mock",
     ]
 ]
 
@@ -29,4 +30,38 @@ flutter_test_group(
         ":t_cfg_gold_a",
         ":t_cfg_gold_b",
     ],
+)
+
+[
+    flutter_test_group(
+        name = "compare" + suffix,
+        size = "small",
+        tags = ["manual"],
+        tests = tests,
+    )
+    for suffix, tests in {
+        "_forward": [
+            ":t_cfg_gold_a",
+            ":t_cfg_main_mock",
+            ":t_cfg_gold_b",
+        ],
+        "_reverse": [
+            ":t_cfg_gold_b",
+            ":t_cfg_main_mock",
+            ":t_cfg_gold_a",
+        ],
+    }.items()
+]
+
+test_suite(
+    name = "compare",
+    tags = ["manual"],
+    tests = [
+        ":compare_forward",
+        ":compare_reverse",
+        ":t_cfg_gold_a",
+        ":t_cfg_gold_b",
+        ":t_cfg_main_mock",
+    ],
+    visibility = ["//:__pkg__"],
 )

@@ -173,6 +173,17 @@ xcodebuild -downloadPlatform iOS
 xcrun simctl create "iPhone" "iPhone 16" com.apple.CoreSimulator.SimRuntime.iOS-<major>-<minor>
 ```
 
+## A debug build on an iPhone: `is a debug build`, or the app closes at once from the home screen
+
+<!-- source: flutter/private/debug_guard.bzl | is a debug build, because no -c was given. For the store or a tester add `-c opt`. -->
+```text
+<your app> is a debug build, because no -c was given. For the store or a tester add `-c opt`.
+```
+
+**Cause:** iOS lets a debug app run only while a tool such as Xcode or `flutter_dev` is attached to it. Started from the home screen, it closes at once. So a build for a device stops when nobody chose a mode, and `-c dbg` gives an app for a developer only.
+
+**Fix:** For a tester or the store, build with `-c opt` ([Releasing an iOS app](ios-release.md)). For a debug app, build with `-c dbg` and start it with `flutter_dev` or Xcode.
+
 ## Wrong Xcode / Swift version for `swiftpm_model.json`
 
 <!-- source: flutter/private/swiftpm_swift_version.bzl | was pinned with Swift  -->

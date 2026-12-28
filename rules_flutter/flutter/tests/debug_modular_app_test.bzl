@@ -173,12 +173,15 @@ def _modular_env_impl(ctx):
             haystack = req_argv if want.startswith("-D") else action.argv
             asserts.true(env, want in haystack, "%s carries %s: %s" % (action.outputs.to_list()[0].short_path, want, haystack))
     for action in fixups:
-        asserts.equals(
-            env,
-            ctx.attr.embed_sources,
-            "--embed-sources" in action.argv,
-            "%s fixup embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.embed_sources, action.argv),
-        )
+        asserts.false(env, "--embed-sources" in action.argv, "a fixed-up kernel holds no text: %s" % action.argv)
+    dependencies = [m.rpartition("/")[2] for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
+    texts = [f.basename for f in _mnemonics(env, "DartKernelLink")[0].inputs.to_list() if f.basename.endswith(".texts")]
+    asserts.equals(
+        env,
+        sorted([m[:-len(".kmod")] + ".texts" for m in dependencies]) if ctx.attr.embed_sources else [],
+        sorted(texts),
+        "the link takes the text of each dependency module, or none",
+    )
     return analysistest.end(env)
 
 def _native_asset_impl(ctx):
@@ -337,12 +340,10 @@ def _module_embed_sources_impl(ctx):
     else:
         asserts.equals(env, [], actions, "no DartKernel module actions outside debug")
     for action in actions:
-        asserts.equals(
-            env,
-            ctx.attr.expected,
-            "--embed-sources" in action.argv,
-            "%s embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.expected, action.argv),
-        )
+        name = action.outputs.to_list()[0].short_path
+        asserts.false(env, "--embed-sources" in action.argv, "%s holds no text: %s" % (name, action.argv))
+        asserts.equals(env, ctx.attr.expected, "--output-texts" in action.argv, "%s writes its text apart: %s" % (name, action.argv))
+        asserts.equals(env, ctx.attr.expected, any([f.basename.endswith(".texts") for f in action.outputs.to_list()]), name)
     return analysistest.end(env)
 
 _app_module_embed_sources_test = analysistest.make(
@@ -756,6 +757,12 @@ def _test_tracking_impl(ctx):
         asserts.equals(env, tracked, ".app_debug.tracked." in module, "tracking=%s module stem: %s" % (tracked, module))
         if not tracked:
             asserts.false(env, ".app_debug." in module, "an untracked test keeps its own module stem: " + module)
+    asserts.equals(
+        env,
+        sorted([m.rpartition("/")[2][:-len(".kmod")] + ".texts" for m in modules]) if ctx.attr.embed_test_sources else [],
+        sorted([f.basename for f in _mnemonics(env, "DartKernelLink")[0].inputs.to_list() if f.basename.endswith(".texts")]),
+        "the test's link takes the text of its modules only with //flutter:embed_test_sources",
+    )
     all_actions = analysistest.target_actions(env)
     for want in ctx.attr.expected_defines:
         for action in entry:
@@ -763,14 +770,17 @@ def _test_tracking_impl(ctx):
             asserts.true(env, want in haystack, "expected %s in entry request: %s" % (want, haystack))
     return analysistest.end(env)
 
-_test_tracked_fastbuild_test = analysistest.make(
+_TEST_TRACKING_ATTRS = {
+    "tracked": attr.bool(default = True),
+    "expected_defines": attr.string_list(),
+    "embed_test_sources": attr.bool(default = False),
+}
+_test_tracked_fastbuild_test = analysistest.make(_test_tracking_impl, attrs = _TEST_TRACKING_ATTRS)
+_test_tracked_dbg_test = analysistest.make(_test_tracking_impl, attrs = _TEST_TRACKING_ATTRS, config_settings = _DBG)
+_test_tracked_sources_test = analysistest.make(
     _test_tracking_impl,
-    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
-)
-_test_tracked_dbg_test = analysistest.make(
-    _test_tracking_impl,
-    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
-    config_settings = _DBG,
+    attrs = _TEST_TRACKING_ATTRS,
+    config_settings = {str(Label("//flutter:embed_test_sources")): True},
 )
 
 def _test_app_sharing_impl(ctx):
@@ -877,6 +887,11 @@ def _flutter_test_sharing_cases(name):
         target_under_test = ":_sharing_flutter_test_tracked",
         tracked = True,
     )
+    _test_tracked_sources_test(
+        name = name + "_flutter_test_embed_test_sources",
+        target_under_test = ":_sharing_flutter_test_tracked",
+        embed_test_sources = True,
+    )
     _test_tracked_fastbuild_test(
         name = name + "_flutter_test_defines_tracks",
         target_under_test = ":_sharing_flutter_test_defined",
@@ -891,6 +906,7 @@ def _flutter_test_sharing_cases(name):
         name + "_flutter_test_default_untracked",
         name + "_flutter_test_tracked",
         name + "_flutter_test_dbg_tracks",
+        name + "_flutter_test_embed_test_sources",
         name + "_flutter_test_defines_tracks",
         name + "_flutter_test_shares_app_modules",
     ]
@@ -968,12 +984,18 @@ def debug_modular_app_test_suite(name):
         tests += ["%s_%s" % (name, variant), "%s_%s_unshared" % (name, variant)]
     _no_embed_env_test(name = name + "_flavor_no_embed_sources", target_under_test = ":_modular_app_flavor", expected = ["-DFLUTTER_APP_FLAVOR=prod"])
     tests.append(name + "_flavor_no_embed_sources")
+
+    # A library without sources hands on the source texts of what it depends on.
+    flutter_library(name = "_modular_facade", package_name = "inputs_fixture", srcs = [], deps = _DEPS, tags = ["manual"])
+    flutter_application(name = "_modular_app_facade", **(_APP | {"deps": [":_modular_facade"], "defines": ["A=1"]}))
+    _env_test(name = name + "_facade", target_under_test = ":_modular_app_facade", expected = ["-DA=1"])
+    tests.append(name + "_facade")
     for target, suffix in [
         ("//flutter/tests/registrant_twin_fixture/flutter", "sdk_flutter"),
         ("//flutter/tests/registrant_twin_fixture/other", "dep"),
     ]:
         _app_module_embed_sources_test(
-            name = "%s_app_module_%s_embeds_sources" % (name, suffix),
+            name = "%s_app_module_%s_writes_texts" % (name, suffix),
             target_under_test = target,
             expected = True,
         )
@@ -990,7 +1012,7 @@ def debug_modular_app_test_suite(name):
             target_under_test = target,
         )
         tests += [
-            "%s_app_module_%s_embeds_sources" % (name, suffix),
+            "%s_app_module_%s_writes_texts" % (name, suffix),
             "%s_app_module_%s_no_embed_sources" % (name, suffix),
             "%s_app_module_%s_opt_no_modules" % (name, suffix),
             "%s_test_module_%s_textless" % (name, suffix),

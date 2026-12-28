@@ -3,9 +3,10 @@
 # directories: fails naming the entries that write into a canary or that exit
 # other than their registry row expects.
 #
-# Usage: [BAZEL=/path/to/bazel] [RUN_HOME_SCRATCH=/path/to/scratch] run_home_test.sh
+# Usage: [BAZEL=/path/to/bazel] [RUN_HOME_SCRATCH=/path/to/scratch] run_home_test.sh [--registry]
+# With --registry it only compares the registry with the targets (part 1), which is what `check` asks.
 # It takes Bazel from $BAZEL and passes no Bazel startup flags; when $BAZEL is
-# unset (CI) it uses `bazel --max_idle_secs=60`. It takes no arguments and reads
+# unset (CI) it uses `bazel --max_idle_secs=60`. It reads
 # nothing from the caller's HOME: PUB_CACHE lives in the scratch directory
 # outside the canaries, BAZELISK_HOME is never redirected (Bazel and every
 # toolchain come from the existing pinned caches), and Bazel itself never runs
@@ -92,7 +93,9 @@ fail_entry() {
 # as an empty one: no prebuilt archive repository, and the build compiles
 # rules_dart's own tools from source.
 source_case='source archive: no prebuilt-tools table, tools built from source'
-if [[ -e "$ARCHIVE_DIR/dart/private/prebuilt_tools.json" ]]; then
+if [[ "${1:-}" == --registry ]]; then
+  : # builds nothing
+elif [[ -e "$ARCHIVE_DIR/dart/private/prebuilt_tools.json" ]]; then
   note_fail "$source_case" "the archive holds dart/private/prebuilt_tools.json"
 else
   code=0
@@ -164,6 +167,10 @@ while IFS= read -r line; do
     note_fail "$label" "registry lists it but bazel query finds no such runnable target"
   fi
 done <<<"$registry_expect"
+if [[ "${1:-}" == --registry ]]; then
+  echo "registry: $fail wrong"
+  [[ $fail -eq 0 ]] && exit 0 || exit 1
+fi
 
 # Plants a pub token where the Dart SDK of this host reads it for the canary
 # $1: under XDG_CONFIG_HOME on Linux, but on macOS under the canary HOME's

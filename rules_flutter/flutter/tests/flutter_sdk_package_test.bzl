@@ -17,8 +17,10 @@ load("@rules_dart//dart/pub/internal:pub_lock_package.bzl", "derive_language_ver
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/pub/internal:yaml.bzl", "pubspec_deps", "pubspec_environment_error", "pubspec_sdk_constraint")
+load("//flutter/private:flutter_kernel_module.bzl", "is_whole_flutter", "warn_of_whole_flutter")
 load("//flutter/private:flutter_pub_package_helpers.bzl", "LIBRARY_DIGESTS_FEATURE")
-load("//flutter/private:flutter_sdk_package.bzl", "make_flutter_sdk_build_content")
+load("//flutter/private:flutter_sdk_package.bzl", "app_env_libraries", "divide_flutter", "make_flutter_sdk_build_content", "undivided_error")
+load("//flutter/private:versions.bzl", "FLUTTER_SDK_ARCHIVES")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -255,6 +257,158 @@ def _sdk_spoke_disables_library_digests_test_impl(ctx):
 
     return unittest.end(env)
 
+def _app_env_libraries_test_impl(ctx):
+    env = unittest.begin(ctx)
+    texts = {
+        "lib/src/flavor.dart": "const f = String.fromEnvironment('FLUTTER_APP_FLAVOR');",
+        "lib/src/needy.dart": "import 'x.dart';\nconst f = String.fromEnvironment('FLUTTER_BUILD_NAME');",
+        "lib/src/version.dart": "library;\nconst v = String.fromEnvironment('FLUTTER_BUILD_NAME');",
+    }
+
+    def libraries(files):
+        return app_env_libraries(files, lambda path: texts[path])
+
+    # Only the libraries that read one of the app's keys, with every key they read.
+    asserts.equals(
+        env,
+        struct(srcs = ["lib/src/flavor.dart", "lib/src/version.dart"], env_keys = ["FLUTTER_APP_FLAVOR", "FLUTTER_BUILD_NAME", "OTHER"], problem = ""),
+        libraries({
+            "lib/src/version.dart": ["FLUTTER_BUILD_NAME", "OTHER"],
+            "lib/src/flavor.dart": ["FLUTTER_APP_FLAVOR"],
+            "lib/src/release.dart": ["dart.vm.product"],
+        }),
+    )
+    asserts.equals(env, struct(srcs = [], env_keys = [], problem = ""), libraries({"lib/src/release.dart": ["dart.vm.product"]}))
+
+    # One library that cannot stand alone, or that may read anything: no division at all, and the reason.
+    needy = libraries({"lib/src/flavor.dart": ["FLUTTER_APP_FLAVOR"], "lib/src/needy.dart": ["FLUTTER_BUILD_NAME"]})
+    asserts.equals(env, [], needy.srcs)
+    asserts.equals(env, "lib/src/needy.dart reads FLUTTER_BUILD_NAME and has an import, an export or a part", needy.problem)
+    dynamic = libraries({"lib/src/any.dart": ["*"], "lib/src/flavor.dart": ["FLUTTER_APP_FLAVOR"]})
+    asserts.equals(env, [], dynamic.srcs)
+    asserts.equals(env, "lib/src/any.dart reads the environment by a key that is not written out", dynamic.problem)
+    return unittest.end(env)
+
+def _undivided_flutter_is_told_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Why it cannot be divided.
+    asserts.equals(env, None, undivided_error("deps__flutter", "9.9.9", struct(srcs = ["lib/a.dart"], problem = "")))
+    needy = undivided_error("deps__flutter", "9.9.9", struct(srcs = [], problem = "lib/a.dart is to blame"))
+    asserts.true(env, "Flutter 9.9.9 cannot be divided" in needy and "lib/a.dart is to blame" in needy, needy)
+    moved = undivided_error("deps__flutter", "9.9.9", struct(srcs = [], problem = ""))
+    asserts.true(env, "no library reads FLUTTER_APP_FLAVOR, FLUTTER_BUILD_NAME, FLUTTER_BUILD_NUMBER" in moved, moved)
+
+    # The application warns, for the SDK's own `flutter` alone.
+    def whole(name = "flutter", repo = "deps__flutter", **attrs):
+        return is_whole_flutter(struct(label = struct(name = name, repo_name = repo), rule = struct(attr = struct(**attrs))))
+
+    asserts.true(env, whole(package_name = "flutter", package_part = None, env_keys = ["FLUTTER_APP_FLAVOR"]))
+    asserts.true(env, whole(package_name = "flutter", package_part = None, env_keys = ["*"]))
+    asserts.false(env, whole(package_name = "flutter", package_part = "part", env_keys = ["FLUTTER_APP_FLAVOR"]))
+    asserts.false(env, whole(package_name = "flutter", package_part = None, env_keys = ["dart.vm.product"]))
+    asserts.false(env, whole(name = "flutter_app_env", package_name = "flutter", package_part = None, env_keys = ["FLUTTER_APP_FLAVOR"]))
+    asserts.false(env, whole(repo = "", package_name = "flutter", package_part = None, env_keys = ["*"]))
+    asserts.false(env, whole(package_name = "other", env_keys = ["*"]))
+    return unittest.end(env)
+
+def _flutter_spoke_divides_the_app_env_libraries_test_impl(ctx):
+    env = unittest.begin(ctx)
+
+    def content(app_env, deps = ["meta"]):
+        return make_flutter_sdk_build_content(
+            name = "flutter",
+            deps = deps,
+            language_version = "3.11",
+            hub_name = "hub",
+            env_keys = True,
+            library_digests = False,
+            app_env = app_env,
+        )
+
+    divided = content(struct(srcs = ["lib/src/flavor.dart"], env_keys = ["FLUTTER_APP_FLAVOR"], problem = ""))
+    part_at = divided.find('    name = "flutter_app_env",\n    srcs = [\n        "lib/src/flavor.dart",\n    ],\n')
+    whole_at = divided.find('    name = "flutter",\n    package_part = ":flutter_app_env",\n    srcs = glob(\n        ["lib/**/*.dart"],\n        exclude = [\n            "lib/src/flavor.dart",\n        ],\n    ),\n')
+    asserts.true(env, 0 <= part_at and part_at < whole_at, divided)
+    asserts.equals(env, 2, divided.count('package_name = "flutter",'), divided)
+    asserts.equals(env, 2, divided.count('language_version = "3.11",'), divided)
+    asserts.equals(env, 1, divided.count('env_keys = ["FLUTTER_APP_FLAVOR"],'), divided)
+    asserts.equals(env, 1, divided.count('visibility = ["//visibility:private"],'), divided)
+    asserts.equals(env, 1, divided.count('visibility = ["//visibility:public"],'), divided)
+    asserts.true(env, 'deps = [":flutter_app_env"] + hub_deps(' in divided, divided)
+    asserts.true(env, 'deps = [":flutter_app_env"],' in content(struct(srcs = ["lib/a.dart"], env_keys = ["K"], problem = ""), deps = []))
+
+    # One target, as before, and why.
+    whole = content(None)
+    asserts.false(env, "package_part" in whole, whole)
+    refused = content(struct(srcs = [], env_keys = [], problem = "lib/a.dart is to blame"))
+    asserts.true(env, "# lib/a.dart is to blame.\n" in refused, refused)
+    asserts.false(env, "package_part" in refused, refused)
+    asserts.equals(env, whole, content(struct(srcs = [], env_keys = [], problem = "")))
+    return unittest.end(env)
+
+def _undivided_listed_flutter_is_refused_test_impl(ctx):
+    env = unittest.begin(ctx)
+    texts = {
+        "lib/src/flavor.dart": "const f = String.fromEnvironment('FLUTTER_APP_FLAVOR');",
+        "lib/src/needy.dart": "import 'x.dart';\nconst f = String.fromEnvironment('FLUTTER_APP_FLAVOR');",
+    }
+
+    def refusals(version, path):
+        refused = []
+        app_env = divide_flutter(
+            struct(name = "deps__flutter", attr = struct(flutter_version = version), read = lambda path, watch: texts[path]),
+            {path: ["FLUTTER_APP_FLAVOR"]},
+            refuse = refused.append,
+        )
+        asserts.equals(env, [path] if path == "lib/src/flavor.dart" else [], app_env.srcs)
+        return refused
+
+    asserts.true(env, len(FLUTTER_SDK_ARCHIVES) > 0)
+    for version in FLUTTER_SDK_ARCHIVES:
+        asserts.equals(env, [], refusals(version, "lib/src/flavor.dart"))
+        refused = refusals(version, "lib/src/needy.dart")
+        asserts.equals(env, 1, len(refused))
+        said = "".join(refused)
+        asserts.true(env, "Flutter %s cannot be divided" % version in said and "lib/src/needy.dart reads" in said, said)
+
+    # A local SDK, and a version that only the root module registers.
+    for version in ["", "9.9.9"]:
+        asserts.equals(env, [], refusals(version, "lib/src/needy.dart"))
+    return unittest.end(env)
+
+def _undivided_flutter_warns_a_flavored_or_versioned_app_test_impl(ctx):
+    env = unittest.begin(ctx)
+    nodes = [
+        struct(label = "@@deps__meta//:meta", whole_flutter = False),
+        struct(label = "@@deps__flutter//:flutter", whole_flutter = True),
+    ]
+
+    def warnings(nodes, flavor = "", version_defines = None):
+        said = []
+        app = struct(label = "//:app", attr = struct(flavor = flavor))
+        warn_of_whole_flutter(app, nodes, version_defines, warn = said.append)
+        return said
+
+    for warned in [warnings(nodes, flavor = "dev"), warnings(nodes, version_defines = "version.defines")]:
+        asserts.equals(env, 1, len(warned))
+        said = "".join(warned)
+        asserts.true(env, said.startswith("WARNING: //:app: "), said)
+        asserts.true(env, "@@deps__flutter//:flutter says why" in said, said)
+        asserts.true(env, "An application without them loses nothing." in said, said)
+    asserts.equals(env, [], warnings(nodes))
+    asserts.equals(env, [], warnings(nodes[:1], flavor = "dev", version_defines = "version.defines"))
+    return unittest.end(env)
+
+_app_env_libraries_test = unittest.make(_app_env_libraries_test_impl)
+_undivided_flutter_is_told_test = unittest.make(_undivided_flutter_is_told_test_impl)
+_undivided_listed_flutter_is_refused_test = unittest.make(_undivided_listed_flutter_is_refused_test_impl)
+_undivided_flutter_warns_a_flavored_or_versioned_app_test = unittest.make(
+    _undivided_flutter_warns_a_flavored_or_versioned_app_test_impl,
+)
+_flutter_spoke_divides_the_app_env_libraries_test = unittest.make(
+    _flutter_spoke_divides_the_app_env_libraries_test_impl,
+)
 _derives_the_language_version_from_the_sdk_constraint_test = unittest.make(
     _derives_the_language_version_from_the_sdk_constraint_test_impl,
 )
@@ -289,6 +443,11 @@ _sdk_spoke_disables_library_digests_test = unittest.make(
 def flutter_sdk_package_test_suite(name):
     small_unittest_suite(
         name,
+        _app_env_libraries_test,
+        _undivided_flutter_is_told_test,
+        _undivided_listed_flutter_is_refused_test,
+        _undivided_flutter_warns_a_flavored_or_versioned_app_test,
+        _flutter_spoke_divides_the_app_env_libraries_test,
         _derives_the_language_version_from_the_sdk_constraint_test,
         _reads_runtime_deps_without_dev_deps_test,
         _flutter_spoke_declares_its_language_version_test,

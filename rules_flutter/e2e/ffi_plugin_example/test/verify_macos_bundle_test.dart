@@ -125,6 +125,17 @@ void main() {
       '$bundlePath/Contents/Info.plist',
     );
 
+    // A release step says so: without its `-c opt` it gets a debug one.
+    final isDebug = Directory(bundlePath)
+        .listSync(recursive: true, followLinks: false)
+        .any((entity) => entity.path.endsWith('/kernel_blob.bin'));
+    if (isDebug && Platform.environment['EXPECTED_MODE'] == 'release') {
+      stderr.writeln(
+        'FAIL: this step wants the release, but the app is a debug one',
+      );
+      failed = true;
+    }
+
     if (failed) {
       final fwDir = Directory('$bundlePath/Contents/Frameworks');
       if (fwDir.existsSync()) {

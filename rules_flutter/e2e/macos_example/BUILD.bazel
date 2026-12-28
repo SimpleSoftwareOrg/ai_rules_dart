@@ -20,6 +20,7 @@ load(
 )
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load(":profile_build.bzl", "profile_build")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
 
@@ -146,7 +147,8 @@ flutter_macos_app(
 # An app on two packages whose native code arrives through build hooks
 # (#427): objective_c, whose own hook builds objective_c.dylib on the Mac, and
 # sqlite3, whose library is rules_dart's Bazel-built replacement on Apple
-# OSes. :verify_macos_hooks_app_test checks the bundle and runs it.
+# OSes. :verify_macos_hooks_app_test checks the bundle and runs it. Its name
+# has an accent, which breaks a signature when the program has it too (#1817).
 flutter_application(
     name = "hooks_flutter",
     package_name = "macos_example",
@@ -163,7 +165,7 @@ flutter_application(
 
 flutter_macos_app(
     name = "app_hooks",
-    app_name = "Hooks App",
+    app_name = "Café Hooks",
     application = ":hooks_flutter",
     bundle_id = "com.example.flutterapp.hooks",
     target_compatible_with = ["@platforms//os:macos"],
@@ -248,6 +250,7 @@ flutter_macos_app(
     app_name = "Flutter App Release",
     application = ":app_flutter_release",
     bundle_id = "com.example.flutterapp.release",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:macos"],
 )
 
@@ -447,13 +450,26 @@ dart_test(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
-dart_test(
-    name = "verify_macos_release_symbols_test",
-    size = "medium",
-    data = [
+# `bazel test //...` names no mode; the tests of these read a release build.
+release_build(
+    name = "release_app",
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [
         ":app_release",
         ":app_release_symbols",
     ],
+)
+
+release_build(
+    name = "app_opt",
+    target_compatible_with = ["@platforms//os:macos"],
+    targets = [":app"],
+)
+
+dart_test(
+    name = "verify_macos_release_symbols_test",
+    size = "medium",
+    data = [":release_app"],
     main = "test/verify_macos_release_symbols_test.dart",
     target_compatible_with = ["@platforms//os:macos"],
     deps = ["@deps//:native_stack_traces"],
@@ -465,10 +481,7 @@ dart_test(
 dart_test(
     name = "verify_macos_release_stack_trace_test",
     size = "medium",
-    data = [
-        ":app_release",
-        ":app_release_symbols",
-    ],
+    data = [":release_app"],
     env = {"VERIFY_MACOS_STACK_TRACE": "1"},
     main = "test/verify_macos_release_symbols_test.dart",
     tags = [
@@ -486,10 +499,6 @@ dart_analysis_test(
     targets = [":verify_macos_release_stack_trace_test"],
 )
 
-# Reads the entitlements blob codesign embedded in the built bundle. Bazel's
-# default fastbuild is not `-c dbg`, so this bundle carries the *release*
-# entitlements — finding the network keys proves additional_entitlements
-# survived into the arm where flutter create grants nothing.
 dart_test(
     name = "verify_macos_app_intents_test",
     size = "medium",
@@ -523,10 +532,13 @@ dart_test(
     target_compatible_with = ["@platforms//os:macos"],
 )
 
+# Reads the entitlements blob codesign embedded in the release bundle: finding
+# the network keys proves additional_entitlements survived into the arm where
+# flutter create grants nothing.
 dart_test(
     name = "verify_macos_entitlements_test",
     size = "medium",
-    data = [":app"],
+    data = [":app_opt"],
     main = "test/verify_macos_entitlements_test.dart",
     target_compatible_with = ["@platforms//os:macos"],
 )

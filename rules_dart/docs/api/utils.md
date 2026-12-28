@@ -1510,7 +1510,7 @@ A list: `["--keep-module-min-sources=..."]` for the pool.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_link_action")
 
-kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None, append_base = None, part_of = None, part_keys_out = None, part_skip_packages = None, part = None, part_output = None)
+kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None, append_base = None, part_of = None, part_keys_out = None, part_skip_packages = None, part = None, part_output = None, texts = None)
 ```
 
 Links an executable's or base module's kernel from reachable module kernels.
@@ -1538,6 +1538,7 @@ SDK as an input unless `platform_dill` is provided.
 | `part_skip_packages` | No | `None` | Optional collection of target names left out of the shared part when `part_of` is set (compared against the target's name, not its Dart `package_name`). Defaults to `package:test`'s base packages (`_TEST_API_BASE_PACKAGES`). |
 | `part` | No | `None` | Optional `struct(dill, keys, src_count)` naming a dependency's shared part; when the linked program reaches its root and holds every key in `part.keys`, `part_output` becomes a relative symlink to `part.dill` and those kernels are left out of `output`. |
 | `part_output` | No | `None` | Optional File receiving the relative symlink to `part.dill`, or an empty file when the linked program does not use the part. |
+| `texts` | No | `None` | Optional depset of source text Files (`--output-texts` of the module compiler) the link puts into the kernels, for a program a debugger attaches to. |
 
 ## `kernel_mnemonic`
 

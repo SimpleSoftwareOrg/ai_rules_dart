@@ -23,17 +23,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Enable and verify Linux user namespaces
-        run: .github/scripts/enable_linux_sandbox.sh
-      - uses: bazel-contrib/setup-bazel@0.19.1
+      # Dart alone, as pr-commit-messages.yaml says.
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
         with:
-          module-root: rules_dart
-          bazelisk-cache: true
-          repository-cache: false
-      - name: Configure Bazel version
-        working-directory: rules_dart/tools
-        run: echo "9.3.0" > .bazelversion
-      - name: Check commit messages
-        run: |
-          cd tools
-          bazel run //changelog:check -- --range "${{ github.event.before }}..${{ github.sha }}"
+          sdk: 3.14.5
+      - name: Check the pushed commits
+        working-directory: rules_dart
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: dart tools/changelog/check_commit_messages.dart --range "$BEFORE..$GITHUB_SHA"
