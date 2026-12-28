@@ -28,7 +28,12 @@ final class LinkEdits implements Edits {
   LinkEdits(this._seeds, {this.large = 1}) {
     final random = Random(_seeds.first);
     for (var m = 0; m < 8; m++) {
-      final int count = m > 5 ? 1 : 1 + random.nextInt(3);
+      final int count = switch (m) {
+        > 5 => 1,
+        // One each of the large ones would all fit into a small cache.
+        > 2 when large > 1 => 3,
+        _ => 1 + random.nextInt(3),
+      };
       for (var k = 0; k < count; k++) {
         _modules[m]['k$k.dill'] = _Kernel(
           {'m$m/l$k'},
