@@ -773,6 +773,13 @@ jobs:
         if: matrix.leg == 'codegen'
         timeout-minutes: 25
         run: .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/test_group --bazel=bazel
+      # A new Flutter version must not break the guards of a group quietly.
+      - name: Run e2e/test_group on the other Flutter lines (nightly)
+        if: github.event_name != 'push' && github.event_name != 'merge_group' && matrix.leg == 'codegen'
+        timeout-minutes: 45
+        env:
+          WITH_TIMEOUT: "2400"
+        run: .github/scripts/with_resource_sampler.sh .github/scripts/test_group_lines.sh
       - name: Disk report (after e2e/codegen)
         if: always() && matrix.leg == 'codegen'
         uses: ./rules_flutter/.github/actions/disk-report

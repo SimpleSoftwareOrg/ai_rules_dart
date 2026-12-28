@@ -139,7 +139,7 @@ commands:
       test_xml_contains:
         - 'name="test/custom_gold_test.dart" tests="1" failures="0" errors="0"'
         - 'name="test/default_gold_check_test.dart" tests="1" failures="0" errors="0"'
-  - name: goldenFileComparator set by flutter_test_config wins
+  - name: comparator and fonts of flutter_test_config stay in every file
     os: [linux, macos]
     run: bazel test --test_output=errors //cfg_gold:g_cfg_gold
     expect:
@@ -220,6 +220,154 @@ commands:
       test_xml_contains:
         - 'name="test/dirty_all_test.dart" tests="2" failures="0" errors="0"'
         - 'name="test/probe_state_test.dart" tests="2" failures="0" errors="0"'
+  - name: a file that loads a font fails by name in a group without a binding
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_plain
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_load_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_load_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/ok_a_test.dart" tests="2" failures="0" errors="0"'
+  - name: a file that loads a font without awaiting it fails by name in a group with a binding
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_widget
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_unawaited_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_unawaited_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/clean_test.dart" tests="1" failures="0" errors="0"'
+  - name: the last file that loads a font fails by name too
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_last
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_unawaited_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_unawaited_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/clean_test.dart" tests="1" failures="0" errors="0"'
+  - name: a font that arrives while a later file runs is filed under the file that asked for it
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_late
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_late_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_late_test.dart" tests="1" failures="0" errors="1"'
+        - 'name="test/slow_ok_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: a font that main() starts to load and gets later is filed under its file too
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_main_late
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_main_late_test.dart loads a font"
+      test_xml_contains:
+        - 'name="test/font_main_late_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/slow_ok_b_test.dart" tests="1" failures="0" errors="0"'
+  - name: a font that main() loads fails by name
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_font_in_main
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/font_in_main_test.dart loads a font"
+  - name: a test that creates a binding fails by name in a group without one
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_plain_binding
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "a test, setUp or setUpAll of test/plain_binding_test.dart creates a widget binding"
+      test_xml_contains:
+        - 'name="test/plain_binding_test.dart" tests="2" failures="0" errors="1"'
+        - 'name="test/plain_http_a_test.dart" tests="1" failures="0" errors="0"'
+  - name: a file with a binding class of its own is refused by name
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_live_binding
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/live_binding_test.dart creates a LiveTestWidgetsFlutterBinding in main()"
+  - name: a file with a binding class of its own is refused by name after another binding
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_live_binding_second
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "test/live_binding_test.dart creates a widget binding of its own class, but the group already has one, AutomatedTestWidgetsFlutterBinding"
+  - name: the first file that uses services before its binding fails as it does alone
+    os: [linux, macos]
+    run: bazel test --test_output=all //:g_services_before_binding
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "Binding has not yet been initialized"
+        - "test/services_before_binding_test.dart"
+  - name: every file runs alone and in groups of three kinds, in two orders
+    os: [linux, macos]
+    run: bazel test --keep_going --build_event_json_file=events.json //:compare
+    expect:
+      non_zero: true
+  - name: compare finds the same results, but for the files of known.yaml
+    os: [linux, macos]
+    run: bazel run @rules_flutter//tools/compare_test_groups -- events.json --known=known.yaml
+    expect:
+      output_contains:
+        - "in 10 group(s): as alone or as known"
+  - name: compare without known.yaml is red and names the files that only pass in a group
+    os: [linux, macos]
+    run: bazel run @rules_flutter//tools/compare_test_groups -- events.json
+    expect:
+      non_zero: true
+      output_contains:
+        - "passes_only_in_group: test/mock_forgets_test.dart"
+        - "passes_only_in_group: test/plain_needs_binding_test.dart"
+        - "passes_only_in_group: test/services_before_binding_test.dart"
+        - "differs_in_group: test/font_load_test.dart"
+  - name: every file without a binding, or with one of flutter_test_config.dart, runs alone and in a plain group
+    os: [linux, macos]
+    run: bazel test --keep_going --build_event_json_file=table.json //binding_table:table_same
+    expect:
+      non_zero: true
+  - name: they do the same in the group as alone, wherever the config creates the binding
+    os: [linux, macos]
+    run: bazel run @rules_flutter//tools/compare_test_groups -- table.json
+    expect:
+      output_contains:
+        - "in 21 group(s): as alone or as known"
+  - name: a file that creates a binding of its own is refused by name, wherever it does so
+    os: [linux, macos]
+    run: bazel test --keep_going --test_output=errors //binding_table:table_refused
+    expect:
+      non_zero: true
+      output_contains:
+        - "a test, setUp or setUpAll of binding_table/none/setupall_custom_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setup_custom_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/test_custom_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setupall_test_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setup_test_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/test_test_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setupall_widgets_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/setup_widgets_p_test.dart creates a widget binding"
+        - "a test, setUp or setUpAll of binding_table/none/test_widgets_p_test.dart creates a widget binding"
+        - "binding_table/none/main_custom_p_test.dart creates a CustomBinding in main()"
+        - "binding_table/none/main_custom_w_test.dart creates a CustomBinding in main()"
+        - "binding_table/none/main_widgets_p_test.dart creates a WidgetsFlutterBinding in main()"
+        # `table_same` holds the same two files, the first with this line, and they do the same as alone.
+        - "a test, setUp or setUpAll of binding_table/clean/setupall_1_test.dart creates a widget binding, and later files would find it. Make `TestWidgetsFlutterBinding.ensureInitialized();` the first line of its main()"
+  - name: a file that fails alone with the binding of flutter_test_config.dart fails with the same message in a group
+    os: [linux, macos]
+    run: bazel test --test_output=all //binding_table:config_top_widgets_widget_first
+    expect:
+      non_zero: true
+      test_log_contains:
+        - "Binding is already initialized to WidgetsFlutterBinding"
   - name: the dart_analyze aspect checks the members of a group
     os: [linux, macos]
     run: bazel build --keep_going --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze,dart_format //:g_lint
