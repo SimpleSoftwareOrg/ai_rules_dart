@@ -817,6 +817,7 @@ def kernel_tools_for(ctx):
         closure_relative = getattr(toolchain, "module_compiler_closure_relative", True),
         closure_defines = getattr(toolchain, "module_compiler_closure_defines", True),
         prebuilt_module = getattr(toolchain, "module_compiler_prebuilt", False),
+        texts = getattr(toolchain, "module_compiler_texts", False),
     )
 
 def no_module_compiler_error(label, dart_sdk_info):
@@ -1478,7 +1479,8 @@ def kernel_link_action(
         part_keys_out = None,
         part_skip_packages = None,
         part = None,
-        part_output = None):
+        part_output = None,
+        texts = None):
     """Links an executable's or base module's kernel from reachable module kernels.
 
     `kernel_link` reads each module's `index.json`, and writes the kernels reachable
@@ -1515,6 +1517,8 @@ def kernel_link_action(
         those kernels are left out of `output`.
       part_output: Optional File receiving the relative symlink to `part.dill`, or
         an empty file when the linked program does not use the part.
+      texts: Optional depset of source text Files (`--output-texts` of the module compiler) the link puts
+        into the kernels, for a program a debugger attaches to.
     """
 
     if (part_of != None) != (part_keys_out != None):
@@ -1553,6 +1557,8 @@ def kernel_link_action(
         args.add_all(seed_modules, before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
         args.add("--platform", platform_dill)
+    if texts != None:
+        args.add_all(texts, before_each = "--texts")
     args.add(output)
     if entry != None:
         args.add_all([entry], expand_directories = False)
@@ -1586,13 +1592,13 @@ def kernel_link_action(
         # Only the kernel-form fallback runs `dart`, which needs the VM and its snapshots; an AOT
         # link runs on `dartaotruntime`, which `launch.inputs` already carries.
         runtime = [exec_sdk.runtime_files] if launch.executable == exec_sdk.dart else []
-        transitive_inputs = [dep_kmods] + runtime
+        transitive_inputs = [dep_kmods] + runtime + ([texts] if texts != None else [])
         link_tool_depsets = runtime
     else:
         link_tools.append(ctx.executable._kernel_link)
         executable = ctx.executable._kernel_link
         arguments = [args]
-        transitive_inputs = [dep_kmods]
+        transitive_inputs = [dep_kmods] + ([texts] if texts != None else [])
         link_tool_depsets = []
 
     ctx.actions.run(

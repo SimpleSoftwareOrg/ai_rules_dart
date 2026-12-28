@@ -293,6 +293,10 @@ UploadConfig _loadConfigFromManifest(String manifestPath, Runfiles? runfiles) {
       'invalid upload manifest in $manifestPath: expected JSON object',
     );
   }
+  final String refusal = decoded['refusal'] as String? ?? '';
+  if (refusal.isNotEmpty) {
+    throw SymbolsUploadException(refusal);
+  }
   final String targetLabel =
       decoded['target_label'] as String? ?? '//:upload_symbols';
   final String appLabel = decoded['app_label'] as String? ?? '';

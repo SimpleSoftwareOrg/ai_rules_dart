@@ -303,8 +303,14 @@ def _outputs_under_target_dir_test_impl(ctx):
         )
     return analysistest.end(env)
 
+# One rule for a release app and one for a debug app: a framework takes an app of its own mode only.
 outputs_under_target_dir_test = analysistest.make(
     _outputs_under_target_dir_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "opt"},
+)
+debug_outputs_under_target_dir_test = analysistest.make(
+    _outputs_under_target_dir_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "dbg"},
 )
 
 def _fake_macho_binary_impl(ctx):

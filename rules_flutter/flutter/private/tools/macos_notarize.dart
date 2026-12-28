@@ -155,6 +155,13 @@ Future<int> runMacosNotarize(
     return 0;
   }
 
+  // The rule says why its own app must not go to Apple; `--app` names another one.
+  final String refusal = env['MACOS_NOTARIZE_REFUSAL'] ?? '';
+  if (options.app == null && refusal.isNotEmpty) {
+    stderrSink.writeln('macos_notarize: $refusal');
+    return 1;
+  }
+
   final String profile = options.keychainProfile ?? '';
   if (!options.dryRun && profile.isEmpty) {
     stderrSink.writeln(

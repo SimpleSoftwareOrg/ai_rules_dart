@@ -1255,6 +1255,19 @@ bool compactHeap({bool report = false}) {
   return true;
 }
 
+const _idleVariable = 'RULES_DART_WORKER_IDLE_MS';
+
+/// [delay], or the milliseconds that [_idleVariable] has in [environment] when
+/// these are fewer. Anything else there is ignored, and 0, which would mean
+/// that a worker never idles.
+Duration shorterIdleDelay(Duration delay, {Map<String, String>? environment}) {
+  final String? value = (environment ?? Platform.environment)[_idleVariable];
+  final int? milliseconds = value == null ? null : int.tryParse(value);
+  if (milliseconds == null || milliseconds <= 0) return delay;
+  final shorter = Duration(milliseconds: milliseconds);
+  return shorter < delay ? shorter : delay;
+}
+
 /// Answers every request read from [input] on [output] until [input] ends.
 ///
 /// At most [maxConcurrent] requests run at once; the rest wait their turn.
@@ -1269,6 +1282,9 @@ bool compactHeap({bool report = false}) {
 ///
 /// [started] is when the program started, as its first request may wait since
 /// then. Without it that request has no known arrival.
+///
+/// Only the driver in `//dart/private/late_read` sets [_idleVariable], as its
+/// tests cannot wait for a real pause.
 Future<void> serveWorker({
   required Stream<List<int>> input,
   required IOSink output,
@@ -1279,6 +1295,7 @@ Future<void> serveWorker({
   Duration idleDelay = idleCompactDelay,
   void Function() onIdle = compactHeap,
 }) async {
+  final Duration pause = shorterIdleDelay(idleDelay);
   final jobs = <int, _Job>{};
   final running = <Future<void>>{};
   final arrivals = Arrivals(started ?? _longAgo);
@@ -1296,13 +1313,14 @@ Future<void> serveWorker({
     if (!job.markAnswered()) return;
     jobs.remove(job.requestId);
     await send(response);
-    if (reading && jobs.isEmpty && idleDelay > Duration.zero) {
+    if (reading && jobs.isEmpty && pause > Duration.zero) {
       idle?.cancel();
-      idle = Timer(idleDelay, () {
+      idle = Timer(pause, () {
         if (jobs.isNotEmpty) return;
         arrivals.begin(_now());
         onIdle();
         arrivals.end(_now());
+        if (pause < idleDelay) stderr.writeln('worker: idle step');
       });
     }
   }

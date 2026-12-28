@@ -1,7 +1,8 @@
 schema: mivr-e2e-spec/1
 commands:
+  # The app is its release variant whatever `-c` says, and so is the AAR of the Flutter module in it.
   - name: build host app
-    run: bazel build //:host_app_apk
+    run: bazel build -c dbg //:host_app_apk
   # The package loads `@android_model//:defs.bzl`. Without the Android SDK (both variables empty) its
   # Flutter targets still build, and only the Android app is refused, when it is built.
   - name: without the Android SDK the Flutter module and its AAR build
@@ -23,7 +24,7 @@ commands:
   - name: test aar host on emulator
     # The emulator needs /dev/kvm, which only a Linux host has.
     os: [linux]
-    run: bazel test //... --test_output=errors
+    run: bazel test --@rules_flutter//flutter:fastbuild_mode=debug //... --test_output=errors
     min_tests_executed: 1
     expect:
       exit_code: 0

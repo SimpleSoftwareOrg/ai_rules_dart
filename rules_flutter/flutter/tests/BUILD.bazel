@@ -32,6 +32,7 @@ load(":aot_kernel_flags_test.bzl", "aot_kernel_flags_test_suite")
 load(":aot_memory_test.bzl", "aot_memory_test_suite")
 load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
+load(":apple_executable_name_test.bzl", "apple_executable_name_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
 load(":apple_privacy_bundles_test.bzl", "apple_privacy_bundles_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
@@ -52,6 +53,7 @@ load(":common_test.bzl", "common_test_suite")
 load(":compile_api_test.bzl", "compile_api_test_suite")
 load(":cpp_client_wrapper_test.bzl", "cpp_client_wrapper_test_suite")
 load(":custom_kernel_defines_test.bzl", "custom_kernel_defines_test_suite")
+load(":debug_guard_test.bzl", "debug_guard_test_suite")
 load(":debug_modular_app_test.bzl", "debug_modular_app_test_suite")
 load(":define_flagfiles_test.bzl", "define_flagfiles_test_suite")
 load(":defines_config_test.bzl", "defines_config_test_suite")
@@ -121,6 +123,7 @@ load(":module_pack_test.bzl", "module_pack_test_suite")
 load(":native_assets_test.bzl", "native_assets_test_suite")
 load(":native_library_test.bzl", "native_library_test_suite")
 load(":objc_drift_test.bzl", "objc_drift_test_suite")
+load(":one_mode_test.bzl", "one_mode_test_suite")
 load(":path_package_test.bzl", "path_package_test_suite")
 load(":pinned_build_golden_test.bzl", "pinned_build_golden_test")
 load(":platform_bundle_test.bzl", "platform_bundle_test_suite")
@@ -230,6 +233,10 @@ action_inputs_test_suite(name = "action_inputs_test")
 application_info_test_suite(name = "application_info_test")
 
 build_mode_test_suite(name = "build_mode_test")
+
+debug_guard_test_suite(name = "debug_guard_test")
+
+one_mode_test_suite(name = "one_mode_test")
 
 build_version_defines_test_suite(name = "build_version_defines_test")
 
@@ -724,6 +731,8 @@ desktop_export_test_suite(name = "desktop_export_test")
 flutter_dist_test_suite(name = "flutter_dist_test")
 
 desktop_symbols_test_suite(name = "desktop_symbols_test")
+
+apple_executable_name_test_suite(name = "apple_executable_name_test")
 
 apple_privacy_bundles_test_suite(name = "apple_privacy_bundles_test")
 

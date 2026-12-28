@@ -3045,47 +3045,10 @@ jobs:
           } >> "$GITHUB_ENV"
           bazel shutdown
       - name: Run hot-reload driver on Linux desktop (3.47.9 default & 3.50.3 newest)
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          # The driver edits app_en.arb; without an English locale (LANG=C.UTF-8)
-          # GLib picks the first supported locale, de, so the app shows German text.
-          LANGUAGE: en_US
         run: |
-          set -euo pipefail
-          lines=(
-            "3.47.9:25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a"
-            "3.50.3:2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce"
-          )
-          for entry in "${lines[@]}"; do
-            ver="${entry%%:*}"
-            sha="${entry##*:}"
-            sdk_dir="$RUNNER_TEMP/flutter-sdk/$ver"
-            archive="$RUNNER_TEMP/flutter_linux_${ver}-stable.tar.xz"
-            echo "::group::Flutter $ver (Linux desktop hot reload)"
-            mkdir -p "$sdk_dir"
-            url="https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${ver}-stable.tar.xz"
-            curl --fail --retry 5 --retry-all-errors -sSL "$url" -o "$archive"
-            echo "${sha}  ${archive}" | sha256sum -c -
-            tar -xJf "$archive" -C "$sdk_dir"
-            rm -f "$archive"
-            flutter_bin="$sdk_dir/flutter/bin/flutter"
-            "$flutter_bin" --suppress-analytics --version
-            for attempt in 1 2 3; do
-              if "$flutter_bin" --suppress-analytics precache --linux; then break; fi
-              if [ "$attempt" -eq 3 ]; then exit 1; fi
-              sleep 5
-            done
-            xvfb-run -a -s "-screen 0 1280x800x24" "$AGENT_E2E" \
-              --cwd=e2e/stock_dev_loop \
-              --device=linux \
-              --target=//:app_linux \
-              --flutter-dev="$FLUTTER_DEV" \
-              --flutter="$flutter_bin" \
-              --flutter-version="$ver" \
-              --start-timeout=600 \
-              --rpc-timeout=120
-            echo "::endgroup::"
-          done
+          # The first line also runs on pushes to main (flutter-ci.yaml, dev-loop-linux).
+          .github/scripts/dev_loop_linux.sh 3.47.9 25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a
+          .github/scripts/dev_loop_linux.sh 3.50.3 2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
           rm -rf "$RUNNER_TEMP/flutter-sdk/3.50.3"
       - name: Red case — verify driver fails when hot reload is broken on purpose
         env:
@@ -3378,6 +3341,9 @@ jobs:
             fi
             drops_before=$(drop_count)
             driver_rc=0
+            # The driver works in a new folder each time, and setup-bazel gives them all one output base: Bazel would keep
+            # the seed kernel of the attempt before, which names that attempt's files.
+            find "$HOME/.bazel/execroot" -path '*/bazel-out/*' -name '*_seed.dill' -delete 2>/dev/null || true
             "$AGENT_E2E" \
               --cwd=e2e/stock_dev_loop \
               --device=emulator-5554 \

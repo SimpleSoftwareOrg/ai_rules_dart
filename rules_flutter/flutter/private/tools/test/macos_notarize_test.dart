@@ -145,6 +145,43 @@ Info.plist entries=20
         return ProcessResult(99, 1, '', 'unexpected command: $exe $args');
       };
 
+  test(
+    'refuses the app of its rule when the rule says so, not that of --app',
+    () async {
+      final recorded = <String>[];
+      final err = StringBuffer();
+      final env = <String, String>{
+        'MACOS_NOTARIZE_APP': join(tmp.path, 'none.zip'),
+        'MACOS_NOTARIZE_REFUSAL': '//:app is a debug build',
+      };
+      final int rc = await runMacosNotarize(
+        const <String>['--dry-run'],
+        environment: env,
+        operatingSystem: 'macos',
+        runner: stubRunner(recordedCommands: recorded),
+        out: StringBuffer(),
+        err: err,
+      );
+      expect(rc, 1);
+      expect(err.toString(), 'macos_notarize: //:app is a debug build\n');
+      expect(recorded, isEmpty);
+
+      final other = StringBuffer();
+      await runMacosNotarize(
+        const <String>['--app=other.zip'],
+        environment: env,
+        operatingSystem: 'macos',
+        runner: stubRunner(recordedCommands: recorded),
+        out: StringBuffer(),
+        err: other,
+      );
+      expect(
+        other.toString(),
+        contains('--keychain-profile <name> is required'),
+      );
+    },
+  );
+
   test('requires --keychain-profile before unpacking or uploading', () async {
     final File zip = appZip();
     final recorded = <String>[];

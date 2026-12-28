@@ -254,6 +254,35 @@ void main() {
       );
     });
 
+    test('a refused app is not uploaded, also without dSYMs', () async {
+      final manifest = File('${tempDir.path}/upload.json')
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'target_label': '//:upload_symbols',
+            'app_label': '//:app_ios',
+            'service': 'custom',
+            'refusal': '//:app_ios is a debug build',
+            'dsyms': <String>[],
+          }),
+        );
+      var invoked = false;
+      final err = StringBuffer();
+      final int rc = await runUpload(
+        const <String>[],
+        env: <String, String>{'FLUTTER_SYMBOLS_UPLOAD_CONFIG': manifest.path},
+        out: StringBuffer(),
+        err: err,
+        executablePath: '${tempDir.path}/upload_symbols',
+        processRunner: (List<String> cmd) async {
+          invoked = true;
+          return 0;
+        },
+      );
+      expect(rc, 1);
+      expect(invoked, isFalse);
+      expect(err.toString(), 'symbols_upload: //:app_ios is a debug build\n');
+    });
+
     test('passes intact argv including spaces to processRunner', () async {
       final tool = File('${tempDir.path}/upload-symbols')
         ..writeAsStringSync('');

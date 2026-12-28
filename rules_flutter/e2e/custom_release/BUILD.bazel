@@ -1,3 +1,4 @@
+load("@rules_flutter//flutter:android.bzl", "flutter_android_aar")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test", "flutter_test_assets")
 
 exports_files([
@@ -25,6 +26,15 @@ flutter_application(
     main = "lib/main.dart",
     pubspec_srcs = _PUBSPEC_SRCS,
     deps = [":lib"],
+)
+
+# An AAR hands out the engine of its mode. This release has no checksum for the profile one: only a
+# build of that jar may ask for it (e2e.yaml).
+flutter_android_aar(
+    name = "aar",
+    android_package = "com.example.custom_release",
+    application = ":app",
+    tags = ["manual"],
 )
 
 # The bundle a test runs with holds the image and the font, and the app shows both.

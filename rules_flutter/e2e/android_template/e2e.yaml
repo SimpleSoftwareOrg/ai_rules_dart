@@ -18,7 +18,7 @@ commands:
       //:android_release_bundle_version_flag_test
     min_tests_executed: 5
   - name: the module as an AAR
-    run: bazel build -c opt //:module_aar
+    run: bazel build -c dbg //:module_aar
   - name: the 16 KB page check of the release build gets every 64-bit library with where it comes from
     run: bazel aquery 'mnemonic("RdfPageSizeCheck", //:android_release_page_size_check)' --output=text
     expect:

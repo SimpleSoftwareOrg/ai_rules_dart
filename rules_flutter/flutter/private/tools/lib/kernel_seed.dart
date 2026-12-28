@@ -117,7 +117,8 @@ String? stockFileUri(Map<String, Object?> stockConfig, String packageUri) {
 }
 
 /// Writes the seed of [kernel] to [seed]: every source table URI that [mapUri] maps rewritten,
-/// the text of every entry for which [dropSource] returns true cleared, and the text [sourceOf]
+/// the text of every entry for which [dropSource], given the URI and that text, returns true
+/// cleared, and the text [sourceOf]
 /// gives for any other entry that holds none.
 ///
 /// Reads and writes one component at a time. Throws a [KernelFormatException] when [kernel] is
@@ -127,7 +128,7 @@ SeedStats writeKernelSeed(
   String seed, {
   required String? Function(String uri) mapUri,
   Uint8List? Function(String uri)? sourceOf,
-  bool Function(String uri)? dropSource,
+  bool Function(String uri, Uint8List text)? dropSource,
 }) {
   final stats = SeedStats();
   final RandomAccessFile input = File(kernel).openSync();
@@ -193,7 +194,7 @@ List<List<int>> rebaseComponent(
   Uint8List c, {
   required String? Function(String uri) mapUri,
   Uint8List? Function(String uri)? sourceOf,
-  bool Function(String uri)? dropSource,
+  bool Function(String uri, Uint8List text)? dropSource,
   SeedStats? stats,
 }) {
   final int n = c.length;
@@ -271,6 +272,7 @@ List<List<int>> rebaseComponent(
     final String uri = src.string();
     final int textStart = src.offset;
     final int textLength = src.uint30();
+    final int textAt = src.offset;
     src.skip(textLength);
     final int textEnd = src.offset;
     final int restStart = src.offset;
@@ -292,7 +294,8 @@ List<List<int>> rebaseComponent(
     table.string(newUri);
     // Only an entry with line starts is a file's own: one without (a mixin application's, say)
     // must stay empty, or it could replace the file's entry when the components merge.
-    if (dropSource != null && dropSource(newUri)) {
+    if (dropSource != null &&
+        dropSource(newUri, Uint8List.sublistView(c, textAt, textEnd))) {
       table.uint30(0);
     } else if (textLength == 0 && lines > 0 && sourceOf != null) {
       final Uint8List? text = sourceOf(newUri);

@@ -411,7 +411,7 @@ SeedStats runSeedKernel(SeedKernelArgs parsed) {
     parsed.kernelPath,
     parsed.outputPath,
     mapUri: mapUri,
-    dropSource: (String uri) => registrant != null && uri == registrant,
+    dropSource: (String uri, _) => registrant != null && uri == registrant,
     sourceOf: (String uri) {
       final String? execPath = sourceFilesByTargetUri[uri];
       if (execPath == null) return null;

@@ -150,8 +150,10 @@ flutter_linux_app(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+# Its program is called `Runner`: `flutter_dev` must find the app's lines in the log all the same.
 flutter_ios_app(
     name = "app_ios",
+    app_name = "Café",
     application = ":app_flutter",
     bundle_id = "dev.rdf.counter",
 )

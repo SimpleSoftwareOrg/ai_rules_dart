@@ -81,8 +81,11 @@ DateTime markBuildStart(String dir) {
 /// from the same kernel file with the same [stockConfig]; returns its path and what was written.
 ///
 /// A file gets its text in the seed only when it is older than [buildStart]: Bazel compiled what
-/// the seed then holds. A newer file, and the registrant lookup library, get none, so the stock
-/// compiler recompiles them.
+/// the seed then holds. A newer file keeps the text the kernel has of it when that is still the
+/// file's: Bazel fetches the Flutter SDK's packages during the first build. Any other newer file,
+/// and the registrant lookup library, get none, so the stock compiler recompiles them. A seed with
+/// such a newer file is written again the next time, when the file may be older than the build: a
+/// kernel without source text (`embed_sources=false`) says nothing about the file.
 ({String path, SeedStats? stats}) writeSeed({
   required SeedKernel kernel,
   required String dir,
@@ -94,7 +97,7 @@ DateTime markBuildStart(String dir) {
   final stamp = File('$dir/seed.json');
   final FileStat stat = File(kernel.path).statSync();
   final String key = jsonEncode(<String, Object?>{
-    'version': 2,
+    'version': 3,
     'kernel': kernel.path,
     'size': stat.size,
     'modified': stat.modified.microsecondsSinceEpoch,
@@ -108,16 +111,22 @@ DateTime markBuildStart(String dir) {
   if (stamp.existsSync()) stamp.deleteSync();
   Directory(dir).createSync(recursive: true);
   final String? registrant = stockFileUri(stockConfig, registrantLookupLibrary);
+  var complete = true;
   final SeedStats stats = writeKernelSeed(
     kernel.path,
     seed,
     mapUri: seedUriMap(bazelConfig, stockConfig),
-    dropSource: (String uri) {
+    dropSource: (String uri, Uint8List text) {
       if (!uri.startsWith('file:')) return false;
       if (uri == registrant) return true;
-      final FileStat s = File.fromUri(Uri.parse(uri)).statSync();
-      return s.type != FileSystemEntityType.notFound &&
-          !s.modified.isBefore(buildStart);
+      final file = File.fromUri(Uri.parse(uri));
+      final FileStat s = file.statSync();
+      final bool drop =
+          s.type != FileSystemEntityType.notFound &&
+          !s.modified.isBefore(buildStart) &&
+          !_same(file.readAsBytesSync(), text);
+      if (drop) complete = false;
+      return drop;
     },
     sourceOf: (String uri) {
       if (!uri.startsWith('file:') || uri == registrant) return null;
@@ -131,6 +140,14 @@ DateTime markBuildStart(String dir) {
       return bytes;
     },
   );
-  stamp.writeAsStringSync(key);
+  if (complete) stamp.writeAsStringSync(key);
   return (path: seed, stats: stats);
+}
+
+bool _same(Uint8List a, Uint8List b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }

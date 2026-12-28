@@ -1,6 +1,9 @@
 load("//dart:defs.bzl", "dart_binary", "dart_library")
 
-package(default_visibility = ["//dart/tests/late_read:__pkg__"])
+package(default_visibility = [
+    "//dart/tests/kept_state:__pkg__",
+    "//dart/tests/late_read:__pkg__",
+])
 
 # Only its actions are read, and no target may have them run: once an action has
 # run, Bazel shows a rule only those of its inputs that the worker did not report
