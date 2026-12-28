@@ -1,0 +1,54 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_test", "flutter_test_group")
+
+_DEPS = [
+    "@deps//:flutter",
+    "@deps//:flutter_test",
+]
+
+[
+    flutter_test(
+        name = "t_" + name,
+        package_name = "test_group_cfg_binding",
+        size = "small",
+        srcs = ["test/flutter_test_config.dart"],
+        data = ["pubspec.yaml"],
+        main = "test/%s_test.dart" % name,
+        tags = ["manual"],
+        deps = _DEPS,
+    )
+    for name in [
+        "cfg_binding_a",
+        "cfg_binding_b",
+    ]
+]
+
+[
+    flutter_test_group(
+        name = "compare" + suffix,
+        size = "small",
+        tags = ["manual"],
+        tests = tests,
+    )
+    for suffix, tests in {
+        "_forward": [
+            ":t_cfg_binding_a",
+            ":t_cfg_binding_b",
+        ],
+        "_reverse": [
+            ":t_cfg_binding_b",
+            ":t_cfg_binding_a",
+        ],
+    }.items()
+]
+
+test_suite(
+    name = "compare",
+    tags = ["manual"],
+    tests = [
+        ":compare_forward",
+        ":compare_reverse",
+        ":t_cfg_binding_a",
+        ":t_cfg_binding_b",
+    ],
+    visibility = ["//:__pkg__"],
+)

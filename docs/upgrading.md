@@ -50,6 +50,36 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: A `flutter_test_group` fails when a file loads a font or creates a binding it cannot share (rules_flutter)
+
+**Who is affected:** workspaces that use the experimental `flutter_test_group`. A group that passes today can
+fail after the update, also when none of its tests is wrong, if one of its files
+
+- loads a font in its `main()`, a test, `setUp` or `setUpAll`;
+- creates a widget binding in a test, `setUp` or `setUpAll`, such as
+  `setUpAll(TestWidgetsFlutterBinding.ensureInitialized)`, and no `main()` and no `flutter_test_config.dart`
+  creates one;
+- creates a binding of another class than `AutomatedTestWidgetsFlutterBinding` in its `main()`, most often with
+  `WidgetsFlutterBinding.ensureInitialized()`.
+
+A single `flutter_test` does not change.
+
+**Before:** the font or the binding stayed for the files after it, so a test could pass in a group and fail alone.
+
+**After:** the group fails, and the message names the file and says what to do.
+
+**What to do:**
+
+- A font: load it in `flutter_test_config.dart` before `testMain()`.
+- A binding: make this the first line of `main()` in the file, and in every other file that creates one:
+
+  ```dart
+  TestWidgetsFlutterBinding.ensureInitialized();
+  ```
+
+  A file that needs a binding class of its own: create it in `flutter_test_config.dart`.
+- Or take the file out of the group.
+
 ### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
 
 **Who is affected:** workspaces that apply the `dart_analyze` aspect and have a `dart_test_group` or a
