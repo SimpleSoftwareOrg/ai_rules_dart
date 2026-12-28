@@ -9,13 +9,16 @@ import 'package:inventory/starlark.dart';
 /// The rule's name in debt files and allow comments.
 const String flutterBuildModeRule = 'flutter-build-mode';
 
-/// The ways to read the mode: `ctx.var`, a `config_setting`, a transition's
-/// `settings`, and a constant that names the option. A transition that only
-/// sets the option, or lists it among its inputs and outputs, is no reader.
+/// The usual ways to read the mode: `ctx.var`, a `config_setting`, a
+/// transition's settings under any name, and a constant that names the option.
+/// A transition that only sets the option, or lists it among its inputs and
+/// outputs, is no reader. Not seen: the option inside a list or dict constant,
+/// `$(COMPILATION_MODE)`, `ctx.fragments.cpp.compilation_mode()`, a
+/// configuration's name in a path, and an attribute that decides a mode.
 final RegExp _reader = RegExp(
   '"COMPILATION_MODE"'
   r'|"compilation_mode"\s*:'
-  r'|settings(?:\.get)?\s*[\[(]\s*"//command_line_option:compilation_mode"'
+  r'|\w(?:\[|\.get\()\s*"//command_line_option:compilation_mode"(?!\s*\]\s*=[^=])'
   r'|=\s*"//command_line_option:compilation_mode"',
 );
 

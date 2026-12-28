@@ -235,10 +235,11 @@ dart_defines = rule(
 
 # lint-allow: flutter-build-mode read by `_is_debug` alone, and passed on or set to the modules' own
 _MODE = "//command_line_option:compilation_mode"
+_FASTBUILD_MODE = str(Label("//flutter:fastbuild_mode"))
 _SETTINGS = [EXECUTABLE_DEFINES_SETTING, EXECUTABLE_DEFINES_FILE_SETTING]
 
 def _is_debug(settings):
-    return build_mode(str(settings[_MODE])) == "debug"
+    return build_mode(str(settings[_MODE]), fastbuild_mode = settings[_FASTBUILD_MODE]) == "debug"
 
 def own_dart_env(defines, flavor):
     """A target's own environment as its `deps` configuration carries it.
@@ -271,7 +272,7 @@ def _debug_defines_impl(settings, attr):
 # `flutter_kernel_target`: modular in a debug build.
 debug_defines_transition = transition(
     implementation = _debug_defines_impl,
-    inputs = [_MODE],
+    inputs = [_MODE, _FASTBUILD_MODE],
     outputs = _SETTINGS,
 )
 
@@ -348,7 +349,7 @@ def _app_modules_impl(settings, attr):
 # configuration of `deps`.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
     outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES, HOOK_LINKING_SETTING] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 
@@ -399,7 +400,7 @@ def _no_defines_impl(settings, _attr):
 # check), which reads no Dart environment, so every flavour of an app shares it.
 app_deps_transition = transition(
     implementation = _no_defines_impl,
-    inputs = [_MODE],
+    inputs = [_MODE, _FASTBUILD_MODE],
     outputs = _SETTINGS + [HOOK_LINKING_SETTING],
 )
 

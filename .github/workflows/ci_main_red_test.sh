@@ -75,7 +75,7 @@ check "flake sweeps and conclusions alone report nothing" test ! -s "$work/calls
 
 # The trigger goes by the names that the files give themselves, and a wrong one is no error.
 listed="$(sed -n 's/^    workflows: \[\(.*\)\]$/\1/p' "$workflow")"
-for file in dart-ci flutter-ci dart-full flutter-full; do
+for file in dart-ci flutter-ci dart-full flutter-full tool-tests-nightly; do
   name="$(sed -n 's/^name: //p' "$here/$file.yaml")"
   check "$file.yaml ($name) is watched" grep -Fq ", $name," <<<", $listed,"
 done

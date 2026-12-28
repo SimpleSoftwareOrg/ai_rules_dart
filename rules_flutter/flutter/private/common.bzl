@@ -1014,7 +1014,8 @@ HOST_COMPATIBLE = select({
 def flutter_build_mode(ctx):
     """Flutter's build mode for this configuration: "debug", "profile" or "release".
 
-    `-c dbg` is debug and any other `-c` is release, unless
+    `-c dbg` is debug and `-c opt` is release. A build without `-c` is what
+    `//flutter:fastbuild_mode` says, by default a release.
     `--@rules_flutter//flutter:profile` asks for profile, which needs `-c opt`:
     the engine and gen_snapshot selects match profile only there, and a
     profile Dart snapshot on any other engine does not start.

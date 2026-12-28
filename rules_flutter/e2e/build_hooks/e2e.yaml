@@ -1,10 +1,15 @@
 schema: mivr-e2e-spec/1
 commands:
-  # Every target on Linux and Windows: the Linux bundle and Android APK too.
+  # Every target on Linux: the Linux bundle and Android APK too.
   - name: test all targets
-    os: [linux, windows]
+    os: [linux]
     run: bazel test //... --test_output=errors
     min_tests_executed: 4
+  # The Android app does not build there (#1805).
+  - name: the tests run the hooks on Windows
+    os: [windows]
+    run: bazel test //:hooks_test //nested:nested_hooks_test --test_output=errors
+    min_tests_executed: 2
   - name: an empty manifest still bundles the link hook's data asset (Flutter 3.50)
     os: [linux, windows]
     run: bazel test -c opt //:empty_manifest_bundle_test --test_output=errors
