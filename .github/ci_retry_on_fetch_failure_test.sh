@@ -83,8 +83,8 @@ Error in fail: y: fetch_repo: golang.org/x/y@v1: Get "https://proxy.golang.org/"
 //x:other_test                                                          PASSED in 1.0s
 Executed 1 out of 2 tests: 1 test passes and 1 was skipped.
 EOF
-# The end of Flutter CI job 157977838255 (Unit tests, a merge group) and of e2e-floor job 159870931202, shortened: the
-# fetch failed, no test did.
+# The fetch failed, no test did. The first has the shape of the end of Flutter CI job 157977838255 (Unit tests, a merge
+# group), but a timeout in the place of that job's HTTP 403; the second is the end of e2e-floor job 159870931202, shortened.
 cat >"$tmp/fetch_error_rest_skipped.txt" <<'EOF'
 ERROR: no such package '@@rules_kotlin++rules_kotlin_extensions+kotlin_build_tools_api//file': java.io.IOException: Error downloading [https://repo1.maven.org/maven2/x.jar] to /tmp/x.jar: Read timed out
 //flutter/tests:web_test_test_0                                          PASSED in 0.3s
@@ -96,6 +96,8 @@ Error in fail: gazelle++go_deps+com_github_bmatcuk_doublestar_v4: fetch_repo: gi
 //:app_test                                                              NO STATUS
 Executed 0 out of 4 tests: 4 were skipped.
 EOF
+# What job 157977838255 really said. A 403 can be a real refusal: no second attempt.
+sed 's/Read timed out/GET returned 403 Forbidden/' "$tmp/fetch_error_rest_skipped.txt" >"$tmp/fetch_forbidden.txt"
 # The same fetch error beside a test that failed, also when Bazel only counts it: a second attempt could hide a flake.
 sed 's/zip_test  *NO STATUS/zip_test FAILED in 2.0s/' "$tmp/fetch_error_rest_skipped.txt" >"$tmp/fetch_error_and_failed_test.txt"
 sed 's/zip_test  *NO STATUS/zip_test TIMEOUT in 60.1s/' "$tmp/fetch_error_rest_skipped.txt" >"$tmp/fetch_error_and_slow_test.txt"
@@ -157,6 +159,7 @@ run "HTTP 404 on a fetch"                  9 "$tmp/downloader_404.txt"   1 1
 run "test timeout / refused / dial / i-o"  9 "$tmp/test_timeout.txt"     1 1
 run "build error that says refused"        9 "$tmp/build_error_with_words.txt" 1 1
 run "test that prints fetch text"          9 "$tmp/test_with_fetch_text_and_results.txt" 1 1
+run "fetch refused with a 403"             9 "$tmp/fetch_forbidden.txt" 1 1
 run "fetch error and a failed test"        9 "$tmp/fetch_error_and_failed_test.txt" 1 1
 run "fetch error and a test out of time"   9 "$tmp/fetch_error_and_slow_test.txt" 1 1
 run "fetch error and a flaky test"         9 "$tmp/fetch_error_and_flaky_test.txt" 1 1
