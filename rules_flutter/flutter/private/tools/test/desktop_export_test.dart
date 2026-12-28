@@ -597,6 +597,61 @@ void main() {
       expect(Directory('${wsDir.path}/out').listSync(), isEmpty);
     });
 
+    test('keeps its result when its working folder cannot be deleted', () {
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/file', data: utf8.encode('content')),
+          ]),
+        );
+      final out = StringBuffer();
+      final locked = <Directory>[];
+      addTearDown(() {
+        for (final folder in locked) {
+          chmodFile(folder.path, 0x1ed);
+        }
+      });
+      String export() => executeExport(
+        config: _config(platform: 'macos', destAttr: 'out/my_app.app'),
+        bundlePath: zipFile.path,
+        workspaceDir: wsDir.path,
+        manifestDir: manifestDir,
+        out: out,
+        onChange: () {
+          final Directory working = Directory('${wsDir.path}/out')
+              .listSync()
+              .whereType<Directory>()
+              .lastWhere((d) => d.path.contains('.flutter_export_'));
+          final folder = Directory('${working.path}/locked')..createSync();
+          File('${folder.path}/file').createSync();
+          chmodFile(folder.path, 0x16d); // r-xr-xr-x
+          locked.add(folder);
+        },
+      );
+      final String dest = export();
+      expect(File('$dest/file').readAsStringSync(), 'content');
+      expect('$out', contains('could not delete the working folder "'));
+      expect('$out', endsWith('$dest\n'));
+
+      // The error of an export that failed stays the one to read.
+      chmodFile(locked.single.path, 0x1ed);
+      locked.single.parent.deleteSync(recursive: true);
+      locked.clear();
+      File('$dest/file').deleteSync();
+      Directory('$dest/file').createSync();
+      expect(
+        export,
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.message,
+            'message',
+            contains('Refusing to overwrite existing directory'),
+          ),
+        ),
+      );
+      expect(locked, hasLength(1));
+    }, testOn: '!windows');
+
     test('says what it leaves out, and when it begins to change files', () {
       final zipFile = File('${tmpDir.path}/app.zip');
       final out = StringBuffer();

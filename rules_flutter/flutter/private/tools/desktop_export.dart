@@ -577,10 +577,11 @@ List<String> _exportZipArchive({
 }) {
   final Uint8List bytes = zipFile.readAsBytesSync();
   final Directory staging = _createStaging(Directory(destDir).parent);
+  Directory? appFolder;
   try {
     // The app that was exported before stays until the new one is complete.
     final unpacked = <String>{};
-    final Directory app = unpackApp(
+    final Directory app = appFolder = unpackApp(
       bytes,
       staging,
       unpacked: unpacked,
@@ -593,7 +594,24 @@ List<String> _exportZipArchive({
   } on FormatException catch (e) {
     throw FormatException('refusing to unpack ${zipFile.path}: ${e.message}');
   } finally {
+    _deleteStaging(staging, appFolder, out);
+  }
+}
+
+/// Deletes [staging] with the unpacked [app] in it. What stays is a note on
+/// [out]: the export is done, or has failed with an error of its own.
+void _deleteStaging(Directory staging, Directory? app, StringSink? out) {
+  try {
+    // By its own name first. On an ExFAT disk macOS lists `Café.app` in another
+    // form, and does not find the folder by that one to delete it.
+    if (app != null && app.existsSync()) app.deleteSync(recursive: true);
     staging.deleteSync(recursive: true);
+  } on FileSystemException catch (e) {
+    out?.writeln(
+      'flutter_desktop_export: could not delete the working folder '
+      '"${staging.path}" (${e.osError?.message ?? e.message}). '
+      'Nothing needs it any more.',
+    );
   }
 }
 
