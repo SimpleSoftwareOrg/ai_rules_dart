@@ -139,6 +139,19 @@ void main() {
       );
     });
 
+    test('takes a path from the root of the drive for what it is', () {
+      expect(
+        resolveExportDest(
+          config: _config(platform: 'linux'),
+          workspaceDir: wsDir.path,
+          cliDest: '/not_there/app',
+        ),
+        Platform.isWindows
+            ? '${wsDir.path.substring(0, 2)}\\not_there\\app'
+            : '/not_there/app',
+      );
+    });
+
     test('refuses workspace root and filesystem root even with --dest', () {
       expect(
         () => resolveExportDest(
