@@ -346,8 +346,8 @@ PlatformTargetsPlan planPlatformTargets(
     releaseBuildCommands.add(labelFor(appName));
   }
 
-  // Gazelle keeps the tags of this target and fills in the rest. The one it
-  // writes itself has no tags, so `bazel test //...` compiles it for release.
+  // Gazelle keeps the tags of this target and fills in the rest. It tags a new
+  // one itself, but the Gazelle of an older rules_dart (up to 1.12) does not.
   // An existing file that needs no target of ours is left alone.
   final bool addsApplication =
       !_hasRuleCall(existing, 'flutter_application') &&

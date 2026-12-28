@@ -471,7 +471,7 @@ flutter_web_app(name = "my_app_web", package_name = "my_app", tags = ["manual"],
 
 The iOS and macOS apps are `manual` unless you set `tags`. A target that depends on a `manual` one still builds it.
 
-`init` writes the tags for a new project. **It changes no BUILD file that is already there.** In an existing project add this line to each target of the kinds above, also to a `flutter_application` that Gazelle wrote (Gazelle keeps it):
+`init` writes the tags for a new project, and Gazelle tags a new `flutter_application`. **Neither changes the tags of a target that is already there.** In an existing project add this line to each target of the kinds above (Gazelle keeps it):
 
 ```starlark
     tags = ["manual"],
