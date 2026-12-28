@@ -93,6 +93,7 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   tests of the tools. It needs `prek` on the PATH; `cd rules_dart/tools && bazel run
   @multitool//tools/prek -- -C "$(git rev-parse --show-toplevel)" run --from-ref origin/main --to-ref HEAD`
   runs the hooks alone without an install. A fault found by CI costs a whole CI round, about 30 minutes.
+  Without a fault it is no proof: the `QUEUE` and `LEFT` lines name what did not run. Run of that what your change can break.
 - On Linux or macOS, also analyse cross-platform `analysistest` changes in `rules_flutter`:
   `bazel build --nobuild --host_platform=//flutter/platforms:macos_arm64 --platforms=//flutter/platforms:macos_arm64 //flutter/tests:...`
   (or `linux_x64` from a Mac, 20 s). It catches OS-pinned `config_settings` tests missing

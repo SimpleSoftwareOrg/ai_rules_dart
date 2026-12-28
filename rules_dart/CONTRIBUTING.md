@@ -53,6 +53,10 @@ policy, the ban-list lint, the lists of runnable targets, the documentation test
 small tests of the tools, and prints one line for each fault, with its cure. The pull request itself does not run all of
 these: some would stop your change only in the merge queue. `./check main` compares with another commit than `origin/main`.
 
+It is not all that CI runs. Its last lines name the jobs that the merge queue starts for your change, and what of them did
+not run. It needs Linux or macOS (on Windows use WSL), Bazel and prek, and for a changed workflow
+[yq](https://github.com/mikefarah/yq) version 4 and jq.
+
 ## Changing the public API
 
 What is public, and how a public name is deprecated and removed, is in

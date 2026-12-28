@@ -5,11 +5,14 @@
 
 It calls what the pull request and the merge queue run: the commit message policy, the hooks, the runner budget, the
 ban-list lint, the analysis of every target, the documentation tests, the lists of runnable targets, format and lint of
-the changed Dart files, and the small tests that a changed tool reaches. What it leaves to them stands in its last
-lines. It needs Bazel, prek and, for a changed workflow, yq and jq. The full output of every step is in the git folder,
-in `check/`.
+the changed Dart files, and the small tests that a changed tool reaches. The gate of the merge queue (ci_gate.py) says
+which jobs a change starts; a step that is a part of such a job runs, and the QUEUE lines at the end name the jobs and
+what of them did not run here. It needs Linux or macOS, Bazel, prek and, for a changed workflow, yq and jq. The full
+output of every step is in the git folder, in `check/`.
 """
+import collections
 import contextlib
+import functools
 import itertools
 import json
 import os
@@ -22,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
+import ci_gate  # noqa: E402
 import tool_tests  # noqa: E402
 
 # The workspaces of which a change is linted and tested here, the inner one first, and what in them is a workspace of
@@ -32,13 +36,46 @@ COLOUR = re.compile(r"\x1b\[[0-9;]*[mK]")
 # What the analyzer writes for a finding; one that the baseline allows ends with `baselined (1/1)`.
 FINDING = re.compile(r"^\w+ - \S+\.dart:\d+:\d+ - (?!.* - baselined \()")
 UNFORMATTED = re.compile(r"^Changed (\S+\.dart)$")
-STARLARK = re.compile(r"(\.bzl|(^|/)BUILD\.bazel)$")
+# What the analysis of a module reads.
+LOADED = re.compile(r"(\.bzl|(^|/)(BUILD|MODULE)\.bazel|MODULE\.bazel\.lock|/\.bazel(rc|version|ignore))$")
+# The jobs of the merge queue that have a part here: the steps below that are this part, and what the queue does besides.
+# Such a step runs when the gate starts its job. Every other job is named as not run here.
+JOBS = {
+    "dart-ci.yaml": {
+        "test": (["ban-list lint", "every target of rules_dart/tools", "docs of rules_dart", "format, lint and small tests in rules_dart/tools",
+                  "format, lint and small tests in rules_dart"], "the unit tests of the rules, the end-to-end tests"),
+        "mod-tidy": (["every target of rules_dart", "every branch of every select in rules_dart"], "`bazel mod tidy`"),
+        "quick-d": (["runnable targets of rules_dart"], "the canaries, the last release of rules_flutter"),
+    },
+    "flutter-ci.yaml": {
+        "unit-tests": (["docs of rules_flutter", "format, lint and small tests in rules_flutter"], "the unit tests of the rules, the refusals"),
+        "quick": (["every target of rules_flutter"], "`bazel mod tidy`, the repository rules"),
+        "e2e-linux-integration": (["runnable targets of rules_flutter"], "the end-to-end tests"),
+    },
+}
 
 
 class Check:
     def __init__(self, base, logs):
         self.base, self.logs, self.faults, self.left, self.server = base, logs, 0, [], ""
         self.paths = tool_tests.changed(base)
+        self.ran, self.seen = {}, set()  # {step: whether it found nothing}, the changed files that a step looked at
+        # The Dart files that are changed and neither new nor gone: what Bazel loads and documents stays the same.
+        self.same = {p for p in tool_tests.git_paths("diff", "--no-renames", "--name-only", "--diff-filter=M", base, "HEAD") if p.endswith(".dart")}
+        self.gate = ci_gate.load_json(ci_gate.MANIFEST), ci_gate.load_json(ci_gate.OWNERS)
+
+    def queue(self, workflow, paths):
+        """{job that the merge queue starts for these files: those that start it}"""
+        plan = ci_gate.compute_plan(workflow, paths, *self.gate)
+        jobs = self.gate[1]["gate"][workflow]
+        if plan.full:
+            return {job: paths for job in jobs}
+        return {job: [p for by in plan.reasons[job].values() for p in by] for job in jobs if job in plan.reasons}
+
+    def due(self, step):
+        """Whether the queue starts a job that `step` is a part of, for a file of the modules, and for more than the text of Dart code."""
+        paths = [p for p in self.paths if p.startswith("rules_") and p not in self.same]
+        return any(job in self.queue(workflow, paths) for workflow, jobs in JOBS.items() for job, (parts, _) in jobs.items() if step in parts)
 
     def touched(self, pattern):
         return [p for p in self.paths if re.search(pattern, p)]
@@ -70,12 +107,28 @@ class Check:
         print(f"FAULT {shorten(what.strip().rstrip('.: '))}. Cure: {cure}", flush=True)
 
     def expect(self, name, command, cure, where="", pick=None):
-        """When the command fails, a fault for each line that `pick` finds, or one with the end of its output."""
+        """When the command fails, a fault for each line that `pick` finds, or one with the cause."""
         code, lines = self.run(name, command, where)
-        if code:
-            found = [m[1] for m in (re.search(pick, line) for line in lines) if m] if pick else []
-            for what in dict.fromkeys(found or [last(lines, code)]):
-                self.fault(f"{name}: {what}", cure)
+        self.ran[name] = not code
+        found = [m[1] for m in (re.search(pick, line) for line in lines) if m] if code and pick else []
+        for what in dict.fromkeys(found):
+            self.fault(f"{name}: {what}", cure(what) if callable(cure) else cure)
+        if code and not found:
+            self.broken(name, lines, code, cure if isinstance(cure, str) else "the log says more")
+        return not code
+
+    def broken(self, name, lines, code, cure):
+        """The fault of a step that ended with an error: the first one of Bazel, for the others mostly follow from it."""
+        self.ran[name] = False
+        what, below, more = first_error(lines) or (last(lines, code), [], 0)
+        tool = re.search(r"([\w-]+)(?: is missing|: command not found)$", what)
+        if tool:
+            cure = f"install {tool[1]}{', version 4 of mikefarah' if tool[1] == 'yq' else ''}"
+        elif lost_download(lines):
+            cure = "a download failed on the network: run `./check` again"
+        self.fault(f"{name}: {what}", cure)
+        for line in below + ([f"and {more} more errors, which mostly follow from it: {self.log(name)}"] if more else []):
+            print(f"      | {shorten(line)}", flush=True)
 
 
 def git(*command):
@@ -89,6 +142,26 @@ def shorten(text, limit=300):
 def lines_of(file):
     with open(file, encoding="utf-8", errors="replace") as text:
         return [COLOUR.sub("", line).rstrip() for line in text]
+
+
+def first_error(lines):
+    """(the first error of Bazel, the lines that belong to it, how many errors follow), or None"""
+    errors = [at for at, line in enumerate(lines) if re.match(r"ERROR: (?!Analysis of|command |Build did)", line)]
+    if not errors:
+        return None
+    what, rest = lines[errors[0]][len("ERROR: "):], lines[errors[0] + 1:]
+    below = list(itertools.takewhile(lambda line: line.startswith((" ", "\t", "Error")), rest))
+    if what.startswith("Traceback"):
+        # The place in the file, and what is wrong there, come last.
+        said = next((line for line in below if line.startswith("Error")), what)
+        what, below = said, [line for line in below if line != said][-2:]
+    return what, [line.strip() for line in below[:5]], len(errors) - 1
+
+
+def lost_download(lines):
+    """Whether a download failed on the network, as the retries of CI judge it."""
+    return bool(subprocess.run(["bash", "-c", ". .github/scripts/ci_retry_on_fetch_failure.sh && fetch_network_error"], cwd=ROOT,
+                               input="\n".join(lines), text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.strip())
 
 
 def last(lines, code):
@@ -125,44 +198,60 @@ def failed_hooks(lines):
 def hooks(check):
     code, lines = check.run("hooks", ["prek", "run", "--color=never", "--from-ref", check.base, "--to-ref", "HEAD"])
     failed = failed_hooks(lines)
+    check.ran["hooks"] = not code
     for name, hook, repaired, what in failed:
         check.fault(f"hook {name}: {what}", "it repaired the files: look at `git diff` and commit" if repaired else
                     f"`prek run {hook} --from-ref {check.base[:12]} --to-ref HEAD` says more")
     if code and not failed:
-        check.fault(f"hooks: {last(lines, code)}", "the log says more")
+        check.broken("hooks", lines, code, "the log says more")
 
 
 def budget(check):
+    # The pull request counts them for every change; all that they are counted from is in this folder.
     if check.touched(r"^\.github/"):
         check.expect("runner budget", [".github/runner-budget.sh"], "give the job the concurrency group that the jobs beside it have", pick=r"^FAIL:? *(.*)")
 
 
 def ban_list(check):
+    # The queue runs it with a job of rules_dart, and the pull request when ci_scope.sh says so.
     code, _ = check.run("scope of the ban-list lint", ["bash", ".github/ci_scope.sh", "lint"], stdin="\n".join(check.paths) + "\n")
-    if code:
+    if code or check.due("ban-list lint"):
         check.expect("ban-list lint", ["bazel", "run", "//inventory:lint"], "do what the rule asks; `-- --update-debt` only for debt that moved", "rules_dart/tools",
                      pick=r"^(\S+:\d+: \[.*)")
 
 
 def analysis(check, workspace):
-    if [p for p in check.paths if workspace_of(p) == workspace and STARLARK.search(p)]:
-        check.expect(f"every target of {workspace}", ["bazel", "build", "--nobuild", "--keep_going", "//..."],
-                     "repair the BUILD or .bzl file that it names", workspace, pick=r"^ERROR: (?!Analysis of|command)(.*)")
+    name, selects = f"every target of {workspace}", f"every branch of every select in {workspace}"
+    if not check.due(name):
+        return
+    check.seen.update(p for p in check.touched(LOADED.pattern) if p.startswith("rules_"))
+    loads = check.expect(name, ["bazel", "build", "--nobuild", "--keep_going", "//..."], "repair the file that it names", workspace)
+    if loads and check.due(selects):
+        check.expect(selects, ["bazel", "query", "--noshow_progress", "deps(//...)", "--output=label"],
+                     "name a target that exists, also for the systems that you do not build on", workspace)
 
 
 def docs(check, module):
-    if module in ("rules_dart", "rules_flutter") and check.touched(rf"^{module}/(docs/|README\.md$|(?!e2e/|tests/|dev/|tools/).*\.bzl$)"):
-        check.expect(f"docs of {module}", ["bazel", "test", "--test_output=errors", "//docs/..."],
-                     f"`cd {module} && bazel run //docs:render_api_docs`, then `python3 -I docs/public_api_test.py --update` at the root", module,
+    name = f"docs of {module}"
+    if check.due(name):
+        check.seen.update(check.touched(rf"^{module}/(docs/|README\.md$)"))
+        check.expect(name, ["bazel", "test", "--test_output=errors", "//docs/..."], functools.partial(docs_cure, module), module,
                      pick=r"^(//docs\S*) .*(?:FAILED|TIMEOUT|NO STATUS)")
+
+
+def docs_cure(module, test):
+    if test in ("//docs:api_docs_test", "//docs:api_test"):
+        return f"`cd {module} && bazel run //docs:render_api_docs`, then `python3 -I docs/public_api_test.py --update` at the root"
+    return f"`cd {module} && bazel test --test_output=errors {test}` shows why"
 
 
 def runnable(check):
     for module, lists in (("rules_dart", "registry.sh"), ("rules_flutter", "audit.tsv")):
-        if [p for p in check.touched(rf"^{module}/(?!e2e/|tests/|dev/|tools/)") if STARLARK.search(p)] or check.touched(f"^{module}/e2e/run_home/"):
-            check.expect(f"runnable targets of {module}", ["./run_home_test.sh", "--registry"],
-                         f"make the target private, or give it a line in {module}/e2e/run_home/{lists}", f"{module}/e2e/run_home",
-                         pick=r"^(?:FAIL:? (?:unregistered runnable target: )?|ERROR: )(.*)")
+        name = f"runnable targets of {module}"
+        if check.due(name):
+            check.seen.update(check.touched(rf"^{module}/e2e/run_home/"))
+            check.expect(name, ["./run_home_test.sh", "--registry"], f"make the target private, or give it a line in {module}/e2e/run_home/{lists}",
+                         f"{module}/e2e/run_home", pick=r"^FAIL:? (?:unregistered runnable target: )?(.*)")
 
 
 def workspace_of(path):
@@ -177,19 +266,54 @@ def label(workspace, file):
     return f"//{folder}:{file[len(folder):].lstrip('/')}"
 
 
+def asked(check, workspace, name, question):
+    """The answer of a function of tool_tests.py that asks Bazel, or None and a fault."""
+    print(f"      {name}", flush=True)
+    check.serve(workspace)
+    with open(check.log(name), "w", encoding="utf-8") as out, contextlib.redirect_stderr(out):
+        try:
+            return question()
+        except SystemExit:
+            pass
+    check.broken(name, lines_of(check.log(name)), 1, "repair the BUILD file")
+    return None
+
+
+def users_of(lines):
+    """{label: {(target that names it, its kind)}} from `bazel query --output=streamed_jsonproto`, also through a filegroup"""
+    users = collections.defaultdict(set)
+    for rule in (target["rule"] for target in map(json.loads, lines) if target["type"] == "RULE"):
+        for used in rule.get("ruleInput", []):
+            users[used].add((rule["name"], rule["ruleClass"]))
+    direct = {file: set(by) for file, by in users.items()}
+    for by in direct.values():
+        for name, kind in list(by):
+            if kind in ("filegroup", "alias"):
+                by |= users.get(name, set())
+    return direct
+
+
 def linted(check, workspace):
-    """The targets that name a changed Dart file of the workspace."""
-    files = [p[len(workspace) + 1:] for p in check.paths if p.endswith(".dart") and workspace_of(p) == workspace and os.path.exists(os.path.join(ROOT, p))]
-    if not files:
+    """The targets that name a changed Dart file of the workspace. A deleted file that a target still names is a fault."""
+    mine = {p: label(workspace, p[len(workspace) + 1:]) for p in check.paths if workspace_of(p) == workspace}
+    dart_files = {p: of for p, of in mine.items() if p.endswith(".dart") and os.path.exists(os.path.join(ROOT, p))}
+    gone = {p: of for p, of in mine.items() if not os.path.exists(os.path.join(ROOT, p))}
+    if not dart_files and not gone:
         return set()
-    sources = " ".join(f'"{label(workspace, f)}"' for f in files)
-    code, lines = check.run(f"targets of the changed Dart files in {workspace}", [
-        "bazel", "query", "--keep_going", "--noshow_progress", f'kind("(dart|flutter)_.* rule", same_pkg_direct_rdeps(set({sources})))'], workspace)
-    unnamed = [m[1] for m in (re.search(r"no such target '(\S+)'", line) for line in lines) if m]
-    check.left += [f"format and lint of {workspace}{name}: no target of its package names it" for name in dict.fromkeys(unnamed)]
-    if code and not unnamed:
-        check.fault(f"targets of {workspace}: {last(lines, code)}", "repair the BUILD file")
-    return {line for line in lines if line.startswith("//")}
+    lines = asked(check, workspace, f"targets of the changed files in {workspace}", lambda: tool_tests.query(
+        workspace, "//...:*", "--output=streamed_jsonproto", "--proto:output_rule_attrs=tags"))
+    if lines is None:
+        return set()
+    users = users_of(lines)
+    for path, of in gone.items():
+        check.seen.add(path)
+        if users.get(of):
+            by = sorted(name for name, _ in users[of])
+            check.fault(f"{path} is gone, and {by[0]}{f' and {len(by) - 1} more' if len(by) > 1 else ''} in {workspace} names it", "take it out of the BUILD file, or bring it back")
+    found = {path: {name for name, kind in users.get(of, ()) if kind.startswith(("dart_", "flutter_"))} for path, of in dart_files.items()}
+    check.left += [f"format and lint of {path}: no Dart target of {workspace} names it" for path, by in found.items() if not by]
+    check.seen.update(path for path, by in found.items() if by)
+    return set().union(*found.values())
 
 
 def reaching(check, workspace):
@@ -197,17 +321,13 @@ def reaching(check, workspace):
     files = tool_tests.of_module(WORKSPACES[workspace], check.paths).get(workspace, [])
     if files == []:
         return set()
-    name = f"tests of the changed tools in {workspace}"
-    print(f"      {name}", flush=True)
-    check.serve(workspace)
-    with open(check.log(name), "w", encoding="utf-8") as out, contextlib.redirect_stderr(out):
-        try:
-            graph = tool_tests.graph_of(workspace)
-            return set(graph.tests if files is None else tool_tests.tests_of(workspace, graph, files)[0])
-        except SystemExit:
-            pass
-    check.fault(f"{name}: {next((e for e in lines_of(check.log(name)) if e.startswith('ERROR')), 'the query failed')}", "repair the BUILD file")
-    return set()
+    graph = asked(check, workspace, f"tests of the changed tools in {workspace}", lambda: tool_tests.graph_of(workspace))
+    if graph is None or files is None:
+        return set(graph.tests) if graph else set()
+    tests, alone = tool_tests.tests_of(workspace, graph, files)
+    check.seen.update(f"{workspace}/{file}" for file in files if file not in alone)
+    check.left += [f"tests of {workspace}/{file}: no tool test reaches it" for file in alone]
+    return set(tests)
 
 
 def faults_of(events, workspace, read_file):
@@ -254,13 +374,35 @@ def dart(check, workspace):
     for fault in faults:
         check.fault(*fault)
     # 4: built and linted, but no small test among them.
+    check.ran[name] = code in (0, 4) and not faults
     if code not in (0, 4) and not faults:
-        check.fault(f"{name}: {next((line for line in lines if line.startswith('ERROR')), last(lines, code))}", "repair it")
+        check.broken(name, lines, code, "repair the file that it names")
     if larger:
         check.left.append(f"{len(larger)} larger tests that the change reaches in {workspace}: {' '.join(larger)}")
 
 
+def queue_lines(check):
+    """What the merge queue starts for this change, and what of it ran here; (the lines, how many jobs ran in part, how many not)"""
+    out, some, none = [], 0, 0
+    for workflow in JOBS:
+        parts, others = [], []
+        for job in check.queue(workflow, check.paths):
+            steps, rest = JOBS[workflow].get(job, ([], ""))
+            if any(step in check.ran for step in steps):
+                parts.append(f"{job} (not {rest})")
+            else:
+                others.append(job)
+        if parts:
+            out.append(f"QUEUE {workflow}, a part ran here: {', '.join(parts)}")
+        if others:
+            out.append(f"QUEUE {workflow}, not run here: {', '.join(others)}")
+        some, none = some + len(parts), none + len(others)
+    return out, some, none
+
+
 def main():
+    if sys.platform == "win32":
+        sys.exit("check: it does not run on Windows: use WSL, or push and read the checks of the pull request")
     if len(sys.argv) > 2 or sys.argv[1:2] in (["-h"], ["--help"]):
         sys.exit(__doc__)
     os.chdir(ROOT)
@@ -290,9 +432,18 @@ def main():
     folders = sorted({m[1] for m in (re.match(r"(rules_\w+/e2e/[^/]+)/", p) for p in check.paths) if m})
     if folders:
         check.left.append(f"end-to-end tests with changed files, whole and not only the new step: {' '.join(folders)}")
+    # What starts no job of the queue has nothing but the hooks there either.
+    started = {p for workflow in JOBS for paths in check.queue(workflow, check.paths).values() for p in paths}
+    alone = [p for p in check.paths if p in started - check.seen]
+    if alone:
+        check.left.append(f"{len(alone)} changed files that only the hooks and the ban-list lint looked at: {' '.join(alone[:20])}{' ...' if len(alone) > 20 else ''}")
     for left in dict.fromkeys(check.left):
         print(f"LEFT  {left}")
-    print(f"check: {check.faults or 'no'} fault{'' if check.faults == 1 else 's'}. Not looked at: other systems than this one, rules in a real build. Logs: {logs}")
+    lines, some, none = queue_lines(check)
+    print("\n".join(lines), end="\n" if lines else "")
+    clean = ", ".join(name for name, good in check.ran.items() if good) or "no step"
+    print(f"check: {f'{check.faults} fault' + 's' * (check.faults != 1) + '; ' if check.faults else ''}nothing found by: {clean}; "
+          f"not run here: {none} jobs of the merge queue and the rest of {some} (QUEUE lines), real builds, other systems. Logs: {logs}")
     return 1 if check.faults else 0
 
 
