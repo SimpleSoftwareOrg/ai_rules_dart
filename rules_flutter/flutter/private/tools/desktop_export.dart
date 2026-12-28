@@ -14,6 +14,7 @@ import 'package:runfiles/runfiles.dart';
 import 'chmod.dart' as chmodlib;
 import 'sha256.dart' as sha256lib;
 import 'zip_reader.dart' as zipreader;
+import 'zip_unpack.dart';
 import 'zip_writer.dart' show ZipEntry;
 
 const Set<String> _supportedPlatforms = {'linux', 'windows', 'macos'};
@@ -731,6 +732,13 @@ List<String> _exportZipArchive({
           unpack.exitCode,
         );
       }
+      checkUnpacked(
+        zipFile.readAsBytesSync(),
+        // `ditto` turns an entry `._name` into attributes of the file `name`.
+        (name) => name.split('/').last.startsWith('._')
+            ? null
+            : _joinPaths(staging.path, name),
+      );
       final Directory unpackedApp = _findExtractedMacAppDir(
         staging,
         expectedAppDir,
@@ -853,17 +861,28 @@ List<String> _exportZipArchive({
     } else {
       _ensureSafeDirectoryChain(destDir, m.rel, includeLast: false);
       _deleteExistingEntityIfAny(dstPath);
-      File(dstPath).writeAsBytesSync(m.entry.data);
+      writeZipFile(m.entry, dstPath);
       _makeWritableFile(dstPath, executable: m.entry.isExecutable);
       written.add(m.rel);
     }
   }
+  checkUnpacked(
+    bytes,
+    (name) => _joinPaths(
+      destDir,
+      _stripLeadingAppBundleDir(
+        name,
+        expectedAppDir,
+      ).replaceAll('/', Platform.pathSeparator),
+    ),
+  );
   return written;
 }
 
 Future<void> main(List<String> args) async {
   String? configPath;
-  String? configRlocation;
+  final String? configRlocation =
+      Platform.environment['FLUTTER_DESKTOP_EXPORT_CONFIG'];
   String? cliDest;
   var dryRun = false;
 
@@ -871,8 +890,6 @@ Future<void> main(List<String> args) async {
     final String arg = args[i];
     if (arg == '--config' && i + 1 < args.length) {
       configPath = args[++i];
-    } else if (arg == '--config-rlocation' && i + 1 < args.length) {
-      configRlocation = args[++i];
     } else if (arg == '--dest' && i + 1 < args.length) {
       cliDest = args[++i];
     } else if (arg.startsWith('--dest=')) {
@@ -921,13 +938,22 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
-  executeExport(
-    config: config,
-    bundlePath: bundlePath,
-    workspaceDir: workspaceDir,
-    workingDir: Platform.environment['BUILD_WORKING_DIRECTORY'],
-    cliDest: cliDest,
-    dryRun: dryRun,
-    out: stdout,
-  );
+  try {
+    executeExport(
+      config: config,
+      bundlePath: bundlePath,
+      workspaceDir: workspaceDir,
+      workingDir: Platform.environment['BUILD_WORKING_DIRECTORY'],
+      cliDest: cliDest,
+      dryRun: dryRun,
+      out: stdout,
+    );
+  } on Exception catch (e) {
+    final String why = '$e'.replaceFirst(RegExp(r'^\w+Exception: '), '');
+    stderr.writeln(
+      'flutter_desktop_export: could not export $bundlePath: $why\n'
+      'The target folder may be incomplete. Export again before you use it.',
+    );
+    exit(1);
+  }
 }

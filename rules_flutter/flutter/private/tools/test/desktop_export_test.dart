@@ -479,6 +479,45 @@ void main() {
       },
     );
 
+    test('exports a file too large to hold in memory', () {
+      final large = Uint8List(streamingFileThreshold + 1)..last = 1;
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/Contents/large', data: large),
+          ]),
+        );
+      final String dest = executeExport(
+        config: _config(platform: 'macos'),
+        bundlePath: zipFile.path,
+        workspaceDir: wsDir.path,
+        manifestDir: manifestDir,
+      );
+      expect(File('$dest/Contents/large').lengthSync(), large.length);
+    });
+
+    test('fails when a file is not what the archive lists', () {
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'my_app.app/Contents/file',
+              data: utf8.encode('content'),
+              crc32Override: 1,
+            ),
+          ]),
+        );
+      expect(
+        () => executeExport(
+          config: _config(platform: 'macos'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+        ),
+        throwsA(isA<IOException>()),
+      );
+    });
+
     test('refuses to overwrite an existing untracked directory', () {
       File('${srcDir.path}/collision').writeAsStringSync('bundle file');
       final ExportConfig cfg = _config(platform: 'linux');

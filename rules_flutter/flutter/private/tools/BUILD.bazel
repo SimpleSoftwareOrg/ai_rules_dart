@@ -48,6 +48,7 @@ exports_files(
         "web_guard.dart",
         "web_template.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
         "dart_test_yaml.dart",
         "flutter_test_runner.dart",
@@ -130,8 +131,6 @@ exports_files(
 # Launcher templates expanded by Linux and Windows bundle rules for `bazel run`.
 exports_files(
     [
-        "desktop_export_launcher.bat.tpl",
-        "desktop_export_launcher.sh.tpl",
         "desktop_launcher.bat.tpl",
         "desktop_launcher.sh.tpl",
     ],
@@ -245,6 +244,7 @@ dart_binary(
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     compile_mode = "exe",
@@ -272,6 +272,7 @@ dart_binary(
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     compile_mode = "exe",
@@ -306,6 +307,7 @@ dart_binary(
         "crc32.dart",
         "sha256.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     compile_mode = "exe",
@@ -625,6 +627,7 @@ _UNIT_TESTS = {
         ["@rules_dart//dart/runfiles"],
     ),
     "symbols_archive_test": ("symbols_archive.dart", []),
+    "zip_unpack_test": ("zip_unpack.dart", []),
     "symbols_upload_test": (
         "symbols_upload.dart",
         ["@rules_dart//dart/runfiles"],
@@ -693,6 +696,7 @@ _TOOL_SRCS = {
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_integration_test_ios.dart": [
@@ -708,6 +712,7 @@ _TOOL_SRCS = {
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_drive_runner.dart": [
@@ -723,6 +728,7 @@ _TOOL_SRCS = {
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_integration_test_android.dart": [
@@ -765,11 +771,17 @@ _TOOL_SRCS = {
         "chmod.dart",
         "copy_file.dart",
     ],
+    "zip_unpack.dart": [
+        "crc32.dart",
+        "zip_reader.dart",
+        "zip_writer.dart",
+    ],
     "desktop_export.dart": [
         "chmod.dart",
         "crc32.dart",
         "sha256.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_dist.dart": [

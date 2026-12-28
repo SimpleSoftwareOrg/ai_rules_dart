@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_test")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_dist", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_desktop_export", "flutter_dist", "flutter_library")
 load(
     "@rules_flutter//flutter:linux.bzl",
     "flutter_linux_app",
@@ -723,4 +723,11 @@ dart_test(
     main = "test/verify_linux_deb_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_dart//dart/runfiles"],
+)
+
+# `bazel run //:export_linux` copies the app to build/, where packaging tools look.
+flutter_desktop_export(
+    name = "export_linux",
+    app = ":app",
+    tags = ["manual"],
 )
