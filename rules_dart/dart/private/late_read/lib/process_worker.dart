@@ -16,6 +16,7 @@ final class ProcessWorker implements KeptWorker {
     this._servedIn,
     this._pause,
     this._onTiming,
+    this._inSandbox,
     this._process,
   );
 
@@ -25,19 +26,24 @@ final class ProcessWorker implements KeptWorker {
   /// what the worker keeps. The pause before the idle step is short, unless
   /// [realPause] says to wait as long as it takes without the driver.
   /// [onTiming] gets the timing line of each request to the kept worker.
+  ///
+  /// Outside of a sandbox, unless [inSandbox], no file is saved late and looks
+  /// older than the request: Bazel ends a worker whose request it gives up.
   static Future<ProcessWorker> start(
     WorkerAction action, {
     required RegExp servedIn,
     List<String> flags = const [],
     Duration? realPause,
     void Function(String line)? onTiming,
+    bool inSandbox = false,
   }) async {
-    final replay = Replay(action, flags: flags);
+    final replay = Replay(action, flags: flags, inSandbox: inSandbox);
     return ProcessWorker._(
       replay,
       servedIn,
       realPause,
       onTiming,
+      inSandbox,
       await _start(replay, realPause),
     );
   }
@@ -55,6 +61,7 @@ final class ProcessWorker implements KeptWorker {
   final RegExp _servedIn;
   final Duration? _pause;
   final void Function(String line)? _onTiming;
+  final bool _inSandbox;
   WorkerProcess _process;
 
   /// The inputs in the execution root.
@@ -64,8 +71,11 @@ final class ProcessWorker implements KeptWorker {
   int served = 0;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen}) async {
-    _save(request.files, seen?.files ?? request.files);
+  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
+    final bool looksOld = old && _inSandbox;
+    _save(request.files, seen?.files ?? request.files, looksOld: looksOld);
+    // The time of a file's last change of any kind cannot be set.
+    if (looksOld) await Future<void>.delayed(const Duration(milliseconds: 60));
     _process.log.clear();
     final Answer answer = await _answer(_process, request, seen ?? request);
     final String line = await _process.logged(': timing ');
@@ -124,16 +134,24 @@ final class ProcessWorker implements KeptWorker {
 
   /// Puts [files] in place of the last ones. One that is not as [seen] was
   /// saved after Bazel sent the request, so its time says that, too: workers
-  /// trust an output of an action that is older than the request.
-  void _save(Map<String, String> files, Map<String, String> seen) {
+  /// trust an output of an action that is older than the request. When it
+  /// [looksOld], it was saved before the worker looked at the request.
+  void _save(
+    Map<String, String> files,
+    Map<String, String> seen, {
+    bool looksOld = false,
+  }) {
     for (final String path in _saved.keys) {
       if (!files.containsKey(path)) {
         File('${_replay.root.path}/$path').deleteSync();
       }
     }
     files.forEach((path, text) {
-      if (_saved[path] != text) _replay.write(path, text);
-      if (seen[path] != text) {
+      // Also one that is again as it was: Bazel saw another text in between.
+      if (_saved[path] != text || seen[path] != text) {
+        _replay.write(path, text);
+      }
+      if (seen[path] != text && !looksOld) {
         File('${_replay.root.path}/$path')
             .setLastModifiedSync(DateTime.now().add(const Duration(hours: 1)));
       }

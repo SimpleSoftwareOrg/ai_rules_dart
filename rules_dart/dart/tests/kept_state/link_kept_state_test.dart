@@ -22,8 +22,8 @@ base class _Around implements KeptWorker {
   final KeptWorker _worker;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen}) =>
-      _worker.ask(request, seen: seen);
+  Future<Answer> ask(Request request, {Request? seen, bool old = false}) =>
+      _worker.ask(request, seen: seen, old: old);
 
   @override
   Future<Answer> fresh(Request request) => _worker.fresh(request);
@@ -46,9 +46,9 @@ final class _Forgets extends _Around {
   _Forgets(super._worker);
 
   @override
-  Future<Answer> ask(Request request, {Request? seen}) async {
+  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
     await _worker.restart();
-    return await super.ask(request, seen: seen);
+    return await super.ask(request, seen: seen, old: old);
   }
 }
 
@@ -59,7 +59,7 @@ final class _OldDigests extends _Around {
   Request? _before;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen}) {
+  Future<Answer> ask(Request request, {Request? seen, bool old = false}) {
     final Map<String, String>? old = _before?.files;
     _before = request;
     return _worker.ask(
@@ -86,6 +86,7 @@ void main(List<String> arguments) {
     Duration? realPause,
     KeptWorker Function(KeptWorker worker)? as,
     void Function(String line)? onTiming,
+    bool inSandbox = false,
   }) => sameAsFresh(
     start: () async {
       final KeptWorker worker = await ProcessWorker.start(
@@ -94,6 +95,7 @@ void main(List<String> arguments) {
         flags: flags,
         realPause: realPause,
         onTiming: onTiming,
+        inSandbox: inSandbox,
       );
       return as == null ? worker : as(worker);
     },
@@ -125,6 +127,9 @@ void main(List<String> arguments) {
     final int seed = Random().nextInt(1 << 32);
     group('at night:', () {
       test('seed $seed', () => run(seed, steps: 1600));
+      test('seed $seed, in a sandbox', () {
+        return run(seed, steps: 1600, inSandbox: true);
+      });
       test('seed $seed, with room for few kernels', () {
         return runCrowded(seed, steps: 400);
       });
@@ -141,6 +146,11 @@ void main(List<String> arguments) {
   // is what Bazel saw, also only right after a pause, a restart or a failure.
   for (final seed in const [1, 4, 11]) {
     test('seed $seed', () => run(seed));
+  }
+
+  // There a late file can look older than the request.
+  for (final seed in const [1, 4]) {
+    test('seed $seed, in a sandbox', () => run(seed, inSandbox: true));
   }
 
   test('digests of before the edit are found out', () {

@@ -101,12 +101,16 @@ final class WorkerAction {
 /// that serves all requests of [ask].
 final class Replay {
   /// Lays out the inputs of [action]; the worker starts with the first [ask].
+  ///
+  /// The folder is named as those of Bazel's sandboxes, or without [inSandbox]
+  /// as the one of all other workers: they look at that.
   Replay(
     this.action, {
     this.flags = const [],
     this.requestFlags = const [],
     this.json = false,
-  }) {
+    bool inSandbox = true,
+  }) : root = _newRoot(inSandbox: inSandbox) {
     action._inputs.forEach((path, runfile) {
       final to = '${root.path}/$path';
       if (action.sources.contains(path)) {
@@ -152,8 +156,17 @@ final class Replay {
   final bool json;
 
   /// The execution root.
-  final Directory root = Directory(Platform.environment['TEST_TMPDIR']!)
-      .createTempSync();
+  final Directory root;
+
+  static Directory _newRoot({required bool inSandbox}) {
+    final Directory folder = Directory(Platform.environment['TEST_TMPDIR']!)
+        .createTempSync();
+    return inSandbox
+        ? folder
+        : (Directory('${folder.path}/execroot/_main')
+            ..createSync(recursive: true));
+  }
+
   final Map<String, Uint8List> _digests = {};
   late final Future<WorkerProcess> _kept = WorkerProcess.start(this, [
     for (final flag in flags) flag.replaceFirst('{root}', root.path),

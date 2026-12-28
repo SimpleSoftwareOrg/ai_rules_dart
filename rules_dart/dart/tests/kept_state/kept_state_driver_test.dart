@@ -66,6 +66,10 @@ enum _Fault {
   /// Keeps nothing over a pause.
   nothingAfterIdle,
 
+  /// Keeps a file that is not what Bazel saw, if it looks older than the
+  /// request.
+  lateUnseen,
+
   /// Keeps a file that is not what Bazel saw, in its first request.
   lateAtStart,
 
@@ -100,7 +104,7 @@ final class _Fake implements KeptWorker {
   int served = 0;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen}) async {
+  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
     served = 0;
     if (_fault == _Fault.dies && int.parse(request.files['a']!) > 800) {
       throw StateError('ended with 3');
@@ -116,7 +120,8 @@ final class _Fake implements KeptWorker {
       }
       read[path] = text;
       if (text == digest ||
-          _fault == _Fault.late ||
+          !old && _fault == _Fault.late ||
+          old && _fault == _Fault.lateUnseen ||
           _isFirst && _fault == _Fault.lateAtStart ||
           _isAfterIdle && _fault == _Fault.lateAfterIdle) {
         _kept[path] = (digest: digest, text: text);
@@ -203,6 +208,7 @@ void main() {
   for (final (fault, why) in const [
     (_Fault.digest, 'out, from byte'),
     (_Fault.late, 'late: '),
+    (_Fault.lateUnseen, 'lateUnseen: '),
     (_Fault.idle, 'kept: 1 '),
     (_Fault.restart, 'kept: 1 '),
     (_Fault.unused, 'Bazel would not even ask'),

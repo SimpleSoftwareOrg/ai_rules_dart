@@ -25,7 +25,10 @@ typedef Request = ({
 abstract interface class KeptWorker {
   /// Has the kept worker answer [request]. When [seen] is given, Bazel saw
   /// that one before somebody saved the files of [request].
-  Future<Answer> ask(Request request, {Request? seen});
+  ///
+  /// With [old], a file that differs from [seen] was saved clearly before the
+  /// worker looks at the request: its time does not give it away.
+  Future<Answer> ask(Request request, {Request? seen, bool old = false});
 
   /// Has a new process answer that knows of nothing stored.
   Future<Answer> fresh(Request request);
@@ -78,6 +81,10 @@ enum Event {
   /// then stays so or is put back. That request may be the first one after a
   /// pause or a restart.
   late,
+
+  /// The same, but the worker looks at the request only a while later. So the
+  /// file is older than the request, as far as the worker can tell.
+  lateUnseen,
 }
 
 /// Why a series proved a worker wrong, or proved nothing.
@@ -97,7 +104,8 @@ typedef _Step = ({int seed, Event event});
 /// Of [_cards] steps, how many have each event but [Event.none].
 const _events = {
   Event.idle: 6,
-  Event.late: 8,
+  Event.late: 6,
+  Event.lateUnseen: 6,
   Event.restart: 2,
   Event.again: 2,
   Event.undo: 3,
@@ -201,7 +209,11 @@ final class _Counts {
       return 'what the worker keeps was used in $served of $changed steps '
           'that changed the answer';
     }
-    for (final Event event in const [Event.idle, Event.late]) {
+    for (final Event event in const [
+      Event.idle,
+      Event.late,
+      Event.lateUnseen,
+    ]) {
       final int count = servedAfter[event] ?? 0;
       if (count < atLeast) {
         return 'what the worker keeps was used $count times after '
@@ -255,7 +267,7 @@ Future<_Difference?> _run(
           await worker.idle();
         case Event.restart:
           await worker.restart();
-        case Event.late:
+        case Event.late || Event.lateUnseen:
           final Edits? late = _savedLate(before, state, random);
           if (late == null) {
             event = Event.none;
@@ -267,7 +279,11 @@ Future<_Difference?> _run(
           if (first < 2) {
             steps.add('  after a ${first == 0 ? 'pause' : 'restart'}');
           }
-          await worker.ask(_with(state.now, late.now.files), seen: state.now);
+          await worker.ask(
+            _with(state.now, late.now.files),
+            seen: state.now,
+            old: step.event == Event.lateUnseen,
+          );
           final bool stays = random.nextInt(3) == 0;
           steps.add('  ${stays ? 'and stays' : 'put back'}: ${late.what}');
           if (stays) state = late;
