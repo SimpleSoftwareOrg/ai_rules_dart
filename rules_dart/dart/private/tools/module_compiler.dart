@@ -5098,6 +5098,9 @@ class Compiler {
   /// that has digests, and every one of the [unlisted] modules, whose marker
   /// tells it ([otherExports]). A library may be left out for importing one
   /// of those.
+  ///
+  /// The lines of the files are for certainty: what changes one changes the
+  /// `.libraries` too.
   List<String> _withoutLeftOut(
     List<String> unused,
     Set<String> unlisted,

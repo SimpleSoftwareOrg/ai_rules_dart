@@ -336,6 +336,7 @@ String? fixupReason(
 
   final _EnvRecord? record = _envRecordOf(of.envRecord);
   if (record == null) return unknown(of.envRecord);
+  // For certainty: no program is known whose compile reads it all.
   if (record.all) return 'env: the shared compile read the whole environment';
   for (final MapEntry(:String key, :Object? value) in record.read.entries) {
     if (defines[key] != value) {

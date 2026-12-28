@@ -11844,6 +11844,7 @@ int two() => plain() + 1;
     // other module here leaves out its own; each comment says what is special.
     const modules = {
       'conf': <String>[],
+      'apart': ['conf'],
       'bystander': ['conf'],
       'folds': ['conf'],
       'folds_stub': ['conf'],
@@ -11897,6 +11898,8 @@ import 'package:conf/src/web.dart';
 
 String all() => '$flavor $where';
 """);
+      // Only what `apart` leaves out names `conf`.
+      _write('apart/lib/apart.dart', 'int zero() => 0;\n');
       _write('bystander/lib/bystander.dart', """
 import 'package:conf/other.dart';
 
@@ -12152,7 +12155,7 @@ const String where = 'web $flavor';
           _compile(sharedRequest(name, digests));
         }
         _compile(fixupRequest('conf', digests));
-        for (final name in ['bystander', 'all_out']) {
+        for (final name in ['apart', 'bystander', 'all_out']) {
           _compile(fixupRequest(name, digests));
           expect(isCopied(name), isTrue, reason: '$name $digests');
         }
@@ -12165,7 +12168,7 @@ const String where = 'web $flavor';
         } else {
           _edit('flavour/conf.klib/.libraries', 'left out', 'library');
         }
-        for (final name in ['bystander', 'all_out']) {
+        for (final name in ['apart', 'bystander', 'all_out']) {
           _compile(fixupRequest(name, digests));
           expect(isCopied(name), isFalse, reason: '$name $digests');
         }
