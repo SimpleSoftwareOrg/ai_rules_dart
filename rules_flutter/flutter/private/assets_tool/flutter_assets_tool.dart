@@ -918,6 +918,9 @@ Future<void> _web(Environment environment, ArgResults args) async {
   await bundle.build(environment);
   await bundle.templatedFilesTarget.build(environment);
   await WebBuiltInAssets(fs).build(environment);
+  if (args.option('mode') == 'debug' && wasm && !args.flag('js-fallback')) {
+    _allowWasmInEveryBrowser(environment);
+  }
   _pinServiceWorkerVersion(environment);
   await WebServiceWorker(
     fs,
@@ -929,6 +932,82 @@ Future<void> _web(Environment environment, ArgResults args) async {
     _writeDevBootstrap(environment, args, fs.file(_abs(devBootstrap)));
   }
 }
+
+/// Lets a debug bundle, which has no JavaScript build, start in Firefox and
+/// Safari too.
+///
+/// `flutter.js` takes a WebAssembly build only in the browser engines of its
+/// `wasmAllowList`, by default Chromium's, and leaves the page blank where it
+/// takes none. Everything else that keeps the app from starting is written on
+/// the page. The code goes behind `flutter.js` wherever the bundle has it: a
+/// project's own `web/flutter_bootstrap.js` inlines or loads the same file.
+void _allowWasmInEveryBrowser(Environment environment) {
+  final FileSystem fs = environment.fileSystem;
+  final String flutterJs = fs
+      .directory(
+        environment.artifacts.getHostArtifact(HostArtifact.flutterWebSdk).path,
+      )
+      .childDirectory('flutter_js')
+      .childFile('flutter.js')
+      .readAsStringSync();
+  for (final File file
+      in environment.outputDir.listSync(recursive: true).whereType<File>()) {
+    if (!const <String>[
+      'flutter.js',
+      'flutter_bootstrap.js',
+      'index.html',
+    ].contains(file.basename)) {
+      continue;
+    }
+    final String content = file.readAsStringSync();
+    if (content.contains(flutterJs)) {
+      file.writeAsStringSync(
+        content.replaceAll(flutterJs, '$flutterJs$_debugWasmLoader'),
+      );
+    }
+  }
+}
+
+const _debugWasmLoader = r'''
+
+// Added to a debug build by rules_flutter: it has WebAssembly only.
+(() => {
+  const loader = window._flutter.loader;
+  const load = loader.load;
+  const explain = (reason) => {
+    const text = document.createElement("p");
+    text.textContent =
+      "This debug build has WebAssembly only and did not start here. Build " +
+      "the app with `-c opt`, or open it in Chrome or Edge. " +
+      `(${reason})`;
+    text.style.cssText = "margin: 2em; font: 16px sans-serif;";
+    (document.body ?? document.documentElement).append(text);
+  };
+  loader.load = async (options) => {
+    const config = options?.config ?? {};
+    const wasmAllowList = {
+      gecko: true,
+      webkit: true,
+      unknown: true,
+      ...config.wasmAllowList,
+    };
+    try {
+      return await load.call(loader, {
+        ...options,
+        config: { ...config, wasmAllowList },
+      });
+    } catch (error) {
+      explain(error?.message ?? error);
+      throw error;
+    }
+  };
+  const loadEntrypoint = loader.loadEntrypoint;
+  loader.loadEntrypoint = (options) => {
+    explain("The page calls loadEntrypoint, which starts JavaScript.");
+    return loadEntrypoint.call(loader, options);
+  };
+})();
+''';
 
 /// Replaces the `serviceWorkerVersion` that `WebTemplatedFiles` writes into
 /// `flutter_bootstrap.js` and each `index.html` with a hash of the bundle.

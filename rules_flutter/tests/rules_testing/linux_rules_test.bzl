@@ -298,7 +298,7 @@ def _linux_bundle_test(name):
         name = name,
         impl = _linux_bundle_test_impl,
         target = name + "_subject",
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _linux_app_test_impl(env, target):
@@ -320,7 +320,7 @@ def _linux_app_test(name):
         name = name,
         impl = _linux_app_test_impl,
         target = name + "_subject",
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _linux_apps_share_app_name_test_impl(env, targets):
@@ -354,7 +354,7 @@ def _linux_apps_share_app_name_test(name):
             "dev": name + "_dev",
             "prod": name + "_prod",
         },
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _compile_include_dirs(argv):
@@ -508,7 +508,7 @@ def _linux_app_executable_test(name):
         name = name,
         impl = _linux_app_executable_test_impl,
         target = name + "_subject",
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _linux_app_exclude_plugins_test_impl(env, target):
@@ -563,7 +563,7 @@ def _linux_app_exclude_plugins_conflict_test(name):
         name = name,
         impl = _linux_app_exclude_plugins_conflict_test_impl,
         target = name + "_subject",
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
         expect_failure = True,
     )
 
@@ -620,7 +620,7 @@ def _linux_app_manual_registrant_empty_exclude_test(name):
         name = name,
         impl = _linux_app_manual_registrant_empty_exclude_test_impl,
         target = name + "_subject",
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _linux_runner_registrant_check_exclude_plugins_test_impl(env, target):
@@ -760,7 +760,7 @@ def _linux_additional_contents_test(name):
         name = name,
         impl = _linux_additional_contents_test_impl,
         target = name + "_subject",
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _linux_additional_contents_failure_impl(env, target):
@@ -787,7 +787,7 @@ def _make_linux_failure_test(name, additional_contents_fn, expected_messages):
         expect_failure = True,
         attr_values = {"expected_messages": expected_messages},
         attrs = {"expected_messages": attr.string_list()},
-        config_settings = _LINUX_CONFIG,
+        config_settings = _LINUX_OPT_CONFIG,
     )
 
 def _linux_additional_contents_abs_fails_test(name):

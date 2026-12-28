@@ -50,6 +50,115 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: A build without `-c` is now a debug build: add `-c opt` to what you ship (rules_flutter)
+
+**Who is affected:** everybody who builds a Flutter app without `-c`, also through `bazel test //...`, and
+takes the result for a release. An Android app is not affected: its `variant` decides. Nor are builds with
+`-c dbg` or `-c opt`, `flutter_android_aar` and `flutter_ios_xcframeworks`.
+
+**Before / after:** `bazel build //:my_app_linux` made a release build; now it makes the debug app of `-c dbg`
+and prints one line that says so. The same holds for macOS, Windows, web and iOS apps, and for
+`flutter_android_bundle` and `flutter_aot_target`. The first such build downloads the debug engine.
+
+**What to do:** add `-c opt` to every command and CI job whose result goes to a user, a store or a tester:
+
+```sh
+bazel build -c opt //:my_app_linux
+```
+
+`bazel-bin` points to the output of the last command. A `bazel test //...` after the release build points it back
+to the debug app. So copy from `bazel-bin` directly after the `-c opt` build, or ask for the path:
+
+```sh
+bazel cquery -c opt --output=files //:my_app_linux
+```
+
+Give `cquery` the same flags as the build: for an Android release that you build without `-c`, leave `-c opt` out.
+If your `.bazelrc` turns on the lint checks, their files are listed too.
+
+Look above all at rules that are not ours (`pkg_tar`, `pkg_deb`, a `genrule`, a script that copies the web
+folder): they cannot refuse a debug app. The README shows a guard for them. To keep the old meaning, add this
+line to `.bazelrc`:
+
+```
+common --@rules_flutter//flutter:fastbuild_mode=release
+```
+
+With `fastbuild_mode=debug` in its place you take the new meaning and the printed line goes away.
+
+**What costs more:** a debug desktop app is about four times as large as a release, so a CI that uploads it or fills
+a remote cache with it moves more. And the app that you ship with `-c opt` takes little from a plain
+`bazel test //...` that ran before it.
+
+These need a change even when nothing is shipped:
+
+- **A web app** has WebAssembly only in a debug build, no JavaScript. It starts in current versions of Chrome, Edge,
+  Firefox and Safari. A browser without WebAssembly garbage collection or WebGL shows a sentence that says so in
+  place of the app. For such a browser build with `-c opt`, which has JavaScript too. All of this needs the
+  `flutter.js` of the bundle: a page that loads another one, from a CDN for example, stays blank in Firefox and
+  Safari.
+- **An iOS app for a real device** does not build without `-c`: say `-c dbg` or `-c opt`. If `.bazelrc` has
+  `--ios_multi_cpus=arm64` and the app has `tags` without `"manual"`, `bazel test //...` fails on it. Give it
+  `tags = ["manual"]`. The simulator now works without `-c`.
+- **The size file of an app with `analyze_size = True`** exists in a release or profile build only. The app builds;
+  `--output_groups=analyze_size` needs `-c opt`.
+- **A test or a script that reads `libapp.so`, `App.framework` machine code or `main.dart.js`** from a plain build
+  finds a kernel file or a much larger script there. Build what it reads with `-c opt`.
+- **A `flutter_application` inside a transition of your own to `-c opt`** no longer builds in an app without
+  `-c`: put the transition around the app.
+
+### Unreleased: A `flutter_test` with `track_widget_creation = True` no longer quotes the asserts of packages (rules_flutter)
+
+**Who is affected:** a `flutter_test` with `track_widget_creation = True` that reads the message of a
+failed `assert` in a package it depends on, one of yours or one from pub, or that you step through with
+`bazel run //app:my_test -- --debug`. A test without that attribute never had the source text of its
+packages, and does not change.
+
+**Before / after:** the kernel of such a test held the source text of every package it links, and each
+test process loaded all of it. It now holds none, so the message of a failed `assert` in a package does
+not quote the condition. File, line and column stay, in the message and in the stack trace:
+
+```
+before: 'package:my_app/total.dart': Failed assertion: line 3 pos 10: 'n >= 0 && n < 10': is not true.
+after:  'package:my_app/total.dart': Failed assertion: line 3 pos 10: '<optimized out>': is not true.
+```
+
+Stock `flutter test` shows the condition; these rules do not. An `assert` in the test's own `srcs` still
+quotes its condition, and one with a message of its own still prints that message. The asserts of
+`package:flutter` change only where tests do not start from a snapshot (Windows, or
+`--@rules_flutter//flutter:test_snapshot=false`): elsewhere they did not quote the condition before either.
+
+A debugger attached to such a test reads the source of a package from the test's kernel. A frame in one of
+your packages or one from pub now opens an empty document. The stack still names file and line, and the
+test's own files still show their source.
+
+**What to do:** nothing, or ask for the text, for one run or in `.bazelrc`. Each test then loads the source
+text of everything it links, as before. The flag is experimental:
+
+```
+bazel test //app:my_test --@rules_flutter//flutter:embed_test_sources
+bazel run //app:my_test --@rules_flutter//flutter:embed_test_sources -- --debug
+```
+
+### Unreleased: The program of an app with an accent in its name is called `Runner` (rules_flutter)
+
+**Who is affected:** apps of `flutter_ios_app` and `flutter_macos_app` whose `app_name` has a letter that
+Apple splits into a letter and a mark: `Café`, Korean, Japanese with が, Cyrillic with й or ё, Greek with
+accents, Vietnamese. Plain English names, `Straße`, Chinese and most Cyrillic names are not affected.
+
+**Before / after:** the file of the program inside the app had the app's name, and the app's signature was
+broken from the start (#1817). The program is now called `Runner`, as in every iOS app of `flutter create`,
+and the signature is right. People see the same name as before: on the screen, in the menu bar, in Activity
+Monitor and in the messages of the system. `Runner` shows in the names of crash reports, in `ps` and `top`,
+and as the file inside the `.dSYM` folder.
+
+**What to do:** for an iPhone app nothing, unless a script of yours names the program's file. Give a Mac app
+a program name of its own, for example `executable_name = "Cafe"`. Otherwise `killall Café` and `pkill Café`
+find nothing any more, and `pkill -x Runner` ends every app whose program has that name. A `select()` as
+`app_name` or `executable_name` is not checked: give such an app a plain `executable_name` yourself.
+An `executable_name` with such a letter is now an error of the build. An app extension or a watch app of
+your own has the same fault: give it a plain `executable_name` too.
+
 ### Unreleased: A `flutter_test_group` fails when a file loads a font or creates a binding it cannot share (rules_flutter)
 
 **Who is affected:** workspaces that use the experimental `flutter_test_group`. A group that passes today can
@@ -80,20 +189,19 @@ A single `flutter_test` does not change.
   A file that needs a binding class of its own: create it in `flutter_test_config.dart`.
 - Or take the file out of the group.
 
-### Unreleased: A build without `-c` can be a debug build, and which rules of your own see it (rules_flutter)
+### Unreleased: Which rules of your own see a debug build without `-c` (rules_flutter)
 
-**Who is affected:** workspaces that decide something by the compilation mode themselves. Nothing changes
-until you set `--@rules_flutter//flutter:fastbuild_mode=debug`. There are two kinds:
+**Who is affected:** workspaces that decide something by the compilation mode themselves. There are two kinds:
 
 - a `config_setting` of your own on `compilation_mode`, or a rule that reads `ctx.var["COMPILATION_MODE"]`;
 - a rule that calls `flutter_kernel_compile_action` and does not have `FLUTTER_KERNEL_COMPILE_ATTRS` in its
   `attrs`, but copies of single attributes.
 
-**Before / after:** with that setting a build without `-c` is a debug build of the app, but Bazel's
-`compilation_mode` is still `fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app
-its release side. A rule with `FLUTTER_KERNEL_COMPILE_ATTRS` follows the setting, also when it compiles
-ahead of time: the code then has its asserts on, as with `-c dbg`. A rule without them cannot see the
-setting: as before, only `-c dbg` turns the asserts on.
+**Before / after:** a build without `-c` is a debug build of the app, but Bazel's `compilation_mode` is still
+`fastbuild`. A `select()` on `{"compilation_mode": "dbg"}` then gives the app its release side. A rule with
+`FLUTTER_KERNEL_COMPILE_ATTRS` follows the mode of the app, also when it compiles ahead of time: the code then has
+its asserts on, as with `-c dbg`. A rule without them cannot see the mode: as before, only `-c dbg` turns the
+asserts on.
 
 **What to do:** in a `select()`, use the setting of the rules in place of your own:
 
@@ -112,6 +220,27 @@ In a rule that has the app, read `ctx.attr.app[FlutterApplicationInfo].mode`: `"
 attrs = {...} | FLUTTER_KERNEL_COMPILE_ATTRS,
 ```
 
+### Unreleased: A debug web app has one output, its folder (rules_flutter)
+
+**Who is affected:** a script, a `filegroup` or a `$(locations)` that takes one of the files a `flutter_web_app` or
+`flutter_web_bundle` had beside its folder with `-c dbg`.
+
+**Before / after:** `<name>_web` had eight or more files beside it. `flutter_dev` read them when it still served
+the app itself, and they made `$(rootpath :web)` fail. The folder is now the only output, as in a release. It
+does not hold those files.
+
+**What to do:** take the file from where it comes from:
+
+| Before | Now |
+|---|---|
+| `<name>_ddc_outline.dill` | `@flutter_web_sdk//:web-sdk/kernel/ddc_outline.dill` |
+| `<name>_ddc_libraries.json` | `@flutter_web_sdk//:libraries_json` |
+| `<name>_ddc_dart_sdk.js` | `@flutter_web_sdk//:ddc_dart_sdk_js` |
+| `<name>_ddc_module_loader.js` | `@flutter_web_sdk//:dart-sdk/lib/dev_compiler/ddc/ddc_module_loader.js` |
+| `<name>_ddc_stack_trace_mapper.js` | `@flutter_web_sdk//:dart-sdk/lib/dev_compiler/web/dart_stack_trace_mapper.js` |
+| `<name>.package_config.json`, `<name>_build_package_config.json` and the package folders beside it | `flutter_dev ide` writes `.dart_tool/package_config.json` |
+| `<name>_dev_flutter_bootstrap.js`, `<name>_plugin_registrant.dart` | none: they were parts of the old dev loop |
+
 ### Unreleased: Commands that ship an app refuse a debug build, and an AAR is always a release (rules_flutter)
 
 **Who is affected:** scripts that run `flutter_macos_notarize` with `-c dbg`; Android apps that take a
@@ -128,9 +257,8 @@ debug AAR.
 An app does not build when its `flutter_application` has another mode than the app around it, as with a
 transition of your own around the `flutter_application` alone. Before, it built and could not start.
 
-With `--@rules_flutter//flutter:fastbuild_mode=debug`, `flutter_dist`, `flutter_desktop_export` and
-`flutter_symbols_upload` refuse an app that was built without `-c`, and an app for a real iPhone does not
-build without it.
+`flutter_dist`, `flutter_desktop_export` and `flutter_symbols_upload` refuse a debug app that was built without
+`-c`. With `-c dbg` they take it.
 
 A Linux `flutter_integration_test` with `profile = True` is now a profile app under every `-c`. Before, only its
 program was: the engine followed the build, and with `-c dbg` the test did not compile. `//...` therefore

@@ -117,7 +117,7 @@ def flutter_web_app(
             `source_maps` and `js_fallback`. Note this macro always compiles
             with dart2wasm, so `minify_wasm`, `optimization_level_wasm`,
             `strip_wasm` and `js_fallback` are live here while a
-            `compiler = "dart2js"` bundle refuses them. A debug (`-c dbg`)
+            `compiler = "dart2js"` bundle refuses them. A debug
             build skips the dart2js fallback by default, as
             `flutter run -d chrome --wasm` does; `js_fallback = "true"` keeps
             it.

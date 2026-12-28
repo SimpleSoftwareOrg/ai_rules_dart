@@ -428,7 +428,10 @@ def _test_shares_modules_impl(ctx):
     asserts.equals(env, [], [k for k in test_defined.kmods if k in test_fast.kmods], "test with defines isolates module_deps")
     return analysistest.end(env)
 
-_test_shares_modules_test = analysistest.make(_test_shares_modules_impl)
+_test_shares_modules_test = analysistest.make(
+    _test_shares_modules_impl,
+    config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
+)
 
 _APPLE_PLATFORMS = {
     "ios": struct(platform = "@apple_support//platforms:ios_arm64", cpu = "ios_arm64", platform_type = "ios", split_cpu = "arm64", min_os = "15.0"),

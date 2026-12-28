@@ -116,6 +116,7 @@ def _failure_test(name, fixture, impl):
         impl = impl,
         expect_failure = True,
         attr_values = {"size": "small"},
+        config_settings = {"//command_line_option:compilation_mode": "opt"},
     )
 
 def aot_guards_test_suite(name):
@@ -157,4 +158,5 @@ def aot_guards_test_suite(name):
         target = ":_guards_dwarf_target",
         impl = _dwarf_argv_impl,
         attr_values = {"size": "small"},
+        config_settings = {"//command_line_option:compilation_mode": "opt"},
     )

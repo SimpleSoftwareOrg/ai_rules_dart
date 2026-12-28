@@ -5,7 +5,7 @@
 /// the Mac) and `libsqlite3.dylib` (rules_dart's replacement of sqlite3's
 /// hook) are in Contents/Frameworks, objective_c's with the install name
 /// `@rpath/objective_c.dylib`, and `codesign --verify --deep --strict`
-/// accepts the app.
+/// accepts the app, though its name has an accent (#1817).
 ///
 /// The run: the app's binary is launched directly and must print
 /// `macos_example_hooks sqlite=HELLO objc=hello`: both libraries loaded and
@@ -13,7 +13,7 @@
 /// (the macro's Release.entitlements), so its temporary directory is its
 /// container's, whatever TMPDIR says. It needs a GUI session, so it is
 /// `manual` and `exclusive`; the macOS CI leg runs it by name. Run:
-///   bazel test :verify_macos_hooks_app_test --test_tag_filters= \
+///   bazel test -c opt :verify_macos_hooks_app_test --test_tag_filters= \
 ///     --strategy=TestRunner=standalone
 library;
 
@@ -26,7 +26,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-const _bundleName = 'Hooks App';
+const _bundleName = 'Café Hooks';
 const _expected = 'macos_example_hooks sqlite=HELLO objc=hello';
 const _timeout = Duration(seconds: 30);
 
@@ -88,9 +88,16 @@ Future<void> main() async {
     } else {
       fail('codesign --verify --deep --strict: ${codesign.stderr}');
     }
+    // A release step says so: without its `-c opt` it gets a debug one.
+    final isDebug = Directory(appPath)
+        .listSync(recursive: true, followLinks: false)
+        .any((entity) => entity.path.endsWith('/kernel_blob.bin'));
+    if (isDebug && Platform.environment['EXPECTED_MODE'] == 'release') {
+      fail('this step wants the release, but the app is a debug one');
+    }
     if (failed) exit(1);
 
-    final binary = '$appPath/Contents/MacOS/$_bundleName';
+    final binary = '$appPath/Contents/MacOS/Runner';
     print('Launching $binary ...');
     app = await Process.start(binary, const []);
     final line = Completer<String>();

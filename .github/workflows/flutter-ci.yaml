@@ -415,6 +415,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -699,6 +701,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -855,6 +859,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1177,6 +1183,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1406,6 +1414,8 @@ jobs:
             # One emulator at a time (the workspace's .bazelrc allows two);
             # the user rc is read after it.
             test --local_test_jobs=1
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1576,6 +1586,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1648,6 +1660,9 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      # Without the retrying `bazel` on PATH: this job stops the Bazel commands that it starts.
+      - name: Make repository fetches resilient
+        run: GITHUB_PATH= ../.github/scripts/ci_fetch_resilience.sh
       - name: Install Xvfb and Linux desktop runtime dependencies
         run: |
           sudo apt-get update -qq
@@ -1687,6 +1702,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -2174,7 +2191,7 @@ jobs:
             "${run[@]}" analyze no_such_directory || rc=$?
             [ "$rc" = 64 ] || { echo "::error::analyze of a missing directory exits $rc with $tree, not 64"; exit 1; }
           done
-      # `bazel test //...` above builds the release app and starts none: a profile app did not compile from
+      # `bazel test //...` above builds one app and starts none: a profile app did not compile from
       # 1.0.0 to 1.7.0, and nothing said so. Each app must show a window (e2e/_windows_test).
       - name: The debug, release and profile apps start (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
@@ -2184,7 +2201,7 @@ jobs:
         run: |
           check="$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")"
           failed=""
-          for mode in "-c fastbuild" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
+          for mode in "-c opt" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
             echo "::group::$mode"
             # shellcheck disable=SC2086 # $mode is one or two flags
             { ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build $mode //:app &&
@@ -2261,19 +2278,19 @@ jobs:
       # build run; its Android targets (a debug and a release APK) and the Linux
       # bundle build on Linux in `e2e-linux-android`, and the APK build's JVM
       # does not fit this runner (see the hello_world step above).
-      - name: bazel test //:widget_test //:web (e2e/other_line)
+      - name: bazel test //:widget_test //:web_release (e2e/other_line)
         if: ${{ !cancelled() && matrix.leg == 'other_line' }}
         working-directory: rules_flutter/e2e/other_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), the same two targets.
-      - name: bazel test //:widget_test //:web (e2e/oldest_line)
+      - name: bazel test //:widget_test //:web_release (e2e/oldest_line)
         if: ${{ !cancelled() && matrix.leg == 'oldest_line' }}
         working-directory: rules_flutter/e2e/oldest_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       - name: Report cache sizes
         if: always()
         shell: bash
@@ -2321,6 +2338,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: bazel mod tidy --lockfile_mode=refresh
         if: ${{ !cancelled() }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel mod tidy --lockfile_mode=refresh
@@ -2435,6 +2454,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Verify extracted Flutter README and migration guide workspaces
         run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
   # Copy examples/flutter_app outside the repo and build/test it against the checked-out rules_flutter and rules_dart.
@@ -2462,6 +2483,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Test and build standalone copy of examples/flutter_app
         working-directory: examples/flutter_app
         shell: bash

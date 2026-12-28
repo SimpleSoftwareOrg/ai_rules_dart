@@ -32,5 +32,10 @@ void main() {
       const Text('clean', textDirection: TextDirection.ltr),
     );
     expect(find.text('clean'), findsOneWidget);
+
+    // Dart 3.7 and later refuse to read `_`: this file keeps the version of the pubspec.
+    const _ = 1;
+    // ignore: no_wildcard_variable_uses
+    expect(_, 1);
   });
 }

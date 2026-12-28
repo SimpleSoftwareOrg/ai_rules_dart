@@ -1,0 +1,79 @@
+"""A package in two targets: `main` over its `package_part`, and the ways to get it wrong."""
+
+load("//flutter:defs.bzl", "flutter_library")
+
+package(default_visibility = ["//flutter/tests:__subpackages__"])
+
+flutter_library(
+    name = "base",
+    package_name = "part_fixture",
+    srcs = ["lib/base.dart"],
+    language_version = "3.10",
+    tags = ["manual"],
+)
+
+flutter_library(
+    name = "base_older",
+    package_name = "part_fixture",
+    srcs = ["lib/base.dart"],
+    language_version = "3.9",
+    tags = ["manual"],
+)
+
+[
+    flutter_library(
+        name = name,
+        package_name = "part_fixture",
+        srcs = srcs,
+        language_version = "3.10",
+        package_part = part,
+        tags = ["manual"],
+        deps = deps,
+    )
+    for name, srcs, part, deps in [
+        (
+            "main",
+            ["lib/main.dart"],
+            ":base",
+            [":base"],
+        ),
+        (
+            "two_owners",
+            ["lib/main.dart"],
+            None,
+            [":base"],
+        ),
+        (
+            "lists_a_file_twice",
+            [
+                "lib/base.dart",
+                "lib/main.dart",
+            ],
+            ":base",
+            [":base"],
+        ),
+        (
+            "not_a_dependency",
+            ["lib/main.dart"],
+            ":base",
+            [],
+        ),
+        (
+            "another_version",
+            ["lib/main.dart"],
+            ":base_older",
+            [":base_older"],
+        ),
+        (
+            "another_bazel_package",
+            ["lib/main.dart"],
+            "//flutter/tests/library_pubspec_fixture:implicit",
+            ["//flutter/tests/library_pubspec_fixture:implicit"],
+        ),
+    ]
+]
+
+exports_files(
+    ["BUILD.bazel"],
+    visibility = ["//flutter/tests:__pkg__"],
+)

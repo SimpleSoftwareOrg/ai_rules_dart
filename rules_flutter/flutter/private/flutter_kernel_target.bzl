@@ -41,7 +41,7 @@ flutter_kernel_target = rule(
             cfg = debug_defines_transition,
         ),
         "aot": attr.bool(
-            doc = "If True, compile for AOT (--aot --tfa). Automatically True in opt/fastbuild mode.",
+            doc = "If True, compile for AOT (--aot --tfa). Automatically True in a release or profile build.",
             default = False,
         ),
     } | MODULAR_KERNEL_ATTRS,

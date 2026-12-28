@@ -136,6 +136,9 @@ InitPlan buildInitPlan(ProjectLayout layout) {
         '# Windows only: lets Bazel create real symlinks instead of copies.\n'
         'startup --windows_enable_symlinks\n'
         '\n'
+        '# A build without -c is a debug build. To ship the app, add -c opt.\n'
+        'common --@rules_flutter//flutter:fastbuild_mode=debug\n'
+        '\n'
         '# Optional local overrides (ignored if missing).\n'
         'try-import %workspace%/.bazelrc.user\n',
     requiredLines: const <String>['startup --windows_enable_symlinks'],

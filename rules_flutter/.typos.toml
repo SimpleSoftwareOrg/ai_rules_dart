@@ -7,6 +7,8 @@ extend-ignore-re = [
   "\\b[0-9a-f]{7,40}\\b",
   # A line that misspells on purpose, e.g. a test that feeds in a typo.
   "(?Rm)^.*//\\s*typos:ignore-line$",
+  # Rows of code points and ranges of them, such as `5b9-5ba 5bb 5bc`.
+  "\"[0-9a-f]{2,5}(?:[- ][0-9a-f]{2,5})+\"",
   # An API key's shape in a fixture (google-services.json): a placeholder cut
   # off at a fixed length, not prose.
   "AIzaSy[A-Za-z0-9_-]+",

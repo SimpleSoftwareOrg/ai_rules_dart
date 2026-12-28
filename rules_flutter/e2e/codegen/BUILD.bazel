@@ -17,6 +17,7 @@ load(
 )
 load("@rules_flutter//flutter:web.bzl", "flutter_web_bundle")
 load(":dev_files_probe.bzl", "dev_files_probe")
+load(":release_build.bzl", "release_build")
 
 # The generators this package runs through `run_binary`. Each is a `dart_binary`
 # over `tools/<name>.dart` (see the comprehension near the end of this file),
@@ -566,6 +567,13 @@ dev_files_probe(
     tags = ["manual"],
 )
 
+# The release bundle: one folder, which the test below reads.
+release_build(
+    name = "release_web_app",
+    tags = ["manual"],
+    targets = [":web_app"],
+)
+
 dart_test(
     name = "web_dev_package_config_test",
     size = "small",
@@ -573,13 +581,13 @@ dart_test(
         "pubspec.yaml",
         ":app_default_pub_dev_files",
         ":app_dev_files",
-        ":web_app",
+        ":release_web_app",
         ":web_app_dev_files",
     ],
     env = {
         "APP_DEFAULT_PUB_DEV_FILES": "$(rlocationpaths :app_default_pub_dev_files)",
         "APP_DEV_FILES": "$(rlocationpaths :app_dev_files)",
-        "WEB_APP": "$(rlocationpath :web_app)",
+        "WEB_APP": "$(rlocationpath :release_web_app)",
         "WEB_DEV_FILES": "$(rlocationpaths :web_app_dev_files)",
     },
     main = "test/web_dev_package_config_test.dart",

@@ -158,8 +158,8 @@ _web_no_module_aspect_dbg_test = analysistest.make(
 #
 # These read the actual dart2wasm/dart2js command lines and declared outputs
 # of fixture targets, in a pinned compilation mode, so that the defines a web
-# build carries per mode — and the `-c dbg` dev-loop contract (dev config +
-# DDC side-files) — are asserted where they live rather than inferred.
+# build carries per mode, and the one output folder, are asserted where they
+# live rather than inferred.
 
 def _action(env, mnemonic):
     """The single action with `mnemonic` on the target under test."""
@@ -291,17 +291,8 @@ def _dbg_web_defines_test_impl(ctx):
     _assert_optimization_level(env, _action(env, "FlutterDart2Wasm"), 0)
     _assert_optimization_level(env, _action(env, "FlutterDart2JS"), 1)
 
-    # The dbg outputs still carry the DDC side-files.
-    basenames = _default_basenames(env)
-    for expected in [
-        "_web_js_fallback_fixture_ddc_outline.dill",
-        "_web_js_fallback_fixture_ddc_libraries.json",
-        "_web_js_fallback_fixture_ddc_dart_sdk.js",
-        "_web_js_fallback_fixture_ddc_module_loader.js",
-        "_web_js_fallback_fixture_ddc_stack_trace_mapper.js",
-        "_web_js_fallback_fixture_dev_flutter_bootstrap.js",
-    ]:
-        asserts.true(env, expected in basenames, "%s missing from dbg outputs: %s" % (expected, basenames))
+    # The folder alone, as in a release: `$(rootpath :web)` takes one output.
+    asserts.equals(env, ["_web_js_fallback_fixture_web"], _default_basenames(env))
     return analysistest.end(env)
 
 _dbg_web_defines_test = analysistest.make(
@@ -463,13 +454,7 @@ def _profile_web_defines_test_impl(ctx):
     _assert_optimization_level(env, _action(env, "FlutterDart2Wasm"), 2)
     _assert_optimization_level(env, _action(env, "FlutterDart2JS"), 4)
 
-    # A profile build is not a dev-loop build: nothing may serve it as one.
-    for basename in _default_basenames(env):
-        asserts.false(
-            env,
-            "dev_config" in basename or "_ddc_" in basename,
-            "dev-loop file %s leaked into a profile build" % basename,
-        )
+    asserts.equals(env, 1, len(_default_basenames(env)))
     return analysistest.end(env)
 
 _profile_web_defines_test = analysistest.make(
@@ -514,14 +499,7 @@ def _opt_web_defines_test_impl(ctx):
     _assert_optimization_level(env, _action(env, "FlutterDart2Wasm"), 2)
     _assert_optimization_level(env, _action(env, "FlutterDart2JS"), 4)
 
-    # Release output is the bundle directory alone — none of the dev-loop
-    # side-files may leak into it.
-    for basename in _default_basenames(env):
-        asserts.false(
-            env,
-            "dev_config" in basename or "_ddc_" in basename,
-            "dev-loop file %s leaked into release outputs" % basename,
-        )
+    asserts.equals(env, 1, len(_default_basenames(env)))
 
     # A release web bundle with no fonts and no language experiments skips the
     # redundant icon tree-shaking kernel compile.
@@ -577,6 +555,7 @@ _fastbuild_web_defines_test = analysistest.make(
     _fastbuild_web_defines_test_impl,
     config_settings = {
         "//command_line_option:compilation_mode": "fastbuild",
+        str(Label("//flutter:fastbuild_mode")): "release",
         str(Label("//flutter:profile")): False,
     },
 )
@@ -775,6 +754,7 @@ _js_flags_test = analysistest.make(
         "expect_not_js": attr.string_list(mandatory = True),
         "expect_not_wasm": attr.string_list(mandatory = True),
     },
+    config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
 )
 
 def _experiments_test_impl(ctx):
@@ -944,7 +924,10 @@ def _no_dump_info_test_impl(ctx):
     )
     return analysistest.end(env)
 
-_no_dump_info_test = analysistest.make(_no_dump_info_test_impl)
+_no_dump_info_test = analysistest.make(
+    _no_dump_info_test_impl,
+    config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
+)
 
 def _no_strip_release_test_impl(ctx):
     """`strip_wasm = False` reaches the one mode that would have stripped.

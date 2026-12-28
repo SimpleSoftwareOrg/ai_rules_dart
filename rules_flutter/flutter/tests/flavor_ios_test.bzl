@@ -272,6 +272,7 @@ def _cfg(platform, compilation_mode, profile):
         "//command_line_option:extra_execution_platforms": _MACOS_EXEC,
         "//command_line_option:platforms": platform,
         "//command_line_option:xcode_version_config": _FAKE_XCODE,
+        str(Label("//flutter:fastbuild_mode")): "release",
         str(Label("//flutter:profile")): profile,
     }
 

@@ -5,6 +5,7 @@ through the same binding and harness-URL substitutions. They live here so the
 per-platform rule files and the iOS bootstrap rule load one definition.
 """
 
+load("//flutter/private:constants.bzl", "GENERATED_DART_VERSION")
 load(
     "//flutter/private:integration_test_bootstrap_snippets.bzl",
     "LINUX_HARNESS_URL_PROLOGUE",
@@ -176,6 +177,7 @@ def _bootstrap_substitutions(test_import, has_integration_test, harness_url_prol
 
     binding = integration_test_binding_substitutions(has_integration_test)
     substitutions = {
+        "{dart_version}": GENERATED_DART_VERSION,
         "{binding_import}": binding.import_stmt,
         "{binding_decl}": binding.decl,
         "{binding_init}": binding.init,

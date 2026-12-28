@@ -10,6 +10,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterBundleInfo")
 load("//flutter:windows.bzl", "flutter_windows_app", "flutter_windows_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:desktop_symbols.bzl", "declare_desktop_app_symbols")
+load(":release_target.bzl", "release_target")
 
 visibility(["//flutter/tests/..."])
 
@@ -228,6 +229,7 @@ def _manual_tag_test_impl(ctx):
 
 _manual_tag_test = analysistest.make(
     _manual_tag_test_impl,
+    config_settings = _LINUX_X64_OPT_SETTINGS,
     attrs = {"actual_tags": attr.string_list()},
 )
 
@@ -522,10 +524,16 @@ def desktop_symbols_test_suite(name):
     )
     tests.append(name + "_windows_declare_keeps_manual_tag")
 
+    release_symbols = name + "_linux_release_symbols"
+    release_target(
+        name = release_symbols,
+        tags = ["manual"],
+        target = ":" + name + "_linux_bundle_rel_symbols",
+    )
     build_test(
         name = name + "_linux_symbols_build_test",
         size = "small",
-        targets = [":" + name + "_linux_bundle_rel_symbols"],
+        targets = [release_symbols],
         target_compatible_with = HOST_COMPATIBLE,
     )
     tests.append(name + "_linux_symbols_build_test")
@@ -534,11 +542,11 @@ def desktop_symbols_test_suite(name):
         name = name + "_action_execution_test",
         size = "small",
         data = [
-            ":" + name + "_linux_bundle_rel_symbols",
+            release_symbols,
             "//flutter/private/tools:apple_symbols",
         ],
         env = {
-            "LINUX_RELEASE_SYMBOLS": "$(rlocationpaths :" + name + "_linux_bundle_rel_symbols)",
+            "LINUX_RELEASE_SYMBOLS": "$(rlocationpaths " + release_symbols + ")",
             "SYMBOLS_TOOL": "$(rlocationpath //flutter/private/tools:apple_symbols)",
         },
         main = "desktop_symbols_action_test.dart",

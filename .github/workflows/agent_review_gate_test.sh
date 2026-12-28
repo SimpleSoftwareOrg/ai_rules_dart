@@ -19,6 +19,7 @@ path="${2%%\?*}"
 program="."
 [ "${3:-}" != --jq ] || program="$4"
 file="$FAKE_DIR/api/$(tr '/' '_' <<<"$path")"
+if [ -f "$file.once" ]; then rm "$file.once"; echo '{"message":"Bad Gateway"}'; echo "gh: HTTP 502" >&2; exit 1; fi
 [ -f "$file" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 jq -r "$program" "$file"
 [ ! -f "$file.next" ] || mv "$file.next" "$file"
@@ -312,6 +313,12 @@ PATH="$work/bin:$PATH" FAKE_DIR="$work" GH_TOKEN=x REPO="$REPO" BASE_SHA="$BASE"
 PATH="$work/bin:$PATH" FAKE_DIR="$work" GH_TOKEN=x REPO="$REPO" BASE_SHA="" HEAD_SHA="$M1" BASE_REF=refs/heads/main \
   HEAD_REF="refs/heads/gh-readonly-queue/main/pr-7-$BASE" bash "$work/gate.sh" >"$work/out" 2>&1 && bad "no base commit passes" || PASS=$((PASS + 1))
 gate fail "the head is the base: no pull request" "$BASE" 7
+# Every read may fail once: the error's body on stdout is not taken for the answer.
+reset; merge "$M1" "$BASE" "$H1"; pr 7 "$H1"; review "$H1" "success github-actions[bot] $RUNS/41"
+run 41 agent-review.yaml title="agent review PR#7 $H1"
+for f in "$work/api/"*; do touch "$f.once"; done
+gate pass "each read fails once" "$M1" 7
+[ -z "$(find "$work/api" -name '*.once')" ] || bad "a read was not tried"
 reset
 prev="$BASE"
 for k in $(seq 1 51); do m="$(sha $((100 + k)))"; h="$(sha $((300 + k)))"; merge "$m" "$prev" "$h"; pr "$k" "$h"; review "$h" success; prev="$m"; done

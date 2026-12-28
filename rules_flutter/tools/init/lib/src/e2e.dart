@@ -1203,8 +1203,8 @@ Future<void> _checkIdeFindsApps(
 }
 
 /// In a project whose BUILD file has Gazelle but no Flutter target, the printed
-/// snippet and the next commands give a package that loads, with one tagged
-/// `flutter_application`.
+/// snippet and the next commands give a package that loads, with a
+/// `flutter_application` that has no `manual` tag.
 Future<void> _checkExistingBuildFile(
   InitE2eOptions options, {
   required String projectDir,
@@ -1243,7 +1243,7 @@ Future<void> _checkExistingBuildFile(
     'query',
     r'attr(tags, "\bmanual\b", kind("flutter_application", //...))',
   ]);
-  if (apps.trim() != '//:${options.projectName}_application') {
+  if (apps.trim().isNotEmpty) {
     throw InitE2eException('the tagged flutter_application targets are: $apps');
   }
 }
@@ -1600,9 +1600,10 @@ Future<int> runInitE2e(
         'second init failed (exit ${secondResult.exitCode})',
       );
     }
+    // Without Bazel's own links: they follow the last build's `-c`, which was `opt` for the release builds above.
     final ProcessResult statusResult = await _capture(
       'git',
-      <String>['status', '--porcelain'],
+      <String>['status', '--porcelain', '--', '.', ':(exclude)bazel-*'],
       workingDirectory: projectDir,
       environment: gitEnv,
     );

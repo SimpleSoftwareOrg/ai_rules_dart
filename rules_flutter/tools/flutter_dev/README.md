@@ -216,6 +216,7 @@ simulator runs the old app, its native code included. A run makes the copy afres
 did not change keeps its date, and the app's data on the device stays. Each session has its own copy,
 and a run removes the copies of sessions that have ended. A change of a file's mode alone (its size and
 content the same) is not installed.
+The copy is named after the app's program, by which the stock tool finds the app's lines in the log.
 
 ## Driving the app from a script
 

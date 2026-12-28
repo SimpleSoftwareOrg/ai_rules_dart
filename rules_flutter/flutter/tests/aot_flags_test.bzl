@@ -317,6 +317,7 @@ def _make_platform_outputs_test(platform_label, extra_config = {}):
 
 _FASTBUILD = {
     "//command_line_option:compilation_mode": "fastbuild",
+    str(Label("//flutter:fastbuild_mode")): "release",
     str(Label("//flutter:profile")): False,
 }
 
@@ -487,34 +488,42 @@ _application_obfuscate_strips_test = analysistest.make(
 _refuse_write_profile_test = analysistest.make(
     _refuse_write_profile_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _refuse_unknown_test = analysistest.make(
     _refuse_unknown_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _refuse_obfuscation_map_test = analysistest.make(
     _refuse_obfuscation_map_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _refuse_debugging_info_test = analysistest.make(
     _refuse_debugging_info_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _refuse_snapshot_kind_test = analysistest.make(
     _refuse_snapshot_kind_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _refuse_no_strip_obfuscate_test = analysistest.make(
     _refuse_no_strip_obfuscate_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _refuse_no_obfuscate_test = analysistest.make(
     _refuse_no_obfuscate_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _refuse_no_dwarf_test = analysistest.make(
     _refuse_no_dwarf_test_impl,
     expect_failure = True,
+    config_settings = _FASTBUILD,
 )
 _no_obfuscate_accepted_test = analysistest.make(
     _no_obfuscate_accepted_test_impl,

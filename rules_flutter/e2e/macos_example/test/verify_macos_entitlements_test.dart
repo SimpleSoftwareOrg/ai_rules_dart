@@ -12,10 +12,9 @@
 ///
 /// `:app` therefore declares what it needs through
 /// `flutter_macos_app(additional_entitlements = [...])`, which merges into
-/// whichever base the mode selected. Bazel's default `fastbuild` is *not*
-/// `-c dbg`, so the bundle this test reads carries the **release**
-/// entitlements: finding the network keys in it proves the additions
-/// survived into the release arm.
+/// whichever base the mode selected. This test reads a release build
+/// (`:app_opt`): finding the network keys in it proves the additions survived
+/// into the release arm.
 library;
 
 // This script's diagnostics are its product: it reports what it found in

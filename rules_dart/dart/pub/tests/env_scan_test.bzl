@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//dart/private:build_settings.bzl", "merge_env_keys")
-load("//dart/pub/private:env_scan.bzl", "dep_env_bzl_label", "dep_env_bzl_labels", "make_spoke_env_keys_bzl", "scan_dart_env_keys")
+load("//dart/pub/private:env_scan.bzl", "dep_env_bzl_label", "dep_env_bzl_labels", "make_spoke_env_keys_bzl", "merge_file_env_keys", "needs_other_files", "scan_dart_env_keys", "scan_lib_env_files", "scan_lib_env_keys")
 load("//dart/tests:small_suite.bzl", "small_unittest_suite")
 
 def _literal_reads_test(ctx):
@@ -106,6 +106,85 @@ def _merge_and_spoke_bzl_test(ctx):
     )
     return unittest.end(env)
 
+def _entry(path, children):
+    return struct(
+        basename = path.split("/")[-1],
+        exists = True,
+        is_dir = children != None,
+        path = path,
+        readdir = lambda: children,
+    )
+
+def _fake_repository(files):
+    """A repository context whose files are `files`, a dict from path to text."""
+    children = {}
+    for f in files:
+        parts = f.split("/")
+        for i in range(1, len(parts)):
+            children.setdefault("/".join(parts[:i]), {})["/".join(parts[:i + 1])] = True
+    entries = {f: _entry(f, None) for f in files}
+    for folder in sorted(children, key = lambda path: -path.count("/")):
+        entries[folder] = _entry(folder, [entries[path] for path in children[folder]])
+    return struct(
+        path = lambda path: entries.get(path, struct(exists = False)),
+        read = lambda entry, watch: files[entry.path],
+    )
+
+def _keys_of_each_file_test(ctx):
+    env = unittest.begin(ctx)
+    ctx_of_repository = _fake_repository({
+        "lib/a.dart": "const a = String.fromEnvironment('A');",
+        "lib/none.dart": "const n = 1;",
+        "lib/notes.txt": "String.fromEnvironment('TEXT')",
+        "lib/src/deep/b.dart": "const b = [int.fromEnvironment('B'), bool.hasEnvironment('A')];",
+        "member/lib/c.dart": "String f(String k) => String.fromEnvironment(k);",
+        "test/d.dart": "const d = String.fromEnvironment('D');",
+    })
+    files = scan_lib_env_files(ctx_of_repository)
+    asserts.equals(env, {"lib/a.dart": ["A"], "lib/src/deep/b.dart": ["A", "B"]}, files)
+    asserts.equals(env, ["A", "B"], merge_file_env_keys(files))
+    asserts.equals(env, ["A", "B"], scan_lib_env_keys(ctx_of_repository))
+    asserts.equals(env, {"lib/c.dart": ["*"]}, scan_lib_env_files(ctx_of_repository, root = "member"))
+    asserts.equals(env, ["*"], scan_lib_env_keys(ctx_of_repository, root = "member"))
+    asserts.equals(env, {}, scan_lib_env_files(ctx_of_repository, root = "missing"))
+    asserts.equals(env, [], scan_lib_env_keys(ctx_of_repository, root = "missing"))
+    asserts.equals(env, ["*"], merge_file_env_keys({"lib/a.dart": ["A"], "lib/b.dart": ["*"]}))
+    return unittest.end(env)
+
+def _needs_other_files_test(ctx):
+    env = unittest.begin(ctx)
+    for alone in [
+        "",
+        "// only a comment",
+        "const a = 1;",
+        "// import 'x.dart';\n/* export 'y.dart'; */\nconst a = 1;",
+        "/// Docs.\nlibrary;\n\n/// More.\nconst a = 1;",
+        "library a.b;\nclass A {}",
+        "const important = 1;",
+        "libraryOf() => 1;",
+        "const s = 'import';\nconst t = \"part 'x.dart';\";",
+    ]:
+        asserts.false(env, needs_other_files(alone), alone)
+    for needy in [
+        "import 'x.dart';",
+        "import'x.dart';",
+        "// Copyright\n\nimport 'x.dart';\nconst a = 1;",
+        "/* a /* b */ c */ export 'x.dart';",
+        "library;import 'x.dart';",
+        "library a;\n// why\npart 'a.g.dart';",
+        "part of 'a.dart';\nconst a = 1;",
+        "augment library 'a.dart';",
+        "@Deprecated('x')\nimport 'x.dart';",
+        "library a;\n@pragma('x')\nimport 'x.dart';",
+        "library a /* ; */;\nimport 'x.dart';",
+        "library a",
+        "#!/usr/bin/env dart\nimport 'x.dart';",
+    ]:
+        asserts.true(env, needs_other_files(needy), needy)
+    return unittest.end(env)
+
+keys_of_each_file_test = unittest.make(_keys_of_each_file_test)
+needs_other_files_test = unittest.make(_needs_other_files_test)
 literal_reads_test = unittest.make(_literal_reads_test)
 comments_and_strings_test = unittest.make(_comments_and_strings_test)
 wildcard_fallback_test = unittest.make(_wildcard_fallback_test)
@@ -123,4 +202,6 @@ def env_scan_test_suite(name):
         comments_and_strings_test,
         wildcard_fallback_test,
         merge_and_spoke_bzl_test,
+        keys_of_each_file_test,
+        needs_other_files_test,
     )

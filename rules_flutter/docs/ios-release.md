@@ -12,6 +12,9 @@ Connect.
 > identity (`"-"`) and a placeholder profile and verifies its bundle layout,
 > dSYMs, and `Info.plist` version.
 
+Every command on this page has `-c opt`. Without `-c` a Flutter app is a debug build, and a build for a device then
+stops with an error.
+
 ## 1. Configure the app target
 
 A store build reads the version, bundle identifier, app icons, device

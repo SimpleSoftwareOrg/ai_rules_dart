@@ -24,6 +24,10 @@ done
 case "$path" in
   "") ;;
   */jobs\?*) jq -r "$filter" "$FAKE_DIR/jobs" ;;
+  */check-runs/*/annotations*)
+    path="${path#*/check-runs/}"
+    [ -f "$FAKE_DIR/notes.${path%%/*}" ] || { echo '{"message": "Not Found"}'; exit 1; }
+    jq -r "$filter" "$FAKE_DIR/notes.${path%%/*}" ;;
   */issues\?state=open*) jq -r "$filter" "$FAKE_DIR/issues" ;;
   *) echo "fake gh: unexpected $path" >&2; exit 2 ;;
 esac
@@ -42,7 +46,7 @@ lacks() { ! grep -Fq -- "$1" "$2"; }
 sed -n '/^        run: |$/,$p' "$workflow" | sed '1d; s/^          //' >"$work/step.sh"
 check "the step is found" grep -q "gh issue create" "$work/step.sh"
 
-job() { printf '{"name": "%s", "conclusion": "%s", "html_url": "https://x/%s"}' "$1" "$2" "${3:-1}"; }
+job() { printf '{"name": "%s", "conclusion": "%s", "id": %s, "html_url": "https://x/%s"}' "$1" "$2" "${3:-1}" "${3:-1}"; }
 run() { # <jobs, comma separated> <open issues, comma separated>
   rm -f "$work/calls" "$work/body"
   touch "$work/calls" "$work/body"
@@ -66,6 +70,14 @@ check "and the one that ran out of time" grep -Fq "test-macos (shard 1)" "$work/
 check "not the conclusion" lacks "Conclusion" "$work/body"
 check "not a green job" lacks "coverage" "$work/body"
 
+echo '[{"message": null}, {"message": "Process completed with exit code 1."}]' >"$work/notes.7"
+echo '[{"message": "The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error."}]' >"$work/notes.8"
+echo '[{"message": "fetch failed on a network error ('"'Connect timed out'"'): running again, attempt 2 of 2"}]' >"$work/notes.9"
+run "$leg, $(job lost failure 8), $(job net failure 9), $(job unread failure 6)" ""
+check "a real fault has no hint" grep -Fxq -- "- [macOS core (toolchains)](https://x/7)" "$work/body"
+check "a lost machine is named" grep -Fq -- "- [lost](https://x/8): the machine was lost. Often not the change, but a job that uses up the memory looks the same." "$work/body"
+check "a network error too" grep -Fq -- "- [net](https://x/9): a download met a network error" "$work/body"
+check "a job without readable annotations stays in the list" grep -Fxq -- "- [unread](https://x/6)" "$work/body"
 run "$leg" "$other, $ours"
 check "the next red run comments on that issue" grep -Fxq "comment 42" "$work/calls"
 check "and opens none" lacks create "$work/calls"

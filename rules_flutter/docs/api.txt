@@ -198,6 +198,7 @@
 @rules_flutter//flutter:defs.bzl flutter_library kwarg language_version STRING default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg link_hook LABEL default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg package_name STRING default=(none)
+@rules_flutter//flutter:defs.bzl flutter_library kwarg package_part LABEL default=(none) [experimental]
 @rules_flutter//flutter:defs.bzl flutter_library kwarg resources LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_library kwarg srcs LABEL_LIST mandatory
 @rules_flutter//flutter:defs.bzl flutter_library kwarg version STRING default=(none)
@@ -1209,6 +1210,7 @@ flag @rules_flutter//flutter:build_name string_flag default=""
 flag @rules_flutter//flutter:build_number string_flag default=""
 flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
 flag @rules_flutter//flutter:embed_sources bool_flag default=True
+flag @rules_flutter//flutter:embed_test_sources bool_flag default=False [experimental]
 flag @rules_flutter//flutter:extra_dart_defines dart_defines_flag default=[]
 flag @rules_flutter//flutter:fastbuild_mode string_flag default=""
 flag @rules_flutter//flutter:flutter_test_part bool_flag default=True
