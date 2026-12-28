@@ -20,7 +20,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "BIG_MODULE_MIN_SOURCES", "KEEP_MODULE_MIN_SOURCES")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME")
-load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "direct_dep_root_files", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "module_pack_use", "publish_outline")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "closed_dep_outline_inputs", "closed_dep_static_outlines", "direct_dep_root_files", "flutter_kernel_module_action", "flutter_kernel_module_aspect", "module_pack_use", "module_text_use", "publish_outline")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -1192,6 +1192,18 @@ def _module_pack_use_test_impl(ctx):
 
 _module_pack_use_test = unittest.make(_module_pack_use_test_impl)
 
+def _module_text_use_test_impl(ctx):
+    """A module compiler that writes the source text apart never embeds it; an older one embeds it; neither does it unasked."""
+    env = unittest.begin(ctx)
+    for tools in [struct(texts = False), struct()]:
+        asserts.equals(env, struct(embed = True, apart = False), module_text_use(True, tools))
+        asserts.equals(env, struct(embed = False, apart = False), module_text_use(False, tools))
+    asserts.equals(env, struct(embed = False, apart = True), module_text_use(True, struct(texts = True)))
+    asserts.equals(env, struct(embed = False, apart = False), module_text_use(False, struct(texts = True)))
+    return unittest.end(env)
+
+_module_text_use_test = unittest.make(_module_text_use_test_impl)
+
 def _module_pack_action_test_impl(ctx):
     """A pack adds one argument and one input, a pack to write one argument and one output; without either the action is as before."""
     env = unittest.begin(ctx)
@@ -1243,6 +1255,7 @@ def unused_inputs_test_suite(name):
         _closure_root_args_test,
         _closure_root_facade_anchors_test,
         _module_pack_use_test,
+        _module_text_use_test,
         _module_pack_action_test,
     )
     _entry_unused_inputs_test(

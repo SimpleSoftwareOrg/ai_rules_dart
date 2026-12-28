@@ -23,6 +23,9 @@
 //    the directory on each request, so per-component files cost an edit more
 //    than the kernel it changed. An entry's module is one kernel, `entry.dill`,
 //    which keeps its source text.
+//  * the source text (`--output-texts`, one file; see `lib/kernel_text.dart`),
+//    which `kernel_link` puts into the kernels of a program that a debugger
+//    attaches to.
 //  * the outline (`--output-outline`, a directory): `outline.dill`, the same
 //    libraries without executable code (see `module_outline.dart`), which is
 //    what a dependant compiles against; the sources this module left out,
@@ -180,6 +183,7 @@ import 'module_env.dart';
 import 'module_groups.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
+import 'lib/kernel_text.dart';
 import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
 import 'package_config.dart' show materializePackageConfig;
@@ -266,6 +270,8 @@ class Request {
           trackWidgetCreation = true;
         case '--embed-sources':
           embedSources = true;
+        case '--output-texts':
+          texts = value(++i);
         case '--check-imports':
           checkImports = true;
         case '--target-label':
@@ -541,6 +547,10 @@ class Request {
   /// Whether library modules keep their own files' source text
   /// (`--embed-sources`), instead of writing textless kernels.
   bool embedSources = false;
+
+  /// The file that gets the text of the module's own sources, which its
+  /// kernels do not hold (see `lib/kernel_text.dart`).
+  String? texts;
 
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
@@ -2198,6 +2208,7 @@ class Compiler {
       '--excluded-output',
       '--unused-inputs-list',
       '--output-library-digests',
+      '--output-texts',
     };
     final args = <String>[];
     final pairs = <(String, String)>[];
@@ -5908,6 +5919,26 @@ class Compiler {
         }
       }
       await _writeFiles(files);
+    }
+    if (r.texts case final String path) {
+      final texts = <Uri, Uint8List>{};
+      for (final file in <Uri>{
+        ...ownFiles,
+        // A flavour's own compile of this module may keep a library this one
+        // leaves out, and its kernel takes the text from here.
+        for (final _LeftOut library in leftOut.values) ...library.files,
+      }) {
+        Uint8List? text = component.uriToSource[file]?.source;
+        if (text == null || text.isEmpty) {
+          // Left out, or taken over from the module's last kernels (a seed),
+          // which hold no text: its file has not changed since.
+          final FileSystemEntity entity = fileSystem.entityForUri(file);
+          if (!await entity.exists()) continue;
+          text = await entity.readAsBytes();
+        }
+        if (text.isNotEmpty) texts[file] = text;
+      }
+      writeKernelTexts(path, texts);
     }
     const json = JsonEncoder.withIndent('  ');
     File('$output/index.json').writeAsStringSync(
