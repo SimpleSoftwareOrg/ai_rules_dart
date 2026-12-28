@@ -393,7 +393,7 @@ def flutter_test_group_test_suite(name):
             cmd = "echo 'int %s() => 1;' > $@" % helper,
             tags = ["manual"],
         )
-    for sname in ["ftg_s0", "ftg_s1", "ftg_s2", "ftg_m0", "ftg_m1", "ftg_t0", "ftg_t1", "ftg_t2", "ftg_t3", "ftg_assets_2", "ftg_build_name_a", "ftg_build_name_b"]:
+    for sname in ["ftg_s0", "ftg_s1", "ftg_s2", "ftg_m0", "ftg_m1", "ftg_t0", "ftg_t1", "ftg_t2", "ftg_t3", "ftg_assets_2", "ftg_build_name_a", "ftg_build_name_b", "ftg_language_a", "ftg_language_b"]:
         native.genrule(
             name = sname + "_main",
             outs = [sname + ".dart"],
@@ -413,6 +413,8 @@ def flutter_test_group_test_suite(name):
     member("ftg_assets_2", test_assets = ":ftg_shared_assets_2")
     member("ftg_build_name_a", build_name = "1.0.0")
     member("ftg_build_name_b", build_name = "2.0.0")
+    member("ftg_language_a", language_version = "3.0")
+    member("ftg_language_b", language_version = "3.6")
     member("ftg_s0", srcs = [":ftg_h1_src"])
     member("ftg_s1", srcs = [":ftg_h1_src"])
     member("ftg_s2")
@@ -478,6 +480,13 @@ def flutter_test_group_test_suite(name):
         expected = ["ftg_shared_transitive.flutter_entry.kmod", "ftg_shared_transitive.m0.kmod", "ftg_shared_transitive.m3.kmod"],
         target_compatible_with = _POSIX_ONLY,
     )
+    grp("ftg_language_one_stated", [":ftg_a", ":ftg_language_a"])
+    _group_kmods_test(
+        name = name + "_language_one_stated",
+        target_under_test = ":ftg_language_one_stated",
+        expected = ["ftg_language_one_stated.flutter_entry.kmod", "ftg_language_one_stated.m0.kmod", "ftg_language_one_stated.m1.kmod"],
+        target_compatible_with = _POSIX_ONLY,
+    )
     grp("ftg_group_rf", [":ftg_a", ":ftg_b"], data = [":ftg_rf_target"])
     _group_data_runfiles_test(
         name = name + "_group_data_runfiles",
@@ -497,6 +506,7 @@ def flutter_test_group_test_suite(name):
         ("diff_assets", [":ftg_a", ":ftg_assets"], "set the same `test_assets` target"),
         ("diff_assets_two_shared", [":ftg_assets", ":ftg_assets_2"], "ftg_shared_assets_2"),
         ("diff_assets_build_name", [":ftg_build_name_a", ":ftg_build_name_b"], "`build_name`"),
+        ("diff_language_version", [":ftg_a", ":ftg_language_a", ":ftg_language_b"], "ftg_language_a has the language version 3.0 and"),
         ("diff_project", [":ftg_a", ":ftg_project"], "project directory"),
         ("diff_yaml_mode", [":ftg_a", ":ftg_yaml_mode"], "`dart_test.yaml`"),
         ("diff_yaml_file", [":ftg_a", ":ftg_yaml_file"], "`dart_test.yaml`"),
@@ -516,6 +526,7 @@ def flutter_test_group_test_suite(name):
         ":" + name + "_shared_srcs",
         ":" + name + "_main_in_srcs",
         ":" + name + "_shared_transitive",
+        ":" + name + "_language_one_stated",
         ":" + name + "_group_data_runfiles",
     ]
     for case_name, members, expected in cases:

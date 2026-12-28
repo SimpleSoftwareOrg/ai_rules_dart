@@ -149,9 +149,14 @@ def _merge_packages(ctx, members):
     per_member = []
     merged = []
     by_name = {}
+    member_of_version = {}
     for label, suite in members:
         pkgs = _member_packages(label, suite)
         per_member.append(pkgs)
+
+        # `synthesize_app_package` puts the member's own package last.
+        if pkgs[-1].language_version:
+            member_of_version.setdefault(pkgs[-1].language_version, label)
         for pkg in pkgs:
             if not pkg.package_name:
                 continue
@@ -168,6 +173,12 @@ def _merge_packages(ctx, members):
                     owned.lib_root or ".",
                     pkg.lib_root or ".",
                 ))
+    if len(member_of_version) > 1:
+        (version, label), (other_version, other_label) = member_of_version.items()[:2]
+        fail(("%s: %s has the language version %s and %s has %s, but a group compiles the files its members share once. " +
+              "Set the same `language_version` on both or put them in separate groups. " +
+              "A single file can keep another version with `// @dart = X.Y` as its first line.") %
+             (ctx.label, label, version, other_label, other_version))
     if not kernel_packages_consistent(merged):
         fail("%s: members' package records cannot share one package config" % ctx.label)
     return merged, per_member
