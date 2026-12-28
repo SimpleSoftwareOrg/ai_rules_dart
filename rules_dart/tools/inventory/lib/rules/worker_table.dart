@@ -8,9 +8,11 @@ import 'package:inventory/starlark.dart';
 /// The rule's name in debt files and allow comments.
 const String workerTableRule = 'worker-table';
 
-/// Either is enough for Bazel to use a worker.
+/// Either of the first two is enough for Bazel to use a worker. With the third
+/// it gets requests side by side in a sandbox, and `WorkerSandbox` of
+/// worker_protocol.dart cannot tell when each was sent.
 final RegExp _supportsWorkers = RegExp(
-  '["\']supports-(multiplex-)?workers["\']',
+  '["\']supports-((multiplex-)?workers|multiplex-sandboxing)["\']',
 );
 
 /// Every place outside [table] that has an action run in a worker.

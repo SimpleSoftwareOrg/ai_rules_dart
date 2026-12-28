@@ -3109,13 +3109,8 @@ class UsesM with M {}
             final List<String> args = big('kept', const [], dep);
             final void Function() back = save(dep);
             if (dep != 'out') {
-              // After the request, whenever the worker looks.
-              for (final file in ['index.json', 'outline.dill']) {
-                File('${_ws.path}/$dep/kdep.koutline/$file')
-                    .setLastModifiedSync(
-                      DateTime.now().add(const Duration(hours: 1)),
-                    );
-              }
+              // Long before the worker sees the request, as if it was held up.
+              await Future<void>.delayed(const Duration(milliseconds: 100));
             }
             await worker.request(args, inputs: before);
             back();

@@ -2276,7 +2276,7 @@ void main() {
           (key: referenceSaltPath(raw), abs: p.normalize(p.absolute(raw))),
       ]..sort((a, b) => a.key.compareTo(b.key));
       final lines = <String>[
-        'rules_dart-analysis-cache-4',
+        'rules_dart-analysis-cache-5',
         'sdk\t${referenceSaltPath(sdkPath)}',
         'sdk-summary\t${referenceInputDigest(sdkSummaryPath, inputDigests)}',
         for (final s in summaries)
