@@ -1,0 +1,30 @@
+# Tests with another result in a group than alone, and why that is accepted. Only the run
+# alone finds the first kind: Dart and Flutter cannot reset or show what these files share.
+passes_only_in_group:
+  test/mixed_unit_before_test.dart:
+    why: forgets the binding, which a widget file makes
+    tests: ["plain unit before widget test sees binding and HTTP 400"]
+  test/mixed_unit_after_test.dart:
+    why: forgets the binding, which a widget file makes
+    tests: ["plain unit after widget test sees binding and HTTP 400"]
+  test/plain_needs_binding_test.dart:
+    why: forgets the binding, which a widget file makes
+    tests: ["needs a binding and creates none"]
+  test/services_before_binding_test.dart:
+    why: forgets the binding, which a widget file makes; alone the file does not load
+    tests:
+      - "comes after the first use of services"
+      - "test/services_before_binding_test.dart"
+  test/mock_forgets_test.dart:
+    why: forgets a mock, which an earlier file sets
+    tests: ["needs a mock and sets none"]
+differs_in_group:
+  test/font_load_test.dart:
+    why: refused by name, because Flutter cannot unload a font
+    tests: ["(tearDownAll)"]
+  test/plain_http_a_test.dart:
+    why: the binding of a widget file answers 400
+    tests: ["loopback http returns 200 without widget binding"]
+  test/plain_http_b_test.dart:
+    why: the binding of a widget file answers 400
+    tests: ["no widget binding and no http overrides installed"]

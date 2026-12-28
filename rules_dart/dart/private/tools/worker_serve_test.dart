@@ -262,6 +262,28 @@ void _registerSandboxTests() {
 }
 
 void _registerIdleTests() {
+  test('the environment can only shorten the wait for the idle step', () {
+    Duration delay(String? value, {Duration of = idleCompactDelay}) =>
+        shorterIdleDelay(
+          of,
+          environment: {'RULES_DART_WORKER_IDLE_MS': ?value},
+        );
+    expect(delay('250'), const Duration(milliseconds: 250));
+    for (final String? value in [
+      null,
+      '',
+      'soon',
+      '1.5',
+      '0',
+      '-250',
+      '30000',
+      '60000',
+    ]) {
+      expect(delay(value), idleCompactDelay, reason: '$value');
+    }
+    expect(delay('250', of: Duration.zero), Duration.zero, reason: 'no step');
+  });
+
   test('the idle step runs once per idle spell, never mid-request', () async {
     var idleSteps = 0;
     final release = Completer<void>();

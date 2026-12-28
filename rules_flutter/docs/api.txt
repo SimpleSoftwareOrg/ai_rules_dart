@@ -978,6 +978,7 @@
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field registrant_twins [deprecated]
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field root_anchors
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field test_snapshot
+@rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo field transitive_source_texts
 @rules_flutter//flutter:utils.bzl FlutterKernelModuleInfo provider
 @rules_flutter//flutter:utils.bzl compile_package_config function
 @rules_flutter//flutter:utils.bzl compile_package_config param all_srcs mandatory
@@ -1209,6 +1210,7 @@ flag @rules_flutter//flutter:build_number string_flag default=""
 flag @rules_flutter//flutter:desktop_beta_notice bool_flag default=True
 flag @rules_flutter//flutter:embed_sources bool_flag default=True
 flag @rules_flutter//flutter:extra_dart_defines dart_defines_flag default=[]
+flag @rules_flutter//flutter:fastbuild_mode string_flag default=""
 flag @rules_flutter//flutter:flutter_test_part bool_flag default=True
 flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True

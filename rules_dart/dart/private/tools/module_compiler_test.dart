@@ -16,6 +16,8 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'kernel_link.dart' show KernelLinkCache, linkOne;
+import 'lib/kernel_text.dart';
 import 'lib/worker_protocol.dart' show sha256Of;
 import 'module_edit_series.dart';
 import 'module_flavour_series.dart';
@@ -672,6 +674,24 @@ void _writeClosure() {
   _write('mid/lib/mid.dart', _mid);
   _write('top/lib/top.dart', _top);
   _write('app/main.dart', _main);
+}
+
+/// A cache that keeps nothing and wipes a file of source texts when the next is
+/// read, so a link that holds the texts of the whole program links zeros.
+class _OneTextFile extends KernelLinkCache {
+  _OneTextFile() : super(maxCacheBytes: 0);
+
+  Uint8List? _last;
+
+  @override
+  Uint8List dillBytesOf(String path, Map<String, Uint8List>? inputs) {
+    final Uint8List bytes = super.dillBytesOf(path, inputs);
+    if (path.endsWith('.texts')) {
+      _last?.fillRange(0, _last!.length, 0);
+      _last = bytes;
+    }
+    return bytes;
+  }
 }
 
 void main(List<String> args) {
@@ -2872,6 +2892,8 @@ class UsesM with M {}
       ),
       '--output-library-digests',
       '$out/kbig.klib',
+      '--output-texts',
+      '$out/kbig.texts',
       '--name-shards',
       '8',
       for (final FileSystemEntity entity in Directory(
@@ -2892,6 +2914,8 @@ class UsesM with M {}
         if (!_sameTree('cold/$tree', 'kept/$tree')) tree,
       for (final file in ['kbig.unused', 'kbig.excluded'])
         if (_text('kept/$file') != _text('cold/$file')) file,
+      if (!_sameBytes(_read('kept/kbig.texts'), _read('cold/kbig.texts')))
+        'kbig.texts',
     ];
 
     /// The timing lines of `kbig`'s requests into `kept` in [worker]'s log.
@@ -4491,13 +4515,15 @@ void uPrint() {
     /// returns the state of each of the worker's requests, and leaves in
     /// [passes] how often each compiled and in [facts] what it says of itself. [options]
     /// gives the request's other
-    /// options, for each compile anew.
+    /// options, for each compile anew, and [coldFlags] the flags of those from
+    /// scratch.
     Future<List<String>> compareEdits(
       List<void Function()> edits, {
       List<String> deps = const [],
       List<String> digestDeps = const [],
       List<String> Function() options = _noOptions,
       List<String> flags = const ['--keep-module-min-sources=1'],
+      List<String> coldFlags = const [],
       int Function() shards = _shards,
     }) async {
       final _Worker worker = await _Worker.start(
@@ -4527,7 +4553,7 @@ void uPrint() {
           final directory = Directory('${_ws.path}/$out');
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
-        final ProcessResult cold = _run(request('cold'));
+        final ProcessResult cold = _run([...coldFlags, ...request('cold')]);
         final ({int exitCode, String output}) kept = await worker.request(
           request('kept'),
         );
@@ -5133,6 +5159,98 @@ int pong(int n, [List<int>? seen]) {
           );
           expect([for (final e in grouped) e.groups], groups, reason: '$keep');
         }
+      });
+
+      group('and at once when a source is a part of a library of a '
+          'dependency, or imports one', () {
+        setUp(() {
+          _write('kpart/lib/whole.dart', '''
+part 'whole_p.dart';
+
+int whole() => piece();
+''');
+          _write('kpart/lib/whole_p.dart', '''
+part of 'whole.dart';
+
+int piece() => 7;
+''');
+          _compile(_digestArgs('kpart'));
+          _write('kseq/lib/whole_user.dart', '''
+import 'package:kpart/whole.dart';
+
+int user() => whole();
+''');
+        });
+
+        List<String> listsPart() => const [
+          '--source',
+          'package:kpart/whole_p.dart',
+          '--input-source',
+          'kpart/lib/whole_p.dart',
+        ];
+        const importsPart = '''
+import 'package:kpart/whole_p.dart';
+
+int user() => piece();
+''';
+        const keepsNone = [fresh, '--keep-edited-min-sources=0'];
+
+        test('which the module leaves out', () async {
+          await compareEdits(
+            const [],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...flags, ...keepsNone],
+          );
+          expect(grouped, isEmpty);
+          expect(
+            _text('kept/kseq.excluded'),
+            contains('kpart/lib/whole_p.dart\t'),
+          );
+        });
+
+        for (final lists in const [true, false]) {
+          test('with each library that imports the part, '
+              '${lists ? 'a source' : 'no source'}', () async {
+            _write('kseq/lib/piece_user.dart', importsPart);
+            await compareEdits(
+              const [],
+              deps: ['kpart'],
+              options: lists ? listsPart : _noOptions,
+              flags: [...flags, ...keepsNone],
+            );
+            expect(grouped, isEmpty);
+            expect(
+              _text('kept/kseq.excluded'),
+              allOf(
+                contains('package:kseq/piece_user.dart\t'),
+                lists
+                    ? contains('kpart/lib/whole_p.dart\t')
+                    : isNot(contains('kpart/lib/whole_p.dart\t')),
+              ),
+            );
+          });
+        }
+
+        test('so that a kept module over the limit or below it is what a '
+            'compile from scratch with the same flags writes', () async {
+          const limit = ['--group-from-mb=0.004', '--group-kb=0'];
+          final much = '// ${'much ' * 1000}\n';
+          final List<String> states = await compareEdits(
+            [
+              () => _edit('kseq/lib/base.dart', 'size * 2', 'size * 3'),
+              () => _edit('kseq/lib/mid.dart', '= 3', '= 3 $much'),
+              () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 4'),
+              () => _edit('kseq/lib/mid.dart', much, ''),
+              () => _edit('kseq/lib/base.dart', 'size * 4', 'size * 5'),
+            ],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...limit, '--keep-module-min-sources=1'],
+            coldFlags: limit,
+          );
+          expect(states.skip(1), everyElement('module-kept'));
+        });
       });
 
       test('but not with --group-from-mb=0', () async {
@@ -7772,16 +7890,20 @@ base class User with Sized {}
     Future<void> compareSeries(
       int seed, {
       bool inGroups = false,
+      bool shares = true,
       int inputsEvery = 0,
       bool savesLate = false,
     }) async {
       final random = Random(seed);
       var late = 0;
+      var takesPart = 0;
+      var inLast = 0;
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(
         seed,
         setting('RDF_EDIT_LIBS', 60),
         inputsEvery: inputsEvery,
+        shares: shares,
       );
       final _Worker worker = await _Worker.start(
         flags: [
@@ -7805,6 +7927,12 @@ base class User with Sized {}
       for (var i = 0; i <= steps; i++) {
         done.add(i == 0 ? 'first' : series.step());
         final why = 'seed $seed, step $i of: ${done.join(', ')}';
+        if (series.sharesPart || series.importsPart) {
+          takesPart++;
+        } else if (series.shared.isNotEmpty) {
+          // A library without its part goes last, with all that import it.
+          inLast++;
+        }
         final released = series.newDependency != wasNew;
         wasNew = series.newDependency;
         if ('${series.dependency()}' != dependency) {
@@ -7964,7 +8092,9 @@ base class User with Sized {}
             .allMatches(worker.log)
             .length;
         stderr.writeln('in groups: $started, then whole: $whole');
-        expect(started - whole, greaterThan(steps ~/ 2));
+        final int may = steps + 1 - takesPart;
+        expect(' groups='.allMatches(worker.log).length, may);
+        expect(started - whole, greaterThan((may - inLast - 1) ~/ 2));
       } else {
         expect(all, contains('module-kept'));
       }
@@ -7987,10 +8117,6 @@ base class User with Sized {}
         () => compareSeries(seed),
       );
       test(
-        'and one that compiles the package in groups each time, seed $seed',
-        () => compareSeries(seed, inGroups: true),
-      );
-      test(
         'and one whose other inputs change every third time, seed $seed',
         () => compareSeries(seed, inputsEvery: 3),
       );
@@ -7999,6 +8125,35 @@ base class User with Sized {}
         () => compareSeries(seed, inputsEvery: 3, savesLate: true),
       );
     }
+    for (final seed in only > 0 ? [only] : const [1, 4]) {
+      test(
+        'and one that compiles the package in groups each time, seed $seed',
+        () => compareSeries(seed, inGroups: true, shares: false),
+      );
+    }
+    // Lists a part of a library of its dependency, which a library imports.
+    const sharing = 571;
+    for (final seed in only > 0 ? [only] : const [sharing]) {
+      test(
+        'and one in groups that shares files with its dependency, seed $seed',
+        () => compareSeries(seed, inGroups: true),
+      );
+    }
+    test(
+      'and seed $sharing lists the part of a dependency, and imports it',
+      () {
+        final series = EditSeries(sharing, 60);
+        final reached = <String>{};
+        for (var i = 0; i < 16; i++) {
+          series.step();
+          if (series.broken) continue;
+          if (series.sharesPart) reached.add('listed');
+          if (series.importsPart) reached.add('imported');
+          if (series.sharesPart && series.importsPart) reached.add('both');
+        }
+        expect(reached, {'listed', 'imported', 'both'});
+      },
+    );
   });
 
   group('a module of many kernels', () {
@@ -11464,12 +11619,34 @@ int two() => plain() + 1;
 """);
     });
 
+    /// The compile of [name] into [out], where the modules of [digests] write
+    /// library digests.
+    List<String> request(
+      String name,
+      List<String> deps,
+      String out,
+      List<String> extra,
+      Set<String> digests,
+    ) => [
+      if (digests.contains(name))
+        ..._digestArgs(name, deps: deps, out: out)
+      else
+        ..._moduleArgs(name, deps: deps, out: out),
+      for (final String dep in deps.where(digests.contains)) ...[
+        '--input-library-digests',
+        '$out/$dep.koutline',
+        '$out/$dep.klib',
+      ],
+      ...extra,
+    ];
+
     void share(
       String name,
       List<String> deps, {
       List<String> extra = const [],
+      Set<String> digests = const {},
     }) => _compile([
-      ..._moduleArgs(name, deps: deps, out: 'shared', extra: extra),
+      ...request(name, deps, 'shared', extra, digests),
       '--output-env-record',
       'shared/$name.env',
     ]);
@@ -11480,9 +11657,10 @@ int two() => plain() + 1;
       String name,
       List<String> deps, {
       List<String> extra = const [],
+      Set<String> digests = const {},
     }) {
       final ProcessResult result = _run([
-        ..._moduleArgs(name, deps: deps, out: 'flavour', extra: extra),
+        ...request(name, deps, 'flavour', extra, digests),
         '-DFLAVOR=qa',
         '--fixup-of',
         'shared/$name.kmod',
@@ -11490,7 +11668,7 @@ int two() => plain() + 1;
         'shared/$name.excluded',
         'shared/$name.unused',
         'shared/$name.env',
-        '',
+        if (digests.contains(name)) 'shared/$name.klib' else '',
         '--fixup-marker',
         'flavour/$name.fixup',
         for (final String dep in deps) ...[
@@ -11498,11 +11676,16 @@ int two() => plain() + 1;
           'flavour/$dep.koutline',
           'flavour/$dep.fixup',
           'shared/$dep.koutline',
+          if (digests.contains(dep)) ...[
+            '--fixup-dep-digests',
+            'flavour/$dep.koutline',
+            'shared/$dep.klib',
+          ],
         ],
       ]);
       expect(result.exitCode, 0, reason: '${result.stderr}');
       _compile([
-        ..._moduleArgs(name, deps: deps, out: 'direct', extra: extra),
+        ...request(name, deps, 'direct', extra, digests),
         '-DFLAVOR=qa',
       ]);
       for (final tree in ['kmod', 'koutline']) {
@@ -11546,6 +11729,260 @@ int two() => plain() + 1;
       _write('by/lib/imports.dart', '// Text.\n');
       share('by', ['low']);
       expect(fixUp('by', ['low']).marker, 'copied');
+    });
+
+    // What `ex` declares beside a library that exports the one the flavour
+    // changes, and what becomes of it.
+    const exporters = {
+      'a chain of exports': (
+        {'more.dart': "export 'exports.dart';\nint three() => 3;\n"},
+        'copied',
+      ),
+      'a name the exporter declares itself': (
+        {'exports.dart': "export 'package:low/low.dart';\nclass K {}\n"},
+        'copied',
+      ),
+      'a name that is hidden': (
+        {'exports.dart': "export 'package:low/low.dart' hide K;\n"},
+        'compiled-same',
+      ),
+      'an import in the same library': (
+        {
+          'exports.dart':
+              "import 'package:low/low.dart';\n"
+              "export 'package:low/low.dart';\n",
+        },
+        'compiled-same',
+      ),
+      'an import in another library': (
+        {'more.dart': "import 'package:low/low.dart' as low;\n"},
+        'compiled-same',
+      ),
+      'a name looked up through the export': (
+        {'more.dart': "import 'exports.dart';\nconst k = K();\n"},
+        'compiled',
+      ),
+      'a constant looked up through the export': (
+        {'more.dart': "import 'exports.dart';\nconst f = flavour;\n"},
+        'compiled',
+      ),
+      'a class by another name': (
+        {
+          'more.dart':
+              "import 'package:mid/mid.dart';\nconst folded = Alias();\n",
+        },
+        'compiled',
+      ),
+      'a default value of an inherited constructor': (
+        {
+          'more.dart':
+              "import 'package:mid/sub.dart';\n"
+              'class More extends Sub {\n  More([super.v]);\n}\n',
+        },
+        'compiled',
+      ),
+      'a signature that only an outline leads to': (
+        {
+          'more.dart':
+              "import 'package:mid/quiet.dart';\n"
+              'class More implements Quiet {\n'
+              '  noSuchMethod(invocation) => 1;\n}\n',
+        },
+        'compiled',
+      ),
+      'an extension that no call here applies': (
+        {'more.dart': "export 'package:low/joined.dart';\n"},
+        'compiled-same',
+      ),
+      'an extension that applies without its name': (
+        {
+          'more.dart':
+              "import 'package:low/joined.dart';\n"
+              "import 'package:mid/sub.dart';\n"
+              'Object joined(Sub a) => a + a;\n',
+        },
+        'compiled-same',
+      ),
+      "a type that only an extension's member leads to": (
+        {
+          'both.dart':
+              "export 'package:low/wrapped.dart';\n"
+              "export 'package:low/wraps.dart';\n",
+          'more.dart':
+              "import 'both.dart';\nbool one(int o) => o.wrap() == .one;\n",
+        },
+        'compiled',
+      ),
+    };
+    for (final digests in const [
+      <String>{},
+      {'low', 'mid'},
+    ]) {
+      for (final MapEntry(key: what, value: (files, marker))
+          in exporters.entries) {
+        test('a library that is only exported ${marker == 'copied' ? 'does '
+                      'not count' : 'counts'} beside $what'
+            '${digests.isEmpty ? '' : ', with library digests'}', () {
+          _write('low/lib/low.dart', """
+const flavour = String.fromEnvironment('FLAVOR');
+
+class K {
+  const K([this.v = flavour]);
+
+  final String v;
+}
+
+class Base {
+  String text([String x = flavour]) => x;
+}
+""");
+          _write('mid/lib/quiet.dart', """
+import 'package:low/low.dart';
+
+class Quiet extends Base {}
+""");
+          _write('low/lib/joined.dart', """
+import 'low.dart';
+
+extension Joined on K {
+  K operator +(K other) => K(v + other.v);
+}
+""");
+          _write('low/lib/wrapped.dart', """
+extension type const Wrapped(int v) implements int {
+  static const Wrapped one = Wrapped(
+    const String.fromEnvironment('FLAVOR') == '' ? 0 : 1,
+  );
+}
+""");
+          _write('low/lib/wraps.dart', """
+import 'wrapped.dart';
+
+extension Wraps on int {
+  Wrapped wrap() => Wrapped(this);
+}
+""");
+          _write('mid/lib/mid.dart', """
+import 'package:low/low.dart';
+
+typedef Alias = K;
+""");
+          _write('mid/lib/sub.dart', """
+import 'package:low/low.dart';
+
+class Sub extends K {
+  const Sub([super.v]);
+}
+""");
+          _write('ex/lib/exports.dart', "export 'package:low/low.dart';\n");
+          files.forEach((file, text) => _write('ex/lib/$file', text));
+          share('low', [], digests: digests);
+          share('mid', ['low'], digests: digests);
+          share('ex', ['mid', 'low'], digests: digests);
+          fixUp('low', [], digests: digests);
+          fixUp('mid', ['low'], digests: digests);
+          expect(fixUp('ex', ['mid', 'low'], digests: digests).marker, marker);
+          // An edit can change what it exports, so the library stays an input.
+          expect(
+            _unused('ex', out: 'shared'),
+            isNot(contains(startsWith('shared/low.klib/low/lib/low.dart'))),
+          );
+        });
+      }
+    }
+
+    test('a constant that an extension adds to a class counts', () {
+      // Off in every Dart version so far.
+      const extra = ['--enable-experiment=static-extensions'];
+      _write('low/lib/plain.dart', 'class Plain {}\n');
+      _write('low/lib/adds.dart', """
+import 'plain.dart';
+
+extension Adds on Plain {
+  static const added = String.fromEnvironment('FLAVOR');
+}
+""");
+      _write('mid/lib/mid.dart', "export 'package:low/plain.dart';\n");
+      _write('ex/lib/exports.dart', "export 'package:low/adds.dart';\n");
+      _write('ex/lib/ex.dart', """
+import 'package:mid/mid.dart';
+
+import 'exports.dart';
+
+const own = Plain.added;
+""");
+      _write('by/lib/by.dart', """
+import 'package:ex/exports.dart';
+import 'package:mid/mid.dart';
+
+const other = Plain.added;
+""");
+      const modules = {
+        'low': <String>[],
+        'mid': ['low'],
+        'ex': ['mid', 'low'],
+        'by': ['ex', 'mid', 'low'],
+      };
+      for (final digests in [
+        <String>{},
+        {'low', 'mid', 'ex'},
+      ]) {
+        modules.forEach(
+          (name, deps) => share(name, deps, extra: extra, digests: digests),
+        );
+        final Map<String, String> markers = {
+          for (final MapEntry(key: name, value: deps) in modules.entries)
+            name: fixUp(name, deps, extra: extra, digests: digests).marker,
+        };
+        expect(markers['ex'], 'compiled', reason: '$digests');
+        expect(markers['by'], 'compiled', reason: '$digests');
+        // The constant is folded, so an edit of it changes the module too.
+        for (final name in ['ex', 'by']) {
+          expect(
+            _unused(name, out: 'shared'),
+            isNot(contains(startsWith('shared/low.klib/low/lib/adds.dart'))),
+            reason: name,
+          );
+        }
+      }
+    });
+
+    test('a library beside one that is only exported counts', () {
+      _write('low/lib/plain.dart', """
+int plain([int x = const String.fromEnvironment('FLAVOR').length]) => x;
+const size = String.fromEnvironment('FLAVOR') == '' ? 0 : 1;
+""");
+      _write('by/lib/exports.dart', "export 'package:low/low.dart';\n");
+      _write('by/lib/by.dart', """
+import 'package:low/plain.dart';
+
+const two = size + 1;
+""");
+      for (final digests in const [
+        <String>{},
+        {'low'},
+      ]) {
+        share('low', [], digests: digests);
+        share('by', ['low'], digests: digests);
+        fixUp('low', [], digests: digests);
+        expect(
+          fixUp('by', ['low'], digests: digests).marker,
+          'compiled',
+          reason: '$digests',
+        );
+      }
+    });
+
+    test('a module that is carried counts when its library is only '
+        'exported', () {
+      const closed = ['--write-closure'];
+      _write('ex/lib/ex.dart', "export 'package:low/low.dart';\n");
+      share('low', [], extra: closed);
+      share('mid', ['low'], extra: closed);
+      share('ex', ['mid'], extra: closed);
+      fixUp('low', [], extra: closed);
+      fixUp('mid', ['low'], extra: closed);
+      expect(fixUp('ex', ['mid'], extra: closed).marker, isNot('copied'));
     });
 
     test('a source that is left out for another reason counts for every '
@@ -11630,12 +12067,30 @@ int two() => plain() + 1;
         sha256Of(_read(path)).join(),
     ].join(' ');
 
+    test('the programs have exports of every kind', () {
+      final found = <String, int>{};
+      for (var seed = 0; seed < 40; seed++) {
+        final series = FlavourSeries(seed);
+        for (var step = 0; step < 8; step++) {
+          series
+            ..step()
+            ..shapes.forEach(
+              (shape, count) =>
+                  found.update(shape, (n) => n + count, ifAbsent: () => count),
+            );
+        }
+      }
+      expect(found.keys, hasLength(9));
+      expect(found.values, everyElement(greaterThan(20)), reason: '$found');
+    });
+
     for (final (int seed, List<String> flags) in const [
-      // Each of these notices when what declares a name that a module looks
-      // up does not count as used.
-      (3, <String>[]),
-      (18, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
-      (22, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
+      // Each of these notices when a library that is only exported never counts
+      // as used; the first, when what declares a name that a module looks up
+      // does not.
+      (17, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
+      (54, <String>[]),
+      (86, ['--keep-module-min-sources=1', '--keep-edited-min-sources=1']),
     ]) {
       test('seed $seed copies no module a flavour changes, after edits too, '
           'in a worker${flags.isEmpty ? '' : ' that keeps modules'}', () async {
@@ -12851,6 +13306,307 @@ void main() => print('${greetPkg()}|${greetCanonical()}|${leafValue()}');
       expect(
         _lines(_runLinked('out/entry.kmod', ['out/pkg.kmod'])),
         'pkg:leaf-v1|canonical:leaf-v1|leaf-v1\n',
+      );
+    });
+  });
+
+  group('--output-texts', () {
+    const root = 'org-dartlang-root:///';
+    List<String> apart(
+      String name,
+      String out, [
+      List<String> deps = const [],
+    ]) => _moduleArgs(
+      name,
+      deps: deps,
+      out: out,
+      extra: ['--output-texts', '$out/$name.texts'],
+    );
+    Map<String, Uint8List> textsOf(String path) =>
+        readKernelTexts(_read(path), path);
+
+    // Text lengths on both sides of where the length takes another byte, a
+    // file of no text, text that is not ASCII, both line ends and a part.
+    void writeTexts() {
+      for (final length in const [127, 128, 16383, 16384]) {
+        final head = 'int of$length() => $length; //';
+        _write(
+          'leaf/lib/n$length.dart',
+          '$head${'x' * (length - head.length)}',
+        );
+      }
+      _write('leaf/lib/none.dart', '');
+      _write(
+        'leaf/lib/signs.dart',
+        "part 'signs_part.dart';\r\n\r\nconst signs = 'пример ☃ 𝄞';\r\n",
+      );
+      _write(
+        'leaf/lib/signs_part.dart',
+        "part of 'signs.dart';\n\nString get sign => signs; // ☃\n",
+      );
+    }
+
+    test('writes the texts --embed-sources puts into the kernels, and the '
+        'kernels a test links', () {
+      writeTexts();
+      const modules = {
+        'leaf': <String>[],
+        'mid': ['leaf'],
+        'top': ['leaf', 'mid'],
+      };
+      final texts = <String, Uint8List>{};
+      modules.forEach((name, deps) {
+        _compile(_moduleArgs(name, deps: deps));
+        _compile(apart(name, 'apart', deps));
+        _compile(
+          _moduleArgs(
+            name,
+            deps: deps,
+            out: 'embedded',
+            extra: ['--embed-sources'],
+          ),
+        );
+        for (final tree in ['$name.kmod', '$name.koutline']) {
+          expect(_sameTree('apart/$tree', 'out/$tree'), isTrue, reason: tree);
+        }
+        texts.addAll(textsOf('apart/$name.texts'));
+      });
+      expect(utf8.decode(texts['${root}leaf/lib/leaf.dart']!), _leaf);
+      expect(
+        utf8.decode(texts['${root}leaf/lib/signs_part.dart']!),
+        _text('leaf/lib/signs_part.dart'),
+      );
+      expect(texts, isNot(contains('${root}leaf/lib/none.dart')));
+      var filled = 0;
+      for (final String name in modules.keys) {
+        final List<List<int>> bare = _kernelsOf('apart/$name.kmod');
+        final List<List<int>> embedded = _kernelsOf('embedded/$name.kmod');
+        expect(bare, hasLength(embedded.length));
+        for (final (int i, List<int> kernel) in bare.indexed) {
+          final whole = BytesBuilder();
+          withKernelTexts(
+            Uint8List.fromList(kernel),
+            (uri) => texts[uri],
+          ).forEach(whole.add);
+          expect(
+            _sameBytes(whole.takeBytes(), embedded[i]),
+            isTrue,
+            reason: '$name, kernel $i',
+          );
+          if (!_sameBytes(kernel, embedded[i])) filled++;
+        }
+      }
+      expect(filled, greaterThan(modules.length));
+    });
+
+    test('a link with the texts is the link of kernels that embed them', () {
+      ProcessResult link(String out, List<String> flags) {
+        final sink = StringBuffer();
+        final int code = linkOne(
+          [
+            for (final String flag in flags)
+              if (flag.startsWith('--')) flag else '${_ws.path}/$flag',
+            '${_ws.path}/$out.dill',
+            for (final module in ['entry', 'leaf', 'mid', 'top'])
+              '${_ws.path}/$out/$module.kmod',
+          ],
+          cache: _OneTextFile(),
+          errSink: sink,
+        );
+        expect(code, 0, reason: '$sink');
+        return Process.runSync(_dart, [
+          '$out.dill',
+        ], workingDirectory: _ws.path);
+      }
+
+      _write('leaf/lib/check.dart', '''
+void check(int count) {
+  assert(count > 0 && count.isEven, 'odd');
+}
+''');
+      _write('app/asserts.dart', '''
+import 'package:leaf/check.dart';
+import 'package:leaf/leaf.dart';
+import 'package:mid/mid.dart';
+import 'package:top/top.dart';
+
+void main() {
+  try {
+    check(3);
+  } on AssertionError catch (e) {
+    print(e);
+  }
+}
+''');
+      for (final (String out, List<String> Function(String) flags) in [
+        ('apart', (String name) => ['--output-texts', 'apart/$name.texts']),
+        ('embedded', (String name) => ['--embed-sources']),
+      ]) {
+        _compile(_moduleArgs('leaf', out: out, extra: flags('leaf')));
+        _compile(
+          _moduleArgs('mid', deps: ['leaf'], out: out, extra: flags('mid')),
+        );
+        _compile(
+          _moduleArgs(
+            'top',
+            deps: ['leaf', 'mid'],
+            out: out,
+            extra: flags('top'),
+          ),
+        );
+        _compile(
+          _entryArgs(
+            'app/asserts.dart',
+            deps: ['leaf', 'mid', 'top'],
+            out: out,
+          ),
+        );
+      }
+      final ProcessResult embedded = link('embedded', const []);
+      final ProcessResult bare = link('apart', const []);
+      expect(_sameBytes(_read('apart.dill'), _read('embedded.dill')), isFalse);
+      expect(bare.exitCode, embedded.exitCode, reason: '${bare.stderr}');
+      link('apart', [
+        for (final name in ['leaf', 'mid', 'top']) ...[
+          '--texts',
+          'apart/$name.texts',
+        ],
+      ]);
+      expect(_sameBytes(_read('apart.dill'), _read('embedded.dill')), isTrue);
+    });
+
+    for (final (String what, List<String> flags) in const [
+      ('shared by modules', <String>[]),
+      ('of one module', ['--keep-module-min-sources=1']),
+    ]) {
+      test('writes the text of each edit, in a state $what', () async {
+        writeTexts();
+        final _Worker worker = await _Worker.start(flags: flags);
+        const leaf = 'leaf/lib/leaf.dart';
+        const shapes = 'leaf/lib/src/shapes.dart';
+        for (final (int i, (String file, String text)) in [
+          (leaf, _leaf),
+          (leaf, _leaf.replaceFirst('n * 2', 'n * 3')),
+          // A comment that moves no line leaves every kernel as it was.
+          (leaf, _leaf.replaceFirst('/// Greets', '/// Meets.')),
+          (shapes, '$_shapes\nint added() => 1;\n'),
+          (shapes, _shapes),
+          (leaf, _leaf),
+        ].indexed) {
+          _write(file, text);
+          final ({int exitCode, String output}) warm = await worker.request(
+            apart('leaf', 'warm'),
+          );
+          expect(warm.exitCode, 0, reason: 'request $i: ${warm.output}');
+          _compile(apart('leaf', 'cold$i'));
+          expect(
+            _sameBytes(_read('warm/leaf.texts'), _read('cold$i/leaf.texts')),
+            isTrue,
+            reason: 'request $i',
+          );
+          expect(
+            utf8.decode(textsOf('warm/leaf.texts')['$root$file']!),
+            text,
+            reason: 'request $i',
+          );
+          expect(_sameTree('warm/leaf.kmod', 'cold$i/leaf.kmod'), isTrue);
+        }
+        expect(_sameTree('cold1/leaf.kmod', 'cold0/leaf.kmod'), isFalse);
+        expect(
+          _sameTree('cold2/leaf.kmod', 'cold0/leaf.kmod'),
+          isTrue,
+          reason: 'only the text tells a comment that moves no line',
+        );
+        expect(await worker.close(), 0);
+      });
+
+      test(
+        'answers with and without the texts in turn, in a state $what',
+        () async {
+          final _Worker worker = await _Worker.start(flags: flags);
+          for (var i = 0; i < 6; i++) {
+            _write(
+              'leaf/lib/leaf.dart',
+              _leaf.replaceFirst('/// Greets', '/// Greet${i ~/ 2}'),
+            );
+            final bool asked = i.isEven;
+            final ({int exitCode, String output}) warm = await worker.request(
+              asked
+                  ? apart('leaf', 'warm$i')
+                  : _moduleArgs('leaf', out: 'warm$i'),
+            );
+            expect(warm.exitCode, 0, reason: 'request $i: ${warm.output}');
+            _compile(apart('leaf', 'cold$i'));
+            final texts = File('${_ws.path}/warm$i/leaf.texts');
+            expect(texts.existsSync(), asked, reason: 'request $i');
+            if (asked) {
+              expect(
+                _sameBytes(
+                  _read('warm$i/leaf.texts'),
+                  _read('cold$i/leaf.texts'),
+                ),
+                isTrue,
+                reason: 'request $i',
+              );
+            }
+            expect(
+              _sameTree('warm$i/leaf.kmod', 'cold$i/leaf.kmod'),
+              isTrue,
+              reason: 'request $i',
+            );
+          }
+          expect(await worker.close(), 0);
+        },
+      );
+    }
+
+    test('a kept link worker takes another text for the same kernels', () {
+      final cache = KernelLinkCache();
+      _write('app/greet.dart', """
+import 'package:leaf/leaf.dart';
+
+void main() => print(greet('you'));
+""");
+      final String meets = _leaf.replaceFirst('/// Greets', '/// Meets.');
+      List<int>? kernels;
+      for (final String text in [_leaf, meets, _leaf]) {
+        _write('leaf/lib/leaf.dart', text);
+        _compile(apart('leaf', 'kept'));
+        _compile(_entryArgs('app/greet.dart', deps: ['leaf'], out: 'kept'));
+        final errors = StringBuffer();
+        final int code = linkOne(
+          [
+            '--texts',
+            '${_ws.path}/kept/leaf.texts',
+            '${_ws.path}/linked.dill',
+            '${_ws.path}/kept/entry.kmod',
+            '${_ws.path}/kept/leaf.kmod',
+          ],
+          cache: cache,
+          inputs: {
+            for (final MapEntry(:key, :value) in _sent(['kept']).entries)
+              '${_ws.path}/$key': value,
+          },
+          errSink: errors,
+        );
+        expect(code, 0, reason: '$errors');
+        final String linked = latin1.decode(_read('linked.dill'));
+        expect(linked.contains(latin1.decode(utf8.encode(text))), isTrue);
+        final List<int> now = [
+          for (final kernel in _kernelsOf('kept/leaf.kmod')) ...kernel,
+        ];
+        expect(_sameBytes(kernels ??= now, now), isTrue);
+      }
+    });
+
+    test('has the text of a library the module leaves out', () {
+      const web = "import 'dart:html';\n\nString where() => window.origin!;\n";
+      _write('leaf/lib/web.dart', web);
+      _compile(apart('leaf', 'apart'));
+      expect(_text('apart/leaf.excluded'), contains('leaf/web.dart'));
+      expect(
+        utf8.decode(textsOf('apart/leaf.texts')['${root}leaf/lib/web.dart']!),
+        web,
       );
     });
   });

@@ -31,6 +31,7 @@ class ExportConfig {
     required this.packageDir,
     required this.destAttr,
     required this.bundleRlocation,
+    this.refusal = '',
   });
 
   /// Parses an [ExportConfig] from a JSON map.
@@ -58,6 +59,7 @@ class ExportConfig {
       packageDir: ((json['package_dir'] as String?) ?? '').trim(),
       destAttr: ((json['dest'] as String?) ?? '').trim(),
       bundleRlocation: ((json['bundle_rlocation'] as String?) ?? '').trim(),
+      refusal: json['refusal'] as String? ?? '',
     );
   }
 
@@ -84,6 +86,21 @@ class ExportConfig {
 
   /// Bazel runfiles path to the bundle directory or macOS `.zip`.
   final String bundleRlocation;
+
+  /// Why this app must not be exported, or an empty string.
+  final String refusal;
+}
+
+/// Thrown before anything is written when [ExportConfig.refusal] is set.
+class ExportRefused implements Exception {
+  /// Creates a refusal with its [message].
+  const ExportRefused(this.message);
+
+  /// The reason, as the rule wrote it.
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 /// Computes the stock build destination relative to the project package directory.
@@ -508,24 +525,32 @@ void _moveFile(File file, String path) {
   }
 }
 
-/// Moves [app] to [destDir] and compares what is there with the archive
-/// [zipBytes].
-List<String> _moveApp(Directory app, String destDir, Uint8List zipBytes) {
+/// Moves [app] to [destDir] and compares what is there with the entries
+/// [unpacked] of the archive [zipBytes].
+List<String> _moveApp(
+  Directory app,
+  String destDir,
+  Uint8List zipBytes,
+  Set<String> unpacked,
+) {
   final written = <String>[];
   try {
     _copyDirectoryTree(app, Directory(destDir), move: true, written: written);
-    final prefix = '${_normalizeForwardSlashes(app.path).split('/').last}/';
-    final Set<String> wanted = written.toSet();
-    checkUnpacked(zipBytes, (name) {
-      if (!name.startsWith(prefix)) return null;
-      final String rel = name.substring(prefix.length);
-      return wanted.contains(rel) ? _joinPaths(destDir, rel) : null;
-    });
+    checkUnpacked(
+      zipBytes,
+      (name) => unpacked.contains(name)
+          ? _joinPaths(destDir, name.substring(name.indexOf('/') + 1))
+          : null,
+    );
   } on Exception {
     // An export that failed leaves no links behind.
     for (final rel in written) {
       final link = Link(_joinPaths(destDir, rel));
-      if (link.existsSync()) link.deleteSync();
+      try {
+        if (link.existsSync()) link.deleteSync();
+      } on FileSystemException {
+        // The others still go, and the first error is the one to report.
+      }
     }
     rethrow;
   }
@@ -602,6 +627,9 @@ String executeExport({
   StringSink? out,
   void Function()? onChange,
 }) {
+  if (config.refusal.isNotEmpty) {
+    throw ExportRefused(config.refusal);
+  }
   final String destDir = resolveExportDest(
     config: config,
     workspaceDir: workspaceDir,
@@ -687,15 +715,17 @@ List<String> _exportZipArchive({
   final Directory staging = _createStaging(Directory(destDir).parent);
   try {
     // The app that was exported before stays until the new one is complete.
+    final unpacked = <String>{};
     final Directory app = unpackApp(
       bytes,
       staging,
+      unpacked: unpacked,
       note: (line) => out?.writeln('flutter_desktop_export: $line'),
     );
     final Set<String> planned = _collectRelativeFilesAndLinks(app).toSet();
     onChange?.call();
     _removeStaleTrackedEntries(destDir, previousEntries, planned);
-    return _moveApp(app, destDir, bytes);
+    return _moveApp(app, destDir, bytes, unpacked);
   } on FormatException catch (e) {
     throw FormatException('refusing to unpack ${zipFile.path}: ${e.message}');
   } finally {
@@ -786,6 +816,9 @@ Future<void> main(List<String> args) async {
       out: stdout,
       onChange: () => changed = true,
     );
+  } on ExportRefused catch (e) {
+    stderr.writeln('flutter_desktop_export: $e');
+    exit(1);
   } on Exception catch (e) {
     final String why = '$e'.replaceFirst(RegExp(r'^\w+Exception: '), '');
     stderr.writeln(

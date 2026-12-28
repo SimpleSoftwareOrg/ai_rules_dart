@@ -156,6 +156,21 @@ def extract_flutter_bundle_info(ctx, app_target):
         application = app_info,
     )
 
+def flutter_app_mode(app_target):
+    """The build mode of the Flutter app in `app_target`.
+
+    Args:
+      app_target: Any target, seen with `apple_flutter_bundle_aspect`.
+
+    Returns:
+      `"debug"`, `"profile"` or `"release"`, or `None` when the target shows no Flutter app.
+    """
+    if FlutterBundleInfo in app_target:
+        return app_target[FlutterBundleInfo].mode
+    if _AppleFlutterAppInfo in app_target and app_target[_AppleFlutterAppInfo].application:
+        return app_target[_AppleFlutterAppInfo].application.mode
+    return None
+
 def _flutter_bundle_info_impl(ctx):
     info = extract_flutter_bundle_info(ctx, ctx.attr.app)
     return [

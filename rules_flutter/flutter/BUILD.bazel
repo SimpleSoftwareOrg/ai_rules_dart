@@ -54,6 +54,24 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# What a build without `-c` (`-c fastbuild`) of a Flutter app is: `debug`, the same app as `-c dbg`, or `release`.
+# Empty means the default, which is release. `-c dbg`, `-c opt` and an Android app's `variant` do not read it:
+#
+#   common --@rules_flutter//flutter:fastbuild_mode=debug
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for every value.
+string_flag(
+    name = "fastbuild_mode",
+    build_setting_default = "",
+    scope = "target",
+    values = [
+        "",
+        "debug",
+        "release",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # Saves a booted AVD snapshot once per host build and boots Android
 # `flutter_integration_test` and `flutter_drive_test` emulators from a private
 # writable copy of it instead of cold-booting every test. The snapshot action
@@ -102,6 +120,14 @@ string_flag(
 bool_flag(
     name = "desktop_beta_notice",
     build_setting_default = True,
+    visibility = ["//visibility:public"],
+)
+
+# Debug mode: `-c dbg`, and a build without `-c` where `:fastbuild_mode` makes that one debug. For select(), beside
+# `:release`; a build without `-c` that is a release matches neither.
+alias(
+    name = "debug",
+    actual = "//flutter/private:dbg",
     visibility = ["//visibility:public"],
 )
 

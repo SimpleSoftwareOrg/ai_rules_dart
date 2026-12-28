@@ -34,12 +34,15 @@ const String _signatureMark = 'com.apple.cs.';
 /// [FileSystemException] names one that differs.
 ///
 /// Extended attributes and what stands beside the app are checked too, but not
-/// unpacked. [note] gets a line about each of the two.
+/// unpacked. [note] gets a line about each of the two, and [unpacked] the
+/// entries of [zipBytes] that were unpacked.
 Directory unpackApp(
   Uint8List zipBytes,
   Directory into, {
   void Function(String line)? note,
+  Set<String>? unpacked,
 }) {
+  unpacked ??= {};
   final List<ZipRawEntry> entries = readZipRawEntries(zipBytes, whole: true);
   final Set<String> attributes = {
     for (final entry in entries)
@@ -85,10 +88,10 @@ Directory unpackApp(
   }
   final app = Directory('${into.path}/$name');
   _checkLinksOnDisk(app);
-  final Set<String> unpacked = {for (final entry in wanted) entry.path};
+  unpacked.addAll(wanted.map((entry) => entry.path));
   checkUnpacked(
     zipBytes,
-    (path) => unpacked.contains(path) ? '${into.path}/$path' : null,
+    (path) => unpacked!.contains(path) ? '${into.path}/$path' : null,
   );
 
   if (attributes.isNotEmpty) {

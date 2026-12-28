@@ -5,7 +5,9 @@ Flutter 3.47.5 bundles Dart 3.13.4: neither is in a table of ours
 rules_dart's `module_compiler_versions.bzl`). Everything the build needs is
 in this root module: the release (`flutter.version`) and its tools pin
 (`flutter_3_47_5.json`: the asset tool's sources and the Dart 3.13.4 module
-compiler's), and the checksums of its 60 engine artifacts.
+compiler's), and the checksums of its 60 engine artifacts. They leave out the
+two of the profile `flutter.jar`, as a release registered before rules_flutter
+fetched it does: only a build of that jar asks for them (e2e.yaml).
 
 Without a pin a build names the attribute that is missing: `nopin` is this
 release under another number (3.47.50), whose kernel modules cannot be
@@ -19,7 +21,7 @@ a listed release and another Dart) with this pin: its repositories refuse it
 module(name = "custom_release_e2e")
 
 bazel_dep(name = "ai_rules_flutter", version = "0.0.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
 
 local_path_override(
     module_name = "ai_rules_flutter",

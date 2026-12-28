@@ -30,10 +30,10 @@ load("//flutter/private:ios_entitlements.bzl", "resolve_ios_entitlements")
 load(
     ":apple_bundling.bzl",
     "apple_plugin_fixtures",
+    "debug_outputs_under_target_dir_test",
     "fake_application",
     "ios_apple_plugin_analysis_tests",
     "macho_verify_probe",
-    "outputs_under_target_dir_test",
 )
 
 visibility(["//flutter/tests/..."])
@@ -62,6 +62,18 @@ _ios_device_targets = rule(
     attrs = {
         "targets": attr.label_list(cfg = _ios_device_transition, mandatory = True),
     },
+)
+
+_dbg_transition = transition(
+    implementation = lambda _settings, _attr: {"//command_line_option:compilation_mode": "dbg"},
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode"],
+)
+
+# An app for a device is a debug one only when `-c dbg` asks for it.
+_dbg_targets = rule(
+    implementation = _platform_target_impl,
+    attrs = {"targets": attr.label_list(cfg = _dbg_transition, mandatory = True)},
 )
 
 def _simulator_fastbuild_refused_impl(ctx):
@@ -338,6 +350,12 @@ _xcframework_missing_application_test = analysistest.make(
     expect_failure = True,
 )
 
+# For a fake application that a framework of either mode takes.
+_DEBUG_BUILD = select({
+    "//flutter:debug": True,
+    "//conditions:default": False,
+})
+
 # -- Bundling ------------------------------------------------------------------
 
 def _default_macro_kinds(fg_name, eng_name, reg_name, rl_name, pl_name, app_name):
@@ -599,6 +617,11 @@ def _bundling_tests(name):
 
     # Default backend (`rules_apple`) macro surface fixtures: verify target
     # names, rule kinds, and release App.framework linking.
+    fake_application(
+        name = name + "_fake_mode_app",
+        debug = _DEBUG_BUILD,
+        tags = ["manual"],
+    )
     before_default = native.existing_rules().keys()
     fg_name = name + "_default_framework_gen"
     eng_name = name + "_default_engine"
@@ -609,7 +632,7 @@ def _bundling_tests(name):
 
     flutter_ios_framework_gen(
         name = fg_name,
-        application = ":" + name + "_fake_release_app",
+        application = ":" + name + "_fake_mode_app",
         tags = ["manual"],
     )
     flutter_ios_engine(
@@ -618,14 +641,14 @@ def _bundling_tests(name):
     )
     flutter_ios_registrant_gen(
         name = reg_name,
-        application = ":" + name + "_fake_release_app",
+        application = ":" + name + "_fake_mode_app",
         tags = ["manual"],
     )
     flutter_ios_runner_lib_gen(
         name = rl_name,
         registrant = ":" + reg_name,
         engine = ":" + eng_name,
-        application = ":" + name + "_fake_release_app",
+        application = ":" + name + "_fake_mode_app",
         tags = ["manual"],
     )
     flutter_apple_plugin_library(
@@ -637,7 +660,7 @@ def _bundling_tests(name):
     )
     flutter_ios_app(
         name = app_name,
-        application = ":" + name + "_fake_release_app",
+        application = ":" + name + "_fake_mode_app",
         bundle_id = "com.example.default.ios",
         srcs = [
             "@rules_flutter//flutter/private/runners/ios:AppDelegate.swift",
@@ -811,7 +834,7 @@ def _bundling_tests(name):
         tags = ["manual"],
     )
 
-    outputs_under_target_dir_test(
+    debug_outputs_under_target_dir_test(
         name = name + "_framework_outputs_under_target_dir",
         target_under_test = name + "_fake_app_framework",
     )
@@ -824,12 +847,19 @@ def _bundling_tests(name):
     # Two different apps in one package, built together: any output the two
     # declare under one name conflicts. A pair built from the same application
     # would not — Bazel shares identical actions.
-    build_test(
-        name = name + "_two_apps_one_package",
+    _dbg_targets(
+        name = name + "_debug_targets",
         targets = [
             name + "_fake_app_framework",
             name + "_fake_app_framework_verify",
             name + "_fake_app_other_framework",
+        ],
+        tags = ["manual"],
+    )
+    build_test(
+        name = name + "_two_apps_one_package",
+        targets = [
+            name + "_debug_targets",
             name + "_release_device_targets",
         ],
     )
@@ -1086,16 +1116,26 @@ _features_probe = rule(
     doc = "Copies an app's `features` select so a test reads the configured result.",
 )
 
-def _dbg_features_test_impl(ctx):
+def _features_test_impl(ctx):
     env = analysistest.begin(ctx)
     features = sorted(analysistest.target_under_test(env)[_FeaturesInfo].features)
     asserts.equals(env, sorted(ctx.attr.expected_features), features)
+    asserts.equals(env, ["manual"], ctx.attr.actual_tags)
     return analysistest.end(env)
 
+_FEATURES_ATTRS = {
+    "actual_tags": attr.string_list(default = ["manual"]),
+    "expected_features": attr.string_list(mandatory = True),
+}
 _dbg_features_test = analysistest.make(
-    _dbg_features_test_impl,
-    attrs = {"expected_features": attr.string_list(mandatory = True)},
+    _features_test_impl,
+    attrs = _FEATURES_ATTRS,
     config_settings = {"//command_line_option:compilation_mode": "dbg"},
+)
+_release_features_test = analysistest.make(
+    _features_test_impl,
+    attrs = _FEATURES_ATTRS,
+    config_settings = {"//command_line_option:compilation_mode": "opt"},
 )
 
 def _signing_action_test_impl(ctx):
@@ -1118,7 +1158,7 @@ def _signing_config(mode, cpus):
 
 _signing_action_attrs = {"signs": attr.bool(mandatory = True)}
 _sim_dbg_signing_test = analysistest.make(_signing_action_test_impl, attrs = _signing_action_attrs, config_settings = _signing_config("dbg", "sim_arm64"))
-_sim_opt_signing_test = analysistest.make(_signing_action_test_impl, attrs = _signing_action_attrs, config_settings = _signing_config("opt", "sim_arm64"))
+_device_opt_signing_test = analysistest.make(_signing_action_test_impl, attrs = _signing_action_attrs, config_settings = _signing_config("opt", "arm64"))
 _device_dbg_signing_test = analysistest.make(_signing_action_test_impl, attrs = _signing_action_attrs, config_settings = _signing_config("dbg", "arm64"))
 
 def _sim_codesign_tests(name, runtime_srcs, info_plist):
@@ -1138,7 +1178,7 @@ def _sim_codesign_tests(name, runtime_srcs, info_plist):
         cmd = "echo fake > $@",
         tags = ["manual"],
     )
-    fake_application(name = name + "_sim_codesign_app", debug = True, macho_aot = False, tags = ["manual"])
+    fake_application(name = name + "_sim_codesign_app", debug = _DEBUG_BUILD, macho_aot = False, tags = ["manual"])
     variants = {
         "default": [],
         "optout": ["-" + _SKIP],
@@ -1161,7 +1201,7 @@ def _sim_codesign_tests(name, runtime_srcs, info_plist):
     _sim_dbg_signing_test(name = name + "_sim_dbg_skips_signing", target_under_test = app("default"), signs = False)
     _sim_dbg_signing_test(name = name + "_sim_dbg_listed_skips_signing", target_under_test = app("listed"), signs = False)
     _sim_dbg_signing_test(name = name + "_sim_dbg_optout_signs", target_under_test = app("optout"), signs = True)
-    _sim_opt_signing_test(name = name + "_sim_opt_signs", target_under_test = app("default"), signs = True)
+    _device_opt_signing_test(name = name + "_device_opt_signs", target_under_test = app("default"), signs = True)
     _device_dbg_signing_test(name = name + "_device_dbg_signs", target_under_test = app("default"), signs = True)
     after = native.existing_rules()
     _ios_signing_surface_test(
@@ -1176,7 +1216,7 @@ def _sim_codesign_tests(name, runtime_srcs, info_plist):
         name + "_sim_dbg_skips_signing",
         name + "_sim_dbg_listed_skips_signing",
         name + "_sim_dbg_optout_signs",
-        name + "_sim_opt_signs",
+        name + "_device_opt_signs",
         name + "_device_dbg_signs",
         name + "_listed_feature_once",
     ]
@@ -1236,13 +1276,11 @@ def _signing_tests(name):
         target_under_test = ":" + name + "_signed_features",
         expected_features = [_SKIP, "caller_feature"],
     )
-    _ios_signing_surface_test(
+    _release_features_test(
         name = name + "_signed_release_signing_surface",
-        target_under_test = ":" + name + "_signing_app",
-        actual_features = after[signed]["features"],
+        target_under_test = ":" + name + "_signed_features",
         actual_tags = after[signed]["tags"],
         expected_features = ["caller_feature"],
-        expected_tags = ["manual"],
     )
     _ios_expect_failure_test(
         name = name + "_unsigned_fails",

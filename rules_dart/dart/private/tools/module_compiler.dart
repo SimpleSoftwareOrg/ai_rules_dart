@@ -23,6 +23,9 @@
 //    the directory on each request, so per-component files cost an edit more
 //    than the kernel it changed. An entry's module is one kernel, `entry.dill`,
 //    which keeps its source text.
+//  * the source text (`--output-texts`, one file; see `lib/kernel_text.dart`),
+//    which `kernel_link` puts into the kernels of a program that a debugger
+//    attaches to.
 //  * the outline (`--output-outline`, a directory): `outline.dill`, the same
 //    libraries without executable code (see `module_outline.dart`), which is
 //    what a dependant compiles against; the sources this module left out,
@@ -180,6 +183,7 @@ import 'module_env.dart';
 import 'module_groups.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
+import 'lib/kernel_text.dart';
 import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
 import 'package_config.dart' show materializePackageConfig;
@@ -266,6 +270,8 @@ class Request {
           trackWidgetCreation = true;
         case '--embed-sources':
           embedSources = true;
+        case '--output-texts':
+          texts = value(++i);
         case '--check-imports':
           checkImports = true;
         case '--target-label':
@@ -541,6 +547,10 @@ class Request {
   /// Whether library modules keep their own files' source text
   /// (`--embed-sources`), instead of writing textless kernels.
   bool embedSources = false;
+
+  /// The file that gets the text of the module's own sources, which its
+  /// kernels do not hold (see `lib/kernel_text.dart`).
+  String? texts;
 
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
@@ -1453,9 +1463,10 @@ class Compiler {
   ModuleExports? _exports;
   Map<String, Set<String>> _uses = const {};
 
-  /// What the unused-inputs list of a module that leaves libraries out would
-  /// name, null for any other module.
-  List<String>? _unusedOfLeftOut;
+  /// The inputs through which no flavour changes the module, beside those its
+  /// unused-inputs list names: what that list of a module that leaves libraries
+  /// out would name, and the digests of libraries it only exports.
+  List<String> _unusedByFlavours = const [];
 
   /// Why a kept module was dropped, for the timing line of its next request, and
   /// the [_moduleKey] it was kept under, when it was: a request with the same key
@@ -2087,7 +2098,7 @@ class Compiler {
           path,
           exports: _exports,
           uses: _uses,
-          unused: _unusedOfLeftOut,
+          unused: _unusedByFlavours,
         );
       }
       if (request.fixupMarker case final String path) {
@@ -2117,7 +2128,7 @@ class Compiler {
     _envReads = EnvReads();
     _exports = null;
     _uses = const {};
-    _unusedOfLeftOut = null;
+    _unusedByFlavours = const [];
     _keptErrors = null;
     // The front end prints when it resets its state. In a worker, stdout
     // is the protocol's channel, so a print goes to the log instead.
@@ -2197,6 +2208,7 @@ class Compiler {
       '--excluded-output',
       '--unused-inputs-list',
       '--output-library-digests',
+      '--output-texts',
     };
     final args = <String>[];
     final pairs = <(String, String)>[];
@@ -2761,13 +2773,20 @@ class Compiler {
       if (module == null &&
           leftOut.isEmpty &&
           kept != null &&
-          _takesPartOfDependency(entryPoints, state, outlines)) {
+          _takesPartOfDependency(entryPoints.toSet(), state, outlines)) {
         const reason =
             'dependency-part: a source is a part of a library that a '
             'dependency defines';
         if (moduleId != null) return await startOver(reason);
         _drop(stateKey, reason);
-        return await _compile(r, digests, log, mode: mode);
+        return await _compile(
+          r,
+          digests,
+          log,
+          mode: mode,
+          inGroups: inGroups,
+          keepCycleBodies: keepCycleBodies,
+        );
       }
       if (moduleId != null) {
         started = state;
@@ -2818,6 +2837,7 @@ class Compiler {
           state,
           entryPoints,
           platform,
+          outlines,
           fileSystem,
         );
         if (groups.isNotEmpty) {
@@ -3222,6 +3242,7 @@ class Compiler {
       Set<String>? lookedUp;
       final exportsFrom = <String>{};
       final onlyImported = <Library>{};
+      final withImport = <Library>{};
       final declaring = <Uri>{};
       var declaringUnknown = false;
       final onTypes = <Library>{};
@@ -3280,7 +3301,11 @@ class Compiler {
             }
             imported.add(target);
             if (dirOf[fromDill[targetUri]] case final String dir) {
-              if (dependency.isExport) exportsFrom.add(dir);
+              if (dependency.isExport) {
+                exportsFrom.add(dir);
+              } else {
+                withImport.add(target);
+              }
               if (listed.containsKey(dir) || unlisted.contains(dir)) {
                 onlyImported.add(target);
               }
@@ -3320,13 +3345,15 @@ class Compiler {
         }
         // Whether an extension applies, and which of several does, depends
         // on the types of its `on` clause and bounds, which nothing else
-        // names while it does not apply.
+        // names while it does not apply. Nothing names the extension either
+        // where a constant it adds to a class is folded into the module.
         final types = _NamedLibraries();
         for (final Library library in imported) {
           for (final Extension extension in extensionsTried(
             library,
             complete ? identifiers : null,
           )) {
+            types.libraries.add(extension.enclosingLibrary);
             extension.onType.accept(types);
             for (final TypeParameter parameter in extension.typeParameters) {
               parameter.bound.accept(types);
@@ -3439,6 +3466,9 @@ class Compiler {
           final Set<String> names => _usedOfDigests(
             r,
             {
+              // A type that a member of an extension gives may have its name
+              // nowhere here: these lead to it, and since the library of each
+              // extension tried counts, that one's outline does too.
               ...named,
               // No program is known where the outlines of the others do not
               // lead to these. A constant holds what they give it, so they
@@ -3451,6 +3481,7 @@ class Compiler {
             names,
             exportsFrom,
             onlyImported,
+            onlyImported.difference(withImport),
             listed,
             unlisted,
             fromDill,
@@ -3496,11 +3527,12 @@ class Compiler {
         final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
         // No program is known where a module with a record reads a staged
         // source: what imports one is left out, and an entry has no record.
+        bool inParts(String dir) =>
+            !wholeUsed.contains(dir) &&
+            !(stagedOf[dir] ?? const []).any(files.read.contains);
         _uses = {
           for (final String dir in unlisted)
-            if (!wholeUsed.contains(dir) &&
-                !(stagedOf[dir] ?? const []).any(files.read.contains))
-              dir: ?used[dir]?.keys,
+            if (inParts(dir)) dir: ?used[dir]?.keys,
         };
         final unused = <String>[
           if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
@@ -3521,11 +3553,19 @@ class Compiler {
                   !files.read.contains(_collapseSlashes(_fileUri(path, base))))
                 path,
         ];
-        if (leftOut.isEmpty) {
-          _writeUnused(r, unused);
-        } else {
-          _unusedOfLeftOut = _withoutLeftOut(unused, unlisted, r, listed);
-        }
+        if (leftOut.isEmpty) _writeUnused(r, unused);
+        final onlyExported = <String>[
+          for (final MapEntry(key: String dir, value: String root)
+              in r.inputLibraryDigests.entries)
+            if (inParts(dir))
+              for (final String key in used[dir]?.exported ?? const {})
+                '$root/$key',
+        ];
+        _unusedByFlavours = [
+          if (leftOut.isNotEmpty)
+            ..._withoutLeftOut(unused, unlisted, r, listed),
+          ...onlyExported,
+        ];
       }
       if (r.checkEnvKeys) {
         final String? err = _checkEnvKeysError(r);
@@ -3732,6 +3772,7 @@ class Compiler {
     fe.InitializedCompilerState state,
     List<Uri> entryPoints,
     Uri platform,
+    List<Uri> outlines,
     FileSystem fileSystem,
   ) async {
     if (_asked != null || !_isLarge(r, groupFromBytes)) return const [];
@@ -3756,12 +3797,17 @@ class Compiler {
         if (library.importUri.isScheme('dart')) library.importUri.path: library,
     };
     final Map<Uri, Uri> fromDill = state.libraryToInputDill!;
+    final Set<Uri> named = entryPoints.toSet();
     final (:List<List<Uri>> groups, :List<Uri> last) = groupSources(
       sources,
       groupBytes: groupBytes,
-      isThere: (Uri uri) => uri.isScheme('dart')
-          ? inPlatform[uri.path]?.importability == Importability.always
-          : fromDill.containsKey(uri),
+      isThere: (Uri uri) {
+        if (uri.isScheme('dart')) {
+          return inPlatform[uri.path]?.importability == Importability.always;
+        }
+        named.add(uri);
+        return fromDill.containsKey(uri);
+      },
       valueOf: (String key) => key.startsWith('dart.library.')
           ? (inPlatform[key.substring('dart.library.'.length)]
                         ?.conditionalImportSupported ??
@@ -3771,6 +3817,8 @@ class Compiler {
           // The front end reads no other key here, not even a define.
           : '',
     );
+    // All groups but the first are compiled against the dependencies again.
+    if (_takesPartOfDependency(named, state, outlines)) return const [];
     _timing
       ?..fact('groups', groups.length)
       ..fact('last', last.length);
@@ -4780,28 +4828,26 @@ class Compiler {
     };
   }
 
-  /// Whether one of [entryPoints] is a part of a library that one of
-  /// [outlines] defines.
+  /// Whether one of [uris] is a part of a library that one of [outlines]
+  /// defines.
   ///
   /// The front end finds a part without its library there, which the module
   /// leaves out. Once it has compiled against the dependency it takes the
-  /// library in its place, and says nothing.
+  /// library in its place, and says nothing, or loses the library where another
+  /// imports the part.
   static bool _takesPartOfDependency(
-    List<Uri> entryPoints,
+    Set<Uri> uris,
     fe.InitializedCompilerState state,
     List<Uri> outlines,
-  ) {
-    final Set<Uri> entries = entryPoints.toSet();
-    return outlines.any(
-      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
-        (Library library) => library.parts.any(
-          (LibraryPart part) =>
-              entries.contains(library.importUri.resolve(part.partUri)) ||
-              entries.contains(library.fileUri.resolve(part.partUri)),
-        ),
+  ) => outlines.any(
+    (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
+      (Library library) => library.parts.any(
+        (LibraryPart part) =>
+            uris.contains(library.importUri.resolve(part.partUri)) ||
+            uris.contains(library.fileUri.resolve(part.partUri)),
       ),
-    );
-  }
+    ),
+  );
 
   static const _leftOutReason =
       'left-out: what the module leaves out, or a file it lacks, changed';
@@ -5134,7 +5180,7 @@ class Compiler {
         if (!listed.containsKey(dir)) dir,
     };
     _uses = {for (final String dir in unlisted) dir: const {}};
-    _unusedOfLeftOut = _withoutLeftOut(
+    _unusedByFlavours = _withoutLeftOut(
       [
         for (final String dir in r.inputModules)
           ..._unusedOfModule(
@@ -5204,12 +5250,19 @@ class Compiler {
   ///
   /// The same is told of the libraries of the [unlisted] modules, which have
   /// no digests, each by its import URI.
+  ///
+  /// The libraries of [onlyExported], those of [onlyImported] that the module
+  /// has no `import` of, give it their names and nothing else when no other
+  /// way leads to them. A flavour changes the values of constants, and never a
+  /// name, so it does not change the module through one: `exported` holds
+  /// their keys, and the keys of an unlisted module leave them out.
   Map<String, _Used> _usedOfDigests(
     Request r,
     Set<Library> uses,
     Set<String> lookedUp,
     Set<String> exportsFrom,
     Set<Library> onlyImported,
+    Set<Library> onlyExported,
     Map<String, _Listed> listed,
     Set<String> unlisted,
     Map<Uri, Uri> fromDill,
@@ -5234,6 +5287,7 @@ class Compiler {
         if (outlineOf.containsKey(dir))
           dir: (
             keys: reached == null ? null : <String>{},
+            exported: <String>{},
             shards: exportsFrom.contains(dir) || list.shards == 0
                 ? null
                 : {
@@ -5242,22 +5296,30 @@ class Compiler {
                   },
           ),
       for (final String dir in unlisted)
-        dir: (keys: reached == null ? null : <String>{}, shards: null),
+        dir: (
+          keys: reached == null ? null : <String>{},
+          exported: const {},
+          shards: null,
+        ),
     };
     if (reached == null) return out;
     for (final Library library in {...resolved, ...reached, ...onlyImported}) {
       final String? dir = dirOf[fromDill[library.importUri]];
       if (dir == null) continue;
+      final bool exported =
+          onlyExported.contains(library) && !reached.contains(library);
       if (unlisted.contains(dir)) {
-        out[dir]?.keys?.add('${library.importUri}');
+        if (!exported) out[dir]?.keys?.add('${library.importUri}');
         continue;
       }
       // The key the module that compiled the library gave it, under its
       // own multi-root scheme.
       final Uri file = _collapseSlashes(library.fileUri);
-      out[dir]?.keys?.add(
-        file.isScheme('file') ? '$file' : file.path.replaceFirst('/', ''),
-      );
+      final String key = file.isScheme('file')
+          ? '$file'
+          : file.path.replaceFirst('/', '');
+      out[dir]?.keys?.add(key);
+      if (exported) out[dir]?.exported.add(key);
     }
     return out;
   }
@@ -5871,6 +5933,26 @@ class Compiler {
         }
       }
       await _writeFiles(files);
+    }
+    if (r.texts case final String path) {
+      final texts = <Uri, Uint8List>{};
+      for (final file in <Uri>{
+        ...ownFiles,
+        // A flavour's own compile of this module may keep a library this one
+        // leaves out, and its kernel takes the text from here.
+        for (final _LeftOut library in leftOut.values) ...library.files,
+      }) {
+        Uint8List? text = component.uriToSource[file]?.source;
+        if (text == null || text.isEmpty) {
+          // Left out, or taken over from the module's last kernels (a seed),
+          // which hold no text: its file has not changed since.
+          final FileSystemEntity entity = fileSystem.entityForUri(file);
+          if (!await entity.exists()) continue;
+          text = await entity.readAsBytes();
+        }
+        if (text.isNotEmpty) texts[file] = text;
+      }
+      writeKernelTexts(path, texts);
     }
     const json = JsonEncoder.withIndent('  ');
     File('$output/index.json').writeAsStringSync(
@@ -7387,9 +7469,10 @@ Future<void> main(List<String> argv) async {
 typedef _Listed = ({Map<String, String> kinds, int shards});
 
 /// What a module used of a dependency module whose library digests are
-/// inputs, or are recorded: the key of each library (null when not known)
-/// and the shard of each name it looks up (null when every shard counts).
-typedef _Used = ({Set<String>? keys, Set<int>? shards});
+/// inputs, or are recorded: the key of each library (null when not known),
+/// those of them it only exports, and the shard of each name it looks up
+/// (null when every shard counts).
+typedef _Used = ({Set<String>? keys, Set<String> exported, Set<int>? shards});
 
 /// How a request is compiled: on a state of the module's own when the worker
 /// keeps the module ([auto]), or on the state every module of its target and

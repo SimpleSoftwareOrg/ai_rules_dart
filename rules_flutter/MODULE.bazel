@@ -125,7 +125,7 @@ bazel_dep(name = "rules_java", version = "9.0.0")
 # (0.2.26), bazel_skylib (1.9.2), package_metadata (0.0.13) and rules_go
 # (0.64.2); docs/dependencies.md attributes every one of those lifts, and
 # `e2e/min_versions` checks them against the sibling's `MODULE.bazel`.
-bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
 
 bazel_dep(name = "rules_multitool", version = "1.11.1", dev_dependency = True)
 bazel_dep(name = "buildifier_prebuilt", version = "10.1.0", dev_dependency = True)
@@ -239,7 +239,7 @@ flutter = use_extension("//flutter:extensions.bzl", "flutter")
 # and selectable with `flutter.toolchain(flutter_version = "3.50.4")` in the
 # root module.
 flutter.toolchain(flutter_version = "3.47.9")
-use_repo(flutter, "flutter_android_engine_arm64", "flutter_android_engine_x64", "flutter_android_headless_runtime", "flutter_chrome_headless_shell", "flutter_cli_sdk", "flutter_dev_root", "flutter_ios_engine", "flutter_ios_engine_profile", "flutter_linux_headless_runtime", "flutter_macos_engine", "flutter_material_fonts", "flutter_plugins", "flutter_projects", "flutter_pub_hubs", "flutter_sdk_source", "flutter_sky_engine", "flutter_swiftpm_checks", "flutter_swiftpm_host", "flutter_toolchains", "flutter_web_sdk", "rules_flutter_tools")
+use_repo(flutter, "flutter_android_engine_arm64", "flutter_android_engine_arm64_profile", "flutter_android_engine_x64", "flutter_android_engine_x64_profile", "flutter_android_headless_runtime", "flutter_chrome_headless_shell", "flutter_cli_sdk", "flutter_dev_root", "flutter_ios_engine", "flutter_ios_engine_profile", "flutter_linux_headless_runtime", "flutter_macos_engine", "flutter_material_fonts", "flutter_plugins", "flutter_projects", "flutter_pub_hubs", "flutter_sdk_source", "flutter_sky_engine", "flutter_swiftpm_checks", "flutter_swiftpm_host", "flutter_toolchains", "flutter_web_sdk", "rules_flutter_tools")
 
 register_toolchains("@flutter_toolchains//:all")
 
