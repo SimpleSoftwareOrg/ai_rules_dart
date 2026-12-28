@@ -204,7 +204,7 @@ def _classify_gen_snapshot_entry(label, entry, parts, value):
         fail("%s: extra_gen_snapshot_options %r %s" % (label, entry, _GEN_SNAPSHOT_DEDICATED[base]))
     if base in _GEN_SNAPSHOT_UINT_OPTIONS:
         if not _is_gen_snapshot_uint(value):
-            fail("%s: extra_gen_snapshot_options %r needs `--%s=<bytes>` with a plain integer value" % (label, entry, base))
+            fail("%s: extra_gen_snapshot_options %r needs a plain integer value: `--%s=<integer>`" % (label, entry, base))
         return struct(kind = "keep", flag = "--" + base + "=" + value, obfuscate = False, dwarf = False)
     if base in _GEN_SNAPSHOT_BARE_OPTIONS:
         if value != None:

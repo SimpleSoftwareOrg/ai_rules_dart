@@ -15,7 +15,8 @@ A standalone Flutter workspace targeting Android, iOS, and web with a plugin, bu
 # Run unit and widget tests, static analysis, and format checks
 bazel test //:unit_test //:widget_test
 
-# Build the web app (works on Linux, macOS, and Windows)
+# Build the web app (works on Linux, macOS, and Windows); without `-c dbg` it is a release build
+bazel build -c dbg //:app_web
 bazel build //:app_web
 
 # Build the Android APK (requires Android SDK)

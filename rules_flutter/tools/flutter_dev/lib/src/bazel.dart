@@ -168,24 +168,26 @@ class Bazel {
     return <String>[for (final r in rows) r.label];
   }
 
-  /// Queries [scope] for launchable Flutter app targets, falling back to `flutter_application`
-  /// when no platform app wrapper exists, and filters out internal Android helper APKs and targets
-  /// incompatible with [operatingSystem].
+  /// Queries [scope] for launchable Flutter app targets, without helper targets and targets
+  /// incompatible with [operatingSystem]. Falls back to `flutter_application` when none is left:
+  /// an iOS app on Linux, or only the apps that `flutter_integration_test` makes.
   Future<List<String>> appTargets(
     String scope, {
     String? operatingSystem,
     void Function(String)? log,
   }) async {
     final String os = operatingSystem ?? Platform.operatingSystem;
-    List<({String kind, String label})> rows = await _queryLabelKind(
-      appTargetsQuery(scope),
+    final List<String> platformApps = filterQueriedAppTargets(
+      await _queryLabelKind(appTargetsQuery(scope)),
+      operatingSystem: os,
+      log: log,
     );
-    if (rows.isEmpty) {
-      rows = await _queryLabelKind(
-        flutterApplicationTargetsQuery(scope),
-      );
-    }
-    return filterQueriedAppTargets(rows, operatingSystem: os, log: log);
+    if (platformApps.isNotEmpty) return platformApps;
+    return filterQueriedAppTargets(
+      await _queryLabelKind(flutterApplicationTargetsQuery(scope)),
+      operatingSystem: os,
+      log: log,
+    );
   }
 
   Future<List<({String kind, String label})>> _queryLabelKind(
@@ -227,17 +229,19 @@ class Bazel {
   }
 }
 
-/// Bazel query selecting launchable platform app targets under [scope], excluding `manual`.
+/// Bazel query selecting launchable platform app targets under [scope].
+///
+/// `manual` does not leave a target out: most apps have that tag, so that `bazel test //...` does
+/// not compile them for release. [filterQueriedAppTargets] drops the targets that a macro makes
+/// for itself.
 String appTargetsQuery(String scope) =>
     'kind("^(rdf_apk|ios_application|macos_application|'
     'flutter_linux_bundle_rule|flutter_windows_bundle_rule|'
-    'flutter_web_bundle) ", $scope) '
-    'except attr("tags", "\\bmanual\\b", $scope)';
+    'flutter_web_bundle) ", $scope)';
 
-/// Fallback Bazel query selecting `flutter_application` targets under [scope], excluding `manual`.
+/// Fallback Bazel query selecting `flutter_application` targets under [scope].
 String flutterApplicationTargetsQuery(String scope) =>
-    'kind("^_?flutter_application(_rule)? ", $scope) '
-    'except attr("tags", "\\bmanual\\b", $scope)';
+    'kind("^_?flutter_application(_rule)? ", $scope)';
 
 /// Filters queried `(kind, label)` targets for `flutter_dev ide --all`.
 List<String> filterQueriedAppTargets(
@@ -258,6 +262,8 @@ List<String> filterQueriedAppTargets(
   for (final r in rows) {
     final String kind = r.kind;
     final String label = r.label;
+    // The app that `flutter_integration_test` builds around a test: `__<name>_app`, `__<name>_ios`.
+    if (label.substring(label.lastIndexOf(':') + 1).startsWith('__')) continue;
     if (kind == 'rdf_apk') {
       if (label.endsWith('_seed') ||
           label.endsWith('_base') ||
