@@ -1,3 +1,5 @@
+// @dart = 3.11
+
 // Golden-file comparator for tests run by the `flutter_test` rule.
 //
 // Flutter installs `TrivialComparator` as a sentinel meaning "no tool has
@@ -47,9 +49,6 @@
 //
 // Imports only `package:flutter_test` and `dart:*`. Staged next to the
 // generated bootstrap by `flutter_test` and imported from it by basename.
-
-// The constructor's public parameter names differ from the private fields.
-// ignore_for_file: prefer_initializing_formals
 
 import 'dart:io';
 import 'dart:typed_data';

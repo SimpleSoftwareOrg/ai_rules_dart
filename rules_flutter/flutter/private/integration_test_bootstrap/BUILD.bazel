@@ -8,6 +8,13 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
+filegroup(
+    name = "templates",
+    testonly = True,
+    srcs = glob(["*.dart.tpl"]),
+    visibility = ["//flutter/tests:__pkg__"],
+)
+
 exports_files(
     ["BUILD.bazel"],
     visibility = ["//flutter/tests:__pkg__"],

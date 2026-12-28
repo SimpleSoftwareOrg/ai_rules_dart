@@ -4,6 +4,8 @@ and the bootstrap wrapper `main.dart`.
 Split from `common.bzl`; pure string builders with no rule context.
 """
 
+load("//flutter/private:constants.bzl", "GENERATED_DART_VERSION")
+
 visibility(["//flutter/..."])
 
 def _web_shared_navigation_lines():
@@ -297,6 +299,7 @@ def make_web_wrapper_main_content(original_import, registrant_import = None):
         String of Dart source code.
     """
     lines = [
+        GENERATED_DART_VERSION,
         "// GENERATED — do not edit.",
         "// Flutter web bootstrap script.",
         "// ignore_for_file: type=lint",

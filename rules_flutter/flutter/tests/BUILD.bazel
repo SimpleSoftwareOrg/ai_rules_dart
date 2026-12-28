@@ -2,6 +2,7 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
 load("@rules_java//java:defs.bzl", "java_binary")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:constants.bzl", "GENERATED_DART_VERSION")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
 load("//flutter/private/android_model:targets.bzl", "ANDROID_TOOL_JVM_FLAGS")
 load(":action_inputs_test.bzl", "action_inputs_test_suite")
@@ -105,7 +106,7 @@ load(":ipad_app_icon_test.bzl", "ipad_app_icon_test_suite")
 load(":kernel_manifest_test.bzl", "kernel_manifest_test_suite")
 load(":kernel_target_modular_test.bzl", "kernel_target_modular_test_suite")
 load(":l10n_hub_test.bzl", "l10n_hub_test_suite")
-load(":language_version_test.bzl", "language_version_test_suite")
+load(":language_version_test.bzl", "generated_dart_files", "language_version_test_suite")
 load(":linux_integration_modular_test.bzl", "linux_integration_modular_test_suite")
 load(":linux_integration_runner_test.bzl", "linux_integration_runner_test_suite")
 load(":linux_plugin_libs_test.bzl", "linux_plugin_libs_test_suite")
@@ -557,6 +558,40 @@ linux_integration_runner_test_suite(name = "linux_integration_runner_test")
 linux_sysroot_link_test_suite(name = "linux_sysroot_link_test")
 
 language_version_test_suite(name = "language_version_test")
+
+# One target of each rule that writes Dart into the user's package. A rule that starts to do so belongs here.
+generated_dart_files(
+    name = "generated_dart_files",
+    testonly = True,
+    tags = ["manual"],
+    targets = [
+        ":_agent_uris_kernel",
+        ":_it_linux_multi",
+        ":_it_web_multi",
+        ":ftg_a",
+        ":ftg_ok",
+    ],
+)
+
+dart_test(
+    name = "generated_dart_version_test",
+    size = "small",
+    args = [
+        "'%s'" % GENERATED_DART_VERSION,
+        "$(rlocationpaths :generated_dart_files)",
+        "$(rlocationpaths //flutter/private/integration_test_bootstrap:templates)",
+    ],
+    data = [
+        ":generated_dart_files",
+        "//flutter/private/integration_test_bootstrap:templates",
+    ],
+    main = "generated_dart_version_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
 
 local_sdk_test_suite(name = "local_sdk_test")
 
