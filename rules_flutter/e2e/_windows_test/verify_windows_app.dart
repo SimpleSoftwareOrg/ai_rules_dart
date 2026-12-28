@@ -1,6 +1,6 @@
 /// Verifies a Flutter Windows bundle launches and creates a window.
 ///
-/// Usage: dart run verify_windows_app.dart <path/to/bundle_dir> [expected_title]
+/// Usage: dart run verify_windows_app.dart <path/to/bundle_dir or its .exe> [expected_title]
 ///
 /// Must be run on a Windows machine (native or VM with RDP).
 ///
@@ -25,7 +25,8 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
-  final bundlePath = args[0];
+  final program = args[0].toLowerCase().endsWith('.exe');
+  final bundlePath = program ? File(args[0]).parent.path : args[0];
   final expectedTitle = args.length > 1 ? args[1] : null;
 
   if (!Directory(bundlePath).existsSync()) {
@@ -33,8 +34,9 @@ Future<void> main(List<String> args) async {
     exit(1);
   }
 
-  final appName = Uri.parse(bundlePath).pathSegments.last;
-  final exePath = '$bundlePath\\$appName.exe';
+  final exePath = program
+      ? args[0]
+      : '$bundlePath\\${Uri.parse(bundlePath).pathSegments.last}.exe';
 
   if (!File(exePath).existsSync()) {
     stderr.writeln('Runner exe not found: $exePath');
@@ -42,7 +44,7 @@ Future<void> main(List<String> args) async {
   }
 
   // Launch the app.
-  print('Launching $appName from $bundlePath ...');
+  print('Launching $exePath ...');
   final appProcess = await Process.start(
     exePath,
     [],
