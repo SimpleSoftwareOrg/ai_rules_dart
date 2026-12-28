@@ -254,7 +254,7 @@ the selection wholesale.
 | `name` | Yes | — | Target name (Bazel identifier). The runner's Swift module name is derived from it, so it must be a bare Swift identifier. |
 | `application` | Yes | — | A flutter_application target (required). |
 | `bundle_id` | Yes | — | CFBundleIdentifier (required — rules_apple constraint). |
-| `app_name` | No | `None` | User-facing display name (menu bar, window title). Defaults to name. |
+| `app_name` | No | `None` | User-facing display name (menu bar, window title). Defaults to name. The program inside the app has this name too, or `Runner` when `codesign` would not find it: with an accent, in Korean, and so on. `executable_name` sets another one. |
 | `minimum_os_version` | No | `None` | Minimum macOS version. Defaults to `MACOS_MINIMUM_OS_VERSION`. |
 | `info_plist` | No | `None` | Override conventional macos/Runner/Info.plist. |
 | `info_plist_values` | No | `{}` | Mapping from `$(VAR)` / `${VAR}` placeholder names to replacement strings applied to `Info.plist` and entitlements files. Values are XML-escaped and cannot contain nested `$(...)` or `${...}` references. Accepts `select()`. |

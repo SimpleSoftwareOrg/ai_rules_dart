@@ -13,6 +13,7 @@ load("@rules_apple//apple:macos.bzl", "macos_application")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
+load("//flutter/private:apple_executable_name.bzl", "apple_executable_name")
 load("//flutter/private:apple_runner_sources.bzl", "discover_apple_runner_sources", "emit_apple_runner_objc")
 load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
@@ -446,6 +447,9 @@ def flutter_macos_app(
         application: A flutter_application target (required).
         bundle_id: CFBundleIdentifier (required — rules_apple constraint).
         app_name: User-facing display name (menu bar, window title). Defaults to name.
+            The program inside the app has this name too, or `Runner` when
+            `codesign` would not find it: with an accent, in Korean, and so on.
+            `executable_name` sets another one.
         minimum_os_version: Minimum macOS version. Defaults to `MACOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional macos/Runner/Info.plist.
         info_plist_values: Mapping from `$(VAR)` / `${VAR}` placeholder names
@@ -592,7 +596,10 @@ def flutter_macos_app(
     tags = kwargs.pop("tags", ["manual"])
     internal_tags = tags if "manual" in tags else tags + ["manual"]
     visibility = kwargs.pop("visibility", None)
-    error = apple_backend_message("flutter_macos_app", name, backend, kwargs)
+    error = (
+        apple_backend_message("flutter_macos_app", name, backend, kwargs) or
+        apple_executable_name("flutter_macos_app", name, display_name, kwargs)
+    )
     if error:
         apple_backend_error(
             name = name,
