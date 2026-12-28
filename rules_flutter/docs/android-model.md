@@ -679,6 +679,7 @@ passes this flag automatically unless `--bazel-arg` already sets it.
 flutter_android_app(
     name = "app_release",
     application = ":counter",
+    tags = ["manual"],  # keeps `bazel test //...` from compiling the app for release
     variant = "release",
     split_per_abi = True,
 )

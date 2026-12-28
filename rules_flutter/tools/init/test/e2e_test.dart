@@ -171,10 +171,13 @@ Next commands:
   bazel run //:android_pin
   bazel run //:gazelle
   bazel build //:init_e2e_android
+  bazel build -c dbg //:init_e2e_linux
+  bazel build -c dbg //:init_e2e_web
+  bazel test //...
+  # Release builds, only when you want one: each compiles the whole app
   bazel build //:init_e2e_android_release
   bazel build //:init_e2e_linux
   bazel build //:init_e2e_web
-  bazel test //...
 ''';
     final InitOutput parsed = parseInitOutput(output);
     expect(parsed.additions.keys.toList(), <String>[
@@ -198,16 +201,18 @@ Next commands:
       'bazel run //:android_pin',
       'bazel run //:gazelle',
       'bazel build //:init_e2e_android',
+      'bazel build -c dbg //:init_e2e_linux',
+      'bazel build -c dbg //:init_e2e_web',
+      'bazel test //...',
       'bazel build //:init_e2e_android_release',
       'bazel build //:init_e2e_linux',
       'bazel build //:init_e2e_web',
-      'bazel test //...',
     ]);
     expect(parsed.commands.first.tokens, <String>['flutter', 'pub', 'get']);
     expect(parsed.commands.first.isFlutterCommand, isTrue);
     expect(parsed.commands[1].isBazelRun, isTrue);
     expect(parsed.commands[3].isBazelBuild, isTrue);
-    expect(parsed.commands.last.isBazelTest, isTrue);
+    expect(parsed.commands[6].isBazelTest, isTrue);
 
     final InitRunPlan plan = planInitRun(parsed);
     expect(
@@ -226,6 +231,8 @@ Next commands:
       plan.builds.map((InitCommand c) => c.raw).toList(),
       <String>[
         'bazel build //:init_e2e_android',
+        'bazel build -c dbg //:init_e2e_linux',
+        'bazel build -c dbg //:init_e2e_web',
         'bazel build //:init_e2e_android_release',
         'bazel build //:init_e2e_linux',
         'bazel build //:init_e2e_web',
@@ -233,8 +240,24 @@ Next commands:
     );
     expect(missingInitBuildPlatforms(plan.builds), isEmpty);
     expect(
-      missingInitBuildPlatforms(plan.builds.sublist(0, 3)),
+      missingInitBuildPlatforms(plan.builds.sublist(0, 2)),
       <String>['web'],
+    );
+  });
+
+  test('keeps `-c dbg` together when it adds flags to a printed command', () {
+    expect(
+      withRepoEnv(
+        <String>['build', '-c', 'dbg', '//:init_e2e_linux'],
+        <String>['--repo_env=ANDROID_HOME=/sdk'],
+      ),
+      <String>[
+        'build',
+        '--repo_env=ANDROID_HOME=/sdk',
+        '-c',
+        'dbg',
+        '//:init_e2e_linux',
+      ],
     );
   });
 

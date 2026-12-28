@@ -1288,6 +1288,7 @@ register_toolchains("@flutter_toolchains//:all")
           'flutter_android_app(\n'
           '    name = "omni_app_android_release",\n'
           '    application = ":omni_app_application",\n'
+          '    tags = ["manual"],\n'
           '    variant = "release",\n'
           ')',
         ),
@@ -1309,9 +1310,10 @@ register_toolchains("@flutter_toolchains//:all")
         stringContainsInOrder(<String>[
           'flutter pub get',
           'bazel run //:android_pin',
-          'bazel build //:omni_app_android',
-          'bazel build //:omni_app_android_release',
+          'bazel build //:omni_app_android\n',
           'bazel test //...',
+          '# Release builds, only when you want one',
+          'bazel build //:omni_app_android_release',
         ]),
       );
 
@@ -1365,6 +1367,7 @@ register_toolchains("@flutter_toolchains//:all")
           'flutter_android_app(\n'
           '    name = "omni_app_android_release",\n'
           '    application = ":omni_app_application",\n'
+          '    tags = ["manual"],\n'
           '    variant = "release",\n'
           ')',
         ),
@@ -1519,7 +1522,14 @@ register_toolchains("@flutter_toolchains//:all")
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_macos'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build -c dbg //:omni_app_macos\n',
+          '# Release builds, only when you want one',
+          'bazel build //:omni_app_macos\n',
+        ]),
+      );
     },
   );
 
@@ -1556,10 +1566,18 @@ register_toolchains("@flutter_toolchains//:all")
           '    app_name = "omni_bin",\n'
           '    application = ":omni_app_application",\n'
           '    gtk_app_id = "com.example.omniLinux",\n'
+          '    tags = ["manual"],\n'
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_linux'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build -c dbg //:omni_app_linux\n',
+          '# Release builds, only when you want one',
+          'bazel build //:omni_app_linux\n',
+        ]),
+      );
     },
   );
 
@@ -1594,10 +1612,18 @@ register_toolchains("@flutter_toolchains//:all")
           '    name = "omni_app_windows",\n'
           '    app_name = "OmniWin",\n'
           '    application = ":omni_app_application",\n'
+          '    tags = ["manual"],\n'
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_windows'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build -c dbg //:omni_app_windows\n',
+          '# Release builds, only when you want one',
+          'bazel build //:omni_app_windows\n',
+        ]),
+      );
     },
   );
 
@@ -1626,11 +1652,105 @@ register_toolchains("@flutter_toolchains//:all")
           'flutter_web_app(\n'
           '    name = "omni_app_web",\n'
           '    package_name = "omni_app",\n'
+          '    tags = ["manual"],\n'
           '    deps = [":omni_app"],\n'
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_web'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build -c dbg //:omni_app_web\n',
+          '# Release builds, only when you want one',
+          'bazel build //:omni_app_web\n',
+        ]),
+      );
+    },
+  );
+
+  test(
+    'keeps every release compile of the app out of bazel test //...',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['android', 'linux', 'windows', 'web'],
+      );
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: StringBuffer(),
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+
+      final String build = readFile(tempRoot, 'BUILD.bazel');
+      expect(
+        build,
+        contains(
+          'flutter_application(\n'
+          '    name = "omni_app_application",\n'
+          '    package_name = "omni_app",\n'
+          '    main = "lib/main.dart",\n'
+          '    tags = ["manual"],\n'
+          '    deps = [":omni_app"],\n'
+          ')',
+        ),
+      );
+      expect(
+        build,
+        contains(
+          'load("@rules_flutter//flutter:defs.bzl", "flutter_application")',
+        ),
+      );
+      final targets = <String, bool>{
+        for (final RegExpMatch m in RegExp(
+          r'^(flutter_\w+)\(\n    name = "(\w+)",\n(.*?)^\)',
+          multiLine: true,
+          dotAll: true,
+        ).allMatches(build))
+          m.group(2)!: m.group(3)!.contains('    tags = ["manual"],\n'),
+      };
+      expect(targets, <String, bool>{
+        'omni_app_application': true,
+        // Debug: its build compiles no release code.
+        'omni_app_android': false,
+        'omni_app_android_release': true,
+        'omni_app_linux': true,
+        'omni_app_windows': true,
+        'omni_app_web': true,
+      });
+      // It would also keep the `dart_analyze` aspect off every library.
+      expect(
+        readFile(tempRoot, '.bazelrc'),
+        isNot(contains('build_tests_only')),
+      );
+    },
+  );
+
+  test(
+    'names the existing flutter_application and adds no second one',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['web'],
+      );
+      writeFile(
+        tempRoot,
+        'BUILD.bazel',
+        'flutter_application(name = "mine", main = "lib/main.dart")\n',
+      );
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+      expect(out.toString(), contains('flutter_web_app('));
+      expect(out.toString(), isNot(contains('flutter_application(')));
     },
   );
 

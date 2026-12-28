@@ -6,7 +6,7 @@ For `dart` commands (`dart --help`), see [`rules_dart`'s `docs/cli-parity.md`](h
 
 ## How the Bazel workflow differs
 
-- **No `flutter build` or `flutter clean`.** `bazel build` and `bazel test` build apps and tests hermetically with content-addressed caching. Note that a plain `bazel build` defaults to release (`fastbuild` AOT); pass `-c dbg` for debug and `-c opt --@rules_flutter//flutter:profile` for profile. (Android apps use `variant` on `flutter_android_app` instead of `-c`.)
+- **No `flutter build` or `flutter clean`.** `bazel build` and `bazel test` build apps and tests hermetically with content-addressed caching. A build without `-c dbg` is a release build, as with `flutter build`, and compiles the whole app ahead of time: pass `-c dbg` for debug and `-c opt --@rules_flutter//flutter:profile` for profile. (Android apps use `variant` on `flutter_android_app` instead of `-c`.) [Building an app on purpose](../README.md#building-an-app-on-purpose) says how to keep release apps out of `bazel test //...` and what to build in CI.
 - **Checked-in platform pin files (`*_model.json`).** Native build tools do not run inside Bazel build actions. Instead, you run `bazel run //:android_pin` (writes `android_model.json`), `bazel run //:apple_pin` (`apple_model.json` for CocoaPods), or `bazel run //:swiftpm_pin` (`swiftpm_model.json` for SwiftPM) once and commit the result. Re-pin when native plugins or Gradle/Podfile/SwiftPM files change.
 - **Bazel reads `pubspec.lock` and never writes it.** Update dependencies with `bazel run @rules_flutter//flutter:pub -- <subcommand>` (or stock `flutter pub get` at the same SDK version when native plugins change before re-pinning), then run `bazel run //:gazelle` if files or imports changed.
 - **`flutter_dev` needs a matching stock Flutter installation.** `bazel run @rules_flutter//tools/flutter_dev` builds the binary with Bazel and hands `--use-application-binary` to stock `flutter run` or `flutter attach` for hot reload, hot restart, and `--machine` automation. `rules_flutter` pins SDK artifacts without a runnable `bin/flutter`, so your host `flutter` must match the pinned release in `MODULE.bazel`.
@@ -47,6 +47,7 @@ Paste this block into `AGENTS.md` or `CLAUDE.md`:
 
 ```markdown
 - Test and analyze with `bazel test //...` (do not run `flutter test` or `flutter build`).
+- Check that an app builds in debug, for example `bazel build -c dbg //:app_linux` (on Android, build the debug `flutter_android_app`). A build without `-c dbg` compiles the whole app for release: run one only when a release is asked for.
 - Add or update packages with `bazel run @rules_flutter//flutter:pub -- add <pkg>` (or `@rules_dart//dart -- pub add <pkg>` for pure Dart).
 - After changing dependencies, Dart files, or imports, run `bazel run //:gazelle` to update `BUILD.bazel` files.
 - When native Android or iOS plugins or build files change, run matching stock `flutter pub get` and re-run the pin command: `bazel run //:android_pin`, `bazel run //:apple_pin`, or `bazel run //:swiftpm_pin`.

@@ -45,6 +45,7 @@ class InitPlan {
     required this.notes,
     required this.pinCommands,
     required this.buildCommands,
+    required this.releaseBuildCommands,
     required this.hasTests,
   });
 
@@ -81,8 +82,11 @@ class InitPlan {
   /// Pin target labels (`//:android_pin`, `//:swiftpm_pin`, ...) to run next.
   final List<String> pinCommands;
 
-  /// Platform build arguments (`//:<app>_linux`, `-c dbg ... //:<app>_ios`, ...).
+  /// Debug build arguments (`//:<app>_android`, `-c dbg //:<app>_linux`, ...).
   final List<String> buildCommands;
+
+  /// Release build arguments (`//:<app>_android_release`, `//:<app>_linux`, ...).
+  final List<String> releaseBuildCommands;
 
   /// Whether the project has at least one `test/**/*_test.dart` file.
   final bool hasTests;
@@ -184,6 +188,7 @@ InitPlan buildInitPlan(ProjectLayout layout) {
           warnings: <String>[],
           pinCommands: <String>[],
           buildCommands: <String>[],
+          releaseBuildCommands: <String>[],
         );
 
   final _KindTargets kindTargets = _planKindTargets(
@@ -248,6 +253,7 @@ InitPlan buildInitPlan(ProjectLayout layout) {
     notes: notes,
     pinCommands: pinCommands,
     buildCommands: buildCommands,
+    releaseBuildCommands: platformTargets.releaseBuildCommands,
     hasTests: hasTests,
   );
 }

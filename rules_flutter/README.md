@@ -85,6 +85,8 @@ flutter_test(name = "widget_test", package_name = "my_app", main = "test/widget_
 ```sh
 bazel test //...
 ```
+A build of an app without `-c dbg` is a release build: it compiles the whole app ahead of time, which takes much more time and memory than a debug build ([how to build an app on purpose](#building-an-app-on-purpose)).
+
 On Linux, widget tests start from a framework that is compiled already. That takes 252 MB of disk and 100 to 175 MB of memory for each running test; to save it, add `build --@rules_flutter//flutter:test_snapshot_kind=core` to `.bazelrc` ([when to do that](#compiled-framework-snapshot)).
 
 ## New project
@@ -109,7 +111,7 @@ bazel test //...
 | FFI plugin | A `flutter_plugin` with a `TODO` naming its `src/` folder for the native library, and a `flutter_test` target for each test file. The example app is ignored in `.bazelignore` until [#1501](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1501). |
 | Module (add-to-app) | Nothing: refused with links to [Add-to-app iOS xcframeworks](docs/ios-add-to-app.md) and the [Android AAR section](#android-library-aar-for-a-native-host-app). |
 
-`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...` when the project has tests, otherwise `bazel build //...`. For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
+`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...` when the project has tests, otherwise `bazel build //...`. Neither compiles the app for release: `init` tags those targets `manual` and prints their build commands apart ([how to build an app on purpose](#building-an-app-on-purpose)). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
 
 ## Next step
 
@@ -305,6 +307,7 @@ flutter_application(
     main = "lib/main.dart",
     srcs = glob(["lib/**/*.dart"]),
     pubspec_srcs = glob(["assets/**"]),
+    tags = ["manual"],  # see "Building an app on purpose"
     deps = ["@deps//:flutter"],
 )
 
@@ -322,7 +325,7 @@ When tests import the app, as `flutter create`'s `test/widget_test.dart` imports
 ```starlark
 flutter_library(name = "lib", package_name = "my_app", srcs = glob(["lib/**/*.dart"]), deps = ["@deps//:flutter"])
 
-flutter_application(name = "my_app", main = "lib/main.dart", deps = [":lib"])
+flutter_application(name = "my_app", main = "lib/main.dart", tags = ["manual"], deps = [":lib"])
 
 flutter_test(
     name = "widget_test",
@@ -348,10 +351,10 @@ bazel run @rules_flutter//flutter:pub -- get
 
 Until then the `flutter.pub` hub has no packages, and a build that uses one stops with that command.
 
-Build it, or run it with hot reload:
+Build it in debug mode, or run it with hot reload:
 
 ```sh
-bazel build //:my_app_macos
+bazel build -c dbg //:my_app_macos
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_macos -d macos
 ```
 
@@ -425,11 +428,11 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 | Flag | Mode | Dart compilation | Use it for |
 |---|---|---|---|
 | `-c dbg` | Debug | Kernel `.dill`, run by the JIT | Development, hot reload |
-| none (fastbuild) | Release | AOT native code | CI, tests |
+| none (fastbuild) | Release | AOT native code | Checking that the release compiles |
 | `-c opt` | Release | AOT native code, stripped | Production |
 | `-c opt --@rules_flutter//flutter:profile` | Profile | AOT native code, stripped, with the Dart VM service | Measuring performance with DevTools |
 
-Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions).
+Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions), and for [time and memory](#building-an-app-on-purpose).
 
 In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. A `flutter_test` with `track_widget_creation = True` embeds it too, so that it shares the application's modules; other tests, profile, and release builds are unaffected.
 
@@ -440,6 +443,36 @@ Profile mode is `flutter run --profile`: release-speed code that still serves th
 ```
 build:profile -c opt --@rules_flutter//flutter:profile
 ```
+
+### Building an app on purpose
+
+A release build compiles the whole app at once, again after every edit of any of its files. A debug build compiles only the packages that changed (a web app is compiled whole there too, but once instead of twice). So ask for the one you need:
+
+```sh
+bazel build -c dbg //:my_app_linux       # debug; the same for macOS, Windows and web
+bazel build //:my_app_android            # debug: an Android app's `variant` decides, not `-c`
+bazel build //:my_app_linux              # release
+bazel build //:my_app_android_release    # release, with `variant = "release"`
+```
+
+`bazel test //...` builds every target that the pattern matches, not only the tests, and in release mode. Tag what compiles the app for release `manual`, and patterns pass over it:
+
+```starlark
+flutter_application(name = "my_app", main = "lib/main.dart", tags = ["manual"], deps = [":lib"])
+
+flutter_android_app(name = "my_app_android_release", application = ":my_app", tags = ["manual"], variant = "release")
+
+flutter_web_app(name = "my_app_web", package_name = "my_app", tags = ["manual"], deps = [":lib"])
+```
+
+Tag `flutter_linux_app` and `flutter_windows_app` too. The iOS and macOS apps are `manual` unless you set `tags`. `init` writes all of this for a new project. In an existing one add the tags yourself, also to a `flutter_application` that Gazelle wrote; Gazelle keeps them. A target that depends on a `manual` one still builds it.
+
+**If `bazel test //...` was your only check that the app builds**, name the app in CI from now on:
+
+- On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build -c dbg //:my_app_linux`. It finds an app that no longer compiles or bundles.
+- In the merge queue or once a night, the release builds you ship. Only they find what goes wrong in AOT compilation, R8 or signing.
+
+**Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, so keep the app's code in a `flutter_library`.
 
 ### `package:flutter` compiled in advance
 
@@ -1682,7 +1715,7 @@ flutter_android_pin(name = "android_pin")
 
 flutter_android_app(name = "app", application = ":my_app")
 
-flutter_android_app(name = "app_release", application = ":my_app", variant = "release")
+flutter_android_app(name = "app_release", application = ":my_app", tags = ["manual"], variant = "release")
 ```
 
 The app has its stock Android project (`flutter create --platforms=android .`). `bazel run
@@ -3038,7 +3071,7 @@ load(
 )
 ```
 
-`flutter_kernel_compile_tools(ctx)` resolves the tool files (`dartaotruntime`, `kernel_filter_tool`, `frontend_server`, `platform_dill` — the release dill with `product = True`), `compile_package_config` writes the `package_config.json` (with `extra_roots` for packages that contribute no sources, such as `flutter` or `sky_engine` from the toolchain — the caller must also make those roots' files action inputs), and `flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills)` runs the compile: `flutter_kernel_sources(...)` names what it reads (`main`, `srcs`, `package_config`, plus `entrypoint_uri`, `filesystem_roots`, `native_assets_manifest` and `dart_plugin_registrant_uri`), `flutter_kernel_outputs(...)` what it writes (`output`, `recorded_uses`), `flutter_kernel_options(...)` how it runs (`aot`, `defines`, `extra_flags`, `target`, and `vm_flags` — allow-listed Dart VM flags before the snapshot: heap/GC sizing such as `--old-gen-heap-size=1073741824`, and bare diagnostics such as `--enable-asserts`), `flutter_kernel_dills(...)` the pre-compiled dills it builds on (`from_dill`, and `import_dill` — a pre-compiled summary passed as `--import-dill`), and a trailing `resource_set` constrains host resources. Merge `FLUTTER_KERNEL_COMPILE_ATTRS` into the rule's `attrs` and declare `FLUTTER_KERNEL_COMPILE_TOOLCHAINS`; the rule keeps its own `main`, `srcs` and `deps`.
+`flutter_kernel_compile_tools(ctx)` resolves the tool files (`dartaotruntime`, `kernel_filter_tool`, `frontend_server`, `platform_dill` — the release dill with `product = True`), `compile_package_config` writes the `package_config.json` (with `extra_roots` for packages that contribute no sources, such as `flutter` or `sky_engine` from the toolchain — the caller must also make those roots' files action inputs), and `flutter_kernel_compile_action(ctx, tools, sources, outputs, options, dills)` runs the compile: `flutter_kernel_sources(...)` names what it reads (`main`, `srcs`, `package_config`, plus `entrypoint_uri`, `filesystem_roots`, `native_assets_manifest` and `dart_plugin_registrant_uri`), `flutter_kernel_outputs(...)` what it writes (`output`, `recorded_uses`), `flutter_kernel_options(...)` how it runs (`aot`, `defines`, `extra_flags`, `target`, and `vm_flags` — allow-listed Dart VM flags before the snapshot: heap/GC sizing such as `--old-gen-heap-size=4096`, in megabytes, and bare diagnostics such as `--enable-asserts`), `flutter_kernel_dills(...)` the pre-compiled dills it builds on (`from_dill`, and `import_dill` — a pre-compiled summary passed as `--import-dill`), and a trailing `resource_set` constrains host resources. Merge `FLUTTER_KERNEL_COMPILE_ATTRS` into the rule's `attrs` and declare `FLUTTER_KERNEL_COMPILE_TOOLCHAINS`; the rule keeps its own `main`, `srcs` and `deps`.
 
 Soundness rule for `vm_flags` and `extra_flags`: only the documented tuning flags may precede the snapshot — anything naming a file or a host side effect (`--packages`, `--*-dill`, `--platform`, `--native-assets`, `--timeline-recorder`, `--snapshot*`, `--observe`, `--dfe` and similar in `vm_flags`; any `frontend_server` flag naming a file the compile does not declare in `extra_flags`) fails the build at analysis. The guard behind the compile (`kernel_filter`) takes every allowed read from a manifest the action writes from its declared files — never from the compile argv — so a smuggled flag cannot widen what the compile may read.
 

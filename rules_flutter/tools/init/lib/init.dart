@@ -327,6 +327,15 @@ void _printNextCommands(
   } else {
     out.writeln('  ${options.bazel} build $checkTarget');
   }
+  if (plan.releaseBuildCommands.isNotEmpty) {
+    out.writeln(
+      '  # Release builds, only when you want one: each compiles the whole app, '
+      'which takes more time and memory',
+    );
+    for (final String buildArgs in plan.releaseBuildCommands) {
+      out.writeln('  ${options.bazel} build $buildArgs');
+    }
+  }
 }
 
 Future<CommandResult> _defaultCommandRunner(

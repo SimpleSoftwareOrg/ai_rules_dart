@@ -868,11 +868,11 @@ List<String> _repoEnvFlags(Map<String, String> environment) {
   return flags;
 }
 
-List<String> _withRepoEnv(List<String> args, List<String> repoEnvFlags) {
+/// Puts [repoEnvFlags] right after the Bazel subcommand that [args] starts
+/// with, before options that take their value as the next argument (`-c dbg`).
+List<String> withRepoEnv(List<String> args, List<String> repoEnvFlags) {
   if (repoEnvFlags.isEmpty || args.length < 2) return args;
-  final out = <String>[...args];
-  out.insertAll(2, repoEnvFlags);
-  return out;
+  return <String>[args.first, ...repoEnvFlags, ...args.skip(1)];
 }
 
 Future<ProcessResult> _capture(
@@ -971,7 +971,7 @@ Future<int> _runBazel(
 }) {
   return _inherit(
     options.bazel,
-    <String>['--output_base=$outputBase', ..._withRepoEnv(args, repoEnvFlags)],
+    <String>['--output_base=$outputBase', ...withRepoEnv(args, repoEnvFlags)],
     workingDirectory: workingDirectory,
     environment: environment,
   );
@@ -989,7 +989,7 @@ Future<(int, String)> _runBazelCapturing(
 }) {
   return _inheritCapturing(
     options.bazel,
-    <String>['--output_base=$outputBase', ..._withRepoEnv(args, repoEnvFlags)],
+    <String>['--output_base=$outputBase', ...withRepoEnv(args, repoEnvFlags)],
     workingDirectory: workingDirectory,
     environment: environment,
     stdoutSink: stdoutSink,
@@ -1007,7 +1007,7 @@ Future<ProcessResult> _captureBazel(
 }) {
   return _capture(
     options.bazel,
-    <String>['--output_base=$outputBase', ..._withRepoEnv(args, repoEnvFlags)],
+    <String>['--output_base=$outputBase', ...withRepoEnv(args, repoEnvFlags)],
     workingDirectory: workingDirectory,
     environment: environment,
   );
