@@ -103,6 +103,11 @@ flutter.toolchain(
 )
 ```
 
+`android-arm64-profile/artifacts.zip` and `android-x64-profile/artifacts.zip`
+came later than the others. A release registered without them keeps working:
+only `--output_groups=engine_maven` of a profile `flutter_android_aar` needs
+them, and its error names the entry to add.
+
 `merge_custom_versions()` folds root registrations into copies of the stock
 tables, so every repository rule keeps reading through the same lookup
 functions — now against the merged tables. The guards are:

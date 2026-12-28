@@ -187,9 +187,9 @@ def flutter_artifact_sha256(flutter_version, artifact_path, checksums = None, re
             (e.g. "android-arm64-release/artifacts.zip").
         checksums: Optional checksum table override for testing.
         required: `False` returns "" for a missing entry. For an artifact added
-            after custom releases were registered without it: the repository
-            rule then fails with `missing_artifact_sha256_message` when the
-            artifact is fetched, not every build of that workspace.
+            after custom releases were registered without it: building the
+            artifact then fails with `missing_artifact_sha256_message`, not
+            every build or query of that workspace.
 
     Returns:
         The 64-character hex sha256 string.

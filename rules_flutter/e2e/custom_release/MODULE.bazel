@@ -7,7 +7,7 @@ in this root module: the release (`flutter.version`) and its tools pin
 (`flutter_3_47_5.json`: the asset tool's sources and the Dart 3.13.4 module
 compiler's), and the checksums of its 60 engine artifacts. They leave out the
 two of the profile `flutter.jar`, as a release registered before rules_flutter
-fetched it does: only a fetch of that jar asks for them (e2e.yaml).
+fetched it does: only a build of that jar asks for them (e2e.yaml).
 
 Without a pin a build names the attribute that is missing: `nopin` is this
 release under another number (3.47.50), whose kernel modules cannot be
@@ -204,6 +204,6 @@ flutter.pub(
     name = "deps",
     lock = "//:pubspec.lock",
 )
-use_repo(flutter, "deps", "flutter_toolchains", "local_listed_assets_tool", "local_listed_darwin-arm64", "local_listed_linux-x64", "nopin_android_engine_arm64_profile", "nopin_assets_toolchains", "nopin_toolchains")
+use_repo(flutter, "deps", "flutter_toolchains", "local_listed_assets_tool", "local_listed_darwin-arm64", "local_listed_linux-x64", "nopin_assets_toolchains", "nopin_toolchains")
 
 register_toolchains("@flutter_toolchains//:all")

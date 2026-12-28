@@ -36,10 +36,19 @@ commands:
     expect:
       non_zero: true
       output_contains: "the tools pin's module_compiler is for Dart 3.13.4, but this Flutter SDK has Dart"
-  - name: an engine jar without a checksum fails where it is fetched, and says what to add
-    run: bazel build @nopin_android_engine_arm64_profile//:flutter.jar
+  - name: an AAR can be queried without the checksum of the profile engine jar
+    run: bazel query 'kind(flutter_android_aar, deps(//:aar))'
+    expect:
+      exit_code: 0
+      output_contains: //:aar
+  - name: a profile AAR builds without that checksum
+    run: bazel build --@rules_flutter//flutter:profile //:aar
+    expect:
+      exit_code: 0
+  - name: only the profile engine jar asks for it, and says what to add
+    run: bazel build --@rules_flutter//flutter:profile //:aar --output_groups=engine_maven
     expect:
       non_zero: true
       output_contains:
-        - No sha256 recorded for android-arm64-profile/artifacts.zip in Flutter 3.47.50
+        - No sha256 recorded for android-arm64-profile/artifacts.zip in Flutter 3.47.5
         - that tag's artifact_sha256 in the root module
