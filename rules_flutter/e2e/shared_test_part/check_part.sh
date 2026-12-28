@@ -6,7 +6,7 @@ cd "$BUILD_WORKSPACE_DIRECTORY"
 
 size() { wc -c <"$1" | tr -d ' '; }
 
-for name in fit_plain fit_base_name fit_wrap fit_diamond; do
+for name in fit_plain fit_base_name fit_wrap fit_diamond fit_tracked; do
 	test -L "bazel-bin/$name.part"
 	test "$(size "bazel-bin/$name.dill")" -lt "$(size "bazel-bin/$name.part")"
 done

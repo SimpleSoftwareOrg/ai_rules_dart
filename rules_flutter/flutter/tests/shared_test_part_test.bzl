@@ -317,7 +317,31 @@ def _no_part_test_impl(ctx):
     return analysistest.end(env)
 
 _defines_no_part_test = analysistest.make(_no_part_test_impl, config_settings = {_FLAG: True})
-_tracked_no_part_test = analysistest.make(_no_part_test_impl, config_settings = {_FLAG: True})
+
+def _tracked_part_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    part_link = _assert_part_and_whole_links(env, target)
+    parts = [f for f in part_link.inputs.to_list() if f.basename.endswith(".flutter.part.dill")]
+    asserts.equals(env, [ctx.attr.part], [f.basename for f in parts], "a tracked test links to the part of the modules it links")
+    modules = {f.root.path: True for f in part_link.inputs.to_list() if f.basename.endswith(".tracked.flutter.kmod")}
+    asserts.equals(env, modules.keys(), [f.root.path for f in parts], "the part comes from the configuration of the modules")
+    return analysistest.end(env)
+
+_tracked_part_test = analysistest.make(_tracked_part_impl, attrs = {"part": attr.string(mandatory = True)})
+
+# Under `-c dbg` the test is configured apart from its modules, which compile in `fastbuild`. A link from one output
+# folder into another would dangle under path mapping, where both have one name.
+_tracked_dbg_no_part_test = analysistest.make(
+    _no_part_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "dbg"},
+)
+
+# A part holds no source text.
+_tracked_texts_no_part_test = analysistest.make(
+    _no_part_test_impl,
+    config_settings = {str(Label("//flutter:embed_test_sources")): True},
+)
 
 def _base_pkg_no_part_impl(ctx):
     env = analysistest.begin(ctx)
@@ -638,8 +662,10 @@ def shared_test_part_test_suite(name):
         name = name + "_wrap_defines_no_part",
         target_under_test = ":" + name + "_wrap_defines_subject",
     )
-    _tracked_no_part_test(
-        name = name + "_wrap_tracked_no_part",
+    _tracked_part_test(
+        name = name + "_wrap_tracked_part",
+        part = "big70.app_debug.tracked.flutter.part.dill",
+        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_wrap_tracked_subject",
     )
     _windows_no_part_lib_test(
@@ -722,8 +748,18 @@ def shared_test_part_test_suite(name):
         name = name + "_defines_no_part",
         target_under_test = ":" + name + "_defines_subject",
     )
-    _tracked_no_part_test(
-        name = name + "_tracked_no_part",
+    _tracked_part_test(
+        name = name + "_tracked_part",
+        part = "big64.app_debug.tracked.flutter.part.dill",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_tracked_subject",
+    )
+    _tracked_dbg_no_part_test(
+        name = name + "_tracked_dbg_no_part",
+        target_under_test = ":" + name + "_tracked_subject",
+    )
+    _tracked_texts_no_part_test(
+        name = name + "_tracked_texts_no_part",
         target_under_test = ":" + name + "_tracked_subject",
     )
     _windows_no_part_lib_test(
@@ -778,14 +814,16 @@ def shared_test_part_test_suite(name):
             ":" + name + "_facade_test_uses_dep_part",
             ":" + name + "_direct_beats_dep",
             ":" + name + "_wrap_defines_no_part",
-            ":" + name + "_wrap_tracked_no_part",
+            ":" + name + "_wrap_tracked_part",
             ":" + name + "_windows_no_part_wrap",
             ":" + name + "_app_aspect_no_part_wrap",
             ":" + name + "_dep_part_unit",
             ":" + name + "_dep_part_unit_flag_off",
             ":" + name + "_picks_largest_dep",
             ":" + name + "_defines_no_part",
-            ":" + name + "_tracked_no_part",
+            ":" + name + "_tracked_part",
+            ":" + name + "_tracked_dbg_no_part",
+            ":" + name + "_tracked_texts_no_part",
             ":" + name + "_windows_no_part_lib",
             ":" + name + "_prebuilt_part",
             ":" + name + "_coverage_includes_part",

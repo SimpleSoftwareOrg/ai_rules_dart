@@ -40,6 +40,22 @@ exports_files(["pubspec.lock"])
     }.items()
 ]
 
+# Its modules are those of the debug app, and so is the part it links to.
+flutter_test(
+    name = "fit_tracked",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_test.dart",
+    track_widget_creation = True,
+    deps = [
+        "//big",
+        "@deps//:collection",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
 flutter_test(
     name = "fit_base_name",
     package_name = "shared_test_part",
