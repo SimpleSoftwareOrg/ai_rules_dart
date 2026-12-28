@@ -2722,7 +2722,16 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
   bazel test $(bazel query 'labels(tests, kind("^flutter_group_test rule$", //...))')
   ```
 
-  Take a test that fails there out of its group and remove its `manual` tag until it is repaired. A test that fails in the group and passes alone also depends on what another file does. Before you make a group, run its tests alone and in the group, and compare.
+  Take a test that fails there out of its group and remove its `manual` tag until it is repaired. A test that fails in the group and passes alone also depends on what another file does. **Limits**, below, lists what passes from file to file.
+
+  Before you make a group, compare it with its tests alone. `compare_test_groups` fails when a test has another result in the group:
+
+  ```sh
+  bazel test --keep_going --build_event_json_file=events.json //my_module:all_tests //my_module:a_test //my_module:b_test
+  bazel run @rules_flutter//tools/compare_test_groups -- events.json --known=known.yaml
+  ```
+
+  `known.yaml` is optional and lists the tests you accept, by file and name, with a reason; `--help` shows its form.
 - **Order:** the files run in the order of `tests`, which buildifier sorts. With `--test-randomize-ordering-seed=<seed>`, both the order of the files and the order of tests and groups inside each file are shuffled (same seed gives the same order). Tests that need another order depend on each other: repair them or keep them apart.
 - **What is reset between files:**
   - `goldenFileComparator` (re-rooted per file with per-file `failures/<path>/` subdirs when neither `flutter_test_config.dart` nor the file's `main()` replaces it; a comparator set by `flutter_test_config.dart` is restored between files, and a comparator set by a file's `main()` wins for that file without leaking to later files)
@@ -2744,14 +2753,6 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
     - Mock handlers of `TestDefaultBinaryMessenger`.
     - Static fields, singletons, service locators, `dart:developer` extensions, and caches of the framework.
     - Timers, streams and ports that a test leaves open, and a zone's own `HttpOverrides`.
-- **Compare a group with its files alone.** Only that shows a test that passes in the group because of another file. Run both, and let `compare_test_groups` read the results:
-
-  ```sh
-  bazel test --keep_going --build_event_json_file=events.json //my_module:all_tests //my_module:a_test //my_module:b_test
-  bazel run @rules_flutter//tools/compare_test_groups -- events.json --known=known.yaml
-  ```
-
-  It fails when a test has another result in the group than alone, and names both. `known.yaml` is optional and lists the tests you accept, by file and name, with a reason; `--help` shows its form.
 - **Compatibility and reporting:** members must agree on project directory (`pubspec`), `test_assets` / `flutter_assets` (refusal says what differs and how to align or split them), `defines`, `track_widget_creation`, `enable_impeller`, `env`, `env_inherit`, `include_tags`, `exclude_tags`, `dart_test.yaml`, `flutter_test_config.dart`, and `package:flutter_test` dependency. Members compiled together because they share source files see each other's `srcs`, so a file missing from one member's `srcs` shows only when that member is built alone. Members with `code_assets`, `args`, or `shard_count > 1` are refused by name. Members with `target_compatible_with` in the same package (`:name`, `name`, `//pkg:name`, `@//pkg:name`, `@@//pkg:name`, `//:name`, `@//:name`, `@@//:name`) are refused by name while loading; members from other packages cannot be seen while loading and instead mark the whole group incompatible. Like a single `flutter_test`, only file-level `@Tags` is extracted at build time; file-level `@Skip`, `@Timeout`, `@Retry`, `@TestOn`, and `@OnPlatform` are ignored in both single and grouped tests. `test.xml` emits one `<testsuite>` per file (with skipped tests, skipped groups, and all-skipped files counted as skipped, and late errors filed under the file whose test caused them; a late error of the last file after its last test is printed and not counted, as with a single `flutter_test`), `--test_filter` matches test names without the file-path group prefix (as in `dart_test_group`), a normal failure or failing `setUpAll` does not stop later files (and a failing `setUpAll` counts the file as run), and `exit(0)`, `exit(1)`, crashes, hangs, and files without tests fail the group while naming every member without a result.
 
 A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_base_snapshot` directory (or base `.dill` fallback) plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
