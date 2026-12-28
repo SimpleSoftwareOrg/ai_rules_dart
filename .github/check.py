@@ -215,6 +215,7 @@ def hooks(check):
 def budget(check):
     # The pull request counts them for every change; all that they are counted from is in this folder.
     if check.touched(r"^\.github/"):
+        check.seen.update(check.touched(r"^\.github/workflows/"))
         check.expect("runner budget", [".github/runner-budget.sh"], "give the job the concurrency group that the jobs beside it have", pick=r"^FAIL:? *(.*)")
 
 
@@ -449,7 +450,7 @@ def main():
     started = {p for workflow in JOBS for paths in check.queue(workflow, check.paths).values() for p in paths}
     alone = [p for p in check.paths if p in started - check.seen]
     if alone:
-        check.left.append(f"only the hooks and the ban-list lint looked at {len(alone)} of the changed files: {' '.join(alone[:20])}{' ...' if len(alone) > 20 else ''}")
+        check.left.append(f"besides the hooks no step is known to read {len(alone)} of the changed files: {' '.join(alone[:20])}{' ...' if len(alone) > 20 else ''}")
     for left in dict.fromkeys(check.left):
         print(f"LEFT  {left}")
     lines, some, none = queue_lines(check)
