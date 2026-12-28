@@ -6,7 +6,7 @@
 name: CI red on main
 on:
   workflow_run:
-    workflows: [Dart CI, Flutter CI, Dart Full matrix, Flutter Full]
+    workflows: [Dart CI, Flutter CI, Dart Full matrix, Flutter Full, Tool tests nightly]
     types: [completed]
 permissions:
   actions: read

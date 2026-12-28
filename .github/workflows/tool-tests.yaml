@@ -1,7 +1,7 @@
 name: Tool tests
 # The tests of the tools that a pull request changes, on three systems (.github/tool_tests.py). Dart CI and Flutter CI call
 # it for a pull request that changes a file of a tool folder, and their conclusions wait for it. The merge queue does not
-# run it, so no other landing waits.
+# run it, so no other landing waits; tool-tests-nightly.yaml finds what two pull requests break together.
 # It takes the place of the runs that people started by hand on macOS and Windows before a merge.
 # After 11 January 2027: when no tool fault has reached main on Windows since 28 December 2026 that this job should have
 # found, take the merge queue's two Windows parts for tools out (`windows` in .github/ci-owners.json). Main keeps them.
@@ -12,6 +12,10 @@ on:
         description: rules_dart or rules_flutter
         required: true
         type: string
+      nightly:
+        description: all tests of the small tools, on the two systems where main does not run them
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -44,8 +48,9 @@ jobs:
             common --http_timeout_scaling=2
       - name: Tests that a changed tool reaches
         id: which
-        run: python3 .github/tool_tests.py --which "$MODULE" HEAD^1 >> "$GITHUB_OUTPUT"
+        run: python3 .github/tool_tests.py --which "$MODULE" $BASE >> "$GITHUB_OUTPUT"
         env:
+          BASE: ${{ !inputs.nightly && 'HEAD^1' || '' }}
           MODULE: ${{ inputs.module }}
   test:
     name: tool tests (${{ inputs.module }}, ${{ matrix.os }})
@@ -59,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.nightly && '["windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
