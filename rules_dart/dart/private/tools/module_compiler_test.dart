@@ -11440,6 +11440,341 @@ void main() => print(
     });
   });
 
+  group("a flavour's fix-up of modules that leave libraries out", () {
+    // `conf` reads the flavour: a library, and the stub its facade takes where
+    // there is no `dart:js_interop`. It leaves the web libraries out, as every
+    // other module here leaves out its own; each comment says what is special.
+    const modules = {
+      'conf': <String>[],
+      'bystander': ['conf'],
+      'folds': ['conf'],
+      'folds_stub': ['conf'],
+      'own_stub': ['conf'],
+      'imports_left_out': ['conf'],
+      'above': ['bystander', 'conf'],
+      'all_out': ['conf'],
+      'style': ['conf'],
+      'far_constant': ['style', 'conf'],
+    };
+    const again = {
+      'conf',
+      'folds',
+      'folds_stub',
+      'own_stub',
+      'style',
+      'far_constant',
+    };
+
+    setUp(() {
+      _write('conf/lib/flavor.dart', """
+const String flavor = String.fromEnvironment('FLAVOR', defaultValue: 'none');
+""");
+      _write('conf/lib/other.dart', 'int other() => 1;\n');
+      _write('conf/lib/facade.dart', """
+export 'src/stub.dart' if (dart.library.js_interop) 'src/web.dart';
+""");
+      _write('conf/lib/src/stub.dart', r"""
+const String where = 'stub ${String.fromEnvironment('FLAVOR')}';
+""");
+      _write('conf/lib/src/web.dart', """
+import 'dart:js_interop';
+
+const String where = 'web';
+JSString get text => where.toJS;
+""");
+      for (final String name in modules.keys.skip(1)) {
+        _write('$name/lib/web.dart', r"""
+import 'dart:js_interop';
+
+import 'package:conf/flavor.dart';
+
+const String web = 'web $flavor';
+JSString get text => web.toJS;
+""");
+      }
+      // Nothing of `all_out` is left.
+      _write('all_out/lib/all_out.dart', r"""
+import 'package:conf/flavor.dart';
+import 'package:conf/src/web.dart';
+
+String all() => '$flavor $where';
+""");
+      _write('bystander/lib/bystander.dart', """
+import 'package:conf/other.dart';
+
+int two() => other() + 1;
+""");
+      _write('folds/lib/folds.dart', r"""
+import 'package:conf/flavor.dart';
+
+const String folded = 'folds $flavor';
+""");
+      _write('folds_stub/lib/folds_stub.dart', r"""
+import 'package:conf/facade.dart';
+
+const String foldedStub = 'folds $where';
+""");
+      _write('own_stub/lib/own_stub.dart', """
+export 'src/stub.dart' if (dart.library.js_interop) 'web.dart';
+""");
+      _write('own_stub/lib/src/stub.dart', r"""
+const String web = 'no web ${String.fromEnvironment('FLAVOR')}';
+""");
+      // `through.dart` is left out for what `conf` leaves out.
+      _write('imports_left_out/lib/imports_left_out.dart', """
+import 'package:conf/other.dart';
+
+int three() => other() + 2;
+""");
+      _write('imports_left_out/lib/through.dart', """
+import 'package:conf/src/web.dart';
+
+String through() => where;
+""");
+      _write('above/lib/above.dart', """
+import 'package:bystander/bystander.dart';
+
+int four() => two() + 2;
+""");
+      // `far_constant` folds the flavour and names nothing of `conf`.
+      _write('style/lib/style.dart', """
+import 'package:conf/flavor.dart';
+
+class Style {
+  const Style() : name = flavor;
+
+  final String name;
+}
+""");
+      _write('far_constant/lib/far_constant.dart', """
+import 'package:style/style.dart';
+
+String styled() {
+  const style = Style();
+  return style.name;
+}
+""");
+      _write('app/main.dart', r"""
+import 'package:above/above.dart';
+import 'package:far_constant/far_constant.dart';
+import 'package:folds/folds.dart';
+import 'package:folds_stub/folds_stub.dart';
+import 'package:imports_left_out/imports_left_out.dart';
+import 'package:own_stub/own_stub.dart';
+
+void main() => print('$folded, $foldedStub, $web, ${three()} ${four()} ${styled()}');
+""");
+    });
+
+    /// The request for [name] into [out], where the modules of [digests]
+    /// have library digests.
+    List<String> request(
+      String name,
+      String out,
+      Set<String> digests, [
+      List<String> more = const [],
+    ]) => [
+      if (digests.contains(name))
+        ..._digestArgs(
+          name,
+          deps: modules[name]!,
+          digestDeps: modules[name]!.where(digests.contains).toList(),
+          out: out,
+        )
+      else ...[
+        ..._moduleArgs(name, deps: modules[name]!, out: out),
+        for (final String dep in modules[name]!.where(digests.contains)) ...[
+          '--input-library-digests',
+          '$out/$dep.koutline',
+          '$out/$dep.klib',
+        ],
+      ],
+      ...more,
+    ];
+
+    List<String> sharedRequest(String name, Set<String> digests) => request(
+      name,
+      'shared',
+      digests,
+      ['--output-env-record', 'shared/$name.env'],
+    );
+
+    List<String> fixupRequest(String name, Set<String> digests) =>
+        request(name, 'flavour', digests, [
+          '-DFLAVOR=qa',
+          '--fixup-of',
+          'shared/$name.kmod',
+          'shared/$name.koutline',
+          'shared/$name.excluded',
+          'shared/$name.unused',
+          'shared/$name.env',
+          if (digests.contains(name)) 'shared/$name.klib' else '',
+          '--fixup-marker',
+          'flavour/$name.fixup',
+          for (final String dep in modules[name]!) ...[
+            '--fixup-dep',
+            'flavour/$dep.koutline',
+            'flavour/$dep.fixup',
+            'shared/$dep.koutline',
+            if (digests.contains(dep)) ...[
+              '--fixup-dep-digests',
+              'flavour/$dep.koutline',
+              'shared/$dep.klib',
+            ],
+          ],
+        ]);
+
+    bool isCopied(String name) =>
+        _text('flavour/$name.fixup').trim() == 'copied';
+
+    /// Checks each fix-up against a compile without sharing, and returns the
+    /// modules compiled again.
+    Set<String> checked(Set<String> digests) {
+      for (final String name in modules.keys) {
+        _compile(request(name, 'direct', digests, ['-DFLAVOR=qa']));
+        for (final tree in [
+          'kmod',
+          'koutline',
+          if (digests.contains(name)) 'klib',
+        ]) {
+          expect(
+            _sameTree('flavour/$name.$tree', 'direct/$name.$tree'),
+            isTrue,
+            reason: '$name.$tree',
+          );
+        }
+        expect(
+          _text('flavour/$name.excluded'),
+          _text('direct/$name.excluded'),
+          reason: name,
+        );
+      }
+      return {...modules.keys}..removeWhere(isCopied);
+    }
+
+    String run() {
+      _compile([
+        ..._entryArgs(
+          'app/main.dart',
+          deps: modules.keys.toList(),
+          out: 'flavour',
+        ),
+        '-DFLAVOR=qa',
+      ]);
+      return _lines(
+        _runLinked('flavour/entry.kmod', [
+          for (final String name in modules.keys) 'flavour/$name.kmod',
+        ]),
+      );
+    }
+
+    for (final (String which, Set<String> digests) in [
+      ('no module', <String>{}),
+      ('every module', modules.keys.toSet()),
+      (
+        'every module but the one that reads the flavour',
+        modules.keys.skip(1).toSet(),
+      ),
+    ]) {
+      test('copies what uses nothing the flavour changes, with library '
+          'digests of $which', () {
+        for (final String name in modules.keys) {
+          _compile(sharedRequest(name, digests));
+          expect(_text('shared/$name.excluded'), contains('/web.dart'));
+          // An edit of any input may still make a left-out library fit.
+          expect(_unused(name, out: 'shared'), isEmpty, reason: name);
+        }
+        for (final String name in modules.keys) {
+          _compile(fixupRequest(name, digests));
+        }
+        expect(checked(digests), again);
+        expect(run(), 'folds qa, folds stub qa, no web qa, 3 4 qa\n');
+      });
+
+      test(
+        'gives what a compile without sharing gives after each edit, in a '
+        'worker that keeps modules, with library digests of $which',
+        () async {
+          final _Worker worker = await _Worker.start(
+            flags: ['--keep-module-min-sources=1'],
+          );
+          Future<Set<String>> build() async {
+            for (final String name in modules.keys) {
+              for (final List<String> args in [
+                sharedRequest(name, digests),
+                fixupRequest(name, digests),
+              ]) {
+                final ({int exitCode, String output}) result = await worker
+                    .request(args);
+                expect(result.exitCode, 0, reason: '$name: ${result.output}');
+              }
+            }
+            return checked(digests);
+          }
+
+          expect(await build(), again);
+          // A body, and then a use of the flavour that was not there.
+          _edit('bystander/lib/bystander.dart', '+ 1', '+ 2');
+          expect(await build(), again);
+          _write('bystander/lib/bystander.dart', """
+import 'package:conf/flavor.dart';
+
+int two() => flavor.length;
+""");
+          expect(await build(), {...again, 'bystander'});
+          // The use goes again, and a library that was left out fits.
+          _write('bystander/lib/bystander.dart', 'int two() => 2;\n');
+          _write('bystander/lib/web.dart', """
+import 'package:conf/facade.dart';
+
+const String web = where;
+""");
+          expect(await build(), {...again, 'bystander'});
+          // `conf` leaves its library out no more: what imports it compiles.
+          _write('conf/lib/src/web.dart', r"""
+import '../flavor.dart';
+
+const String where = 'web $flavor';
+""");
+          expect(await build(), {
+            ...again,
+            'bystander',
+            'imports_left_out',
+            'all_out',
+          });
+          expect(await worker.close(), 0);
+        },
+      );
+    }
+
+    test('a dependency that leaves other libraries out counts, whatever was '
+        'used of it', () {
+      for (final Set<String> digests in [<String>{}, modules.keys.toSet()]) {
+        for (final String name in modules.keys) {
+          _compile(sharedRequest(name, digests));
+        }
+        _compile(fixupRequest('conf', digests));
+        for (final name in ['bystander', 'all_out']) {
+          _compile(fixupRequest(name, digests));
+          expect(isCopied(name), isTrue, reason: '$name $digests');
+        }
+        // No flavour does this: the front end reads no define in a directive.
+        if (digests.isEmpty) {
+          _write(
+            'flavour/conf.fixup',
+            'compiled\n["", "package:conf/x.dart"]\n',
+          );
+        } else {
+          _edit('flavour/conf.klib/.libraries', 'left out', 'library');
+        }
+        for (final name in ['bystander', 'all_out']) {
+          _compile(fixupRequest(name, digests));
+          expect(isCopied(name), isFalse, reason: '$name $digests');
+        }
+      }
+    });
+  });
+
   group('the product build of a module is the test build of every module that '
       'reads no `dart.vm.product`', () {
     // `reader` reads `dart.vm.product`; `user` folds it into its own

@@ -360,6 +360,8 @@ flutter_library(
         "//defines_env",
         "//flavour_copies/defined",
         "//flavour_copies/direct",
+        "//flavour_copies/left_out",
+        "//flavour_copies/left_out_stub",
         "//flavour_copies/locked_reader",
         "//flavour_copies/locked_user",
         "//flavour_copies/plain",
@@ -537,6 +539,8 @@ dart_test(
         deps = [
             "//flavour_copies/defined",
             "//flavour_copies/direct",
+            "//flavour_copies/left_out",
+            "//flavour_copies/left_out_stub",
             "//flavour_copies/locked_reader",
             "//flavour_copies/locked_user",
             "//flavour_copies/plain",
