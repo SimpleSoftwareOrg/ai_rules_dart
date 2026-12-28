@@ -50,6 +50,32 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### Unreleased: `flutter_dist --out /folder` writes to another drive on Windows (rules_flutter)
+
+**Who is affected:** scripts on Windows that run `flutter_dist` with `--out` and a path from the root
+(`/releases`, `\releases`) or a network folder, and scripts on any system that use one `--out` folder for
+apps of different names.
+
+**Before / after:** what `--out` writes to, for a command typed on `D:` with Bazel's output on `C:`:
+
+| `--out` | Before | Now |
+|---|---|---|
+| `/releases`, `\releases` | `C:\releases` | `D:\releases` |
+| `\\server\share\releases`, `//server/share/releases` | `C:\server\share\releases` | the network folder |
+| `D:releases`, `\\server`, a name with a `:` | an error, or a folder on `C:` | refused, with the reason |
+| a `.git` folder and what is in it, on every system | written | refused |
+
+`flutter_dist` said nothing about the folder. It now names it in its last line, `flutter_dist: written to ...`.
+It also deletes the files of its last run only when that run was for the same `app_name`. Files of the old
+name stay after you rename an app, and two apps no longer delete each other's files.
+
+`flutter_desktop_export --dest` reads the same spellings now. It took `/releases` for `D:\releases` before,
+too, and gave an error for most network folders. It never writes into a `.git` folder.
+
+**What to do:** look for `--out` and `--dest` in the scripts that run on Windows. When a later step takes the
+files from `C:\releases`, write the drive: `--out C:\releases`. Otherwise that step finds the files of the
+release before the update, without an error.
+
 ### Unreleased: A build without `-c` is now a debug build: add `-c opt` to what you ship (rules_flutter)
 
 **Who is affected:** everybody who builds a Flutter app without `-c`, also through `bazel test //...`, and
