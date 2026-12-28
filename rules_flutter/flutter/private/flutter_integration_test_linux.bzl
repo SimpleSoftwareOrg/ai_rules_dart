@@ -470,9 +470,26 @@ _LINUX_INTEGRATION_TEST_ATTRS["_bootstrap_template"] = attr.label(
     doc = "The Dart bootstrap program expanded into the test's `_linux_bootstrap.dart`.",
 )
 
+# lint-allow: flutter-build-mode set to the mode that `profile = True` names, else passed on
+_COMPILATION_MODE = "//command_line_option:compilation_mode"
+_PROFILE = "//flutter:profile"
+
+def _profile_transition_impl(settings, attr):
+    # The engine, the tools and the packages follow the build's settings, so the attribute sets those.
+    if not attr.profile:
+        return settings
+    return {_COMPILATION_MODE: "opt", _PROFILE: True}
+
+_profile_transition = transition(
+    implementation = _profile_transition_impl,
+    inputs = [_COMPILATION_MODE, _PROFILE],
+    outputs = [_COMPILATION_MODE, _PROFILE],
+)
+
 _flutter_linux_integration_test = rule(
     implementation = _flutter_linux_integration_test_impl,
     attrs = _LINUX_INTEGRATION_TEST_ATTRS,
+    cfg = _profile_transition,
     fragments = ["cpp"],
     test = True,
     toolchains = [

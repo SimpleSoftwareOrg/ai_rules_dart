@@ -582,6 +582,50 @@ void main() {
     },
   );
 
+  test('a refused output is not copied, unless --add replaces it', () {
+    final Directory root = Directory.systemTemp.createTempSync('dist_refused_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final app = File('${root.path}/app.zip')..writeAsStringSync('debug');
+    final other = File('${root.path}/signed.zip')..writeAsStringSync('signed');
+    final config = File('${root.path}/config.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'app_name': 'my_app',
+          'artifacts': [
+            {
+              'key': 'web',
+              'platform': 'web',
+              'mode': 'debug',
+              'refusal': '//:app is a debug build',
+              'bundle': app.path,
+              'is_directory': false,
+              'build_name': '1.0.0',
+              'build_number': '1',
+              'version_file': null,
+            },
+          ],
+        }),
+      );
+    List<Map<String, Object?>> run(List<String> extra) => runDist(
+      parseDistArgs(['--out', 'dist', '--config', config.path, ...extra]),
+      workspaceRoot: root.path,
+      workingDir: root.path,
+      outSink: StringBuffer(),
+    );
+    expect(
+      () => run(const []),
+      throwsA(
+        isA<DistException>().having(
+          (e) => '$e',
+          'text',
+          contains('//:app is a debug build'),
+        ),
+      ),
+    );
+    expect(Directory('${root.path}/dist').existsSync(), isFalse);
+    expect(run(['--add', 'web=${other.path}']), hasLength(1));
+  });
+
   test('fails when symbols attribute conflicts with an output key', () {
     final srcDir = Directory('${tempRoot.path}/src_conflict')..createSync();
     final symFile = File('${srcDir.path}/app.symbols')..writeAsStringSync('s');

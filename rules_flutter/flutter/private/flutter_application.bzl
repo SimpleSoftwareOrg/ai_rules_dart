@@ -23,6 +23,7 @@ load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "android_platform_for_abi", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
+load("//flutter/private:debug_guard.bzl", "FAIL_TOOL_ATTR", "debug_size_file")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "FlutterPubPackagesInfo", "app_version", "app_version_outputs", "flutter_bundle", "implements_android", "lock_android_plugins")
 load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "app_modules_transition", "effective_flavor")
@@ -115,15 +116,13 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
     `--strip`: unstripped DWARF would leak the original names.
     """
     wants_analyze_size = getattr(ctx.attr, "analyze_size", False) or ("analyze_size" in getattr(ctx, "features", []))
-    if wants_analyze_size and is_debug:
-        fail("%s: analyze_size is not supported in debug mode: gen_snapshot does not run in debug mode" % ctx.label)
     if is_debug:
         return struct(
             aot_output = None,
             aot_object = None,
             debug_info_output = None,
             obfuscation_map_output = None,
-            size_output = None,
+            size_output = debug_size_file(ctx) if wants_analyze_size else None,
             strip = strip,
         )
     extra_flags, extra_outputs, debug_info_output, obfuscation_map_output, strip = flutter_aot_gen_snapshot_flags(
@@ -729,7 +728,7 @@ def _flutter_application_impl(ctx):
         built.aot_output,
         is_debug,
         compilation.kernel_dill,
-        built.size_output,
+        None if is_debug else built.size_output,
     ) + built.bundled_code_assets
 
     seed_kernel = None
@@ -805,13 +804,14 @@ def _flutter_application_macro_impl(name, visibility, **kwargs):
     )
 
 _APPLICATION_COMMON_ATTRS = dicts.add(
-    FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | SHARE_FLAVOUR_MODULES_ATTRS,
+    FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | (SHARE_FLAVOUR_MODULES_ATTRS | FAIL_TOOL_ATTR),
     {
         "analyze_size": attr.bool(
             default = False,
             doc = (
                 "Passes `--print-instructions-sizes-to` to `gen_snapshot` and " +
-                "writes a size breakdown JSON to `<name>_size.json`."
+                "writes a size breakdown JSON to `<name>_size.json`. A debug build has no " +
+                "sizes: there only asking for the `analyze_size` output group fails."
             ),
         ),
         "_android_aot_symbols": attr.label(
