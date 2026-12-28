@@ -1249,8 +1249,9 @@ The target's files are four kinds of xcframework:
   device and `ios-arm64_x86_64-simulator/App.framework` for the simulator.
   Both carry an AOT snapshot; the simulator slice is universal arm64 +
   x86_64.
-- **`Flutter.xcframework`** is the pinned engine the rules already select for
-  the configuration. Its files are links to that engine, not copies.
+- **`Flutter.xcframework`** is the pinned release engine, whatever `-c` and
+  `--@rules_flutter//flutter:profile` say: the set is always a release build.
+  Its files are links to that engine, not copies.
 - **`FlutterPluginRegistrant.xcframework`** links the application's generated
   `GeneratedPluginRegistrant.swift`.
 - **One `<Plugin>.xcframework` per native iOS plugin** in the application's
