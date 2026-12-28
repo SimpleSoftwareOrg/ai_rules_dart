@@ -1,0 +1,48 @@
+load("//dart:defs.bzl", "dart_test")
+load("//dart/private/late_read:worker_requests.bzl", "worker_requests")
+
+worker_requests(
+    name = "requests",
+    testonly = True,
+    targets = {"//dart/tests/late_read/fixture:main": "DartKernelLink"},
+)
+
+dart_test(
+    name = "kept_state_driver_test",
+    size = "small",
+    main = "kept_state_driver_test.dart",
+    deps = [
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "link_kept_state_test",
+    size = "medium",
+    srcs = ["link_edits.dart"],
+    args = ["$(rlocationpath :requests)"],
+    data = [":requests"],
+    main = "link_kept_state_test.dart",
+    deps = [
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# The long series, with a new seed each time: `dart-full.yaml` runs it at night.
+dart_test(
+    name = "link_kept_state_night_test",
+    timeout = "eternal",
+    srcs = ["link_edits.dart"],
+    args = ["$(rlocationpath :requests)"],
+    data = [":requests"],
+    env = {"KEPT_STATE": "night"},
+    main = "link_kept_state_test.dart",
+    shard_count = 3,
+    tags = ["manual"],
+    deps = [
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:test",
+    ],
+)

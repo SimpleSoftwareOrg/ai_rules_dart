@@ -1,0 +1,359 @@
+/// Compares a worker that keeps state between requests with a new process,
+/// over a random series of edits and of what happens to a worker meanwhile.
+library;
+
+import 'dart:math' show Random, min;
+
+import 'late_read.dart' show Answer;
+
+/// A request to a worker, with everything that decides its answer.
+typedef Request = ({
+  List<String> arguments,
+
+  /// The text of each input, by path from the execution root.
+  Map<String, String> files,
+
+  /// The files and folders the worker writes.
+  List<String> outputs,
+
+  /// The one of [outputs] that names, a line each, the inputs that Bazel may
+  /// leave out of its next look for changes; null when there is none.
+  String? unusedInputs,
+});
+
+/// A worker that keeps state between requests, and what a new one answers.
+abstract interface class KeptWorker {
+  /// Has the kept worker answer [request]. When [seen] is given, Bazel saw
+  /// that one before somebody saved the files of [request].
+  Future<Answer> ask(Request request, {Request? seen});
+
+  /// Has a new process answer that knows of nothing stored.
+  Future<Answer> fresh(Request request);
+
+  /// How much of the last [ask] came from what the worker keeps.
+  int get served;
+
+  /// Returns once the worker did what it does after a pause.
+  Future<void> idle();
+
+  /// Ends the worker's process and starts another one with the same store.
+  Future<void> restart();
+
+  /// Ends the worker's process.
+  Future<void> close();
+}
+
+/// The inputs of an action, and how a person edits them. It does not change:
+/// [step] returns what comes next.
+abstract interface class Edits {
+  /// The request for these inputs.
+  Request get now;
+
+  /// What the edit did that led here.
+  String get what;
+
+  /// These inputs after one more edit.
+  Edits step(Random random);
+}
+
+/// What happens to a worker between an edit and the request after it.
+enum Event {
+  /// Nothing.
+  none,
+
+  /// A pause.
+  idle,
+
+  /// The worker ends, and another one starts.
+  restart,
+
+  /// No edit: the same request again.
+  again,
+
+  /// The last edit is taken back.
+  undo,
+
+  /// A file is saved between Bazel's look at it and the worker's read, and
+  /// then stays so or is put back.
+  late,
+}
+
+/// Why a series proved a worker wrong, or proved nothing.
+final class KeptStateFailure implements Exception {
+  /// A failure with this [message].
+  KeptStateFailure(this.message);
+
+  /// What went wrong, with the seed and the steps that lead there.
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+typedef _Step = ({int seed, Event event});
+
+/// Of [_cards] steps, how many have each event but [Event.none].
+const _events = {
+  Event.idle: 6,
+  Event.late: 8,
+  Event.restart: 2,
+  Event.again: 2,
+  Event.undo: 3,
+};
+const _cards = 40;
+
+/// Runs [steps] steps drawn from [seed]: each edits, lets something happen to
+/// the worker, and compares its answer with that of a new process.
+///
+/// Throws a [KeptStateFailure] when an answer differs. Also when the series
+/// proved too little: where an edit changed the answer, the worker must have
+/// used what it keeps in a third of the steps, and [atLeast] times each after
+/// a pause and after a late save.
+///
+/// A failing series is run again without some of its steps, to report a short
+/// one, until [shorten] is over.
+Future<void> sameAsFresh({
+  required Future<KeptWorker> Function() start,
+  required Edits Function() edits,
+  required int seed,
+  int steps = _cards,
+  int atLeast = 3,
+  Duration shorten = const Duration(minutes: 1),
+}) async {
+  final random = Random(seed);
+  final events = <Event>[];
+  while (events.length < steps) {
+    final deck = <Event>[
+      for (final MapEntry(key: event, value: count) in _events.entries)
+        for (var i = 0; i < count; i++) event,
+    ];
+    while (deck.length < _cards) {
+      deck.add(Event.none);
+    }
+    events.addAll(deck..shuffle(random));
+  }
+  var series = <_Step>[
+    for (final Event event in events.take(steps))
+      (seed: random.nextInt(1 << 32), event: event),
+  ];
+
+  final counts = _Counts();
+  _Difference? found = await _run(start, edits, series, counts);
+  if (found == null) {
+    final String? little = counts.tooLittle(atLeast);
+    if (little == null) return;
+    throw KeptStateFailure('seed $seed: this series proves nothing: $little');
+  }
+  series = series.sublist(0, found.length);
+  final clock = Stopwatch()..start();
+  for (int size = series.length ~/ 2; size > 0; size ~/= 2) {
+    for (var at = 0; at < series.length && clock.elapsed < shorten;) {
+      final less = <_Step>[
+        ...series.take(at),
+        ...series.skip(min(at + size, series.length)),
+      ];
+      final _Difference? still = await _run(start, edits, less, _Counts());
+      if (still == null) {
+        at += size;
+      } else {
+        found = still;
+        series = less.sublist(0, still.length);
+      }
+    }
+  }
+  throw KeptStateFailure(
+    'seed $seed: after these steps a new process answers something else:\n'
+    '${found!.steps.map((step) => '  $step\n').join()}${found.what}',
+  );
+}
+
+/// What was wrong after the first [length] steps, and what these did.
+typedef _Difference = ({int length, List<String> steps, String what});
+
+final class _Counts {
+  var steps = 0;
+  var changed = 0;
+  var served = 0;
+  final Map<Event, int> servedAfter = {};
+
+  /// Why these counts prove too little, or null when they do not.
+  String? tooLittle(int atLeast) {
+    if (changed * 3 < steps) {
+      return 'only $changed of $steps steps changed the answer';
+    }
+    if (served == 0) return 'what the worker keeps was never used';
+    if (served * 3 < changed) {
+      return 'what the worker keeps was used in $served of $changed steps '
+          'that changed the answer';
+    }
+    for (final Event event in const [Event.idle, Event.late]) {
+      final int count = servedAfter[event] ?? 0;
+      if (count < atLeast) {
+        return 'what the worker keeps was used $count times after '
+            '${event.name}, not $atLeast';
+      }
+    }
+    return null;
+  }
+}
+
+/// Runs [series] with a worker of its own and returns the first difference.
+Future<_Difference?> _run(
+  Future<KeptWorker> Function() start,
+  Edits Function() edits,
+  List<_Step> series,
+  _Counts counts,
+) async {
+  final KeptWorker worker = await start();
+  final steps = <String>['first request'];
+  var length = 0;
+  try {
+    Edits state = edits();
+    Edits before = state;
+    Answer kept = await worker.ask(state.now);
+    Answer fresh = await worker.fresh(state.now);
+    String? wrong = _difference(kept, fresh);
+    for (final _Step step in series) {
+      if (wrong != null) break;
+      length++;
+      final Request asked = state.now;
+      final String? unused = asked.unusedInputs;
+      final Set<String> skipped = unused == null
+          ? const {}
+          : {...?kept.outputs[unused]?.split('\n')};
+      final Answer last = fresh;
+
+      final random = Random(step.seed);
+      Event event = step.event;
+      final (Edits next, String what) = switch (step.event) {
+        Event.again => (state, '-'),
+        Event.undo => (before, 'to the request before'),
+        _ => _edited(state, random),
+      };
+      steps.add('${step.event.name}: $what');
+      before = state;
+      state = next;
+      switch (step.event) {
+        case Event.idle:
+          await worker.idle();
+        case Event.restart:
+          await worker.restart();
+        case Event.late:
+          final Edits? late = _savedLate(before, state, random);
+          if (late == null) {
+            event = Event.none;
+            break;
+          }
+          await worker.ask(_with(state.now, late.now.files), seen: state.now);
+          final bool stays = random.nextInt(3) == 0;
+          steps.add('  ${stays ? 'and stays' : 'put back'}: ${late.what}');
+          if (stays) state = late;
+        case Event.none || Event.again || Event.undo:
+      }
+      // Else no file is ever clearly older than the request that reads it.
+      if (random.nextBool()) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+
+      kept = await worker.ask(state.now);
+      final bool used = worker.served > 0;
+      fresh = await worker.fresh(state.now);
+      wrong = _difference(kept, fresh);
+      final bool changed = _difference(last, fresh, except: unused) != null;
+      if (changed && wrong == null && _isSkipped(asked, state.now, skipped)) {
+        wrong =
+            'Bazel would not even ask: the list of unused inputs of the '
+            'request before names every file that this step changed.';
+      }
+      counts.steps++;
+      if (!changed) continue;
+      counts.changed++;
+      if (!used) continue;
+      counts.served++;
+      counts.servedAfter[event] = (counts.servedAfter[event] ?? 0) + 1;
+    }
+    if (wrong == null) return null;
+    return (length: length, steps: steps, what: wrong);
+  } finally {
+    await worker.close();
+  }
+}
+
+/// [state] after 1 to 3 edits, and what they did.
+(Edits, String) _edited(Edits state, Random random) {
+  var edited = state;
+  final what = <String>[];
+  for (int left = 1 + random.nextInt(3); left > 0; left--) {
+    edited = edited.step(random);
+    what.add(edited.what);
+  }
+  return (edited, what.join(', '));
+}
+
+/// [state] after one more edit of a file that is new since [before], as the
+/// worker reads no other. Null when none came up.
+///
+/// The file is drawn first: else the one that most edits change is always it.
+Edits? _savedLate(Edits before, Edits state, Random random) {
+  final Map<String, String> old = before.now.files;
+  final Map<String, String> files = state.now.files;
+  final List<String> paths = [
+    for (final path in files.keys)
+      if (old[path] != files[path]) path,
+  ]..shuffle(random);
+  for (final String path in paths.take(4)) {
+    for (var i = 0; i < 100; i++) {
+      final Edits late = state.step(random);
+      if ((late.now.files[path] ?? files[path]) != files[path]) return late;
+    }
+  }
+  return null;
+}
+
+/// [request] with the text that [saved] has for its files.
+Request _with(Request request, Map<String, String> saved) => (
+  arguments: request.arguments,
+  files: {
+    for (final MapEntry(key: path, value: text) in request.files.entries)
+      path: saved[path] ?? text,
+  },
+  outputs: request.outputs,
+  unusedInputs: request.unusedInputs,
+);
+
+/// Whether Bazel leaves out the request [now] after [before], whose answer
+/// named [unused].
+bool _isSkipped(Request before, Request now, Set<String> unused) =>
+    unused.isNotEmpty &&
+    before.arguments.join('\n') == now.arguments.join('\n') &&
+    {...before.files.keys, ...now.files.keys}.every(
+      (path) => before.files[path] == now.files[path] || unused.contains(path),
+    );
+
+/// How [kept] is not [fresh], or null when it is, but for the output [except].
+String? _difference(Answer kept, Answer fresh, {String? except}) {
+  if (kept.exitCode != fresh.exitCode) {
+    return 'exit code ${kept.exitCode}, not ${fresh.exitCode}\n'
+        'kept: ${kept.log}\nfresh: ${fresh.log}';
+  }
+  if (kept.log != fresh.log) {
+    return 'messages\nkept: ${kept.log}\nfresh: ${fresh.log}';
+  }
+  for (final String path in {...kept.outputs.keys, ...fresh.outputs.keys}) {
+    final String? a = kept.outputs[path];
+    final String? b = fresh.outputs[path];
+    if (a == b || path == except) continue;
+    if (a == null || b == null) {
+      return '$path: only the ${a == null ? 'new process' : 'kept worker'} '
+          'wrote it';
+    }
+    var at = 0;
+    while (at < a.length && at < b.length && a[at] == b[at]) {
+      at++;
+    }
+    String near(String text) =>
+        text.substring(at, min(at + 80, text.length)).replaceAll('\n', r'\n');
+    return '$path, from byte $at\nkept: ${near(a)}\nfresh: ${near(b)}';
+  }
+  return null;
+}
