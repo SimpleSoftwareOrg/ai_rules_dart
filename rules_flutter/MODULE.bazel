@@ -295,8 +295,8 @@ pod_source_fixture = use_extension(
 )
 use_repo(pod_source_fixture, "pod_source_fixture")
 
-# Two external repositories for `//flutter/tests:module_pack_test`: a pack is named only for `package:flutter` of an
-# external repository.
+# Two external repositories for `//flutter/tests:module_pack_test` (a pack is named only for `package:flutter` of an
+# external repository) and `:shared_test_part_test`.
 module_pack_repo = use_repo_rule("//tools/module_pack_fixture:repo.bzl", "module_pack_repo")
 
 module_pack_repo(

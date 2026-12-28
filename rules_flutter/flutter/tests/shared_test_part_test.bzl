@@ -20,6 +20,7 @@ _PART_ENV = "FLUTTER_TEST_PART"
 _TEST_DEP = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk"
 _SMALL63 = "//flutter/tests/shared_test_part_fixture/small63"
 _BIG64 = "//flutter/tests/shared_test_part_fixture/big64"
+_BIG_ON_FLUTTER = "//flutter/tests/shared_test_part_fixture/big_on_flutter"
 _BIG70 = "//flutter/tests/shared_test_part_fixture/big70"
 _WRAP1 = "//flutter/tests/shared_test_part_fixture/wrap1"
 _WRAP2 = "//flutter/tests/shared_test_part_fixture/wrap2"
@@ -149,6 +150,28 @@ _default_on_lib_test = analysistest.make(
 _legacy_on_lib_test = analysistest.make(
     _big_lib_has_part_impl,
     config_settings = {_FLAG: True, _NEW_FLAG: False},
+    extra_target_under_test_aspects = [_inspect_aspect],
+)
+
+def _skips_all_of_flutter_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+
+    # Every module of the repository, whose BUILD file is the one the rules write for an SDK: a target divided from
+    # `package:flutter` is in the base of `flutter_test` too, and a part that holds one of the base is never used.
+    flutter = sorted([
+        kmod.path
+        for kmod in target[FlutterKernelModuleInfo].kernel_info.transitive_kmods.to_list()
+        if kmod.owner.repo_name.endswith("module_pack_flutter")
+    ])
+    asserts.true(env, len(flutter) > 1, "expected the modules of a divided package:flutter: %s" % flutter)
+    argv = _flutter_part_link_actions(target[_ActionsInfo].actions)[0].argv
+    skipped = argv[argv.index("--part-skip") + 1].split(",") if "--part-skip" in argv else []
+    asserts.equals(env, flutter, sorted(skipped), "a part leaves out every module of package:flutter (_FLUTTER_TEST_BASE_PACKAGES)")
+    return analysistest.end(env)
+
+_skips_all_of_flutter_test = analysistest.make(
+    _skips_all_of_flutter_impl,
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 
@@ -676,6 +699,11 @@ def shared_test_part_test_suite(name):
         target_compatible_with = _POSIX_ONLY,
         target_under_test = _BIG64,
     )
+    _skips_all_of_flutter_test(
+        name = name + "_skips_all_of_flutter",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = _BIG_ON_FLUTTER,
+    )
     _base_pkg_no_part_test(
         name = name + "_base_pkg_no_part",
         target_under_test = _BASE_PKG_FLUTTER,
@@ -736,6 +764,7 @@ def shared_test_part_test_suite(name):
             ":" + name + "_legacy_on_test",
             ":" + name + "_small63_no_part",
             ":" + name + "_big64_has_part",
+            ":" + name + "_skips_all_of_flutter",
             ":" + name + "_base_pkg_no_part",
             ":" + name + "_base_pkg_no_dep_part",
             ":" + name + "_test_pkg_no_part",

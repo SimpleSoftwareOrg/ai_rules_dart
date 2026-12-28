@@ -561,8 +561,9 @@ def closed_dep_static_outlines(dep_kernels):
 
 _SHARED_TEST_PART_MIN = 64
 
-# The packages in `package:flutter_test`'s seeded base dill (`flutter_test.flutter_base.keys`).
-# Verified against the real built `flutter_test.flutter_base.keys` by the e2e test.
+# The targets in `package:flutter_test`'s seeded base dill (`flutter_test.flutter_base.keys`), by name. A package that
+# is several targets is there with each of them: `flutter_app_env` is a part of `package:flutter`.
+# `shared_test_part_test` checks that part, and `e2e/shared_test_part` the whole list against the built keys.
 _FLUTTER_TEST_BASE_PACKAGES = {
     "async": True,
     "boolean_selector": True,
@@ -571,6 +572,7 @@ _FLUTTER_TEST_BASE_PACKAGES = {
     "collection": True,
     "fake_async": True,
     "flutter": True,
+    "flutter_app_env": True,
     "flutter_test": True,
     "leak_tracker": True,
     "leak_tracker_flutter_testing": True,

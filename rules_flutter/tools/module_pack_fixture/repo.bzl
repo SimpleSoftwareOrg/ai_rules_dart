@@ -1,4 +1,4 @@
-"""The two external repositories of `//flutter/tests:module_pack_test`.
+"""The two external repositories of `//flutter/tests:module_pack_test`; `:shared_test_part_test` uses the first.
 
 `package:flutter`'s has the BUILD file that the rules write for the SDK's own, over two small sources. So a target
 that the rules divide from it later is in the test by itself.
