@@ -479,6 +479,32 @@ void main() {
       },
     );
 
+    test('refuses an archive whose app folder is a link', () {
+      final zipFile = File('${tmpDir.path}/app_link.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(
+              path: 'Runner.app',
+              data: utf8.encode('Other'),
+              isSymlink: true,
+            ),
+            ZipEntry(
+              path: 'Runner.app/Contents/Info.plist',
+              data: utf8.encode('<plist/>'),
+            ),
+          ]),
+        );
+      expect(
+        () => executeExport(
+          config: _config(platform: 'macos', appName: 'Runner'),
+          bundlePath: zipFile.path,
+          workspaceDir: wsDir.path,
+          manifestDir: manifestDir,
+        ),
+        throwsFormatException,
+      );
+    });
+
     test('refuses to overwrite an existing untracked directory', () {
       File('${srcDir.path}/collision').writeAsStringSync('bundle file');
       final ExportConfig cfg = _config(platform: 'linux');
