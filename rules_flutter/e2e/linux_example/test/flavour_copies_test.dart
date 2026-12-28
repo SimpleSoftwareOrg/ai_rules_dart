@@ -5,7 +5,8 @@
 /// copied the module or compiled it again. A module that uses
 /// `package:flutter`, but nothing of it that reads the environment, must be
 /// copied, and one that does read it, itself or through another module, must
-/// not: each app's kernel must be the one it links without shared modules.
+/// not, also when it leaves its web library out: each app's kernel must be the
+/// one it links without shared modules.
 library;
 
 import 'dart:io';
@@ -13,12 +14,19 @@ import 'dart:io';
 /// The modules each app compiles again; it copies every other.
 const _compiled = {
   'DEFINES': {'defined'},
-  'FLAVOR': {'direct', 'flutter', 'locked', 'locked_reader', 'through_barrel'},
+  'FLAVOR': {
+    'direct',
+    'flutter',
+    'left_out_stub',
+    'locked',
+    'locked_reader',
+    'through_barrel',
+  },
   'VERSION': {'flutter', 'version'},
 };
 
 /// Modules each app must copy, so that an empty list of markers is no pass.
-const _uses = {'barrel', 'locked_user', 'plain'};
+const _uses = {'barrel', 'left_out', 'locked_user', 'plain'};
 
 File _file(String variable) {
   final env = Platform.environment;

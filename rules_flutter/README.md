@@ -28,13 +28,13 @@ If you already have a Flutter project, paste the release notes' `MODULE.bazel` b
 ```starlark
 # MODULE.bazel
 bazel_dep(name = "ai_rules_flutter", version = "1.3.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.12.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
 archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-1.3.0",
     integrity = "sha256-Kpz05aZR+EY26oAX3zIcU53inGPwcPlivq8tk+WyoqQ=",
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.3.0/rules_flutter-v1.3.0.tar.gz"])
-archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.12.0",
-    integrity = "sha256-4DiYuISh+zxpZLHuv/+zI8bqz2UKLrBOjMgwBX/JzMw=",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.12.0/rules_dart-v1.12.0.tar.gz"])
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.13.0",
+    integrity = "sha256-PH4f6OcOlpeFqwCF/O0nNcOQReKdIF15KoM0N/pw1ZU=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.13.0/rules_dart-v1.13.0.tar.gz"])
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.9")
 use_repo(flutter, "flutter_toolchains")
@@ -197,7 +197,7 @@ stays supported, and which platforms are stable, beta or experimental:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.12.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
@@ -255,12 +255,12 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.12.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.13.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "ai_rules_dart", version = "1.12.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.0", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
@@ -477,12 +477,32 @@ The iOS and macOS apps are `manual` unless you set `tags`. A target that depends
     tags = ["manual"],
 ```
 
+If the target has `tags`, add `"manual"` to them. If a macro of your own makes the app, the tag goes to the app inside the macro.
+
+**To see which apps `bazel test //...` compiles whole in your project**, ask Bazel, with the flags of your test command:
+
+```sh
+bazel aquery --noinclude_commandline --noinclude_artifacts \
+  'mnemonic("Flutter(KernelCompile|Aot.*|Dart2.*)", deps(//... except attr("tags", "[\[ ]manual[,\]]", //...)))'
+```
+
+The lines with `Target:` name the apps. An empty answer means none, an error means that Bazel could not look. The command compiles nothing. In a large project it takes as long as the analysis of a build, and the next build with the same flags reuses that analysis.
+
+- **A tagged app is still listed** when a target without the tag needs it, such as a `build_test` or a package. This names the targets to look at (an Android app of the debug variant among them does no harm):
+
+  ```sh
+  bazel query 'rdeps(//..., //:my_app) except attr("tags", "[\[ ]manual[,\]]", //...)'
+  ```
+
+- **`aquery` reads the `build` lines of `.bazelrc`, not the `test` lines.** If your `.bazelrc` says `test -c dbg`, pass `-c dbg`.
+- **Test filters do not count.** An app that only `--build_tests_only` or a tag filter keeps out of your test command can be listed.
+
 **If `bazel test //...` was your only check that the app builds**, name the app in CI from now on:
 
 - On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build -c dbg //:my_app_linux`. It finds an app that no longer compiles or bundles.
 - In the merge queue or once a night, the release builds you ship. Only they find what goes wrong in AOT compilation, R8 or signing.
 
-**Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, so keep the app's code in a `flutter_library`.
+**Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, unless it is a member of a test group that the command builds, so keep the app's code in a `flutter_library`.
 
 ### `package:flutter` compiled in advance
 
@@ -829,7 +849,7 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 
 | Feature | Modules | Notes |
 |---|---|---|
-| Every app | `ai_rules_dart` 1.12.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
+| Every app | `ai_rules_dart` 1.13.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
 | Repository tools | Resolved inside `rules_flutter` | `rules_flutter_tool_deps` is the ruleset's own isolated `pub.from_lock` hub in rules_dart's `pub` extension, shipped with its plan, so a consumer makes no pub request for it and never names it. |
@@ -1229,8 +1249,9 @@ The target's files are four kinds of xcframework:
   device and `ios-arm64_x86_64-simulator/App.framework` for the simulator.
   Both carry an AOT snapshot; the simulator slice is universal arm64 +
   x86_64.
-- **`Flutter.xcframework`** is the pinned engine the rules already select for
-  the configuration. Its files are links to that engine, not copies.
+- **`Flutter.xcframework`** is the pinned release engine, whatever `-c` and
+  `--@rules_flutter//flutter:profile` say: the set is always a release build.
+  Its files are links to that engine, not copies.
 - **`FlutterPluginRegistrant.xcframework`** links the application's generated
   `GeneratedPluginRegistrant.swift`.
 - **One `<Plugin>.xcframework` per native iOS plugin** in the application's

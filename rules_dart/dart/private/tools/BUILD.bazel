@@ -164,6 +164,7 @@ dart_test(
         "lib/worker_protocol.dart",
         "module_edit_series.dart",
         "module_env.dart",
+        "module_flavour_series.dart",
         "module_prebuilt.dart",
         "module_uri_cache.dart",
         "worker_test_encode.dart",

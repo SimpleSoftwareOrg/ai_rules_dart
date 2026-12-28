@@ -6,4 +6,4 @@ commands:
   - name: test all targets
     os: [macos]
     run: bazel test //... --test_output=errors
-    min_tests_executed: 1
+    min_tests_executed: 2

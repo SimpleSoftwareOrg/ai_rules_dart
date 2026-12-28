@@ -71,6 +71,19 @@ A single `flutter_test` does not change.
 - A binding that a test creates: put the file into a group with widget tests, or take it out of the group.
 - A binding of another class: create it in `flutter_test_config.dart`, or take the file out of the group.
 
+### Unreleased: The lint and format checks reach the `manual` members of a test group (rules_dart)
+
+**Who is affected:** workspaces that apply the `dart_analyze` aspect and have a `dart_test_group` or a
+`flutter_test_group` with members tagged `manual`. The check is in rules_dart, so for a Flutter
+workspace it begins with the `ai_rules_dart` release it names.
+
+**Before / after:** the aspect did not check `manual` members, and nothing said so. Now the group
+checks them. If one has a finding, `bazel test //...` fails, although it passed before the update.
+
+**What to do:** repair what the build prints. To put it off, tag the member `no-dart-analyze` or
+`no-dart-format`; on the group these tags do nothing. A `dart_analysis_test` that you wrote only for
+such members is no longer needed.
+
 ### Unreleased: Module compiler workers keep large packages that you edit, up to 3 GB each (rules_dart, rules_flutter)
 
 **Who is affected:** workspaces where large packages of fewer than 2,048 files are edited: two or

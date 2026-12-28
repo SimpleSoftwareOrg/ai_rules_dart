@@ -319,3 +319,11 @@ commands:
         - "passes_only_in_group: test/plain_needs_binding_test.dart"
         - "passes_only_in_group: test/services_before_binding_test.dart"
         - "differs_in_group: test/font_load_test.dart"
+  - name: the dart_analyze aspect checks the members of a group
+    os: [linux, macos]
+    run: bazel build --keep_going --aspects=@rules_dart//dart:analyze.bzl%dart_analyze --output_groups=dart_analyze,dart_format //:g_lint
+    expect:
+      non_zero: true
+      output_contains:
+        - "test/lint_finding_test.dart:5:11"
+        - "Changed test/lint_finding_test.dart"
