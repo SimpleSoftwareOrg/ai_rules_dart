@@ -387,12 +387,11 @@ def _refusal_is_per_platform_test_impl(ctx):
     mock_with_file = struct(attr = mock.attr, path = mock.path, read = mock.read, file = lambda path, content: written.update({path: content}))
     base = apple_plugin_targets("both", ["ios/Classes"], [], "ios") + apple_plugin_targets("both", ["macos/Classes"], [], "macos")
     wired = apply_apple_native_deps(mock_with_file, "both", detected, base)
-    asserts.true(env, 'name = "both_apple_ios_unbuildable"' in wired, wired)
-    asserts.true(env, '":both_apple_ios_unbuildable",' in wired, wired)
+    asserts.true(env, 'flutter_apple_plugin_refused(\n    name = "both_apple_ios",' in wired, wired)
     asserts.true(env, "its ios side cannot be built" in wired, wired)
-    asserts.false(env, "both_apple_macos_unbuildable" in wired, wired)
+    asserts.true(env, 'flutter_apple_plugin_library(\n    name = "both_apple_macos",' in wired, wired)
     asserts.true(env, 'sdk_frameworks = ["AppKit"],' in wired, wired)
-    asserts.equals(env, ["apple_unbuildable.bzl"], written.keys())
+    asserts.equals(env, {}, written)
     return unittest.end(env)
 
 _refusal_is_per_platform_test = unittest.make(_refusal_is_per_platform_test_impl)
@@ -683,7 +682,7 @@ def _podspec_failure_probe_impl(ctx):
             struct(macos_srcs = [], ios_srcs = ["ios/Classes"]),
             build_txt,
         )
-        if "_apple_ios_unbuildable" in content:
+        if "flutter_apple_plugin_refused" in content:
             fail(content)
     return [DefaultInfo(files = depset())]
 
@@ -841,7 +840,7 @@ _FAILURE_CASES = [
         "flutter_inappwebview_ios",
         "",
         [
-            'name = "flutter_inappwebview_ios_apple_ios_unbuildable"',
+            'flutter_apple_plugin_refused(\n    name = "flutter_inappwebview_ios_apple_ios",',
             'Flutter plugin \\"flutter_inappwebview_ios\\": its ios side cannot be built: ' +
             'Flutter plugin \\"flutter_inappwebview_ios\\": ios/flutter_inappwebview_ios.podspec:17 declares resources',
         ],

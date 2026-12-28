@@ -37,7 +37,6 @@ load(
     _with_apple_local_targets = "with_apple_local_targets",
 )
 load(":flutter_pub_apple_pods.bzl", "missing_macos_pods")
-load(":flutter_pub_apple_unbuildable.bzl", "tool_configuration_public", "unbuildable_apple_bzl")
 load(":flutter_pub_swiftpm_own.bzl", "swiftpm_own_binary_plan")
 load(":flutter_pub_walk.bzl", "PUB_WALK_BOUND", "has_files_bound_error")
 load(":podspec_read.bzl", "splice_apple_podspec_link_settings", "with_apple_podspecs")
@@ -801,12 +800,11 @@ def detect_apple_local_targets(ctx, plugin, apple, errors = None, product_labels
     )
 
 def unbuildable_apple_content(content, plugin, errors):
-    """Make each refused Apple platform fail where an Apple target analyses it.
+    """Put a stand-in in the place of the library of each refused Apple platform.
 
-    Both `flutter_apple_plugin_library` targets of a refused platform gain a
-    dependency on a target that fails analysis with the refusal, so an Apple
-    build of the plugin fails naming it, while a web, Android or desktop
-    build (whose `apple_libs` select never reaches those targets) does not.
+    `flutter_apple_plugin_refused` fails where something builds it or an Apple
+    application links the plugin, naming the plugin and the refusal. What only
+    analyses the library (on a Mac, a test) does not fail.
 
     Args:
         content: The rendered spoke BUILD content.
@@ -816,31 +814,32 @@ def unbuildable_apple_content(content, plugin, errors):
     Returns:
         The BUILD content, unchanged when `errors` is empty.
     """
-    if not errors:
-        return content
-    labels = {
-        platform: [":{plugin}_apple_{platform}_unbuildable".format(plugin = plugin, platform = platform)]
-        for platform in errors
-    }
-    content = with_apple_swiftpm_deps(content, plugin, labels.get("macos", []), labels.get("ios", []), own_library = False)
-    targets = []
     for platform in sorted(errors):
+        name = "{plugin}_apple_{platform}".format(plugin = plugin, platform = platform)
+        head, sep, tail = content.partition('flutter_apple_plugin_library(\n    name = "%s",\n' % name)
+        if not sep:
+            fail("Flutter plugin %r: expected a `%s` library target to refuse." % (plugin, name))
         message = (
             "Flutter plugin {plugin}: its {platform} side cannot be built: {error}\n" +
             "Only an Apple build of the plugin needs it; builds for other platforms do not."
         ).format(plugin = repr(plugin), platform = platform, error = errors[platform])
-        targets.append("""
-flutter_apple_plugin_unbuildable(
-    name = "{plugin}_apple_{platform}_unbuildable",
+        content = head + """flutter_apple_plugin_refused(
+    name = "{name}",
     message = {message},
+    platform = "{platform}",
+    plugin = {plugin},
     tags = ["manual"],
+    visibility = ["//visibility:public"],
 )
-""".format(plugin = plugin, platform = platform, message = starlark_string_literal(message)))
-    return (
-        'load(":apple_unbuildable.bzl", "flutter_apple_plugin_unbuildable")\n' +
-        content +
-        "".join(targets)
-    )
+""".format(
+            name = name,
+            message = starlark_string_literal(message),
+            platform = platform,
+            plugin = starlark_string_literal(plugin),
+        ) + tail.partition("\n)\n")[2]
+    if errors:
+        return 'load("@rules_flutter//flutter/private:flutter_apple_plugin_refused.bzl", "flutter_apple_plugin_refused")\n' + content
+    return content
 
 # The fields of a `detect_apple_plugin_sources` struct, which `_apple_without` copies.
 _APPLE_FIELDS = (
@@ -972,7 +971,7 @@ def apply_apple_native_deps(ctx, plugin, apple, content, own = None):
     """Wire a plugin's podspec link settings, SwiftPM products and local targets into its BUILD.
 
     A podspec or `Package.swift` the readers refuse does not fail the fetch:
-    the refused platform's library targets fail analysis instead
+    a stand-in for the refused platform's library fails where it is built
     (`unbuildable_apple_content`), so only an Apple build needs that side to
     be readable. A platform whose podspec is refused is refused with the
     podspec's reason, and its native dependencies are not resolved.
@@ -1039,8 +1038,6 @@ def apply_apple_native_deps(ctx, plugin, apple, content, own = None):
     # and privacy manifest under `plugins_from_model` so `@apple_model` apps still link it.
     if "ios" not in errors and has_swiftpm_model and has_ios_manifest:
         content = keep_apple_own_ios_library(content)
-    if errors:
-        ctx.file("apple_unbuildable.bzl", unbuildable_apple_bzl(tool_configuration_public(getattr(native, "bazel_version", ""))))
     content = unbuildable_apple_content(content, plugin, errors)
     has_model_ios_deps = bool([label for label in ios_swiftpm_labels if swiftpm_is_model_label(label)])
     if (

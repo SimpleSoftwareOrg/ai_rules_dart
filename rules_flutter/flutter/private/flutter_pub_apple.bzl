@@ -229,6 +229,10 @@ _MODEL_BRANCH = """        "@rules_flutter//flutter/private/settings:plugins_fro
 _MODEL_DICT_BRANCH = """        "@rules_flutter//flutter/private/settings:plugins_from_model_on": {},
 """
 
+# Refines the macOS branch beside it: without Xcode nothing builds the library, and its analysis fails.
+_NO_XCODE_BRANCH = """        "@rules_flutter//flutter/private/settings:macos_without_xcode": [],
+"""
+
 def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
     """The `apple_libs` select routing each OS to its library.
 
@@ -251,13 +255,14 @@ def plugin_apple_libs_arg(name, apple_macos_srcs_dirs, apple_ios_srcs_dirs):
         "@platforms//os:macos": [
 {macos_branch}
         ],
-        "@platforms//os:ios": [
+{no_xcode_branch}        "@platforms//os:ios": [
 {ios_branch}
         ],
 {model_branch}        "//conditions:default": [],
     }}),
 """.format(
         macos_branch = macos_branch,
+        no_xcode_branch = _NO_XCODE_BRANCH if macos_branch else "",
         ios_branch = ios_branch,
         model_branch = _MODEL_BRANCH,
     )
@@ -1381,9 +1386,14 @@ def with_apple_resource_libs(content, package_name, platform):
     # The branch is refined by the model's setting, as in `apple_libs`.
     attr = """    {platform}_libs = select({{
         "@platforms//os:{platform}": [":_{name}_apple_{platform}__apple_resources"],
-{model_branch}        "//conditions:default": [],
+{no_xcode_branch}{model_branch}        "//conditions:default": [],
     }}),
-""".format(platform = platform, name = package_name, model_branch = _MODEL_BRANCH)
+""".format(
+        platform = platform,
+        name = package_name,
+        no_xcode_branch = _NO_XCODE_BRANCH if platform == "macos" else "",
+        model_branch = _MODEL_BRANCH,
+    )
     return head + sep + attr + tail
 
 def _with_apple_swiftpm_platform_deps(content, package_name, platform, labels):
@@ -1480,7 +1490,7 @@ def keep_apple_own_ios_library(content):
         content = "".join(out)
     return content
 
-def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own_library = True):
+def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels):
     """Splice SwiftPM product labels into the rendered Apple library targets.
 
     `make_flutter_plugin_build_content`'s signature is frozen, so the
@@ -1493,9 +1503,6 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own
         package_name: The pub plugin name.
         macos_labels: The macOS SwiftPM spoke dep labels.
         ios_labels: The iOS SwiftPM spoke dep labels.
-        own_library: Whether the iOS labels are real packages, so the plugin keeps its own library (and
-            privacy manifest) under `plugins_from_model`. False for the stand-in of a refused side, which
-            a pod-built plugin must not reach.
 
     Returns:
         The patched BUILD content.
@@ -1507,6 +1514,5 @@ def with_apple_swiftpm_deps(content, package_name, macos_labels, ios_labels, own
 
         # A plugin built from its SwiftPM packages keeps its own library (and privacy manifest) in an app
         # that takes its CocoaPods plugins from a model: only the pods' plugins give theirs up.
-        if own_library:
-            content = keep_apple_own_ios_library(content)
+        content = keep_apple_own_ios_library(content)
     return content

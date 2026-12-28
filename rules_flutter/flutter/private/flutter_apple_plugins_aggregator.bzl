@@ -17,6 +17,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 load("@rules_cc//cc/common:objc_info.bzl", "ObjcInfo", "new_objc_provider")
 load("@rules_swift//swift:swift.bzl", "SwiftInfo", "swift_clang_module_aspect")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterApplicationInfo")
+load("//flutter/private:flutter_apple_plugin_refused.bzl", "apple_plugins_refused_error")
 load("//flutter/private:flutter_macos_missing_pods.bzl", "macos_missing_pods_error")
 load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 
@@ -186,6 +187,9 @@ def _flutter_apple_plugins_aggregator_impl(ctx):
     entries = flutter_info.apple_plugin_libraries.to_list()
     entries = _runner_provided_entries(entries, target_platform, ctx.attr.runner_provided_plugins, ctx.label)
     entries = _excluded_entries(entries, ctx.attr.exclude_plugins)
+    refused = apple_plugins_refused_error(entries, target_platform)
+    if refused:
+        fail(refused)
     if target_platform == "ios":
         notices = [entry.swiftpm_notice for entry in entries if getattr(entry, "swiftpm_notice", None) != None]
         notice = ios_no_swiftpm_model_notice(notices)

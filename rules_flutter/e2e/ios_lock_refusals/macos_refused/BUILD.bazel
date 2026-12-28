@@ -32,6 +32,21 @@ flutter_test(
     ],
 )
 
+# A test of code that depends on firebase_core: on a Mac it reaches the plugin's macOS side, which is
+# refused without a `Package.resolved`, and builds none of it.
+flutter_test(
+    name = "plugin_test",
+    package_name = "macos_refused",
+    size = "small",
+    srcs = ["lib/main.dart"],
+    main = "test/main_test.dart",
+    deps = [
+        "@macos_refused//:firebase_core",
+        "@macos_refused//:flutter",
+        "@macos_refused//:flutter_test",
+    ],
+)
+
 # The same app with firebase_core in its Dart graph: an iOS build reaches the plugin's iOS side, which
 # is refused without a `Package.resolved`, and must say so.
 flutter_application(
