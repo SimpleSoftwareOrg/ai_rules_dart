@@ -28,10 +28,10 @@ load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
 load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 
-flutter_application(name = "my_app", main = "lib/main.dart")
+flutter_application(name = "my_app", main = "lib/main.dart", tags = ["manual"])
 
-flutter_linux_app(name = "my_app_linux", application = ":my_app")
-flutter_windows_app(name = "my_app_windows", application = ":my_app")
+flutter_linux_app(name = "my_app_linux", application = ":my_app", tags = ["manual"])
+flutter_windows_app(name = "my_app_windows", application = ":my_app", tags = ["manual"])
 flutter_macos_app(name = "my_app_macos", application = ":my_app", bundle_id = "com.example.myapp")
 
 flutter_desktop_export(name = "export_linux", app = ":my_app_linux")

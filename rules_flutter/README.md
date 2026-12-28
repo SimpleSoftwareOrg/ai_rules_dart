@@ -111,7 +111,7 @@ bazel test //...
 | FFI plugin | A `flutter_plugin` with a `TODO` naming its `src/` folder for the native library, and a `flutter_test` target for each test file. The example app is ignored in `.bazelignore` until [#1501](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1501). |
 | Module (add-to-app) | Nothing: refused with links to [Add-to-app iOS xcframeworks](docs/ios-add-to-app.md) and the [Android AAR section](#android-library-aar-for-a-native-host-app). |
 
-`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...` when the project has tests, otherwise `bazel build //...`. Neither compiles the app for release: `init` tags those targets `manual` and prints their build commands apart ([how to build an app on purpose](#building-an-app-on-purpose)). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
+`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...`, or, for an app without tests, a debug build that names the app. In a new project neither compiles the app for release: `init` tags those targets `manual` and prints their build commands apart. In a project that had its app targets before, `bazel test //...` still does, until you [add the tag to them](#building-an-app-on-purpose). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
 
 ## Next step
 
@@ -462,10 +462,20 @@ flutter_application(name = "my_app", main = "lib/main.dart", tags = ["manual"], 
 
 flutter_android_app(name = "my_app_android_release", application = ":my_app", tags = ["manual"], variant = "release")
 
+flutter_linux_app(name = "my_app_linux", application = ":my_app", tags = ["manual"])
+
+flutter_windows_app(name = "my_app_windows", application = ":my_app", tags = ["manual"])
+
 flutter_web_app(name = "my_app_web", package_name = "my_app", tags = ["manual"], deps = [":lib"])
 ```
 
-Tag `flutter_linux_app` and `flutter_windows_app` too. The iOS and macOS apps are `manual` unless you set `tags`. `init` writes all of this for a new project. In an existing one add the tags yourself, also to a `flutter_application` that Gazelle wrote; Gazelle keeps them. A target that depends on a `manual` one still builds it.
+The iOS and macOS apps are `manual` unless you set `tags`. A target that depends on a `manual` one still builds it.
+
+`init` writes the tags for a new project. **It changes no BUILD file that is already there.** In an existing project add this line to each target of the kinds above, also to a `flutter_application` that Gazelle wrote (Gazelle keeps it):
+
+```starlark
+    tags = ["manual"],
+```
 
 **If `bazel test //...` was your only check that the app builds**, name the app in CI from now on:
 
@@ -1709,7 +1719,7 @@ load("@android_model//:defs.bzl", "flutter_android_app")
 load("@rules_flutter//flutter:android.bzl", "flutter_android_pin")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
 
-flutter_application(name = "my_app", main = "lib/main.dart", deps = [...])
+flutter_application(name = "my_app", main = "lib/main.dart", tags = ["manual"], deps = [...])
 
 flutter_android_pin(name = "android_pin")
 
@@ -1813,6 +1823,7 @@ flutter_linux_app(
     name = "my_app_linux",
     application = ":my_app",
     gtk_app_id = "com.example.myapp",
+    tags = ["manual"],
 )
 ```
 
@@ -1935,6 +1946,7 @@ load("@rules_flutter//flutter:windows.bzl", "flutter_windows_app")
 flutter_windows_app(
     name = "my_app_windows",
     application = ":my_app",
+    tags = ["manual"],
 )
 ```
 
@@ -2054,6 +2066,7 @@ flutter_web_app(
     package_name = "my_app",
     main = "lib/main.dart",
     pubspec_srcs = glob(["assets/**"]),
+    tags = ["manual"],
     deps = ["@deps//:flutter"],
 )
 ```

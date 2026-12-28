@@ -185,7 +185,7 @@ def _check_vm_flags(label, vm_flags):
                 fail("%s: vm_flags %r takes no value: `%s` is a bare diagnostic flag" % (label, flag, flag))
         elif norm in _VM_FLAG_SIZES:
             if not eq or not _is_uint(value):
-                fail("%s: vm_flags %r needs `--name=<bytes>` with a plain integer value" % (label, flag))
+                fail("%s: vm_flags %r needs a plain integer value: `--name=<integer>`" % (label, flag))
         else:
             sizes = ", ".join(["--" + f for f in _VM_FLAG_SIZES])
             bare = ", ".join(["--" + f for f in _VM_FLAGS_BARE])
