@@ -57,6 +57,7 @@ def _flutter_symbols_upload_impl(ctx):
             "target_label": str(ctx.label),
             "app_label": str(app_target.label),
             "service": ctx.attr.service,
+            # lint-allow: flutter-build-mode the text of a message
             "compilation_mode": ctx.var.get("COMPILATION_MODE", ""),
             "tool": runfiles_path(ctx.executable.tool, ws),
             "config": runfiles_path(ctx.file.config, ws) if ctx.file.config else "",

@@ -592,6 +592,7 @@ def _flutter_application_impl(ctx):
     # profiler names Dart code from the snapshot, not from native symbols.
     # An Android app whose bundle carries native symbols (`flutter_android_bundle`
     # sets the flag) keeps them here, as a stock build does: its packer strips.
+    # lint-allow: flutter-build-mode AOT code alone is stripped, and only `-c opt` asks for it
     strip = ctx.var["COMPILATION_MODE"] == "opt" and not (
         flutter_sdk_info.target_os == "android" and ctx.attr._android_aot_symbols[BuildSettingInfo].value
     )

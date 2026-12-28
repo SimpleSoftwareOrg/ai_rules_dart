@@ -100,6 +100,7 @@ def _flutter_aot_target_impl(ctx):
 
     # Step 2: AOT compile — choose format based on target platform.
 
+    # lint-allow: flutter-build-mode AOT code alone is stripped, and only `-c opt` asks for it
     strip = ctx.var["COMPILATION_MODE"] == "opt"
 
     # Obfuscation forces `--strip` (see `flutter_aot_gen_snapshot_flags`):

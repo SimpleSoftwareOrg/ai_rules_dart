@@ -109,6 +109,7 @@ bool_flag(
 config_setting(
     name = "release",
     flag_values = {":profile": "false"},
+    # lint-allow: flutter-build-mode release is `-c opt` without the profile flag, by definition
     values = {"compilation_mode": "opt"},
     visibility = ["//visibility:public"],
 )

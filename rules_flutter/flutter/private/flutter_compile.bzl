@@ -8,6 +8,7 @@ Flutter compilation differs from vanilla Dart in that it uses:
 load("//flutter:providers.bzl", "resolve_flutter_sdk_info")
 load("//flutter/private:aot_memory.bzl", "aot_kernel_resource_set")
 load("//flutter/private:app_entrypoint.bzl", "APP_SCHEME", "app_scheme_location", "unhidden_roots", "validate_filesystem_roots")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
 load(
     "//flutter/private:flutter_compile_params.bzl",
     _flutter_kernel_dills = "flutter_kernel_dills",
@@ -299,7 +300,7 @@ FLUTTER_KERNEL_COMPILE_ATTRS = {
         executable = True,
         cfg = "exec",
     ),
-}
+} | BUILD_MODE_ATTR
 
 # Toolchains a downstream rule declares to call `flutter_kernel_compile_action`
 # (via `flutter_kernel_compile_tools`) and `compile_package_config` — the
@@ -372,10 +373,9 @@ def _add_kernel_mode_args(ctx, args, aot, defines, define_flagfiles):
         args.add("--tfa")
         args.add("--no-embed-source-text")
 
-    # Compilation mode flags: enable assertions in `-c dbg` and in non-AOT
+    # Compilation mode flags: enable assertions in debug and in non-AOT
     # compiles (such as `flutter_test` fallback compiles).
-    bazel_mode = ctx.var["COMPILATION_MODE"]
-    if bazel_mode == "dbg" or not aot:
+    if not aot or is_debug_build(ctx):
         args.add("--enable-asserts")
 
     # Flagfiles first, so a `-D` of the same key (the target's `defines`, the global flag) wins.

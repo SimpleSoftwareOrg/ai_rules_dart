@@ -60,6 +60,7 @@ load(
     "package_lib_prefix",
     "synthesize_app_package",
 )
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
 load(
     "//flutter/private:flutter_defines_files.bzl",
     "defines_transition",
@@ -1666,7 +1667,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     app = hasattr(ctx.attr, "track_widget_creation")
     tracked = getattr(ctx.attr, "track_widget_creation", False)
     embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
-    debug = not app or ctx.var["COMPILATION_MODE"] == "dbg" or ctx.attr._debug_modules[BuildSettingInfo].value
+    debug = not app or is_debug_build(ctx) or ctx.attr._debug_modules[BuildSettingInfo].value
     if DartInfo not in target or not debug:
         return _no_flutter_kernel_module()
 
@@ -1830,7 +1831,7 @@ def _module_aspect(extra_attrs):
     )
 
 flutter_kernel_module_aspect = _module_aspect({})
-flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR)
+flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR | BUILD_MODE_ATTR)
 
 def _entry_point_in_lib(sources, packages):
     """An entry module's sources, its entry point named as the front end names it.

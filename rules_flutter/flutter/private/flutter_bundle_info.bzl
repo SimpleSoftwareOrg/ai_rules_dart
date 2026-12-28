@@ -2,7 +2,8 @@
 
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo", "AppleBundleVersionInfo", "AppleDsymBundleInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterBundleInfo")
-load("//flutter/private:common.bzl", "BUILD_MODE_ATTR", "flutter_build_mode")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
+load("//flutter/private:common.bzl", "flutter_build_mode")
 
 visibility(["//flutter/..."])
 

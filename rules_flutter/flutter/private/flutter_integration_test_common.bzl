@@ -112,6 +112,7 @@ def integration_test_common_setup(ctx):
         mode = mode,
         package_name = ctx.attr.package_name or ctx.label.name,
         sdk = resolve_flutter_sdk_info(ctx),
+        # lint-allow: flutter-build-mode AOT code alone is stripped, and only `-c opt` asks for it
         strip = ctx.var["COMPILATION_MODE"] == "opt",
     )
 
