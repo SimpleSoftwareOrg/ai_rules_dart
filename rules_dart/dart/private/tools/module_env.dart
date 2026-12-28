@@ -136,16 +136,69 @@ class EnvReads {
   }
 
   /// Writes the record `--output-env-record` names: a JSON object with
-  /// `all` and `read`, each key read with its value, null for none.
-  void write(String path) {
+  /// `all` and `read`, each key read with its value, null for none; with
+  /// `exports`, when the module has no library digests; and with `uses`: by
+  /// the outline of a dependency module whose library digests are no inputs,
+  /// the import URI of each of its libraries the compile used. The compile
+  /// used all of such a module that has no entry.
+  void write(
+    String path, {
+    ModuleExports? exports,
+    Map<String, Set<String>> uses = const {},
+  }) {
     final List<String> keys = read.keys.toList()..sort();
     File(path).writeAsStringSync(
       '${jsonEncode({
         'all': all,
         'read': {for (final String key in keys) key: read[key]},
+        'exports': ?exports,
+        if (uses.isNotEmpty) 'uses': {for (final String outline in uses.keys.toList()..sort()) outline: uses[outline]!.toList()..sort()},
       })}\n',
     );
   }
+}
+
+/// What a module that writes no library digests gives its dependants: the
+/// digest of each of its libraries by import URI, and one of the rest
+/// ([otherExports]).
+typedef ModuleExports = Map<String, String>;
+
+/// The key in [ModuleExports] of what counts for every dependant: the names
+/// and extensions the libraries export, and the sources left out. A flavour
+/// changes none of them, as a name does not depend on the environment.
+const otherExports = '';
+
+/// The marker of a module the flavour compiled again: [fixupSame] when it
+/// has the [same] bytes, else [fixupCompiled] and, on a second line, the
+/// keys of [exports] that differ from the shared compile's. The line is
+/// missing when either compile has no exports to compare.
+String fixupMarkerText(
+  FixupOf of, {
+  required bool same,
+  required ModuleExports? exports,
+}) {
+  if (same) return '$fixupSame\n';
+  final record =
+      jsonDecode(File(of.envRecord).readAsStringSync()) as Map<String, dynamic>;
+  final shared = record['exports'] as Map<String, dynamic>?;
+  if (shared == null || exports == null) return '$fixupCompiled\n';
+  final Set<String> changed = {
+    for (final String key in shared.keys.followedBy(exports.keys))
+      if (shared[key] != exports[key]) key,
+  };
+  return '$fixupCompiled\n${jsonEncode(changed.toList()..sort())}\n';
+}
+
+/// What of the libraries [used] of a dependency module the flavour changed,
+/// after the second line of the module's marker, [changes]; null for
+/// nothing, and the whole module when either is not known.
+String? _changedOf(Object? used, String? changes) {
+  if (used == null || changes == null) return 'the whole module';
+  final Set<String> changed = (jsonDecode(changes) as List)
+      .cast<String>()
+      .toSet();
+  if (changed.contains(otherExports)) return 'the whole module';
+  return (used as List).cast<String>().where(changed.contains).firstOrNull;
 }
 
 /// Returns an error message when [reads] accessed any Dart environment key via
@@ -235,19 +288,27 @@ String? fixupReason(
       '--fixup-dep names each --input-kmod of the request once.',
     );
   }
+  final Map<String, dynamic> uses =
+      record['uses'] as Map<String, dynamic>? ?? const {};
   final Set<String> unused = File(of.unused).readAsLinesSync().toSet();
   for (final dep in deps) {
-    final String marker = File(dep.marker).readAsStringSync().trim();
+    final List<String> lines = File(dep.marker).readAsLinesSync();
+    final String marker = lines.first;
     // The flavour's outputs are the shared ones, byte for byte.
     if (marker == fixupCopied || marker == fixupSame) continue;
     if (marker != fixupCompiled) {
       throw FormatException('${dep.marker}: not a fix-up marker: $marker');
     }
     // The dependency compiled again in the flavour. The shared compile used
-    // its whole outline unless the unused-inputs list names it.
+    // its outline unless the unused-inputs list names it.
     if (!unused.contains(dep.sharedOutline)) {
-      return 'dep: the module used ${dep.sharedOutline} whole, which the '
-          'flavour compiled again';
+      final String? changed = _changedOf(
+        uses[dep.sharedOutline],
+        lines.elementAtOrNull(1),
+      );
+      if (changed == null) continue;
+      return 'dep: the module used $changed of ${dep.sharedOutline}, which '
+          'the flavour compiled again';
     }
     final String? flavour = inputLibraryDigests[dep.outline];
     if (flavour == null) continue;

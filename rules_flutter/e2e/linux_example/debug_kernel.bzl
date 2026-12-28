@@ -37,6 +37,64 @@ def _debug_kernel_impl(ctx):
     ctx.actions.symlink(output = out, target_file = matches[0])
     return [DefaultInfo(files = depset([out]))]
 
+_FixupMarkersInfo = provider("What each fix-up of an application's debug modules did.", fields = {"markers": "The marker Files."})
+
+def _fixup_markers_aspect_impl(target, _ctx):
+    return [_FixupMarkersInfo(markers = [
+        f
+        for a in target.actions
+        for f in a.outputs.to_list()
+        if f.path.endswith(".fixup")
+    ])]
+
+_fixup_markers_aspect = aspect(implementation = _fixup_markers_aspect_impl)
+
+def _fixup_markers_impl(ctx):
+    out = ctx.actions.declare_file(ctx.label.name + ".txt")
+    markers = ctx.attr.app[0][_FixupMarkersInfo].markers
+    if not markers:
+        fail("%s fixes no module up" % ctx.attr.app[0].label)
+    args = ctx.actions.args()
+    args.add(out)
+    args.add_all(markers)
+    ctx.actions.run_shell(
+        outputs = [out],
+        inputs = markers,
+        arguments = [args],
+        command = """out="$1"; shift
+for f in "$@"; do
+  name="${f##*/}"
+  read -r marker < "$f"
+  echo "${name%%.*} $marker"
+done > "$out"
+""",
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+fixup_markers = rule(
+    implementation = _fixup_markers_impl,
+    attrs = {
+        "app": attr.label(
+            mandatory = True,
+            aspects = [_fixup_markers_aspect],
+            cfg = _force_dbg,
+            doc = "A flutter_application with an environment (a flavor, a version or defines).",
+        ),
+        "share_flavour_modules": attr.bool(
+            default = True,
+            doc = "Whether the application's flavours share its debug modules (`@rules_flutter//flutter:share_flavour_modules`).",
+        ),
+        "embed_sources": attr.bool(
+            default = True,
+            doc = "Whether the debug application embeds dependency source text (`@rules_flutter//flutter:embed_sources`).",
+        ),
+        "_allowlist_function_transition": attr.label(
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        ),
+    },
+    doc = "Lists each debug module of an application with what its fix-up did: `copied`, `compiled` or `compiled-same`.",
+)
+
 debug_kernel = rule(
     implementation = _debug_kernel_impl,
     attrs = {

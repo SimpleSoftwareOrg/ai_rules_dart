@@ -11152,6 +11152,294 @@ void main() => print('$banner ${four()}');
     });
   });
 
+  group("a flavour's fix-up of modules without library digests", () {
+    // `sdk` stands for `package:flutter`: a barrel, a library whose constant
+    // reads the environment, one whose function reads it, and libraries that read nothing. No module writes
+    // digests, as those of a lock do not. `through` re-exports the barrel.
+    setUp(() {
+      _write('sdk/lib/sdk.dart', """
+export 'src/flavor.dart';
+export 'src/hidden.dart';
+export 'src/style.dart';
+export 'src/widgets.dart';
+""");
+      _write('sdk/lib/src/flavor.dart', """
+const String? appFlavor = bool.hasEnvironment('FLAVOR')
+    ? String.fromEnvironment('FLAVOR')
+    : null;
+""");
+      _write('sdk/lib/src/style.dart', r"""
+import 'flavor.dart';
+
+class Style {
+  const Style() : name = appFlavor ?? 'plain';
+
+  final String name;
+}
+
+mixin Named {
+  String get named => 'named ${appFlavor ?? 'none'}';
+}
+
+class Titled {
+  Titled({this.title = appFlavor ?? 'untitled'});
+
+  final String title;
+}
+""");
+      _write('sdk/lib/src/hidden.dart', """
+int hidden() => const String.fromEnvironment('BODY').length;
+""");
+      _write('sdk/lib/src/widgets.dart', '''
+class Widget {
+  const Widget(this.size);
+
+  final int size;
+}
+''');
+      _write('through/lib/through.dart', """
+export 'package:sdk/sdk.dart';
+
+int own() => 1;
+""");
+      _write('pub/lib/pub.dart', r"""
+import 'package:sdk/sdk.dart';
+
+const String pubFlavor = 'pub $appFlavor';
+""");
+      _write('pub/lib/plain.dart', 'int plain() => 7;\n');
+      _write('pub/lib/label.dart', r"""
+import 'package:sdk/sdk.dart';
+
+class Label {
+  const Label() : text = 'label ${appFlavor ?? 'none'}';
+
+  final String text;
+}
+""");
+      _write('page/lib/page.dart', """
+import 'package:sdk/sdk.dart';
+
+const Widget page = Widget(3);
+int hiddenSize() => hidden();
+""");
+      _write('far_page/lib/far_page.dart', """
+import 'package:through/through.dart';
+
+const Widget farPage = Widget(4);
+""");
+      _write('direct_reader/lib/direct_reader.dart', """
+import 'package:sdk/sdk.dart';
+
+String? direct() => appFlavor;
+""");
+      _write('far_reader/lib/far_reader.dart', """
+import 'package:through/through.dart';
+
+String? far() => appFlavor;
+""");
+      _write('styled/lib/styled.dart', """
+import 'package:sdk/sdk.dart';
+
+const style = Style();
+""");
+      _write('mixed/lib/mixed.dart', """
+import 'package:sdk/sdk.dart';
+
+class Mixed with Named {}
+""");
+      _write('defaults/lib/defaults.dart', """
+import 'package:sdk/sdk.dart';
+
+class SubTitled extends Titled {
+  SubTitled({super.title});
+}
+""");
+      _write('pub_label/lib/pub_label.dart', """
+import 'package:pub/label.dart';
+
+const label = Label();
+""");
+      _write('pub_reader/lib/pub_reader.dart', """
+import 'package:pub/pub.dart';
+
+const String folded = pubFlavor;
+""");
+      _write('pub_user/lib/pub_user.dart', """
+import 'package:pub/plain.dart';
+
+int eight() => plain() + 1;
+""");
+      _write('app/main.dart', r"""
+import 'package:defaults/defaults.dart';
+import 'package:direct_reader/direct_reader.dart';
+import 'package:far_page/far_page.dart';
+import 'package:far_reader/far_reader.dart';
+import 'package:mixed/mixed.dart';
+import 'package:page/page.dart';
+import 'package:pub_label/pub_label.dart';
+import 'package:pub_reader/pub_reader.dart';
+import 'package:pub_user/pub_user.dart';
+import 'package:styled/styled.dart';
+
+void main() => print(
+  '${direct()} ${far()} ${style.name} ${Mixed().named} $folded '
+  '${label.text} ${SubTitled().title} '
+  '${page.size} ${farPage.size} ${eight()} ${hiddenSize()}',
+);
+""");
+    });
+
+    const modules = {
+      'sdk': <String>[],
+      'through': ['sdk'],
+      'pub': ['sdk'],
+      'page': ['sdk'],
+      'far_page': ['through', 'sdk'],
+      'direct_reader': ['sdk'],
+      'far_reader': ['through', 'sdk'],
+      'styled': ['sdk'],
+      'mixed': ['sdk'],
+      'defaults': ['sdk'],
+      'pub_label': ['pub', 'sdk'],
+      'pub_reader': ['pub', 'sdk'],
+      'pub_user': ['pub', 'sdk'],
+    };
+
+    void shared() {
+      for (final String name in modules.keys) {
+        _compile([
+          ..._moduleArgs(name, deps: modules[name]!, out: 'shared'),
+          '--output-env-record',
+          'shared/$name.env',
+        ]);
+      }
+    }
+
+    /// Fixes each module up for [defines], checks that the outputs are those
+    /// of a compile without sharing, and returns the modules compiled again.
+    Set<String> compiledAgain(List<String> defines) {
+      final again = <String>{};
+      for (final String name in modules.keys) {
+        _compile([
+          ..._moduleArgs(name, deps: modules[name]!, out: 'flavour'),
+          ...defines,
+          '--fixup-of',
+          'shared/$name.kmod',
+          'shared/$name.koutline',
+          'shared/$name.excluded',
+          'shared/$name.unused',
+          'shared/$name.env',
+          '',
+          '--fixup-marker',
+          'flavour/$name.fixup',
+          for (final String dep in modules[name]!) ...[
+            '--fixup-dep',
+            'flavour/$dep.koutline',
+            'flavour/$dep.fixup',
+            'shared/$dep.koutline',
+          ],
+        ]);
+        _compile([
+          ..._moduleArgs(name, deps: modules[name]!, out: 'direct'),
+          ...defines,
+        ]);
+        if (_text('flavour/$name.fixup').trim() != 'copied') again.add(name);
+        for (final tree in ['kmod', 'koutline']) {
+          expect(
+            _sameTree('flavour/$name.$tree', 'direct/$name.$tree'),
+            isTrue,
+            reason: '$name.$tree for $defines',
+          );
+        }
+      }
+      return again;
+    }
+
+    String run(List<String> defines) {
+      _compile([
+        ..._entryArgs(
+          'app/main.dart',
+          deps: modules.keys.toList(),
+          out: 'flavour',
+        ),
+        ...defines,
+      ]);
+      return _lines(
+        _runLinked('flavour/entry.kmod', [
+          for (final String name in modules.keys) 'flavour/$name.kmod',
+        ]),
+      );
+    }
+
+    test('compiles again what reads the flavour, itself, through a '
+        're-export, a constant, a mixin, a default value or a package in '
+        'between, and copies what uses other libraries', () {
+      shared();
+      expect(compiledAgain(['-DFLAVOR=qa']), {
+        'sdk',
+        'pub',
+        'direct_reader',
+        'far_reader',
+        'styled',
+        'mixed',
+        'defaults',
+        'pub_label',
+        'pub_reader',
+      });
+      expect(
+        run(['-DFLAVOR=qa']),
+        'qa qa qa named qa pub qa label qa qa 3 4 8 0\n',
+      );
+    });
+
+    test('copies every dependant when only a body reads what the flavour '
+        'sets', () {
+      shared();
+      expect(compiledAgain(['-DBODY=four']), {'sdk'});
+      expect(
+        run(['-DBODY=four']),
+        'null null plain named none pub null label none untitled 3 4 8 4\n',
+      );
+    });
+
+    test('a record or a marker that does not say more counts as the whole '
+        'module, and so does a change that no library has', () {
+      void changeRecord(
+        String name,
+        void Function(Map<String, dynamic> record) change,
+      ) {
+        final record =
+            jsonDecode(_text('shared/$name.env')) as Map<String, dynamic>;
+        change(record);
+        _write('shared/$name.env', jsonEncode(record));
+      }
+
+      // `pub_user` has no other dependency compiled again that it uses.
+      final Set<String> users = modules.keys.toSet().difference({'pub_user'});
+      shared();
+      final String record = _text('shared/sdk.env');
+      changeRecord('sdk', (record) {
+        record.remove('exports');
+      });
+      expect(compiledAgain(['-DFLAVOR=qa']), users);
+      expect(_text('flavour/sdk.fixup'), 'compiled\n');
+
+      _write('shared/sdk.env', record);
+      changeRecord(
+        'sdk',
+        (record) => (record['exports'] as Map<String, dynamic>)[''] = 'other',
+      );
+      expect(compiledAgain(['-DFLAVOR=qa']), users);
+
+      _write('shared/sdk.env', record);
+      changeRecord('page', (record) {
+        record.remove('uses');
+      });
+      expect(compiledAgain(['-DFLAVOR=qa']), contains('page'));
+    });
+  });
+
   group('the product build of a module is the test build of every module that '
       'reads no `dart.vm.product`', () {
     // `reader` reads `dart.vm.product`; `user` folds it into its own

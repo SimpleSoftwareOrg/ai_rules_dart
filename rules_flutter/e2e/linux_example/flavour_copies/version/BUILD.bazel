@@ -1,0 +1,10 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library")
+
+# Reads `appBuildName`.
+flutter_library(
+    name = "version",
+    package_name = "version",
+    srcs = ["lib/version.dart"],
+    visibility = ["//:__subpackages__"],
+    deps = ["@deps//:flutter"],
+)

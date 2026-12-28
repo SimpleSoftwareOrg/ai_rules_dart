@@ -1445,6 +1445,12 @@ class Compiler {
   /// environment (see `module_env.dart`).
   EnvReads _envReads = EnvReads();
 
+  /// What the last write says of the module it wrote, for a request that
+  /// [_recordsExports], and what its compile used of the dependency modules
+  /// that have no library digests.
+  ModuleExports? _exports;
+  Map<String, Set<String>> _uses = const {};
+
   /// Why a kept module was dropped, for the timing line of its next request, and
   /// the [_moduleKey] it was kept under, when it was: a request with the same key
   /// is an edit of it.
@@ -2068,7 +2074,9 @@ class Compiler {
       }
     }
     if (code == 0) {
-      if (request.envRecord case final String path) _envReads.write(path);
+      if (request.envRecord case final String path) {
+        _envReads.write(path, exports: _exports, uses: _uses);
+      }
       if (request.fixupMarker case final String path) {
         final bool same = sameAsShared(
           request.fixupOf!,
@@ -2077,7 +2085,9 @@ class Compiler {
           excluded: request.excluded,
           digests: request.libraryDigests,
         );
-        File(path).writeAsStringSync('${same ? fixupSame : fixupCompiled}\n');
+        File(path).writeAsStringSync(
+          fixupMarkerText(request.fixupOf!, same: same, exports: _exports),
+        );
       }
     }
     return code;
@@ -2092,6 +2102,8 @@ class Compiler {
     bool keepCycleBodies = false,
   }) {
     _envReads = EnvReads();
+    _exports = null;
+    _uses = const {};
     _keptErrors = null;
     // The front end prints when it resets its state. In a worker, stdout
     // is the protocol's channel, so a print goes to the log instead.
@@ -3150,6 +3162,14 @@ class Compiler {
             in r.inputLibraryDigests.entries)
           if (r.inputModules.contains(dir)) dir: _libraryList(root),
       };
+      // The dependency modules without them, of which the record of the
+      // environment says what the compile used.
+      final unlisted = <String>{
+        if (r.envRecord != null)
+          for (final String dir in outlineOf.keys)
+            if (!listed.containsKey(dir)) dir,
+      };
+      final bool perLibrary = listed.isNotEmpty || unlisted.isNotEmpty;
       var named = const <Library>{};
       var constantClasses = const <Library>{};
       // What the walk and the scan below find in a library, for a kept
@@ -3162,7 +3182,7 @@ class Compiler {
                 (reused.contains(library) ? module?.uses[library] : null) ??
                 _LibraryUses());
       if (leftOut.isEmpty &&
-          (listed.isNotEmpty ||
+          (perLibrary ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
         final _ConstantClasses uses = usesOf == null
             ? _constantClasses(own)
@@ -3196,7 +3216,7 @@ class Compiler {
         state,
       );
       if (leftOut.isEmpty &&
-          (listed.isNotEmpty ||
+          (perLibrary ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
         final dirOf = <Uri, String>{
           for (final MapEntry(key: String dir, value: Uri dill)
@@ -3247,7 +3267,9 @@ class Compiler {
             imported.add(target);
             if (dirOf[fromDill[targetUri]] case final String dir) {
               if (dependency.isExport) exportsFrom.add(dir);
-              if (listed.containsKey(dir)) onlyImported.add(target);
+              if (listed.containsKey(dir) || unlisted.contains(dir)) {
+                onlyImported.add(target);
+              }
             }
           }
         }
@@ -3300,7 +3322,7 @@ class Compiler {
         onTypes.addAll(types.libraries);
         // A source with no text (none should be) leaves every dependency's
         // outline governing.
-        if (complete && listed.isNotEmpty) lookedUp = names;
+        if (complete && perLibrary) lookedUp = names;
       }
       // The front end records the classes a compile asked about, each with all
       // its super types, and no extension type. So a module is needed too when
@@ -3413,6 +3435,7 @@ class Compiler {
             exportsFrom,
             onlyImported,
             listed,
+            unlisted,
             fromDill,
             outlineOf,
             state,
@@ -3454,6 +3477,12 @@ class Compiler {
         // The file also holds the defines: a compile that read nothing of its
         // environment is the same bytes under any other.
         final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
+        _uses = {
+          for (final String dir in unlisted)
+            if (!wholeUsed.contains(dir) &&
+                !(stagedOf[dir] ?? const []).any(files.read.contains))
+              dir: ?used[dir]?.keys,
+        };
         _writeUnused(r, [
           if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
           for (final String dir in r.inputModules)
@@ -5082,6 +5111,9 @@ class Compiler {
   /// barrel exports are in the name shards. The libraries of [onlyImported],
   /// which the module imports and looks no name up in, are used by
   /// themselves: without them the module does not compile.
+  ///
+  /// The same is told of the libraries of the [unlisted] modules, which have
+  /// no digests, each by its import URI.
   Map<String, _Used> _usedOfDigests(
     Request r,
     Set<Library> uses,
@@ -5089,6 +5121,7 @@ class Compiler {
     Set<String> exportsFrom,
     Set<Library> onlyImported,
     Map<String, _Listed> listed,
+    Set<String> unlisted,
     Map<Uri, Uri> fromDill,
     Map<String, Uri> outlineOf,
     fe.InitializedCompilerState state, {
@@ -5116,11 +5149,17 @@ class Compiler {
                       nameShard(name, list.shards),
                   },
           ),
+      for (final String dir in unlisted)
+        dir: (keys: reached == null ? null : <String>{}, shards: null),
     };
     if (reached == null) return out;
     for (final Library library in {...resolved, ...reached, ...onlyImported}) {
       final String? dir = dirOf[fromDill[library.importUri]];
       if (dir == null) continue;
+      if (unlisted.contains(dir)) {
+        out[dir]?.keys?.add('${library.importUri}');
+        continue;
+      }
       // The key the module that compiled the library gave it, under its
       // own multi-root scheme.
       final Uri file = _collapseSlashes(library.fileUri);
@@ -5823,7 +5862,8 @@ class Compiler {
     Map<String, Object?> carried = const {};
 
     try {
-      final Map<Library, String>? digests = r.libraryDigests == null
+      final bool records = _recordsExports(r);
+      final Map<Library, String>? digests = r.libraryDigests == null && !records
           ? null
           : _digestsOf(
               component,
@@ -5882,7 +5922,15 @@ class Compiler {
         carried = _writeClosure(closure, bytes, outline, named, carriedDirs!);
       }
       if (digests != null) {
-        await _writeLibraryDigests(r, own, digests, leftOut);
+        if (records) {
+          try {
+            _exports = _exportsOf(r, own, digests, leftOut);
+          } on StateError {
+            // An export nothing binds: a dependant counts as using the whole.
+          }
+        } else {
+          await _writeLibraryDigests(r, own, digests, leftOut);
+        }
       }
     } finally {
       for (final void Function() undo in restore) {
@@ -6039,6 +6087,39 @@ Future<void> _writeLibraryDigests(
       '${[_packagesLine, ...packages.toList()..sort()].join('\t')}\n'
       '${_lines(extensions)}';
   await _writeFiles(files);
+}
+
+/// Whether the record of the environment or a fix-up's marker says what the
+/// module of [r] gives its dependants: no library digests of it do.
+bool _recordsExports(Request r) =>
+    (r.envRecord != null || r.fixupOf != null) &&
+    r.libraryDigests == null &&
+    !r.entry;
+
+/// What [_writeLibraryDigests] would write for the module, as few digests.
+ModuleExports _exportsOf(
+  Request r,
+  List<Library> own,
+  Map<Library, String> digests,
+  Map<Uri, _LeftOut> leftOut,
+) {
+  final other = <String>{
+    for (final _LeftOut library in leftOut.values)
+      for (final Uri file in library.files)
+        'left out\t${_canonicalKey(file, r)}\t${library.reason}',
+    for (final Library library in own) ...[
+      for (final ExportedName entry in exportedNames(library))
+        '${entry.name}\t${entry.kind}\t${entry.declaring}\t'
+            '${library.importUri}',
+      for (final String extension in exportedExtensions(library))
+        '$extension\t${library.importUri}',
+    ],
+  };
+  return {
+    for (final Library library in own)
+      '${library.importUri}': digests[library]!,
+    otherExports: _hex(sha256Of(utf8.encode(_lines(other)))),
+  };
 }
 
 /// Puts the kernels [bytesOf] (one per entry of [kernels], in order) into
@@ -7214,8 +7295,8 @@ Future<void> main(List<String> argv) async {
 typedef _Listed = ({Map<String, String> kinds, int shards});
 
 /// What a module used of a dependency module whose library digests are
-/// inputs: the key of each library (null when not known) and the shard of
-/// each name it looks up (null when every shard counts).
+/// inputs, or are recorded: the key of each library (null when not known)
+/// and the shard of each name it looks up (null when every shard counts).
 typedef _Used = ({Set<String>? keys, Set<int>? shards});
 
 /// How a request is compiled: on a state of the module's own when the worker
