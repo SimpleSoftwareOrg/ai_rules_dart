@@ -3326,13 +3326,15 @@ class Compiler {
         }
         // Whether an extension applies, and which of several does, depends
         // on the types of its `on` clause and bounds, which nothing else
-        // names while it does not apply.
+        // names while it does not apply. Nothing names the extension either
+        // where a constant it adds to a class is folded into the module.
         final types = _NamedLibraries();
         for (final Library library in imported) {
           for (final Extension extension in extensionsTried(
             library,
             complete ? identifiers : null,
           )) {
+            types.libraries.add(extension.enclosingLibrary);
             extension.onType.accept(types);
             for (final TypeParameter parameter in extension.typeParameters) {
               parameter.bound.accept(types);
@@ -3445,6 +3447,9 @@ class Compiler {
           final Set<String> names => _usedOfDigests(
             r,
             {
+              // A type that a member of an extension gives may have its name
+              // nowhere here: these lead to it, and since the library of each
+              // extension tried counts, that one's outline does too.
               ...named,
               // No program is known where the outlines of the others do not
               // lead to these. A constant holds what they give it, so they

@@ -11648,6 +11648,16 @@ int two() => plain() + 1;
         },
         'compiled-same',
       ),
+      "a type that only an extension's member leads to": (
+        {
+          'both.dart':
+              "export 'package:low/wrapped.dart';\n"
+              "export 'package:low/wraps.dart';\n",
+          'more.dart':
+              "import 'both.dart';\nbool one(int o) => o.wrap() == .one;\n",
+        },
+        'compiled',
+      ),
     };
     for (final digests in const [
       <String>{},
@@ -11683,6 +11693,20 @@ extension Joined on K {
   K operator +(K other) => K(v + other.v);
 }
 """);
+          _write('low/lib/wrapped.dart', """
+extension type const Wrapped(int v) implements int {
+  static const Wrapped one = Wrapped(
+    const String.fromEnvironment('FLAVOR') == '' ? 0 : 1,
+  );
+}
+""");
+          _write('low/lib/wraps.dart', """
+import 'wrapped.dart';
+
+extension Wraps on int {
+  Wrapped wrap() => Wrapped(this);
+}
+""");
           _write('mid/lib/mid.dart', """
 import 'package:low/low.dart';
 
@@ -11711,6 +11735,62 @@ class Sub extends K {
         });
       }
     }
+
+    test('a constant that an extension adds to a class counts', () {
+      // Off in every Dart version so far.
+      const extra = ['--enable-experiment=static-extensions'];
+      _write('low/lib/plain.dart', 'class Plain {}\n');
+      _write('low/lib/adds.dart', """
+import 'plain.dart';
+
+extension Adds on Plain {
+  static const added = String.fromEnvironment('FLAVOR');
+}
+""");
+      _write('mid/lib/mid.dart', "export 'package:low/plain.dart';\n");
+      _write('ex/lib/exports.dart', "export 'package:low/adds.dart';\n");
+      _write('ex/lib/ex.dart', """
+import 'package:mid/mid.dart';
+
+import 'exports.dart';
+
+const own = Plain.added;
+""");
+      _write('by/lib/by.dart', """
+import 'package:ex/exports.dart';
+import 'package:mid/mid.dart';
+
+const other = Plain.added;
+""");
+      const modules = {
+        'low': <String>[],
+        'mid': ['low'],
+        'ex': ['mid', 'low'],
+        'by': ['ex', 'mid', 'low'],
+      };
+      for (final digests in [
+        <String>{},
+        {'low', 'mid', 'ex'},
+      ]) {
+        modules.forEach(
+          (name, deps) => share(name, deps, extra: extra, digests: digests),
+        );
+        final Map<String, String> markers = {
+          for (final MapEntry(key: name, value: deps) in modules.entries)
+            name: fixUp(name, deps, extra: extra, digests: digests).marker,
+        };
+        expect(markers['ex'], 'compiled', reason: '$digests');
+        expect(markers['by'], 'compiled', reason: '$digests');
+        // The constant is folded, so an edit of it changes the module too.
+        for (final name in ['ex', 'by']) {
+          expect(
+            _unused(name, out: 'shared'),
+            isNot(contains(startsWith('shared/low.klib/low/lib/adds.dart'))),
+            reason: name,
+          );
+        }
+      }
+    });
 
     test('a library beside one that is only exported counts', () {
       _write('low/lib/plain.dart', """

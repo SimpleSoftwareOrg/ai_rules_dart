@@ -254,16 +254,20 @@ class FlavourSeries {
     );
   }
 
-  /// Whether [library] can name [declaration]: nothing it declares or uses has
-  /// the same name.
-  static bool _canName(_Library library, _Declaration declaration) =>
-      declaration.uses
-          .followedBy([declaration])
-          .every(
-            (used) => library.declarations
-                .expand((other) => [other, ...other.uses])
-                .every((other) => other == used || other.name != used.name),
-          );
+  /// Whether [library] can name [declaration]: nothing it declares or uses, and
+  /// nothing the declaration that is being made [uses], has the same name.
+  static bool _canName(
+    _Library library,
+    _Declaration declaration, [
+    Set<_Declaration> uses = const {},
+  ]) => declaration.uses
+      .followedBy([declaration])
+      .every(
+        (used) => library.declarations
+            .expand((other) => [other, ...other.uses])
+            .followedBy(uses)
+            .every((other) => other == used || other.name != used.name),
+      );
 
   /// The libraries [library] may use: those before it, and one that is left
   /// out only when it is left out itself.
@@ -304,11 +308,11 @@ class FlavourSeries {
         _Declaration(_Kind.constant, 'c${_names++}', null, [_value(library)]),
       );
     }
-    library.declarations.add(
-      _Declaration(kind, '${kind.prefix}${_names++}', on, [
-        for (var i = 0; i < 3; i++) _value(library),
-      ]),
-    );
+    final declaration = _Declaration(kind, '${kind.prefix}${_names++}', on, []);
+    for (var i = 0; i < 3; i++) {
+      declaration.values.add(_value(library, uses: declaration.uses));
+    }
+    library.declarations.add(declaration);
   }
 
   _Value _environment() =>
@@ -317,8 +321,13 @@ class FlavourSeries {
   /// The library that reads the environment most, which exporters prefer.
   _Library get _read => _modules.first.libraries.first;
 
-  /// A value for a declaration of [library], from what is [before] it.
-  _Value _value(_Library library, {_Declaration? before}) {
+  /// A value for a declaration of [library], from what is [before] it, beside
+  /// what it [uses] already.
+  _Value _value(
+    _Library library, {
+    _Declaration? before,
+    Set<_Declaration> uses = const {},
+  }) {
     // Rare, as most of a program reads no environment.
     if (_random.nextInt(40) == 0) return _environment();
     if (_random.nextBool()) return _Value('${_random.nextInt(100)}');
@@ -328,7 +337,7 @@ class FlavourSeries {
           ...library.declarations.takeWhile((other) => other != before),
         ].where((declaration) {
           return declaration.kind.value != null &&
-              _canName(library, declaration);
+              _canName(library, declaration, uses);
         }).toList();
     if (all.isEmpty) return _Value('${_random.nextInt(100)}');
     final _Declaration declaration = all[_random.nextInt(all.length)];
