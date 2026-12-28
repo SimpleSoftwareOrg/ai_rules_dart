@@ -32,6 +32,7 @@ dart_test(
 )
 
 # The long series, with a new seed each time: `dart-full.yaml` runs it at night.
+# `--test_env=KEPT_STATE_SEED=<seed>` repeats one.
 dart_test(
     name = "link_kept_state_night_test",
     timeout = "eternal",

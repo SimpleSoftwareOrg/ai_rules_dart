@@ -99,15 +99,10 @@ final class ProcessWorker implements KeptWorker {
     Request request,
     Request seen,
   ) => _replay
-      .answer(
-        process,
-        request.arguments,
-        {
-          for (final MapEntry(key: path, value: text) in seen.files.entries)
-            path: _digestOf(path, text),
-        },
-        {for (final path in request.outputs) path: false},
-      )
+      .answer(process, request.arguments, {
+        for (final MapEntry(key: path, value: text) in seen.files.entries)
+          path: _digestOf(path, text),
+      }, request.outputs)
       .timeout(
         const Duration(minutes: 1),
         onTimeout: () =>

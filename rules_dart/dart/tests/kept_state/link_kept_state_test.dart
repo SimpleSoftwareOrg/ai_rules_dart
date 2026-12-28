@@ -15,6 +15,9 @@ import 'link_edits.dart';
 /// Whether this is the long run of the night, with a seed of its own.
 final bool _isNight = Platform.environment['KEPT_STATE'] == 'night';
 
+/// The seed of a night to repeat.
+final String? _seed = Platform.environment['KEPT_STATE_SEED'];
+
 /// A worker with a fault around it.
 base class _Around implements KeptWorker {
   _Around(this._worker);
@@ -82,6 +85,7 @@ void main(List<String> arguments) {
     int seed, {
     int steps = 80,
     int large = 1,
+    int atLeast = 3,
     List<String> flags = const [],
     Duration? realPause,
     KeptWorker Function(KeptWorker worker)? as,
@@ -100,20 +104,22 @@ void main(List<String> arguments) {
       );
       return as == null ? worker : as(worker);
     },
-    edits: () => LinkEdits([seed], large: large),
+    edits: () => LinkEdits(seed, large: large),
     seed: seed,
     steps: steps,
+    atLeast: atLeast,
     restarts: restarts,
   );
 
   /// The kernels of three modules take 0.2 to 0.4 MB each, and the worker may
   /// keep 1 MB.
-  Future<void> runCrowded(int seed, {required int steps}) async {
+  Future<void> runCrowded(int seed, {required int steps, int? atLeast}) async {
     var evicted = 0;
     await run(
       seed,
       steps: steps,
       large: 16000,
+      atLeast: atLeast ?? 3,
       flags: const ['--max-cache-mb=1'],
       onTiming: (line) =>
           evicted += int.parse(RegExp(r' evicted=(\d+)').firstMatch(line)![1]!),
@@ -126,7 +132,7 @@ void main(List<String> arguments) {
   );
 
   if (_isNight) {
-    final int seed = Random().nextInt(1 << 32);
+    final int seed = int.parse(_seed ?? '${Random().nextInt(1 << 32)}');
     group('at night:', () {
       test('seed $seed', () => run(seed, steps: 1600));
       test('seed $seed, in a sandbox', () {
@@ -149,20 +155,41 @@ void main(List<String> arguments) {
   // Together they find each of 23 planted faults, most of them all three: what
   // is served without a look at its digest or kept without a look at whether it
   // is what Bazel saw, also only right after a pause, a restart or a failure.
-  for (final seed in const [2, 6, 12]) {
+  for (final seed in const [5, 13, 17]) {
     test('seed $seed', () => run(seed));
   }
 
   // There a late file can look older than the request.
-  for (final seed in const [3, 6]) {
+  for (final seed in const [2, 21]) {
     test('seed $seed, in a sandbox', () => run(seed, inSandbox: true));
   }
+
+  test('an output folder is emptied before each request', () async {
+    final KeptWorker worker = await ProcessWorker.start(
+      action,
+      servedIn: RegExp(r' hits=(\d+)'),
+    );
+    addTearDown(worker.close);
+    final Request request = LinkEdits(1).now;
+    final Answer answer = await worker.ask((
+      arguments: request.arguments,
+      files: {...request.files, 'bazel-out/left/old': 'of the request before'},
+      outputs: {...request.outputs, 'bazel-out/left': true},
+      unusedInputs: null,
+    ));
+    expect(answer.outputs.keys, isNot(contains('bazel-out/left/old')));
+    expect(answer.outputs, hasLength(2));
+  });
 
   test('digests of before the edit are found out', () {
     expect(run(9, as: _OldDigests.new), fails('fails after these steps'));
   });
 
-  test('with room for few kernels', () => runCrowded(1, steps: 40));
+  // Short, as it costs more than all the others. It finds a worker that serves
+  // the wrong bytes once it threw something out.
+  test('with room for few kernels', () {
+    return runCrowded(22, steps: 40, atLeast: 2);
+  });
 
   test('a worker that forgets everything proves nothing', () {
     expect(
