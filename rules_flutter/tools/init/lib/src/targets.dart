@@ -212,7 +212,7 @@ PlatformTargetsPlan planPlatformTargets(
         ),
       );
     }
-    buildCommands.add('-c dbg --ios_multi_cpus=sim_arm64 ${labelFor(appName)}');
+    buildCommands.add('--ios_multi_cpus=sim_arm64 ${labelFor(appName)}');
   }
 
   if (cfg.macos != null) {
@@ -252,7 +252,7 @@ PlatformTargetsPlan planPlatformTargets(
         ),
       );
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
+    buildCommands.add(labelFor(appName));
     releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 
@@ -292,7 +292,7 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
+    buildCommands.add(labelFor(appName));
     releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 
@@ -323,7 +323,7 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
+    buildCommands.add(labelFor(appName));
     releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 
@@ -342,7 +342,7 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
+    buildCommands.add(labelFor(appName));
     releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 

@@ -2221,8 +2221,8 @@ jobs:
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: |
           start() {
-            ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build -c dbg //:app
-            bin="$(bazel --output_user_root=C:/b info -c dbg bazel-bin)"
+            ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build //:app
+            bin="$(bazel --output_user_root=C:/b info bazel-bin)"
             exe="$(bazel --output_user_root=C:/b run @rules_flutter//tools/flutter_dev:stage_desktop -- "${bin%$'\r'}/app/app/app.exe" "$(cygpath -m "$PWD")")"
             exe="${exe%$'\r'}"
             bazel --output_user_root=C:/b run @rules_flutter//dart -- "$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")" "$exe" hello_world

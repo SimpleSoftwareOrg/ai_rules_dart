@@ -94,7 +94,9 @@ startup --host_jvm_args=-XX:TrimNativeHeapInterval=30000
 # `DartFormat`, `DartFix`). With a disk or remote cache, switching between
 # `-c fastbuild`, `-c dbg` and `-c opt` (or building debug and release in CI)
 # then reuses cached modules, links, import checks, summaries and analyses
-# instead of rerunning them. Left commented because Bazel runs mapped workers
+# instead of rerunning them. It saves actions only: when the mode changes from
+# one command to the next, Bazel still configures everything again, so keep one
+# mode for building and testing every day. Left commented because Bazel runs mapped workers
 # sandboxed (measured ~5% slower on a clean single-mode build) and the flag is
 # experimental in Bazel 9. Uncomment in your `.bazelrc` to opt in:
 #

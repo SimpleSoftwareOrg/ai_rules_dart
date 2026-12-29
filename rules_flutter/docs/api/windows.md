@@ -59,7 +59,7 @@ Run the compiled app directly on a Windows host with:
 Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
 
 Cross-compilation: macOS and Linux build only the `flutter_application` for Windows, in debug:
-    bazel build //:my_app -c dbg --platforms=@rules_flutter//flutter/platforms:windows_x64
+    bazel build //:my_app --platforms=@rules_flutter//flutter/platforms:windows_x64
 
 ## Contents
 

@@ -926,10 +926,11 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   `flutter: sdk: flutter` under `dependencies:`, excludes `l10n.yaml` generated
   outputs, and skips `integration_test/` with a notice naming
   `flutter_integration_test`. `off` or `false` switches it off again below.
-  A new `flutter_application` is tagged `manual`, because a build of it without
-  `-c dbg` compiles the whole app for release: `bazel test //...` passes over
-  it, so build the app by name where you want that check. The tags of a target
-  that is already there never change.
+  A new `flutter_application` is tagged `manual`, because a build of the app
+  takes time, and with `-c opt` compiles all of it for release:
+  `bazel test //...` passes over it, so build the app by name where you want
+  that check.
+  The tags of a target that is already there never change.
 
 - **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
   a directory and below (`flutter_test`, `dart_test`, or empty to restore the
@@ -1231,7 +1232,8 @@ Each setting, and what it saves:
   `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`, `DartAnalyze`,
   `DartAnalyzeBig`, `DartFormat`, and `DartFix` so switching between
   `-c fastbuild`, `-c dbg` and `-c opt` with a disk or remote cache reuses
-  cached modules, links, import checks, summaries, and analyses; left opt-in
+  cached modules, links, import checks, summaries, and analyses (Bazel still
+  configures everything again when the mode changes); left opt-in
   because mapped workers run sandboxed and add ~5% on a clean single-mode
   build, and the flag is experimental in Bazel 9.
 - `--worker_max_instances=DartKernel=2` runs two module-compiler workers per

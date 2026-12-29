@@ -327,7 +327,7 @@ void _printNextCommands(
   } else if (plan.application != null) {
     // The wildcard passes over an app with a tag, so the check names it.
     out.writeln(
-      '  ${options.bazel} build -c dbg ${plan.application} $checkTarget',
+      '  ${options.bazel} build ${plan.application} $checkTarget',
     );
   } else {
     out.writeln('  ${options.bazel} build $checkTarget');

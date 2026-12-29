@@ -229,7 +229,7 @@ void main() {
   test(
     'the check of an app without tests names the app in debug mode',
     () async {
-      const check = 'bazel build -c dbg //:counter_app_application //...\n';
+      const check = 'bazel build //:counter_app_application //...\n';
       createFlutterProject(tempRoot, withTests: false);
 
       final dryOut = StringBuffer();
@@ -1514,7 +1514,7 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         contains(
-          'bazel build -c dbg --ios_multi_cpus=sim_arm64 //:omni_app_ios',
+          'bazel build --ios_multi_cpus=sim_arm64 //:omni_app_ios',
         ),
       );
     },
@@ -1591,7 +1591,7 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_macos\n',
+          'bazel build //:omni_app_macos\n',
           '# Release builds, only when you want one',
           'bazel build -c opt //:omni_app_macos\n',
         ]),
@@ -1639,7 +1639,7 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_linux\n',
+          'bazel build //:omni_app_linux\n',
           '# Release builds, only when you want one',
           'bazel build -c opt //:omni_app_linux\n',
         ]),
@@ -1685,7 +1685,7 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_windows\n',
+          'bazel build //:omni_app_windows\n',
           '# Release builds, only when you want one',
           'bazel build -c opt //:omni_app_windows\n',
         ]),
@@ -1726,7 +1726,7 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_web\n',
+          'bazel build //:omni_app_web\n',
           '# Release builds, only when you want one',
           'bazel build -c opt //:omni_app_web\n',
         ]),

@@ -652,13 +652,13 @@ Both plugins passed analysis and failed in the compiler of the model build (`e2e
 `e2e/ios_spm/compare/compare.sh` reads two descriptions made by `e2e/ios_spm/describe_app.sh`: stock's
 (`e2e/ios_spm/expected_description.txt`, from `flutter build ios`) and the rules-built app's
 (`e2e/ios_spm/compare/rules_description.txt`, from `//e2e/ios_spm_model:app` built with
-`-c dbg --ios_multi_cpus=sim_arm64`). Per section (embedded frameworks, registered classes, resource
+`--ios_multi_cpus=sim_arm64`). Per section (embedded frameworks, registered classes, resource
 bundles, privacy manifests) a line in one and not the other fails unless `allowlist.tsv` lists it, with a
 reason that is one of the headings below. An entry that matches no difference fails the test (stale), so
 the list cannot outlive its difference. Every expected value is stock's; none comes from the model.
 
 Regenerate the rules description on a Mac, in `e2e/ios_spm_model`:
-`bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`, unpack `bazel-bin/app.ipa`, then
+`bazel build //:app --ios_multi_cpus=sim_arm64`, unpack `bazel-bin/app.ipa`, then
 `../ios_spm/describe_app.sh Payload/app.app ios/Runner/GeneratedPluginRegistrant.m > ../ios_spm/compare/rules_description.txt`.
 
 ### The app has two of the six plugins
