@@ -21,6 +21,19 @@ void main() {
         isTrue,
       );
 
+      expect(
+        flavoredRecord['versionFile'],
+        endsWith('/flavored_app.version.json'),
+      );
+      expect(
+        jsonDecode(
+          File(
+            runfiles.rlocation('_main/flavored_app.version.json'),
+          ).readAsStringSync(),
+        ),
+        <String, Object?>{'build_name': '7.8.9', 'build_number': '42'},
+      );
+
       final defaultRecord = jsonDecode(
         File(
           runfiles.rlocation(

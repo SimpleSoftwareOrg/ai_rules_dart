@@ -85,6 +85,14 @@ there. Its own options:
    note that `appFlavor` after hot reload or restart follows `default-flavor` in `pubspec.yaml`
    if set.
 
+   When the application has a version (`build_name`, `build_number`, their flags, or the pubspec's),
+   `flutter_dev run` passes it to the stock compiler (`--extra-front-end-options`), so
+   `appBuildName` and `appBuildNumber` stay the application's when the stock tool compiles the
+   framework itself, as it does without Bazel's kernel (below). A value with a comma is not passed
+   on; a line says so. Stock `flutter attach` has no such option: the two are the pubspec's there
+   after such a compile. They are not passed on for a web device either, where the stock tool
+   compiles everything, so a web app shows the pubspec's.
+
    In debug mode the stock compiler starts from the kernel Bazel built
    (`--initialize-from-dill=.dart_tool/flutter_dev/seed.dill`), so its first compile is
    incremental instead of the whole program again. The seed is that kernel with the stock tool's

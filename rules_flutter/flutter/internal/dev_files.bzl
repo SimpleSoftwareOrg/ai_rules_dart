@@ -128,11 +128,13 @@ def _write_pub_packages_file(ctx, pub):
     ctx.actions.write(output = out, content = args)
     return out
 
-def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, path_packages = {}, is_web = False):
+def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packages_file, version_file, path_packages = {}, is_web = False):
     """The fields of the JSON `flutter_dev` reads for one application or web bundle.
 
     `defines` and `definesFile` are the environment the target compiled with (the `-D`s,
     after the `dart_defines` file's lines), which `flutter_dev` passes to the stock tool.
+    `versionFile` is the JSON of the application's version, which it compiled with too; None on a
+    line whose tool passes no version, or on a web bundle.
     `kernel` and `trackWidgetCreation` describe the debug kernel, for the stock compiler to start
     from: the file, and whether it tracks widget creation. None outside debug or on a web bundle.
     `main` is the target's entry file, relative to the workspace (`../<repo>/...` in another
@@ -157,6 +159,7 @@ def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packa
         "trackWidgetCreation": None,
         "defines": list(env.defines),
         "definesFile": env.flagfile.path if env.flagfile else None,
+        "versionFile": version_file.path if version_file else None,
         "web": is_web,
         "webDefines": dict(getattr(ctx.rule.attr, "web_defines", None) or {}),
         "baseHref": base_href if base_href and base_href != "/" else None,
@@ -168,10 +171,16 @@ def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packa
         record["trackWidgetCreation"] = bool(getattr(ctx.rule.attr, "track_widget_creation", False))
     return record
 
+def _version_file(ctx, app_info):
+    """The application's version JSON when its compile had the version as defines (`app_build_defines`)."""
+    toolchain = ctx.toolchains[_FLUTTER_TOOLCHAIN]
+    sdk = getattr(toolchain, "flutter_sdk_info", None) if toolchain else None
+    return app_info.version_file if sdk and sdk.line.app_build_defines else None
+
 def _seeded(is_debug, kernel_dill):
     return is_debug and kernel_dill != None
 
-def _stock_dev_info(ctx, is_debug, package_config, kernel_dill, is_web = False):
+def _stock_dev_info(ctx, is_debug, package_config, kernel_dill, version_file = None, is_web = False):
     """Writes the JSON `flutter_dev` reads for one application or web bundle; returns the groups' files."""
 
     # The target's environment (its attributes, as its entry module compiles with them).
@@ -188,12 +197,13 @@ def _stock_dev_info(ctx, is_debug, package_config, kernel_dill, is_web = False):
         kernel_dill,
         env,
         pub_packages_file,
+        version_file,
         path_packages = path_packages,
         is_web = is_web,
     )
     info = ctx.actions.declare_file(ctx.label.name + ".flutter_stock_dev.json")
     ctx.actions.write(info, json.encode(record))
-    stock = [info, package_config] + ([env.flagfile] if env.flagfile else []) + ([pub_packages_file] if pub_packages_file else [])
+    stock = [info, package_config] + ([env.flagfile] if env.flagfile else []) + ([pub_packages_file] if pub_packages_file else []) + ([version_file] if version_file else [])
     seed = [kernel_dill] if _seeded(is_debug, kernel_dill) else []
     return struct(stock = stock, seed = seed, record = record)
 
@@ -229,7 +239,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
         if forwarded == None:
             is_own_app = True
             app_info = target[FlutterApplicationInfo]
-            app = _stock_dev_info(ctx, app_info.is_debug, app_info.package_config, app_info.kernel_dill, is_web = False)
+            app = _stock_dev_info(ctx, app_info.is_debug, app_info.package_config, app_info.kernel_dill, version_file = _version_file(ctx, app_info))
             stock.append(depset(app.stock))
             seed.append(depset(app.seed))
             providers.append(FlutterStockDevInfo(record = app.record))

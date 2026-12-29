@@ -396,6 +396,7 @@ class AppInfo {
     this.pathPackages = const <String, String>{},
     this.kernel,
     this.defines,
+    this.versionFile,
     this.main,
     this.isDebug = true,
     this.isWeb = false,
@@ -431,6 +432,7 @@ class AppInfo {
     final kernel = json['kernel'] as String?;
     final defines = json['defines'] as List<Object?>?;
     final definesFile = json['definesFile'] as String?;
+    final versionFile = json['versionFile'] as String?;
     final pubPackagesFile = json['pubPackagesFile'] as String?;
     final pathPackages = json['pathPackages'] as Map<String, Object?>?;
     final webDefines = json['webDefines'] as Map<String, Object?>?;
@@ -458,6 +460,7 @@ class AppInfo {
                 e.key: e.value! as String,
             },
       baseHref: json['baseHref'] as String?,
+      versionFile: versionFile == null ? null : outputs.absolute(versionFile),
       kernel: kernel == null
           ? null
           : SeedKernel(
@@ -501,6 +504,9 @@ class AppInfo {
 
   /// The defines it compiled with; null from rules that do not name them.
   final AppDefines? defines;
+
+  /// The absolute path of the JSON of the version it compiled with; null when it had none.
+  final String? versionFile;
 
   /// Its entry file, relative to the workspace (`../<repo>/...` in another repository); null from
   /// rules that do not name it.

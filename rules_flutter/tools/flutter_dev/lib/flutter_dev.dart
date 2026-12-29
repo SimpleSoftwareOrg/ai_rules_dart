@@ -417,6 +417,10 @@ Future<int> _session(
     if (f.existsSync()) f.deleteSync();
   }
   args.addAll(defines);
+  final String? versionFile = app.versionFile;
+  if (options.command == 'run' && !options.web && versionFile != null) {
+    args.addAll(appVersionArgs(versionFile, stderr));
+  }
   if (options.command == 'run' && options.web && app.isWeb) {
     args.addAll(appWebDefineArgs(app.webDefines, stockArgs));
   }

@@ -141,6 +141,7 @@ def _spokes_of_one_version_share_one_extraction_test_impl(ctx):
     asserts.equals(env, "flutter_sdk_source", sources[0]["name"])
     for spoke in spokes:
         asserts.equals(env, "@flutter_sdk_source//:BUILD.bazel", spoke["sdk_source"])
+        asserts.equals(env, "3.47.7", spoke["flutter_version"])
         asserts.false(env, "sha256" in spoke)
         asserts.false(env, "source_url" in spoke)
     asserts.equals(env, ["deps__" + p for p in packages], [s["name"] for s in spokes])
