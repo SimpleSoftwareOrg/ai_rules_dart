@@ -30,6 +30,9 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
            in `unrun` with a reason, and leaves it once it runs. What this script cannot read counts as not run: the
            runner behind another script, or a loop over a shell variable. It does not see whether a step can fail
            (`continue-on-error`, `|| true`), nor whether it expects what the e2e.yaml expects.
+  shapes   every e2e*.yaml of a module's examples has the keys that the parser of its e2e runner takes, and `replace_in_files`
+           in that runner's form: a runner refuses the whole file otherwise, on main. The keys are read from the parser's source.
+           It is not the parser: a value of a wrong type still gets through.
   fetches  a Linux job that uses Bazel calls ci_fetch_resilience.sh before its first Bazel command: a network error
            while Bazel fetches something then gets a second try and does not stop a merge. This holds for every
            workflow of the merge queue or of pushes to main, but the ones in NO_FETCH_CHECK. Not for a job that only
@@ -52,6 +55,11 @@ PATTERN_FILE = "test_targets.txt"
 DISPATCH = "runs on a dispatch that asks for it, never gates"
 NEXT_BAZEL = "a forecast for the next Bazel: nightly and dispatch, never gates"
 FAIL_FAST = "watches a merge_group run to cancel it on first failure; needing it in conclusion would deadlock"
+# The form of `replace_in_files` for each module's e2e runner, and what stands before the keys that its parser takes (`shapes`)
+PARSERS = {
+    "rules_dart": (dict, {"spec": "_topLevelKeys = ", "command": "_commandKeys = ", "expect": "_expectKeys = ", "replace_in_files": r"itemMap,\s*const "}),
+    "rules_flutter": (list, {"spec": "_allowedRootKeys = ", "command": "_allowedCommandKeys = ", "expect": "_allowedExpectKeys = ", "replace_in_files": "_allowedReplaceFileKeys = "}),
+}
 NO_FETCH_CHECK = {  # workflows whose jobs may use Bazel without ci_fetch_resilience.sh, and why (`fetches`)
     "dart-full.yaml": "after the merge",
     "flutter-full.yaml": "after the merge",
@@ -475,6 +483,37 @@ def read_spec(folder, name="e2e.yaml"):
     return {c["name"]: c["run"] if "run" in c else shlex.join(c["args"]) for c in spec["commands"]}
 
 
+def parser_of(module):
+    """The source of the parser of the module's e2e runner; empty when it is no longer there"""
+    path = ROOT / module / "tools/e2e_runner/lib/spec.dart"
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def shape_problems(specs, module, source):
+    """What the module's e2e runner refuses in `specs`, {name: the parsed file}, by the keys in the `source` of its parser"""
+    form, places = PARSERS[module]
+    source = re.sub(r"//.*", "", source)
+    found = {part: re.findall(r"\b" + before + r"\{([^}]*)\}", source) for part, before in places.items()}
+    keys = {part: set(re.findall(r"'(\w+)'", lists[0])) if len(lists) == 1 else set() for part, lists in found.items()}
+    lost = [part for part, names in keys.items() if not names]
+    if lost:
+        return [f"{module}/tools/e2e_runner/lib/spec.dart: this check no longer finds the one list of the keys that the parser takes in {', '.join(lost)}: correct PARSERS in {HERE}"]
+    out = []
+    for name, spec in specs.items():
+        parts = [("spec", name, spec)]
+        for command in spec["commands"]:
+            where, edits = f"{name}: {command['name']}", command.get("replace_in_files") or form()
+            if not isinstance(edits, form):
+                out.append(f"{where}: `replace_in_files` must be {'a map of path: [{find, replace}]' if form is dict else 'a list of {path, from, to}'} for the runner of {module}")
+                edits = form()
+            entries = [e for changes in edits.values() for e in changes] if form is dict else edits
+            parts += [("command", where, command), ("expect", where, command.get("expect") or {}), *(("replace_in_files", where, e) for e in entries)]
+        for part, where, given in parts:
+            if set(given) - keys[part] or (part == "replace_in_files" and set(given) != keys[part]):
+                out.append(f"{where}: {part} has the keys {sorted(given)}, the runner of {module} takes {sorted(keys[part])}")
+    return out
+
+
 def filter_problems(entries, key):
     """Entries that split one `targets` set with `target_filter` / `target_filter_rest` cover both halves."""
     out, pairs, plain = [], {}, {}
@@ -703,7 +742,10 @@ def check(name, conf):
         named = {w if w in (".", "dev", "tools") else f"e2e/{w}" for w in absent}
         fails += [f"{job}: {p}" for p in folder_problems(matrices[job], workspaces - set(elsewhere), named)]
     fails += [f"the workspace {w} is in no matrix and not in `elsewhere`" for w in sorted(nowhere)]
-    for spec in sorted(module.glob("e2e/*/e2e*.yaml")):
+    specs = sorted(module.glob("e2e/*/e2e*.yaml"))
+    loaded = {str(s.relative_to(module)): yaml.safe_load(s.read_text(encoding="utf-8")) for s in specs}
+    fails += shape_problems(loaded, conf["module"], parser_of(conf["module"]))
+    for spec in specs:
 
         def read(path, base=spec.parent):
             return (base / path).read_text(encoding="utf-8") if (base / path).is_file() else None
@@ -760,6 +802,14 @@ def selftest():
         lines = '          {"tier":"nightly","named":" w ","specs":"v w","generic":"w:all"},\n          {"tier":"extra","named":" z "}'
         return unrun(spec, "e2e/w", "e2e.yaml", *ran(steps_of({"j": job, "off": job}, lines, {"off"} if on else {"j", "off"}, ["push", "schedule"])))
 
+    def shape(module, command, change=lambda source: source):
+        spec = {"schema": "", "commands": [{"name": "t", "run": "bazel test //:t", **command}]}
+        return shape_problems({"e2e.yaml": spec}, module, change(parser_of(module)))
+
+    def lost(module, part, change):
+        return [p for p in shape(module, {}, change) if f"no longer finds the one list of the keys that the parser takes in {part}:" in p]
+
+    of_dart, of_flutter = {"replace_in_files": {"a": [{"find": "x", "replace": "y"}]}}, {"replace_in_files": [{"path": "a", "from": "x", "to": "y"}]}
     call = "bazel run //e2e_runner -- --workspace=e2e/w --bazel=bazel"
     here = {"working-directory": "e2e/w"}
     cases = [
@@ -860,6 +910,17 @@ def selftest():
         ("a fetch with a second try", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "# bazel x"}, {"run": "../ci_fetch_resilience.sh"}, {"run": "bazel test //..."}]}}), True),
         ("a job without Bazel", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo bazel-bin"}]}}), True),
         ("a job that only reports", fetch_problems({"j": {"runs-on": "ubuntu-latest", "continue-on-error": True, "steps": [{"run": "bazel test //..."}]}}), True),
+        ("the edits of rules_dart", shape("rules_dart", of_dart), True),
+        ("the edits of rules_flutter", shape("rules_flutter", of_flutter), True),
+        ("the edits of rules_flutter in rules_dart", shape("rules_dart", of_flutter), False),
+        ("the edits of rules_dart in rules_flutter", shape("rules_flutter", of_dart), False),
+        ("an edit without its new text", shape("rules_flutter", {"replace_in_files": [{"path": "a", "from": "x"}]}), False),
+        ("an unknown key of a command", shape("rules_dart", {"timeout": 1}), False),
+        ("an unknown key of `expect`", shape("rules_flutter", {"expect": {"contains": "x"}}), False),
+        ("edits and expectations without a value", shape("rules_dart", {"replace_in_files": None, "expect": None}), True),
+        *((f"a parser of {m} whose keys of {part} moved", lost(m, part, lambda s, b=before: re.sub(b, lambda found: "_old" + found[0], s)), False) for m, (_, places) in PARSERS.items() for part, before in places.items()),
+        ("a parser that has its lists twice", lost("rules_dart", ", ".join(PARSERS["rules_dart"][1]), lambda s: s * 2), False),
+        ("a parser with a key commented out", shape("rules_dart", {"os": ["linux"]}, lambda s: s.replace("'os',", "// 'os',")), False),
         ("a pattern file of another name", spec_problems({"t": "bazel test --target_pattern_file=x.txt"}, {"x.txt": "//..."}.get), False),
     ]
     return [f"selftest: {what} is {'refused: ' + str(out) if good else 'accepted'}" for what, out, good in cases if bool(out) == good]
