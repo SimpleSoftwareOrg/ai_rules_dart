@@ -2230,13 +2230,17 @@ class Compiler {
 
   /// The files at [path], by their path below it (a file by itself is `''`).
   Map<String, Uint8List> _filesBelow(String path) {
-    if (File(path).existsSync()) return {'': File(path).readAsBytesSync()};
-    final directory = Directory(path);
+    // A path below an outline of `package:flutter` is too long for Windows.
+    final String listed = longPath(path);
+    final file = File(listed);
+    if (file.existsSync()) return {'': file.readAsBytesSync()};
+    final directory = Directory(listed);
     if (!directory.existsSync()) return const {};
     return {
       for (final File file
           in directory.listSync(recursive: true).whereType<File>())
-        posixPath(file.path.substring(path.length + 1)): file.readAsBytesSync(),
+        posixPath(file.path.substring(listed.length + 1)): file
+            .readAsBytesSync(),
     };
   }
 
