@@ -175,7 +175,7 @@ String resolveOutDirectory(
       'refusing --out that is "$real": at or above workspace root "$realWs"',
     );
   }
-  if (isInGitFolder(real, workspace: realWs)) {
+  if ([resolved, real].any((out) => isInGitFolder(out, workspace: realWs))) {
     throw DistException('refusing --out in a .git directory: "$real"');
   }
   if (!isAbs && !isInSameFolder(real, realWs)) {
