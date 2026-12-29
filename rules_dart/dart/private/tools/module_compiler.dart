@@ -23,6 +23,9 @@
 //    the directory on each request, so per-component files cost an edit more
 //    than the kernel it changed. An entry's module is one kernel, `entry.dill`,
 //    which keeps its source text.
+//  * the source text (`--output-texts`, one file; see `lib/kernel_text.dart`),
+//    which `kernel_link` puts into the kernels of a program that a debugger
+//    attaches to.
 //  * the outline (`--output-outline`, a directory): `outline.dill`, the same
 //    libraries without executable code (see `module_outline.dart`), which is
 //    what a dependant compiles against; the sources this module left out,
@@ -59,11 +62,13 @@
 // request declares, so a compile cannot read a file Bazel does not track.
 //
 // With `--persistent_worker` this is a Bazel persistent worker. It keeps the
-// front end's state between requests: the platform, and each dependency
-// outline by the digest Bazel sent. The front end compiles one module at a
-// time, so the worker is not multiplexed. The state of the last two targets
-// and environments stays loaded, within two memory budgets, each checked
-// after a request:
+// front end's state between requests: the platform, and each dependency outline
+// by the digest Bazel sent. A file may be saved after Bazel looked at it and
+// before the worker reads it, so the worker hashes the sources it reads for a
+// module it keeps: when a digest is another one, it answers and drops the state
+// it used. The front end compiles one module at a time, so the worker is not
+// multiplexed. The state of the last two targets and environments stays loaded,
+// within two memory budgets, each checked after a request:
 //
 //  * over `--evict-others-above-mb=N` megabytes, the worker drops the states
 //    of the other targets and environments and idle kept modules, never the
@@ -73,20 +78,43 @@
 //  * over `--max-rss-mb=N`, it drops them too, and the state or kept module
 //    in use when it is the only one left.
 //
-// For each flag the last one given wins, and 0 sets no budget.
+// For each flag the last one given wins, and 0 sets no budget. A module that is
+// being edited costs a whole compile once dropped, so with
+// `--kept-rss-cap-mb=N` (3072 by default, 0 with `--keep-module-min-sources`
+// and when a limit is given again and is lower) such modules stay over both
+// budgets while the worker holds less than N megabytes; the states of other
+// targets and environments still go. At N the worker collects its heap and
+// reads its memory again before it drops one, but only after an edit of a kept
+// module, and only when it has grown by an eighth since the last collection.
+// After it dropped one without that, it collects too, as the memory would go
+// only with a later collection, and each request until then would drop its
+// state for it. So a build that nobody edits waits for one at most once after
+// an edit. Two collections that spare no module for its next edit are followed
+// by one in 16 edits that start over. Before the whole of a large module is
+// compiled, kept ones go that do not fit next to it below N, by the size of
+// their sources: they would go afterwards, and the worker would hold all of
+// them during the compile.
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
 // `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once
 // two requests in a row differ in its own sources only, so a build that
-// compiles each module once keeps none (see `ModuleEdits`).
+// compiles each module once keeps none (see `ModuleEdits`). One that is being
+// edited keeps its place when another input changes, and is compiled whole: on
+// what its old state has of the inputs, or, with `--free-old-state-from-mb=N`
+// megabytes of source or more (default 8), after the old state is gone.
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
-// default 50, and 75 for one the worker keeps) compiles in groups of about `--group-kb=N`, each after what it
-// imports, and gives the bytes that a compile of the whole gives: of a group
+// default 50) compiles in groups of about `--group-kb=N`, each after what it
+// imports, and gives the bytes that a compile of the whole gives, but for a
+// default value that the front end loses in a whole one
+// (https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1789): of a group
 // that is written the worker holds the outline only. An import cycle is never
 // divided. When something does not go by groups, an error among them, the
-// module compiles whole (see `Compiler._compileGroups`).
+// module compiles whole (see `Compiler._compileGroups`). With
+// `--keep-large-from-first` (experimental, off by default), such a module is
+// kept from its first compile with outline-only state so its first edit outside
+// cycles compiles only what changed.
 //
 // A request whose compile throws (an internal error of the front end, not a
 // diagnostic) is compiled once more from a fresh state, so a build never
@@ -146,6 +174,7 @@ import 'package:vm/native_assets/json_to_kernel_constant.dart';
 import 'package:yaml/yaml.dart' show loadYaml;
 
 import 'lib/layering_message.dart';
+import 'lib/named_files.dart';
 import 'lib/worker_protocol.dart';
 import 'lib/worker_timing.dart';
 import 'library_names.dart';
@@ -154,6 +183,7 @@ import 'module_env.dart';
 import 'module_groups.dart';
 import 'module_lru.dart';
 import 'module_outline.dart';
+import 'lib/kernel_text.dart';
 import 'module_prebuilt.dart';
 import 'module_uri_cache.dart';
 import 'package_config.dart' show materializePackageConfig;
@@ -178,7 +208,10 @@ const _outlineDill = 'outline.dill';
 typedef _Undeclared = ({String reason, String file});
 
 class Request {
-  Request(List<String> args) : arguments = List.unmodifiable(args) {
+  /// The compile [args] describe. [declared] holds the inputs a worker's
+  /// request names, and is empty for one compile in its own process.
+  Request(List<String> args, {Map<String, Uint8List> declared = const {}})
+    : arguments = List.unmodifiable(args) {
     String value(int i) => i < args.length
         ? args[i]
         : throw FormatException('${args[i - 1]} needs a value.');
@@ -240,6 +273,8 @@ class Request {
           trackWidgetCreation = true;
         case '--embed-sources':
           embedSources = true;
+        case '--output-texts':
+          texts = value(++i);
         case '--check-imports':
           checkImports = true;
         case '--target-label':
@@ -255,9 +290,13 @@ class Request {
         case '--fail-kept-for-test':
           failKeptForTest = true;
         case '--rss-mb-for-test':
-          rssMbForTest = int.parse(value(++i));
+          rssMbForTest = [
+            for (final String mb in value(++i).split(',')) int.parse(mb),
+          ];
         case '--check-dummy-parents-for-test':
           checkDummyParentsForTest = true;
+        case '--drop-written-for-test':
+          dropWrittenForTest = true;
         case '--output-env-record':
           envRecord = value(++i);
         case prebuiltPackFlag:
@@ -299,17 +338,25 @@ class Request {
           }
       }
     }
-    if (closureRoots.isNotEmpty || inputModules.any((m) => m.startsWith('='))) {
-      for (var j = 0; j < inputModules.length; j++) {
-        final String mod = inputModules[j];
-        if (!mod.startsWith('=')) continue;
-        inputModules[j] = _resolveClosureMod(
-          mod,
-          closureRoots,
-          output,
-          inputModulesFile,
-        );
-      }
+    if (inputModules.any((m) => m.startsWith('='))) {
+      final names = ClosureNames(
+        [
+          if (closureRoots.isNotEmpty)
+            ...closureRoots.map(posixPath)
+          else if (_binRootOf(output) ?? _binRootOf(inputModulesFile)
+              case final root?)
+            root,
+        ],
+        declared: declared,
+        file: inputModulesFile,
+      );
+      final dirs = <String>[
+        for (final mod in inputModules)
+          if (mod.startsWith('=')) ...names.directoriesOf(mod) else mod,
+      ];
+      inputModules
+        ..clear()
+        ..addAll(dirs);
     }
     if (platform == null || packages == null || output == null) {
       throw const FormatException(
@@ -389,66 +436,6 @@ class Request {
     defines = {...fromFiles, ...defines};
   }
 
-  static String _resolveClosureMod(
-    String mod,
-    List<String> closureRoots,
-    String? output,
-    String? closureFile,
-  ) {
-    final String spec = mod.substring(1);
-    final List<String> roots;
-    if (closureRoots.isNotEmpty) {
-      roots = closureRoots;
-    } else {
-      final String? fallback = _binRootOf(output) ?? _binRootOf(closureFile);
-      if (fallback == null) {
-        throw FormatException(
-          'Relative --input-kmod "$mod" in --closure-file requires --closure-root.',
-        );
-      }
-      roots = [fallback];
-    }
-    final int firstBar = spec.indexOf('|');
-    if (firstBar >= 0) {
-      final int secondBar = spec.indexOf('|', firstBar + 1);
-      if (secondBar > firstBar) {
-        final String st = spec.substring(0, firstBar);
-        final String kind = spec.substring(firstBar + 1, secondBar);
-        final String rel = spec.substring(secondBar + 1);
-        var hasCfg = false;
-        String? firstBazelCfg;
-        for (final root in roots) {
-          final String normRoot = posixPath(root);
-          final List<String> parts = normRoot.split('/');
-          if (parts.length == 3 && parts[0] == 'bazel-out') {
-            final String outCfg = parts[1];
-            if (outCfg == 'cfg') {
-              hasCfg = true;
-              continue;
-            }
-            final int stIdx = outCfg.indexOf('-ST-');
-            final String rootBase = stIdx >= 0
-                ? outCfg.substring(0, stIdx)
-                : outCfg;
-            final String rootSt = stIdx >= 0 ? outCfg.substring(stIdx) : '';
-            if (rootSt == st && parts[2] == kind) {
-              return 'bazel-out/$outCfg/$kind/$rel';
-            }
-            firstBazelCfg ??= rootBase;
-          }
-        }
-        if (hasCfg) return 'bazel-out/cfg/$kind/$rel';
-        if (firstBazelCfg != null) {
-          return 'bazel-out/$firstBazelCfg$st/$kind/$rel';
-        }
-        final String root = roots.first;
-        return root.isEmpty ? rel : '$root/$rel';
-      }
-    }
-    final String root = roots.first;
-    return root.isEmpty ? spec : '$root/$spec';
-  }
-
   static String? _binRootOf(String? path) {
     if (path == null) return null;
     final String norm = posixPath(path);
@@ -511,6 +498,10 @@ class Request {
   /// Whether library modules keep their own files' source text
   /// (`--embed-sources`), instead of writing textless kernels.
   bool embedSources = false;
+
+  /// The file that gets the text of the module's own sources, which its
+  /// kernels do not hold (see `lib/kernel_text.dart`).
+  String? texts;
 
   /// The outline directory of each dependency module.
   final List<String> inputModules = [];
@@ -630,12 +621,17 @@ class Request {
   bool failKeptForTest = false;
 
   /// Tests only: the memory the worker holds after this request, in
-  /// megabytes, as `--max-rss-mb` sees it, in place of what it measures.
-  int? rssMbForTest;
+  /// megabytes, as `--max-rss-mb` sees it, in place of what it measures. A
+  /// second number is what is left after a collection.
+  List<int>? rssMbForTest;
 
   /// Tests only: checks at request start that every `dummyTreeNodes` entry has
   /// a null `parent`, then sets `dummyStatement.parent` before cleanup runs.
   bool checkDummyParentsForTest = false;
+
+  /// Tests only: drops previous written kernels so `_write` attempts to
+  /// serialize stripped libraries and triggers the refusal start-over.
+  bool dropWrittenForTest = false;
 
   /// What the front end's state is kept by: it starts over when the target
   /// or the environment changes.
@@ -720,6 +716,10 @@ mixin _ReusedAsWritten on VmTarget {
   /// What puts the default values of a function back as they were written.
   final Expando<void Function() Function()> _written = Expando();
 
+  /// The libraries with a function in [_written]: saved together with it, for
+  /// a library node that is compiled once and replaced when it changes.
+  final Expando<bool> _hasWrittenLib = Expando();
+
   /// What gives the members of a class that can be mixed in the bodies they
   /// had before the target's transformations.
   final Expando<void Function() Function()> _unlowered = Expando();
@@ -733,15 +733,23 @@ mixin _ReusedAsWritten on VmTarget {
   final List<void Function()> _undo = [];
 
   /// Shows [libraries], which the front end may reuse, as they were written.
-  void showAsWritten(Iterable<Library> libraries) {
+  /// Without [trackWidgetCreation] no function has the parameter to hide, and
+  /// a module of its own is kept for each value of it.
+  void showAsWritten(
+    Iterable<Library> libraries, {
+    required bool trackWidgetCreation,
+  }) {
     _reused = libraries.toList();
     for (final library in libraries) {
-      for (final FunctionNode function in _functionsOf(library)) {
+      final bool hasWritten = _hasWrittenLib[library] ?? false;
+      if (!trackWidgetCreation && !hasWritten) continue;
+      _eachFunction(library, (function) {
         if (_written[function] case final show?) _undo.add(show());
+        if (!trackWidgetCreation) return;
         if (hideNamedParameter(function, _parameter) case final show?) {
           _undo.add(show);
         }
-      }
+      });
     }
   }
 
@@ -753,8 +761,7 @@ mixin _ReusedAsWritten on VmTarget {
       _externalInMixin[library] ?? false;
 
   /// Whether [library] has a default value that is not as it was written.
-  bool hasWrittenDefaults(Library library) =>
-      _functionsOf(library).any((function) => _written[function] != null);
+  bool hasWrittenDefaults(Library library) => _hasWrittenLib[library] ?? false;
 
   /// Undoes [showAsWritten], but for the bodies of mixins.
   void showAsCompiled() {
@@ -764,14 +771,22 @@ mixin _ReusedAsWritten on VmTarget {
     _undo.clear();
   }
 
-  static Iterable<FunctionNode> _functionsOf(Library library) => [
-    for (final Procedure procedure in library.procedures) procedure.function,
-    for (final Class declared in library.classes) ...[
-      for (final Constructor constructor in declared.constructors)
-        constructor.function,
-      for (final Procedure procedure in declared.procedures) procedure.function,
-    ],
-  ];
+  static void _eachFunction(
+    Library library,
+    void Function(FunctionNode function) visit,
+  ) {
+    for (final Procedure procedure in library.procedures) {
+      visit(procedure.function);
+    }
+    for (final Class declared in library.classes) {
+      for (final Constructor constructor in declared.constructors) {
+        visit(constructor.function);
+      }
+      for (final Procedure procedure in declared.procedures) {
+        visit(procedure.function);
+      }
+    }
+  }
 
   @override
   void performPreConstantEvaluationTransformations(
@@ -786,9 +801,13 @@ mixin _ReusedAsWritten on VmTarget {
     showAsCompiled();
     if (keepsLibraries) {
       for (final library in libraries) {
-        for (final FunctionNode function in _functionsOf(library)) {
-          _written[function] = copyDefaultValues(function);
-        }
+        var any = false;
+        _eachFunction(library, (function) {
+          final void Function() Function()? show = copyDefaultValues(function);
+          _written[function] = show;
+          any = any || show != null;
+        });
+        _hasWrittenLib[library] = any ? true : null;
       }
     }
     super.performPreConstantEvaluationTransformations(
@@ -963,9 +982,10 @@ Uri _collapseSlashes(Uri uri) {
 
 /// Serves only the files a request declares, and records which it read.
 class _DeclaredFileSystem implements FileSystem {
-  _DeclaredFileSystem(this.declared);
+  _DeclaredFileSystem(this.declared, this.named);
 
   final Set<Uri> declared;
+  final NamedFiles named;
   final Set<Uri> read = {};
 
   /// Files that exist in memory only (the kernels of a seed).
@@ -979,8 +999,59 @@ class _DeclaredFileSystem implements FileSystem {
     }
     if (!declared.contains(canonical)) return MissingFileSystemEntity(uri);
     read.add(canonical);
-    return fe.StandardFileSystem.instance.entityForUri(canonical);
+    final FileSystemEntity entity = fe.StandardFileSystem.instance.entityForUri(
+      canonical,
+    );
+    return named.digests.containsKey(canonical)
+        ? _NamedEntity(entity, (bytes) => named.check(canonical, bytes))
+        : entity;
   }
+}
+
+/// Shows [_check] all that is read of [_entity], and null when it is not there.
+class _NamedEntity implements FileSystemEntity {
+  _NamedEntity(this._entity, this._check);
+
+  final FileSystemEntity _entity;
+  final void Function(Uint8List? bytes) _check;
+
+  Future<bool> _found(Future<bool> exists) async {
+    final bool found = await exists;
+    if (!found) _check(null);
+    return found;
+  }
+
+  Future<Uint8List> _checked(Future<Uint8List> Function() read) async {
+    final Uint8List bytes;
+    try {
+      bytes = await read();
+    } on Object {
+      _check(null);
+      rethrow;
+    }
+    _check(bytes);
+    return bytes;
+  }
+
+  @override
+  Uri get uri => _entity.uri;
+
+  @override
+  Future<bool> exists() => _found(_entity.exists());
+
+  @override
+  Future<bool> existsAsyncIfPossible() =>
+      _found(_entity.existsAsyncIfPossible());
+
+  @override
+  Future<Uint8List> readAsBytes() => _checked(_entity.readAsBytes);
+
+  @override
+  Future<Uint8List> readAsBytesAsyncIfPossible() =>
+      _checked(_entity.readAsBytesAsyncIfPossible);
+
+  @override
+  Future<String> readAsString() async => utf8.decode(await readAsBytes());
 }
 
 class _MemoryEntity implements FileSystemEntity {
@@ -1068,6 +1139,7 @@ class Compiler {
     this.startFlags = const [],
     this.maxRssMb,
     this.evictOthersAboveMb,
+    this.keptRssCapMb = 0,
     this.timing = false,
     this.depEditSeed = false,
     this.verifyDepEdit = false,
@@ -1075,13 +1147,14 @@ class Compiler {
     this.depEditClosurePercent = 50,
     this.keepModuleMinSources = defaultKeepModuleMinSources,
     this.keepEditedMinSources = defaultKeepEditedMinSources,
+    this.keepLargeFromFirst = false,
     int? moduleBudgetMb,
     int moduleKbPerSource = defaultModuleKbPerSource,
     this.bundleMinKernels = _defaultBundleMinKernels,
     this.bundleKernels = _defaultBundleKernels,
     this.groupFromBytes = defaultGroupFromMb << 20,
-    this.groupKeptFromBytes = defaultGroupKeptFromMb << 20,
     this.groupBytes = defaultGroupKb << 10,
+    this.freeOldStateFromBytes = defaultFreeOldStateFromMb << 20,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
        _modules = ModuleLru<_ModuleState>(
          (moduleBudgetMb ??
@@ -1133,15 +1206,20 @@ class Compiler {
 
   /// From how many bytes of source on a library module is compiled in groups
   /// (`--group-from-mb=N`; 0 never does), and how large a group is
-  /// (`--group-kb=N`). See [_compileGroups]. One that the worker keeps has a
-  /// default of its own: the bodies it keeps leave less to win, for the same
-  /// time.
+  /// (`--group-kb=N`). See [_compileGroups].
   final int groupFromBytes;
   static const defaultGroupFromMb = 50;
-  final int groupKeptFromBytes;
-  static const defaultGroupKeptFromMb = 75;
   final int groupBytes;
   static const defaultGroupKb = 16 << 10;
+
+  /// From how many bytes of source on the old state of a module that is being
+  /// edited goes before the module is compiled for a changed input, not after
+  /// (`--free-old-state-from-mb=N`; 0 from [groupFromBytes] on). The worker so
+  /// never holds both, and reads the dependency outlines again: in Flutter
+  /// packages that is 11 % more work over a change and the edits around it at
+  /// 3 MB, 5 % at 4 MB and 2 % from 9 MB on, in Dart packages next to none.
+  final int freeOldStateFromBytes;
+  static const defaultFreeOldStateFromMb = 8;
 
   /// The fewest sources a library module has for the worker to keep it
   /// (`--keep-module-min-sources=N`; 0 keeps none). See [_ModuleState].
@@ -1156,6 +1234,25 @@ class Compiler {
   /// edit saved 0.07 s, at 300 it saved 0.35 s.
   final int keepEditedMinSources;
   static const defaultKeepEditedMinSources = 100;
+
+  /// Whether a large module (`--group-from-mb`) is kept from its first compile
+  /// as outline-only state (`--keep-large-from-first`).
+  final bool keepLargeFromFirst;
+
+  /// Set by [_worthKeeping] to whether the last request was an edit of the
+  /// same module inputs.
+  bool _lastModuleEdited = false;
+
+  /// Whether the request being compiled edits a module the worker keeps.
+  bool _editsKept = false;
+
+  /// The modules edited since the worker keeps them. In `DartKernelBig` it also
+  /// keeps those that a build compiled once.
+  final Set<String> _edited = {};
+
+  /// Set by [_worthKeeping] to whether the last request keeps a module that was
+  /// being edited although its inputs changed.
+  bool _keptAtNewKey = false;
 
   /// Whether requests come from Bazel with a digest for each input.
   final bool persistent;
@@ -1180,6 +1277,41 @@ class Compiler {
   /// Over this many megabytes after a request, the states of other targets
   /// and environments and idle kept modules are dropped, never the one in use.
   final int? evictOthersAboveMb;
+
+  /// Below how many megabytes after a request the worker keeps the modules that
+  /// are being edited though it is over a limit above (`--kept-rss-cap-mb=N`; 0
+  /// for the limits alone).
+  final int keptRssCapMb;
+
+  /// The same for a worker that no flag tells, unless it keeps modules from
+  /// their first compile (`DartKernelBig`), as its module budget drops them
+  /// before, or a build sets a limit below this itself.
+  static const defaultKeptRssCapMb = 3072;
+
+  /// What the process held after the last collection, or the least it held after
+  /// a request since; 0 before the first.
+  int _collectedRss = 0;
+
+  /// A collection for the modules that are being edited uses up this many edits
+  /// that start over: about 5 % of one of them each, when nothing comes of it.
+  static const _editsPerCollection = 16;
+
+  /// How many such edits are left for collections. An edit of a module in
+  /// [_spared] makes it two collections again: they are worth their price.
+  int _collectable = 2 * _editsPerCollection;
+
+  /// The modules that [keptRssCapMb] or a collection kept over a limit, until
+  /// their next edit.
+  final Set<String> _spared = {};
+
+  /// What a package holds in the heap for each byte of its sources: near the
+  /// most that packages of 55 to 95 MB held (20 to 26), as a wrong guess costs
+  /// the memory of both once, then the most that a collection found.
+  int _heapPerSourceByte = 25;
+
+  /// The bytes of the sources of each module in [_modules], and of the last
+  /// request on each of [_states], with [keptRssCapMb].
+  final Map<String, int> _sourceBytes = {};
 
   /// Whether each request writes its timing line to stderr.
   final bool timing;
@@ -1235,7 +1367,7 @@ class Compiler {
 
   /// The state key of the request being compiled, and its memory for tests.
   String? _stateKey;
-  int? _rssMbForTest;
+  List<int>? _rssMbForTest;
   final List<WeakReference<Component>> _weakComponentsForTest = [];
 
   /// The `--output` of each request a kept state served, oldest first, so a
@@ -1265,12 +1397,32 @@ class Compiler {
   /// The module of the request being compiled, when the worker keeps it.
   String? _moduleInUse;
 
+  /// The files of the request being compiled that the worker may keep something
+  /// of. Empty between requests: a kept state holds its last file system.
+  final NamedFiles _named = NamedFiles();
+
+  /// The `--output` of the request being compiled.
+  String? _output;
+
   /// What the compiles of the request being compiled read of the
   /// environment (see `module_env.dart`).
   EnvReads _envReads = EnvReads();
 
-  /// Why a kept module was dropped, for the timing line of its next request.
-  final Map<String, String> _droppedModules = {};
+  /// What the last write says of the module it wrote, for a request that
+  /// [_recordsExports], and what its compile used of the dependency modules
+  /// that have no library digests.
+  ModuleExports? _exports;
+  Map<String, Set<String>> _uses = const {};
+
+  /// The inputs through which no flavour changes the module, beside those its
+  /// unused-inputs list names: what that list of a module that leaves libraries
+  /// out would name, and the digests of libraries it only exports.
+  List<String> _unusedByFlavours = const [];
+
+  /// Why a kept module was dropped, for the timing line of its next request, and
+  /// the [_moduleKey] it was kept under, when it was: a request with the same key
+  /// is an edit of it.
+  final Map<String, ({String reason, String? key})> _droppedModules = {};
 
   /// The modules that cannot be kept (see [_ModuleState]), by `--output`, with
   /// the [_moduleKey] they were compiled under: they are compiled on the shared
@@ -1281,6 +1433,7 @@ class Compiler {
     _states.remove(key);
     _served.remove(key);
     _poisoned.remove(key);
+    _sourceBytes.remove(key);
     _dropped.remove(key);
     _dropped[key] = reason;
     if (_dropped.length > _maxDropped) _dropped.remove(_dropped.keys.first);
@@ -1319,6 +1472,14 @@ class Compiler {
     final path = '$dir/index.json';
     final Uint8List? digest = digests[path];
     if (digest == null) {
+      // A mapped path exists in the sandbox of the request alone, and the
+      // request lists its inputs under the paths they have outside of it.
+      if (digests.isNotEmpty && !path.startsWith('bazel-out/cfg/')) {
+        // What lies there is of another build, if anything does.
+        throw FormatException(
+          '--input-kmod: $path is no input of the request.',
+        );
+      }
       final file = File(path);
       if (!file.existsSync()) return (index: null, key: '');
       final String text = file.readAsStringSync();
@@ -1332,7 +1493,11 @@ class Compiler {
     }
     final Uint8List bytes = File(path).readAsBytesSync();
     final index = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    _indexes.put(key, index, _indexCost(bytes.length));
+    if (isTimely(path, _named.arrival) || hasDigest(bytes, digest)) {
+      _indexes.put(key, index, _indexCost(bytes.length));
+    } else {
+      _named.late.add(path);
+    }
     return (index: index, key: key);
   }
 
@@ -1350,35 +1515,86 @@ class Compiler {
   /// idle kept modules are dropped, and the one in use stays. Over [maxRssMb]
   /// they are dropped too, and the request's own when it is the only one kept:
   /// a worker over that budget with one state starts over. With [timing] the
-  /// request's timing line goes to stderr.
+  /// request's timing line goes to stderr. Without the [arrival] of the request
+  /// every file it reads to keep is hashed.
   Future<int> compile(
     List<String> rawArgs,
     Map<String, Uint8List> digests,
-    StringBuffer log,
-  ) async {
+    StringBuffer log, {
+    DateTime? arrival,
+  }) async {
+    if (arrival != null) _named.arrival = arrival;
     final WorkerTiming? timing = _timing = this.timing
         ? WorkerTiming(_tool)
         : null;
-    _stateKey = _rssMbForTest = _moduleInUse = null;
+    _stateKey = _rssMbForTest = _moduleInUse = _output = null;
+    _editsKept = false;
     var code = 1;
     try {
       return code = await _compileOnce(rawArgs, digests, log);
     } finally {
       _requests++;
+      if (_named.late.isNotEmpty) _forgetLate(_named.late);
+      _named.clear();
+      // Not only after an edit of one of them: a small package edited between
+      // two large ones must not cost them their states.
+      final bool holdsEdited = _edited.any(_modules.contains);
       final int? hard = maxRssMb;
       final int? soft = evictOthersAboveMb;
-      final int? forTest = _rssMbForTest;
-      final int rss = forTest != null
-          ? forTest << 20
+      final List<int>? forTest = _rssMbForTest;
+      int rss = forTest != null
+          ? forTest.first << 20
           : hard != null || soft != null || timing != null
           ? ProcessInfo.currentRss
           : 0;
-      final ({String flag, int megabytes, bool inUse})? over =
+      ({String flag, int megabytes, bool inUse})? overLimit() =>
           hard != null && rss > hard << 20
           ? (flag: '--max-rss-mb', megabytes: hard, inUse: true)
           : soft != null && rss > soft << 20
           ? (flag: '--evict-others-above-mb', megabytes: soft, inUse: false)
           : null;
+      ({String flag, int megabytes, bool inUse})? over = overLimit();
+      bool collect(String fact) {
+        if (_collectable < _editsPerCollection) return false;
+        final watch = Stopwatch()..start();
+        if (!compactHeap()) return false;
+        _collectable -= _editsPerCollection;
+        final int before = rss;
+        rss = forTest != null ? forTest.last << 20 : ProcessInfo.currentRss;
+        _collectedRss = rss;
+        timing?.fact(
+          fact,
+          '${before >> 20}>${rss >> 20}MB/${watch.elapsedMilliseconds}ms',
+        );
+        return true;
+      }
+
+      if (rss < _collectedRss) _collectedRss = rss;
+      final found = over;
+      var trimmed = false;
+      if (over != null &&
+          keptRssCapMb > 0 &&
+          rss >= keptRssCapMb << 20 &&
+          _editsKept &&
+          (over.inUse || _modules.length > 1) &&
+          rss - _collectedRss >= _collectedRss >> 3) {
+        // An edited module would go, and much of what the process holds after a
+        // compile is garbage.
+        trimmed = collect('trim');
+        if (trimmed) over = overLimit();
+        if (trimmed && _states.isEmpty) _measureHeap(rss);
+      }
+      final bool hasRoom = holdsEdited && rss < keptRssCapMb << 20;
+      if (found != null && (over == null || hasRoom)) {
+        final List<String> idle = [
+          for (final String key in _modules.keys)
+            if (key != _moduleInUse && _edited.contains(key)) key,
+        ];
+        // The one in use goes only over the hard limit, and after the others.
+        final String? inUse = found.inUse ? _moduleInUse : null;
+        _spared.addAll(idle.isEmpty && inUse != null ? [inUse] : idle);
+      }
+      var droppedEdited = false;
       if (over != null) {
         final reason =
             'max-rss: the worker held ${rss >> 20} MB after a request, over '
@@ -1395,28 +1611,35 @@ class Compiler {
         ];
         // Modules kept because they are being edited outlast the shared states,
         // which those edits do not use: they go when the next request still
-        // finds the process over the budget.
+        // finds the process over the budget. One that nobody has edited goes
+        // with the shared states.
         final bool statesOnly =
             keepModuleMinSources <= 0 && !over.inUse && others.isNotEmpty;
+        bool stays(String key) =>
+            statesOnly && !_modules.isUnedited(key) ||
+            hasRoom && _edited.contains(key);
         final List<String> otherModules = [
-          if (!statesOnly)
-            for (final String key in _modules.keys)
-              if (key != module) key,
+          for (final String key in _modules.keys)
+            if (key != module && !stays(key)) key,
         ];
         final bool alone = others.isEmpty && otherModules.isEmpty;
         for (final String key in others) {
           _drop(key, reason);
         }
         for (final String key in otherModules) {
+          droppedEdited |= _edited.contains(key);
           _edits.evicted(key);
           _dropModule(key, reason);
         }
         _indexes = ModuleLru(_indexBudgetBytes);
-        if (alone && over.inUse) {
-          if (module != null) _dropModule(module, reason);
+        if (alone && over.inUse && !hasRoom) {
+          if (module != null) {
+            droppedEdited |= _edited.contains(module);
+            _dropModule(module, reason);
+          }
           if (inUse != null) _drop(inUse, reason);
         }
-        if (!alone || over.inUse) {
+        if (!alone || over.inUse && !hasRoom) {
           timing?.fact(
             'dropped',
             _states.isEmpty && _modules.isEmpty ? 'all' : 'others',
@@ -1424,6 +1647,9 @@ class Compiler {
         }
       }
       _clearKernelDummies();
+      // What went is still in the memory of the process: over a limit, the
+      // requests that follow would each drop a state that is not to blame.
+      if (droppedEdited && !trimmed && keptRssCapMb > 0) collect('freed');
       if (timing != null) {
         timing
           ..fact('exit', code)
@@ -1432,6 +1658,21 @@ class Compiler {
         _timing = null;
       }
     }
+  }
+
+  /// Drops what the request that ended made of [late] files: the state it used,
+  /// and what it found out about keeping the module.
+  void _forgetLate(Set<String> late) {
+    final String first = late.reduce((a, b) => a.compareTo(b) < 0 ? a : b);
+    _timing?.fact('late', late.length);
+    if (_stateKey case final String key) {
+      _dropUsed(
+        key,
+        'late: a file was saved after Bazel looked at it, or its digest is '
+        'neither SHA-256 nor BLAKE3, so nothing made of it was kept ($first)',
+      );
+    }
+    _unkeepable.remove(_output);
   }
 
   /// Drops the state the request being compiled used: its kept module's, or
@@ -1473,7 +1714,7 @@ class Compiler {
       }
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
-      final request = Request(args);
+      final request = _requestOf(args, digests);
       if (_requests > 0 && request.checkDummyParentsForTest) {
         final String? leaked = _leakedDummyState();
         if (leaked != null) {
@@ -1500,6 +1741,7 @@ class Compiler {
       _timing?.subject = request.label.isNotEmpty
           ? request.label
           : '${request.output}';
+      _output = request.output;
       final String key = _stateKey = request.stateKey;
       _rssMbForTest = request.rssMbForTest;
       final List<String> served = [...?_served[key]];
@@ -1614,9 +1856,15 @@ class Compiler {
 
   /// Writes the outputs the pack of [request] has, and returns whether it has
   /// them. A damaged pack has none, and [log] says so.
-  bool _extract(Request request, PrebuiltRequest prebuilt, StringBuffer log) {
+  bool _extract(
+    Request request,
+    PrebuiltRequest prebuilt,
+    Map<String, Uint8List> digests,
+    StringBuffer log,
+  ) {
     try {
-      return PrebuiltPack.open(request.prebuiltPack!).extract(prebuilt);
+      return PrebuiltPack.open(request.prebuiltPack!)
+          .extract(prebuilt, inputs: digests);
     } on FormatException catch (e) {
       log.writeln(
         '$_tool: the pack of prebuilt modules is damaged: ${e.message}',
@@ -1701,14 +1949,20 @@ class Compiler {
         '${prebuilt.root}/$output',
       );
       for (final MapEntry(key: name, value: bytes) in below.entries) {
-        final String content = latin1.decode(bytes);
+        final path = name.isEmpty ? output : '$output/$name';
+        final Uint8List? packed = packedOutput(prebuilt, path, bytes);
+        if (packed == null) {
+          log.writeln('$_tool: no pack: $output is not made of the inputs');
+          return 1;
+        }
+        final String content = latin1.decode(packed);
         if (here.any(content.contains)) {
           log.writeln(
             '$_tool: no pack: $output names its directory or configuration',
           );
           return 1;
         }
-        files[name.isEmpty ? output : '$output/$name'] = bytes;
+        files[path] = packed;
       }
     }
     writePrebuiltPack(request.packOutput!, {prebuilt.key: files});
@@ -1734,7 +1988,7 @@ class Compiler {
       }
       final bool hit;
       try {
-        hit = _extract(request, prebuilt, log);
+        hit = _extract(request, prebuilt, digests, log);
       } on Exception catch (e) {
         log.writeln('$_tool: cannot take the module from the pack: $e');
         return 1;
@@ -1758,6 +2012,8 @@ class Compiler {
         request.defines,
         request.inputModules,
         request.inputLibraryDigests,
+        // To the worker's log: the compile that follows is as good.
+        warn: (text) => stderr.writeln('$_tool: $text'),
       );
       _timing?.fact('fixup', reason == null ? fixupCopied : fixupCompiled);
       if (reason == null) {
@@ -1808,7 +2064,14 @@ class Compiler {
       }
     }
     if (code == 0) {
-      if (request.envRecord case final String path) _envReads.write(path);
+      if (request.envRecord case final String path) {
+        _envReads.write(
+          path,
+          exports: _exports,
+          uses: _uses,
+          unused: _unusedByFlavours,
+        );
+      }
       if (request.fixupMarker case final String path) {
         final bool same = sameAsShared(
           request.fixupOf!,
@@ -1817,7 +2080,9 @@ class Compiler {
           excluded: request.excluded,
           digests: request.libraryDigests,
         );
-        File(path).writeAsStringSync('${same ? fixupSame : fixupCompiled}\n');
+        File(path).writeAsStringSync(
+          fixupMarkerText(request.fixupOf!, same: same, exports: _exports),
+        );
       }
     }
     return code;
@@ -1829,13 +2094,24 @@ class Compiler {
     StringBuffer log,
     _Mode mode, {
     bool inGroups = true,
+    bool keepCycleBodies = false,
   }) {
     _envReads = EnvReads();
+    _exports = null;
+    _uses = const {};
+    _unusedByFlavours = const [];
     _keptErrors = null;
     // The front end prints when it resets its state. In a worker, stdout
     // is the protocol's channel, so a print goes to the log instead.
     return runZoned(
-      () => _compile(request, digests, log, mode: mode, inGroups: inGroups),
+      () => _compile(
+        request,
+        digests,
+        log,
+        mode: mode,
+        inGroups: inGroups,
+        keepCycleBodies: keepCycleBodies,
+      ),
       zoneSpecification: ZoneSpecification(
         print: (_, _, _, String line) => log.writeln(line),
       ),
@@ -1864,13 +2140,16 @@ class Compiler {
       log,
       // The state all modules share has the dependencies loaded. A worker for
       // big modules has none.
-      _keepsFirst(request) ? _Mode.auto : _Mode.shared,
+      _keepsFirst(request, large: _keepLarge(request))
+          ? _Mode.auto
+          : _Mode.shared,
       inGroups: false,
+      keepCycleBodies: true,
     );
     _timing
       ?..fact('state', 'module-kept')
       ..fact('again', 'error');
-    if (code == 0) {
+    if (code == 0 && _named.late.isEmpty) {
       final List<String> sorted = codes.toList()..sort();
       stderr.writeln(
         '$_tool: ${request.label.isEmpty ? request.output : request.label}: '
@@ -1900,6 +2179,7 @@ class Compiler {
       '--excluded-output',
       '--unused-inputs-list',
       '--output-library-digests',
+      '--output-texts',
     };
     final args = <String>[];
     final pairs = <(String, String)>[];
@@ -1916,7 +2196,7 @@ class Compiler {
     final int code = await Compiler(
       timing: false,
       keepModuleMinSources: keepModuleMinSources,
-    )._attempt(Request(args), digests, log);
+    )._attempt(_requestOf(args, digests), digests, log);
     if (code != 0) {
       return '$_tool: --verify-dep-edit: the compile from scratch of '
           '${request.output} failed (exit $code) where the seeded one '
@@ -1960,6 +2240,39 @@ class Compiler {
     };
   }
 
+  /// The request [args] describe, with a library that its closure holds in two
+  /// compilation modes once. Throws where the two differ: a program holds one.
+  Request _requestOf(List<String> args, Map<String, Uint8List> digests) {
+    final request = Request(args, declared: digests);
+    final Map<String, String> twins = twinModules(request.inputModules);
+    bool same(String a, String b) => switch ((digests[a], digests[b])) {
+      (final Uint8List x?, final Uint8List y?) => _sameObjects(x, y),
+      _ =>
+        File(a).existsSync() == File(b).existsSync() &&
+            (!File(a).existsSync() ||
+                _sameObjects(
+                  File(a).readAsBytesSync(),
+                  File(b).readAsBytesSync(),
+                )),
+    };
+    twins.forEach((dir, other) {
+      if (same('$dir/index.json', '$other/index.json') &&
+          same('$dir/$_outlineDill', '$other/$_outlineDill')) {
+        return;
+      }
+      throw FormatException(
+        '${request.label}: its dependencies hold two different builds of one '
+        'library:\n  $other\n  $dir\n'
+        'A transition builds it in another compilation mode, and what it '
+        'declares is not the same there. A program can hold only one: take the '
+        'transition off one of the two ways to it, or build everything in one '
+        'mode with `-c`.',
+      );
+    });
+    if (twins.isNotEmpty) request.inputModules.removeWhere(twins.containsKey);
+    return request;
+  }
+
   List<int> _digest(String path, Map<String, Uint8List> digests) =>
       digests[path] ??
       (persistent ? sha256Of(File(path).readAsBytesSync()) : const [0]);
@@ -1970,6 +2283,7 @@ class Compiler {
     StringBuffer log, {
     _Mode mode = _Mode.auto,
     bool inGroups = true,
+    bool keepCycleBodies = false,
   }) async {
     final Uri base = Uri.base;
     final Uri platform = _fileUri(r.platform!, base);
@@ -2057,7 +2371,17 @@ class Compiler {
     final List<Uri> outlines = [
       for (final String path in outlinePaths) _fileUri(path, base),
     ];
-    final files = _DeclaredFileSystem(declared);
+    final files = _DeclaredFileSystem(declared, _named);
+    // Not the platform: it is a file of the SDK, which does not change during a
+    // build, and larger than most modules.
+    if (persistent) {
+      for (final (int i, Uri dill) in outlines.indexed) {
+        final Uri file = _collapseSlashes(dill);
+        _named
+          ..digests[file] = inputDigests[dill]!
+          ..outputs[file] = outlinePaths[i];
+      }
+    }
     // A staged source comes first, as the copy its own module compiled from.
     FileSystem fileSystem = MultiRootFileSystem(r.scheme, [
       ...stagedRoots,
@@ -2075,11 +2399,14 @@ class Compiler {
     final String stateKey = r.stateKey;
     final WorkerTiming? timing = _timing;
 
+    final bool keepLarge = _keepLarge(r);
+    _lastModuleEdited = false;
+    _keptAtNewKey = false;
     // A module the worker keeps (see [_ModuleState]): the request is compiled
     // on the state of its last compile when everything but the module's own
     // sources is as it was, and only the sources that changed are compiled
     // again. Otherwise it starts over from a state of its own.
-    String? moduleId = mode != _Mode.shared && _keepsModule(r)
+    String? moduleId = mode != _Mode.shared && _keepsModule(r, large: keepLarge)
         ? r.output!
         : null;
     String? moduleKey;
@@ -2090,6 +2417,13 @@ class Compiler {
     _ModuleState? module;
     var moduleBytes = 0;
     var rssBefore = 0;
+    // Whether the module, not small and being edited, had a state of its own
+    // that goes before this compile because its inputs changed.
+    var freed = false;
+    // The state a module that starts over goes on from: for its second pass
+    // that of the first, and for the first pass of one that is being edited, is
+    // small and has other inputs now, its old one.
+    fe.InitializedCompilerState? started;
     final changed = <Uri>{};
     var changedSources = 0;
     if (moduleId != null) {
@@ -2097,7 +2431,7 @@ class Compiler {
       moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
       ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       if (_unkeepable[moduleId] == moduleKey ||
-          !_worthKeeping(moduleId, moduleKey, r)) {
+          !_worthKeeping(moduleId, moduleKey, r, large: keepLarge)) {
         moduleId = null;
       }
     }
@@ -2134,15 +2468,23 @@ class Compiler {
     }
 
     if (moduleId != null) {
-      sourceDigests = {
-        for (final String path in r.inputSources)
-          _posix(path): _hex(_digest(path, digests)),
-      };
-      final LruEntry<_ModuleState>? taken = _modules.take(moduleId);
-      final _ModuleState? previous = taken?.value;
+      // Only here: the shared state reads every source of a request again.
+      sourceDigests = {};
+      for (final String path in r.inputSources) {
+        final List<int> digest = _digest(path, digests);
+        sourceDigests[_posix(path)] = _hex(digest);
+        if (persistent) {
+          _named.digests[_collapseSlashes(_fileUri(path, base))] = digest;
+        }
+      }
+      LruEntry<_ModuleState>? taken = _modules.take(moduleId);
+      _ModuleState? previous = taken?.value;
       moduleBytes = taken?.bytes ?? 0;
       rssBefore = ProcessInfo.currentRss;
-      String? why = _droppedModules.remove(moduleId);
+      final ({String? key, String reason})? gone = _droppedModules.remove(
+        moduleId,
+      );
+      String? why = gone?.reason;
       final Set<Uri> uris = r.sources.toSet();
       final bool sameLeftOut =
           previous == null ||
@@ -2188,12 +2530,36 @@ class Compiler {
           module = previous;
         }
       }
+      if (_keptAtNewKey &&
+          previous != null &&
+          module == null &&
+          seedFrom == null) {
+        freed =
+            _isLarge(r, freeOldStateFromBytes) || _isLarge(r, groupFromBytes);
+        if (!freed) {
+          // The front end has the platform and what did not change of the
+          // outlines, and compiles every source again, as on a shared state.
+          started = previous.state;
+          moduleBytes = taken!.bytes;
+        }
+      }
+      if (module != null || _lastModuleEdited || gone?.key == moduleKey) {
+        _editsKept = true;
+        _edited.add(moduleId);
+        if (module == null) {
+          _collectable = min(_collectable + 1, 2 * _editsPerCollection);
+        } else if (_spared.remove(moduleId)) {
+          _collectable = 2 * _editsPerCollection;
+        }
+      }
+      // Nothing may hold the old state while the module is compiled again.
+      taken = previous = null;
       if (timing != null) {
         timing.fact('state', module != null ? 'module-kept' : 'module-fresh');
         if (module == null) {
           timing.reason(
             why ??
-                (_keepsFirst(r)
+                (_keepsFirst(r, large: keepLarge)
                     ? 'module-new: the first request for this module (the '
                           'worker keeps up to ${_modules.budgetBytes >> 20} MB '
                           'of modules)'
@@ -2203,19 +2569,56 @@ class Compiler {
         }
       }
     }
+    if (module == null &&
+        seedFrom == null &&
+        _makeRoom(r, moduleId == null ? stateKey : null)) {
+      rssBefore = ProcessInfo.currentRss;
+      timing?.lap('drop');
+    }
     timing?.lap('read');
-    if (moduleId != null &&
+    final bool holdsModule = _served[stateKey]?.contains(r.output) ?? false;
+    if (keepLarge) {
+      final bool dropShared =
+          moduleId != null &&
+          module == null &&
+          seedFrom == null &&
+          _states.containsKey(stateKey);
+      final List<String> uneditedIds = [
+        for (final String id in _modules.uneditedKeys)
+          if (id != moduleId) id,
+      ];
+      if (dropShared || uneditedIds.isNotEmpty) {
+        if (dropShared) {
+          // Both states must not stay live together while compiling a large module.
+          _drop(
+            stateKey,
+            'module-large: a large module is compiled into a state of its own',
+          );
+        }
+        for (final String id in uneditedIds) {
+          // Clean builds must not pile up unedited states of large modules.
+          _dropModule(id, 'module-unedited: another large module is compiled');
+        }
+        compactHeap();
+        // What the drop frees is not part of what the module costs.
+        rssBefore = ProcessInfo.currentRss;
+        timing?.lap('drop');
+      }
+    } else if (moduleId != null &&
         module == null &&
         seedFrom == null &&
-        (_served[stateKey]?.contains(r.output) ?? false) &&
-        _isLarge(r, groupFromBytes)) {
-      // The shared state holds the module too: when that is much, it goes
-      // before the module is compiled into a state of its own, not after.
-      _drop(
-        stateKey,
-        'module-edited: it held a module that now has a state of its own',
-      );
+        (freed || holdsModule && _isLarge(r, groupFromBytes))) {
+      // When a module is much, its old state and the shared state that holds it
+      // go before it is compiled into a state of its own, not after.
+      if (holdsModule) {
+        _drop(
+          stateKey,
+          'module-edited: it held a module that now has a state of its own',
+        );
+      }
       compactHeap();
+      // The old state is not part of what the new one costs.
+      if (freed) rssBefore = ProcessInfo.currentRss;
       timing?.lap('drop');
     }
     if (moduleId == null) {
@@ -2240,6 +2643,7 @@ class Compiler {
             );
         }
       }
+      if (keptRssCapMb > 0) _sourceBytes[stateKey] = _bytesOfSources(r);
       (_served[stateKey] ??= []).add(r.output!);
       if (_served[stateKey]!.length > _maxServed) {
         _served[stateKey]!.removeAt(0);
@@ -2293,21 +2697,48 @@ class Compiler {
       ];
       timing?.fact('left', leftOut.length);
     }
-    // The state of a module that starts over, for its second pass.
-    fe.InitializedCompilerState? started;
     // Whether [module] is what [_compileGroups] made of most of the module.
     var grouped = false;
+    var checked = false;
+    final bool unedited =
+        keepLarge && module == null && seedFrom == null && !_lastModuleEdited;
+    final bool stripAll = unedited && !keepCycleBodies;
+    final Map<Library, List<String>>? cachedCond =
+        module != null || moduleId != null ? Map.identity() : null;
 
     /// Compiles the module once more, from a fresh state.
     Future<int> startOver(String reason) {
+      final bool hadModule = module != null;
       if (moduleId case final String id when !grouped) {
         _dropModule(id, reason);
       } else {
         _drop(stateKey, reason);
       }
+      if (keepLargeFromFirst) timing?.fact('start-over', 1);
       // Without what the module that goes away read in an earlier compile.
       _envReads = EnvReads();
-      return _compile(r, digests, log, mode: mode, inGroups: !grouped);
+      return _compile(
+        r,
+        digests,
+        log,
+        mode: mode,
+        inGroups: !grouped,
+        keepCycleBodies: keepCycleBodies || hadModule,
+      );
+    }
+
+    if (keepLargeFromFirst && module != null && module.stripped.isNotEmpty) {
+      timing?.fact('outline-state', 1);
+      if (changed.isNotEmpty) {
+        final Uri Function(Uri) fileOf = await _fileOf(module.state);
+        final int expanded = _expandStrippedCycles(
+          module.libraries,
+          module.stripped,
+          changed,
+          fileOf,
+        );
+        if (expanded > 0) timing?.fact('cycle-again', expanded);
+      }
     }
 
     while (true) {
@@ -2344,16 +2775,23 @@ class Compiler {
           trackNeededDillLibraries: true,
         );
       }
-      if (moduleId == null &&
+      if (module == null &&
           leftOut.isEmpty &&
           kept != null &&
-          _takesPartOfDependency(entryPoints, state, outlines)) {
-        _drop(
-          stateKey,
-          'dependency-part: a source is a part of a library that a dependency '
-          'defines',
+          _partsOfDependencies(
+            state,
+            outlines,
+          ).any({...entryPoints}.contains)) {
+        if (moduleId != null) return await startOver(_dependencyPartReason);
+        _drop(stateKey, _dependencyPartReason);
+        return await _compile(
+          r,
+          digests,
+          log,
+          mode: mode,
+          inGroups: inGroups,
+          keepCycleBodies: keepCycleBodies,
         );
-        return await _compile(r, digests, log, mode: mode);
       }
       if (moduleId != null) {
         started = state;
@@ -2398,16 +2836,28 @@ class Compiler {
       final compiler = state.incrementalCompiler!;
       final target = state.options.target! as _ReusedAsWritten;
       target.keepsLibraries = moduleId != null || grouped;
-      if (module == null && leftOut.isEmpty && inGroups && !r.entry) {
-        final List<List<Uri>> groups = await _groupsOf(
+      // Compiled before the groups, only to know what the module leaves out.
+      var first = const <Uri>[];
+      Future<int> atOnce(String reason) {
+        grouped = true;
+        return startOver('groups: $reason');
+      }
+
+      if (module == null && !checked && inGroups && !r.entry) {
+        final List<List<Uri>> groups;
+        (:first, :groups) = await _groupsOf(
           r,
           state,
           entryPoints,
           platform,
+          outlines,
           fileSystem,
-          keep: moduleId != null,
         );
-        if (groups.isNotEmpty) {
+        if (first.isNotEmpty) {
+          if (leftOut.isNotEmpty) return await atOnce(_dependencyPartReason);
+          if (kept != null) return await startOver(_dependencyPartReason);
+          timing?.fact('first', first.length);
+        } else if (groups.isNotEmpty) {
           grouped = true;
           _keptErrors = {};
           try {
@@ -2416,7 +2866,7 @@ class Compiler {
               state,
               groups,
               errors,
-              keep: moduleId != null,
+              keep: moduleId != null && !stripAll,
               key: moduleKey ?? '',
               sources: sourceDigests ?? const {},
             );
@@ -2426,13 +2876,32 @@ class Compiler {
           timing?.lap('grouped');
         }
       }
-      if (module != null) target.showAsWritten(module.libraries);
+      if (module != null) {
+        target.showAsWritten(
+          module.libraries,
+          trackWidgetCreation: r.trackWidgetCreation,
+        );
+      }
       // The libraries the front end reuses read the environment in the
       // compiles that built them, which the kept module recorded.
       if (module != null) _envReads.add(module.env);
       final IncrementalCompilerResult result;
       try {
-        result = await _computeDelta(state, entryPoints);
+        result = await _computeDelta(
+          state,
+          first.isEmpty ? entryPoints : first,
+        );
+      } on Object {
+        // The front end reports a part that its library cannot take, and throws
+        // when that part is an entry point too, as each source is. A state that
+        // threw never answers again.
+        if (!errors.any((e) => _refusedPartCodes.contains(e.codeName))) rethrow;
+        if (first.isNotEmpty) return await atOnce('a part is refused');
+        if (moduleId == null) {
+          _drop(stateKey, 'refused-part: the front end threw at a part');
+        }
+        log.write(out);
+        return 1;
       } finally {
         state.options.onDiagnostic = null;
       }
@@ -2522,6 +2991,7 @@ class Compiler {
         fileSystem,
       );
       if (misspelled.isNotEmpty) {
+        if (first.isNotEmpty) return await atOnce('a URI is misspelled');
         misspelled.forEach(log.writeln);
         return 1;
       }
@@ -2541,13 +3011,22 @@ class Compiler {
         return 1;
       }
       // A module in groups was checked in its first pass, as one from scratch.
-      if (r.checkImports && (module != null && !grouped || leftOut.isEmpty)) {
-        final List<String> violations = await _layering(r, own, fileSystem);
+      if (r.checkImports && (module != null && !grouped || !checked)) {
+        final List<String> violations = await _layering(
+          r,
+          own,
+          fileSystem,
+          reused: reused,
+          previousUses: module?.uses,
+          outCond: cachedCond,
+        );
         if (violations.isNotEmpty) {
+          if (first.isNotEmpty) return await atOnce('an import is refused');
           violations.forEach(log.writeln);
           return 1;
         }
       }
+      checked = first.isEmpty;
       timing?.lap('check');
       if (r.entry) {
         if (errors.isNotEmpty) {
@@ -2571,6 +3050,10 @@ class Compiler {
           // The error is in a file that no library has, as when a file becomes a
           // part of a library that is left out.
           return await startOver(_leftOutReason);
+        }
+        if (first.isNotEmpty &&
+            (bad == null || bad.isEmpty || kept.isNotEmpty)) {
+          return await atOnce('an error');
         }
         if (bad == null) {
           log.write(out);
@@ -2638,11 +3121,17 @@ class Compiler {
               },
             );
           }
+          if (first.isNotEmpty) {
+            for (final _LeftOut library in leftOut.values) {
+              gone.addAll(library.files.map(_collapseSlashes));
+            }
+          }
           // Once more with exactly the libraries that are kept.
-          entryPoints = [
+          entryPoints = {
             for (final Library library in own)
               if (!leftOut.containsKey(library.importUri)) library.importUri,
-          ]..sort((a, b) => '$a'.compareTo('$b'));
+            if (first.isNotEmpty) ...entryPoints.toSet().difference({...first}),
+          }.toList()..sort((a, b) => '$a'.compareTo('$b'));
           if (entryPoints.isNotEmpty) {
             if (grouped) {
               for (final _LeftOut library in leftOut.values) {
@@ -2663,6 +3152,7 @@ class Compiler {
           // Nothing is kept: the module is empty.
           await _write(r, component, [], leftOut, fileSystem, fileOf);
           _writeUnused(r, const []);
+          if (r.envRecord != null) _recordNothingUsed(r);
           timing?.lap('write');
           return 0;
         }
@@ -2707,11 +3197,27 @@ class Compiler {
       final needed = <Uri?>{
         for (final Library library in neededLibraries)
           fromDill[library.importUri],
-        // The front end records what the libraries it compiled again used,
-        // not what those it reused do: those are what the module's earlier
-        // compiles recorded, against the same dependency outlines.
-        ...?module?.needed,
       };
+      // The front end records what the libraries it compiled again used, not
+      // what those it reused do: those are what the module's earlier compiles
+      // recorded, against the same dependency outlines. When an import is gone,
+      // what nothing in the module leads to any more is used by none.
+      if (module != null) {
+        final Set<Uri> gone = _imports(
+          module.libraries.where((library) => !reused.contains(library)),
+        ).difference(_imports(own.where((l) => !reused.contains(l))));
+        final Set<Library>? led = gone.any(fromDill.containsKey)
+            ? _ledTo(own, _outlineLibraries(fromDill, state))
+            : null;
+        needed.addAll(
+          led == null
+              ? module.needed
+              : module.needed.intersection({
+                  for (final Library library in led)
+                    fromDill[library.importUri],
+                }),
+        );
+      }
       // A constant of the module's own holds the values its class's const
       // constructor gave it, down its whole chain of super classes and
       // mixins: field initializers, initializer lists, defaults. The front
@@ -2728,11 +3234,18 @@ class Compiler {
       // digests are inputs the module used (see [_usedOfDigests]); the
       // front end's own record is no guide there, as it holds every library
       // a barrel the module imports exports.
-      final Map<String, _Listed> listed = {
-        for (final MapEntry(key: String dir, value: String root)
-            in r.inputLibraryDigests.entries)
-          if (r.inputModules.contains(dir)) dir: _libraryList(root),
+      final Map<String, _Listed> listed = _listedModules(r);
+      // The dependency modules without them, of which the record of the
+      // environment says what the compile used.
+      final unlisted = <String>{
+        if (r.envRecord != null)
+          for (final String dir in outlineOf.keys)
+            if (!listed.containsKey(dir)) dir,
       };
+      final bool perLibrary = listed.isNotEmpty || unlisted.isNotEmpty;
+      // A module that leaves libraries out names no unused input: an edit of
+      // any may make one fit. A flavour cannot, so its record tells.
+      final bool tellsUses = leftOut.isEmpty || r.envRecord != null;
       var named = const <Library>{};
       var constantClasses = const <Library>{};
       // What the walk and the scan below find in a library, for a kept
@@ -2744,8 +3257,8 @@ class Compiler {
           : (usesOf[library] ??=
                 (reused.contains(library) ? module?.uses[library] : null) ??
                 _LibraryUses());
-      if (leftOut.isEmpty &&
-          (listed.isNotEmpty ||
+      if (tellsUses &&
+          (perLibrary ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
         final _ConstantClasses uses = usesOf == null
             ? _constantClasses(own)
@@ -2771,15 +3284,24 @@ class Compiler {
       Set<String>? lookedUp;
       final exportsFrom = <String>{};
       final onlyImported = <Library>{};
+      final withImport = <Library>{};
       final declaring = <Uri>{};
+      var declaringUnknown = false;
       final onTypes = <Library>{};
-      if (leftOut.isEmpty &&
-          (listed.isNotEmpty ||
+      final Library? Function(Uri) libraryOf = _outlineLibraries(
+        fromDill,
+        state,
+      );
+      if (tellsUses &&
+          (perLibrary ||
               depModules.dirs.any((dir) => !needed.contains(outlineOf[dir])))) {
         final dirOf = <Uri, String>{
           for (final MapEntry(key: String dir, value: Uri dill)
               in outlineOf.entries)
             dill: dir,
+        };
+        final ownUris = <Uri>{
+          for (final Library library in own) library.importUri,
         };
         // The program's `main`, which the linked library may re-export.
         final names = <String>{if (linkedMain != null) 'main'};
@@ -2810,33 +3332,70 @@ class Compiler {
           // A library that re-exports a dependency's library exports each
           // name it gains: the whole of that module's names counts.
           for (final LibraryDependency dependency in library.dependencies) {
-            final Library target = dependency.targetLibrary;
-            if (dirOf[fromDill[target.importUri]] case final String dir) {
-              imported.add(target);
-              if (dependency.isExport) exportsFrom.add(dir);
-              if (listed.containsKey(dir)) onlyImported.add(target);
+            final Uri targetUri = dependency.targetLibrary.importUri;
+            if (targetUri.isScheme('dart') || ownUris.contains(targetUri)) {
+              continue;
+            }
+            final Library? target = libraryOf(targetUri);
+            if (target == null) {
+              declaringUnknown = true;
+              continue;
+            }
+            imported.add(target);
+            if (dirOf[fromDill[targetUri]] case final String dir) {
+              if (dependency.isExport) {
+                exportsFrom.add(dir);
+              } else {
+                withImport.add(target);
+              }
+              if (listed.containsKey(dir) || unlisted.contains(dir)) {
+                onlyImported.add(target);
+              }
             }
           }
         }
         // A name looked up that the library exports is in a shard the module
         // reads, which changes when the library goes. When there is none,
         // only the library's digest tells whether the import still resolves.
-        for (final Library library in imported) {
-          for (final ExportedName entry in exportedNames(library)) {
-            if (complete && !names.contains(entry.name)) continue;
-            onlyImported.remove(library);
-            declaring.add(entry.declaring);
+        final checkExports = <Library>{...imported};
+        if (linkedMain != null && !ownUris.contains(linkedMain.importUri)) {
+          final Library? linked = libraryOf(linkedMain.importUri);
+          if (linked == null) {
+            declaringUnknown = true;
+          } else {
+            checkExports.add(linked);
+          }
+        }
+        for (final Library library in checkExports) {
+          try {
+            for (final ExportedName entry in exportedNames(library)) {
+              if (complete && !names.contains(entry.name)) continue;
+              onlyImported.remove(library);
+              if (entry.declaring.isScheme('dart') ||
+                  ownUris.contains(entry.declaring)) {
+                continue;
+              }
+              if (libraryOf(entry.declaring) == null) {
+                declaringUnknown = true;
+              } else {
+                declaring.add(entry.declaring);
+              }
+            }
+          } on StateError {
+            declaringUnknown = true;
           }
         }
         // Whether an extension applies, and which of several does, depends
         // on the types of its `on` clause and bounds, which nothing else
-        // names while it does not apply.
+        // names while it does not apply. Nothing names the extension either
+        // where a constant it adds to a class is folded into the module.
         final types = _NamedLibraries();
         for (final Library library in imported) {
           for (final Extension extension in extensionsTried(
             library,
             complete ? identifiers : null,
           )) {
+            types.libraries.add(extension.enclosingLibrary);
             extension.onType.accept(types);
             for (final TypeParameter parameter in extension.typeParameters) {
               parameter.bound.accept(types);
@@ -2846,25 +3405,23 @@ class Compiler {
         onTypes.addAll(types.libraries);
         // A source with no text (none should be) leaves every dependency's
         // outline governing.
-        if (complete && listed.isNotEmpty) lookedUp = names;
+        if (complete && perLibrary) lookedUp = names;
       }
       // The front end records the classes a compile asked about, each with all
       // its super types, and no extension type. So a module is needed too when
       // the outlines of what this one uses lead to a library of it that
       // declares an extension type. A constant of a dependency is folded and
       // names nothing: what declares a name looked up here counts as used.
-      if (leftOut.isEmpty &&
+      if (tellsUses &&
           depModules.dirs.any((dir) => !needed.contains(outlineOf[dir]))) {
-        final Library? Function(Uri) libraryOf = _outlineLibraries(
-          fromDill,
-          state,
-        );
-        final Set<Library>? reached = _outlineClosure({
-          ...named,
-          ...constantClasses,
-          for (final Uri uri in declaring) ?libraryOf(uri),
-          ...onTypes,
-        }, libraryOf);
+        final Set<Library>? reached = declaringUnknown
+            ? null
+            : _outlineClosure({
+                ...named,
+                ...constantClasses,
+                for (final Uri uri in declaring) ?libraryOf(uri),
+                ...onTypes,
+              }, libraryOf);
         needed.addAll(
           reached == null
               ? outlineOf.values
@@ -2917,7 +3474,13 @@ class Compiler {
             linkedImports: [
               if (linkedMain != null) _key(linkedMain.fileUri, r),
             ],
-            previous: module?.written,
+            previous: () {
+              if (module != null && r.dropWrittenForTest) {
+                r.dropWrittenForTest = false;
+                return null;
+              }
+              return module?.written;
+            }(),
             reused: reused,
             keep: moduleId != null,
             closure: closure,
@@ -2940,23 +3503,33 @@ class Compiler {
       // What was left out was decided on everything the first pass read, which
       // the last one does not show: every input then counts as used.
       if (leftOut.isNotEmpty) _writeUnused(r, const []);
-      if (leftOut.isEmpty) {
+      if (tellsUses) {
         final Map<String, _Used> used = switch (lookedUp) {
           final Set<String> names => _usedOfDigests(
             r,
             {
+              // A type that a member of an extension gives may have its name
+              // nowhere here: these lead to it, and since the library of each
+              // extension tried counts, that one's outline does too.
               ...named,
+              // No program is known where the outlines of the others do not
+              // lead to these. A constant holds what they give it, so they
+              // are named.
               ...constantClasses,
               ...onTypes,
+              for (final Uri uri in declaring) ?libraryOf(uri),
               if (linkedMain != null) linkedMain,
             },
             names,
             exportsFrom,
             onlyImported,
+            onlyImported.difference(withImport),
             listed,
+            unlisted,
             fromDill,
             outlineOf,
             state,
+            allUsed: declaringUnknown,
           ),
           null => const {},
         };
@@ -2994,7 +3567,16 @@ class Compiler {
         // The file also holds the defines: a compile that read nothing of its
         // environment is the same bytes under any other.
         final bool envRead = _envReads.all || _envReads.read.isNotEmpty;
-        _writeUnused(r, [
+        // No program is known where a module with a record reads a staged
+        // source: what imports one is left out, and an entry has no record.
+        bool inParts(String dir) =>
+            !wholeUsed.contains(dir) &&
+            !(stagedOf[dir] ?? const []).any(files.read.contains);
+        _uses = {
+          for (final String dir in unlisted)
+            if (inParts(dir)) dir: ?used[dir]?.keys,
+        };
+        final unused = <String>[
           if (!envRead && r.inputModulesFile != null) r.inputModulesFile!,
           for (final String dir in r.inputModules)
             ..._unusedOfModule(
@@ -3012,7 +3594,20 @@ class Compiler {
               if (!r.ownSourceFiles.contains(path) &&
                   !files.read.contains(_collapseSlashes(_fileUri(path, base))))
                 path,
-        ]);
+        ];
+        if (leftOut.isEmpty) _writeUnused(r, unused);
+        final onlyExported = <String>[
+          for (final MapEntry(key: String dir, value: String root)
+              in r.inputLibraryDigests.entries)
+            if (inParts(dir))
+              for (final String key in used[dir]?.exported ?? const {})
+                '$root/$key',
+        ];
+        _unusedByFlavours = [
+          if (leftOut.isNotEmpty)
+            ..._withoutLeftOut(unused, unlisted, r, listed),
+          ...onlyExported,
+        ];
       }
       if (r.checkEnvKeys) {
         final String? err = _checkEnvKeysError(r);
@@ -3027,7 +3622,51 @@ class Compiler {
           return 1;
         }
       }
+      Map<Library, _LibraryUses>? finalUses = usesOf;
+      if (moduleId != null && cachedCond != null && cachedCond.isNotEmpty) {
+        finalUses ??= Map.identity();
+        for (final MapEntry<Library, List<String>> e in cachedCond.entries) {
+          if (!ownSet.contains(e.key)) continue;
+          (finalUses[e.key] ??=
+                      (reused.contains(e.key) ? module?.uses[e.key] : null) ??
+                      _LibraryUses())
+                  .conditionalUris =
+              e.value;
+        }
+      }
       if (moduleId != null) {
+        final Set<Library> finalStripped;
+        if (stripAll && written != null) {
+          final bool covered =
+              written!.groups.values.fold(
+                0,
+                (n, g) => n + g.libraries.length,
+              ) ==
+              own.length;
+          if (covered) {
+            final List<Library> toStrip = [
+              for (final Library library in own)
+                if (!(module?.stripped.contains(library) ?? false)) library,
+            ];
+            if (toStrip.isNotEmpty) {
+              _stripBodies(toStrip, component);
+              compactHeap();
+            }
+            finalStripped = Set.identity()..addAll(own);
+          } else {
+            finalStripped = module != null && module.stripped.isNotEmpty
+                ? (Set.identity()
+                    ..addAll(module.stripped.where(reused.contains)))
+                : const {};
+          }
+        } else if (keepLargeFromFirst &&
+            module != null &&
+            module.stripped.isNotEmpty) {
+          finalStripped = Set.identity()
+            ..addAll(module.stripped.where(reused.contains));
+        } else {
+          finalStripped = module?.stripped ?? const {};
+        }
         // What a module costs: what its compile added to the process when
         // it started over, or what it held on reuse, always at least what its
         // sources are worth (see [defaultModuleKbPerSource]).
@@ -3046,21 +3685,30 @@ class Compiler {
             needed,
             Map.of(component.metadata),
             written,
-            usesOf ?? const {},
+            finalUses ?? const {},
             EnvReads()..add(_envReads),
+            stateKey: stateKey,
             ownKey: ownKey ?? '',
             leftOut: leftOut,
-            stripped: module?.stripped ?? const {},
+            stripped: finalStripped,
             seeded: module?.seeded ?? false,
             inputs: {
               for (final Uri dill in outlines) dill: inputDigests[dill]!,
             },
           ),
           cost,
+          unedited: unedited,
         );
         _edits.setCost(moduleId, cost);
+        if (keptRssCapMb > 0) _sourceBytes[moduleId] = _bytesOfSources(r);
         for (final String id in dropped) {
-          _dropModule(id, _evictedReason);
+          _dropModule(
+            id,
+            id == moduleId
+                ? 'module-unedited: the modules that are being edited fill the '
+                      'budget of ${_modules.budgetBytes >> 20} MB'
+                : _evictedReason,
+          );
           timing?.count('evicted');
         }
         timing?.fact(
@@ -3068,37 +3716,119 @@ class Compiler {
           '${_modules.length}/${_modules.totalBytes >> 20}MB',
         );
       }
-      timing?.lap('write');
+      timing
+        ?..lap('write')
+        ..fact('hashed', _named.hashed);
       return 0;
     }
   }
 
   /// Whether the sources of [r] have [from] bytes or more, unless that is 0.
-  bool _isLarge(Request r, int from) {
-    if (from == 0) return false;
+  bool _isLarge(Request r, int from) => from != 0 && _bytesOfSources(r) >= from;
+
+  int _bytesOfSources(Request r) {
     var bytes = 0;
     for (final String path in r.inputSources) {
       bytes += max(0, File(path).statSync().size);
     }
-    return bytes >= from;
+    return bytes;
   }
+
+  /// Learns [_heapPerSourceByte] from the [rss] after a collection, when the
+  /// kept modules alone hold it. Modules that fit below [keptRssCapMb] teach
+  /// nothing, nor do small ones: most of what the process holds is something
+  /// else then.
+  void _measureHeap(int rss) {
+    if (rss < keptRssCapMb << 20) return;
+    final int bytes = _keptSourceBytes;
+    if (!_isLargePackage(bytes)) return;
+    // Rounded up: what did not fit does not fit the next time.
+    _heapPerSourceByte = max(_heapPerSourceByte, (rss / bytes).ceil());
+  }
+
+  /// Drops what does not fit below [keptRssCapMb] next to the whole of [r],
+  /// before that is compiled: first the shared states that hold a large package
+  /// and that [r] does not use, then kept modules in the order of eviction. They
+  /// would go after the compile, and until then the worker would hold them and
+  /// it. [stateKey] is the shared state that [r] uses, if any.
+  ///
+  /// A package below an eighth of the cap drops none: many small ones come
+  /// between two edits of a large one. Nor does any without a limit below the
+  /// cap: nothing would go after the compile either. Returns whether something
+  /// went.
+  bool _makeRoom(Request r, String? stateKey) {
+    if (keptRssCapMb <= 0 || _modules.isEmpty) return false;
+    if ((maxRssMb ?? keptRssCapMb) >= keptRssCapMb &&
+        (evictOthersAboveMb ?? keptRssCapMb) >= keptRssCapMb) {
+      return false;
+    }
+    final int own = _bytesOfSources(r);
+    if (!_isLargePackage(own)) return false;
+    final idle = <String, int>{
+      for (final String key in _states.keys)
+        if (_sourceBytes[key] case final int bytes
+            when key != stateKey && _isLargePackage(bytes))
+          key: bytes,
+    };
+    int beside = idle.values.fold(own, (int sum, int bytes) => sum + bytes);
+    var dropped = 0;
+    const reason =
+        'max-rss: a package was compiled that does not fit next to it below '
+        '--kept-rss-cap-mb';
+    for (final MapEntry(:String key, value: int bytes) in idle.entries) {
+      if (_fits(beside)) break;
+      beside -= bytes;
+      _drop(key, reason);
+      dropped++;
+    }
+    for (final String id in _modules.evictionOrder.toList()) {
+      if (_fits(beside)) break;
+      _dropModule(id, reason);
+      dropped++;
+    }
+    if (dropped == 0) return false;
+    compactHeap();
+    _timing?.fact('room', '$dropped');
+    return true;
+  }
+
+  /// Whether [bytes] bytes of source take an eighth of [keptRssCapMb] or more.
+  bool _isLargePackage(int bytes) =>
+      bytes * _heapPerSourceByte >= keptRssCapMb << 17;
+
+  /// Whether a module of [bytes] bytes of source fits below [keptRssCapMb] next
+  /// to the kept ones.
+  bool _fits(int bytes) =>
+      (bytes + _keptSourceBytes) * _heapPerSourceByte < keptRssCapMb << 20;
+
+  /// The bytes of the sources of all modules in [_modules].
+  int get _keptSourceBytes => _modules.keys.fold(
+    0,
+    (int sum, String id) => sum + (_sourceBytes[id] ?? 0),
+  );
 
   /// The groups to compile the sources [entryPoints] of [r] in, but for the
   /// last: none for a module that is compiled whole.
-  Future<List<List<Uri>>> _groupsOf(
+  ///
+  /// Or the sources to compile `first`, with a new [state], as one of them names
+  /// a part of a library of a dependency (see [_partsOfDependencies]): the
+  /// module leaves something out, and the groups are of the rest.
+  Future<({List<Uri> first, List<List<Uri>> groups})> _groupsOf(
     Request r,
     fe.InitializedCompilerState state,
     List<Uri> entryPoints,
     Uri platform,
-    FileSystem fileSystem, {
-    required bool keep,
-  }) async {
-    final int from = keep ? groupKeptFromBytes : groupFromBytes;
-    if (_asked != null || !_isLarge(r, from)) return const [];
+    List<Uri> outlines,
+    FileSystem fileSystem,
+  ) async {
+    if (_asked != null || !_isLarge(r, groupFromBytes)) {
+      return (first: const <Uri>[], groups: const <List<Uri>>[]);
+    }
     // The state may have compiled another package before, by whose packages file
     // it would still translate.
     await state.processedOpts.getUriTranslator(bypassCache: true);
     final Uri Function(Uri) fileOf = await _fileOf(state);
+    final Set<Uri> parts = _partsOfDependencies(state, outlines).toSet();
     final sources = <GroupSource>[];
     for (final Uri uri in entryPoints) {
       final FileSystemEntity file = fileSystem.entityForUri(fileOf(uri));
@@ -3107,7 +3837,8 @@ class Compiler {
       sources.add((
         uri: uri,
         bytes: text.length,
-        directives: directivesOf(text),
+        // A part of a dependency's library goes last, with what names it.
+        directives: parts.contains(uri) ? null : directivesOf(text),
       ));
     }
     final inPlatform = <String, Library>{
@@ -3116,12 +3847,17 @@ class Compiler {
         if (library.importUri.isScheme('dart')) library.importUri.path: library,
     };
     final Map<Uri, Uri> fromDill = state.libraryToInputDill!;
+    final Set<Uri> named = entryPoints.toSet();
     final (:List<List<Uri>> groups, :List<Uri> last) = groupSources(
       sources,
       groupBytes: groupBytes,
-      isThere: (Uri uri) => uri.isScheme('dart')
-          ? inPlatform[uri.path]?.importability == Importability.always
-          : fromDill.containsKey(uri),
+      isThere: (Uri uri) {
+        if (uri.isScheme('dart')) {
+          return inPlatform[uri.path]?.importability == Importability.always;
+        }
+        named.add(uri);
+        return fromDill.containsKey(uri);
+      },
       valueOf: (String key) => key.startsWith('dart.library.')
           ? (inPlatform[key.substring('dart.library.'.length)]
                         ?.conditionalImportSupported ??
@@ -3131,12 +3867,20 @@ class Compiler {
           // The front end reads no other key here, not even a define.
           : '',
     );
+    // All groups but the first are compiled against the dependencies again.
+    if (named.any(parts.contains)) {
+      return (
+        // In the order of a compile at once, which that of what is written is.
+        first: entryPoints.where(last.toSet().contains).toList(),
+        groups: const <List<Uri>>[],
+      );
+    }
     _timing
       ?..fact('groups', groups.length)
       ..fact('last', last.length);
     // The last group is compiled with the module.
     if (last.isEmpty && groups.isNotEmpty) groups.removeLast();
-    return groups;
+    return (first: const <Uri>[], groups: groups);
   }
 
   /// One compile of the front end that [state] holds, which notes what it reads
@@ -3172,7 +3916,7 @@ class Compiler {
   /// of a group are written, and its libraries reduced to their outline, which
   /// is all that a library that imports them reads. The caller compiles the
   /// rest as it does the edit of a kept module, and writes the bytes that a
-  /// compile of the whole module gives.
+  /// compile of the whole module gives (but see issue 1789).
   ///
   /// To [keep] the state for the next edits, the libraries of an import cycle
   /// keep their bodies: they share a kernel, so an edit of one writes them all.
@@ -3205,11 +3949,17 @@ class Compiler {
       entryPoints
         ..addAll(group)
         ..sort((a, b) => '$a'.compareTo('$b'));
-      target.showAsWritten(libraries);
-      final IncrementalCompilerResult result = await _computeDelta(
-        state,
-        entryPoints,
+      target.showAsWritten(
+        libraries,
+        trackWidgetCreation: r.trackWidgetCreation,
       );
+      final IncrementalCompilerResult result;
+      try {
+        result = await _computeDelta(state, entryPoints);
+      } on Object {
+        if (errors.isEmpty) rethrow;
+        throw _NotInGroups('an error (${errors.first.codeName})');
+      }
       final Component component = result.component;
       final Set<Library> reused = Set.identity();
       final done = <Library>[];
@@ -4010,24 +4760,71 @@ class Compiler {
         _ => null,
       };
 
+  /// Whether [r] is a large module kept from its first compile under
+  /// `--keep-large-from-first`.
+  bool _keepLarge(Request r) =>
+      keepLargeFromFirst &&
+      !r.entry &&
+      keepModuleMinSources <= 0 &&
+      keepEditedMinSources > 0 &&
+      _isLarge(r, groupFromBytes);
+
+  /// Expands [changed] with every library of any stripped import cycle it
+  /// touches so the front end recompiles the whole cycle with bodies.
+  static int _expandStrippedCycles(
+    Set<Library> libraries,
+    Set<Library> stripped,
+    Set<Uri> changed,
+    Uri Function(Uri) fileOf,
+  ) {
+    final List<List<Library>> sccs = _stronglyConnected(libraries.toList());
+    var expanded = 0;
+    for (final List<Library> cycle in sccs) {
+      if (cycle.length <= 1 || !cycle.any(stripped.contains)) continue;
+      final bool touched = cycle.any(
+        (Library l) =>
+            changed.contains(l.importUri) ||
+            _filesOf(
+              l,
+              fileOf,
+            ).any((Uri u) => changed.contains(_collapseSlashes(u))),
+      );
+      if (!touched) continue;
+      expanded += cycle.length;
+      for (final Library l in cycle) {
+        changed.add(l.importUri);
+        for (final Uri u in _filesOf(l, fileOf)) {
+          changed.add(_collapseSlashes(u));
+        }
+      }
+    }
+    return expanded;
+  }
+
   /// Whether the worker may keep [r]'s module for its next request: a library
   /// module of enough sources, in a worker.
-  bool _keepsModule(Request r) =>
+  bool _keepsModule(Request r, {required bool large}) =>
       persistent &&
       !r.entry &&
       !r.poisonStateForTest &&
-      (_keepsFirst(r) ||
+      (_keepsFirst(r, large: large) ||
           keepEditedMinSources > 0 && r.sources.length >= keepEditedMinSources);
 
   /// Whether [r]'s module is kept from its first compile.
-  bool _keepsFirst(Request r) =>
-      keepModuleMinSources > 0 && r.sources.length >= keepModuleMinSources;
+  bool _keepsFirst(Request r, {required bool large}) =>
+      keepModuleMinSources > 0 && r.sources.length >= keepModuleMinSources ||
+      large;
 
   /// Whether [r]'s module, which [_keepsModule], gets or has a state of its
   /// own: it is kept from its first compile, or it is being edited (see
   /// [ModuleEdits]). A module that is no longer kept is dropped.
-  bool _worthKeeping(String id, String key, Request r) {
-    if (_keepsFirst(r)) return true;
+  bool _worthKeeping(String id, String key, Request r, {required bool large}) {
+    final bool keepsFirst = _keepsFirst(r, large: large);
+    if (keepsFirst && !large) return true;
+    // One that went at a limit may come back next to the others once it fits.
+    if (keptRssCapMb > 0 && _edits.isEvicted(id) && _fits(_bytesOfSources(r))) {
+      _edits.readmit(id);
+    }
     final dropped = <String>[];
     final bool edited = _edits.request(
       id,
@@ -4035,14 +4832,24 @@ class Compiler {
       r.sources.length * _moduleBytesPerSource,
       _modules,
       dropped,
+      // A large module starts from nothing after a changed dependency anyway,
+      // so its next edit can have the state for free. Any other goes on from
+      // the front end of its old state, unless that is for other options. One
+      // kept from its first compile gets its state without this.
+      keepAtNewKey: large
+          ? null
+          : () => _keptAtNewKey =
+                !depEditSeed && _modules[id]?.stateKey == r.stateKey ||
+                _isLarge(r, groupFromBytes),
     );
+    _lastModuleEdited = edited;
     for (final other in dropped) {
       _dropModule(other, _evictedReason);
     }
-    if (!edited && _modules.contains(id)) {
+    if (!edited && !keepsFirst && _modules.contains(id)) {
       _dropModule(id, _inputsReason);
     }
-    return edited;
+    return edited || keepsFirst;
   }
 
   static const _inputsReason =
@@ -4077,28 +4884,30 @@ class Compiler {
     };
   }
 
-  /// Whether one of [entryPoints] is a part of a library that one of
-  /// [outlines] defines.
+  /// The parts of the libraries that [outlines] define.
   ///
-  /// The front end finds a part without its library there, which the module
-  /// leaves out. Once it has compiled against the dependency it takes the
-  /// library in its place, and says nothing.
-  static bool _takesPartOfDependency(
-    List<Uri> entryPoints,
+  /// The front end finds such a part without its library when it is a source or
+  /// is imported, and the module leaves it out. Once it has compiled against the
+  /// dependency it takes the library in its place, and says nothing, or loses
+  /// the library where another imports the part.
+  static Iterable<Uri> _partsOfDependencies(
     fe.InitializedCompilerState state,
     List<Uri> outlines,
-  ) {
-    final Set<Uri> entries = entryPoints.toSet();
-    return outlines.any(
-      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
-        (Library library) => library.parts.any(
-          (LibraryPart part) =>
-              entries.contains(library.importUri.resolve(part.partUri)) ||
-              entries.contains(library.fileUri.resolve(part.partUri)),
-        ),
-      ),
-    );
+  ) sync* {
+    for (final Uri dill in outlines) {
+      for (final Library library
+          in state.workerInputCache![dill]!.component.libraries) {
+        for (final LibraryPart part in library.parts) {
+          yield library.importUri.resolve(part.partUri);
+          yield library.fileUri.resolve(part.partUri);
+        }
+      }
+    }
   }
+
+  static const _dependencyPartReason =
+      'dependency-part: a source is a part of a library that a dependency '
+      'defines';
 
   static const _leftOutReason =
       'left-out: what the module leaves out, or a file it lacks, changed';
@@ -4161,9 +4970,12 @@ class Compiler {
   /// Drops the kept module [id], if the worker keeps it, and records why
   /// for the timing line of its next request.
   void _dropModule(String id, String reason) {
-    _modules.remove(id);
+    final String? key = _modules.take(id)?.value.key;
+    _edited.remove(id);
+    _spared.remove(id);
+    _sourceBytes.remove(id);
     _droppedModules.remove(id);
-    _droppedModules[id] = reason;
+    _droppedModules[id] = (reason: reason, key: key);
     if (_droppedModules.length > _maxDropped) {
       _droppedModules.remove(_droppedModules.keys.first);
     }
@@ -4389,6 +5201,72 @@ class Compiler {
     ];
   }
 
+  /// [unused] without what tells whether a dependency leaves other libraries
+  /// out: the `.libraries` and the line of each file left out of a module
+  /// that has digests, and every one of the [unlisted] modules, whose marker
+  /// tells it ([otherExports]). A library may be left out for importing one
+  /// of those.
+  ///
+  /// The lines of the files are for certainty: what changes one changes the
+  /// `.libraries` too.
+  List<String> _withoutLeftOut(
+    List<String> unused,
+    Set<String> unlisted,
+    Request r,
+    Map<String, _Listed> listed,
+  ) {
+    final tell = <String>{
+      ...unlisted,
+      for (final MapEntry(key: String dir, value: _Listed list)
+          in listed.entries) ...[
+        '${r.inputLibraryDigests[dir]}/.libraries',
+        for (final MapEntry(key: String key, value: String kind)
+            in list.kinds.entries)
+          if (kind == 'left out') '${r.inputLibraryDigests[dir]}/$key',
+      ],
+    };
+    return [
+      for (final String path in unused)
+        if (!tell.contains(path)) path,
+    ];
+  }
+
+  /// Records that a module with every library left out used nothing of its
+  /// dependencies, but for what they leave out ([_withoutLeftOut]).
+  void _recordNothingUsed(Request r) {
+    final Map<String, _Listed> listed = _listedModules(r);
+    final unlisted = <String>{
+      for (final String dir in r.inputModules)
+        if (!listed.containsKey(dir)) dir,
+    };
+    _uses = {for (final String dir in unlisted) dir: const {}};
+    _unusedByFlavours = _withoutLeftOut(
+      [
+        for (final String dir in r.inputModules)
+          ..._unusedOfModule(
+            dir,
+            r.inputLibraryDigests[dir],
+            listed[dir],
+            needed: false,
+            readStaged: false,
+            used: null,
+            shares: () => true,
+          ),
+      ],
+      unlisted,
+      r,
+      listed,
+    );
+  }
+
+  /// The [_libraryList] of each dependency module whose library digests are
+  /// inputs.
+  Map<String, _Listed> _listedModules(Request r) => {
+    for (final MapEntry(key: String dir, value: String root)
+        in r.inputLibraryDigests.entries)
+      if (r.inputModules.contains(dir)) dir: _libraryList(root),
+  };
+
   /// What a module's `.libraries` lists: the number of its name shards,
   /// and each source file's key with what the file is (a library, a part,
   /// left out, or none).
@@ -4411,16 +5289,17 @@ class Compiler {
   /// For each dependency module whose library digests are inputs, the key of
   /// each of its libraries the module used, and the shard of each name it
   /// looks up (null when it re-exports one of the module's libraries, and
-  /// so every name counts); the keys are null when that is not known.
+  /// so every name counts); the keys are null when that is not known (also
+  /// when [allUsed] is true).
   ///
   /// A library is used when the module's own code names it ([uses], bodies
-  /// included, with the libraries of its constants' classes), when it
-  /// declares a name the module looks up ([lookedUp]: a constant the module
-  /// read from it is folded into the module's own, and names nothing), or
-  /// when it declares a type that decides whether an extension the module
-  /// may call a member of applies (in [uses] too), or when the outline of a
-  /// used library names it: a library the module used
-  /// names in its outline what a dependant learns of other libraries
+  /// included, with the libraries of its constants' classes, the libraries
+  /// that declare a name the module looks up through its own imports and
+  /// exports — a constant the module read from one is folded into the
+  /// module's own, and names nothing — and the libraries of the types that
+  /// decide whether an extension the module may call a member of applies),
+  /// or when the outline of a used library names it: a library the module
+  /// used names in its outline what a dependant learns of other libraries
   /// through it (a type, a super class, a redirection, a constant), and a
   /// module, compiled as one, kept each of those up to date. What a library
   /// re-exports is not used through it: an importer that uses a declaration
@@ -4428,43 +5307,47 @@ class Compiler {
   /// barrel exports are in the name shards. The libraries of [onlyImported],
   /// which the module imports and looks no name up in, are used by
   /// themselves: without them the module does not compile.
+  ///
+  /// The same is told of the libraries of the [unlisted] modules, which have
+  /// no digests, each by its import URI.
+  ///
+  /// The libraries of [onlyExported], those of [onlyImported] that the module
+  /// has no `import` of, give it their names and nothing else when no other
+  /// way leads to them. A flavour changes the values of constants, and never a
+  /// name, so it does not change the module through one: `exported` holds
+  /// their keys, and the keys of an unlisted module leave them out.
   Map<String, _Used> _usedOfDigests(
     Request r,
     Set<Library> uses,
     Set<String> lookedUp,
     Set<String> exportsFrom,
     Set<Library> onlyImported,
+    Set<Library> onlyExported,
     Map<String, _Listed> listed,
+    Set<String> unlisted,
     Map<Uri, Uri> fromDill,
     Map<String, Uri> outlineOf,
-    fe.InitializedCompilerState state,
-  ) {
+    fe.InitializedCompilerState state, {
+    bool allUsed = false,
+  }) {
     final dirOf = <Uri, String>{
       for (final MapEntry(key: String dir, value: Uri dill)
           in outlineOf.entries)
         dill: dir,
     };
     final resolved = <Library>{...uses};
-    for (final String dir in listed.keys) {
-      final Component? component =
-          state.workerInputCache?[outlineOf[dir]]?.component;
-      if (component == null) continue;
-      final Map<String, List<Library>> byName = _declaredByName[component] ??=
-          _declaredIn(component);
-      for (final String name in lookedUp) {
-        resolved.addAll(byName[name] ?? const []);
-      }
-    }
-    final Set<Library>? reached = _outlineClosure(
-      resolved,
-      _outlineLibraries(fromDill, state),
-    );
+    // Null when an import or an outline names what no input defines, which a
+    // module whose dependencies are all declared never has: all counts then.
+    final Set<Library>? reached = allUsed
+        ? null
+        : _outlineClosure(resolved, _outlineLibraries(fromDill, state));
     final out = <String, _Used>{
       for (final MapEntry(key: String dir, value: _Listed list)
           in listed.entries)
         if (outlineOf.containsKey(dir))
           dir: (
             keys: reached == null ? null : <String>{},
+            exported: <String>{},
             shards: exportsFrom.contains(dir) || list.shards == 0
                 ? null
                 : {
@@ -4472,17 +5355,31 @@ class Compiler {
                       nameShard(name, list.shards),
                   },
           ),
+      for (final String dir in unlisted)
+        dir: (
+          keys: reached == null ? null : <String>{},
+          exported: const {},
+          shards: null,
+        ),
     };
     if (reached == null) return out;
     for (final Library library in {...resolved, ...reached, ...onlyImported}) {
       final String? dir = dirOf[fromDill[library.importUri]];
       if (dir == null) continue;
+      final bool exported =
+          onlyExported.contains(library) && !reached.contains(library);
+      if (unlisted.contains(dir)) {
+        if (!exported) out[dir]?.keys?.add('${library.importUri}');
+        continue;
+      }
       // The key the module that compiled the library gave it, under its
       // own multi-root scheme.
       final Uri file = _collapseSlashes(library.fileUri);
-      out[dir]?.keys?.add(
-        file.isScheme('file') ? '$file' : file.path.replaceFirst('/', ''),
-      );
+      final String key = file.isScheme('file')
+          ? '$file'
+          : file.path.replaceFirst('/', '');
+      out[dir]?.keys?.add(key);
+      if (exported) out[dir]?.exported.add(key);
     }
     return out;
   }
@@ -4501,21 +5398,6 @@ class Compiler {
         library.importUri: library,
     })[uri];
   };
-
-  /// Each name a library of [component] declares at its top level, with
-  /// the libraries that declare it.
-  Map<String, List<Library>> _declaredIn(Component component) {
-    final out = <String, List<Library>>{};
-    for (final Library library in component.libraries) {
-      for (final String name in declaredNames(library)) {
-        (out[name] ??= []).add(library);
-      }
-    }
-    return out;
-  }
-
-  /// [_declaredIn] of each loaded outline, made once.
-  final Expando<Map<String, List<Library>>> _declaredByName = Expando();
 
   /// The dependency libraries of [uses], and every library their outlines
   /// name, through the outlines of those in turn ([libraryOf] finds a
@@ -4543,6 +5425,36 @@ class Compiler {
       }
     }
     return reached;
+  }
+
+  /// The URIs of the libraries that [libraries] import and export.
+  static Set<Uri> _imports(Iterable<Library> libraries) => {
+    for (final Library library in libraries)
+      for (final LibraryDependency dependency in library.dependencies)
+        if (dependency.importedLibraryReference.node case final Library node)
+          node.importUri,
+  };
+
+  /// The dependency libraries that the imports and exports of [own] lead to,
+  /// through what those export and what their outlines name. Null when it
+  /// cannot be told (see [_outlineClosure]).
+  Set<Library>? _ledTo(List<Library> own, Library? Function(Uri) libraryOf) {
+    var from = <Library>{for (final Uri uri in _imports(own)) ?libraryOf(uri)};
+    while (true) {
+      final Set<Library>? reached = _outlineClosure(from, libraryOf);
+      if (reached == null) return null;
+      from = {...reached};
+      for (final Library library in reached) {
+        for (final Reference reference in library.additionalExports) {
+          final TreeNode? declaring = reference.node?.parent;
+          if (declaring is! Library) return null;
+          if (libraryOf(declaring.importUri) case final Library exported) {
+            from.add(exported);
+          }
+        }
+      }
+      if (from.length == reached.length) return reached;
+    }
   }
 
   /// The URIs of the libraries each loaded outline library names. An outline
@@ -4670,6 +5582,15 @@ class Compiler {
     'PartOrphan',
   };
 
+  /// The codes of the front end's errors for a part that the library that lists
+  /// it cannot take: its `part of` names another library, or a part lists it.
+  static const _refusedPartCodes = {
+    'PartInPart',
+    'PartOfLibraryNameMismatch',
+    'PartOfUriMismatch',
+    'PartOfUseUri',
+  };
+
   /// The strict-layering violations of [own]: a `package:` import whose
   /// package is neither the target's own nor a direct dependency's, and an
   /// import or export of a refused `dart:` library.
@@ -4681,8 +5602,11 @@ class Compiler {
   Future<List<String>> _layering(
     Request r,
     List<Library> own,
-    FileSystem fileSystem,
-  ) async {
+    FileSystem fileSystem, {
+    Set<Library> reused = const {},
+    Map<Library, _LibraryUses>? previousUses,
+    Map<Library, List<String>>? outCond,
+  }) async {
     final lines = <String>{};
     final List<Library> sorted = own.toList()
       ..sort((a, b) => '${a.fileUri}'.compareTo('${b.fileUri}'));
@@ -4704,9 +5628,19 @@ class Compiler {
           kind: dependency.isExport ? 'export' : 'import',
         );
       }
-      final FileSystemEntity entity = fileSystem.entityForUri(library.fileUri);
-      if (!await entity.exists()) continue;
-      for (final String uri in _conditionalUris(await entity.readAsBytes())) {
+      List<String>? curis;
+      if (reused.contains(library) && previousUses != null) {
+        curis = previousUses[library]?.conditionalUris;
+      }
+      if (curis == null) {
+        final FileSystemEntity entity = fileSystem.entityForUri(
+          library.fileUri,
+        );
+        if (!await entity.exists()) continue;
+        curis = _conditionalUris(await entity.readAsBytes());
+      }
+      if (outCond != null) outCond[library] = curis;
+      for (final String uri in curis) {
         check(library, '${library.importUri.resolve(uri)}');
       }
     }
@@ -5080,6 +6014,26 @@ class Compiler {
       }
       await _writeFiles(files);
     }
+    if (r.texts case final String path) {
+      final texts = <Uri, Uint8List>{};
+      for (final file in <Uri>{
+        ...ownFiles,
+        // A flavour's own compile of this module may keep a library this one
+        // leaves out, and its kernel takes the text from here.
+        for (final _LeftOut library in leftOut.values) ...library.files,
+      }) {
+        Uint8List? text = component.uriToSource[file]?.source;
+        if (text == null || text.isEmpty) {
+          // Left out, or taken over from the module's last kernels (a seed),
+          // which hold no text: its file has not changed since.
+          final FileSystemEntity entity = fileSystem.entityForUri(file);
+          if (!await entity.exists()) continue;
+          text = await entity.readAsBytes();
+        }
+        if (text.isNotEmpty) texts[file] = text;
+      }
+      writeKernelTexts(path, texts);
+    }
     const json = JsonEncoder.withIndent('  ');
     File('$output/index.json').writeAsStringSync(
       '${json.convert({'version': bundled ? 2 : 1, 'sccs': kernels})}\n',
@@ -5158,7 +6112,8 @@ class Compiler {
     Map<String, Object?> carried = const {};
 
     try {
-      final Map<Library, String>? digests = r.libraryDigests == null
+      final bool records = _recordsExports(r);
+      final Map<Library, String>? digests = r.libraryDigests == null && !records
           ? null
           : _digestsOf(
               component,
@@ -5217,7 +6172,15 @@ class Compiler {
         carried = _writeClosure(closure, bytes, outline, named, carriedDirs!);
       }
       if (digests != null) {
-        await _writeLibraryDigests(r, own, digests, leftOut);
+        if (records) {
+          try {
+            _exports = _exportsOf(r, own, digests, leftOut);
+          } on StateError {
+            // An export nothing binds: a dependant counts as using the whole.
+          }
+        } else {
+          await _writeLibraryDigests(r, own, digests, leftOut);
+        }
       }
     } finally {
       for (final void Function() undo in restore) {
@@ -5374,6 +6337,39 @@ Future<void> _writeLibraryDigests(
   await _writeFiles(files);
 }
 
+/// Whether the record of the environment or a fix-up's marker says what the
+/// module of [r] gives its dependants: no library digests of it do.
+bool _recordsExports(Request r) =>
+    (r.envRecord != null || r.fixupOf != null) &&
+    r.libraryDigests == null &&
+    !r.entry;
+
+/// What [_writeLibraryDigests] would write for the module, as few digests.
+ModuleExports _exportsOf(
+  Request r,
+  List<Library> own,
+  Map<Library, String> digests,
+  Map<Uri, _LeftOut> leftOut,
+) {
+  final other = <String>{
+    for (final _LeftOut library in leftOut.values)
+      for (final Uri file in library.files)
+        'left out\t${_canonicalKey(file, r)}\t${library.reason}',
+    for (final Library library in own) ...[
+      for (final ExportedName entry in exportedNames(library))
+        '${entry.name}\t${entry.kind}\t${entry.declaring}\t'
+            '${library.importUri}',
+      for (final String extension in exportedExtensions(library))
+        '$extension\t${library.importUri}',
+    ],
+  };
+  return {
+    for (final Library library in own)
+      '${library.importUri}': digests[library]!,
+    otherExports: _hex(sha256Of(utf8.encode(_lines(other)))),
+  };
+}
+
 /// Puts the kernels [bytesOf] (one per entry of [kernels], in order) into
 /// bundles of [size] consecutive kernels, `[output]/k<n>.bin` in
 /// [files], and says in each entry of [kernels] where its kernel is: the
@@ -5446,10 +6442,10 @@ String _lines(Set<String> lines) =>
 String _hex(List<int> bytes) =>
     bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-List<int> _unhex(String hex) => [
+Uint8List _unhex(String hex) => Uint8List.fromList([
   for (var i = 0; i < hex.length; i += 2)
     int.parse(hex.substring(i, i + 2), radix: 16),
-];
+]);
 
 /// Collects, over the trees it visits, the library of the class of each
 /// instance constant, nested ones included, and of every class in that
@@ -6041,6 +7037,13 @@ Uint8List _serializeGroup(
 /// coverage constructors, without pinning [Source] text or AST nodes.
 typedef _SourceEntry = ({Uri uri, Uint8List? source, Uint8List? coverage});
 
+/// Cached SHA-256 digest of a textless [Source] keyed by its `lineStarts`
+/// object; outdated when `source` is non-empty, `importUri`/`fileUri` differ,
+/// or `lineStarts` is replaced or mutated in place.
+typedef _CachedLineDigest = ({Uri? importUri, Uri? fileUri, Uint8List digest});
+
+final Expando<_CachedLineDigest> _emptySourceDigestCache = Expando();
+
 /// Computes and caches compact digests for [Source] entries during one write
 /// pass so [_Kept] retains hashes instead of raw [Source] buffers and AST
 /// references.
@@ -6054,10 +7057,20 @@ class _SourceFingerprinter {
     if (s == null) return null;
     final Uint8List? cached = _sources[s];
     if (cached != null) return cached;
+    final List<int>? starts = s.lineStarts;
+    final bool cacheable =
+        s.source.isEmpty && starts != null && starts.isNotEmpty;
+    if (cacheable) {
+      final _CachedLineDigest? hit = _emptySourceDigestCache[starts];
+      if (hit != null &&
+          hit.importUri == s.importUri &&
+          hit.fileUri == s.fileUri) {
+        return _sources[s] = hit.digest;
+      }
+    }
     final b = BytesBuilder(copy: false);
     _addUri(b, s.importUri);
     _addUri(b, s.fileUri);
-    final List<int>? starts = s.lineStarts;
     if (starts == null || starts.isEmpty) {
       b.addByte(0);
     } else {
@@ -6070,7 +7083,15 @@ class _SourceFingerprinter {
       b.add(data.buffer.asUint8List());
     }
     b.add(s.source);
-    return _sources[s] = sha256Of(b.takeBytes());
+    final Uint8List digest = sha256Of(b.takeBytes());
+    if (cacheable) {
+      _emptySourceDigestCache[starts] = (
+        importUri: s.importUri,
+        fileUri: s.fileUri,
+        digest: digest,
+      );
+    }
+    return _sources[s] = digest;
   }
 
   /// Returns a SHA-256 digest of [s]'s constant coverage constructors in
@@ -6352,17 +7373,22 @@ int? _moduleBudgetFromEnvironment() {
 }
 
 Future<void> main(List<String> argv) async {
+  // Compared with the times of files, never written to an output.
+  // ignore: no_wall_clock_in_actions
+  final started = DateTime.now();
   int? maxRssMb;
   int? evictOthersAboveMb;
+  int? keptRssCapMb;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
+  var keepLargeFromFirst = false;
   int? moduleBudgetMb = _moduleBudgetFromEnvironment();
   int moduleKbPerSource = Compiler.defaultModuleKbPerSource;
   int bundleMinKernels = _defaultBundleMinKernels;
   int bundleKernels = _defaultBundleKernels;
   int groupFromBytes = Compiler.defaultGroupFromMb << 20;
-  int groupKeptFromBytes = Compiler.defaultGroupKeptFromMb << 20;
   int groupBytes = Compiler.defaultGroupKb << 10;
+  int freeOldStateFromBytes = Compiler.defaultFreeOldStateFromMb << 20;
   var persistent = false;
   var depEditSeed = false;
   var verifyDepEdit = false;
@@ -6389,14 +7415,22 @@ Future<void> main(List<String> argv) async {
     } else if (arg.startsWith('--evict-others-above-mb=')) {
       // The last one wins: a `--worker_extra_flag` comes after the rules'.
       evictOthersAboveMb = _megabytes(arg);
+    } else if (arg.startsWith('--kept-rss-cap-mb=')) {
+      keptRssCapMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-module-min-sources=')) {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-edited-min-sources=')) {
       keepEditedMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
+    } else if (arg == '--keep-large-from-first') {
+      keepLargeFromFirst = true;
     } else if (arg.startsWith('--module-budget-mb=')) {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--group-from-mb=')) {
-      groupFromBytes = groupKeptFromBytes =
+      groupFromBytes =
+          (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
+              .ceil();
+    } else if (arg.startsWith('--free-old-state-from-mb=')) {
+      freeOldStateFromBytes =
           (double.parse(arg.substring(arg.indexOf('=') + 1)) * (1 << 20))
               .ceil();
     } else if (arg.startsWith('--group-kb=')) {
@@ -6429,11 +7463,23 @@ Future<void> main(List<String> argv) async {
       rest.add(arg);
     }
   }
+  // The rules give each limit once, and what a build sets comes after it.
+  bool setsLower(String flag, int? megabytes) =>
+      megabytes != null &&
+      megabytes < Compiler.defaultKeptRssCapMb &&
+      args.where((arg) => arg.startsWith('$flag=')).length > 1;
+  keptRssCapMb ??=
+      keepModuleMinSources > 0 ||
+          setsLower('--max-rss-mb', maxRssMb) ||
+          setsLower('--evict-others-above-mb', evictOthersAboveMb)
+      ? 0
+      : Compiler.defaultKeptRssCapMb;
   final compiler = Compiler(
     persistent: persistent,
     startFlags: args,
     maxRssMb: maxRssMb,
     evictOthersAboveMb: evictOthersAboveMb,
+    keptRssCapMb: keptRssCapMb,
     timing: timing,
     depEditSeed: depEditSeed,
     verifyDepEdit: verifyDepEdit,
@@ -6441,13 +7487,14 @@ Future<void> main(List<String> argv) async {
     depEditClosurePercent: depEditClosurePercent,
     keepModuleMinSources: keepModuleMinSources,
     keepEditedMinSources: keepEditedMinSources,
+    keepLargeFromFirst: keepLargeFromFirst,
     moduleBudgetMb: moduleBudgetMb,
     moduleKbPerSource: moduleKbPerSource,
     bundleMinKernels: bundleMinKernels,
     bundleKernels: bundleKernels,
     groupFromBytes: groupFromBytes,
-    groupKeptFromBytes: groupKeptFromBytes,
     groupBytes: groupBytes,
+    freeOldStateFromBytes: freeOldStateFromBytes,
   );
   if (persistent) {
     await serveWorker(
@@ -6457,7 +7504,8 @@ Future<void> main(List<String> argv) async {
       onIdle: () {
         compactHeap(report: timing);
       },
-      handle: (Uint8List frame, _) async {
+      started: started,
+      handle: (Uint8List frame, _, DateTime arrival) async {
         final request = WorkerRequest.read(frame);
         final log = StringBuffer();
         try {
@@ -6465,6 +7513,7 @@ Future<void> main(List<String> argv) async {
             request.arguments,
             request.inputs,
             log,
+            arrival: arrival,
           );
           return (exitCode: code, output: log.toString());
         } finally {
@@ -6494,9 +7543,10 @@ Future<void> main(List<String> argv) async {
 typedef _Listed = ({Map<String, String> kinds, int shards});
 
 /// What a module used of a dependency module whose library digests are
-/// inputs: the key of each library (null when not known) and the shard of
-/// each name it looks up (null when every shard counts).
-typedef _Used = ({Set<String>? keys, Set<int>? shards});
+/// inputs, or are recorded: the key of each library (null when not known),
+/// those of them it only exports, and the shard of each name it looks up
+/// (null when every shard counts).
+typedef _Used = ({Set<String>? keys, Set<String> exported, Set<int>? shards});
 
 /// How a request is compiled: on a state of the module's own when the worker
 /// keeps the module ([auto]), or on the state every module of its target and
@@ -6588,6 +7638,7 @@ class _ModuleState {
     this.written,
     this.uses,
     this.env, {
+    this.stateKey = '',
     this.ownKey = '',
     this.leftOut = const {},
     this.stripped = const {},
@@ -6607,6 +7658,9 @@ class _ModuleState {
   /// What the module's compile depends on but its own sources, and which they
   /// are.
   final String key;
+
+  /// The [Request.stateKey] of the module's compiles.
+  final String stateKey;
 
   /// [key] without the dependency outlines, with the list of sources (see
   /// [_ownKey]).
@@ -6677,6 +7731,10 @@ class _LibraryUses {
   _ConstantClasses? classes;
   bool scanned = false;
   LookedUp? names;
+
+  /// What its conditional imports and exports name, for as long as the front
+  /// end reuses the library's node: a changed file gets a new one.
+  List<String>? conditionalUris;
 }
 
 /// Adds to [component]'s metadata what [previous] holds for the nodes of
@@ -6770,6 +7828,7 @@ String _moduleKey(
     ..write('\u0000');
   // What a test says of the worker's memory is not an input of the compile.
   for (var i = 0; i < r.arguments.length; i++) {
+    if (r.arguments[i] == '--drop-written-for-test') continue;
     if (r.arguments[i] == '--rss-mb-for-test' ||
         _sourceListOptions.contains(r.arguments[i])) {
       i++;
@@ -6803,6 +7862,7 @@ String _ownKey(Request r, List<int> platformDigest, List<int> packagesDigest) {
     ..write(value)
     ..write('\u0000');
   for (var i = 0; i < r.arguments.length; i++) {
+    if (r.arguments[i] == '--drop-written-for-test') continue;
     if (r.arguments[i] == '--rss-mb-for-test') {
       i++;
       continue;

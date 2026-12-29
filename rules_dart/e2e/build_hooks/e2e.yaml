@@ -2,8 +2,14 @@ schema: mivr-e2e-spec/1
 commands:
   # Build hooks run through the SDK's hook runner on Linux, Windows and macOS.
   - name: test
+    os: [linux, macos]
     run: bazel test --test_output=errors //...
     min_tests_executed: 3
+  # The other tests look for a runfiles tree, which Windows does not have (#1590).
+  - name: test_windows
+    os: [windows]
+    run: bazel test --test_output=errors //:hooks_test
+    min_tests_executed: 1
   # A hook's Apple library: the same bytes from two runs, an `@rpath` install
   # name, and the app's lowest macOS.
   - name: apple_library
@@ -36,6 +42,7 @@ commands:
     os: [macos]
     run: bazel build //:too_new_default
   # On macOS sqlite3 keeps its Bazel replacement, which has no hook to refuse.
+  # On Windows the refusal is a proxy (hook_network.dart), not a sandbox.
   - name: download_refused
     os: [linux, windows]
     run: bazel build //download:refused
@@ -45,3 +52,31 @@ commands:
         - "The build hook of package:sqlite3 tried to download at build time."
         - "`hooks: user_defines: sqlite3:`"
         - 'list "sqlite3" in `hook_network`'
+  # The listed hook downloads: the proxy is for the others only.
+  - name: download_allowed
+    os: [windows]
+    run: bazel build //download:allowed
+  # A listed hook downloads through the user's proxy, another one never sees it.
+  - name: listed_hook_uses_proxy
+    run: bazel build --action_env=http_proxy=http://127.0.0.1:18906 //proxy:listed
+  - name: unlisted_hook_gets_no_proxy
+    run: bazel build --action_env=http_proxy=http://127.0.0.1:18906 //proxy:unlisted
+    expect:
+      non_zero: true
+      output_contains:
+        - "The proxy saw []."
+        - "The build hook of package:proxied tried to download at build time."
+  # A failure without Dart's words for a download names the way out as well: the
+  # hook may have used `curl`. Last, because it edits the staged workspace.
+  - name: other_failure_names_hook_network
+    os: [linux, windows]
+    replace_in_files:
+      native_add/hook/build.dart:
+        - find: "sources: ['src/native_add.c']"
+          replace: "sources: ['src/missing.c']"
+    run: bazel build //:hooks_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "The build hook of package:native_add failed (log above)."
+        - 'If the hook downloads something, list "native_add" in `hook_network`'

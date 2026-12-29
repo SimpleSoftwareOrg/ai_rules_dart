@@ -95,6 +95,7 @@ load(
 load(
     "//flutter/private:ios_sim_debug.bzl",
     _flutter_drive_test = "flutter_drive_test",
+    _flutter_ios_device_debug_app = "flutter_ios_device_debug_app",
     _flutter_ios_simulator_debug_app = "flutter_ios_simulator_debug_app",
     _ios_sim_debug_app = "ios_sim_debug_app",
 )
@@ -157,13 +158,15 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None
     - `App.xcframework` with exactly two slices, `ios-arm64/App.framework` and
       `ios-arm64_x86_64-simulator/App.framework`. Both carry an AOT snapshot;
       the simulator slice is universal arm64 + x86_64.
-    - `Flutter.xcframework`, built from the pinned iOS engine the rules already
-      select for the configuration. Its files are symlinks to that engine, not
-      copies.
+    - `Flutter.xcframework`, the pinned release iOS engine. Its files are
+      symlinks to that engine, not copies.
     - `FlutterPluginRegistrant.xcframework`, a dynamic framework linked from
       the application's generated `GeneratedPluginRegistrant.swift`.
     - One `<Plugin>.xcframework` per native iOS plugin in the application's
       transitive graph, named after the plugin's pub package.
+
+    The set is a release build whatever `-c` and
+    `--@rules_flutter//flutter:profile` say.
 
     The layout and every `Info.plist` are written by the rule, so no
     `xcodebuild -create-xcframework` runs. Drag the xcframework directories
@@ -213,6 +216,10 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None
 # for the `-c dbg`-only variant.
 # rule_test_coverage: no-actions
 flutter_ios_simulator_debug_app = _flutter_ios_simulator_debug_app
+
+# The same for an iPhone or iPad (`--ios_multi_cpus=arm64`), for `flutter_dev`. Experimental.
+# rule_test_coverage: no-actions
+flutter_ios_device_debug_app = _flutter_ios_device_debug_app
 
 # rule_test_coverage: no-actions
 ios_sim_debug_app = _ios_sim_debug_app
@@ -556,8 +563,8 @@ def flutter_ios_simulator_build(name, targets, **kwargs):
 def flutter_ios_simulator_build_test(name, targets, **kwargs):
     """A build test of iOS simulator apps, built with `-c dbg`.
 
-    A plain `build_test` of a simulator app fails under a default
-    `bazel test //...`, because the app is refused outside debug mode. See
+    A plain `build_test` of a simulator app fails under
+    `bazel test -c opt //...`, because the app is refused outside debug mode. See
     `flutter_ios_simulator_build`.
 
     Args:

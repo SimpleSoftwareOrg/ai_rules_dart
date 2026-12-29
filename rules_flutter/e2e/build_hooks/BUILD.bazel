@@ -118,7 +118,6 @@ flutter_android_apk_test(
         "lib/x86_64/libnative_link.so",
         "lib/x86_64/libsqlite3.so",
     ],
-    target_compatible_with = ["@platforms//os:linux"],
 )
 
 build_test(

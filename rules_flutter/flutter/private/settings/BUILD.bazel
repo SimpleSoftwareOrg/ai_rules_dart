@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load(":xcode_installed.bzl", "xcode_installed")
 
 # True in the configuration of an iOS app that takes its CocoaPods plugins from a pinned model
 # (`apple_model.json`). `flutter_ios_app` sets it, by a transition, for the Dart graph of such an
@@ -23,16 +24,33 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# True in the configuration debug kernel modules compile in: the `module_deps` edge of a debug
-# `flutter_application` and of a tracked `flutter_test` (`app_modules_transition`,
-# `test_modules_transition`), both in `fastbuild`. `flutter_app_kernel_module_aspect` compiles modules
-# under it or in `-c dbg`, so a `fastbuild` (release) application registers none. Nobody sets it on a
-# command line.
+# False on both dependency edges of a profile or release `flutter_application` (`app_modules_transition`,
+# `app_deps_transition`) and on the one of such a Linux `flutter_integration_test` (`debug_modules_transition`),
+# which compile no module. True everywhere else, so that the configuration of a plain `bazel test` is the one a debug
+# `flutter_application` and a tracked `flutter_test` compile their modules in. `flutter_app_kernel_module_aspect` reads it. Nobody sets it on a command line.
 bool_flag(
     name = "debug_modules",
+    build_setting_default = True,
+    scope = "target",
+    visibility = ["//flutter:__subpackages__"],
+)
+
+# Whether `flutter_ios_simulator_debug_app` or `flutter_ios_device_debug_app` set `--ios_multi_cpus` to another value than
+# the command line's. The edge on which the app's debug modules compile then empties it, so that they are those of a plain `bazel test`
+# (`ios_multi_cpus_of_tests` in `build_mode.bzl`).
+bool_flag(
+    name = "ios_multi_cpus_replaced",
     build_setting_default = False,
     scope = "target",
     visibility = ["//flutter:__subpackages__"],
+)
+
+# On for the `flutter_test` targets that set no `track_widget_creation`: the `select()` that the rule writes for them,
+# in the user's package.
+config_setting(
+    name = "tests_track_widget_creation",
+    flag_values = {"//flutter:test_track_widget_creation": "true"},
+    visibility = ["//visibility:public"],
 )
 
 config_setting(
@@ -46,6 +64,25 @@ config_setting(
     constraint_values = ["@platforms//os:ios"],
     flag_values = {":plugins_from_model": "true"},
     visibility = ["//visibility:public"],
+)
+
+# A Mac without Xcode builds for Android, the web and Linux, and runs tests, but no Swift: rules_swift's
+# toolchain fails the analysis of every target that needs it. There a plugin package of a `flutter.pub` hub
+# contributes no macOS library, so that what only analyses the plugin does not fail. A macOS application
+# needs Xcode itself.
+config_setting(
+    name = "macos_without_xcode",
+    constraint_values = ["@platforms//os:macos"],
+    flag_values = {":xcode_installed": "false"},
+    visibility = ["//visibility:public"],
+)
+
+xcode_installed(name = "xcode_installed")
+
+bzl_library(
+    name = "xcode_installed_bzl",
+    srcs = ["xcode_installed.bzl"],
+    visibility = ["//flutter:__subpackages__"],
 )
 
 bzl_library(

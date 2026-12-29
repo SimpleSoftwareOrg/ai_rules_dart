@@ -57,12 +57,15 @@ load(
     "app_main_package_uri",
     "app_scheme_location",
     "app_scheme_rel_path",
+    "fail_conflicting_inputs",
     "package_lib_prefix",
     "synthesize_app_package",
 )
+load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load(
     "//flutter/private:flutter_defines_files.bzl",
     "defines_transition",
+    "effective_flavor",
     "entry_dart_env",
     "module_dart_env",
     "sdk_dart_defines",
@@ -94,16 +97,19 @@ FlutterKernelModuleInfo = provider(
         "recipes": "An application's debug modules only: a postorder depset of the closure's module recipes, " +
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
         "recipe_id": "The id of this target's recipe in `recipes`, or None.",
-        "root_anchors": "list[File]: for a header-only module (`koutline == None`), at most one outline `File` per distinct `root.path` forwarded from its direct dependencies; empty for compiled modules (whose own `koutline` is their anchor).",
+        "root_anchors": "list[File]: one outline `File` for each output folder of the closure that is not the one of this module's own `koutline`; for a header-only module (`koutline == None`) for each folder. Empty for a compiled module whose closure lies in one folder.",
+        "transitive_source_texts": "depset[File]: the source texts of the closure's modules (`kernel_link_action`'s `texts`); empty when they hold none or carry their own.",
+        "dep_part": "struct or None: The shared part (`part` or `dep_part`) with the most sources among this library's direct dependencies built in the same configuration. None when both `//flutter:flutter_test_part` and `@rules_dart//dart:shared_test_part` are off, on Windows, for `package:test` or a `package:flutter_test` base package, or when no direct dependency has one in this configuration. Optional: read with `getattr(..., None)`.",
     },
 )
 
 def module_deps_of(ctx):
     """The dependency Targets a program's debug modules come from.
 
-    `flutter_application` and `flutter_test` compile their modules on
+    `flutter_application` and a tracked `flutter_test` compile their modules on
     `module_deps`, `deps` on the edge of `app_modules_transition` or
-    `test_modules_transition`; every other program on `deps`.
+    `test_modules_transition`; an untracked `flutter_test` on
+    `untracked_module_deps`; every other program on `deps`.
 
     Args:
       ctx: The rule context.
@@ -111,7 +117,8 @@ def module_deps_of(ctx):
     Returns:
       The list of Targets.
     """
-    return getattr(ctx.attr, "module_deps", None) or ctx.attr.deps
+    deps = getattr(ctx.attr, "module_deps", None) or getattr(ctx.attr, "untracked_module_deps", None) or ctx.attr.deps
+    return deps[0][ModuleEdgeInfo].deps if deps and ModuleEdgeInfo in deps[0] else deps
 
 # The debug build's constant registrant URI: `package:flutter/src/dart_plugin_registrant.dart` reads it,
 # and only a program with a registrant imports that library, so the SDK `flutter` module always carries it.
@@ -125,13 +132,25 @@ MODULAR_KERNEL_ATTRS = _DART_MODULAR_KERNEL_ATTRS | {
     ),
 }
 
-# The `track_widget_creation` value of `flutter_application` and `flutter_test`, as an aspect parameter: with True
-# every module of the closure compiles with `--track-widget-creation`.
+# Whether every module of the closure compiles with `--track-widget-creation`, as an aspect parameter: Bazel reads it
+# from the attribute of the same name of the rule, and takes no `select()` there. An attribute of its own, so that a
+# `flutter_test` that follows `//flutter:test_track_widget_creation` need not claim a `track_widget_creation`.
 TRACK_WIDGET_CREATION_FLAG = "--track-widget-creation"
-_TRACK_ATTR = {"track_widget_creation": attr.bool(doc = "Whether the target tracks widget creation.", default = False)}
+_TRACK_ATTR = {"tracks_modules": attr.bool(doc = "Whether the modules track widget creation.", default = False)}
+
+# The same attribute for the rules whose `track_widget_creation` says it (their initializers set it).
+TRACKS_MODULES_ATTR = attr.bool(
+    doc = "Set to `track_widget_creation` by the rule; leave it unset. The parameter of the module aspect.",
+    default = True,
+)
+
+ModuleEdgeInfo = provider(
+    doc = "What the module aspects say of a `flutter_test_deps` target: the dependencies it stands for.",
+    fields = {"deps": "list[Target]: its `deps`, with the providers of the aspect."},
+)
 _DEBUG_MODULES_ATTR = {
     "_debug_modules": attr.label(
-        doc = "The private debug_modules setting: true in the configuration debug modules compile in.",
+        doc = "The private debug_modules setting: false on the edges of an application that compiles no module.",
         default = Label("//flutter/private/settings:debug_modules"),
         providers = [BuildSettingInfo],
     ),
@@ -147,7 +166,7 @@ _EMBED_SOURCES_ATTR = {
 def _no_flutter_kernel_module(reason = None):
     """The provider of a target that compiles no module, saying why (`DartKernelInfo.not_modular`)."""
     empty = no_kernel_module(reason)
-    return [FlutterKernelModuleInfo(kernel_info = empty, test_snapshot = None, registrant_twins = None, root_anchors = [])]
+    return [FlutterKernelModuleInfo(kernel_info = empty, test_snapshot = None, registrant_twins = None, root_anchors = [], dep_part = None)]
 
 def _own_package_record(info):
     """Returns the `DartPackageInfo` for the package a `DartInfo` itself owns.
@@ -274,7 +293,7 @@ def _note_module_input(ctx, seen, f):
         seen[rel] = f
         return
     if not prev.is_source and not f.is_source:
-        fail("%s: conflicting generated inputs at %s: %s and %s" % (ctx.label, rel, prev.path, f.path))
+        fail_conflicting_inputs(ctx, rel, prev, f)
     if prev.is_source and not f.is_source:
         seen[rel] = f
 
@@ -330,6 +349,10 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
     compiler writes the config from `--record` arguments, expanded from the
     depset when the action runs). `records` is that pair, or None.
     """
+
+    # Every file, before the dedup below keeps one per URI: `_module_roots` refuses two generated ones at one path.
+    # An entry point a dependency module defines has no file here.
+    read = [s.file for s in sources if s.file != None]
     sources = _dedup_module_sources(sources)
     package_config = ctx.actions.declare_file(output.basename + ".package_config.json", sibling = output)
     records = packages if type(packages) == "tuple" else None
@@ -339,8 +362,6 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
             content = kernel_package_config(packages, scheme = scheme),
         )
 
-    # An entry point a dependency module defines has no file here.
-    read = [s.file for s in sources if s.file != None]
     if extra_inputs != None:
         # lint-allow: depset-flatten terminal: an entry's cross-package sources (empty unless a package is split), once per program
         read = read + extra_inputs.to_list()
@@ -432,6 +453,8 @@ def _kernel_module_source_args(args, module, excluded, unused_inputs_list, optio
             args.add("--write-closure")
 
     args.add("--excluded-output", excluded)
+    if getattr(module, "texts", None) != None:
+        args.add("--output-texts", module.texts)
     if unused_inputs_list != None:
         args.add("--unused-inputs-list", unused_inputs_list)
     add_library_digest_args(
@@ -557,8 +580,9 @@ def closed_dep_static_outlines(dep_kernels):
 
 _SHARED_TEST_PART_MIN = 64
 
-# The packages in `package:flutter_test`'s seeded base dill (`flutter_test.flutter_base.keys`).
-# Verified against the real built `flutter_test.flutter_base.keys` by the e2e test.
+# The targets in `package:flutter_test`'s seeded base dill (`flutter_test.flutter_base.keys`), by name. A package that
+# is several targets is there with each of them: `flutter_app_env` is a part of `package:flutter`.
+# `shared_test_part_test` checks that part, and `e2e/shared_test_part` the whole list against the built keys.
 _FLUTTER_TEST_BASE_PACKAGES = {
     "async": True,
     "boolean_selector": True,
@@ -567,6 +591,7 @@ _FLUTTER_TEST_BASE_PACKAGES = {
     "collection": True,
     "fake_async": True,
     "flutter": True,
+    "flutter_app_env": True,
     "flutter_test": True,
     "leak_tracker": True,
     "leak_tracker_flutter_testing": True,
@@ -586,31 +611,57 @@ _FLUTTER_TEST_BASE_PACKAGES = {
 }
 
 def _shared_test_part_enabled(ctx):
-    """Whether `//dart:shared_test_part` is present and enabled (False on older rules_dart)."""
-    flag = getattr(ctx.attr, "_shared_test_part", None)
-    return flag != None and flag[BuildSettingInfo].value
+    """Whether `//flutter:flutter_test_part` or `@rules_dart//dart:shared_test_part` is enabled."""
+    flutter_flag = getattr(ctx.attr, "_flutter_test_part", None)
+    dart_flag = getattr(ctx.attr, "_shared_test_part", None)
+    return (flutter_flag != None and flutter_flag[BuildSettingInfo].value) or (
+        dart_flag != None and dart_flag[BuildSettingInfo].value
+    )
 
 def _is_windows_target(ctx):
     windows = getattr(ctx.attr, "_windows_constraint", None)
     return windows != None and ctx.target_platform_has_constraint(windows[platform_common.ConstraintValueInfo])
 
-def _shared_test_part(ctx, dep_kernels):
-    """The shared part of the direct dependency with the most own sources in `ctx`'s configuration."""
+def _no_shared_part_package(package_name):
+    """Whether `package_name` neither creates nor passes on a shared test part."""
+    return package_name == "test" or package_name in _FLUTTER_TEST_BASE_PACKAGES
+
+def _best_part(ctx, dep_infos, fields):
+    best = None
+    for info in dep_infos:
+        for field in fields:
+            part = getattr(info, "dep_part", None) if field == "dep_part" else getattr(info.kernel_info, "part", None)
+            if part == None:
+                continue
+
+            # Never use a part from another configuration: under path mapping both
+            # have one path and the wrong one would be used silently.
+            if part.dill.root.path != ctx.bin_dir.path:
+                continue
+            if best == None or part.src_count > best.src_count:
+                best = part
+    return best
+
+def _best_dep_part(ctx, dep_infos):
+    """The shared part with the most sources among direct deps' `kernel_info.part` and `dep_part` in `ctx`'s configuration."""
     if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
         return None
-    best = None
-    for k in dep_kernels:
-        part = getattr(k, "part", None)
-        if part == None:
-            continue
+    return _best_part(ctx, dep_infos, ("part", "dep_part"))
 
-        # Never use a part from another configuration: under path mapping both
-        # have one path and the wrong one would be used silently.
-        if part.dill.root.path != ctx.bin_dir.path:
-            continue
-        if best == None or part.src_count > best.src_count:
-            best = part
-    return best
+def _shared_test_part(ctx, dep_infos):
+    """The shared part for a test in `ctx`'s configuration: best direct `kernel_info.part`, or best `dep_part` when none."""
+    if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
+        return None
+    texts = getattr(ctx.attr, "_embed_test_sources", None)
+    if texts != None and texts[BuildSettingInfo].value and _closure_texts(dep_infos):
+        return None  # a part holds no source text: a test or group that asks for it keeps its whole program
+    direct = _best_part(ctx, dep_infos, ("part",))
+    if direct != None:
+        return direct
+    return _best_part(ctx, dep_infos, ("dep_part",))
+
+best_dep_part = _best_dep_part
+shared_test_part = _shared_test_part
 
 def _closed_outline_fields(outline_inputs, static_outlines = None):
     """The `DartKernelInfo` fields for closed outlines: only a closed module sets them, as rules_dart older than 0.43.0 has none."""
@@ -715,7 +766,8 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     supports_closure_file = getattr(tools, "closure_file", True)
     supports_closure_defines = supports_closure_file and getattr(tools, "closure_defines", False)
     closure_file = None
-    closure_relative = supports_closure_file and getattr(tools, "closure_relative", False)
+    closure_root_files = getattr(module, "closure_root_files", ())
+    closure_relative = supports_closure_file and getattr(tools, "closure_relative", False) and _short_names_are_exact(closure_root_files)
     if supports_closure_file and records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
         if supports_closure_defines:
             closure_file = write_closure_file(
@@ -760,7 +812,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         unused_inputs_list = unused_inputs_list,
         options = options,
         closure_file = closure_file,
-        closure_root = _closure_root_files(closure_file, getattr(module, "closure_root_files", ())) if (closure_file != None and closure_relative) else None,
+        closure_root = _closure_root_files(closure_file, closure_root_files) if (closure_file != None and closure_relative) else None,
     )
     env_record = getattr(module, "env_record", None)
     if env_record != None:
@@ -810,16 +862,20 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         tools = [tools.dartaotruntime, tools.module_compiler],
         outputs = [module.output, excluded] + config_outputs + _optional_kernel_outputs(module, unused_inputs_list) +
                   ([env_record] if env_record != None else []) + ([fixup.marker] if fixup != None else []) +
-                  ([pack_output] if pack_output != None else []),
+                  ([pack_output] if pack_output != None else []) +
+                  ([module.texts] if getattr(module, "texts", None) != None else []),
         unused_inputs_list = unused_inputs_list,
         mnemonic = mnemonic,
         progress_message = "Compiling Dart kernel module %s" % module.output.short_path,
         env = writable_home_env(tools.dartaotruntime),
         execution_requirements = {} if _is_manual(ctx) else {
+            # lint-allow: worker-table these are the workers of rules_dart
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+        } | ({} if closure_file != None and not closure_relative else {
+            # Not where the closure file holds whole paths: Bazel maps no path inside a file.
             "supports-path-mapping": "1",
-        },
+        }),
         toolchain = None,
     )
     return excluded
@@ -1008,6 +1064,21 @@ def _without_base_kmods(dep_closure, base_dill, base_keys, base_kmods):
 def _recipe_id(ctx):
     return str(ctx.label)
 
+def is_whole_flutter(ctx):
+    """Whether a target is the SDK's `package:flutter` with the libraries that read an app's flavor or version in it.
+
+    Args:
+        ctx: The aspect context.
+
+    Returns:
+        A bool.
+    """
+    if not ctx.label.repo_name or ctx.label.name != "flutter" or getattr(ctx.rule.attr, "package_name", "") != "flutter":
+        return False
+    if getattr(ctx.rule.attr, "package_part", None) != None:
+        return False
+    return any([key in ["*"] + APP_ENV_KEYS for key in getattr(ctx.rule.attr, "env_keys", [])])
+
 def _recipes(ctx, dep_recipes, compiled):
     """The closure's recipes with this target's (`flavour_module_kernels`), or None outside an application's modules.
 
@@ -1025,6 +1096,7 @@ def _recipes(ctx, dep_recipes, compiled):
         dep_ids = tuple(dep_recipes.ids),
         tools = compiled.tools if compiled else None,
         part = compiled.part if compiled else None,
+        whole_flutter = is_whole_flutter(ctx),
     )
     return depset(order = "postorder", direct = [node], transitive = dep_recipes.closure)
 
@@ -1038,6 +1110,7 @@ def _header_only_module_info(closures, base):
         base: struct with the base dill triple seeded by deps: `base_dill`,
             `base_keys` and `base_kmods`.
     """
+    extra_fields = _closed_outline_fields(closures.dep_outline_inputs, closures.dep_static_outlines)
     return [
         FlutterKernelModuleInfo(
             kernel_info = DartKernelInfo(
@@ -1054,7 +1127,7 @@ def _header_only_module_info(closures, base):
                 base_keys = base.base_keys,
                 base_kmods = base.base_kmods,
                 unseeded_base_kmods = depset(),
-                **_closed_outline_fields(closures.dep_outline_inputs, closures.dep_static_outlines)
+                **extra_fields
             ),
             flutter_tracked = closures.flutter_tracked,
             test_snapshot = base.test_snapshot,
@@ -1062,6 +1135,8 @@ def _header_only_module_info(closures, base):
             recipes = _recipes(closures.ctx, closures.recipes, None),
             recipe_id = _recipe_id(closures.ctx) if closures.recipes != None else None,
             root_anchors = getattr(closures, "root_anchors", []),
+            dep_part = getattr(closures, "dep_part", None),
+            transitive_source_texts = closures.texts,
         ),
     ]
 
@@ -1129,14 +1204,16 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         target_label = target_label,
     )
 
-def module_pack_use(package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
+def module_pack_use(target_name, package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
     """Whether a module compile takes a pack of prebuilt modules, or writes one.
 
-    A pack holds `package:flutter` without widget creation tracking, as a lock of an external repository gives
-    it. The module compiler finds no match without a worker, or for an application's module, which records
-    its environment.
+    A pack holds the target `flutter` of `package:flutter` without widget creation tracking, as a lock of an
+    external repository gives it. It does not hold `flutter_app_env`, the few libraries that read an app's flavor or
+    version, so that one does not ask. The module compiler finds no match without a worker, or for an application's
+    module, which records its environment.
 
     Args:
+        target_name: The name of the module's target.
         package_name: The module's `package:` name.
         workspace_name: The repository of the module's target, empty for the main one.
         tracked: Whether the module tracks widget creation.
@@ -1149,10 +1226,26 @@ def module_pack_use(package_name, workspace_name, tracked, record_env, worker, t
     Returns:
         struct(pack, write): the pack to name (File or None), and whether to write one.
     """
-    eligible = (package_name == "flutter" and bool(workspace_name) and not tracked and not record_env and
-                worker and getattr(tools, "prebuilt_module", False))
+    eligible = (target_name == "flutter" and package_name == "flutter" and bool(workspace_name) and not tracked and
+                not record_env and worker and getattr(tools, "prebuilt_module", False))
     write = eligible and pack_output
     return struct(pack = pack if eligible and not write else None, write = write)
+
+def module_text_use(embed_sources, tools):
+    """Where the source text of an application's module goes.
+
+    The text stays out of the kernels, so only a program that asks for it at its link loads it. A module compiler
+    that cannot write it to a file of its own embeds it.
+
+    Args:
+        embed_sources: Whether the program carries the text (`//flutter:embed_sources`).
+        tools: The kernel tools struct.
+
+    Returns:
+        struct(embed, apart): whether the compile embeds the text, and whether it writes it to its own file.
+    """
+    apart = getattr(tools, "texts", False)
+    return struct(embed = embed_sources and not apart, apart = embed_sources and apart)
 
 def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     """Compile the target's own sources into the debug `.flutter.kmod` directory.
@@ -1167,9 +1260,11 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             `upstream_excluded`, `frontend_flags` and `dep_library_digests`.
 
     Returns:
-        `(kmod, koutline, excluded, library_digests, part)`. `part` is the
-        compile's recipe for the application's per-flavour fix-up when
-        `spec.record_env`, else None.
+        `(kmod, koutline, excluded, library_digests, part, texts)`. `part` is
+        the compile's recipe for the application's per-flavour fix-up when
+        `spec.record_env`, else None. `texts` is the File with the module's
+        source text when its kernels hold none and `spec.embed_sources`, else
+        None.
     """
     stem = spec.target_name + ".flutter"
     kmod = ctx.actions.declare_directory(stem + ".kmod")
@@ -1187,6 +1282,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     unused = ctx.actions.declare_file(kmod.basename + ".unused_inputs", sibling = kmod) if spec.record_env else None
     toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
     pack_use = module_pack_use(
+        spec.target_name,
         spec.package_name,
         ctx.label.workspace_name,
         bool(spec.frontend_flags),
@@ -1196,10 +1292,13 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         getattr(toolchain, "module_pack", None),
         getattr(toolchain, "module_pack_output", False),
     )
+    text_use = module_text_use(spec.embed_sources, tools)
+    texts = ctx.actions.declare_file(stem + ".texts", sibling = kmod) if text_use.apart else None
     excluded = flutter_kernel_module_action(
         ctx = ctx,
         tools = tools,
         module = struct(
+            texts = texts,
             prebuilt_pack = pack_use.pack,
             pack_output = ctx.actions.declare_file(stem + ".module_pack", sibling = kmod) if pack_use.write else None,
             sources = spec.sources,
@@ -1223,7 +1322,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             spec.frontend_flags,
             extra_defines,
             sdk_defines = sdk_defines,
-            embed_sources = spec.embed_sources,
+            embed_sources = text_use.embed,
             env_keys = getattr(spec, "env_keys", None),
             target_label = getattr(spec, "target_label", ""),
         ),
@@ -1241,7 +1340,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
             frontend_flags = tuple(spec.frontend_flags),
             extra_defines = tuple(extra_defines),
             sdk_defines = tuple(sdk_defines),
-            embed_sources = spec.embed_sources,
+            embed_sources = text_use.embed,
             env_keys = getattr(spec, "env_keys", None),
             target_label = getattr(spec, "target_label", ""),
             shared = struct(
@@ -1260,7 +1359,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
                 ),
             ),
         )
-    return kmod, koutline, excluded, library_digests, part
+    return kmod, koutline, excluded, library_digests, part, texts
 
 TEST_SNAPSHOT_FILES = {
     "four_files": (
@@ -1438,7 +1537,23 @@ def _build_flutter_test_snapshot(ctx, flutter_sdk_info, target_name, base_dill):
     )
     return snapshot_dir
 
-def _link_flutter_test_base(ctx, target_name, package_name, kmod, dep_closure, base_dill, base_keys, base_kmods):
+def _text_kwargs(texts):
+    """The `texts` of a `kernel_link_action`: none for modules that have none, as a rules_dart without the argument compiles them."""
+    return {"texts": texts} if texts else {}
+
+def _closure_texts(infos):
+    """The source texts of the closures of these `FlutterKernelModuleInfo`s."""
+    return depset(transitive = [i.transitive_source_texts for i in infos if getattr(i, "transitive_source_texts", None)])
+
+def _test_texts(ctx, texts):
+    """The source texts a test's kernel and its framework base hold: none, unless `//flutter:embed_test_sources` asks for them.
+
+    Every test process decodes the text of its whole program at its start.
+    """
+    flag = getattr(ctx.attr, "_embed_test_sources", None)
+    return texts if flag != None and flag[BuildSettingInfo].value else None
+
+def _link_flutter_test_base(ctx, target_name, package_name, kmod, dep_closure, base_dill, base_keys, base_kmods, texts):
     """Seed the `flutter_test` base dill from the debug modules; returns the base triple."""
     if package_name == "flutter_test" and hasattr(ctx.executable, "_kernel_link"):
         base_dill = ctx.actions.declare_file(target_name + ".flutter_base.dill")
@@ -1453,6 +1568,7 @@ def _link_flutter_test_base(ctx, target_name, package_name, kmod, dep_closure, b
             output = base_dill,
             seed_modules = seed_modules,
             write_keys = base_keys,
+            **_text_kwargs(_test_texts(ctx, texts))
         )
         base_kmods = depset(direct = [kmod], transitive = [dep_closure])
     return base_dill, base_keys, base_kmods
@@ -1488,6 +1604,7 @@ def _modular_dep_state(label, rule_deps, own_records, record_env = False):
     dep_tracked = [getattr(m, "flutter_tracked", None) for m in dep_mod_infos if getattr(m, "flutter_tracked", None) != None]
     dep_snapshots = [getattr(m, "test_snapshot", None) for m in dep_mod_infos if getattr(m, "test_snapshot", None) != None]
     return struct(
+        dep_mod_infos = dep_mod_infos,
         dep_kernels = dep_kernels,
         records = records,
         flutter_tracked = dep_tracked[0] if dep_tracked else None,
@@ -1547,12 +1664,13 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         env_keys = getattr(job, "env_keys", None),
         target_label = getattr(job, "target_label", ""),
     )
-    kmod, koutline, excluded, library_digests, part = _compile_main_kmod(
+    kmod, koutline, excluded, library_digests, part, own_texts = _compile_main_kmod(
         ctx = ctx,
         tools = tools,
         flutter_sdk_info = flutter_sdk_info,
         spec = spec,
     )
+    texts = depset(direct = [own_texts] if own_texts != None else [], transitive = [job.texts])
     base_dill, base_keys, base_kmods = _link_flutter_test_base(
         ctx,
         target_name,
@@ -1562,6 +1680,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         job.base_dill,
         job.base_keys,
         job.base_kmods,
+        texts,
     )
     test_snapshot = job.test_snapshot
     if package_name == "flutter_test" and base_dill != None:
@@ -1572,7 +1691,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         _shared_test_part_enabled(ctx) and
         not getattr(job, "skip_shared_part", False) and
         not _is_windows_target(ctx) and
-        package_name not in _FLUTTER_TEST_BASE_PACKAGES and
+        not _no_shared_part_package(package_name) and
         len(job.own_srcs) >= _SHARED_TEST_PART_MIN and
         hasattr(ctx.executable, "_kernel_link")
     ):
@@ -1624,21 +1743,23 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                 part = part,
             )),
             recipe_id = _recipe_id(ctx) if job.recipes != None else None,
-            root_anchors = [],
+            root_anchors = [f for f in getattr(job, "closure_root_files", ()) if _root_path(f) != _root_path(koutline)],
+            dep_part = getattr(job, "dep_part", None),
+            transitive_source_texts = texts,
         ),
     ]
 
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The aspect of an application, a tracked `flutter_test` and a Linux integration test (it takes
-    # `track_widget_creation`) compiles modules only in `-c dbg` or in the configuration a debug application and a
-    # tracked `flutter_test` share (`fastbuild` with `debug_modules`): a profile or release program compiles
-    # whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with the
+    # `tracks_modules`) compiles modules where `debug_modules` is on: a profile or release application and
+    # integration test turn it off and compile whole-program AOT, a test compiles modules in every mode. Its outputs carry an `.app_debug` stem so they never collide with the
     # `flutter_kernel_module_aspect` outputs for a library both reach in one configuration.
-    app = hasattr(ctx.attr, "track_widget_creation")
-    tracked = getattr(ctx.attr, "track_widget_creation", False)
+    app = hasattr(ctx.attr, "tracks_modules")
+    tracked = getattr(ctx.attr, "tracks_modules", False)
+    if ctx.rule.kind == "flutter_test_deps":
+        return [ModuleEdgeInfo(deps = ctx.rule.attr.deps)]
     embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
-    debug = not app or ctx.var["COMPILATION_MODE"] == "dbg" or ctx.attr._debug_modules[BuildSettingInfo].value
-    if DartInfo not in target or not debug:
+    if DartInfo not in target or (app and not ctx.attr._debug_modules[BuildSettingInfo].value):
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's
@@ -1687,6 +1808,9 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     dep_outline_inputs = closed_dep_outline_inputs(dep.dep_kernels, static) if closed else None
     dep_static_outlines = closed_dep_static_outlines(dep.dep_kernels) if closed else None
 
+    texts = _closure_texts(dep.dep_mod_infos)
+    dep_part = None if _no_shared_part_package(package_name) else _best_dep_part(ctx, dep.dep_mod_infos)
+
     if not own_srcs:
         return _header_only_module_info(
             closures = struct(
@@ -1702,6 +1826,8 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
                 owned = owned,
                 edges = edges,
                 root_anchors = dep.root_anchors,
+                dep_part = dep_part,
+                texts = texts,
             ),
             base = struct(
                 base_dill = base_dill,
@@ -1741,7 +1867,9 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             dep_library_digests = dep_library_digests(dep.dep_kernels),
             closure_root_files = dep.root_anchors,
             recipes = dep.recipes,
-            skip_shared_part = app,
+            skip_shared_part = app and not tracked,
+            dep_part = dep_part,
+            texts = texts,
             env_keys = None if "*" in getattr(ctx.rule.attr, "env_keys", ["*"]) else tuple(getattr(ctx.rule.attr, "env_keys", ["*"])),
             target_label = str(target.label),
         ),
@@ -1751,8 +1879,8 @@ def _module_aspect(extra_attrs):
     """Builds a module aspect over `deps`.
 
     Args:
-        extra_attrs: Attrs added to the aspect's own: the `track_widget_creation` parameter makes it the
-            `flutter_application` / `flutter_test` aspect, which registers modules in `fastbuild`.
+        extra_attrs: Attrs added to the aspect's own: the `tracks_modules` parameter makes it the
+            `flutter_application` / `flutter_test` aspect, which registers modules where `debug_modules` is on.
 
     Returns:
         The aspect compiling each `DartInfo` library into a modular `.flutter.kmod` directory.
@@ -1769,6 +1897,16 @@ def _module_aspect(extra_attrs):
             "_test_snapshot": attr.label(
                 doc = "The //flutter:test_snapshot build setting, controlling flutter_test framework snapshot generation.",
                 default = Label("//flutter:test_snapshot"),
+                providers = [BuildSettingInfo],
+            ),
+            "_embed_test_sources": attr.label(
+                doc = "The //flutter:embed_test_sources build setting: whether the flutter_test framework base holds source text.",
+                default = Label("//flutter:embed_test_sources"),
+                providers = [BuildSettingInfo],
+            ),
+            "_flutter_test_part": attr.label(
+                doc = "The //flutter:flutter_test_part build setting: whether `flutter_test` splits the shared part of its largest direct (or else inherited) dependency out of each test's linked kernel.",
+                default = Label("//flutter:flutter_test_part"),
                 providers = [BuildSettingInfo],
             ),
             "_test_snapshot_kind": attr.label(
@@ -1832,7 +1970,8 @@ def _compile_flutter_entry_module(
         frontend_flags = [],
         native_assets = None,
         version_defines = None,
-        closure_root_files = None):
+        closure_root_files = None,
+        env = None):
     """Compiles one Flutter entry module against dependency outlines.
 
     Shared by the built-in test/app compiles below and the public custom-kernel
@@ -1846,7 +1985,7 @@ def _compile_flutter_entry_module(
     native-assets mapping, which the entry embeds as `frontend_server --native-assets` embeds it in a whole program.
     `version_defines` is an application's version defines File (`app_version_outputs`), read after its own.
     """
-    env = _with_version_defines(entry_dart_env(ctx), version_defines)
+    env = _with_version_defines(env if env != None else entry_dart_env(ctx), version_defines)
     dep_outline_closure = depset(
         order = "postorder",
         transitive = [k.transitive_koutlines for k in dep_kernels],
@@ -1884,7 +2023,7 @@ def _compile_flutter_entry_module(
     )
     return entry
 
-def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output = None):
+def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = None, part_output = None, texts = None):
     """Links a test entry module, delta-linking against the flutter_test base dill.
 
     Returns `(base_dill, part_output)`: the base dill linked against (or `None`)
@@ -1896,17 +2035,17 @@ def _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output
         transitive = [k.transitive_kmods for k in dep_kernels],
     )
     base_dill, base_keys, base_kmods = _find_dep_base_dill(dep_kernels)
-    part = _shared_test_part(ctx, dep_kernels) if part_output != None else None
-    part_kwargs = {"part": part, "part_output": part_output} if part != None else {}
+    use_part = part != None and part_output != None
+    part_kwargs = {"part": part, "part_output": part_output} if use_part else {}
     kernel_link_action(
         ctx,
         _without_base_kmods(dep_closure, base_dill, base_keys, base_kmods),
         entry,
         output,
         base_keys = base_keys,
-        **part_kwargs
+        **(part_kwargs | _text_kwargs(texts))
     )
-    return base_dill, (part_output if part != None else None)
+    return base_dill, (part_output if use_part else None)
 
 def flutter_closure_packages(deps):
     """The package records of a program's closure, read once.
@@ -2068,9 +2207,11 @@ def compile_flutter_modular_test_kernel(
         (`app_version_outputs`), read by the entry module only, or None.
 
     Returns:
-      `(base_dill, part)`: the `base_dill` File from the transitive SDK packages
-      if present (or `None`), and the `.part` File when a shared part is used
-      (or `None`).
+      `(base_dill, part, whole_output)`: the `base_dill` File from the
+      transitive SDK packages if present (or `None`), the `.part` File when a
+      shared part is used (or `None`), and the whole-program kernel File (equal
+      to `output` when no part is used, or a separate file linked without the
+      part for the `test_kernel` output group).
     """
     sources = [
         struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap),
@@ -2106,15 +2247,239 @@ def compile_flutter_modular_test_kernel(
         dep_kernels,
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
-        [TRACK_WIDGET_CREATION_FLAG] if getattr(ctx.attr, "track_widget_creation", False) else [],
+        [TRACK_WIDGET_CREATION_FLAG] if ctx.attr.tracked else [],
         native_assets = native_assets,
         version_defines = version_defines,
         closure_root_files = direct_dep_root_files(dep_infos),
     )
-    part_output = (
-        ctx.actions.declare_file(ctx.label.name + ".part") if _shared_test_part(ctx, dep_kernels) != None else None
+    part = _shared_test_part(ctx, dep_infos)
+    part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
+    texts = _test_texts(ctx, _closure_texts(dep_infos))
+    base_dill, used_part = _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = part, part_output = part_output, texts = texts)
+    whole_output = output
+    if used_part != None:
+        # `test_kernel` is always a whole program (complete without a shared
+        # part); Bazel runs this second link only when that output group is built.
+        whole_output = ctx.actions.declare_file(ctx.label.name + ".whole.dill")
+        _link_flutter_test_entry_module(ctx, dep_kernels, entry, whole_output, texts = texts)
+    return base_dill, used_part, whole_output
+
+def _member_own_sources(member):
+    """Returns deduplicated own `File`s compiled by a group member."""
+    own = []
+    seen = {}
+    if not member.main_in_library:
+        own.append(member.main_file)
+        seen[member.main_file] = True
+
+    # lint-allow: depset-flatten terminal: flutter_test_group compiles member sources
+    srcs = member.srcs.to_list() if type(member.srcs) == "depset" else member.srcs
+    for f in srcs:
+        if f == member.test_config_file or f in seen:
+            continue
+        seen[f] = True
+        own.append(f)
+    return own
+
+def _connected_member_components(own_files_by_member):
+    """Partitions member indices into connected components sharing any source file."""
+    n = len(own_files_by_member)
+    file_to_members = {}
+    for i in range(n):
+        for f in own_files_by_member[i]:
+            if f not in file_to_members:
+                file_to_members[f] = []
+            file_to_members[f].append(i)
+    visited = {}
+    components = []
+    for start in range(n):
+        if start in visited:
+            continue
+        visited[start] = True
+        queue = [start]
+        comp = []
+        for _ in range(n):
+            if not queue:
+                break
+            cur = queue.pop(0)
+            comp.append(cur)
+            for f in own_files_by_member[cur]:
+                for nxt in file_to_members.get(f, []):
+                    if nxt not in visited:
+                        visited[nxt] = True
+                        queue.append(nxt)
+        components.append(sorted(comp))
+    return components
+
+def compile_flutter_test_group_kernel(
+        ctx,
+        flutter_sdk_info,
+        tools,
+        bootstrap,
+        staged_comparator,
+        packages,
+        members,
+        output,
+        defines,
+        track_widget_creation = False,
+        member_packages = None):
+    """Compiles member sources as modules + outlines under the group's name, then compiles and links the group entry.
+
+    Each member `flutter_test` stays untouched on its own; members that share
+    any compiled source file (including one member's `main` in another's
+    `srcs`) are merged into one connected-component module so each library is
+    compiled exactly once. Unrelated members keep their own modules. The
+    shared `flutter_test_config.dart` is compiled once in the entry.
+
+    Args:
+      ctx: The `flutter_group_test` rule context.
+      flutter_sdk_info: `FlutterSdkInfo` from the active Flutter toolchain.
+      tools: Kernel tools struct from `required_flutter_kernel_tools`.
+      bootstrap: The generated `<name>_bootstrap.dart` File.
+      staged_comparator: Optional staged golden comparator File.
+      packages: Merged `DartPackageInfo` list across all members.
+      members: List of `FlutterTestSuiteInfo` structs.
+      output: The linked `.dill` File to produce.
+      defines: The members' shared `defines` list.
+      track_widget_creation: Whether the members track widget creation.
+      member_packages: Optional list of per-member merged `DartPackageInfo` lists.
+
+    Returns:
+      `(base_dill, used_part)`: the `base_dill` File (or None) and the `.part`
+      output File (or None).
+    """
+    extra_defines = ctx.attr._extra_dart_defines[BuildSettingInfo].value
+    sdk_defines = _toolchain_sdk_defines(ctx)
+
+    dep_infos = []
+    seen_info = {}
+    for member in members:
+        for info in member.dep_infos:
+            key = info.kernel_info.koutline or info.kernel_info.kmod
+            if key not in seen_info:
+                seen_info[key] = True
+                dep_infos.append(info)
+
+    dep_kernels = [info.kernel_info for info in dep_infos]
+    own_files_by_member = [_member_own_sources(member) for member in members]
+    components = _connected_member_components(own_files_by_member)
+
+    member_kernels = []
+    for comp in components:
+        comp_sources = []
+        seen_src = {}
+        comp_dep_infos = []
+        seen_dep = {}
+        comp_packages = []
+        seen_pkg = {}
+        for idx in comp:
+            member = members[idx]
+            for f in own_files_by_member[idx]:
+                if f not in seen_src:
+                    seen_src[f] = True
+                    comp_sources.append(struct(
+                        uri = app_main_location(member.package_name, member.lib_root, f).uri,
+                        file = f,
+                    ))
+            for info in member.dep_infos:
+                key = info.kernel_info.koutline or info.kernel_info.kmod
+                if key not in seen_dep:
+                    seen_dep[key] = True
+                    comp_dep_infos.append(info)
+            pkgs = member_packages[idx] if member_packages != None else packages
+            for pkg in pkgs:
+                if pkg.package_name and pkg.package_name not in seen_pkg:
+                    seen_pkg[pkg.package_name] = True
+                    comp_packages.append(pkg)
+        if not comp_sources:
+            continue
+
+        lead = members[comp[0]]
+        stem = "%s.m%d" % (ctx.label.name, comp[0])
+        member_kmod = ctx.actions.declare_directory(stem + ".kmod")
+        member_koutline, member_koutline_raw = _declare_outline(ctx, stem, ctx.label)
+        member_dep_kernels = [info.kernel_info for info in comp_dep_infos]
+        member_dep_outlines = depset(
+            order = "postorder",
+            transitive = [k.transitive_koutlines for k in member_dep_kernels],
+        )
+        member_dep_kmods = depset(
+            order = "postorder",
+            transitive = [k.transitive_kmods for k in member_dep_kernels],
+        )
+        member_cross_pkg = depset(
+            transitive = [k.cross_pkg_srcs for k in member_dep_kernels],
+        )
+        member_excluded_in = depset(
+            transitive = [k.closure_excluded for k in member_dep_kernels],
+        )
+        member_env = _with_version_defines(
+            struct(defines = list(lead.defines) + list(extra_defines), flagfile = None),
+            lead.version_defines,
+        )
+        member_flags = [TRACK_WIDGET_CREATION_FLAG] if lead.track_widget_creation else []
+        member_excluded = flutter_kernel_module_action(
+            ctx = ctx,
+            tools = tools,
+            module = struct(
+                sources = _entry_point_in_lib(comp_sources, comp_packages),
+                packages = (comp_packages, depset()) if comp_packages else [],
+                dep_kmods = member_dep_outlines,
+                output = member_kmod,
+                koutline = member_koutline_raw or member_koutline,
+                extra_inputs = member_cross_pkg,
+                closure_root_files = direct_dep_root_files(comp_dep_infos),
+                closure_excluded = member_excluded_in,
+                dep_library_digests = dep_library_digests(member_dep_kernels),
+            ),
+            options = _flutter_module_options(
+                member_env,
+                flutter_sdk_info.platform_kernel_dill,
+                True,
+                member_flags,
+                sdk_defines = sdk_defines,
+                embed_sources = True,
+            ),
+        )
+        if member_koutline_raw != None:
+            _publish_outline(ctx, member_koutline_raw, member_koutline)
+        member_kernels.append(struct(
+            kmod = member_kmod,
+            koutline = member_koutline,
+            transitive_kmods = depset(order = "postorder", direct = [member_kmod], transitive = [member_dep_kmods]),
+            transitive_koutlines = depset(order = "postorder", direct = [member_koutline], transitive = [member_dep_outlines]),
+            cross_pkg_srcs = member_cross_pkg,
+            closure_excluded = depset(direct = [member_excluded], transitive = [member_excluded_in]),
+            library_digests = None,
+        ))
+
+    first = members[0]
+    sources = [struct(uri = app_scheme_location(bootstrap).uri, file = bootstrap)]
+    if staged_comparator != None:
+        sources.append(struct(uri = app_scheme_location(staged_comparator).uri, file = staged_comparator))
+    if first.test_config_file != None:
+        sources.append(struct(
+            uri = app_main_location(first.package_name, first.lib_root, first.test_config_file).uri,
+            file = first.test_config_file,
+        ))
+
+    all_kernels = dep_kernels + member_kernels
+    entry = _compile_flutter_entry_module(
+        ctx,
+        tools,
+        sources,
+        packages,
+        all_kernels,
+        ctx.label.name + ".flutter_entry.kmod",
+        flutter_sdk_info.platform_kernel_dill,
+        [TRACK_WIDGET_CREATION_FLAG] if track_widget_creation else [],
+        version_defines = first.version_defines,
+        closure_root_files = direct_dep_root_files(dep_infos) + [k.koutline for k in member_kernels],
+        env = struct(defines = list(defines) + list(extra_defines), flagfile = None),
     )
-    return _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part_output = part_output)
+    part = _shared_test_part(ctx, dep_infos)
+    part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
+    return _link_flutter_test_entry_module(ctx, all_kernels, entry, output, part = part, part_output = part_output, texts = _test_texts(ctx, _closure_texts(dep_infos)))
 
 def flutter_closure_tracked(ctx):
     """Whether the closure of `module_deps_of(ctx)` holds `flutter`, and if so whether it tracks widget creation.
@@ -2213,6 +2578,52 @@ def _flavour_fixup(ctx, node, part, env, dep_outlines, deps):
         _publish_outline(ctx, koutline_raw, koutline)
     return struct(kmod = kmod, koutline = koutline, excluded = excluded, marker = marker, library_digests = library_digests)
 
+def warn_of_whole_flutter(ctx, nodes, version_defines, warn = print):
+    """Tells an application that its flavor or version compiles all of `package:flutter` again.
+
+    A version may stand in the pubspec, which no analysis reads, so an application without one is told too: the
+    text says whom it concerns.
+
+    Args:
+        ctx: The application's rule context.
+        nodes: The recipes of the application's modules.
+        version_defines: The application's version defines File, or None.
+        warn: `print`, replaceable for tests.
+    """
+    if version_defines == None and not effective_flavor(ctx):
+        return
+    for label in [node.label for node in nodes if node.whole_flutter]:
+        warn(("WARNING: %s: this Flutter SDK's package:flutter is one target, so an application with a flavor or a " +
+              "version compiles all of it again. An application without them loses nothing. The BUILD.bazel file " +
+              "of %s says why.") % (ctx.label, label))
+
+def _refuse_two_builds(ctx, infos, nodes):
+    """Fails for the uppermost library that the application reaches in two configurations.
+
+    What is below that library is mostly in two configurations with it, down to `package:flutter`, which the user did
+    not build twice.
+    """
+    seen = {}
+    one = None
+    other = None
+    for node in nodes:
+        if node.part == None:
+            continue
+        if node.id in seen:
+            one, other = seen[node.id], node
+        seen[node.id] = node
+    ways = [str(ctx.label)] if one.id in [i.recipe_id for i in infos] else []
+    ways += sorted({str(n.label): True for n in nodes if one.id in n.dep_ids})
+    fail(("%s: this debug app has two builds of %s, and a program can hold one:\n  %s\n  %s\n" +
+          "A rule below the app builds it with other options, by a transition. Take the transition off, or put it on " +
+          "every way to the library. These lead to it, directly or through a rule that hands it on: %s.") % (
+        ctx.label,
+        one.label,
+        one.part.shared.kmod.root.path,
+        other.part.shared.kmod.root.path,
+        ", ".join(ways),
+    ))
+
 def flavour_module_kernels(ctx, infos, version_defines = None):
     """An application's debug modules for its flavour, fixed up from the shared ones.
 
@@ -2221,11 +2632,12 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
     flavour, each module is fixed up, in the closure's order: a module that read no key the flavour sets otherwise,
     and used nothing of a dependency the flavour compiled again that changed, is copied (its bytes are what it
     compiles to in the flavour); any other compiles again with the flavour's environment, exactly as without
-    sharing. `package:flutter`, whose `appFlavor` reads `FLUTTER_APP_FLAVOR`, compiles again for every flavor.
+    sharing. The app's version defines (`FLUTTER_BUILD_NAME`, `FLUTTER_BUILD_NUMBER`) are part of its environment:
+    the modules compile without them.
 
-    The app's version defines (`FLUTTER_BUILD_NAME`, `FLUTTER_BUILD_NUMBER`) are part of its environment: the
-    modules compile without them, and `package:flutter`'s `appBuildName` reads them, so with a version
-    `package:flutter` compiles again too.
+    The libraries of `package:flutter` that read the flavor or the version (`appFlavor`, `appBuildName`) are a
+    target of their own (`app_env_libraries`), which every flavor and version compiles again; the others are
+    copied. An SDK whose `package:flutter` is one target compiles all of it again, and the application says so.
 
     Args:
         ctx: The application's rule context.
@@ -2239,8 +2651,14 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
 
     # lint-allow: depset-flatten terminal: an application fixes up each module of its closure for its flavour, once
     nodes = depset(order = "postorder", transitive = [i.recipes for i in infos]).to_list()
+    warn_of_whole_flutter(ctx, nodes, version_defines)
     done = {}
+    built = {}
     for node in nodes:
+        if node.part != None:
+            if node.id in built:
+                _refuse_two_builds(ctx, infos, nodes)
+            built[node.id] = True
         deps = [done[d] for d in node.dep_ids]
         dep_outlines = depset(order = "postorder", transitive = [d.transitive_koutlines for d in deps])
         dep_kmods = depset(order = "postorder", transitive = [d.transitive_kmods for d in deps])
@@ -2357,6 +2775,7 @@ def compile_flutter_modular_app_kernel(
         entry,
         output,
         platform_dill = platform_dill,
+        **_text_kwargs(_closure_texts(infos))
     )
 
 FLUTTER_MODULAR_KERNEL_ATTRS = {
@@ -2589,11 +3008,11 @@ def flutter_modular_app_kernel(ctx, *, main, package_name, srcs, deps, output, u
 def direct_dep_root_files(dep_infos):
     """Returns unique root anchor `File`s from direct deps' `FlutterKernelModuleInfo`s.
 
-    Uses a direct dependency's `koutline` when it compiled one, or its bounded
-    `root_anchors` when it is a header-only facade (`koutline == None`). At most
-    one `File` is kept per distinct `root.path`, so the list grows only with the
-    number of distinct configuration roots, never with the number of transitive
-    libraries.
+    Uses a direct dependency's `koutline` and its `root_anchors`, which name the
+    other folders its closure lies in, so every folder of the whole closure has
+    a `File` here. At most one is kept per distinct `root.path`, so the list
+    grows only with the number of distinct configuration roots, never with the
+    number of transitive libraries.
 
     Args:
         dep_infos: Sequence of `FlutterKernelModuleInfo` (or `None`).
@@ -2608,8 +3027,8 @@ def direct_dep_root_files(dep_infos):
             continue
         kernel = info.kernel_info
         koutline = getattr(kernel, "koutline", None)
-        candidates = [koutline] if koutline != None else getattr(info, "root_anchors", ())
-        for f in candidates:
+        anchors = getattr(info, "root_anchors", ())
+        for f in ([koutline] + anchors if anchors else [koutline]):
             if f == None:
                 continue
             root = _root_path(f)
@@ -2619,14 +3038,35 @@ def direct_dep_root_files(dep_infos):
             out.append(f)
     return out
 
+def _short_names_are_exact(direct_files):
+    """Whether `=<st>|<kind>|<rel>` in a closure file names one folder for every outline.
+
+    The name leaves the first part of a configuration out (`k8-dbg`, `k8-fastbuild`), and the module compiler takes
+    a `--closure-root` with the same rest. Where a transition builds part of a closure in another mode, two folders
+    leave the same rest (`k8-dbg/bin` and `k8-fastbuild/bin`): the closure file then holds whole paths.
+
+    Args:
+        direct_files: The `closure_root_files` of the module: a File in each folder its closure lies in.
+    """
+    roots = {}
+    for f in direct_files:
+        root = _root_path(f) if f != None else ""
+        if not root:
+            continue
+        _, st, rest = root.partition("-ST-")
+        short = st + rest if st else root.rpartition("/")[2]
+        if roots.setdefault(short, root) != root:
+            return False
+    return True
+
 def _closure_root_files(closure_file, direct_files):
     """Returns unique root representative `File`s from `direct_files`, falling back to `[closure_file]`.
 
     Direct dependencies' outlines are used without appending `closure_file` when
-    any exist: a debug `flutter_application` entry sits in `dbg` while its
-    `module_deps` sit in `fastbuild`, and appending the entry's `dbg` root after
-    a `-ST-` `fastbuild` root would let `_resolveClosureMod` match non-`-ST-`
-    transitive outlines against `dbg`. When `direct_files` has no file with a
+    any exist: the entry of a debug `flutter_application` for a phone sits in
+    the phone's configuration while its `module_deps` sit in the host's, and
+    appending the entry's root would let `_resolveClosureMod` match the
+    outlines of the closure against it. When `direct_files` has no file with a
     root (no deps, facade-only deps with `koutline = None`, or
     `fixes_up_flavour` structs without `koutline`), falls back to `[closure_file]`.
     """

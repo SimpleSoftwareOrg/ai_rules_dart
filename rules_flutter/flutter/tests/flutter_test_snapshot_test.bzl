@@ -259,9 +259,21 @@ def _windows_module_impl(ctx):
     )
     return analysistest.end(env)
 
+def _base_link_texts(target):
+    """How many source text files the link of the framework base reads."""
+    links = [a for a in target[_ActionsInfo].actions if a.mnemonic == "DartKernelLink"]
+    return len([f for a in links for f in a.inputs.to_list() if f.basename.endswith(".texts")])
+
+def _tracked_module_sources_impl(ctx):
+    env = analysistest.begin(ctx)
+    texts = _base_link_texts(analysistest.target_under_test(env))
+    asserts.true(env, texts > 0, "//flutter:embed_test_sources puts the source text into the framework base")
+    return analysistest.end(env)
+
 def _tracked_module_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
+    asserts.equals(env, 0, _base_link_texts(target), "the framework base holds no source text")
     snapshot_actions = [a for a in target[_ActionsInfo].actions if a.mnemonic == "FlutterTestSnapshot"]
     asserts.equals(env, 1, len(snapshot_actions), "expected one FlutterTestSnapshot action on tracked module")
     snap = getattr(target[FlutterKernelModuleInfo], "test_snapshot", None)
@@ -276,7 +288,7 @@ def _tracked_module_impl(ctx):
 def _make_snapshot_test(impl, config_settings, aspect = _untracked_inspect_aspect, tracked = False):
     return analysistest.make(
         impl,
-        attrs = {"track_widget_creation": attr.bool(default = True)} if tracked else {},
+        attrs = {"tracks_modules": attr.bool(default = True)} if tracked else {},
         config_settings = config_settings,
         extra_target_under_test_aspects = [aspect] if aspect != None else [],
     )
@@ -441,6 +453,18 @@ _tracked_module_test = _make_snapshot_test(
     tracked = True,
 )
 
+_tracked_module_sources_test = _make_snapshot_test(
+    _tracked_module_sources_impl,
+    {
+        str(Label("//flutter:embed_test_sources")): True,
+        "//command_line_option:platforms": str(Label("//flutter/platforms:linux_x64")),
+        "//command_line_option:extra_execution_platforms": [str(Label("//flutter/platforms:linux_x64"))],
+        str(Label("//flutter/private/settings:debug_modules")): True,
+    },
+    aspect = _tracked_module_inspect_aspect,
+    tracked = True,
+)
+
 def flutter_test_snapshot_test_suite(name):
     """Declares unit and analysis tests for `flutter_test` framework snapshots.
 
@@ -563,6 +587,11 @@ def flutter_test_snapshot_test_suite(name):
         size = "small",
         target_under_test = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
     )
+    _tracked_module_sources_test(
+        name = name + "_tracked_module_sources",
+        size = "small",
+        target_under_test = "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
+    )
 
     native.test_suite(
         name = name,
@@ -586,5 +615,6 @@ def flutter_test_snapshot_test_suite(name):
             ":" + name + "_linux_tracked",
             ":" + name + "_tracked_flag_disabled",
             ":" + name + "_tracked_module",
+            ":" + name + "_tracked_module_sources",
         ],
     )

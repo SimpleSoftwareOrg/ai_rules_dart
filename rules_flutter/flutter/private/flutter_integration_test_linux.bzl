@@ -44,7 +44,7 @@ load(
 load(
     "//flutter/private:flutter_defines_files.bzl",
     "DART_DEFINES_DOC",
-    "debug_defines_transition",
+    "debug_modules_transition",
 )
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load(
@@ -75,6 +75,7 @@ load(
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "MODULAR_KERNEL_ATTRS",
+    "TRACKS_MODULES_ATTR",
     "compile_flutter_modular_app_kernel",
     "flutter_app_kernel_module_aspect",
     "flutter_closure_packages",
@@ -393,7 +394,7 @@ def _flutter_linux_integration_test_impl(ctx):
     sources = _linux_integration_test_sources(ctx, setup)
     recorded_uses = integration_test_recorded_uses(ctx, setup.sdk, setup.is_debug)
     kernel_dill = _linux_integration_test_kernel(ctx, setup, sources, native_assets, recorded_uses)
-    aot_output = integration_test_aot(ctx, setup.sdk, kernel_dill, setup.is_debug, setup.strip)
+    aot_output = integration_test_aot(ctx, setup.sdk, kernel_dill, sources, setup.is_debug, setup.strip)
     assets = integration_test_assets(
         ctx,
         setup.sdk,
@@ -414,12 +415,13 @@ _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
     aspects = [flutter_app_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
-    cfg = debug_defines_transition,
+    cfg = debug_modules_transition,
 )
+_LINUX_INTEGRATION_TEST_ATTRS["tracks_modules"] = TRACKS_MODULES_ATTR
 _LINUX_INTEGRATION_TEST_ATTRS["dart_defines"] = attr.label(
     doc = DART_DEFINES_DOC,
     providers = [DartDefinesInfo],
-    cfg = debug_defines_transition,
+    cfg = debug_modules_transition,
 )
 _LINUX_INTEGRATION_TEST_ATTRS["_allowlist_function_transition"] = attr.label(
     doc = "Function-transition allowlist the `deps` edge's defines transition requires.",
@@ -470,9 +472,30 @@ _LINUX_INTEGRATION_TEST_ATTRS["_bootstrap_template"] = attr.label(
     doc = "The Dart bootstrap program expanded into the test's `_linux_bootstrap.dart`.",
 )
 
+# lint-allow: flutter-build-mode set to the mode that `profile = True` names, else passed on
+_COMPILATION_MODE = "//command_line_option:compilation_mode"
+_PROFILE = "//flutter:profile"
+
+def _profile_transition_impl(settings, attr):
+    # The engine, the tools and the packages follow the build's settings, so the attribute sets those.
+    if not attr.profile:
+        return settings
+    return {_COMPILATION_MODE: "opt", _PROFILE: True}
+
+_profile_transition = transition(
+    implementation = _profile_transition_impl,
+    inputs = [_COMPILATION_MODE, _PROFILE],
+    outputs = [_COMPILATION_MODE, _PROFILE],
+)
+
+def _linux_integration_test_initializer(track_widget_creation = None, **_kwargs):
+    return {"tracks_modules": True if track_widget_creation == None else track_widget_creation}
+
 _flutter_linux_integration_test = rule(
     implementation = _flutter_linux_integration_test_impl,
+    initializer = _linux_integration_test_initializer,
     attrs = _LINUX_INTEGRATION_TEST_ATTRS,
+    cfg = _profile_transition,
     fragments = ["cpp"],
     test = True,
     toolchains = [

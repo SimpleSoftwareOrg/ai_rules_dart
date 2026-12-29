@@ -53,6 +53,16 @@ void main(List<String> args) {
     }
   });
 
+  test('no preset turns on fine-grained analysis dependencies (#1718)', () {
+    for (final MapEntry<String, List<String>> entry in presets.entries) {
+      expect(
+        entry.value.where((String l) => l.contains('fine-dependencies')),
+        isEmpty,
+        reason: '${entry.key}: a warm worker can report outdated findings',
+      );
+    }
+  });
+
   test('consumer.bazelrc caps heavy worker pools', () {
     final List<String> lines = presets['consumer.bazelrc']!;
     expect(
@@ -106,7 +116,7 @@ void main(List<String> args) {
       containsAll([
         'common --worker_max_instances=DartKernelBig=1',
         'common --worker_extra_flag=DartKernelBig=--max-rss-mb=2560',
-        'common --worker_extra_flag=DartKernelBig=--module-budget-mb=1280',
+        'common --worker_extra_flag=DartKernelBig=--module-budget-mb=2048',
         'common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85',
         'common --worker_max_instances=DartAnalyzeBig=1',
         'common --worker_max_instances=DartAnalyzerSummaryBig=1',
@@ -114,12 +124,10 @@ void main(List<String> args) {
         'common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=512',
         'common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=40000',
         'common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=40000',
-        'common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies',
-        'common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies',
         'common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache',
-        'common --@rules_dart//dart:shared_test_part',
       ]),
     );
+    expect(lines.where((String l) => l.contains('shared_test_part')), isEmpty);
   });
 
   test('consumer_low_ram.bazelrc caps JVM, total worker memory, and pools', () {

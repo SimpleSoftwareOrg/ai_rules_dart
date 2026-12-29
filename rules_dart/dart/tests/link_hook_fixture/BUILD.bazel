@@ -13,6 +13,7 @@ load(
     "apple_link_hook_actions_test",
     "asset_without_hook_test",
     "empty_recording_binary_test",
+    "hook_proxies_test",
     "library_records_link_hook_test",
     "link_hook_actions_test",
     "malformed_asset_id_test",
@@ -305,6 +306,18 @@ apple_build_hook_network_test(
     target_platform = "//dart/pub/tests:macos_arm64",
     target_under_test = ":apple_online_lib",
 )
+
+[hook_proxies_test(
+    name = "%s_proxies_test" % target,
+    size = "small",
+    allow_network = network,
+    target_under_test = target,
+) for target, network in {
+    "apple_linked_offline": False,
+    "apple_linked_online": True,
+    "apple_offline_lib": False,
+    "apple_online_lib": True,
+}.items()]
 
 apple_link_hook_actions_test(
     name = "apple_link_hook_offline_ios_arm64_test",

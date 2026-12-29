@@ -19,6 +19,7 @@ load("//dart/private:dart_binary.bzl", _dart_binary = "dart_binary")
 load("//dart/private:dart_library.bzl", _dart_library = "dart_library")
 load("//dart/private:kernel_library_state.bzl", "direct_packages")
 load("//dart/private:source_files.bzl", "source_files_check_test", "source_files_update")
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility("public")
 
@@ -250,6 +251,7 @@ _RUNNER_DEPS = [
     "build",
     "build_runner",
     "built_collection",
+    "crypto",
     "glob",
     "logging",
     "package_config",
@@ -336,7 +338,7 @@ def build_runner_targets(name, hub, version, builder_packages, holding_packages 
     _dart_library(
         name = "runner_lib",
         package_name = "rules_dart_build_runner",
-        srcs = ["lib/analysis.dart", "lib/compat.dart", "lib/declared_paths.dart", "lib/runner.dart"],
+        srcs = native.glob(["lib/*.dart"]),
         language_version = "3.4",
         visibility = ["//visibility:public"],
         deps = ["//:" + d for d in _RUNNER_DEPS],
@@ -470,10 +472,7 @@ def _build_dep_outlines(target, ctx, deps, own_records, transitive_packages):
             mnemonic = "DartBuildRunnerOutline",
             toolchain = None,
             progress_message = "Outlining Dart dependency %{label}",
-            execution_requirements = {
-                "supports-workers": "1",
-                "requires-worker-protocol": "proto",
-            },
+            execution_requirements = worker_requirements("DartBuildRunnerOutline"),
         )
 
     return _DepOutlinesInfo(
@@ -653,10 +652,7 @@ def _dart_build_runner_impl(ctx):
         # The executable is an exec-configured attribute, not a toolchain.
         toolchain = None,
         progress_message = "Running build_runner builders for %{label}",
-        execution_requirements = {
-            "supports-workers": "1",
-            "requires-worker-protocol": "json",
-        },
+        execution_requirements = worker_requirements("DartBuildRunner"),
     )
     return [DefaultInfo(files = depset(outputs))]
 

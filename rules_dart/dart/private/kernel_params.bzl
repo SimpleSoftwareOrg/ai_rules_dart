@@ -31,22 +31,34 @@ CLOSED_OUTLINES_ATTR = {
 
 SHARED_TEST_PART_ATTR = {
     "_shared_test_part": attr.label(
-        doc = "The `//dart:shared_test_part` build setting: whether `dart_test` splits the shared part of its largest direct dependency out of each test's linked kernel.",
+        doc = "The `//dart:shared_test_part` build setting: kept for older releases; turns the shared test part on for both `dart_test` and `flutter_test` (see `//dart:dart_test_part` and `@rules_flutter//flutter:flutter_test_part`).",
         default = Label("//dart:shared_test_part"),
         providers = [BuildSettingInfo],
     ),
 }
 
+DART_TEST_PART_ATTR = {
+    "_dart_test_part": attr.label(
+        doc = "The `//dart:dart_test_part` build setting: whether `dart_test` splits the shared part of its largest direct (or else inherited) dependency out of each test's linked kernel.",
+        default = Label("//dart:dart_test_part"),
+        providers = [BuildSettingInfo],
+    ),
+}
+
 def shared_test_part_enabled(ctx):
-    """Whether tests split out the shared part of their largest direct dependency.
+    """Whether `dart_test` splits out the shared part of its largest direct (or else inherited) dependency.
 
     Args:
-      ctx: A rule or aspect context that may carry `SHARED_TEST_PART_ATTR`.
+      ctx: A rule or aspect context that may carry `SHARED_TEST_PART_ATTR` or `DART_TEST_PART_ATTR`.
 
     Returns:
-      The `//dart:shared_test_part` value, False when the context has none.
+      True when either `//dart:shared_test_part` or `//dart:dart_test_part` is
+      on, False when neither is on or the context carries neither.
     """
-    return hasattr(ctx.attr, "_shared_test_part") and ctx.attr._shared_test_part[BuildSettingInfo].value
+    return (
+        (hasattr(ctx.attr, "_shared_test_part") and ctx.attr._shared_test_part[BuildSettingInfo].value) or
+        (hasattr(ctx.attr, "_dart_test_part") and ctx.attr._dart_test_part[BuildSettingInfo].value)
+    )
 
 def library_closed_outlines(ctx):
     """Whether library modules write and read closed outlines.
@@ -133,7 +145,8 @@ def kernel_module_inputs(
         dep_kmods,
         extra_inputs = None,
         dep_library_digests = (),
-        list_closure = False):
+        list_closure = False,
+        short_names = True):
     """What a module compile reads: its own sources and its closure.
 
     Args:
@@ -159,6 +172,9 @@ def kernel_module_inputs(
         place of arguments, so a package joining the closure below does not
         rerun it. Only where the action's arguments state everything else
         that decides the module's own sources.
+      short_names: Whether that file may name an outline without the first
+        part of its configuration: not where the closure has several
+        (`DartKernelInfo.closure_config`).
 
     Returns:
       A struct with those fields.
@@ -170,6 +186,7 @@ def kernel_module_inputs(
         extra_inputs = extra_inputs,
         dep_library_digests = dep_library_digests,
         list_closure = list_closure,
+        short_names = short_names,
     )
 
 def kernel_module_options(

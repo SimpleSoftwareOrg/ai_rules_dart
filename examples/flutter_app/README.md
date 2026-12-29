@@ -15,13 +15,15 @@ A standalone Flutter workspace targeting Android, iOS, and web with a plugin, bu
 # Run unit and widget tests, static analysis, and format checks
 bazel test //:unit_test //:widget_test
 
-# Build the web app (works on Linux, macOS, and Windows)
+# Build the web app (works on Linux, macOS, and Windows): a debug build, and the release to ship
 bazel build //:app_web
+bazel build -c opt //:app_web
 
-# Build the Android APK (requires Android SDK)
+# Build the debug Android APK (requires Android SDK); its `variant` in BUILD.bazel makes a release, not `-c opt`
 bazel build --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_android
 
-# Build the iOS app (requires macOS + Xcode)
+# Build the iOS app for the simulator (requires macOS + Xcode)
+# A real iPhone needs `-c dbg` or `-c opt`, `--ios_multi_cpus=arm64` and a `provisioning_profile`
 bazel build //:app_ios
 ```
 

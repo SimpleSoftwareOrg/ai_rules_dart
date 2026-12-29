@@ -121,6 +121,13 @@ def _generated_test_package_loads_test_impl(ctx):
         asserts.true(env, "@rules_dart//dart:providers.bzl" in content, content)
         asserts.true(env, "DartTestRunnerSnapshotInfo" in content, content)
         asserts.true(env, "dart/private" not in content, content)
+        sh_content = make_flutter_test_package_bzl_content(
+            forward_flutter_providers = forward,
+            ctx = providers_ctx,
+            suite_host = True,
+        )
+        asserts.true(env, "runner_info = ctx.attr.runner[DartTestRunnerInfo]" in sh_content, sh_content)
+        asserts.true(env, "dart/private" not in sh_content, sh_content)
     return unittest.end(env)
 
 def _generated_repo_loads_test_impl(ctx):

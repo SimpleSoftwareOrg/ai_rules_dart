@@ -310,6 +310,9 @@ def _split_dart_payload_test_impl(ctx):
 
 _split_dart_payload_test = analysistest.make(_split_dart_payload_test_impl)
 
+_DBG = {"//command_line_option:compilation_mode": "dbg"}
+_RELEASE = {"//command_line_option:compilation_mode": "opt"}
+
 def _fake_runner_impl(ctx):
     out = ctx.actions.declare_file(ctx.label.name + "_runner")
     ctx.actions.write(out, "", is_executable = True)
@@ -360,7 +363,7 @@ def _linux_bundle_no_host_bin_test_impl(ctx):
         _assert_no_host_bin_paths(env, action)
     return analysistest.end(env)
 
-_linux_bundle_no_host_bin_test = analysistest.make(_linux_bundle_no_host_bin_test_impl)
+_linux_bundle_no_host_bin_test = analysistest.make(_linux_bundle_no_host_bin_test_impl, config_settings = _DBG)
 
 def _android_bundle_debug_actions_test_impl(ctx):
     """Debug flutter_android_bundle registers the Dart tool action for debug assets, and no jar."""
@@ -377,7 +380,7 @@ def _android_bundle_debug_actions_test_impl(ctx):
     asserts.true(env, "--kernel" in debug_action.argv)
 
     # What a debug split packs without that action: the application's assets and the files it adds to them.
-    groups = ctx.attr.target_under_test[OutputGroupInfo]
+    groups = analysistest.target_under_test(env)[OutputGroupInfo]
     asserts.equals(env, 1, len(groups.app_flutter_assets.to_list()))
     asserts.true(env, groups.app_flutter_assets.to_list()[0].path.endswith("_fake_bundle_debug_app_assets"), "the assets before the copy")
     asserts.equals(env, ["_fake_bundle_debug_app.dill"], [f.basename for f in groups.debug_kernel_blob.to_list()])
@@ -389,7 +392,7 @@ def _android_bundle_debug_actions_test_impl(ctx):
         _assert_no_host_bin_paths(env, action)
     return analysistest.end(env)
 
-_android_bundle_debug_actions_test = analysistest.make(_android_bundle_debug_actions_test_impl)
+_android_bundle_debug_actions_test = analysistest.make(_android_bundle_debug_actions_test_impl, config_settings = _DBG)
 
 def _android_bundle_release_actions_test_impl(ctx):
     """Release flutter_android_bundle packs no jar: the AOT library is its own output."""
@@ -398,15 +401,15 @@ def _android_bundle_release_actions_test_impl(ctx):
     by_mnemonic = {a.mnemonic: a for a in actions}
     asserts.false(env, "FlutterNativeLibsJar" in by_mnemonic)
     asserts.false(env, "FlutterAndroidDebugAssets" in by_mnemonic)
-    asserts.equals(env, [], ctx.attr.target_under_test[OutputGroupInfo].debug_kernel_blob.to_list())
+    asserts.equals(env, [], analysistest.target_under_test(env)[OutputGroupInfo].debug_kernel_blob.to_list())
 
     # The application's version file, which an app built from the Gradle model writes into its manifests.
-    asserts.equals(env, ["_fake_bundle_release_app.version.json"], [f.basename for f in ctx.attr.target_under_test[OutputGroupInfo].version.to_list()])
+    asserts.equals(env, ["_fake_bundle_release_app.version.json"], [f.basename for f in analysistest.target_under_test(env)[OutputGroupInfo].version.to_list()])
     for action in actions:
         _assert_no_host_bin_paths(env, action)
     return analysistest.end(env)
 
-_android_bundle_release_actions_test = analysistest.make(_android_bundle_release_actions_test_impl)
+_android_bundle_release_actions_test = analysistest.make(_android_bundle_release_actions_test_impl, config_settings = _RELEASE)
 
 _BundleAttrCheckInfo = provider(
     doc = "Captures hidden-attr and target-platform checks from an aspect.",
@@ -457,7 +460,7 @@ def _make_public_bundle_platform_test(config_settings = {}):
     return analysistest.make(
         _android_bundle_public_rule_test_impl,
         attrs = {"expected_abi": attr.string(default = "arm64-v8a")},
-        config_settings = config_settings,
+        config_settings = _RELEASE | config_settings,
         extra_target_under_test_aspects = [_bundle_attr_check_aspect],
     )
 
@@ -505,7 +508,7 @@ def _make_duplicate_lib_error_test(config_settings = {}):
     return analysistest.make(
         _android_bundle_duplicate_lib_error_test_impl,
         attrs = {"expected_abi": attr.string(default = "arm64-v8a")},
-        config_settings = config_settings,
+        config_settings = _RELEASE | config_settings,
         expect_failure = True,
     )
 

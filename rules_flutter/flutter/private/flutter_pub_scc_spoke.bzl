@@ -75,6 +75,7 @@ load(
     "//flutter/private:flutter_pub_package_helpers.bzl",
     "check_pubspec_identity_mismatch",
     "hub_dep_env_labels",
+    "rules_dart_supports_suite_host",
 )
 load(
     "//flutter/private:flutter_pub_path.bzl",
@@ -365,8 +366,12 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
             bool(overlay_content),
         )
 
+    has_suite_host = name == "test" and rules_dart_supports_suite_host(ctx)
     if name == "test":
-        ctx.file("test/flutter_test_package.bzl", scc_flutter_test_package_bzl_content(ctx))
+        ctx.file(
+            "test/flutter_test_package.bzl",
+            scc_flutter_test_package_bzl_content(ctx, suite_host = has_suite_host),
+        )
 
     if overlay_content:
         overlay_meta = struct(
@@ -380,6 +385,7 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
             p.version,
             overlay_meta,
             overlay_content,
+            suite_host = has_suite_host,
         )
         ctx.file(name + "/BUILD.bazel", member_build)
         return _member_target_aliases(name, member_build)
@@ -435,6 +441,7 @@ def _emit_single_member_build(ctx, name, p, plugin_block):
         assets = assets,
         apple = apple,
         desktop = desktop,
+        suite_host = has_suite_host,
     )
     if apple != None:
         member_build = apply_apple_native_deps(mctx, name, apple, member_build)

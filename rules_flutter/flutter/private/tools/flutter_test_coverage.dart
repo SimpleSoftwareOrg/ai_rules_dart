@@ -217,17 +217,19 @@ typedef IgnoreComments =
     );
 
 /// Outcome of coverage collection: rendered LCOV text, whether the VM
-/// reported any coverable lines before `// coverage:ignore-*` filtering, and
-/// whether any isolate had a loaded library matching the coverage scope.
+/// reported any coverable lines before `// coverage:ignore-*` filtering,
+/// whether any isolate had a loaded library matching the coverage scope, and
+/// whether such a library has a function that the VM counts.
 ///
-/// When `hadRecords` is false, `hadMatchingLibrary` separates a real failure
-/// from a test that loaded nothing to cover. It is true when the check was not
-/// run (such as [formatSourceReportLcov]) or when the VM reported no isolate
-/// or no library list.
+/// When `hadRecords` is false, `hadMatchingLibrary` and `hadFunctions` separate
+/// a real failure, where both are true, from a test that loaded nothing to
+/// cover. Both are true when the check was not run (such as
+/// [formatSourceReportLcov]) or when the VM did not say.
 typedef CoverageResult = ({
   String lcov,
   bool hadRecords,
   bool hadMatchingLibrary,
+  bool hadFunctions,
 });
 
 /// Like [collectCoverage], also returning whether the VM reported any
@@ -246,7 +248,12 @@ Future<CoverageResult> collectCoverageResult(
 }) async {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
     await connection?.close();
-    return (lcov: '', hadRecords: true, hadMatchingLibrary: false);
+    return (
+      lcov: '',
+      hadRecords: true,
+      hadMatchingLibrary: false,
+      hadFunctions: false,
+    );
   }
   if (connection != null) {
     try {
@@ -296,7 +303,12 @@ Future<CoverageResult> _collectWithRpc(
   bool branchCoverage = false,
 }) async {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
-    return (lcov: '', hadRecords: true, hadMatchingLibrary: false);
+    return (
+      lcov: '',
+      hadRecords: true,
+      hadMatchingLibrary: false,
+      hadFunctions: false,
+    );
   }
   final ExecPaths? paths = uriMap == null ? null : ExecPaths(uriMap);
   bool isCollectible(String uri) =>
@@ -344,7 +356,7 @@ Future<CoverageResult> _collectWithRpc(
     ignoredLinesCache: ignoredCache,
   );
   if (rendered.hadRecords) return rendered;
-  final bool hadMatchingLibrary = await _hasLoadedMatchingLibrary(
+  final _LoadedScope loaded = await _loadedScope(
     rpc,
     isolates,
     libraries,
@@ -354,39 +366,124 @@ Future<CoverageResult> _collectWithRpc(
   return (
     lcov: rendered.lcov,
     hadRecords: false,
-    hadMatchingLibrary: hadMatchingLibrary,
+    hadMatchingLibrary: loaded.hadLibrary,
+    hadFunctions: loaded.hadFunctions,
   );
 }
 
-Future<bool> _hasLoadedMatchingLibrary(
+/// Whether a library in coverage scope was loaded, and whether one has a
+/// function that the VM counts.
+typedef _LoadedScope = ({bool hadLibrary, bool hadFunctions});
+
+/// Also what counts when the VM does not say, so that a collection that failed
+/// never passes for a test with nothing to cover.
+const _LoadedScope _loadedFunctions = (hadLibrary: true, hadFunctions: true);
+
+Future<_LoadedScope> _loadedScope(
   _VmServiceRpc rpc,
   List<dynamic> isolates,
   List<String> libraries, {
   required ExecPaths? paths,
   required Set<String>? manifest,
 }) async {
-  if (isolates.isEmpty) return true;
+  if (isolates.isEmpty) return _loadedFunctions;
+  bool inScope(String uri) => _matchesCoverageTarget(
+    uri,
+    libraries,
+    paths: paths,
+    manifest: manifest,
+  );
+  var hadLibrary = false;
   for (final iso in isolates) {
     final id = (iso as Map)['id'] as String;
     final Map<String, dynamic> isolate = await rpc.call('getIsolate', {
       'isolateId': id,
     });
     final Object? loaded = isolate['libraries'];
-    if (loaded is! List) return true;
+    if (loaded is! List) return _loadedFunctions;
     for (final Map<dynamic, dynamic> entry
         in loaded.cast<Map<dynamic, dynamic>>()) {
-      final uri = entry['uri'] as String;
-      if (_matchesCoverageTarget(
-        uri,
-        libraries,
-        paths: paths,
-        manifest: manifest,
-      )) {
-        return true;
+      if (!inScope(entry['uri'] as String)) continue;
+      hadLibrary = true;
+      if (await _hasCountedFunction(rpc, id, entry['id'], inScope: inScope)) {
+        return _loadedFunctions;
       }
     }
   }
+  return (hadLibrary: hadLibrary, hadFunctions: false);
+}
+
+/// Whether library [libraryId] has a function that the VM reports lines for,
+/// in a script that is [inScope]. True when the VM does not say.
+Future<bool> _hasCountedFunction(
+  _VmServiceRpc rpc,
+  String isolateId,
+  Object? libraryId, {
+  required bool Function(String uri) inScope,
+}) async {
+  Future<Map<String, dynamic>> getObject(String id) =>
+      rpc.call('getObject', {'isolateId': isolateId, 'objectId': id});
+
+  if (libraryId is! String) return true;
+  final Map<String, dynamic> library = await getObject(libraryId);
+  final Object? functions = library['functions'];
+  final Object? classes = library['classes'];
+  if (!_isVmType(library, 'Library') ||
+      functions is! List ||
+      classes is! List) {
+    return true;
+  }
+  if (functions.any((f) => _isCounted(_asMap(f), inScope: inScope))) {
+    return true;
+  }
+  for (final Object? ref in classes) {
+    final Object? classId = _asMap(ref)?['id'];
+    if (classId is! String) return true;
+    final Map<String, dynamic> cls = await getObject(classId);
+    final Object? members = cls['functions'];
+    if (!_isVmType(cls, 'Class') || members is! List) return true;
+    if (members.any((f) => _isCounted(_asMap(f), cls: cls, inScope: inScope))) {
+      return true;
+    }
+  }
   return false;
+}
+
+/// Whether the VM reports lines for [function], a member of [cls] or of a
+/// library: the rules of `SourceReport::ShouldSkipFunction` in the Dart VM, as
+/// far as the VM service shows them.
+bool _isCounted(
+  Map<String, dynamic>? function, {
+  required bool Function(String uri) inScope,
+  Map<String, dynamic>? cls,
+}) {
+  if (function == null) return true;
+  // The getter of a static constant is implicit.
+  if (function['implicit'] == true || function['abstract'] == true) {
+    return false;
+  }
+  final Map<String, dynamic>? location = _asMap(function['location']);
+  final Object? start = location?['tokenPos'];
+  if (location == null || start is! int) return true;
+  // What the compiler adds has no text of its own: a default constructor, or a
+  // member that forwards to `noSuchMethod`.
+  if (start < 0 || start == location['endTokenPos']) return false;
+  if (cls != null && _isEnumConstructor(function, cls)) return false;
+  final Object? uri = _asMap(location['script'])?['uri'];
+  return uri is! String || inScope(uri);
+}
+
+/// Whether [function] is a constructor of the enum [cls] that is no factory:
+/// it only runs for constants.
+bool _isEnumConstructor(
+  Map<String, dynamic> function,
+  Map<String, dynamic> cls,
+) {
+  if (_asMap(cls['super'])?['name'] != '_Enum') return false;
+  final Object? name = function['name'];
+  return function['static'] != true &&
+      name is String &&
+      (name == cls['name'] || name.startsWith('${cls['name']}.'));
 }
 
 /// Decides whether loaded library [uri] is in coverage scope.
@@ -854,7 +951,12 @@ CoverageResult _renderCoverageFiles(
   final String lcov = rendered.isEmpty
       ? ''
       : formatLcov(rendered, includeBranchSummary: true).trimRight();
-  return (lcov: lcov, hadRecords: hadRecords, hadMatchingLibrary: true);
+  return (
+    lcov: lcov,
+    hadRecords: hadRecords,
+    hadMatchingLibrary: true,
+    hadFunctions: true,
+  );
 }
 
 LcovFile _filterIgnoredFile(LcovFile file, List<IgnoredLineRange> ignored) {
@@ -1003,7 +1105,12 @@ CoverageResult formatSourceReportLcov(
   Set<String>? manifest,
 }) {
   if (uriMap != null && hasEmptyCoverageScope(uriMap, manifest)) {
-    return (lcov: '', hadRecords: true, hadMatchingLibrary: false);
+    return (
+      lcov: '',
+      hadRecords: true,
+      hadMatchingLibrary: false,
+      hadFunctions: false,
+    );
   }
   final Map<String, LcovFile> rawFiles = _collectReportFiles(
     report,

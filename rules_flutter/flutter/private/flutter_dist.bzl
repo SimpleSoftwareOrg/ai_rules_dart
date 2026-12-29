@@ -4,7 +4,8 @@ load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterBundleInfo")
-load("//flutter/private:common.bzl", "BUILD_MODE_ATTR")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
+load("//flutter/private:debug_guard.bzl", "ship_refusal")
 load(
     "//flutter/private:flutter_bundle_info.bzl",
     "apple_flutter_bundle_aspect",
@@ -136,6 +137,14 @@ def _flutter_dist_impl(ctx):
             "key": key,
             "platform": info.platform,
             "mode": info.mode,
+            # The variant of an Android app names its mode, so a debug one was asked for.
+            "refusal": "" if info.platform == "android" else ship_refusal(
+                ctx.label,
+                target.label,
+                info.mode,
+                ctx.attr._build_mode[BuildModeInfo],
+                only_unasked = True,
+            ),
             "bundle": runfiles_path(info.bundle, workspace_name),
             "is_directory": info.bundle.is_directory,
             "build_name": build_name,
@@ -237,6 +246,9 @@ def flutter_dist(name, app_name = None, outputs = {}, symbols = None, **kwargs):
     (with `+` replaced by `_`). Directory outputs (such as Linux, Windows, or
     Web bundles) are copied as writable folders with symlinks resolved and
     executable bits preserved. Writes `manifest.json` and `SHA256SUMS`.
+
+    A debug output that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when `dist` runs; with
+    `-c dbg` it is copied, with `debug` in its name.
 
     Targets whose platform cannot be built on the current host (decided from
     `HOST_CONSTRAINTS` rather than `select()`) are omitted from the build graph

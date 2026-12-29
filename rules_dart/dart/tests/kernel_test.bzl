@@ -56,7 +56,6 @@ load(
 load(
     "//dart/private:dart_analyzer_summary.bzl",
     "BIG_ANALYSIS_MIN_SOURCES",
-    "analysis_execution_requirements",
     "analysis_mnemonic",
 )
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect")
@@ -66,6 +65,7 @@ load(
     "add_library_digest_args",
     "add_module_source_args",
     "clean_entry_needs_scan",
+    "closure_config",
     "dart_test_module_aspect",
     "find_kernel_module_tools",
     "lib_kernel_sources",
@@ -83,6 +83,7 @@ load(
     "library_module_inputs",
 )
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":small_suite.bzl", "small_unittest_suite")
 
@@ -135,25 +136,25 @@ def _analysis_mnemonic_test_impl(ctx):
     asserts.equals(
         env,
         "DartAnalyze",
-        analysis_execution_requirements("DartAnalyzerSummary").get("worker-key-mnemonic"),
+        worker_requirements("DartAnalyzerSummary").get("worker-key-mnemonic"),
         "small summary actions share the DartAnalyze worker pool",
     )
     asserts.equals(
         env,
         "1",
-        analysis_execution_requirements("DartAnalyzerSummary").get("supports-path-mapping"),
+        worker_requirements("DartAnalyzerSummary").get("supports-path-mapping"),
         "DartAnalyzerSummary declares supports-path-mapping",
     )
     for separate in ["DartAnalyzerSummaryBig", "DartAnalyze", "DartAnalyzeBig"]:
         asserts.false(
             env,
-            "worker-key-mnemonic" in analysis_execution_requirements(separate),
+            "worker-key-mnemonic" in worker_requirements(separate),
             separate + " keeps its own separate worker pool",
         )
         asserts.equals(
             env,
             "1",
-            analysis_execution_requirements(separate).get("supports-path-mapping"),
+            worker_requirements(separate).get("supports-path-mapping"),
             separate + " declares supports-path-mapping",
         )
     return unittest.end(env)
@@ -1366,7 +1367,7 @@ def _embed_sources_wiring_test_impl(ctx):
 def _closure_file_fallback_test_impl(ctx):
     env = unittest.begin(ctx)
 
-    def _run_case(closure_file_supported, closure_defines_supported):
+    def _run_case(closure_file_supported, closure_defines_supported, short_names = True):
         writes = []
         runs = []
 
@@ -1416,6 +1417,7 @@ def _closure_file_fallback_test_impl(ctx):
                 packages = (depset([own]), depset([trans])),
                 dep_kmods = depset([dep_kmod]),
                 list_closure = True,
+                short_names = short_names,
             ),
             outputs = kernel_module_outputs(
                 output = _declare_file("lib.kmod"),
@@ -1467,6 +1469,13 @@ def _closure_file_fallback_test_impl(ctx):
     asserts.true(env, "--closure-root" in all_before_each_on, "closure_relative = True passes --closure-root")
     asserts.equals(env, ["FOO=bar"], _define_lists(writes_on[0][0][1].items), ".closure file contains -D defines")
     asserts.true(env, runs_on[0]["unused_inputs_list"] != None, "closure_file = True keeps unused_inputs_list")
+    asserts.true(env, [a[1] for a in writes_on[0][0][1].items if len(a) == 2 and type(a[1]) == "dict" and a[1].get("before_each") == "--input-kmod"][0].get("map_each") != None, "short names by default")
+    asserts.true(env, "supports-path-mapping" in runs_on[0]["execution_requirements"], "short names let Bazel map paths")
+
+    added_whole, writes_whole, runs_whole = _run_case(True, True, short_names = False)
+    asserts.equals(env, None, [a[1] for a in writes_whole[0][0][1].items if len(a) == 2 and type(a[1]) == "dict" and a[1].get("before_each") == "--input-kmod"][0].get("map_each"), "short_names = False writes whole paths")
+    asserts.false(env, "--closure-root" in [a[1].get("before_each") for a in added_whole if len(a) == 2 and type(a[1]) == "dict"], "whole paths need no root")
+    asserts.false(env, "supports-path-mapping" in runs_whole[0]["execution_requirements"], "Bazel maps no path inside the closure file")
 
     rel_writes = []
     rel_ctx = struct(
@@ -1490,6 +1499,33 @@ def _closure_file_fallback_test_impl(ctx):
     return unittest.end(env)
 
 _closure_file_fallback_test = unittest.make(_closure_file_fallback_test_impl)
+
+def _closure_config_test_impl(ctx):
+    env = unittest.begin(ctx)
+    plain = "bazel-out/k8-fastbuild/bin"
+    of = lambda config: struct(closure_config = config, koutline = None)
+    outline = lambda root: struct(koutline = struct(root = struct(path = root)))
+    for want, deps, own, why in [
+        ("k8-fastbuild", [], plain, "a library over nothing"),
+        ("k8-fastbuild", [of("k8-fastbuild"), of("k8-fastbuild")], plain, "one mode"),
+        ("k8-fastbuild", [outline("bazel-out/k8-fastbuild-ST-12/bin")], plain, "the short name keeps `-ST-12`"),
+        ("", [of("k8-fastbuild"), of("k8-opt")], plain, "a direct dependency in another mode"),
+        ("", [of("")], plain, "another mode deeper down"),
+        ("", [outline("bazel-out/k8-opt/bin")], plain, "a provider that does not say, in another mode"),
+        ("k8-opt", [of("k8-opt")], None, "a facade has the one of its dependencies"),
+        ("", [of("k8-opt"), of("k8-fastbuild")], None, "a facade over two modes"),
+        (None, [struct(koutline = None)], None, "a facade over nothing"),
+    ]:
+        asserts.equals(env, want, closure_config(deps, own), why)
+
+    # A rule set of somebody else may build the provider without the field.
+    foreign = lambda root: DartKernelInfo(modular = True, koutline = struct(root = struct(path = root)))
+    asserts.equals(env, "k8-fastbuild", closure_config([foreign(plain)], plain), "a foreign provider in one mode")
+    asserts.equals(env, "", closure_config([foreign("bazel-out/k8-opt/bin")], plain), "a foreign provider in another mode")
+    asserts.equals(env, "k8-fastbuild", closure_config([DartKernelInfo(modular = False)], plain), "a foreign provider without a module")
+    return unittest.end(env)
+
+_closure_config_test = unittest.make(_closure_config_test_impl)
 
 def _entry_unused_inputs_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -2930,6 +2966,7 @@ def kernel_test_suite(name):
         _add_library_digest_args_dir_test,
         _unused_inputs_wiring_test,
         _embed_sources_wiring_test,
+        _closure_config_test,
         _closure_file_fallback_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,

@@ -1,9 +1,16 @@
 """Analysis tests: which real module compiles name a pack of prebuilt modules.
 
-The targets are `package:flutter` of an external repository (`@module_pack_flutter`) and a library of another one
-that depends on it, each analysed without a pack, with one and with `//flutter/private:module_pack_output`:
+A release fills its pack with what the compile of the target `flutter` writes, `flutter.flutter.module_pack`, and
+fails when any compile that asks for the pack finds nothing in it (`rules_dart/tools/release/lib/pack.dart`). So a
+target that asks without being in the pack must fail here, before a release does.
 
-- under `flutter_kernel_module_aspect`, `package:flutter` names the pack, the other library does not;
+The targets are `package:flutter` of an external repository (`@module_pack_flutter`, with the BUILD file the rules
+write for the SDK's own: `//tools/module_pack_fixture:repo.bzl`) and a library of another one that depends on it,
+each analysed without a pack, with one and with `//flutter/private:module_pack_output`:
+
+- under `flutter_kernel_module_aspect`, the target `flutter` names the pack; the other library does not, nor does
+  `flutter_app_env`, the part of `package:flutter` that reads an app's flavor or version;
+- the targets that take a pack are those that write one;
 - under an application's aspect, tracking or not, no module does;
 - apart from the pack's own argument the arguments are those without it, item for item.
 """
@@ -14,6 +21,7 @@ load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_a
 visibility(["//flutter/tests/..."])
 
 _FLUTTER = "flutter"
+_APP_ENV = "flutter_app_env"
 _OTHER = "other"
 
 _CompilesInfo = provider(
@@ -129,7 +137,7 @@ def _make_test(inspect, extra_attrs = {}):
 
 _library_test = _make_test(_inspect_aspect)
 
-_app_test = _make_test(_app_inspect_aspect, {"track_widget_creation": attr.bool()})
+_app_test = _make_test(_app_inspect_aspect, {"tracks_modules": attr.bool()})
 
 def module_pack_test_suite(name):
     """Defines the tests of which module compiles name a pack.
@@ -152,8 +160,8 @@ def module_pack_test_suite(name):
 
     flutter = "@module_pack_flutter//:flutter"
     other = "@module_pack_other//:other"
-    _add(_library_test, "flutter", flutter, modules = [_FLUTTER], named = [_FLUTTER])
-    _add(_library_test, "dependant", other, modules = [_FLUTTER, _OTHER], named = [_FLUTTER])
-    _add(_app_test, "app", other, modules = [_FLUTTER, _OTHER])
-    _add(_app_test, "tracked", other, modules = [_FLUTTER, _OTHER], track_widget_creation = True)
+    _add(_library_test, "flutter", flutter, modules = [_FLUTTER, _APP_ENV], named = [_FLUTTER])
+    _add(_library_test, "dependant", other, modules = [_FLUTTER, _APP_ENV, _OTHER], named = [_FLUTTER])
+    _add(_app_test, "app", other, modules = [_FLUTTER, _APP_ENV, _OTHER])
+    _add(_app_test, "tracked", other, modules = [_FLUTTER, _APP_ENV, _OTHER], tracks_modules = True)
     native.test_suite(name = name, tests = tests)

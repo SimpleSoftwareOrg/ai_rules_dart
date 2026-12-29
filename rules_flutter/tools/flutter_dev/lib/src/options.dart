@@ -16,7 +16,7 @@ class UsageException implements Exception {
 
 /// The build mode `flutter run` was asked for.
 enum Mode {
-  /// `-c dbg`, hot reload.
+  /// Hot reload: a build without `-c` where that is a debug build, else `-c dbg`.
   debug,
 
   /// `-c opt` with the rules' profile flag.
@@ -183,21 +183,20 @@ class Options {
   /// Whether hot mode is off (`--no-hot`).
   bool get noHot => commandArgs.contains('--no-hot');
 
-  /// The device id given with `-d` or `--device-id`, if any.
+  /// The device id given with `-d` or `--device-id`, if any: the last one, as the stock tool's parser takes.
   String? get deviceId {
+    String? last;
     for (var i = 0; i < commandArgs.length; i++) {
       final String a = commandArgs[i];
       if ((a == '-d' || a == '--device-id') && i + 1 < commandArgs.length) {
-        return commandArgs[i + 1];
-      }
-      if (a.startsWith('--device-id=')) {
-        return a.substring('--device-id='.length);
-      }
-      if (a.startsWith('-d') && a.length > 2 && !a.startsWith('--')) {
-        return a.substring(a[2] == '=' ? 3 : 2);
+        last = commandArgs[++i];
+      } else if (a.startsWith('--device-id=')) {
+        last = a.substring('--device-id='.length);
+      } else if (a.startsWith('-d') && a.length > 2 && !a.startsWith('--')) {
+        last = a.substring(a[2] == '=' ? 3 : 2);
       }
     }
-    return null;
+    return last;
   }
 
   /// Whether the device is a browser: the stock tool then compiles and serves the app itself.
@@ -217,7 +216,8 @@ flutter_dev: build a Flutter app with Bazel, then hand it to the stock `flutter`
   flutter_dev attach --bazel-target=//:app [flutter attach arguments]
   flutter_dev ide [--bazel-target=//:app ... | --all] [--bazel* flags]
 
-`run` and `attach` build the target (`-c dbg`, or `-c opt` with --profile or --release), write
+`run` and `attach` build the target (debug as a plain `bazel build` does, `-c opt` with --profile or
+--release), write
 .dart_tool/package_config.json and .dart_tool/package_graph.json, link the generated Dart sources
 into the source tree, and run stock `flutter run --use-application-binary <the build>` or
 `flutter attach`, with the app's main as --target. The stock tool then installs, launches, hot reloads, hot restarts, serves
@@ -234,7 +234,11 @@ Options of flutter_dev (all others go to the stock tool):
   --bazel-target=<label>          The app to build (required for run/attach; repeatable for ide).
   --all                           Query Flutter app targets under the project (ide only).
   --bazel=<path>                  The Bazel executable (default: $BAZEL, then `bazel`).
-  --bazel-arg=<arg>               An extra `bazel build` argument; repeat for more.
+  --bazel-arg=<arg>               An extra `bazel build` argument; repeat for more. To debug native
+                                  code: --bazel-arg=--compilation_mode=dbg. For an iPhone or iPad:
+                                  --bazel-arg=--ios_multi_cpus=arm64, or a target of
+                                  flutter_ios_device_debug_app (else the build is for the
+                                  simulator).
   --bazel-flutter=<path>          The stock `flutter`, or its SDK root (default: $FLUTTER_ROOT,
                                   then `flutter` on PATH). It must be the version the rules use.
   --bazel-allow-version-mismatch  Run a stock tool of another version anyway.

@@ -8,6 +8,8 @@ import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 
+import 'app_archive.dart';
+
 /// Documentation link included in pre-upload failure messages.
 const String notarizationDocsHint =
     'See https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/macos-notarization.md';
@@ -153,6 +155,13 @@ Future<int> runMacosNotarize(
     return 0;
   }
 
+  // The rule says why its own app must not go to Apple; `--app` names another one.
+  final String refusal = env['MACOS_NOTARIZE_REFUSAL'] ?? '';
+  if (options.app == null && refusal.isNotEmpty) {
+    stderrSink.writeln('macos_notarize: $refusal');
+    return 1;
+  }
+
   final String profile = options.keychainProfile ?? '';
   if (!options.dryRun && profile.isEmpty) {
     stderrSink.writeln(
@@ -200,6 +209,7 @@ Future<int> runMacosNotarize(
       unpackDir: unpackDir,
       environment: env,
       runner: runCmd,
+      out: stdoutSink,
     );
     final String appDirName = _basename(appBundlePath);
 
@@ -519,6 +529,7 @@ Future<String> _prepareAppBundle({
   required String unpackDir,
   required Map<String, String> environment,
   required CommandRunner runner,
+  required StringSink out,
 }) async {
   final String cleanInput = inputPath.replaceAll(RegExp(r'[/\\]+$'), '');
   if (_basename(cleanInput).endsWith('.app') &&
@@ -536,28 +547,17 @@ Future<String> _prepareAppBundle({
   if (!File(inputPath).existsSync()) {
     throw NotarizeException('app archive or bundle not found: $inputPath');
   }
-  await _runChecked(
-    'ditto',
-    <String>['-x', '-k', inputPath, unpackDir],
-    environment: environment,
-    runner: runner,
-    stepLabel: 'unpack $inputPath',
-  );
-  final found = <String>[];
-  for (final FileSystemEntity entity in Directory(unpackDir).listSync(
-    followLinks: false,
-  )) {
-    if (entity is Directory && entity.path.endsWith('.app')) {
-      found.add(entity.path);
-    }
+  try {
+    return unpackApp(
+      File(inputPath).readAsBytesSync(),
+      Directory(unpackDir),
+      note: (line) => out.writeln('macos_notarize: $line'),
+    ).path;
+  } on FormatException catch (e) {
+    throw NotarizeException('refusing to unpack $inputPath: ${e.message}');
+  } on IOException catch (e) {
+    throw NotarizeException('could not unpack $inputPath: $e');
   }
-  found.sort();
-  if (found.isEmpty) {
-    throw NotarizeException(
-      'expected a .app bundle at the top level of $inputPath, found none.',
-    );
-  }
-  return found.first;
 }
 
 Future<void> _runChecked(

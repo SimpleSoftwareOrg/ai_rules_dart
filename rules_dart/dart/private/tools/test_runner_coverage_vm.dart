@@ -18,16 +18,20 @@ const _finishTimeout = Duration(seconds: 60);
 typedef _Collected = ({
   Map<String, HitMap>? hitMaps,
   int isolatesCollected,
+  bool nothingToCount,
   List<String> problems,
   CoverageInputs? inputs,
 });
 
 /// Outcome of [collectCoverageFromService]: merged hit maps keyed by script
-/// URI, any isolate errors, and the number of isolate groups collected.
+/// URI, any isolate errors, the number of isolate groups collected, and whether
+/// there are no hits because no loaded library in scope has a function that the
+/// VM counts.
 typedef ServiceCoverage = ({
   Map<String, HitMap> hitMaps,
   List<String> problems,
   int isolatesCollected,
+  bool nothingToCount,
 });
 
 /// The collection of one VM run, started when the VM is.
@@ -72,6 +76,7 @@ class CoverageSession {
         onTimeout: () => (
           hitMaps: null,
           isolatesCollected: 0,
+          nothingToCount: false,
           problems: ['collection did not finish after the VM exited'],
           inputs: null,
         ),
@@ -95,12 +100,14 @@ class CoverageSession {
       partial: collected.problems,
       scoped: collectionScope(inputs).isNotEmpty,
       isolatesCollected: collected.isolatesCollected,
+      nothingToCount: collected.nothingToCount,
       resolveSource: _config.resolveSource,
       ignores: _config.ignores,
     );
     final String? error = result.error;
     if (error != null) return _failed(vmCode, error);
     File(_config.output).writeAsStringSync(result.lcov);
+    if (collected.nothingToCount) stderr.writeln(nothingToCountMessage);
     return vmCode;
   }
 
@@ -152,6 +159,7 @@ Future<_Collected> _collectFrom(
       return (
         hitMaps: collected.hitMaps,
         isolatesCollected: collected.isolatesCollected,
+        nothingToCount: collected.nothingToCount,
         problems: collected.problems,
         inputs: inputs,
       );
@@ -162,6 +170,7 @@ Future<_Collected> _collectFrom(
     return (
       hitMaps: null,
       isolatesCollected: 0,
+      nothingToCount: false,
       problems: [e.message],
       inputs: null,
     );
@@ -169,6 +178,7 @@ Future<_Collected> _collectFrom(
     return (
       hitMaps: null,
       isolatesCollected: 0,
+      nothingToCount: false,
       problems: ['cannot collect from the VM service: $e'],
       inputs: null,
     );
@@ -188,18 +198,22 @@ Future<ServiceCoverage> collectCoverageFromService(
   final hitMaps = <String, HitMap>{};
   final problems = <String>[];
   var isolatesCollected = 0;
+  var hadLibrary = false;
+  var hadFunctions = false;
 
   await _waitForIsolatesAndCollect(service, problems, (String isolateId) async {
-    final Map<String, HitMap>? groupHits = await _collectIsolateGroup(
+    final _GroupCoverage? group = await _collectIsolateGroup(
       service,
       isolateId,
       scopedPackages: scopedPackages,
       includeScript: includeScript,
       problems: problems,
     );
-    if (groupHits != null) {
+    if (group != null) {
       isolatesCollected++;
-      hitMaps.merge(groupHits);
+      hitMaps.merge(group.hitMaps);
+      hadLibrary |= group.loaded.hadLibrary;
+      hadFunctions |= group.loaded.hadFunctions;
     }
   }, runnerIsRoot: runnerIsRoot);
 
@@ -207,7 +221,92 @@ Future<ServiceCoverage> collectCoverageFromService(
     hitMaps: hitMaps,
     problems: problems,
     isolatesCollected: isolatesCollected,
+    nothingToCount: hadLibrary && !hadFunctions,
   );
+}
+
+/// Whether a library in coverage scope was loaded, and whether one has a
+/// function that the VM counts.
+typedef _LoadedScope = ({bool hadLibrary, bool hadFunctions});
+
+/// What one isolate group reported.
+typedef _GroupCoverage = ({Map<String, HitMap> hitMaps, _LoadedScope loaded});
+
+/// Asks the VM what the libraries of [isolateId] in scope have to count, for a
+/// report without a line: a library of constants has none, and a collection that
+/// lost its lines has functions all the same.
+Future<_LoadedScope> _loadedScope(
+  VmService service,
+  String isolateId, {
+  required bool Function(String? scriptUri) inScope,
+}) async {
+  final Isolate isolate = await service.getIsolate(isolateId);
+  var hadLibrary = false;
+  for (final LibraryRef library in isolate.libraries ?? const <LibraryRef>[]) {
+    if (!inScope(library.uri)) continue;
+    hadLibrary = true;
+    if (await _hasCountedFunction(service, isolateId, library, inScope)) {
+      return (hadLibrary: true, hadFunctions: true);
+    }
+  }
+  return (hadLibrary: hadLibrary, hadFunctions: false);
+}
+
+/// Whether [ref] has a function that the VM reports lines for, in a script that
+/// is [inScope]. True when the VM does not say.
+Future<bool> _hasCountedFunction(
+  VmService service,
+  String isolateId,
+  LibraryRef ref,
+  bool Function(String? scriptUri) inScope,
+) async {
+  final Obj library = await service.getObject(isolateId, ref.id!);
+  if (library is! Library) return true;
+  final List<FuncRef>? functions = library.functions;
+  final List<ClassRef>? classes = library.classes;
+  if (functions == null || classes == null) return true;
+  if (functions.any((f) => _isCounted(f, null, inScope))) return true;
+  for (final ClassRef classRef in classes) {
+    final Obj cls = await service.getObject(isolateId, classRef.id!);
+    if (cls is! Class) return true;
+    final List<FuncRef>? members = cls.functions;
+    if (members == null) return true;
+    if (members.any((f) => _isCounted(f, cls, inScope))) return true;
+  }
+  return false;
+}
+
+/// Whether the VM reports lines for [function], a member of [cls] or of a
+/// library: the rules of `SourceReport::ShouldSkipFunction` in the Dart VM, as
+/// far as the VM service shows them.
+bool _isCounted(
+  FuncRef function,
+  Class? cls,
+  bool Function(String? scriptUri) inScope,
+) {
+  // The getter of a static constant is implicit.
+  if ((function.implicit ?? false) || (function.isAbstract ?? false)) {
+    return false;
+  }
+  final SourceLocation? location = function.location;
+  final int? start = location?.tokenPos;
+  if (location == null || start == null) return true;
+  // What the compiler adds has no text of its own: a default constructor, or a
+  // member that forwards to `noSuchMethod`.
+  if (start < 0 || start == location.endTokenPos) return false;
+  if (cls != null && _isEnumConstructor(function, cls)) return false;
+  final String? uri = location.script?.uri;
+  return uri == null || inScope(uri);
+}
+
+/// Whether [function] is a constructor of the enum [cls] that is no factory:
+/// it only runs for constants.
+bool _isEnumConstructor(FuncRef function, Class cls) {
+  final String? name = function.name;
+  return cls.superClass?.name == '_Enum' &&
+      !(function.isStatic ?? false) &&
+      name != null &&
+      (name == cls.name || name.startsWith('${cls.name}.'));
 }
 
 Future<VmService> _connectVmService(Uri serviceUri, Duration timeout) async {
@@ -333,7 +432,7 @@ bool _isCollectibleScript(
   return includeScript == null || includeScript(scriptUri);
 }
 
-Future<Map<String, HitMap>?> _collectIsolateGroup(
+Future<_GroupCoverage?> _collectIsolateGroup(
   VmService service,
   String isolateId, {
   required Set<String> scopedPackages,
@@ -548,7 +647,16 @@ Future<Map<String, HitMap>?> _collectIsolateGroup(
         }
       }
     }
-    return hitMaps;
+    // Hits say themselves that there was a function to count.
+    final _LoadedScope loaded = hitMaps.isNotEmpty
+        ? (hadLibrary: true, hadFunctions: true)
+        : await _loadedScope(
+            service,
+            isolateId,
+            inScope: (String? uri) =>
+                _isCollectibleScript(uri, scopedPackages, includeScript),
+          );
+    return (hitMaps: hitMaps, loaded: loaded);
   } on SentinelException {
     problems.add(
       'ERROR: Isolate $isolateId exited before coverage was collected.',

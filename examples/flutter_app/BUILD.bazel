@@ -39,12 +39,15 @@ flutter_library(
     ],
 )
 
+# `manual`: `bazel test //...` does not build this one and the web app on their own. Without `-c` an app is a debug
+# build; add `-c opt` to what you ship.
 flutter_application(
     name = "app",
     package_name = "flutter_app",
     main = "lib/main.dart",
     pub_packages = "@deps//packages",
     pubspec_srcs = _PUBSPEC_SRCS,
+    tags = ["manual"],
     deps = [
         ":flutter_app",
         "//greeting_plugin",
@@ -77,6 +80,7 @@ flutter_web_app(
     main = "lib/main.dart",
     pub_packages = "@deps//packages",
     pubspec_srcs = _PUBSPEC_SRCS,
+    tags = ["manual"],
     deps = [
         ":flutter_app",
         "//greeting_plugin",
@@ -88,8 +92,8 @@ flutter_web_app(
 
 flutter_test(
     name = "unit_test",
-    size = "small",
     package_name = "flutter_app",
+    size = "small",
     main = "test/logic_test.dart",
     target_compatible_with = _HOST_COMPATIBLE,
     deps = [
@@ -101,8 +105,8 @@ flutter_test(
 
 flutter_test(
     name = "widget_test",
-    size = "small",
     package_name = "flutter_app",
+    size = "small",
     main = "test/widget_test.dart",
     pubspec = "pubspec.yaml",
     pubspec_srcs = _PUBSPEC_SRCS,

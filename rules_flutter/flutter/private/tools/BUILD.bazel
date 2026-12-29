@@ -21,12 +21,14 @@ exports_files(
         "bundle_app.dart",
         "chmod.dart",
         "crc32.dart",
+        "app_archive.dart",
         "directive_guard.dart",
         "defines_files.dart",
         "desktop_export.dart",
         "flutter_dist.dart",
         "kernel_filter.dart",
         "sha256.dart",
+        "user_path.dart",
         "macho_cli.dart",
         "macho_codesign.dart",
         "macho_constants.dart",
@@ -48,6 +50,7 @@ exports_files(
         "web_guard.dart",
         "web_template.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
         "dart_test_yaml.dart",
         "flutter_test_runner.dart",
@@ -130,8 +133,6 @@ exports_files(
 # Launcher templates expanded by Linux and Windows bundle rules for `bazel run`.
 exports_files(
     [
-        "desktop_export_launcher.bat.tpl",
-        "desktop_export_launcher.sh.tpl",
         "desktop_launcher.bat.tpl",
         "desktop_launcher.sh.tpl",
     ],
@@ -245,6 +246,7 @@ dart_binary(
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     compile_mode = "exe",
@@ -272,6 +274,7 @@ dart_binary(
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     compile_mode = "exe",
@@ -302,10 +305,13 @@ dart_binary(
 dart_binary(
     name = "desktop_export",
     srcs = [
+        "app_archive.dart",
         "chmod.dart",
         "crc32.dart",
         "sha256.dart",
+        "user_path.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     compile_mode = "exe",
@@ -320,6 +326,7 @@ dart_binary(
     srcs = [
         "chmod.dart",
         "sha256.dart",
+        "user_path.dart",
     ],
     compile_mode = "exe",
     main = "flutter_dist.dart",
@@ -435,6 +442,14 @@ dart_binary(
 
 dart_binary(
     name = "macos_notarize",
+    srcs = [
+        "app_archive.dart",
+        "chmod.dart",
+        "crc32.dart",
+        "zip_reader.dart",
+        "zip_unpack.dart",
+        "zip_writer.dart",
+    ],
     compile_mode = "exe",
     main = "macos_notarize.dart",
     target_compatible_with = HOST_COMPATIBLE,
@@ -567,6 +582,7 @@ _UNIT_TESTS = {
     "apple_bundle_version_test": ("apple_bundle_version.dart", []),
     "registrant_check_test": ("registrant_check.dart", []),
     "chmod_test": ("chmod.dart", []),
+    "user_path_test": ("user_path.dart", []),
     "web_guard_test": (
         "web_guard.dart",
         ["@rules_dart//dart/guard:directive_guard"],
@@ -620,11 +636,13 @@ _UNIT_TESTS = {
         "ios_store_check.dart",
         ["@rules_dart//dart/runfiles"],
     ),
+    "app_archive_test": ("app_archive.dart", []),
     "macos_notarize_test": (
         "macos_notarize.dart",
         ["@rules_dart//dart/runfiles"],
     ),
     "symbols_archive_test": ("symbols_archive.dart", []),
+    "zip_unpack_test": ("zip_unpack.dart", []),
     "symbols_upload_test": (
         "symbols_upload.dart",
         ["@rules_dart//dart/runfiles"],
@@ -693,6 +711,7 @@ _TOOL_SRCS = {
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_integration_test_ios.dart": [
@@ -708,6 +727,7 @@ _TOOL_SRCS = {
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_drive_runner.dart": [
@@ -723,6 +743,7 @@ _TOOL_SRCS = {
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_integration_test_android.dart": [
@@ -765,16 +786,41 @@ _TOOL_SRCS = {
         "chmod.dart",
         "copy_file.dart",
     ],
+    "app_archive.dart": [
+        "chmod.dart",
+        "crc32.dart",
+        "zip_reader.dart",
+        "zip_unpack.dart",
+        "zip_writer.dart",
+    ],
+    "macos_notarize.dart": [
+        "app_archive.dart",
+        "chmod.dart",
+        "crc32.dart",
+        "zip_reader.dart",
+        "zip_unpack.dart",
+        "zip_writer.dart",
+    ],
+    "zip_unpack.dart": [
+        "chmod.dart",
+        "crc32.dart",
+        "zip_reader.dart",
+        "zip_writer.dart",
+    ],
     "desktop_export.dart": [
+        "app_archive.dart",
         "chmod.dart",
         "crc32.dart",
         "sha256.dart",
+        "user_path.dart",
         "zip_reader.dart",
+        "zip_unpack.dart",
         "zip_writer.dart",
     ],
     "flutter_dist.dart": [
         "chmod.dart",
         "sha256.dart",
+        "user_path.dart",
     ],
     "plist_values.dart": ["plist_parse.dart"],
     "ios_store_check.dart": [
@@ -850,16 +896,48 @@ _MEDIUM_TESTS = [
     "run_home_test",
 ]
 
+# Windows has neither the iOS simulator nor /dev/kvm for the Android emulator, and no file modes: nothing to test there.
+_NOT_WINDOWS = [
+    "android_emulator_boot_test",
+    "android_emulator_snapshot_test",
+    "chmod_test",
+    "flutter_drive_runner_test",
+    "flutter_integration_test_ios_test",
+]
+
+# The tests of the tools that write to a folder that a person types.
+_USER_PATH_TESTS = [
+    "desktop_export_test",
+    "flutter_dist_test",
+    "user_path_test",
+]
+
 [dart_test(
     name = name,
     size = "medium" if name in _MEDIUM_TESTS else "small",
-    srcs = [tool] + _TOOL_SRCS.get(tool, []),
+    srcs = [tool] + _TOOL_SRCS.get(tool, []) + (["test/one_folder_disk.dart"] if name in _USER_PATH_TESTS else []),
     data = _TEST_DATA.get(name, []),
     env = _TEST_ENV.get(name, {}),
     main = "test/%s.dart" % name,
-    target_compatible_with = HOST_COMPATIBLE,
+    target_compatible_with = HOST_COMPATIBLE + select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }) if name in _NOT_WINDOWS else HOST_COMPATIBLE,
     deps = ["@tool_deps//:test"] + extra_deps,
 ) for name, (tool, extra_deps) in _UNIT_TESTS.items()]
+
+dart_test(
+    name = "desktop_launcher_bat_test",
+    size = "small",
+    data = [":desktop_launcher.bat.tpl"],
+    env = {"DESKTOP_LAUNCHER_BAT": "$(rlocationpath :desktop_launcher.bat.tpl)"},
+    main = "test/desktop_launcher_bat_test.dart",
+    target_compatible_with = ["@platforms//os:windows"],
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
 
 # Pins the bytes `android_bundle`, `kernel_filter` and `macho_edit` write as
 # native executables to what their kernel builds wrote for the same input.

@@ -253,6 +253,64 @@ void main() {
     });
   });
 
+  group('what the VM counts when it reports no line', () {
+    Future<(ServiceCoverage, _FakeVmWebSocket)> collect({
+      required int classCount,
+      String? scope,
+    }) async {
+      final _FakeVmWebSocket fakeVm = await _FakeVmWebSocket.start(
+        scriptUri: 'package:pkg/a.dart',
+        classCount: classCount,
+        funcsPerClass: 1,
+        reportNoLines: true,
+      );
+      addTearDown(fakeVm.close);
+      final WebSocket ws = await WebSocket.connect(
+        fakeVm.httpUri
+            .replace(scheme: 'ws', pathSegments: const ['ws'])
+            .toString(),
+      );
+      final service = VmService(ws, ws.add, disposeHandler: ws.close);
+      addTearDown(service.dispose);
+      final ServiceCoverage result = await collectCoverageFromService(
+        service,
+        includeScript: (String uri) => uri == (scope ?? 'package:pkg/a.dart'),
+      );
+      return (result, fakeVm);
+    }
+
+    LcovResult report(ServiceCoverage collected) => lcovFromHitMaps(
+      hits: collected.hitMaps,
+      uriMap: const {'package:pkg/a.dart': 'pkg/lib/a.dart'},
+      isolatesCollected: collected.isolatesCollected,
+      nothingToCount: collected.nothingToCount,
+    );
+
+    test('a loaded library without functions is an empty report', () async {
+      final (ServiceCoverage collected, _) = await collect(classCount: 0);
+      expect(collected.nothingToCount, isTrue);
+      final LcovResult result = report(collected);
+      expect(result.exitCode, 0);
+      expect(result.lcov, isEmpty);
+    });
+
+    test('a loaded library with a function has lost its lines', () async {
+      final (ServiceCoverage collected, _) = await collect(classCount: 1);
+      expect(collected.nothingToCount, isFalse);
+      final LcovResult result = report(collected);
+      expect(result.exitCode, isNot(0));
+      expect(result.error, contains('pkg/lib/a.dart'));
+    });
+
+    test('a library that was not loaded is not asked, and fails', () async {
+      final (ServiceCoverage collected, _FakeVmWebSocket fakeVm) =
+          await collect(classCount: 0, scope: 'package:pkg/other.dart');
+      expect(collected.nothingToCount, isFalse);
+      expect(fakeVm.objectIds, isEmpty);
+      expect(report(collected).exitCode, isNot(0));
+    });
+  });
+
   group('lcovFromCoverage exec paths', () {
     const generated = 'bazel-out/k8-fastbuild/bin/pkg/lib/a.g.dart';
     const external = 'external/repo+/lib/x.dart';
@@ -1538,6 +1596,86 @@ int ignoredFn() => 1; // coverage:ignore-line
     });
   });
 
+  group('Real VM without a line to count', () {
+    Future<int> finish(Directory tmp, String library) async {
+      final counted = File('${tmp.path}/counted.dart')
+        ..writeAsStringSync(library);
+      final main = File('${tmp.path}/main.dart')
+        ..writeAsStringSync('''
+import 'counted.dart';
+
+void main() {
+  if (used == 0) throw StateError('unreachable');
+}
+''');
+      final map = File('${tmp.path}/map.json')
+        ..writeAsStringSync(
+          jsonEncode({counted.uri.toString(): 'pkg/lib/counted.dart'}),
+        );
+      final config = CoverageConfig(
+        output: '${tmp.path}/out.dat',
+        uriMapPath: map.path,
+        manifestPath: null,
+        generatedPath: null,
+        serviceInfoPath: '${tmp.path}/service.json',
+      );
+      final Process vm = await Process.start(Platform.resolvedExecutable, [
+        ...config.vmFlags,
+        main.path,
+      ]);
+      addTearDown(vm.kill);
+      final session = CoverageSession.attach(config, vm);
+      return await session.finish(await vm.exitCode);
+    }
+
+    test('passes with an empty file for each kind of constant', () async {
+      for (final MapEntry<String, String> entry in {
+        'a constant': 'const used = 1;',
+        'a static constant': '''
+const used = C.a;
+abstract final class C { static const a = 1; }
+''',
+        'a class with a default constructor': '''
+const used = 1;
+class C {}
+''',
+        'abstract members': '''
+const used = 1;
+abstract interface class C { int f(); int get g; }
+''',
+        'an enum with a constructor': '''
+const used = 1;
+enum E { a(1), b.twice(2); const E(this.n); const E.twice(this.n); final int n; }
+''',
+        'types': '''
+const used = 1;
+typedef F = int Function(int);
+sealed class S {}
+final class T extends S {}
+''',
+      }.entries) {
+        final Directory tmp = await Directory.systemTemp.createTemp('cov_no_');
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        expect(await finish(tmp, entry.value), 0, reason: entry.key);
+        expect(
+          File('${tmp.path}/out.dat').readAsStringSync(),
+          isEmpty,
+          reason: entry.key,
+        );
+      }
+    });
+
+    test('a function beside the constants is counted', () async {
+      final Directory tmp = await Directory.systemTemp.createTemp('cov_no_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      expect(await finish(tmp, 'const used = 1;\nint f() => 2;\n'), 0);
+      expect(
+        File('${tmp.path}/out.dat').readAsStringSync(),
+        contains('FNDA:0,f\n'),
+      );
+    });
+  });
+
   group('Real VM LCOV parity with package:coverage', () {
     test(
       'matches package:coverage across classes, mixins, extensions, '
@@ -1956,6 +2094,7 @@ class _FakeVmWebSocket {
     this.omitScriptUriOnFuncRef = false,
     this.sentinelIsolateId,
     this.emitStreamedSuiteAfterGetVm = false,
+    this.reportNoLines = false,
   }) {
     _server.listen((request) async {
       final WebSocket ws = await WebSocketTransformer.upgrade(request);
@@ -1988,6 +2127,7 @@ class _FakeVmWebSocket {
   final bool omitScriptUriOnFuncRef;
   final String? sentinelIsolateId;
   final bool emitStreamedSuiteAfterGetVm;
+  final bool reportNoLines;
   final List<WebSocket> _sockets = <WebSocket>[];
   final Completer<void> resumed = Completer<void>();
   int getObjectCalls = 0;
@@ -2025,6 +2165,7 @@ class _FakeVmWebSocket {
     bool omitScriptUriOnFuncRef = false,
     String? sentinelIsolateId,
     bool emitStreamedSuiteAfterGetVm = false,
+    bool reportNoLines = false,
   }) async => _FakeVmWebSocket._(
     await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
     scriptUri: scriptUri,
@@ -2048,6 +2189,7 @@ class _FakeVmWebSocket {
     omitScriptUriOnFuncRef: omitScriptUriOnFuncRef,
     sentinelIsolateId: sentinelIsolateId,
     emitStreamedSuiteAfterGetVm: emitStreamedSuiteAfterGetVm,
+    reportNoLines: reportNoLines,
   );
 
   Future<void> _onMessage(WebSocket ws, String raw) async {
@@ -2268,6 +2410,13 @@ class _FakeVmWebSocket {
         return {'type': 'Success'};
       case 'getSourceReport':
         sourceReportIsolateIds.add(params['isolateId'] as String);
+        if (reportNoLines) {
+          return {
+            'type': 'SourceReport',
+            'scripts': const <Object>[],
+            'ranges': const <Object>[],
+          };
+        }
         final scripts = <Map<String, Object>>[
           for (var s = 0; s < scriptCount; s++) _scriptRefForIndex(s),
           if (extraIgnoredScriptUri != null)

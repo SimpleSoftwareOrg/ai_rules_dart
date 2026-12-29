@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_test")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_desktop_export", "flutter_library")
 load(
     "@rules_flutter//flutter:windows.bzl",
     "flutter_windows_app",
@@ -13,6 +13,7 @@ load(
 )
 load(":extra_dir.bzl", "extra_dir")
 load(":link.bzl", "link")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
 
@@ -93,6 +94,7 @@ flutter_windows_app(
 flutter_windows_app(
     name = "app_release",
     application = ":app_flutter_release",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:windows"],
 )
 
@@ -100,6 +102,7 @@ filegroup(
     name = "app_release_debug_info",
     srcs = [":app_release"],
     output_group = "debug_info",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:windows"],
 )
 
@@ -107,6 +110,7 @@ filegroup(
     name = "app_release_obfuscation_map",
     srcs = [":app_release"],
     output_group = "obfuscation_map",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:windows"],
 )
 
@@ -199,20 +203,35 @@ dart_test(
     deps = ["@rules_dart//dart/runfiles"],
 )
 
+# `bazel test //...` names no mode; the test below reads a release build.
+[
+    release_build(
+        name = "release_" + output,
+        target_compatible_with = ["@platforms//os:windows"],
+        targets = [":app_release" + suffix],
+    )
+    for output, suffix in {
+        "app": "",
+        "debug_info": "_debug_info",
+        "obfuscation_map": "_obfuscation_map",
+        "symbols": "_symbols",
+    }.items()
+]
+
 dart_test(
     name = "verify_windows_release_symbols_test",
     size = "small",
     data = [
-        ":app_release",
-        ":app_release_debug_info",
-        ":app_release_obfuscation_map",
-        ":app_release_symbols",
+        ":release_app",
+        ":release_debug_info",
+        ":release_obfuscation_map",
+        ":release_symbols",
     ],
     env = {
-        "RELEASE_APP_BUNDLE": "$(rlocationpath :app_release)",
-        "RELEASE_DEBUG_INFO": "$(rlocationpaths :app_release_debug_info)",
-        "RELEASE_OBFUSCATION_MAP": "$(rlocationpaths :app_release_obfuscation_map)",
-        "RELEASE_SYMBOLS": "$(rlocationpaths :app_release_symbols)",
+        "RELEASE_APP_BUNDLE": "$(rlocationpath :release_app)",
+        "RELEASE_DEBUG_INFO": "$(rlocationpaths :release_debug_info)",
+        "RELEASE_OBFUSCATION_MAP": "$(rlocationpaths :release_obfuscation_map)",
+        "RELEASE_SYMBOLS": "$(rlocationpaths :release_symbols)",
     },
     main = "test/verify_windows_release_symbols_test.dart",
     target_compatible_with = ["@platforms//os:windows"],
@@ -247,4 +266,11 @@ flutter_library(
     deps = [
         "@deps//:flutter",
     ],
+)
+
+# `bazel run //:export_windows` copies the app to build/, where packaging tools look.
+flutter_desktop_export(
+    name = "export_windows",
+    app = ":app",
+    tags = ["manual"],
 )

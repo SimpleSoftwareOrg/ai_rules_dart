@@ -5,7 +5,9 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:runfiles/runfiles.dart';
 
 /// What one request answered and the file it generated.
@@ -21,7 +23,13 @@ class Workspace {
     this.inputPackages = const ['JSON_ANNOTATION'],
     List<String> extraPkgArgs = const [],
   }) : extraPkgArgs = List.of(extraPkgArgs),
-       root = Directory.systemTemp.createTempSync('build_runner_worker'),
+       // The temporary directory of macOS is behind a link. The runner's current
+       // directory, which it compares paths with, is named without it.
+       root = Directory(
+         Directory.systemTemp
+             .createTempSync('build_runner_worker')
+             .resolveSymbolicLinksSync(),
+       ),
        _runfiles = Runfiles.create();
 
   final Directory root;
@@ -164,7 +172,7 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
       if (!(withheld[package]?.contains(name) ?? false)) name,
   ];
 
-  String get _sdkSummary => sdkSummary?.path ?? _runfile('SDK_SUMMARY');
+  String get sdkSummaryPath => sdkSummary?.path ?? _runfile('SDK_SUMMARY');
 
   List<String> _inputs(String package) => [
     for (final path in _files.keys)
@@ -237,7 +245,7 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
     ...['--pubspec', '${root.path}/$package/pubspec.yaml'],
     ...['--bin-dir', '${root.path}/bin'],
     ...['--package-graph', _runfile('PACKAGE_GRAPH')],
-    ...['--sdk-summary', _sdkSummary],
+    ...['--sdk-summary', sdkSummaryPath],
     for (final name in _dependenciesOf(package)) ...[
       '--pkg',
       '$name=${root.path}/$name=3.13',
@@ -300,10 +308,11 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
     );
   }
 
-  Future<Worker> startWorker() async {
+  /// Starts a worker in the folder [at], or else in [root].
+  Future<Worker> startWorker({Directory? at}) async {
     final process = await Process.start(_runner, [
       '--persistent_worker',
-    ], workingDirectory: root.path);
+    ], workingDirectory: (at ?? root).path);
     return Worker._(this, process, process.stderr.forEach(stderr.add));
   }
 }
@@ -319,16 +328,33 @@ class Worker {
     _process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
   );
 
-  Future<Answer> build([String package = 'model']) async {
+  /// The digest Bazel sends for each input of [package], with [hash] as its
+  /// digest function.
+  Map<String, String> digests([
+    String package = 'model',
+    List<int> Function(Uint8List bytes) hash = _sha256,
+  ]) => {
+    for (final input in [
+      ..._workspace._inputs(package),
+      _workspace.sdkSummaryPath,
+      _workspace._runfile('PACKAGE_GRAPH'),
+    ])
+      input: _digest(hash(File(input).readAsBytesSync())),
+  };
+
+  /// Asks for [package], with the digests its files have now, or with those of
+  /// [sent].
+  Future<Answer> build([
+    String package = 'model',
+    Map<String, String>? sent,
+  ]) async {
     _process.stdin.writeln(
       json.encode({
         'arguments': _workspace._arguments(package),
         'inputs': [
-          for (final input in [
-            ..._workspace._inputs(package),
-            _workspace._sdkSummary,
-          ])
-            {'path': input, 'digest': _digest(File(input))},
+          for (final MapEntry(key: path, value: digest)
+              in (sent ?? digests(package)).entries)
+            {'path': path, 'digest': digest},
         ],
       }),
     );
@@ -344,14 +370,12 @@ class Worker {
     );
   }
 
-  /// Any text that changes with the content of [file].
-  static String _digest(File file) {
-    var hash = 0;
-    for (final byte in file.readAsBytesSync()) {
-      hash = (hash * 31 + byte) & 0xffffffffffff;
-    }
-    return '$hash';
-  }
+  /// The SHA-256 of [file] as the JSON worker protocol spells it: the bytes of
+  /// its hexadecimal digits, in base64.
+  static List<int> _sha256(Uint8List bytes) => sha256.convert(bytes).bytes;
+
+  static String _digest(List<int> hash) =>
+      base64.encode(ascii.encode('${Digest(hash)}'));
 
   Future<void> close() async {
     await _process.stdin.close();

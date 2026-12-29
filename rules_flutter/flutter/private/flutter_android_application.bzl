@@ -11,7 +11,9 @@ including its AOT compile and any FFI or native deps, always builds for the matc
 """
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "PLATFORM_CONSTRAINT_ATTRS", "android_elf_machine_for_abi", "android_platform_for_abi")
+load("//flutter/private:debug_guard.bzl", "check_one_mode", "print_debug_notice")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
 load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
@@ -66,10 +68,14 @@ def _android_platform_transition_impl(settings, attr):
         features.append("analyze_size")
     result["//command_line_option:features"] = features
     mode = getattr(attr, "flutter_mode", "")
+    if not mode and getattr(attr, "analyze_size", False) and not settings[_PROFILE_FLAG]:
+        # Only AOT code has sizes, so a plain build and `-c dbg` make a release of it too.
+        mode = "release"
     if mode:
         result["//command_line_option:compilation_mode"] = _MODE_SETTINGS[mode][0]
         result[_PROFILE_FLAG] = _MODE_SETTINGS[mode][1]
     else:
+        # lint-allow: flutter-build-mode passed on as it came
         result["//command_line_option:compilation_mode"] = settings["//command_line_option:compilation_mode"]
         result[_PROFILE_FLAG] = settings[_PROFILE_FLAG]
     result[_AOT_SYMBOLS_FLAG] = getattr(attr, "native_debug_symbols", False)
@@ -81,8 +87,34 @@ def _android_platform_transition_impl(settings, attr):
 # `android_abi` (or `--platforms`, `--android_platforms`, `--cpu` when unset).
 # `//command_line_option:platforms` and `//command_line_option:dynamic_mode`
 # are set; every other setting is the caller's.
-_android_platform_transition = transition(
+android_platform_transition = transition(
     implementation = _android_platform_transition_impl,
+    inputs = [
+        "//command_line_option:platforms",
+        "//command_line_option:android_platforms",
+        "//command_line_option:cpu",
+        "//command_line_option:features",
+        "//command_line_option:compilation_mode",
+        _PROFILE_FLAG,
+    ],
+    outputs = [
+        "//command_line_option:platforms",
+        "//command_line_option:dynamic_mode",
+        "//command_line_option:features",
+        "//command_line_option:compilation_mode",
+        _PROFILE_FLAG,
+        _AOT_SYMBOLS_FLAG,
+        _AOT_ABIS_FLAG,
+    ],
+)
+
+def _android_aar_transition_impl(settings, attr):
+    # An AAR ships, and holds AOT code only: it is built with `-c opt` whatever the command line says, so a plain
+    # build and `-c dbg` make it too. `//flutter:profile` still chooses profile.
+    return _android_platform_transition_impl(settings, attr) | {"//command_line_option:compilation_mode": "opt"}
+
+_android_aar_transition = transition(
+    implementation = _android_aar_transition_impl,
     inputs = [
         "//command_line_option:platforms",
         "//command_line_option:android_platforms",
@@ -274,6 +306,9 @@ def _flutter_android_bundle_impl(ctx):
     """Bundles Flutter compilation outputs for Android packaging."""
     app_info = ctx.attr.application[FlutterApplicationInfo]
     _check_variant_flavor(ctx, app_info)
+    variant = getattr(ctx.attr, "variant", "")
+    check_one_mode(ctx, app_info, how = ", as its variant `%s` says" % variant if variant else "")
+    print_debug_notice(ctx, app_info.mode)
     flutter_sdk_info = ctx.toolchains["@rules_flutter//flutter:toolchain_type"].flutter_sdk_info
     pinned = getattr(ctx.attr, "engine_revision", "")
     if pinned and flutter_sdk_info.engine_revision and pinned != flutter_sdk_info.engine_revision:
@@ -365,7 +400,8 @@ def _flutter_android_bundle_impl(ctx):
     size_depset = _bundle_size_depset(ctx)
     size_files = size_depset.to_list()
     if size_files:
-        outputs.extend(size_files)
+        if app_info.mode != "debug":
+            outputs.extend(size_files)
         output_groups["analyze_size"] = size_depset
     output_groups.update(_bundle_release_groups(ctx))
 
@@ -377,7 +413,7 @@ def _flutter_android_bundle_impl(ctx):
 
 _ANDROID_BUNDLE_COMMON_ATTRS = {
     "analyze_size": attr.bool(
-        doc = "Whether to transition application with analyze_size feature and forward analyze_size output group.",
+        doc = "Whether to analyse the size of the application's AOT code (`analyze_size` output group). The bundle is then a release build whatever `-c` says, or a profile build with `-c opt --@rules_flutter//flutter:profile`.",
         default = False,
     ),
     "application": attr.label(
@@ -395,7 +431,7 @@ _ANDROID_BUNDLE_COMMON_ATTRS = {
         doc = "Function-transition allowlist the rule's platform transition requires.",
         default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
     ),
-} | PLATFORM_CONSTRAINT_ATTRS
+} | PLATFORM_CONSTRAINT_ATTRS | BUILD_MODE_ATTR
 
 _ANDROID_BUNDLE_INTERNAL_ATTRS = {
     "engine_revision": attr.string(
@@ -454,7 +490,7 @@ Gradle model packages it; see docs/android-model.md."""
 
 flutter_android_bundle = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS,
     toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
     doc = _ANDROID_BUNDLE_DOC,
@@ -462,7 +498,7 @@ flutter_android_bundle = rule(
 
 flutter_android_bundle_internal = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS | _ANDROID_BUNDLE_INTERNAL_ATTRS,
     toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
     doc = _ANDROID_BUNDLE_DOC,
@@ -472,7 +508,7 @@ flutter_android_bundle_internal = rule(
 # the Gradle variant to check the application's flavor against. Internal, so not on the public rule.
 flutter_android_variant_bundle = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS | _ANDROID_BUNDLE_INTERNAL_ATTRS | {
         "variant": attr.string(
             doc = "The Gradle variant the app is built from, for example `devRelease`.",
@@ -513,10 +549,8 @@ def _aar_manifest(ctx, android_package):
 _AAR_ABIS = ["arm64-v8a", "x86_64"]
 
 def _aar_engine_jar(android_abi):
-    """Selects the pinned release engine `flutter.jar` for `android_abi`."""
-    if android_abi == "x86_64":
-        return Label("@flutter_android_engine_x64//:flutter.jar")
-    return Label("@flutter_android_engine_arm64//:flutter.jar")
+    """The pinned engine `flutter.jar` for `android_abi`, in the mode of the build."""
+    return Label("//flutter/private:android_engine_jar_" + ("x64" if android_abi == "x86_64" else "arm64"))
 
 def _flutter_android_aar_impl(ctx):
     """Packs the module's AOT library, assets and manifest into `<name>.aar`."""
@@ -536,12 +570,9 @@ def _flutter_android_aar_impl(ctx):
             ", ".join(_AAR_ABIS),
         ))
     app_info = ctx.attr.application[FlutterApplicationInfo]
-    if ctx.var.get("COMPILATION_MODE") == "dbg" or not app_info.aot_output:
-        fail((
-            "flutter_android_aar {}: debug mode is not supported. A debug AAR needs the JIT " +
-            "kernel, which this rule does not package. Build with `-c opt` (release) or " +
-            "`--//flutter:profile`."
-        ).format(ctx.label))
+
+    # The rule's own transition asks for `-c opt`; an application with a transition of its own could undo it.
+    check_one_mode(ctx, app_info, how = " (an AAR is never a debug build)")
     manifest = _aar_manifest(ctx, android_package)
     flutter_assets = app_info.flutter_assets
     aar = ctx.actions.declare_file(ctx.label.name + ".aar")
@@ -571,8 +602,8 @@ def _flutter_android_aar_impl(ctx):
         toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
     )
 
-    # The engine comes from the pinned `flutter_android_engine_<abi>` repository;
-    # release and profile both use the release flutter.jar.
+    # The engine comes from the pinned `flutter_android_engine_<abi>` repository,
+    # or its `_profile` twin: an engine loads the AOT code of its own mode only.
     return [
         DefaultInfo(files = depset([aar])),
         OutputGroupInfo(engine_maven = depset([ctx.file._engine_jar])),
@@ -587,7 +618,7 @@ def _flutter_android_aar_impl(ctx):
 
 flutter_android_aar = rule(
     implementation = _flutter_android_aar_impl,
-    cfg = _android_platform_transition,
+    cfg = _android_aar_transition,
     attrs = {
         "application": attr.label(
             doc = "A `flutter_application` target providing the compiled artifacts.",
@@ -616,7 +647,7 @@ and `application` to the matching `//flutter/platforms` target, packages
             cfg = "exec",
         ),
         "_engine_jar": attr.label(
-            doc = "The pinned release engine `flutter.jar` for `android_abi`.",
+            doc = "The pinned engine `flutter.jar` for `android_abi`, release or profile.",
             default = _aar_engine_jar,
             allow_single_file = True,
         ),
@@ -624,7 +655,7 @@ and `application` to the matching `//flutter/platforms` target, packages
             doc = "Function-transition allowlist the rule's platform transition requires.",
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
         ),
-    },
+    } | BUILD_MODE_ATTR,
     toolchains = [
         config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
     ],
@@ -637,7 +668,11 @@ and an empty `classes.jar`. No Gradle and no host tool is involved.
 Output groups:
 - `engine_maven`: the pinned engine `flutter.jar` for `android_abi` (the Java
   embedding classes and `libflutter.so`), from the `flutter_android_engine_<abi>`
-  repository and its sha256 pin.
+  repository, in a profile build `flutter_android_engine_<abi>_profile`, and its
+  sha256 pin.
 
-Release and profile only: a debug build fails analysis.""",
+Always a release build, whatever `-c` says, or a profile build with
+`--@rules_flutter//flutter:profile`: there is no debug AAR. So `bazel build //...` compiles the
+module ahead of time; tag the target `manual` to leave it out. An app that carries the AAR
+(`flutter_android_app.aars`) builds it in the mode of the Flutter engine its Gradle file names.""",
 )

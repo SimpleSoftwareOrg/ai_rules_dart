@@ -1,6 +1,9 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_flag")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emulator_snapshot")
+load(":build_mode.bzl", "flutter_build_mode_flag")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
 load(":flutter_test_assets.bzl", "flutter_test_assets")
 
@@ -19,6 +22,7 @@ exports_files(
 exports_files(
     [
         "debug_build.bzl",
+        "debug_guard.bzl",
         "flutter_application.bzl",
         "flutter_assets_tool.bzl",
         "flutter_drive_test.bzl",
@@ -35,6 +39,7 @@ exports_files(
         "flutter_macos_registrant.bzl",
         "flutter_plist_merge.bzl",
         "flutter_test.bzl",
+        "flutter_test_group.bzl",
         "flutter_web_application.bzl",
         "flutter_windows_application.bzl",
         "swiftpm_swift_version.bzl",
@@ -135,12 +140,62 @@ constraint_value(
     visibility = ["//visibility:public"],
 )
 
-# Compilation mode config_settings for select() in macros.
-# compilation_mode is preserved across platform transitions (e.g. iOS).
+# Flutter's build mode in a configuration (`build_mode.bzl`): what rules read, and `select()` through `:dbg` and
+# `:android_dbg`.
+flutter_build_mode_flag(
+    name = "flutter_mode",
+    visibility = ["//visibility:public"],
+)
+
+# Flutter's debug mode, for select() in macros and in the generated engine repositories.
+# The mode is preserved across platform transitions (e.g. iOS).
 config_setting(
     name = "dbg",
-    values = {"compilation_mode": "dbg"},
+    flag_values = {":flutter_mode": "debug"},
     visibility = ["//visibility:public"],
+)
+
+# An app for a real iPhone: the three ways to ask for one.
+config_setting(
+    name = "ios_multi_cpus_arm64",
+    values = {"ios_multi_cpus": "arm64"},
+)
+
+config_setting(
+    name = "cpu_ios_arm64",
+    values = {"cpu": "ios_arm64"},
+)
+
+config_setting(
+    name = "ios_device",
+    constraint_values = [
+        "@platforms//os:ios",
+        "@apple_support//constraints:device",
+    ],
+)
+
+selects.config_setting_group(
+    name = "iphone",
+    match_any = [
+        ":cpu_ios_arm64",
+        ":ios_device",
+        ":ios_multi_cpus_arm64",
+    ],
+)
+
+# What a build is, for `flutter_dev`, which builds this before the app and reads it. A build and not
+# `bazel cquery`, which takes the `test` lines of `.bazelrc` too. Not `manual`: with
+# `build --build_tag_filters=-manual` Bazel would leave it out.
+write_file(
+    name = "session_mode",
+    out = "session_mode.txt",
+    content = select({
+        ":dbg": ["debug"],
+        "//conditions:default": ["release"],
+    }) + select({
+        ":iphone": ["iphone"],
+        "//conditions:default": [""],
+    }),
 )
 
 # Profile mode: `-c opt` with `--@rules_flutter//flutter:profile`. Selects the
@@ -149,6 +204,7 @@ config_setting(
 config_setting(
     name = "profile",
     flag_values = {"//flutter:profile": "true"},
+    # lint-allow: flutter-build-mode profile is `-c opt` with the flag, by definition
     values = {"compilation_mode": "opt"},
     visibility = ["//visibility:public"],
 )
@@ -160,6 +216,7 @@ config_setting(
         "@platforms//os:ios",
         "@apple_support//constraints:device",
     ],
+    # lint-allow: flutter-build-mode release and profile are both `-c opt`
     values = {"compilation_mode": "opt"},
     visibility = ["//visibility:public"],
 )
@@ -173,7 +230,7 @@ config_setting(
 config_setting(
     name = "android_dbg",
     constraint_values = ["@platforms//os:android"],
-    values = {"compilation_mode": "dbg"},
+    flag_values = {":flutter_mode": "debug"},
     visibility = ["//visibility:public"],
 )
 
@@ -245,6 +302,12 @@ bzl_library(
 )
 
 bzl_library(
+    name = "aot_memory",
+    srcs = ["aot_memory.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "apple_backend",
     srcs = ["apple_backend.bzl"],
     visibility = ["//visibility:public"],
@@ -252,6 +315,12 @@ bzl_library(
         "//flutter/private/settings:apple_backend_bzl",
         "@bazel_skylib//rules:common_settings",
     ],
+)
+
+bzl_library(
+    name = "apple_executable_name",
+    srcs = ["apple_executable_name.bzl"],
+    visibility = ["//flutter:__subpackages__"],
 )
 
 bzl_library(
@@ -321,6 +390,8 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":app_entrypoint",
+        ":build_mode",
+        ":constants",
         ":flutter_compile",
         ":flutter_defines_files",
         ":flutter_info",
@@ -329,7 +400,6 @@ bzl_library(
         ":plugin_registrant",
         ":validation",
         "//flutter:providers",
-        "@bazel_skylib//rules:common_settings",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
         "@rules_dart//dart/internal:utils",
@@ -341,6 +411,13 @@ bzl_library(
     srcs = ["asset_catalog.bzl"],
     visibility = ["//visibility:public"],
     deps = ["@bazel_skylib//rules:write_file"],
+)
+
+bzl_library(
+    name = "build_mode",
+    srcs = ["build_mode.bzl"],
+    visibility = ["//visibility:public"],
+    deps = ["@bazel_skylib//rules:common_settings"],
 )
 
 bzl_library(
@@ -441,7 +518,9 @@ bzl_library(
     srcs = ["flutter_android_application.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
         ":common",
+        ":debug_guard",
         ":flutter_bundle_info",
         ":validation",
         "//flutter:providers",
@@ -453,6 +532,7 @@ bzl_library(
     srcs = ["flutter_bundle_info.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
         ":common",
         "//flutter:providers",
         "@rules_apple//apple",
@@ -464,7 +544,8 @@ bzl_library(
     srcs = ["flutter_dist.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":common",
+        ":build_mode",
+        ":debug_guard",
         ":flutter_bundle_info",
         "//flutter:providers",
         "@platforms//host:constraints_lib",
@@ -489,7 +570,8 @@ bzl_library(
     srcs = ["flutter_desktop_export.bzl"],
     visibility = ["//visibility:public"],
     deps = [
-        ":common",
+        ":build_mode",
+        ":debug_guard",
         ":flutter_bundle_info",
         "//flutter:providers",
         "@rules_apple//apple",
@@ -507,6 +589,7 @@ bzl_library(
         ":download",
         ":local_sdk",
         ":repo_metadata",
+        ":versions",
     ],
 )
 
@@ -514,6 +597,7 @@ bzl_library(
     name = "flutter_aot_compile",
     srcs = ["flutter_aot_compile.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":aot_memory"],
 )
 
 bzl_library(
@@ -522,6 +606,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":common",
+        ":debug_guard",
         ":flutter_aot_compile",
         ":flutter_defines_files",
         ":flutter_info",
@@ -585,10 +670,20 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_apple_plugin_refused",
+    srcs = ["flutter_apple_plugin_refused.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rules_cc//cc/common",
+    ],
+)
+
+bzl_library(
     name = "flutter_apple_plugins_aggregator",
     srcs = ["flutter_apple_plugins_aggregator.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":flutter_apple_plugin_refused",
         ":flutter_macos_missing_pods",
         ":macos_one_cpu",
         "//flutter:providers",
@@ -614,12 +709,14 @@ bzl_library(
     deps = [
         ":code_assets",
         ":common",
+        ":debug_guard",
         ":flutter_aot_compile",
         ":flutter_bundle",
         ":flutter_defines_files",
         ":flutter_info",
         ":flutter_kernel_module",
         ":layering_check",
+        ":module_branches",
         ":validation",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
@@ -634,7 +731,9 @@ bzl_library(
     srcs = ["flutter_compile.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_memory",
         ":app_entrypoint",
+        ":build_mode",
         ":flutter_compile_params",
         "//flutter:providers",
         "@bazel_skylib//rules:common_settings",
@@ -675,6 +774,7 @@ bzl_library(
     srcs = ["flutter_defines_files.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
         ":validation",
         "@bazel_skylib//rules:common_settings",
         "@rules_dart//dart/internal:utils",
@@ -889,6 +989,7 @@ bzl_library(
     srcs = ["flutter_integration_test_bootstrap.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":constants",
         ":integration_test_bootstrap_snippets",
     ],
 )
@@ -1034,8 +1135,10 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_privacy_bundles",
+        ":build_mode",
         ":code_assets",
         ":constants",
+        ":debug_guard",
         ":validation",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
@@ -1074,6 +1177,8 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":app_entrypoint",
+        ":build_mode",
+        ":constants",
         ":flutter_defines_files",
         ":flutter_kernel_tools",
         ":flutter_pub_package_helpers",
@@ -1125,6 +1230,16 @@ bzl_library(
 )
 
 bzl_library(
+    name = "debug_guard",
+    srcs = ["debug_guard.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_mode",
+        ":desktop_beta",
+    ],
+)
+
+bzl_library(
     name = "desktop_beta",
     srcs = ["desktop_beta.bzl"],
     visibility = ["//visibility:public"],
@@ -1149,8 +1264,10 @@ bzl_library(
     srcs = ["flutter_linux_application.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
         ":cc_runner_compile",
         ":common",
+        ":debug_guard",
         ":desktop_beta",
         ":desktop_launcher",
         ":desktop_symbols",
@@ -1220,8 +1337,10 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_privacy_bundles",
+        ":build_mode",
         ":code_assets",
         ":constants",
+        ":debug_guard",
         ":macos_one_cpu",
         ":validation",
         "//flutter:providers",
@@ -1235,6 +1354,9 @@ bzl_library(
     srcs = ["flutter_macos_notarize.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
+        ":debug_guard",
+        ":flutter_bundle_info",
         "//flutter:providers",
         "@rules_apple//apple",
         "@rules_dart//dart:utils",
@@ -1323,6 +1445,9 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":apple_symbols",
+        ":build_mode",
+        ":debug_guard",
+        ":flutter_bundle_info",
         "@rules_dart//dart:utils",
     ],
 )
@@ -1345,6 +1470,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":common",
+        ":flutter_apple_plugin_refused",
         ":flutter_desktop_plugin_info",
         ":flutter_info",
         ":flutter_ios_swiftpm_notice",
@@ -1533,7 +1659,6 @@ bzl_library(
         ":flutter_pub_apple_local_refusal",
         ":flutter_pub_apple_local_targets",
         ":flutter_pub_apple_pods",
-        ":flutter_pub_apple_unbuildable",
         ":flutter_pub_swiftpm_own",
         ":flutter_pub_walk",
         ":podspec_read",
@@ -1570,12 +1695,6 @@ bzl_library(
 bzl_library(
     name = "flutter_pub_apple_pods",
     srcs = ["flutter_pub_apple_pods.bzl"],
-    visibility = ["//visibility:public"],
-)
-
-bzl_library(
-    name = "flutter_pub_apple_unbuildable",
-    srcs = ["flutter_pub_apple_unbuildable.bzl"],
     visibility = ["//visibility:public"],
 )
 
@@ -1810,11 +1929,13 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":artifact_urls",
+        ":constants",
         ":download",
         ":flutter_pub_package_helpers",
         ":flutter_sky_engine_repo",
         ":local_sdk",
         ":repo_metadata",
+        ":versions",
         "@rules_dart//dart/pub/internal:pub_lock_package",
         "@rules_dart//dart/pub/internal:yaml",
     ],
@@ -1898,10 +2019,39 @@ bzl_library(
 )
 
 bzl_library(
+    name = "module_branches",
+    srcs = ["module_branches.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_mode",
+        "@bazel_skylib//rules:common_settings",
+        "@rules_dart//dart:providers",
+        "@rules_dart//dart/internal:utils",
+    ],
+)
+
+bzl_library(
+    name = "flutter_test_group",
+    srcs = ["flutter_test_group.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":app_entrypoint",
+        ":constants",
+        ":flutter_kernel_module",
+        ":flutter_kernel_tools",
+        ":flutter_test_common",
+        "@bazel_skylib//rules:common_settings",
+        "@rules_dart//dart:utils",
+        "@rules_dart//dart/internal:utils",
+    ],
+)
+
+bzl_library(
     name = "flutter_test_common",
     srcs = ["flutter_test_common.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":constants",
         "@bazel_skylib//rules:common_settings",
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
@@ -1915,6 +2065,7 @@ bzl_library(
     deps = [
         ":app_entrypoint",
         ":common",
+        ":debug_guard",
         ":flutter_bundle",
         ":flutter_bundle_info",
         ":flutter_info",
@@ -1960,8 +2111,10 @@ bzl_library(
     srcs = ["flutter_windows_application.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":build_mode",
         ":cc_runner_compile",
         ":common",
+        ":debug_guard",
         ":desktop_beta",
         ":desktop_launcher",
         ":desktop_symbols",
@@ -2046,6 +2199,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_executable_name",
         ":apple_runner_sources",
         ":apple_symbols",
         ":asset_catalog",
@@ -2100,7 +2254,10 @@ bzl_library(
     name = "ios_sim_debug",
     srcs = ["ios_sim_debug.bzl"],
     visibility = ["//visibility:public"],
-    deps = [":flutter_drive_test"],
+    deps = [
+        ":build_mode",
+        ":flutter_drive_test",
+    ],
 )
 
 bzl_library(
@@ -2137,6 +2294,7 @@ bzl_library(
     deps = [
         ":apple_backend",
         ":apple_bundle_version",
+        ":apple_executable_name",
         ":apple_runner_sources",
         ":apple_symbols",
         ":asset_catalog",
@@ -2176,6 +2334,7 @@ bzl_library(
     srcs = ["plugin_registrant.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":constants",
         ":plugin_federation",
     ],
 )
@@ -2330,6 +2489,7 @@ bzl_library(
     name = "web_stubs",
     srcs = ["web_stubs.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":constants"],
 )
 
 bzl_library(
@@ -2487,6 +2647,22 @@ bzl_library(
         "@rules_dart//dart/internal:ide_files",
     ],
 )
+
+# The engine jar `flutter_android_aar` hands out. An alias, so a build fetches only its own mode's.
+[
+    alias(
+        name = "android_engine_jar_" + arch,
+        actual = select({
+            ":profile": "@flutter_android_engine_%s_profile//:flutter.jar" % arch,
+            "//conditions:default": "@flutter_android_engine_%s//:flutter.jar" % arch,
+        }),
+        visibility = ["//visibility:public"],
+    )
+    for arch in [
+        "arm64",
+        "x64",
+    ]
+]
 
 alias(
     name = "ide_sky_engine",

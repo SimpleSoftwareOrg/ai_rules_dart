@@ -298,8 +298,10 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field base_dill
 @rules_dart//dart:providers.bzl DartKernelInfo field base_keys
 @rules_dart//dart:providers.bzl DartKernelInfo field base_kmods
+@rules_dart//dart:providers.bzl DartKernelInfo field closure_config [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:providers.bzl DartKernelInfo field cross_pkg_srcs
+@rules_dart//dart:providers.bzl DartKernelInfo field dep_part
 @rules_dart//dart:providers.bzl DartKernelInfo field edges [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field kmod
 @rules_dart//dart:providers.bzl DartKernelInfo field koutline
@@ -308,7 +310,7 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field not_modular
 @rules_dart//dart:providers.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:providers.bzl DartKernelInfo field owned [experimental]
-@rules_dart//dart:providers.bzl DartKernelInfo field part [experimental]
+@rules_dart//dart:providers.bzl DartKernelInfo field part
 @rules_dart//dart:providers.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:providers.bzl DartKernelInfo field transitive_koutlines
@@ -414,8 +416,10 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field base_dill
 @rules_dart//dart:utils.bzl DartKernelInfo field base_keys
 @rules_dart//dart:utils.bzl DartKernelInfo field base_kmods
+@rules_dart//dart:utils.bzl DartKernelInfo field closure_config [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:utils.bzl DartKernelInfo field cross_pkg_srcs
+@rules_dart//dart:utils.bzl DartKernelInfo field dep_part
 @rules_dart//dart:utils.bzl DartKernelInfo field edges [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field kmod
 @rules_dart//dart:utils.bzl DartKernelInfo field koutline
@@ -424,7 +428,7 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field not_modular
 @rules_dart//dart:utils.bzl DartKernelInfo field outline_inputs
 @rules_dart//dart:utils.bzl DartKernelInfo field owned [experimental]
-@rules_dart//dart:utils.bzl DartKernelInfo field part [experimental]
+@rules_dart//dart:utils.bzl DartKernelInfo field part
 @rules_dart//dart:utils.bzl DartKernelInfo field static_outlines
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_kmods
 @rules_dart//dart:utils.bzl DartKernelInfo field transitive_koutlines
@@ -652,6 +656,7 @@
 @rules_dart//dart:utils.bzl kernel_link_action param part_skip_packages default=None
 @rules_dart//dart:utils.bzl kernel_link_action param platform_dill default=None
 @rules_dart//dart:utils.bzl kernel_link_action param seed_modules default=[]
+@rules_dart//dart:utils.bzl kernel_link_action param texts default=None
 @rules_dart//dart:utils.bzl kernel_link_action param write_keys default=None
 @rules_dart//dart:utils.bzl kernel_mnemonic function
 @rules_dart//dart:utils.bzl kernel_mnemonic param sources mandatory
@@ -668,6 +673,7 @@
 @rules_dart//dart:utils.bzl kernel_module_inputs param extra_inputs default=None
 @rules_dart//dart:utils.bzl kernel_module_inputs param list_closure default=False
 @rules_dart//dart:utils.bzl kernel_module_inputs param packages mandatory
+@rules_dart//dart:utils.bzl kernel_module_inputs param short_names default=True
 @rules_dart//dart:utils.bzl kernel_module_inputs param sources mandatory
 @rules_dart//dart:utils.bzl kernel_module_options function
 @rules_dart//dart:utils.bzl kernel_module_options param check_imports default=False
@@ -805,6 +811,7 @@ flag @rules_dart//dart:analyzer_summary_tool label_flag default="@rules_dart_too
 flag @rules_dart//dart:auto_binary_mode string_flag default="kernel"
 flag @rules_dart//dart:build_runner_dep_outlines bool_flag default=False [experimental]
 flag @rules_dart//dart:closed_outlines bool_flag default=False [experimental]
+flag @rules_dart//dart:dart_test_part bool_flag default=True
 flag @rules_dart//dart:extra_dart_defines dart_defines_flag default=[]
 flag @rules_dart//dart:fix_codes repeatable_string_flag default=[]
 flag @rules_dart//dart:hook_android_api int_flag default=24
@@ -816,7 +823,7 @@ flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag defaul
 flag @rules_dart//dart:shared_test_part bool_flag default=False [experimental]
 flag @rules_dart//dart:test_module_aspect bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
-flag @rules_dart//dart:test_suite_host bool_flag default=False [experimental]
+flag @rules_dart//dart:test_suite_host bool_flag default=True
 flag @rules_dart//dart:vm_options repeatable_string_flag default=[]
 
 # Output groups (by hand): output_group <rule or macro> <group>

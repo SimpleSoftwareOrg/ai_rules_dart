@@ -7,7 +7,8 @@
 #
 #   flake_sweep_issue.sh [--run <id>] <dir>   reads every problems.json under <dir>; none is nothing to do.
 #     --run first checks the run: nothing is done when its commit is not on main's history (a tag named `main` is not
-#     main) or the run was cancelled. Then it downloads into <dir> the run's artifacts flake-sweep-*-report*, and adds
+#     main) or the run was cancelled, but for the nightly: a sweep that runs into its time limit cancels that run, and
+#     no newer run took its place. Then it downloads into <dir> the run's artifacts flake-sweep-*-report*, and adds
 #     each sweep job that failed without leaving its artifact (a timeout, a build failure, no build events): that job
 #     gets an issue of its own, "Flake sweep: <job> left no report", so a red sweep is never silent.
 #
@@ -27,7 +28,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 if [ -n "$run" ]; then
   [[ "$run" =~ ^[0-9]+$ ]] || { echo "flake_sweep_issue: not a run id: $run" >&2; exit 2; }
-  read -r sha ended < <(gh api "repos/$REPO/actions/runs/$run" --jq '"\(.head_sha) \(.conclusion)"')
+  read -r sha ended event < <(gh api "repos/$REPO/actions/runs/$run" --jq '"\(.head_sha) \(.conclusion) \(.event)"')
   # The branch, not the name `main`, which a tag can carry too; its commit by the branches endpoint.
   main_sha="$(gh api "repos/$REPO/branches/main" --jq .commit.sha)"
   [[ "$sha" =~ ^[0-9a-f]{40}$ && "$main_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "flake_sweep_issue: no commit for run $run or main" >&2; exit 1; }
@@ -39,7 +40,7 @@ if [ -n "$run" ]; then
       exit 0
       ;;
   esac
-  if [ "$ended" = cancelled ]; then
+  if [ "$ended" = cancelled ] && [ "$event" != schedule ]; then
     echo "flake_sweep_issue: run $run was cancelled; nothing reported"
     exit 0
   fi
@@ -62,7 +63,7 @@ if [ -n "$run" ]; then
     esac
     [ ! -d "$dir/$artifact" ] || continue
     jq -n --arg job "$job" --arg ended "$ended" --arg url "$url" \
-      '{label: $job, job: true, rules: ["the job ended \($ended) and left no report: a timeout, a build failure, or no build events"], run: $url, log: ""}'
+      '{label: $job, job: true, rules: ["the job ended \($ended) and left no report: a time limit, a build failure, or no build events"], run: $url, log: ""}'
   done <"$tmp/red" | jq -s . >"$dir/no-report/problems.json"
 fi
 

@@ -2,7 +2,8 @@
 
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo", "AppleBundleVersionInfo", "AppleDsymBundleInfo")
 load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterBundleInfo")
-load("//flutter/private:common.bzl", "BUILD_MODE_ATTR", "flutter_build_mode")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
+load("//flutter/private:common.bzl", "flutter_build_mode")
 
 visibility(["//flutter/..."])
 
@@ -154,6 +155,21 @@ def extract_flutter_bundle_info(ctx, app_target):
         symbols = depset(transitive = symbol_sets),
         application = app_info,
     )
+
+def flutter_app_mode(app_target):
+    """The build mode of the Flutter app in `app_target`.
+
+    Args:
+      app_target: Any target, seen with `apple_flutter_bundle_aspect`.
+
+    Returns:
+      `"debug"`, `"profile"` or `"release"`, or `None` when the target shows no Flutter app.
+    """
+    if FlutterBundleInfo in app_target:
+        return app_target[FlutterBundleInfo].mode
+    if _AppleFlutterAppInfo in app_target and app_target[_AppleFlutterAppInfo].application:
+        return app_target[_AppleFlutterAppInfo].application.mode
+    return None
 
 def _flutter_bundle_info_impl(ctx):
     info = extract_flutter_bundle_info(ctx, ctx.attr.app)

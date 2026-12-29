@@ -1,0 +1,25 @@
+# Tool tests that fail on a system, for tool_tests.py: system, workspace//label, failed/all cases and the first cause, with tabs
+# between. Issue: #1793.
+# A listed test runs all the same, and the job fails when it passes (take it off then) or when another number of cases fails.
+# Whoever adds a line says in the pull request why the test is not repaired instead.
+windows	rules_flutter//flutter/private/android_model/testing:cmake_test	5/5	expects paths without a drive letter
+windows	rules_flutter//flutter/private/android_model/testing:crashlytics_upload_test	1/1	one case needs the executable bit of Linux and macOS
+windows	rules_flutter//flutter/private/android_model/testing:pin_check_test	1/1	expects a line to end in \n where Windows ends it in \r\n
+windows	rules_flutter//flutter/private/tools:bazel_test_protocol_test	3/66	expects /r/... for a path without a drive
+windows	rules_flutter//flutter/private/tools:flutter_cli_test	1/11	its made-up SDK has no flutter.bat
+windows	rules_flutter//flutter/private/tools:flutter_integration_test_runner_test	1/32	makes its folder in /tmp
+windows	rules_flutter//flutter/private/tools:flutter_test_coverage_test	3/29	expects / and \ in other places of a path
+windows	rules_flutter//flutter/private/tools:flutter_test_runner_test	4/105	expects SF:/pkg/a.dart for a path without a drive
+windows	rules_flutter//flutter/private/tools:kernel_define_flagfiles_test	1/11	its stand-in compiler writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:kernel_filter_test	17/83	the test writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:kernel_read_set_test	3/9	the test writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:macho_edit_test	6/77	has no LLVM tools on Windows, and one link of its app does not resolve
+windows	rules_flutter//flutter/private/tools:native_exe_output_test	3/3	looks for its tools in a runfiles folder
+windows	rules_flutter//flutter/private/tools:run_home_test	1/14	its bash case goes on after it found no bash
+windows	rules_flutter//flutter/private/tools:seed_kernel_test	1/3	the test writes file:// before a path with \
+windows	rules_flutter//flutter/private/tools:web_template_test	1/12	expects / in the paths of a .deps file
+windows	rules_flutter//tools/e2e_runner:runner_test	1/16	expects / in a resolved path
+windows	rules_flutter//tools/e2e_runner:staging_test	3/12	expects /repo for a path without a drive, and copies through a link
+windows	rules_flutter//tools/swiftpm_pin:check_test	18/18	looks for its data files in a runfiles folder
+windows	rules_flutter//tools/swiftpm_pin:pin_test	35/35	looks for its data files in a runfiles folder
+windows	rules_flutter//tools/update_flutter_version:assets_tool_pin_test	1/5	expects file:///sdk for a path without a drive

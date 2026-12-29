@@ -68,6 +68,32 @@ abstract class Env {
       expect(third.exitCode, 1);
       expect(third.exitCode, freshThird.exitCode);
     });
+
+    test('reads .env again after it was saved while a build runs', () async {
+      workspace.write('model/.env', 'TOKEN=first_value\n');
+      final worker = await workspace.startWorker();
+      addTearDown(worker.close);
+      expect((await worker.build()).log, contains('state kept'));
+
+      // Bazel looks at the file, it is saved, the worker reads it, and it is
+      // put back.
+      workspace.write('model/.env', 'TOKEN=second_value\n');
+      final sent = worker.digests();
+      workspace.write('model/.env', 'TOKEN=late_value\n');
+      final during = await worker.build('model', sent);
+      expect(during.generated, contains("token = 'late_value'"));
+      expect(during.log, isNot(contains('state kept')));
+      workspace.write('model/.env', 'TOKEN=second_value\n');
+
+      final File source = File('${workspace.root.path}/model/lib/env.dart');
+      source.writeAsStringSync('// Edited.\n', mode: FileMode.append);
+      final after = await worker.build();
+      final fresh = workspace.buildWithoutWorker();
+      expect(after.exitCode, 0, reason: after.log);
+      expect(after.generated, contains("token = 'second_value'"));
+      expect(after.generated, fresh.generated);
+      expect(after.log, contains('state kept'));
+    });
   });
 
   group('package on disk staging and worker state', () {

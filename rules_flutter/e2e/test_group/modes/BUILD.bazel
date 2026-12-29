@@ -1,0 +1,145 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test", "flutter_test_group")
+load(":opt.bzl", "opt_library")
+
+# The same tests in a plain build, with `-c dbg` and with `-c opt`: each compile reads the modules of its own build.
+_FLUTTER = [
+    "@deps//:flutter",
+    "@deps//:flutter_test",
+]
+
+flutter_library(
+    name = "version",
+    package_name = "test_group_modes",
+    srcs = ["lib/version.dart"],
+)
+
+flutter_library(
+    name = "other",
+    package_name = "test_group_modes",
+    srcs = ["lib/other.dart"],
+    deps = [":version"],
+)
+
+opt_library(
+    name = "other_opt",
+    library = ":other",
+)
+
+flutter_library(
+    name = "deep",
+    package_name = "test_group_modes",
+    srcs = ["lib/deep.dart"],
+    deps = [":other_opt"],
+)
+
+[
+    flutter_test(
+        name = "%s_%s" % (name, kind),
+        package_name = "test_group_modes",
+        size = "small",
+        data = [
+            "pubspec.yaml",
+            "version.txt",
+        ],
+        main = "test/%s_test.dart" % name,
+        tags = ["manual"],
+        track_widget_creation = kind == "tracked",
+        deps = [library] + _FLUTTER,
+    )
+    for kind in [
+        "tracked",
+        "untracked",
+    ]
+    for name, library in {
+        "a": ":version",
+        "b": ":version",
+        "deep": ":deep",
+        "mixed": ":other_opt",
+        "other": ":other",
+    }.items()
+]
+
+[
+    flutter_test_group(
+        name = "group_" + kind,
+        size = "small",
+        tags = ["manual"],
+        tests = [
+            ":a_" + kind,
+            ":b_" + kind,
+        ],
+    )
+    for kind in [
+        "tracked",
+        "untracked",
+    ]
+]
+
+# A debug app one library above the other mode. The one with a define fixes each module up for itself.
+[
+    flutter_application(
+        name = name,
+        package_name = "test_group_modes",
+        defines = defines,
+        main = "lib/app.dart",
+        tags = ["manual"],
+        deps = [
+            ":deep",
+            "@deps//:flutter",
+        ],
+    )
+    for name, defines in {
+        "app": [],
+        "app_with_define": ["A=1"],
+    }.items()
+]
+
+# A library of the user, over Flutter, in two modes: the app cannot hold both.
+flutter_library(
+    name = "greeting",
+    package_name = "test_group_modes",
+    srcs = ["lib/greeting.dart"],
+    deps = ["@deps//:flutter"],
+)
+
+opt_library(
+    name = "greeting_opt",
+    library = ":greeting",
+)
+
+flutter_application(
+    name = "app_of_two_modes",
+    package_name = "test_group_modes",
+    defines = ["A=1"],
+    main = "lib/app.dart",
+    tags = ["manual"],
+    deps = [
+        ":greeting",
+        ":greeting_opt",
+        "@deps//:flutter",
+    ],
+)
+
+# Without the tests of `:other`, whose outline in the mode of the build then stays as it was.
+test_suite(
+    name = "another_mode",
+    tags = ["manual"],
+    tests = [
+        ":deep_tracked",
+        ":deep_untracked",
+        ":mixed_tracked",
+        ":mixed_untracked",
+    ],
+)
+
+test_suite(
+    name = "modes",
+    tags = ["manual"],
+    tests = [
+        ":another_mode",
+        ":group_tracked",
+        ":group_untracked",
+        ":other_tracked",
+        ":other_untracked",
+    ],
+)

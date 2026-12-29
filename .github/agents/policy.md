@@ -56,8 +56,8 @@ two fixes), choose by these, in order:
    the target and the fix over guessing.
 2. No silent breaking change. A change that can make a working build fail, or change its
    outputs, is either opt-in, or it ships with `!` in the subject, a `Changelog:` line that
-   says what users do and, in the same commit, an entry in `docs/upgrading.md` (CI fails a
-   breaking commit without one); prefer opt-in when both are reasonable.
+   says what users do and, in the same commit, an entry in `docs/upgrading/unreleased/` (CI
+   fails a breaking commit without one); prefer opt-in when both are reasonable.
 3. Follow the ADRs (`rules_dart/docs/adr`, `rules_flutter/docs/adr`) and the two-tier API
    pattern (convenience macro over composable rules). A choice that contradicts an ADR needs a
    new ADR in the same PR.
@@ -87,15 +87,13 @@ Your runner has 4 CPUs, 16 GB and no display. CI runs everything else.
   `subsystems` of `ci-owners.json` matches it, else to the core of its module: add a pattern when
   neither is right. A new job is listed in `gate` there, or it runs only on main.
   `python3 .github/ci_gate.py` checks the file.
-- Before every push, the hooks of CI's `pre-commit` job (formatting included) over your
-  commits, with the prek that `multitool.lock.json` pins (sha256-checked, no install):
-  `cd rules_dart/tools && bazel run @multitool//tools/prek -- -C "$(git rev-parse --show-toplevel)" run --from-ref origin/main --to-ref HEAD`.
-  Commit what it fixes. A formatting failure found by CI costs a whole CI round, about 30
-  minutes.
-- Before every push, `bazel build --nobuild //...` in each module you changed (`rules_dart`,
-  `rules_flutter`): it analyses every target in seconds and builds nothing. `bazel test` of the
-  packages you touched does not load the ones that depend on them, `//docs` above all, where a
-  `load` without its `bzl_library` in `deps` fails.
+- Before every push, commit and run `./check` at the repository root. It prints one line for each
+  fault, with its cure: hooks (formatting included), commit messages, lint, the lists of runnable
+  targets, the documentation tests, the analysis of every target of a changed module, and the small
+  tests of the tools. It needs `prek` on the PATH; `cd rules_dart/tools && bazel run
+  @multitool//tools/prek -- -C "$(git rev-parse --show-toplevel)" run --from-ref origin/main --to-ref HEAD`
+  runs the hooks alone without an install. A fault found by CI costs a whole CI round, about 30 minutes.
+  Without a fault it is no proof: the `QUEUE` and `LEFT` lines name what did not run. Run of that what your change can break.
 - On Linux or macOS, also analyse cross-platform `analysistest` changes in `rules_flutter`:
   `bazel build --nobuild --host_platform=//flutter/platforms:macos_arm64 --platforms=//flutter/platforms:macos_arm64 //flutter/tests:...`
   (or `linux_x64` from a Mac, 20 s). It catches OS-pinned `config_settings` tests missing
@@ -146,7 +144,7 @@ changes how a release is built or published. A PR that touches them needs both r
     with no blank line between them (CI refuses the push otherwise; #260 lost a round to it);
   - a `Co-Authored-By:` trailer that names the actual running model (never a stale or copied
     example model name), such as `Co-Authored-By: <Model Name> <noreply@...>`;
-  - a breaking change also changes `docs/upgrading.md` in the same commit.
+  - a breaking change also adds its file in `docs/upgrading/unreleased/` in the same commit.
 - Until #941 merges, the hook `windows-repo-cache-test` can stage the deletion of every file
   during `git commit`. Run `git diff --cached --stat` right before and right after each commit.
   If it shows deletions you did not make, undo a commit that recorded them

@@ -97,7 +97,8 @@ void main() {
         repo: 'repo',
       ));
       expect(checked.problems, isEmpty);
-      expect(checked.entry, entry);
+      // Windows gives the target of a link back with its own slashes.
+      expect(Directory(checked.entry!).uri, Directory(entry).uri);
     });
 
     test('refuses a real directory in the output base', () {

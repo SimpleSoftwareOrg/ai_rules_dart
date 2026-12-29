@@ -7,7 +7,7 @@ Demonstrates building a Flutter iOS app with Bazel using `rules_flutter`.
 No signing or Xcode setup needed:
 
 ```sh
-bazel build :app -c dbg --ios_multi_cpus=sim_arm64
+bazel build :app --ios_multi_cpus=sim_arm64
 ```
 
 Install on a booted simulator:
@@ -36,7 +36,7 @@ rules_apple's tree-artifact outputs bundle and sign in one action that clones
 files on APFS, and leave a `.app` directory instead of an `.ipa`:
 
 ```sh
-bazel build :app -c dbg --ios_multi_cpus=sim_arm64 \
+bazel build :app --ios_multi_cpus=sim_arm64 \
   --@rules_apple//apple/build_settings:use_tree_artifacts_outputs=true
 d=$(mktemp -d) && cp -R bazel-bin/app.app "$d/app.app" && chmod -R u+w "$d"
 xcrun simctl install booted "$d/app.app" && rm -rf "$d"
@@ -165,11 +165,12 @@ bazel build //:app_extensions_device -c opt --ios_multi_cpus=arm64
 
 | Compilation mode | Target | Result |
 |-----------------|--------|--------|
-| `-c dbg` | Simulator (`sim_arm64`) | JIT debug build — fast iteration |
 | `-c dbg` | Device (`arm64`) | JIT debug build — requires debug engine on device |
-| (default / `-c fastbuild`) | Device (`arm64`) | AOT release build |
+| (default / `-c fastbuild`) | Simulator (`sim_arm64`) | JIT debug build — fast iteration |
+| `-c dbg` | Simulator (`sim_arm64`) | The same, and native code with its full debug information |
+| (default / `-c fastbuild`) | Device (`arm64`) | Refused: add `-c dbg` or `-c opt` |
 | `-c opt` | Device (`arm64`) | AOT optimized release build |
-| (default / `-c opt`) | Simulator (`sim_arm64`) | Builds and installs, but **cannot run** — see below |
+| `-c opt` | Simulator (`sim_arm64`) | Builds and installs, but **cannot run** — see below |
 
 "Cannot run" on the simulator does not look like a failure. `xcrun simctl
 install` and `launch` both return 0 and print a pid, the process stays alive,

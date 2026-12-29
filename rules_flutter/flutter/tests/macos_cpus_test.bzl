@@ -56,12 +56,12 @@ def _analyzes_test_impl(ctx):
 
 _one_cpu_analyzes_test = analysistest.make(
     _analyzes_test_impl,
-    config_settings = {_MACOS_CPUS: ["arm64"]},
+    config_settings = {"//command_line_option:compilation_mode": "opt", _MACOS_CPUS: ["arm64"]},
 )
 
 _two_cpus_analyzes_test = analysistest.make(
     _analyzes_test_impl,
-    config_settings = {_MACOS_CPUS: ["arm64", "x86_64"]},
+    config_settings = {"//command_line_option:compilation_mode": "opt", _MACOS_CPUS: ["arm64", "x86_64"]},
 )
 
 def macos_cpus_test_suite(name):

@@ -60,6 +60,15 @@ class LaunchResult {
   /// that tracks it.
   final String? knownIssue;
 
+  /// This result of a second device, after [first] ended the first one.
+  LaunchResult after(DeviceSilentException first) => LaunchResult(
+    device: device,
+    status: status,
+    message: 'on a second device ($first); $message',
+    screenshot: screenshot,
+    knownIssue: knownIssue,
+  );
+
   /// The report file's JSON.
   Map<String, Object?> toJson() => {
     'device': device,
@@ -82,6 +91,8 @@ class LaunchOptions {
     this.bazel = 'bazel',
     this.androidRuntime,
     this.build,
+    this.tools,
+    this.answersIn = simulatorAnswersIn,
   });
 
   /// The app.
@@ -108,6 +119,15 @@ class LaunchOptions {
 
   /// The report of the build, when there is one.
   final BuildResult? build;
+
+  /// A directory whose `xcrun` and `unzip` are used instead of the machine's:
+  /// the test's.
+  final String? tools;
+
+  /// How long the simulator may take for an answer.
+  final Duration answersIn;
+
+  String _tool(String name) => tools == null ? name : p.join(tools!, name);
 }
 
 /// The failure of the command that builds [launch]'s app in [build], if it
@@ -216,50 +236,108 @@ Future<LaunchResult> _launchOne(
   LaunchOptions options,
 ) async {
   final base = '${options.app.name}-${launch.device}';
-  LaunchDevice? device;
+  final android = launch.device == 'android_emulator';
+  final String scratch = p.join(options.workDir, 'launch', launch.device);
+  final String built;
   try {
-    final extension = launch.device == 'android_emulator' ? '.apk' : '.ipa';
-    final String built = await workspace.output(launch, extension);
-    device = launch.device == 'android_emulator'
-        ? _Emulator(
-            runtime:
-                options.androidRuntime ??
-                (throw const RealAppException(
-                  'launch on the Android emulator needs --android-runtime',
-                )),
-            scratch: p.join(options.workDir, 'launch', launch.device),
-            logs: p.join(options.shotsDir, base),
-          )
-        : _Simulator(
-            name: 'real-apps-$base',
-            scratch: p.join(options.workDir, 'launch', launch.device),
-            logs: p.join(options.shotsDir, base),
+    if (android && options.androidRuntime == null) {
+      throw const RealAppException(
+        'launch on the Android emulator needs --android-runtime',
+      );
+    }
+    final String output = await workspace.output(
+      launch,
+      android ? '.apk' : '.ipa',
+    );
+    // The machine has no time for it while the simulator boots.
+    built = android
+        ? output
+        : await unpackIpa(
+            output,
+            p.join(scratch, 'ipa'),
+            unzip: options._tool('unzip'),
           );
-    await device.boot();
-    await device.install(built);
   } on Object catch (error) {
-    await device?.dispose();
     return LaunchResult(
       device: launch.device,
       status: LaunchStatus.failed,
       message: 'before the start: $error',
     );
   }
-  try {
-    return await watchLaunch(
-      launch,
-      device,
-      p.join(options.shotsDir, '$base.png'),
-    );
-  } on Object catch (error) {
-    return LaunchResult(
+  // The device gets the memory of the Bazel server.
+  await workspace.shutdown();
+  return await launchOn(
+    launch,
+    built,
+    (name) => android
+        ? _Emulator(
+            runtime: options.androidRuntime!,
+            scratch: scratch,
+            logs: p.join(options.shotsDir, name),
+          )
+        : _Simulator(
+            name: 'real-apps-$name',
+            xcrun: options._tool('xcrun'),
+            answersIn: options.answersIn,
+            scratch: scratch,
+            logs: p.join(options.shotsDir, name),
+          ),
+    (name) => p.join(options.shotsDir, '$name.png'),
+    base,
+  );
+}
+
+/// Starts [built] on a new device and watches it. A device that did not
+/// answer ([DeviceSilentException]) says nothing about the app: it is removed,
+/// and the app is started once more, on another new device. Any other failure
+/// is the app's, and stays. [device] makes the device and [picture] the path
+/// of the picture for a name: [base], then `<base>-2`.
+Future<LaunchResult> launchOn(
+  LaunchTarget launch,
+  String built,
+  LaunchDevice Function(String name) device,
+  String Function(String name) picture,
+  String base, {
+  Future<LaunchResult> Function(LaunchTarget, LaunchDevice, String) watch =
+      watchLaunch,
+}) async {
+  DeviceSilentException? first;
+  while (true) {
+    final name = first == null ? base : '$base-2';
+    final LaunchDevice on = device(name);
+    LaunchResult failed(String message) => LaunchResult(
       device: launch.device,
       status: LaunchStatus.failed,
-      message: '$error',
+      message: message,
     );
-  } finally {
-    await device.dispose();
+    LaunchResult result;
+    var started = false;
+    try {
+      await on.boot();
+      await on.install(built);
+      started = true;
+      result = await watch(launch, on, picture(name));
+    } on DeviceSilentException catch (error) {
+      await _quietly(on.collectLogs);
+      if (first == null) {
+        first = error;
+        stderr.writeln('real_apps: $error: once more, on a new device');
+        continue;
+      }
+      result = failed('$error');
+    } on Object catch (error) {
+      result = failed(started ? '$error' : 'before the start: $error');
+    } finally {
+      await _quietly(on.dispose);
+    }
+    return first == null ? result : result.after(first);
   }
+}
+
+/// The device, not the app, is at fault: it did not answer in time.
+class DeviceSilentException extends RealAppException {
+  /// Creates a [DeviceSilentException].
+  const DeviceSilentException(super.message);
 }
 
 /// A device the app starts on: the Android emulator or the iOS simulator.
@@ -267,14 +345,14 @@ abstract class LaunchDevice {
   /// Boots the device.
   Future<void> boot();
 
-  /// Installs the built app.
+  /// Installs the built app: an `.apk`, or on iOS an `.app` directory.
   Future<void> install(String built);
 
   /// Starts the app [id] and returns the id of its process.
   Future<int> start(String id);
 
-  /// What the report says about the start, or null: a start that needed a
-  /// second try.
+  /// What the report says about the start, or null: a start that did not
+  /// answer in time.
   String? get startNote;
 
   /// The id of the process of the app [id], or null when it does not run.
@@ -284,8 +362,13 @@ abstract class LaunchDevice {
   /// what is.
   Future<String?> foreground(String id);
 
+  /// Whether the app has said anything: a crash before that looks like a
+  /// device that never started it.
+  bool get spoke;
+
   /// Null when the device saw the app [id] draw its first Flutter frame,
-  /// else what it waits for.
+  /// else what it waits for. A silent simulator still answers this: the app
+  /// itself is asked.
   Future<String?> firstFrame(String id);
 
   /// The screen now.
@@ -301,6 +384,39 @@ abstract class LaunchDevice {
   Future<void> dispose();
 }
 
+/// What the app [id] still lacks for a first screen, or null: its first frame,
+/// then the front. For a [device] that does not answer. The app and the log are
+/// asked instead, every [poll] for as long as [patience], as a whole machine
+/// that stalls makes a good app slow too.
+Future<String?> missing(
+  LaunchDevice device,
+  String id, {
+  Duration patience = simulatorAnswersIn,
+  Duration poll = const Duration(seconds: 3),
+}) async {
+  final clock = Stopwatch()..start();
+  while (true) {
+    String? lacks = await device.firstFrame(id);
+    if (lacks == null) {
+      final String? front = await device.foreground(id);
+      if (front == null) return null;
+      lacks = 'the app is not in front: $front';
+    }
+    if (clock.elapsed >= patience) return lacks;
+    await Future<void>.delayed(poll);
+  }
+}
+
+/// Runs [step], which only informs or cleans up: whatever it fails with is
+/// logged and decides nothing.
+Future<void> _quietly(Future<void> Function() step) async {
+  try {
+    await step();
+  } on Object catch (error) {
+    stderr.writeln('real_apps: $error');
+  }
+}
+
 /// Starts the app on [device] and looks at it every [poll], for at most
 /// [budget]. The first screen counts when, all at once:
 ///
@@ -314,6 +430,13 @@ abstract class LaunchDevice {
 /// - and [settle] has passed since the start.
 ///
 /// After it, the same process must still run, in front, [after] later.
+///
+/// A device that is silent at the end is at fault ([DeviceSilentException])
+/// only when nothing speaks against the app: the last screen seen was not blank
+/// and the app did not end. An app that [LaunchDevice.spoke] is then asked for
+/// [patience] what is [missing]. One that did not counts as failed when the
+/// device had seen it without a first frame, or not in front, [slow] after its
+/// start.
 Future<LaunchResult> watchLaunch(
   LaunchTarget launch,
   LaunchDevice device,
@@ -323,23 +446,68 @@ Future<LaunchResult> watchLaunch(
   Duration settle = const Duration(seconds: 10),
   Duration after = const Duration(seconds: 5),
   Duration gone = const Duration(seconds: 20),
+  Duration slow = const Duration(minutes: 1),
+  Duration patience = simulatorAnswersIn,
   double maxChange = 0.02,
 }) async {
   final clock = Stopwatch()..start();
   final int started = await device.start(launch.id);
   final String? note = device.startNote;
-  // A start that had to wait does not take from the time of the first screen.
-  if (note != null) clock.reset();
+  // A device that is slow to start the app takes nothing from the time of the
+  // first screen.
+  clock.reset();
   ScreenVerdict? verdict;
   Screen? previous;
   String? waiting;
   String? fatal;
+  DeviceSilentException? silent;
+  // What the device's last answers say against the app: it ended, or it was
+  // late.
+  String? ended;
+  String? late;
   var ok = false;
+
+  // Whether [silence] is the device's fault, else what the app did.
+  Future<String> appFault(DeviceSilentException silence) async {
+    var fault = ended;
+    if (verdict?.blank ?? false) {
+      fault ??= 'the screen is blank ($verdict)';
+    }
+    fault ??= device.spoke
+        ? await missing(device, launch.id, patience: patience, poll: poll)
+        : late;
+    if (fault == null) {
+      try {
+        final int? now = await device.pid(launch.id);
+        if (now != started) {
+          fault = now == null ? 'the app ended' : 'the app started again';
+        }
+      } on DeviceSilentException {
+        // As before.
+      }
+    }
+    if (fault == null) {
+      throw DeviceSilentException(
+        '$silence; last seen of the app: ${waiting ?? 'its process'}',
+      );
+    }
+    return '$fault; then $silence';
+  }
+
   while (clock.elapsed < budget) {
+    silent = null;
     await Future<void>.delayed(poll);
-    final int? now = await device.pid(launch.id);
+    final int? now;
+    try {
+      now = await device.pid(launch.id);
+    } on DeviceSilentException catch (error) {
+      silent = error;
+      previous = null;
+      continue;
+    }
+    ended = late = null;
     if (now == null) {
-      waiting = 'the app does not run (it ended, or never started)';
+      ended = waiting = 'the app does not run (it ended, or never started)';
       previous = null;
       if (clock.elapsed > gone) break;
       continue;
@@ -351,12 +519,14 @@ Future<LaunchResult> watchLaunch(
     final String? front = await device.foreground(launch.id);
     if (front != null) {
       waiting = 'the app is not in front: $front';
+      if (clock.elapsed >= slow) late = waiting;
       previous = null;
       continue;
     }
     final String? frame = await device.firstFrame(launch.id);
     if (frame != null) {
       waiting = frame;
+      if (clock.elapsed >= slow) late = waiting;
       previous = null;
       continue;
     }
@@ -365,6 +535,10 @@ Future<LaunchResult> watchLaunch(
       screen = await device.screen();
     } on FormatException catch (error) {
       waiting = 'screen capture failed: $error';
+      previous = null;
+      continue;
+    } on DeviceSilentException catch (error) {
+      silent = error;
       previous = null;
       continue;
     } on RealAppException catch (error) {
@@ -397,25 +571,30 @@ Future<LaunchResult> watchLaunch(
     ok = true;
     break;
   }
+  if (silent != null) waiting = await appFault(silent);
   final int firstScreen = clock.elapsed.inSeconds;
   if (ok) {
+    waiting = 'its first screen';
     await Future<void>.delayed(after);
-    final int? now = await device.pid(launch.id);
-    if (now != started) {
-      ok = false;
-      fatal = now == null
-          ? 'the app ended after its first screen'
-          : 'the app started again after its first screen';
-    } else {
-      final String? front = await device.foreground(launch.id);
-      if (front != null) {
-        ok = false;
-        fatal = 'the app left the front after its first screen: $front';
+    try {
+      final int? now = await device.pid(launch.id);
+      if (now != started) {
+        fatal = now == null
+            ? 'the app ended after its first screen'
+            : 'the app started again after its first screen';
+      } else {
+        final String? front = await device.foreground(launch.id);
+        if (front != null) {
+          fatal = 'the app left the front after its first screen: $front';
+        }
       }
+    } on DeviceSilentException catch (error) {
+      fatal = 'after its first screen: ${await appFault(error)}';
     }
+    ok = fatal == null;
   }
   await device.picture(picture);
-  await device.collectLogs();
+  await _quietly(device.collectLogs);
   return LaunchResult(
     device: launch.device,
     status: ok ? LaunchStatus.started : LaunchStatus.failed,
@@ -497,6 +676,7 @@ class _Workspace {
 
   Future<void> shutdown() async {
     if (!_started) return;
+    _started = false;
     await Process.run(
       bazel,
       ['--output_base=$outputBase', 'shutdown'],
@@ -507,14 +687,14 @@ class _Workspace {
   }
 }
 
-/// What [_run] returns: the exit code (-1 after a timeout), standard output
-/// and standard error.
-typedef _Ran = ({int code, Uint8List out, String err});
+/// What [runCommand] returns: the exit code (-1 after a timeout), standard
+/// output and standard error.
+typedef CommandResult = ({int code, Uint8List out, String err});
 
 /// Runs [executable] and returns its result; a run that takes longer than
 /// [timeout] is killed and fails. Without [environment] it gets this
 /// process's.
-Future<_Ran> _run(
+Future<CommandResult> runCommand(
   String executable,
   List<String> args, {
   Map<String, String>? environment,
@@ -528,10 +708,14 @@ Future<_Ran> _run(
     includeParentEnvironment: false,
     workingDirectory: workingDirectory,
   );
-  final Future<Uint8List> out = process.stdout
-      .fold<BytesBuilder>(BytesBuilder(copy: false), (b, d) => b..add(d))
-      .then((b) => b.takeBytes());
-  final Future<String> err = process.stderr.transform(utf8.decoder).join();
+  final out = BytesBuilder(copy: false);
+  final err = BytesBuilder(copy: false);
+  final StreamSubscription<List<int>> outRead = process.stdout.listen(out.add);
+  final StreamSubscription<List<int>> errRead = process.stderr.listen(err.add);
+  final Future<void> read = Future.wait([
+    outRead.asFuture<void>(),
+    errRead.asFuture<void>(),
+  ]);
   final int code = await process.exitCode.timeout(
     timeout,
     onTimeout: () {
@@ -539,7 +723,18 @@ Future<_Ran> _run(
       return -1;
     },
   );
-  return (code: code, out: await out, err: await err);
+  if (code == -1) {
+    // What it started can keep the pipes open, and an open pipe this program.
+    await outRead.cancel();
+    await errRead.cancel();
+  } else {
+    await read;
+  }
+  return (
+    code: code,
+    out: out.takeBytes(),
+    err: utf8.decode(err.takeBytes(), allowMalformed: true),
+  );
 }
 
 Future<String> _checked(
@@ -548,7 +743,7 @@ Future<String> _checked(
   Map<String, String>? environment,
   Duration timeout = const Duration(seconds: 60),
 }) async {
-  final _Ran r = await _run(
+  final CommandResult r = await runCommand(
     executable,
     args,
     environment: environment,
@@ -572,6 +767,9 @@ class _Emulator implements LaunchDevice {
 
   @override
   String? get startNote => null;
+
+  @override
+  bool get spoke => true;
 
   final String runtime;
   final String scratch;
@@ -664,7 +862,7 @@ class _Emulator implements LaunchDevice {
           '${p.basename(logs)}.emulator.txt)',
         );
       }
-      final _Ran r = await _run(
+      final CommandResult r = await runCommand(
         _adb,
         ['-s', _serial, 'shell', 'getprop', 'sys.boot_completed'],
         environment: _env,
@@ -723,7 +921,7 @@ class _Emulator implements LaunchDevice {
 
   @override
   Future<int?> pid(String id) async {
-    final _Ran r = await _run(
+    final CommandResult r = await runCommand(
       _adb,
       ['-s', _serial, 'shell', 'pidof', id],
       environment: _env,
@@ -779,7 +977,7 @@ class _Emulator implements LaunchDevice {
 
   @override
   Future<Screen> screen() async {
-    final _Ran r = await _run(
+    final CommandResult r = await runCommand(
       _adb,
       ['-s', _serial, 'exec-out', 'screencap'],
       environment: _env,
@@ -790,7 +988,7 @@ class _Emulator implements LaunchDevice {
 
   @override
   Future<void> picture(String path) async {
-    final _Ran r = await _run(
+    final CommandResult r = await runCommand(
       _adb,
       ['-s', _serial, 'exec-out', 'screencap', '-p'],
       environment: _env,
@@ -800,7 +998,7 @@ class _Emulator implements LaunchDevice {
 
   @override
   Future<void> collectLogs() async {
-    final _Ran r = await _run(
+    final CommandResult r = await runCommand(
       _adb,
       ['-s', _serial, 'logcat', '-d', '-t', '5000'],
       environment: _env,
@@ -810,7 +1008,7 @@ class _Emulator implements LaunchDevice {
 
   @override
   Future<void> dispose() async {
-    await _run(_adb, ['-s', _serial, 'emu', 'kill'], environment: _env);
+    await runCommand(_adb, ['-s', _serial, 'emu', 'kill'], environment: _env);
     final Process? emulator = _emulator;
     if (emulator != null) {
       await emulator.exitCode.timeout(
@@ -821,7 +1019,7 @@ class _Emulator implements LaunchDevice {
         },
       );
     }
-    await _run(_adb, ['kill-server'], environment: _env);
+    await runCommand(_adb, ['kill-server'], environment: _env);
   }
 
   static Future<int> _freePort() async {
@@ -904,20 +1102,65 @@ const String launcherAvdConfig =
     'tag.id=aosp_atd\n'
     'vm.heapSize=256\n';
 
+/// How long the simulator may take to answer a command. In launches that went
+/// well on a hosted Mac (3 cores, 7 GB, both full after the boot) answers took
+/// up to 71 seconds, and `bootstatus` up to 139 (#1616).
+///
+/// At worst a device takes 43 minutes: list, create and boot 6, bootstatus 5,
+/// install 5, log stream, launch and pid 6, the watch 15 (its budget 2.5, the
+/// commands after it 8, the questions to the app 4), picture and machine 2,
+/// shutdown and delete 4. Two take 86, after a build of 20 to 30, in a job of
+/// 150 (real-apps.yaml).
+const simulatorAnswersIn = Duration(minutes: 2);
+
+/// Runs `xcrun simctl [args]`. No answer in [timeout] is the simulator's
+/// fault, an error is not. A slow answer is noted in the job's log.
+Future<String> simctl(
+  List<String> args, {
+  String xcrun = 'xcrun',
+  Duration timeout = simulatorAnswersIn,
+}) async {
+  final clock = Stopwatch()..start();
+  final CommandResult r = await runCommand(xcrun, [
+    'simctl',
+    ...args,
+  ], timeout: timeout);
+  final command = '`simctl ${args.join(' ')}`';
+  if (r.code == -1) {
+    throw DeviceSilentException(
+      'the simulator did not answer $command in ${timeout.inSeconds}s',
+    );
+  }
+  if (clock.elapsed > const Duration(seconds: 10)) {
+    stderr.writeln(
+      'real_apps: $command answered after ${clock.elapsed.inSeconds}s',
+    );
+  }
+  if (r.code != 0) {
+    throw RealAppException('$command failed (exit ${r.code}): ${r.err.trim()}');
+  }
+  return utf8.decode(r.out, allowMalformed: true);
+}
+
 /// A simulator of its own on the newest iOS runtime, created for the launch
 /// and deleted after it.
 class _Simulator implements LaunchDevice {
-  _Simulator({required this.name, required this.scratch, required this.logs});
+  _Simulator({
+    required this.name,
+    required this.xcrun,
+    required this.answersIn,
+    required this.scratch,
+    required this.logs,
+  });
 
   final String name;
+  final String xcrun;
+  final Duration answersIn;
   final String scratch;
   final String logs;
   String? _udid;
   Process? _logStream;
-  IOSink? _log;
-  Uri? _vmService;
-  final Map<String, String> _roles = {};
-  String? _focal;
+  SimulatorLog? _log;
 
   String get _id => _udid!;
 
@@ -925,34 +1168,34 @@ class _Simulator implements LaunchDevice {
   String? startNote;
 
   @override
+  bool get spoke => _log?.vmService != null;
+
+  Future<String> _simctl(List<String> args, {Duration? timeout}) =>
+      simctl(args, xcrun: xcrun, timeout: timeout ?? answersIn);
+
+  @override
   Future<void> boot() async {
     final SimulatorChoice choice = pickSimulator(
-      jsonDecode(await _checked('xcrun', ['simctl', 'list', '-j', 'runtimes'])),
+      jsonDecode(await _simctl(['list', '-j', 'runtimes'])),
     );
-    _udid = (await _checked('xcrun', [
-      'simctl',
+    _udid = (await _simctl([
       'create',
       name,
       choice.deviceType,
       choice.runtime,
     ])).trim();
     stderr.writeln('real_apps: simulator $name ($_udid): $choice');
-    await _checked('xcrun', ['simctl', 'boot', _id]);
-    await _checked(
-      'xcrun',
-      ['simctl', 'bootstatus', _id, '-b'],
-      timeout: const Duration(minutes: 10),
-    );
+    await _simctl(['boot', _id]);
+    await _simctl([
+      'bootstatus',
+      _id,
+      '-b',
+    ], timeout: const Duration(minutes: 5));
   }
 
   @override
   Future<void> install(String built) async {
-    final String app = await unpackIpa(built, p.join(scratch, 'ipa'));
-    await _checked(
-      'xcrun',
-      ['simctl', 'install', _id, app],
-      timeout: const Duration(minutes: 5),
-    );
+    await _simctl(['install', _id, built], timeout: const Duration(minutes: 5));
   }
 
   /// Streams the simulator's log from before the start: the app's lines
@@ -960,10 +1203,8 @@ class _Simulator implements LaunchDevice {
   /// which app is in front.
   @override
   Future<int> start(String id) async {
-    Directory(p.dirname(logs)).createSync(recursive: true);
-    _log = File('$logs.log.txt').openWrite();
     final Process stream = await Process.start(
-      'xcrun',
+      xcrun,
       [
         'simctl',
         'spawn',
@@ -979,43 +1220,22 @@ class _Simulator implements LaunchDevice {
       includeParentEnvironment: false,
     );
     _logStream = stream;
-    final ready = Completer<void>();
-    stream.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) {
-          if (!ready.isCompleted) ready.complete();
-          final ({String app, String role})? role = runningBoardRole(line);
-          if (role != null) {
-            _roles[role.app] = role.role;
-            if (role.role == focalRole) _focal = role.app;
-            return;
-          }
-          _log?.writeln(line);
-          _vmService ??= vmServiceUri(line);
-        });
-    unawaited(stream.stderr.drain<void>());
+    final log = SimulatorLog(stream.stdout, stream.stderr, '$logs.log.txt');
+    _log = log;
     // `log stream` prints its filter first: from then on it sees every line.
-    await ready.future.timeout(
-      const Duration(seconds: 30),
-      onTimeout: () =>
-          throw const RealAppException('the log stream did not start'),
+    await log.started.timeout(
+      answersIn,
+      onTimeout: () => throw DeviceSilentException(
+        'the log stream of the simulator did not start in '
+        '${answersIn.inSeconds}s',
+      ),
     );
     final ({int pid, String? note}) app = await startSimulatorApp(
       id,
-      launch: () async {
-        final List<String> args = ['simctl', 'launch', _id, id];
-        final _Ran r = await _run('xcrun', args);
-        if (r.code == -1) return null;
-        if (r.code != 0) {
-          throw RealAppException(
-            'xcrun ${args.join(' ')} failed (exit ${r.code}): ${r.err.trim()}',
-          );
-        }
-        return utf8.decode(r.out, allowMalformed: true);
-      },
+      launch: () => _simctl(['launch', _id, id]),
       pid: () => pid(id),
-      ran: () => _vmService != null,
+      ran: () => spoke,
+      missing: () => missing(this, id, patience: answersIn),
     );
     startNote = app.note;
     return app.pid;
@@ -1023,13 +1243,7 @@ class _Simulator implements LaunchDevice {
 
   @override
   Future<int?> pid(String id) async {
-    final String list = await _checked('xcrun', [
-      'simctl',
-      'spawn',
-      _id,
-      'launchctl',
-      'list',
-    ]);
+    final String list = await _simctl(['spawn', _id, 'launchctl', 'list']);
     // `PID Status Label`; the app's label is UIKitApplication:<id>[...].
     for (final String l in const LineSplitter().convert(list)) {
       final List<String> f = l.trim().split(RegExp(r'\s+'));
@@ -1042,9 +1256,11 @@ class _Simulator implements LaunchDevice {
 
   @override
   Future<String?> foreground(String id) async {
-    if (_roles[id] == focalRole && _focal == id) return null;
-    return 'RunningBoard gives it the role ${_roles[id] ?? 'none yet'}'
-        '${_focal != null && _focal != id ? '; in front: $_focal' : ''}';
+    final String? role = _log?.roles[id];
+    final String? front = _log?.front;
+    if (role == focalRole && front == id) return null;
+    return 'RunningBoard gives it the role ${role ?? 'none yet'}'
+        '${front != null && front != id ? '; in front: $front' : ''}';
   }
 
   /// A debug Flutter app serves its Dart VM service; the Flutter binding's
@@ -1052,7 +1268,7 @@ class _Simulator implements LaunchDevice {
   /// first frame was drawn.
   @override
   Future<String?> firstFrame(String id) async {
-    final Uri? service = _vmService;
+    final Uri? service = _log?.vmService;
     if (service == null) {
       return 'the app has not said where its Dart VM service is';
     }
@@ -1107,20 +1323,13 @@ class _Simulator implements LaunchDevice {
   @override
   Future<Screen> screen() async {
     final String path = p.join(scratch, 'screen.bmp');
-    await _checked('xcrun', [
-      'simctl',
-      'io',
-      _id,
-      'screenshot',
-      '--type=bmp',
-      path,
-    ]);
+    await _simctl(['io', _id, 'screenshot', '--type=bmp', path]);
     return decodeBmp(File(path).readAsBytesSync());
   }
 
   @override
   Future<void> picture(String path) async {
-    await _run('xcrun', [
+    await runCommand(xcrun, [
       'simctl',
       'io',
       _id,
@@ -1131,16 +1340,52 @@ class _Simulator implements LaunchDevice {
   }
 
   @override
-  Future<void> collectLogs() async {}
+  Future<void> collectLogs() async {
+    final String state = await machineState();
+    File('$logs.machine.txt')
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync(state);
+  }
 
   @override
   Future<void> dispose() async {
-    _logStream?.kill();
-    await _log?.close();
+    _logStream?.kill(ProcessSignal.sigkill);
+    await _quietly(() async => await _log?.close());
     if (_udid == null) return;
-    await _run('xcrun', ['simctl', 'shutdown', _id]);
-    await _run('xcrun', ['simctl', 'delete', _id]);
+    for (final command in ['shutdown', 'delete']) {
+      await _quietly(() => _simctl([command, _id]));
+    }
   }
+}
+
+/// The load and the memory of the machine and its busiest processes. It only
+/// informs: a program that does not start leaves its error here.
+Future<String> machineState() async {
+  final state = StringBuffer();
+  for (final command in const [
+    ['uptime'],
+    ['sysctl', 'vm.swapusage'],
+    ['vm_stat'],
+    ['ps', '-Aro', 'pcpu,rss,etime,comm'],
+  ]) {
+    try {
+      final CommandResult r = await runCommand(
+        command.first,
+        command.sublist(1),
+        timeout: const Duration(seconds: 15),
+      );
+      state.writeAll(
+        const LineSplitter()
+            .convert(utf8.decode(r.out, allowMalformed: true))
+            .take(25),
+        '\n',
+      );
+    } on ProcessException catch (error) {
+      state.write(error);
+    }
+    state.write('\n\n');
+  }
+  return '$state';
 }
 
 /// Unpacks the `.ipa` at [built] into [dir] and returns the `.app` directory
@@ -1148,6 +1393,7 @@ class _Simulator implements LaunchDevice {
 Future<String> unpackIpa(
   String built,
   String dir, {
+  String unzip = 'unzip',
   Future<String> Function(
         String executable,
         List<String> args, {
@@ -1160,7 +1406,7 @@ Future<String> unpackIpa(
   if (target.existsSync()) target.deleteSync(recursive: true);
   target.createSync(recursive: true);
   await run(
-    'unzip',
+    unzip,
     ['-q', built, '-d', target.path],
     timeout: const Duration(minutes: 5),
   );
@@ -1176,43 +1422,101 @@ Future<String> unpackIpa(
 }
 
 /// Starts the app [id] in the simulator. [launch] is `simctl launch`: its
-/// output, or null when it did not answer in time, which a hosted Mac did once
-/// after a complete boot. Then an app that runs ([pid]) is taken as started,
-/// and one that does not is started a second time. An app that already [ran]
-/// and ended is not: a crash stays a failure. `note` says what happened, for
-/// the report.
+/// output. When it does not answer in time, an app that runs ([pid]) is taken
+/// as started, with a `note` for the report. One that already [ran] and ended
+/// failed: a crash stays a failure, and so does one that [ran] and for which
+/// something is [missing]. Else the simulator is at fault.
 Future<({int pid, String? note})> startSimulatorApp(
   String id, {
-  required Future<String?> Function() launch,
+  required Future<String> Function() launch,
   required Future<int?> Function() pid,
   required bool Function() ran,
+  required Future<String?> Function() missing,
 }) async {
-  int started(String out) {
-    final RegExpMatch? m = RegExp(
-      '^${RegExp.escape(id)}: (\\d+)\$',
-      multiLine: true,
-    ).firstMatch(out);
-    if (m == null) {
-      throw RealAppException('simctl launch gave no process: $out');
+  final String out;
+  try {
+    out = await launch();
+  } on DeviceSilentException catch (silent) {
+    final int? running;
+    try {
+      running = await pid();
+    } on DeviceSilentException catch (error) {
+      if (!ran()) {
+        throw DeviceSilentException('$silent; $error; the app said nothing');
+      }
+      final String? lacks = await missing();
+      if (lacks != null) throw RealAppException('$lacks; $silent; $error');
+      throw DeviceSilentException('$silent; $error; the app had drawn');
     }
-    return int.parse(m.group(1)!);
+    if (running != null) {
+      return (pid: running, note: '$silent, but the app runs');
+    }
+    if (!ran()) rethrow;
+    throw RealAppException('$silent, and the app ran and ended');
+  }
+  final RegExpMatch? m = RegExp(
+    '^${RegExp.escape(id)}: (\\d+)\$',
+    multiLine: true,
+  ).firstMatch(out);
+  if (m == null) {
+    throw RealAppException('simctl launch gave no process: $out');
+  }
+  return (pid: int.parse(m.group(1)!), note: null);
+}
+
+/// The log stream of a simulator: what it says about the app, and the app's
+/// lines in a file.
+class SimulatorLog {
+  /// Reads [stream] into the file at [path], and [errors] into nothing.
+  SimulatorLog(
+    Stream<List<int>> stream,
+    Stream<List<int>> errors,
+    String path,
+  ) : _file = (File(path)..parent.createSync(recursive: true)).openWrite() {
+    _reading = stream
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen(_read);
+    _errors = errors.listen((_) {});
   }
 
-  final String? first = await launch();
-  if (first != null) return (pid: started(first), note: null);
-  const late = 'the first `simctl launch` did not answer in 60s';
-  final int? running = await pid();
-  if (running != null) return (pid: running, note: '$late, but the app runs');
-  if (ran()) {
-    throw const RealAppException('$late, and the app ran and ended');
+  final IOSink _file;
+  late final StreamSubscription<String> _reading;
+  late final StreamSubscription<List<int>> _errors;
+  final _started = Completer<void>();
+
+  /// RunningBoard's last role of each app.
+  final Map<String, String> roles = {};
+
+  /// The app that was last in front.
+  String? front;
+
+  /// The app's Dart VM service.
+  Uri? vmService;
+
+  /// Completes with the first line.
+  Future<void> get started => _started.future;
+
+  void _read(String line) {
+    if (!_started.isCompleted) _started.complete();
+    final ({String app, String role})? role = runningBoardRole(line);
+    if (role != null) {
+      roles[role.app] = role.role;
+      if (role.role == focalRole) front = role.app;
+      return;
+    }
+    _file.writeln(line);
+    vmService ??= vmServiceUri(line);
   }
-  final String? second = await launch();
-  if (second == null) {
-    throw const RealAppException(
-      '`simctl launch` did not answer in 60s, twice',
-    );
+
+  /// Stops to read, then closes the file: a line that came after it was closed
+  /// ended the tool with "StreamSink is closed" (#1616). What the stream left
+  /// running then holds no pipe that keeps the tool alive.
+  Future<void> close() async {
+    await _reading.cancel();
+    await _errors.cancel();
+    await _file.close();
   }
-  return (pid: started(second), note: '$late: started on a second try');
 }
 
 /// What the simulator's log stream keeps: the app's lines (its Dart VM

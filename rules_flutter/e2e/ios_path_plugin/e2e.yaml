@@ -28,6 +28,9 @@ commands:
   - name: the device app analyses on Linux, in profile
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis --ios_multi_cpus=arm64 -c opt --@rules_flutter//flutter:profile //:app_device
+  - name: the debug app for an iPhone analyses on Linux
+    os: [linux]
+    run: bazel build --nobuild --config=linux_analysis //:app_iphone
   - name: every pod compiles for the simulator
     os: [macos]
     run: bazel build -c dbg --platforms=@apple_support//platforms:ios_sim_arm64 --ios_minimum_os=15.0 //:pods @apple_model//:Pods-Runner

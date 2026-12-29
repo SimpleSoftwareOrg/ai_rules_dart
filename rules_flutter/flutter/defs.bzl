@@ -17,6 +17,7 @@ rules that compile Dart code, bundle assets, and run tests.
     flagfiles and values, for `flutter_application.dart_defines`. Applications
     naming the same target share their debug modules.
 - `flutter_test`: Runs Flutter widget tests using the flutter_tester runtime.
+- `flutter_test_group`: Experimental. Runs several `flutter_test` files in one `flutter_tester` process.
 - `flutter_test_assets`: One `flutter_assets/` tree shared by `flutter_test`s,
     either per project automatically or via `flutter_test.test_assets` /
     `--@rules_flutter//flutter:test_assets`.
@@ -73,8 +74,9 @@ load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values =
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
 load("//flutter/private:flutter_symbols_archive.bzl", _flutter_symbols_archive = "flutter_symbols_archive")
-load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
+load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test", _flutter_test_deps = "flutter_test_deps")
 load("//flutter/private:flutter_test_assets.bzl", "project_test_assets", _flutter_test_assets = "flutter_test_assets")
+load("//flutter/private:flutter_test_group.bzl", _flutter_group_test = "flutter_group_test", _same_package_rule_name = "same_package_rule_name")
 
 visibility("public")
 
@@ -235,14 +237,63 @@ def flutter_test(name, **kwargs):
     project_test_data(kwargs, PROJECTS)
     project_pub_packages(kwargs)
     project_test_assets(name, kwargs, PROJECTS)
-    if "module_deps" in kwargs:
-        fail("%s: `module_deps` is internal and cannot be set" % name)
+    for internal in ("module_deps", "tracked", "tracks_modules", "untracked_module_deps"):
+        if internal in kwargs:
+            fail("%s: `%s` is internal and cannot be set" % (name, internal))
 
-    # `module_deps` is internal: the rule's initializer sets it for a tracked test. Naming it next to a copy of
-    # `kwargs` keeps it out of the public API (`docs/public_api_test.py` excludes such keywords).
+    # They are internal: the rule's initializer sets them. Naming them next to a copy of `kwargs` keeps them out of
+    # the public API (`docs/public_api_test.py` excludes such keywords).
     rule_kwargs = {k: v for k, v in kwargs.items()}
     if "dart_test_yaml_file" not in rule_kwargs:
         dart_test_yaml_file = project_dart_test_yaml(kwargs)
         if dart_test_yaml_file:
             rule_kwargs["dart_test_yaml_file"] = dart_test_yaml_file
-    _flutter_test(name = name, module_deps = None, **rule_kwargs)
+
+    # A test that follows the flag has its `deps` in a `select()` on it, and theirs may be one already: always so in a
+    # symbolic macro, where a target's name has to start with the name the macro was given.
+    edge = None
+    if type(kwargs.get("deps")) == "select" and kwargs.get("track_widget_creation") == None:
+        edge = [":%s.module_deps" % name]
+        _flutter_test_deps(
+            name = name + ".module_deps",
+            testonly = True if kwargs.get("testonly") == None else kwargs["testonly"],
+            tags = ["manual"],
+            target_compatible_with = kwargs.get("target_compatible_with"),
+            visibility = ["//visibility:private"],
+            deps = kwargs["deps"],
+        )
+    _flutter_test(name = name, module_deps = edge, tracked = None, tracks_modules = None, untracked_module_deps = None, **rule_kwargs)
+
+def flutter_test_group(name, **kwargs):
+    """Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.
+
+    For full runs of many small files on Linux and macOS (Windows is refused):
+    the 241 MB framework snapshot is read once per group, not once per file.
+    The group compiles each member's own sources as one small module with its
+    outline under the group's name (leaving every `flutter_test` target
+    unchanged) and compiles one small generated entry module linked with the
+    members' modules and shared test part. Members that share source files
+    (test helpers, or one member's `main` in another's `srcs`) are compiled
+    together in one module. An edit of one file reruns the whole group.
+
+    Files in a group share Dart statics, so a test can pass in the group although
+    it fails alone. Put the tests of one module in one group, tag them `manual`,
+    and also run them alone regularly. `--debug`, coverage and golden updates
+    need the member's own target.
+
+    Args:
+      name: The target's name.
+      **kwargs: `tests`, the `flutter_test` targets, and common test
+        attributes (`size`, `timeout`, `flaky`, `tags`). There is no
+        `shard_count`.
+    """
+    tests = kwargs.get("tests")
+    pkg = native.package_name()
+    for test in tests if type(tests) == "list" else []:
+        rule_name = _same_package_rule_name(test, pkg)
+        member = native.existing_rule(rule_name) if rule_name != None else None
+        if member:
+            tcw = member.get("target_compatible_with")
+            if tcw != None and tcw != [] and tcw != ():
+                fail("flutter_test_group %s: %s has `target_compatible_with`, which would skip the whole group; leave it out" % (name, test))
+    _flutter_group_test(name = name, **kwargs)

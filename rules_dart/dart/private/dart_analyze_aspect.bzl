@@ -7,7 +7,8 @@ Applied from the command line, in `.bazelrc`:
     test --output_groups=+dart_format
     common --@rules_dart//dart:analysis_config=//:analysis_config
 
-it checks each Dart target named on the command line (it does not propagate
+it checks each Dart target named on the command line, and each member of a
+`dart_test_group` or `flutter_test_group` named there (it does not propagate
 along `deps`), and only that target's *own* files: its `DefaultInfo` `.dart`
 files plus its `DartAnalyzableInfo.srcs`. Each check is its own output group
 and its own action — `dart_analyze` for the analyzer, `dart_format` for
@@ -111,6 +112,7 @@ load("//dart/private:format_mode.bzl", _resolve_format_mode = "resolve_format_mo
 load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:project_layout.bzl", "add_layout_args", "layout_directory", "project_layout")
 load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility(["//dart/..."])
 
@@ -129,15 +131,6 @@ NO_ANALYZE_TAG = "no-dart-analyze"
 
 # A target carrying this tag is not format-checked; analysis is unaffected.
 NO_FORMAT_TAG = "no-dart-format"
-
-# `DartFormat` workers. Not multiplexed: the formatter is synchronous, so one
-# multiplex process would check one target at a time, and Bazel does not apply
-# `--worker_max_instances` to multiplex pools.
-FORMAT_EXECUTION_REQUIREMENTS = {
-    "supports-workers": "1",
-    "requires-worker-protocol": "proto",
-    "supports-path-mapping": "1",
-}
 
 DartAnalysisConfigInfo = provider(
     doc = "Every `analysis_options.yaml` in a repository, for the `dart_analyze` aspect and `dart_format`.",
@@ -696,7 +689,7 @@ def _format(ctx, name, layout, own_paths, language_version):
         sdk_transitive = [dart_sdk_info.compile_files, dart_sdk_info.runtime_files, launch.sdk_inputs]
     elif not is_aot:
         sdk_transitive = [dart_sdk_info.runtime_files]
-    sdk_direct = [f for f in launch.inputs if f != ctx.executable._format_tool]
+    sdk_direct = [f for f in launch.inputs if f != launch.tool]
     if (not mode.in_process or not is_aot) and dart_sdk_info.dart not in sdk_direct:
         sdk_direct.append(dart_sdk_info.dart)
     sdk_inputs = depset(direct = sdk_direct, transitive = sdk_transitive)
@@ -728,7 +721,7 @@ def _format(ctx, name, layout, own_paths, language_version):
     ctx.actions.run(
         executable = launch.executable,
         arguments = (["--old_gen_heap_size=512"] if is_aot else []) + launch.prefix + [args],
-        inputs = depset(direct = [ctx.executable._format_tool, manifest], transitive = [staged.inputs, sdk_inputs]),
+        inputs = depset(direct = [launch.tool, manifest], transitive = [staged.inputs, sdk_inputs]),
         tools = depset(
             direct = tools_direct,
             transitive = tools_transitive,
@@ -737,7 +730,7 @@ def _format(ctx, name, layout, own_paths, language_version):
         mnemonic = "DartFormat",
         progress_message = "Checking Dart formatting of %{label}",
         env = env,
-        execution_requirements = FORMAT_EXECUTION_REQUIREMENTS,
+        execution_requirements = worker_requirements("DartFormat"),
         toolchain = _TOOLCHAIN,
     )
     return struct(stamp = stamp, mode = mode, sdk_inputs = sdk_inputs, env = env, sdk_version = dart_sdk_info.version)
@@ -1005,8 +998,33 @@ def _analyze_target_info(target):
         package_srcs = []
     return info, entry, package_srcs
 
+# The rules behind `dart_test_group` and rules_flutter's `flutter_test_group`. By kind, not by a
+# provider, so that groups of rules_flutter releases that know nothing of this are checked too.
+_GROUP_KINDS = ["dart_group_test", "flutter_group_test"]
+
+def _group_member_checks(ctx):
+    """The checks of a test group's members, which are often `manual` and so in no `//...`.
+
+    A member named by the build as well is checked once: it is the same target under the same aspect.
+
+    Args:
+      ctx: The aspect's context on the group.
+
+    Returns:
+      The providers of the group.
+    """
+    groups = {}
+    for member in ctx.rule.attr.tests:
+        checks = member[OutputGroupInfo] if OutputGroupInfo in member else None
+        for name in ["dart_analyze", "dart_format"]:
+            if checks != None and hasattr(checks, name):
+                groups.setdefault(name, []).append(getattr(checks, name))
+    return [OutputGroupInfo(**{name: depset(transitive = sets) for name, sets in groups.items()})]
+
 def _dart_analyze_aspect_impl(target, ctx):
     """Applies analysis, format, and fix actions to a target's own Dart files."""
+    if ctx.rule.kind in _GROUP_KINDS:
+        return _group_member_checks(ctx)
 
     # Checked here, not with `required_providers`: that matches only rules that
     # advertise the provider via `provides`, which dart_library and downstream
@@ -1127,6 +1145,9 @@ def _dart_analyze_aspect_impl(target, ctx):
 
 dart_analyze = aspect(
     implementation = _dart_analyze_aspect_impl,
+    # From a test group to its members, whose checks `_group_member_checks` collects. Another rule
+    # with a `tests` attribute passes nothing on.
+    attr_aspects = ["tests"],
     # The summaries of the target's dependencies, for the analyzer-summary mode.
     requires = [dart_analyzer_summary],
     attrs = {

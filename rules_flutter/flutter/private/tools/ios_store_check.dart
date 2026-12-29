@@ -74,6 +74,7 @@ class StoreCheckConfig {
     required this.launchImagePaths,
     required this.versionFilePaths,
     required this.hasExplicitVersion,
+    this.refusal = '',
   });
 
   /// Label of the app target under test.
@@ -97,6 +98,9 @@ class StoreCheckConfig {
 
   /// Whether an explicit `version` target (`apple_bundle_version`) was passed.
   final bool hasExplicitVersion;
+
+  /// Why the app under test can never go to the store, or empty.
+  final String refusal;
 }
 
 /// Outcome of [runStoreChecks].
@@ -760,6 +764,7 @@ StoreCheckConfig _parseConfigFile(
       'version_file_paths',
     ).map(resolvePath).toList(),
     hasExplicitVersion: decoded['has_explicit_version'] == true,
+    refusal: '${decoded['refusal'] ?? ''}',
   );
 }
 
@@ -799,6 +804,10 @@ int run(
         runfiles.rlocation(envConfig),
         runfiles.rlocation,
       );
+    }
+    if (config.refusal.isNotEmpty) {
+      stderrSink.writeln('ios_store_check: ${config.refusal}');
+      return 1;
     }
     final StoreCheckResult result = runStoreChecks(config);
     result.warnings.forEach(stdoutSink.writeln);

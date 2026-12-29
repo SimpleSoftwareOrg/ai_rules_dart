@@ -2,6 +2,7 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_library", "dart_test")
 load("@rules_java//java:defs.bzl", "java_binary")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:constants.bzl", "GENERATED_DART_VERSION")
 load("//flutter/private:flutter_aot_target.bzl", "flutter_aot_target")
 load("//flutter/private/android_model:targets.bzl", "ANDROID_TOOL_JVM_FLAGS")
 load(":action_inputs_test.bzl", "action_inputs_test_suite")
@@ -29,9 +30,12 @@ load(":android_tool_jdk_test.bzl", "android_tool_jdk_test_suite")
 load(":android_worker_test.bzl", "android_worker_test_suite")
 load(":aot_flags_test.bzl", "aot_flags_test_suite")
 load(":aot_kernel_flags_test.bzl", "aot_kernel_flags_test_suite")
+load(":aot_memory_test.bzl", "aot_memory_test_suite")
 load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
+load(":apple_executable_name_test.bzl", "apple_executable_name_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
+load(":apple_plugin_refused_test.bzl", "apple_plugin_refused_test_suite")
 load(":apple_privacy_bundles_test.bzl", "apple_privacy_bundles_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
 load(":apple_runner_sources_test.bzl", "apple_runner_sources_test_suite")
@@ -42,6 +46,7 @@ load(":architecture_fixtures.bzl", "architecture_fixtures")
 load(":artifact_urls_test.bzl", "artifact_urls_test_suite")
 load(":asset_catalog_test.bzl", "asset_catalog_test_suite")
 load(":assets_tool_link_test.bzl", "assets_tool_link_test_suite")
+load(":build_mode_test.bzl", "build_mode_test_suite")
 load(":build_version_defines_test.bzl", "build_version_defines_test_suite")
 load(":bundle_info_test.bzl", "bundle_info_test_suite")
 load(":cc_runner_compile_test.bzl", "cc_runner_compile_test_suite")
@@ -50,6 +55,7 @@ load(":common_test.bzl", "common_test_suite")
 load(":compile_api_test.bzl", "compile_api_test_suite")
 load(":cpp_client_wrapper_test.bzl", "cpp_client_wrapper_test_suite")
 load(":custom_kernel_defines_test.bzl", "custom_kernel_defines_test_suite")
+load(":debug_guard_test.bzl", "debug_guard_test_suite")
 load(":debug_modular_app_test.bzl", "debug_modular_app_test_suite")
 load(":define_flagfiles_test.bzl", "define_flagfiles_test_suite")
 load(":defines_config_test.bzl", "defines_config_test_suite")
@@ -76,7 +82,6 @@ load(":flutter_plugin_test.bzl", "flutter_plugin_test_suite")
 load(":flutter_prebuilt_test.bzl", "flutter_prebuilt_test_suite")
 load(":flutter_pub_apple_deps_test.bzl", "flutter_pub_apple_deps_test_suite")
 load(":flutter_pub_apple_test.bzl", "flutter_pub_apple_test_suite")
-load(":flutter_pub_apple_unbuildable_test.bzl", "flutter_pub_apple_unbuildable_test_suite")
 load(":flutter_pub_cycle_breaks_test.bzl", "flutter_pub_cycle_breaks_test_suite")
 load(":flutter_pub_git_test.bzl", "flutter_pub_git_test_suite")
 load(":flutter_pub_overlays_test.bzl", "flutter_pub_overlays_test_suite")
@@ -88,8 +93,10 @@ load(":flutter_pubspec_test.bzl", "flutter_pubspec_test_suite")
 load(":flutter_sdk_package_test.bzl", "flutter_sdk_package_test_suite")
 load(":flutter_test_bootstrap_test.bzl", "flutter_test_bootstrap_test_suite")
 load(":flutter_test_coverage_test.bzl", "flutter_test_coverage_test_suite")
+load(":flutter_test_group_test.bzl", "flutter_test_group_test_suite")
 load(":flutter_test_snapshot_test.bzl", "flutter_test_snapshot_test_suite")
 load(":ide_files_test.bzl", "ide_files_test_suite")
+load(":ios_device_debug_app_test.bzl", "ios_device_debug_app_test_suite")
 load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
 load(":ios_model_diagnostics_test.bzl", "ios_model_diagnostics_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
@@ -100,7 +107,7 @@ load(":ipad_app_icon_test.bzl", "ipad_app_icon_test_suite")
 load(":kernel_manifest_test.bzl", "kernel_manifest_test_suite")
 load(":kernel_target_modular_test.bzl", "kernel_target_modular_test_suite")
 load(":l10n_hub_test.bzl", "l10n_hub_test_suite")
-load(":language_version_test.bzl", "language_version_test_suite")
+load(":language_version_test.bzl", "generated_dart_files", "language_version_test_suite")
 load(":linux_integration_modular_test.bzl", "linux_integration_modular_test_suite")
 load(":linux_integration_runner_test.bzl", "linux_integration_runner_test_suite")
 load(":linux_plugin_libs_test.bzl", "linux_plugin_libs_test_suite")
@@ -114,10 +121,13 @@ load(":macos_swiftpm_resources_test.bzl", "macos_swiftpm_resources_test_suite")
 load(":macos_test.bzl", "macos_apple_plugin_test_suite", "macos_test_suite")
 load(":maven_urls_test.bzl", "maven_urls_test_suite")
 load(":modular_api_test.bzl", "modular_api_test_suite")
+load(":module_branches_test.bzl", "module_branches_test_suite")
 load(":module_pack_test.bzl", "module_pack_test_suite")
+load(":module_select_test.bzl", "module_select_test_suite")
 load(":native_assets_test.bzl", "native_assets_test_suite")
 load(":native_library_test.bzl", "native_library_test_suite")
 load(":objc_drift_test.bzl", "objc_drift_test_suite")
+load(":one_mode_test.bzl", "one_mode_test_suite")
 load(":path_package_test.bzl", "path_package_test_suite")
 load(":pinned_build_golden_test.bzl", "pinned_build_golden_test")
 load(":platform_bundle_test.bzl", "platform_bundle_test_suite")
@@ -135,6 +145,7 @@ load(":pub_lock_sdks_test.bzl", "pub_lock_sdks_test_suite")
 load(":pub_packages_default_test.bzl", "pub_packages_default_test_suite")
 load(":pub_packages_main_test.bzl", "pub_packages_main_test_suite")
 load(":registrant_twin_test.bzl", "registrant_twin_test_suite")
+load(":release_target.bzl", "release_target")
 load(":repo_metadata_test.bzl", "repo_metadata_test_suite")
 load(":runner_resources_test.bzl", "runner_resources_test_suite")
 load(":scc_module_test.bzl", "scc_module_test_suite")
@@ -225,6 +236,12 @@ dart_test(
 action_inputs_test_suite(name = "action_inputs_test")
 
 application_info_test_suite(name = "application_info_test")
+
+build_mode_test_suite(name = "build_mode_test")
+
+debug_guard_test_suite(name = "debug_guard_test")
+
+one_mode_test_suite(name = "one_mode_test")
 
 build_version_defines_test_suite(name = "build_version_defines_test")
 
@@ -335,6 +352,8 @@ ios_plugin_deps_test_suite(name = "ios_plugin_deps_test")
 
 ios_integration_test_test_suite(name = "ios_integration_test_test")
 
+ios_device_debug_app_test_suite(name = "ios_device_debug_app_test")
+
 macos_test_suite(name = "macos_test")
 
 # A macOS app for two CPU types fails at analysis (#428).
@@ -381,8 +400,6 @@ flutter_pub_apple_test_suite(name = "flutter_pub_apple_test")
 pinned_build_golden_test(name = "pinned_build_golden_test")
 
 flutter_pub_apple_deps_test_suite(name = "flutter_pub_apple_deps_test")
-
-flutter_pub_apple_unbuildable_test_suite(name = "flutter_pub_apple_unbuildable_test")
 
 flutter_pub_package_test_suite(name = "flutter_pub_package_test")
 
@@ -432,6 +449,8 @@ kernel_manifest_test_suite(name = "kernel_manifest_test")
 kernel_target_modular_test_suite(name = "kernel_target_modular_test")
 
 debug_modular_app_test_suite(name = "debug_modular_app_test")
+
+module_branches_test_suite(name = "module_branches_test")
 
 # The pack `:module_pack_test` sets `//flutter/private:module_pack` to.
 exports_files(
@@ -546,6 +565,40 @@ linux_sysroot_link_test_suite(name = "linux_sysroot_link_test")
 
 language_version_test_suite(name = "language_version_test")
 
+# One target of each rule that writes Dart into the user's package. A rule that starts to do so belongs here.
+generated_dart_files(
+    name = "generated_dart_files",
+    testonly = True,
+    tags = ["manual"],
+    targets = [
+        ":_agent_uris_kernel",
+        ":_it_linux_multi",
+        ":_it_web_multi",
+        ":ftg_a",
+        ":ftg_ok",
+    ],
+)
+
+dart_test(
+    name = "generated_dart_version_test",
+    size = "small",
+    args = [
+        "'%s'" % GENERATED_DART_VERSION,
+        "$(rlocationpaths :generated_dart_files)",
+        "$(rlocationpaths //flutter/private/integration_test_bootstrap:templates)",
+    ],
+    data = [
+        ":generated_dart_files",
+        "//flutter/private/integration_test_bootstrap:templates",
+    ],
+    main = "generated_dart_version_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)
+
 local_sdk_test_suite(name = "local_sdk_test")
 
 profile_mode_test_suite(name = "profile_mode_test")
@@ -553,6 +606,8 @@ profile_mode_test_suite(name = "profile_mode_test")
 app_entrypoint_test_suite(name = "app_entrypoint_test")
 
 app_module_config_test_suite(name = "app_module_config_test")
+
+module_select_test_suite(name = "module_select_test")
 
 agent_uris_test_suite(name = "agent_uris_test")
 
@@ -646,18 +701,25 @@ flutter_aot_target(
     main = "lib/language_version_main.dart",
     obfuscate = True,
     split_debug_info = True,
+    tags = ["manual"],
+    target_compatible_with = HOST_COMPATIBLE,
+)
+
+release_target(
+    name = "aot_split_debug_release",
+    target = ":aot_split_debug_target",
     target_compatible_with = HOST_COMPATIBLE,
 )
 
 build_test(
     name = "aot_split_debug_build_test",
     target_compatible_with = HOST_COMPATIBLE,
-    targets = [":aot_split_debug_target"],
+    targets = [":aot_split_debug_release"],
 )
 
 filegroup(
     name = "aot_split_debug_symbols",
-    srcs = [":aot_split_debug_target"],
+    srcs = [":aot_split_debug_release"],
     output_group = "debug_info",
     tags = ["manual"],
     target_compatible_with = HOST_COMPATIBLE,
@@ -665,7 +727,7 @@ filegroup(
 
 filegroup(
     name = "aot_split_debug_map",
-    srcs = [":aot_split_debug_target"],
+    srcs = [":aot_split_debug_release"],
     output_group = "obfuscation_map",
     tags = ["manual"],
     target_compatible_with = HOST_COMPATIBLE,
@@ -692,6 +754,8 @@ dart_test(
 
 aot_flags_test_suite(name = "aot_flags_test")
 
+aot_memory_test_suite(name = "aot_memory_test")
+
 aot_kernel_flags_test_suite(name = "aot_kernel_flags_test")
 
 android_shared_aot_kernel_test_suite(name = "android_shared_aot_kernel_test")
@@ -717,6 +781,10 @@ desktop_export_test_suite(name = "desktop_export_test")
 flutter_dist_test_suite(name = "flutter_dist_test")
 
 desktop_symbols_test_suite(name = "desktop_symbols_test")
+
+apple_executable_name_test_suite(name = "apple_executable_name_test")
+
+apple_plugin_refused_test_suite(name = "apple_plugin_refused_test")
 
 apple_privacy_bundles_test_suite(name = "apple_privacy_bundles_test")
 
@@ -977,6 +1045,8 @@ dart_test(
 architecture_fixtures(name = "arch_inv")
 
 flutter_test_snapshot_test_suite(name = "flutter_test_snapshot_test")
+
+flutter_test_group_test_suite(name = "flutter_test_group_test")
 
 # FF6 architecture invariants (Gate 13 section D): the provider analysis cases.
 test_suite(

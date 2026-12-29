@@ -2,7 +2,7 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test
     run: bazel test --test_output=errors //...
-    min_tests_executed: 46
+    min_tests_executed: 47
   - name: root_dbg_build
     run: bazel build -c dbg //:gen
   - name: root_opt_build

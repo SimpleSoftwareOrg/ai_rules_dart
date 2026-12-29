@@ -29,11 +29,16 @@ load(
     "macos_apple_plugin_analysis_tests",
     "outputs_under_target_dir_test",
 )
+load(":release_target.bzl", "release_target")
 
 visibility(["//flutter/tests/..."])
 
-def _macos_arm64_transition_impl(_settings, _attr):
+_DBG = {"//command_line_option:compilation_mode": "dbg"}
+_RELEASE = {"//command_line_option:compilation_mode": "opt"}
+
+def _macos_arm64_transition_impl(_settings, attr):
     return {
+        "//command_line_option:compilation_mode": "dbg" if attr.debug else "opt",
         "//command_line_option:platforms": str(Label("//flutter/platforms:macos_arm64")),
     }
 
@@ -41,6 +46,7 @@ _macos_arm64_transition = transition(
     implementation = _macos_arm64_transition_impl,
     inputs = [],
     outputs = [
+        "//command_line_option:compilation_mode",
         "//command_line_option:platforms",
     ],
 )
@@ -57,6 +63,7 @@ def _platform_target_impl(ctx):
 _macos_arm64_targets = rule(
     implementation = _platform_target_impl,
     attrs = {
+        "debug": attr.bool(doc = "Build with `-c dbg`, not `-c opt`: a debug app goes into a debug framework only."),
         "targets": attr.label_list(cfg = _macos_arm64_transition, mandatory = True),
     },
 )
@@ -283,6 +290,7 @@ def _expect_failure_test_impl(ctx):
 
 _expect_failure_test = analysistest.make(
     _expect_failure_test_impl,
+    config_settings = _RELEASE,
     expect_failure = True,
     attrs = {
         "expected_substrings": attr.string_list(mandatory = True),
@@ -642,10 +650,17 @@ def _bundling_tests(name):
         tags = ["manual"],
     )
     _macos_arm64_targets(
-        name = name + "_macos_arm64_release_targets",
+        name = name + "_macos_arm64_debug_targets",
+        debug = True,
         targets = [
             name + "_fake_debug_app_framework",
             name + "_verify_debug_stub_framework",
+        ],
+        tags = ["manual"],
+    )
+    _macos_arm64_targets(
+        name = name + "_macos_arm64_release_targets",
+        targets = [
             name + "_fake_release_macho_app_framework",
             name + "_verify_release_macho_app_framework",
             name + "_fake_fat_macos_app_framework",
@@ -663,13 +678,19 @@ def _bundling_tests(name):
         tags = ["manual"],
     )
 
+    release_frameworks = [staged_app + "_framework_release", name + "_fake_app_other_framework_release"]
+    for release_framework in release_frameworks:
+        release_target(
+            name = release_framework,
+            tags = ["manual"],
+            target = release_framework.removesuffix("_release"),
+        )
     build_test(
         name = name + "_two_apps_one_package",
-        targets = [
-            staged_app + "_framework",
-            name + "_fake_app_other_framework",
+        targets = release_frameworks + [
             name + "_native_libs",
             name + "_native_libs_other",
+            name + "_macos_arm64_debug_targets",
             name + "_macos_arm64_release_targets",
         ],
     )
@@ -677,7 +698,10 @@ def _bundling_tests(name):
     dart_test(
         name = name + "_macos_framework_layout_test",
         main = "macos_framework_layout_test.dart",
-        data = [":" + name + "_macos_arm64_release_targets"],
+        data = [
+            ":" + name + "_macos_arm64_debug_targets",
+            ":" + name + "_macos_arm64_release_targets",
+        ],
         deps = ["@tool_deps//:test"],
         target_compatible_with = HOST_COMPATIBLE,
     )
@@ -687,9 +711,12 @@ def _bundling_tests(name):
     # staging materializes directory symlinks as real directories). Each
     # framework fixture gets a provider-shape test; the Mach-O probes get
     # consumer-input tests.
-    archive_tests = []
+    archive_tests = [name + "_framework_archive_%s_fake_debug_app_framework" % name]
+    _debug_framework_archive_test(
+        name = archive_tests[0],
+        target_under_test = ":" + name + "_fake_debug_app_framework",
+    )
     for framework_target in [
-        name + "_fake_debug_app_framework",
         name + "_fake_release_macho_app_framework",
         name + "_fake_fat_macos_app_framework",
         "__" + name + "_e2e_macos_app_app_framework",
@@ -755,7 +782,7 @@ def _macos_framework_bundle_info_test_impl(ctx):
     asserts.true(env, "Info.plist" in input_names)
     return analysistest.end(env)
 
-_macos_framework_bundle_info_test = analysistest.make(_macos_framework_bundle_info_test_impl)
+_macos_framework_bundle_info_test = analysistest.make(_macos_framework_bundle_info_test_impl, config_settings = _RELEASE)
 
 def _framework_archive_test_impl(ctx):
     """flutter_macos_framework must hand consumers the archive, never the tree.
@@ -787,7 +814,8 @@ def _framework_archive_test_impl(ctx):
 
     return analysistest.end(env)
 
-_framework_archive_test = analysistest.make(_framework_archive_test_impl)
+_framework_archive_test = analysistest.make(_framework_archive_test_impl, config_settings = _RELEASE)
+_debug_framework_archive_test = analysistest.make(_framework_archive_test_impl, config_settings = _DBG)
 
 def _framework_probe_inputs_test_impl(ctx):
     """A Mach-O verify probe over a framework must not take a tree input.
@@ -812,7 +840,7 @@ def _framework_probe_inputs_test_impl(ctx):
         )
     return analysistest.end(env)
 
-_framework_probe_inputs_test = analysistest.make(_framework_probe_inputs_test_impl)
+_framework_probe_inputs_test = analysistest.make(_framework_probe_inputs_test_impl, config_settings = _RELEASE)
 
 # -- The removed xtool backend --------------------------------------------------
 #
@@ -823,7 +851,7 @@ _framework_probe_inputs_test = analysistest.make(_framework_probe_inputs_test_im
 _xtool_flag_failure_test = analysistest.make(
     _expect_failure_test_impl,
     expect_failure = True,
-    config_settings = {str(Label("//flutter/settings:apple_backend")): "xtool"},
+    config_settings = _RELEASE | {str(Label("//flutter/settings:apple_backend")): "xtool"},
     attrs = {
         "expected_substrings": attr.string_list(mandatory = True),
     },
@@ -1090,6 +1118,7 @@ def _framework_kernel_arg_test_impl(ctx):
 _framework_kernel_arg_test = analysistest.make(
     _framework_kernel_arg_test_impl,
     attrs = {"expect_kernel": attr.bool(mandatory = True)},
+    config_settings = _DBG,
 )
 
 def _kernel_blob_test_impl(ctx):

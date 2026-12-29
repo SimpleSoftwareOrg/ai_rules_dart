@@ -1,4 +1,4 @@
-load("@rules_flutter//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test", "flutter_test_group")
 
 exports_files(["pubspec.lock"])
 
@@ -13,6 +13,7 @@ exports_files(["pubspec.lock"])
     )
     for name, src in {
         "check_base_packages": "check_base_packages.py",
+        "check_no_whole": "check_no_whole.sh",
         "check_part": "check_part.sh",
     }.items()
 ]
@@ -39,6 +40,50 @@ exports_files(["pubspec.lock"])
     }.items()
 ]
 
+# Its modules are those of the debug app, and so is the part it links to.
+flutter_test(
+    name = "fit_tracked",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_test.dart",
+    track_widget_creation = True,
+    deps = [
+        "//big",
+        "@deps//:collection",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+[
+    flutter_test(
+        name = name,
+        package_name = "shared_test_part",
+        size = "small",
+        main = "test/text_test.dart",
+        tags = ["manual"],
+        track_widget_creation = tracked,
+        deps = [
+            "//big",
+            "@deps//:collection",
+            "@deps//:flutter",
+            "@deps//:flutter_test",
+        ],
+    )
+    for name, tracked in {
+        "text_tracked": True,
+        "text_untracked": False,
+    }.items()
+]
+
+flutter_test_group(
+    name = "text_group",
+    size = "small",
+    tags = ["manual"],
+    tests = [":text_tracked"],
+)
+
 flutter_test(
     name = "fit_base_name",
     package_name = "shared_test_part",
@@ -54,6 +99,33 @@ flutter_test(
 )
 
 flutter_test(
+    name = "fit_wrap",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_wrap_test.dart",
+    deps = [
+        "//wrapper",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "fit_diamond",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_diamond_test.dart",
+    deps = [
+        "//wrapper",
+        "//wrapper2",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
     name = "leaf_test",
     package_name = "shared_test_part",
     size = "small",
@@ -62,6 +134,17 @@ flutter_test(
         "//big",
         "@deps//:collection",
         "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+flutter_test(
+    name = "leaf_wrap_test",
+    package_name = "shared_test_part",
+    size = "small",
+    main = "test/leaf_wrap_test.dart",
+    deps = [
+        "//wrapper",
         "@deps//:flutter_test",
     ],
 )
@@ -112,4 +195,42 @@ flutter_prebuilt_test(
     data = ["version.txt"],
     dill = ":fit_plain_kernel",
     tags = ["manual"],
+)
+
+filegroup(
+    name = "fit_wrap_kernel",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_kernel",
+)
+
+filegroup(
+    name = "fit_wrap_part",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_part",
+)
+
+filegroup(
+    name = "fit_wrap_base_kernel",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_base_kernel",
+)
+
+filegroup(
+    name = "fit_wrap_assets",
+    testonly = True,
+    srcs = [":fit_wrap"],
+    output_group = "test_assets",
+)
+
+flutter_prebuilt_test(
+    name = "fit_wrap_prebuilt_test",
+    size = "small",
+    assets = ":fit_wrap_assets",
+    base_dill = [":fit_wrap_base_kernel"],
+    data = ["version.txt"],
+    dill = ":fit_wrap_kernel",
+    part = [":fit_wrap_part"],
 )

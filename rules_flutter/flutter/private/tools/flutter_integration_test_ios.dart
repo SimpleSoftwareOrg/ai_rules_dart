@@ -7,12 +7,11 @@ import 'dart:typed_data';
 
 import 'package:runfiles/runfiles.dart';
 
-import 'chmod.dart' as chmodlib;
 import 'flutter_integration_test_launcher.dart';
 import 'ios_simulator_boot.dart';
 import 'test_support.dart';
 import 'zip_reader.dart';
-import 'zip_writer.dart' show ZipEntry;
+import 'zip_unpack.dart';
 
 export 'ios_simulator_boot.dart';
 
@@ -137,7 +136,7 @@ String extractIpaApp({
   required Uint8List ipaBytes,
   required Directory destDir,
 }) {
-  final List<ZipEntry> entries = readZipEntries(ipaBytes)
+  final List<ZipRawEntry> entries = readZipRawEntries(ipaBytes)
     ..sort((a, b) => a.path.compareTo(b.path));
   final String appName = _singlePayloadApp(entries);
   final prefix = 'Payload/$appName/';
@@ -147,12 +146,18 @@ String extractIpaApp({
     if (rel.isEmpty) continue;
     _writeIpaEntry(destDir, appName, rel, entry);
   }
+  checkUnpacked(
+    ipaBytes,
+    (name) => name.startsWith(prefix)
+        ? '${destDir.path}/$appName/${name.substring(prefix.length)}'
+        : null,
+  );
   return '${destDir.path}/$appName';
 }
 
 /// The one `.app` directly under `Payload/`, or a failure naming what the
 /// `.ipa` held instead.
-String _singlePayloadApp(List<ZipEntry> entries) {
+String _singlePayloadApp(List<ZipRawEntry> entries) {
   final names = <String>{};
   for (final entry in entries) {
     final List<String> parts = entry.path.split('/');
@@ -175,7 +180,7 @@ void _writeIpaEntry(
   Directory destDir,
   String appName,
   String rel,
-  ZipEntry entry,
+  ZipRawEntry entry,
 ) {
   // rules_apple writes explicit directory entries, which end in `/`. The
   // empty segment after that slash is the directory marker itself; an empty
@@ -200,16 +205,12 @@ void _writeIpaEntry(
     _writeIpaSymlink(destPath, entry);
     return;
   }
-  File(destPath).writeAsBytesSync(entry.data);
-  if (entry.isExecutable) {
-    // 0x1ed: the executable bit the archive recorded, as a full rwxr-xr-x.
-    chmodlib.chmodFile(destPath, 0x1ed);
-  }
+  writeZipFile(entry, destPath);
 }
 
 /// Recreates one `.ipa` symlink member with its exact stored target.
-void _writeIpaSymlink(String destPath, ZipEntry entry) {
-  final String target = utf8.decode(entry.data);
+void _writeIpaSymlink(String destPath, ZipRawEntry entry) {
+  final String target = readZipLink(entry);
   if (target.isEmpty ||
       target.startsWith('/') ||
       target.split('/').any((s) => s.isEmpty || s == '..')) {

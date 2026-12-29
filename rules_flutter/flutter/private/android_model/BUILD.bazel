@@ -69,6 +69,7 @@ bzl_library(
     deps = [
         "//flutter:providers",
         "//flutter/private:constants",
+        "//flutter/private:desktop_beta",
         "//flutter/private:flutter_bundle_info",
         "@bazel_skylib//rules:common_settings",
         "@rules_java//java/common",
@@ -114,6 +115,7 @@ bzl_library(
         ":names",
         "//flutter/private:download",
         "//flutter/private:flutter_pub_git",
+        "//flutter/private:flutter_sdk_package",
         "@rules_dart//dart/pub/internal:yaml",
     ],
 )

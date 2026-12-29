@@ -3,19 +3,13 @@
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterBundleInfo")
-load(":common.bzl", "BUILD_MODE_ATTR")
+load(":build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
+load(":debug_guard.bzl", "ship_refusal")
 load(":flutter_bundle_info.bzl", "apple_flutter_bundle_aspect", "extract_flutter_bundle_info")
 
 visibility(["//flutter/..."])
 
 _DESKTOP_PLATFORMS = ("linux", "windows", "macos")
-
-def _escape_manifest_key(value):
-    return value.replace("\\", "\\b").replace(" ", "\\s")
-
-def _exec_is_windows(ctx):
-    tool = ctx.executable._desktop_export_tool
-    return tool.basename.endswith(".exe") or tool.basename.endswith(".bat")
 
 def _flutter_desktop_export_impl(ctx):
     bundle_info = extract_flutter_bundle_info(ctx, ctx.attr.app)
@@ -41,38 +35,31 @@ def _flutter_desktop_export_impl(ctx):
             "mode": bundle_info.mode,
             "package_dir": ctx.label.package,
             "platform": bundle_info.platform,
+            "refusal": ship_refusal(
+                ctx.label,
+                ctx.attr.app.label,
+                bundle_info.mode,
+                ctx.attr._build_mode[BuildModeInfo],
+                only_unasked = True,
+            ),
         }),
     )
 
-    exec_windows = _exec_is_windows(ctx)
-    template = ctx.file._export_launcher_bat if exec_windows else ctx.file._export_launcher_sh
-    suffix = ".bat" if exec_windows else ".sh"
-    launcher = ctx.actions.declare_file(ctx.label.name + suffix)
-
-    tool_rlocation = runfiles_path(ctx.executable._desktop_export_tool, ctx.workspace_name)
-    config_rlocation = runfiles_path(config_file, ctx.workspace_name)
-    ctx.actions.expand_template(
-        template = template,
-        output = launcher,
-        is_executable = True,
-        substitutions = {
-            "@CONFIG_RLOCATION@": config_rlocation,
-            "@TOOL_RLOCATION@": tool_rlocation,
-            "@TOOL_RLOCATION_ESCAPED@": _escape_manifest_key(tool_rlocation),
-            "@TOOL_RLOCATION_WIN@": tool_rlocation.replace("/", "\\"),
-        },
-    )
-
-    runfiles = ctx.runfiles(files = [bundle_info.bundle, config_file]).merge(
-        ctx.attr._desktop_export_tool[DefaultInfo].default_runfiles,
-    ).merge(ctx.runfiles(files = [ctx.executable._desktop_export_tool]))
+    tool = ctx.executable._desktop_export_tool
+    executable = ctx.actions.declare_file(ctx.label.name + (".exe" if tool.basename.endswith(".exe") else ""))
+    ctx.actions.symlink(output = executable, target_file = tool, is_executable = True)
 
     return [
         DefaultInfo(
             files = depset([config_file]),
-            executable = launcher,
-            runfiles = runfiles,
+            executable = executable,
+            runfiles = ctx.runfiles(files = [bundle_info.bundle, config_file]).merge(
+                ctx.attr._desktop_export_tool[DefaultInfo].default_runfiles,
+            ),
         ),
+        RunEnvironmentInfo(environment = {
+            "FLUTTER_DESKTOP_EXPORT_CONFIG": runfiles_path(config_file, ctx.workspace_name),
+        }),
     ]
 
 flutter_desktop_export = rule(
@@ -80,7 +67,9 @@ flutter_desktop_export = rule(
     executable = True,
     doc = """Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) to the stock `build/` directory in the workspace.
 
-Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (unpacking macOS `.app` archives via `ditto` on macOS), removes only stale files written by the previous export, and preserves user-added files.""",
+Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.
+
+A debug app that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when the command runs: it would go to `build/.../debug`, and an installer that reads the release folder would pack an older app. `-c dbg` exports it.""",
     attrs = {
         "app": attr.label(
             doc = "Desktop bundle or application target (`flutter_linux_app`, `flutter_linux_bundle`, `flutter_windows_app`, `flutter_windows_bundle`, `flutter_macos_app`, `macos_application`, or `flutter_bundle_info`).",
@@ -96,16 +85,6 @@ Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos
             executable = True,
             cfg = "exec",
             doc = "Compiled desktop export executable.",
-        ),
-        "_export_launcher_bat": attr.label(
-            allow_single_file = True,
-            default = Label("//flutter/private/tools:desktop_export_launcher.bat.tpl"),
-            doc = "Windows batch launcher template for `bazel run`.",
-        ),
-        "_export_launcher_sh": attr.label(
-            allow_single_file = True,
-            default = Label("//flutter/private/tools:desktop_export_launcher.sh.tpl"),
-            doc = "POSIX shell launcher template for `bazel run`.",
         ),
     } | BUILD_MODE_ATTR,
 )

@@ -84,7 +84,16 @@ const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 /// whose files did not change keeps its diagnostics, and a cycle its link,
 /// while the API it uses did not change, not only while its dependencies' API
 /// did not.
-const String analysisFineDependenciesFlag = '--analysis-fine-dependencies';
+///
+/// Experimental, for tests and measurements: an ambiguous name in a dependency
+/// can fail every lint that depends on it (#1738).
+const String analysisFineDependenciesFlag =
+    '--experimental-analysis-fine-dependencies';
+
+/// The name [analysisFineDependenciesFlag] had up to rules_dart 1.10.0, which
+/// `consumer_big_module.bazelrc` set. Projects keep copies of that file, so the
+/// name is still accepted, and does nothing.
+const String ignoredFineDependenciesFlag = '--analysis-fine-dependencies';
 
 /// The startup flag naming a directory (absolute, or relative to Bazel's
 /// output base) the store also keeps its entries in, so a new worker (after
@@ -131,8 +140,14 @@ const int defaultSessionOverheadFiles = 1600;
 /// The key suffix of a parsed unit, which depends on its file's bytes alone.
 const String _unlinkedSuffix = '.unlinked2';
 
-/// Bumped whenever what goes into a salt changes meaning.
-const String _saltFormat = 'rules_dart-analysis-cache-3';
+/// Bumped whenever what goes into a salt changes meaning, or entries of before
+/// must not be read: up to 3 some held a call the analyzer cannot read back, up
+/// to 4 some could hold the findings of other sources (#1770).
+const String _saltFormat = 'rules_dart-analysis-cache-5';
+
+/// Precedes the keys of parsed units, which no salt does. Bumped whenever
+/// what they hold changes: 3 has the signatures of `api_signatures.dart`.
+const String _unlinkedFormat = 'rules_dart-unlinked-3';
 
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.
@@ -275,12 +290,17 @@ final class AnalysisByteCache {
 }
 
 /// A directory of store entries shared by worker processes: one file per
-/// entry, named by the SHA-256 of its key, holding the SHA-256 of the value
-/// and the value. An entry is written to a temporary file and renamed into
-/// place, so a reader sees all of it or none; one whose checksum does not
-/// match is deleted and read as missing. The keys are the analyzer's, which
-/// name content, and the salts of `analysis_cache.dart`, so an entry is a
-/// cache and never an input.
+/// entry, named by the SHA-256 of its key, holding [_format], a checksum of
+/// the name and the value, and the value. An entry is written to a temporary
+/// file and renamed into place, so a reader sees all of it or none; one of
+/// another format or whose checksum does not match is deleted and read as
+/// missing. The keys are the analyzer's, which name content, and the salts of
+/// `analysis_cache.dart`, so an entry is a cache and never an input.
+///
+/// The checksum finds damage, such as a block the disk lost, and a value that
+/// is not the name's. Nothing is named by it, so it need not be a
+/// cryptographic hash, which takes more than half of what a small edit costs
+/// when it is computed in Dart.
 ///
 /// Entries are written in the background, a few at a time, so a request
 /// does not wait for the disk; one not yet written when the worker exits is
@@ -307,6 +327,13 @@ final class DiskTier {
   /// Whether startup failed to create [dir] so disk operations are no-ops.
   bool get disabled => _disabled;
 
+  /// What an entry's file begins with. Earlier versions began with the
+  /// SHA-256 of the value.
+  static const int _format = 0x33306568 << 32 | 0x63614352;
+
+  /// The bytes before the value: [_format] and the checksum.
+  static const int _headerBytes = 16;
+
   static const int _maxInFlight = 16;
   final List<(String, Uint8List)> _queue = [];
   final Set<String> _queued = {};
@@ -318,6 +345,11 @@ final class DiskTier {
     return p.join(dir, h.substring(0, 2), h);
   }
 
+  static int _checksum(String path, Uint8List value) => xxh64(
+    value,
+    seed: int.parse(p.basename(path).substring(0, 15), radix: 16),
+  );
+
   Uint8List? get(String key) {
     if (_disabled) return null;
     final file = File(_path(key));
@@ -327,11 +359,12 @@ final class DiskTier {
     } on FileSystemException {
       return null;
     }
-    if (bytes.length < 32) return _drop(file);
-    final value = Uint8List.sublistView(bytes, 32);
-    final List<int> sum = sha256.convert(value).bytes;
-    for (var i = 0; i < 32; i++) {
-      if (sum[i] != bytes[i]) return _drop(file);
+    if (bytes.length < _headerBytes) return _drop(file);
+    final header = ByteData.sublistView(bytes, 0, _headerBytes);
+    final value = Uint8List.sublistView(bytes, _headerBytes);
+    if (header.getUint64(0, Endian.little) != _format ||
+        header.getUint64(8, Endian.little) != _checksum(file.path, value)) {
+      return _drop(file);
     }
     return value;
   }
@@ -387,16 +420,20 @@ final class DiskTier {
       if (File(path).existsSync()) return;
       await tmp.parent.create(recursive: true);
       // Not a list of ints: eight times the size, for what may be 100 MB.
-      final bytes = Uint8List(32 + value.length)
-        ..setAll(0, sha256.convert(value).bytes)
-        ..setAll(32, value);
+      final bytes = Uint8List(_headerBytes + value.length)
+        ..setAll(_headerBytes, value);
+      // The copy, as its words are aligned.
+      final written = Uint8List.sublistView(bytes, _headerBytes);
+      ByteData.sublistView(bytes)
+        ..setUint64(0, _format, Endian.little)
+        ..setUint64(8, _checksum(path, written), Endian.little);
       await tmp.writeAsBytes(bytes);
       await tmp.rename(path);
     } on FileSystemException {
       _drop(tmp);
       return;
     }
-    _written += value.length + 32;
+    _written += value.length + _headerBytes;
     if (_written > maxBytes ~/ 5) {
       _written = 0;
       _trim();
@@ -436,6 +473,84 @@ final class DiskTier {
   }
 }
 
+/// The XXH64 checksum of [bytes] with [seed], for finding damage.
+///
+/// Written from the specification of the xxHash algorithms, version 0.2.0:
+/// https://github.com/Cyan4973/xxHash/blob/dev/doc/xxhash_spec.md
+int xxh64(Uint8List bytes, {int seed = 0}) {
+  final int length = bytes.length;
+  final data = ByteData.sublistView(bytes);
+  final int wholeWords = length >>> 3;
+  final Uint64List words;
+  if (Endian.host == Endian.little && bytes.offsetInBytes & 7 == 0) {
+    words = Uint64List.sublistView(bytes, 0, wholeWords << 3);
+  } else {
+    words = Uint64List(wholeWords);
+    for (var i = 0; i < wholeWords; i++) {
+      words[i] = data.getUint64(i << 3, Endian.little);
+    }
+  }
+  var word = 0;
+  int sum;
+  if (length < 32) {
+    sum = seed + _prime5;
+  } else {
+    int a = seed + _prime1 + _prime2;
+    int b = seed + _prime2;
+    var c = seed;
+    int d = seed - _prime1;
+    for (; word + 4 <= wholeWords; word += 4) {
+      a += words[word] * _prime2;
+      a = (a << 31 | a >>> 33) * _prime1;
+      b += words[word + 1] * _prime2;
+      b = (b << 31 | b >>> 33) * _prime1;
+      c += words[word + 2] * _prime2;
+      c = (c << 31 | c >>> 33) * _prime1;
+      d += words[word + 3] * _prime2;
+      d = (d << 31 | d >>> 33) * _prime1;
+    }
+    sum =
+        (a << 1 | a >>> 63) +
+        (b << 7 | b >>> 57) +
+        (c << 12 | c >>> 52) +
+        (d << 18 | d >>> 46);
+    sum = (sum ^ _xxh64Round(a)) * _prime1 + _prime4;
+    sum = (sum ^ _xxh64Round(b)) * _prime1 + _prime4;
+    sum = (sum ^ _xxh64Round(c)) * _prime1 + _prime4;
+    sum = (sum ^ _xxh64Round(d)) * _prime1 + _prime4;
+  }
+  sum += length;
+  for (; word < wholeWords; word++) {
+    sum ^= _xxh64Round(words[word]);
+    sum = (sum << 27 | sum >>> 37) * _prime1 + _prime4;
+  }
+  int at = wholeWords << 3;
+  if (at + 4 <= length) {
+    sum ^= data.getUint32(at, Endian.little) * _prime1;
+    sum = (sum << 23 | sum >>> 41) * _prime2 + _prime3;
+    at += 4;
+  }
+  for (; at < length; at++) {
+    sum ^= bytes[at] * _prime5;
+    sum = (sum << 11 | sum >>> 53) * _prime1;
+  }
+  sum = (sum ^ sum >>> 33) * _prime2;
+  sum = (sum ^ sum >>> 29) * _prime3;
+  return sum ^ sum >>> 32;
+}
+
+int _xxh64Round(int word) {
+  final int sum = word * _prime2;
+  return (sum << 31 | sum >>> 33) * _prime1;
+}
+
+// In halves, as the linter asks of numbers JavaScript would round.
+const int _prime1 = 0x9e3779b1 << 32 | 0x85ebca87;
+const int _prime2 = 0xc2b2ae3d << 32 | 0x27d4eb4f;
+const int _prime3 = 0x165667b1 << 32 | 0x9e3779f9;
+const int _prime4 = 0x85ebca77 << 32 | 0xc2b2ae63;
+const int _prime5 = 0x27d4eb2f << 32 | 0x165667c5;
+
 /// How a request may read the store.
 enum CacheReads {
   /// Every entry the request asks for.
@@ -444,6 +559,18 @@ enum CacheReads {
   /// Parsed units only: linking and resolution start from source. The
   /// request still writes what it computes.
   unlinkedOnly,
+}
+
+/// What a [SaltedByteStore] asks of the cycle the analyzer just linked, or is
+/// about to read or link.
+abstract interface class CycleLoading {
+  /// Whether the elements of the linked cycle say something its bytes do not,
+  /// or the analyzer cannot read the bytes back: then it is linked again each
+  /// time it is needed.
+  bool losesWhenStored();
+
+  /// Whether its elements are there: the analyzer cannot link it again then.
+  bool hasElements();
 }
 
 /// One request's view of an [AnalysisByteCache]: its keys under its salt.
@@ -505,10 +632,21 @@ final class SaltedByteStore implements ByteStore {
   })?
   takesReplaced;
 
-  /// Gives what to store of a cycle the analyzer linked again instead of
-  /// `now`, when that is not right: `was` is what it was given before.
-  Uint8List? Function({required Uint8List was, required Uint8List now})?
+  /// Gives what to store of a cycle the analyzer linked instead of `now`, when
+  /// that is not right: `was` is what it was given before, if anything.
+  Uint8List? Function({required Uint8List? was, required Uint8List now})?
   correctsLinked;
+
+  /// Given each parsed unit before it is stored, and may change its bytes; see
+  /// `api_signatures.dart`.
+  void Function(String key, Uint8List bytes)? completesUnlinked;
+
+  /// What the analyzer loads now, if something says so.
+  CycleLoading? loading;
+
+  /// The cycles linked with this store that are not in the cache, as reading
+  /// them back would lose something (see [CycleLoading.losesWhenStored]).
+  final Map<String, Uint8List> _notStored = {};
 
   /// The linked cycle [get] gave last.
   (String, Uint8List)? _lastLinked;
@@ -549,7 +687,7 @@ final class SaltedByteStore implements ByteStore {
   String library = '';
 
   String _key(String key) {
-    if (key.endsWith(_unlinkedSuffix)) return key;
+    if (key.endsWith(_unlinkedSuffix)) return '$_unlinkedFormat/$key';
     final String? requirements = _requirementsPrefix;
     final String prefix = requirements != null && checksRequirements(key)
         ? requirements
@@ -566,6 +704,9 @@ final class SaltedByteStore implements ByteStore {
     if (reads == CacheReads.unlinkedOnly && !key.endsWith(_unlinkedSuffix)) {
       misses++;
       return null;
+    }
+    if (_notStored[key] case final Uint8List linked?) {
+      if (loading?.hasElements() ?? true) return linked;
     }
     _chooseEntry(key);
     return getChosen(key);
@@ -595,14 +736,21 @@ final class SaltedByteStore implements ByteStore {
   @override
   Uint8List putGet(String key, Uint8List given) {
     puts++;
+    if (key.endsWith(_unlinkedSuffix)) completesUnlinked?.call(key, given);
     if (_linkedKeys case final Set<String> linked?
         when key.endsWith('.linked') && !linked.add(key)) {
       linkedAgain += given.length;
     }
     var bytes = given;
-    if (_lastLinked case (final String last, final was) when last == key) {
+    if (correctsLinked case final correct? when key.endsWith('.linked')) {
+      final (String, Uint8List)? last = _lastLinked;
       _lastLinked = null;
-      bytes = correctsLinked?.call(was: was, now: given) ?? given;
+      final Uint8List? was = last?.$1 == key ? last!.$2 : null;
+      bytes = correct(was: was, now: given) ?? given;
+    }
+    if (key.endsWith('.linked')) {
+      _notStored.remove(key);
+      if (loading?.losesWhenStored() ?? false) return _notStored[key] = bytes;
     }
     if (takesReplaced != null && _replaceable(key)) {
       final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
@@ -851,7 +999,7 @@ final class AnalysisSessions {
   bool _cleaned = false;
 
   // Tells apart the registries of one process (tests make several).
-  final int _instance = _slotInstances++;
+  final int _instance = slotInstanceForTesting ?? _slotInstances++;
 
   /// The number of open sessions.
   int get length => _byProject.length;
@@ -952,7 +1100,7 @@ final class AnalyzeShortDir {
 
   _LockedSlot? _slot;
   bool _cleaned = false;
-  final int _instance = _slotInstances++;
+  final int _instance = slotInstanceForTesting ?? _slotInstances++;
 
   /// The resolved path of this worker's scratch directory, acquiring and
   /// locking it on first call.
@@ -991,6 +1139,11 @@ void Function(String slotDir)? afterSlotLockForTesting;
 /// Called after a slot's entries are listed and before its leftover entries are
 /// removed; tests delete the marker or slot to exercise losing that race.
 void Function(String slotDir)? afterSlotListForTesting;
+
+/// The number of the registries made while it is set. Those of one process each
+/// get their own, and so other directories; one that stands for the worker
+/// after another needs the other's, or it finds nothing stored by path.
+int? slotInstanceForTesting;
 
 const int _slotAcquireAttempts = 10;
 const Duration _slotGuardStaleAge = Duration(minutes: 1);
@@ -1530,13 +1683,16 @@ final class SummaryRecords {
     return r;
   }
 
-  void put(String key, SummaryRecord record) {
+  /// Keeps [record], unless it alone is larger than [maxBytes]; returns whether
+  /// it did.
+  bool put(String key, SummaryRecord record) {
     final SummaryRecord? old = _records.remove(key);
     if (old != null) _bytes -= old.bytes;
-    if (record.bytes > maxBytes) return;
+    if (record.bytes > maxBytes) return false;
     _records[key] = record;
     _bytes += record.bytes;
     trimTo(maxBytes);
+    return true;
   }
 
   /// Evicts least recently used records until total bytes are at most
@@ -1545,6 +1701,15 @@ final class SummaryRecords {
     while (_bytes > targetBytes && _records.isNotEmpty) {
       _bytes -= _records.remove(_records.keys.first)!.bytes;
     }
+  }
+
+  /// Evicts every record but the most recently used one; returns how many.
+  int trimToLatest() {
+    final int before = _records.length;
+    while (_records.length > 1) {
+      _bytes -= _records.remove(_records.keys.first)!.bytes;
+    }
+    return before - _records.length;
   }
 
   void clear() {
@@ -1646,6 +1811,16 @@ final class AnalysisCache {
   /// How many MB the process grows during a request before it lets go of what
   /// it loaded; `0` never does.
   final int letGoMb;
+
+  /// Drops what requests are found again by, but not the results in [store].
+  Future<void> forgetRequests() async {
+    summarizeMemo.clear();
+    librariesRead.clear();
+    summaryRecords.clear();
+    if (sessions case final AnalysisSessions open) {
+      while (await open.evictOldest()) {}
+    }
+  }
 
   /// Drops everything kept.
   Future<void> clear() async {
@@ -1818,6 +1993,8 @@ AnalysisCache? takeAnalysisCacheFlags(
       verify = true;
     } else if (arg == analysisFineDependenciesFlag) {
       fineDependencies = true;
+    } else if (arg == ignoredFineDependenciesFlag) {
+      continue;
     } else if (arg.startsWith('$analysisCacheMbFlag=')) {
       final int? value = int.tryParse(
         arg.substring(analysisCacheMbFlag.length + 1),

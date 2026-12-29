@@ -3,6 +3,7 @@
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@rules_java//java:defs.bzl", "java_library")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
 load("//flutter/private/android_model:targets.bzl", "android_model_app")
 
 visibility(["//flutter/tests/..."])
@@ -33,15 +34,16 @@ def _stub_app_impl(ctx):
     ctx.actions.run_shell(outputs = [assets], command = "mkdir -p " + assets.path, toolchain = None)
     icu = ctx.actions.declare_file(ctx.label.name + "_icudtl.dat")
     ctx.actions.write(icu, "")
-    aot = ctx.actions.declare_file(ctx.label.name + "_libapp.so")
-    ctx.actions.write(aot, "")
+    mode = ctx.attr._build_mode[BuildModeInfo].mode
+    code = ctx.actions.declare_file(ctx.label.name + (".dill" if mode == "debug" else "_libapp.so"))
+    ctx.actions.write(code, "")
     return [
         FlutterApplicationInfo(
-            mode = "release",
+            mode = mode,
             flavor = "",
-            aot_output = aot,
+            aot_output = None if mode == "debug" else code,
             aot_strip = False,
-            kernel_dill = None,
+            kernel_dill = code if mode == "debug" else None,
             flutter_assets = assets,
             icu_data = icu,
             native_libs = [],
@@ -50,7 +52,11 @@ def _stub_app_impl(ctx):
         ),
     ]
 
-_stub_app = rule(implementation = _stub_app_impl, doc = "Minimal FlutterApplicationInfo stub.")
+_stub_app = rule(
+    implementation = _stub_app_impl,
+    attrs = BUILD_MODE_ATTR,
+    doc = "Minimal FlutterApplicationInfo stub, in the mode its variant asks for.",
+)
 
 def _variant(name, build_type, debuggable, signing_name):
     return {

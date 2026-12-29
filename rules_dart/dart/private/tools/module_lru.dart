@@ -14,8 +14,9 @@ typedef LruEntry<V> = ({V value, int bytes});
 ///
 /// A module taken out with [take] is the one in use: it is not in the cache
 /// while the request compiles, and [put] puts it back as the most recently
-/// used. [put] drops the least recently used modules while the sum of what
-/// they cost is over the budget, never the [atLeast] used last. With a
+/// used. [put] drops modules while the sum of what they cost is over the
+/// budget, but keeps [atLeast] of them: first those that nobody has edited, be
+/// it the one just put back, then the least recently used. With a
 /// [budgetBytes] of 0 or less the cache keeps one module, as the worker did
 /// before it had a budget.
 class ModuleLru<V> {
@@ -27,10 +28,23 @@ class ModuleLru<V> {
   /// How many modules the cache keeps whatever they cost.
   final int atLeast;
   final LinkedHashMap<String, LruEntry<V>> _entries = LinkedHashMap();
+  final Set<String> _unedited = {};
   int _total = 0;
 
   /// The ids kept, least recently used first.
   Iterable<String> get keys => _entries.keys;
+
+  /// Unedited ids kept, least recently used first.
+  Iterable<String> get uneditedKeys => _entries.keys.where(_unedited.contains);
+
+  /// Ids in eviction order: unedited modules go before edited ones.
+  Iterable<String> get evictionOrder => [
+    ...uneditedKeys,
+    ..._entries.keys.where((id) => !_unedited.contains(id)),
+  ];
+
+  /// Whether [id] is kept from its first compile and has not been edited yet.
+  bool isUnedited(String id) => _unedited.contains(id);
 
   bool get isEmpty => _entries.isEmpty;
 
@@ -45,9 +59,13 @@ class ModuleLru<V> {
   /// What the kept module [id] costs, or 0.
   int bytesOf(String id) => _entries[id]?.bytes ?? 0;
 
+  /// The module [id], if kept, which stays where it is in [evictionOrder].
+  V? operator [](String id) => _entries[id]?.value;
+
   /// Removes and returns the module [id], if kept.
   LruEntry<V>? take(String id) {
     final LruEntry<V>? entry = _entries.remove(id);
+    _unedited.remove(id);
     if (entry != null) _total -= entry.bytes;
     return entry;
   }
@@ -56,17 +74,20 @@ class ModuleLru<V> {
   void remove(String id) => take(id);
 
   /// Keeps [value] as the module [id], the most recently used, costing
-  /// [bytes]. Returns the ids dropped to stay within the budget, least
-  /// recently used first.
-  List<String> put(String id, V value, int bytes) {
+  /// [bytes]. Returns the ids dropped to stay within the budget, unedited
+  /// modules first and then least recently used first.
+  List<String> put(String id, V value, int bytes, {bool unedited = false}) {
     take(id);
     _entries[id] = (value: value, bytes: bytes);
+    if (unedited) _unedited.add(id);
     _total += bytes;
     final dropped = <String>[];
     while (_entries.length > atLeast && _over) {
-      final String oldest = _entries.keys.first;
-      take(oldest);
-      dropped.add(oldest);
+      final String victim = _unedited.isNotEmpty
+          ? _entries.keys.firstWhere(_unedited.contains)
+          : _entries.keys.first;
+      take(victim);
+      dropped.add(victim);
     }
     return dropped;
   }
@@ -80,7 +101,8 @@ class ModuleLru<V> {
 /// A state of a module's own costs memory, and more time than a compile on the
 /// shared state, so it pays only when the module's next request finds it. A
 /// clean build asks for each module once, and an edit of a dependency changes
-/// the key of every module above it: neither is worth a state.
+/// the key of every module above it: neither is worth a state, but for a module
+/// that was being edited itself.
 class ModuleEdits {
   /// The requests remembered, the oldest forgotten first.
   static const _maxModules = 4096;
@@ -88,6 +110,9 @@ class ModuleEdits {
   final LinkedHashMap<String, ({String key, int at, int bytes})> _last =
       LinkedHashMap();
   final Set<String> _evicted = {};
+
+  /// The modules edited since their key last changed.
+  final Set<String> _edited = {};
   int _requests = 0;
 
   /// Notes a request for the module [id], which depends on [key] and its own
@@ -102,13 +127,18 @@ class ModuleEdits {
   /// modules nobody asked for since that request. Else, edits that take turns
   /// between more modules than fit would each drop the state the next one
   /// needs, and every compile would start over.
+  ///
+  /// Where [keepAtNewKey] says so, a module kept because it was being edited is
+  /// also worth keeping when its key changes, once: somebody is likely to go on
+  /// editing it. A second new key without an edit between says otherwise.
   bool request(
     String id,
     String key,
     int estimate,
     ModuleLru<Object?> kept,
-    List<String> dropped,
-  ) {
+    List<String> dropped, {
+    bool Function()? keepAtNewKey,
+  }) {
     final ({int at, int bytes, String key})? before = _last.remove(id);
     final int bytes = before?.bytes ?? 0;
     _last[id] = (key: key, at: ++_requests, bytes: bytes);
@@ -116,25 +146,36 @@ class ModuleEdits {
       final String oldest = _last.keys.first;
       _last.remove(oldest);
       _evicted.remove(oldest);
+      _edited.remove(oldest);
     }
-    if (before == null || before.key != key) return false;
-    if (kept.contains(id)) return true;
+    if (before == null || before.key != key) {
+      return _edited.remove(id) &&
+          kept.contains(id) &&
+          (keepAtNewKey?.call() ?? false);
+    }
+    if (kept.contains(id)) {
+      _edited.add(id);
+      return true;
+    }
     final bool evicted = _evicted.contains(id);
     final cost = bytes > 0 ? bytes : estimate;
     final goes = <String>[];
     int room = kept.budgetBytes - kept.totalBytes;
-    for (final String other in kept.keys) {
+    for (final String other in kept.evictionOrder) {
       if (!evicted &&
           (room >= cost || kept.length - goes.length < kept.atLeast)) {
         break;
       }
-      if ((_last[other]?.at ?? 0) > before.at) return false;
+      if (!kept.isUnedited(other) && (_last[other]?.at ?? 0) > before.at) {
+        return false;
+      }
       goes.add(other);
       room += kept.bytesOf(other);
     }
     goes.forEach(kept.remove);
     dropped.addAll(goes);
     _evicted.remove(id);
+    _edited.add(id);
     return true;
   }
 
@@ -142,6 +183,12 @@ class ModuleEdits {
   /// grown too big: the next time it is let in only in place of all the
   /// others.
   void evicted(String id) => _evicted.add(id);
+
+  /// Whether the module [id] is let in only in place of all the others.
+  bool isEvicted(String id) => _evicted.contains(id);
+
+  /// Lets the module [id] in like any other again.
+  void readmit(String id) => _evicted.remove(id);
 
   /// Notes that the module [id] costs [bytes] to keep.
   void setCost(String id, int bytes) {

@@ -1,0 +1,38 @@
+load("//dart:defs.bzl", "dart_test")
+load("//dart/private:worker_requirements.bzl", "WORKERS")
+load("//dart/private/late_read:worker_requests.bzl", "E2E_WORKERS", "worker_requests")
+
+worker_requests(
+    name = "requests",
+    testonly = True,
+    targets = {
+        "//dart/tests/late_read/fixture:main": "DartKernelLink",
+        "//dart/tests/late_read/fixture:small": "DartAnalyze DartAnalyzerSummary DartFormat DartKernel",
+    },
+)
+
+worker_requests(
+    name = "outline_requests",
+    testonly = True,
+    dep_outlines = True,
+    targets = {"//dart/tests/late_read/fixture:small": "DartBuildRunnerOutline"},
+    tools = ["//dart/private/tools:build_runner_outline"],
+)
+
+dart_test(
+    name = "late_read_test",
+    size = "medium",
+    args = [
+        "$(rlocationpath :requests)",
+        "$(rlocationpath :outline_requests)",
+    ] + [w for w in WORKERS if w not in E2E_WORKERS],
+    data = [
+        ":outline_requests",
+        ":requests",
+    ],
+    main = "late_read_test.dart",
+    deps = [
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:test",
+    ],
+)

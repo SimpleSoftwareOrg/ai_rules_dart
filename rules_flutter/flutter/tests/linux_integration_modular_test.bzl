@@ -17,7 +17,7 @@ Pins that:
   keep the whole-program `FlutterKernelCompile` + `FlutterAotElf` pipeline with
   no `DartKernel` or `DartKernelLink`;
 - `defines`, `flavor`, `defines_files`, and `dart_defines` propagate to both
-  dependency modules and the entry module under `debug_defines_transition` in
+  dependency modules and the entry module under `debug_modules_transition` in
   debug mode (and reset on `deps` in release mode), with secret values kept out
   of every argv, `testonly = True` `flutter_integration_test` targets with
   non-`testonly` `defines_files` and non-`testonly` `deps` building cleanly, and
@@ -238,6 +238,21 @@ def _whole_program_impl(ctx):
             asserts.false(env, "secret_from_json" in arg, "secret leaked into release argv: %s" % arg)
     return analysistest.end(env)
 
+def _profile_attribute_impl(ctx):
+    """`profile = True` builds the program, the engine and the bundle in profile mode, whatever the build asked for."""
+    env = analysistest.begin(ctx)
+    compiles = _mnemonics(env, "FlutterKernelCompile")
+    asserts.equals(env, 1, len(compiles), "one whole-program compile")
+    asserts.equals(env, [], _mnemonics(env, "DartKernelLink"), "no modular debug kernel")
+    if compiles:
+        asserts.true(env, "-Ddart.vm.profile=true" in compiles[0].argv, "a profile kernel: %s" % compiles[0].argv)
+    bundles = _mnemonics(env, "FlutterLinuxBundle")
+    asserts.equals(env, 1, len(bundles), "one bundle")
+    engines = [p for b in bundles for p in _paths(b) if p.endswith("libflutter_linux_gtk.so")]
+    asserts.equals(env, 1, len(engines), "one engine")
+    asserts.true(env, all(["_profile" in p for p in engines]), "the profile engine, not %s" % engines)
+    return analysistest.end(env)
+
 def _native_asset_impl(ctx):
     """Debug Linux integration test with native assets embeds --native-assets in its entry module."""
     env = analysistest.begin(ctx)
@@ -276,7 +291,7 @@ def _defines_transition_impl(ctx):
     return analysistest.end(env)
 
 def _release_resets_deps_defines_impl(ctx):
-    """Outside debug mode, no Flutter module compiles and debug_defines_transition clears defines on deps."""
+    """Outside debug mode, no Flutter module compiles and debug_modules_transition clears defines on deps."""
     env = analysistest.begin(ctx)
     all_actions = analysistest.target_under_test(env)[_ActionsInfo].actions
     flutter_modules = [
@@ -389,16 +404,18 @@ _profile_whole_program_test = analysistest.make(
     attrs = {"expect_defines_file": attr.bool(default = False)},
     config_settings = _PROFILE,
 )
+_profile_attribute_dbg_test = analysistest.make(_profile_attribute_impl, config_settings = _DBG)
+_profile_attribute_opt_test = analysistest.make(_profile_attribute_impl, config_settings = _OPT)
 _native_asset_test = analysistest.make(_native_asset_impl, config_settings = _DBG)
 _defines_transition_test = analysistest.make(
     _defines_transition_impl,
-    attrs = {"track_widget_creation": attr.bool(default = True)},
+    attrs = {"tracks_modules": attr.bool(default = True)},
     config_settings = _DBG,
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 _release_resets_deps_defines_test = analysistest.make(
     _release_resets_deps_defines_impl,
-    attrs = {"track_widget_creation": attr.bool(default = True)},
+    attrs = {"tracks_modules": attr.bool(default = True)},
     config_settings = _OPT,
     extra_target_under_test_aspects = [_inspect_aspect],
 )
@@ -439,6 +456,17 @@ def linux_integration_modular_test_suite(name):
         main = "lib/web_fixture_main.dart",
         app_srcs = ["lib/language_version_main.dart"],
         platform = "linux",
+        deps = _TWIN_DEPS,
+        tags = ["manual"],
+    )
+
+    flutter_integration_test(
+        name = "_linux_it_profile",
+        package_name = "linux_it_modular",
+        main = "lib/web_fixture_main.dart",
+        app_srcs = ["lib/language_version_main.dart"],
+        platform = "linux",
+        profile = True,
         deps = _TWIN_DEPS,
         tags = ["manual"],
     )
@@ -649,6 +677,8 @@ def linux_integration_modular_test_suite(name):
         ("dbg_untracked", _dbg_untracked_test, ":_linux_it_dbg_untracked", {}),
         ("release_whole_program", _release_whole_program_test, ":_linux_it_dbg_modular", {}),
         ("profile_whole_program", _profile_whole_program_test, ":_linux_it_dbg_modular", {}),
+        ("profile_attribute_dbg", _profile_attribute_dbg_test, ":_linux_it_profile", {}),
+        ("profile_attribute_opt", _profile_attribute_opt_test, ":_linux_it_profile", {}),
         ("release_defines_file", _release_whole_program_test, ":_linux_it_defines", {"expect_defines_file": True}),
         ("native_assets", _native_asset_test, ":_linux_it_native_assets", {}),
         ("defines_transition", _defines_transition_test, ":_linux_it_defines", {}),

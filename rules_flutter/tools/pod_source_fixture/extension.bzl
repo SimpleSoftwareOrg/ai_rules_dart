@@ -24,14 +24,16 @@ _POD = {
 }
 
 def _pod_source_fixture_impl(mctx):
-    archive = mctx.path(Label("//tools/pod_source_fixture:fixture.tar.gz"))
+    archive = str(mctx.path(Label("//tools/pod_source_fixture:fixture.tar.gz")))
+    url = "file://" + ("" if archive.startswith("/") else "/") + archive  # A path of Windows starts with its drive.
     pod_source(
         name = "pod_source_fixture",
-        fetch = json.encode({"kind": "archive", "sha256": _SHA256, "type": "tar.gz", "url": "file://" + str(archive)}),
+        fetch = json.encode({"kind": "archive", "sha256": _SHA256, "type": "tar.gz", "url": url}),
         model = "//:apple_model.json",
         spec = json.encode({
             "deps": {"ffi_fixture": {"label": ":ffi_fixture", "root": "r/ios"}},
-            "pods": {"ffi_fixture": _POD},
+            # The packages below //tools load on Windows too, which has neither bash nor chmod.
+            "pods": {"ffi_fixture": _POD | {"features": {}} if mctx.os.name.startswith("windows") else _POD},
         }),
     )
 

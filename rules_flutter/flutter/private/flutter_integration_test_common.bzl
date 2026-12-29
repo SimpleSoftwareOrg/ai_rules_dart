@@ -101,7 +101,7 @@ def integration_test_common_setup(ctx):
 
     entry_files, extra_srcs = resolve_main_and_srcs(ctx)
 
-    mode = "profile" if ctx.attr.profile else flutter_build_mode(ctx)
+    mode = flutter_build_mode(ctx)
     is_debug = mode == "debug"
     return struct(
         aot = not is_debug,
@@ -112,6 +112,7 @@ def integration_test_common_setup(ctx):
         mode = mode,
         package_name = ctx.attr.package_name or ctx.label.name,
         sdk = resolve_flutter_sdk_info(ctx),
+        # lint-allow: flutter-build-mode AOT code alone is stripped, and only `-c opt` asks for it
         strip = ctx.var["COMPILATION_MODE"] == "opt",
     )
 
@@ -429,13 +430,14 @@ def integration_test_kernel(ctx, flutter_sdk_info, sources, native_assets, aot, 
     )
     return kernel_dill
 
-def integration_test_aot(ctx, flutter_sdk_info, kernel_dill, is_debug, strip):
+def integration_test_aot(ctx, flutter_sdk_info, kernel_dill, sources, is_debug, strip):
     """AOT-compiles the kernel in ELF form when the build is not debug.
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
         flutter_sdk_info: The resolved Flutter SDK info.
         kernel_dill: The compiled kernel File.
+        sources: What `integration_test_kernel` compiled, read when the build is not debug.
         is_debug: Whether the build is debug.
         strip: Whether to strip the AOT output.
 
@@ -449,6 +451,7 @@ def integration_test_aot(ctx, flutter_sdk_info, kernel_dill, is_debug, strip):
         ctx = ctx,
         gen_snapshot = flutter_sdk_info.gen_snapshot,
         kernel_dill = kernel_dill,
+        source_count = len(sources.package_config.srcs),
         output = aot_output,
         strip = strip,
         android_arm = is_android_arm(flutter_sdk_info),
@@ -553,9 +556,10 @@ COMMON_INTEGRATION_TEST_ATTRS["platform"] = attr.string(
     values = ["web", "linux", "android", "ios"],
 )
 COMMON_INTEGRATION_TEST_ATTRS["profile"] = attr.bool(
-    doc = "Whether to compile in profile mode. On `platform = \"android\"`, " +
-          "also maps `android_variant` to its profile build type (`debug` -> " +
-          "`profile`, `<flavor>Debug` -> `<flavor>Profile`).",
+    doc = "Whether to build in profile mode. On `platform = \"linux\"`, the test is built with " +
+          "`-c opt --@rules_flutter//flutter:profile`. On `platform = \"android\"`, it maps " +
+          "`android_variant` to its profile build type (`debug` -> `profile`, " +
+          "`<flavor>Debug` -> `<flavor>Profile`).",
     default = False,
 )
 COMMON_INTEGRATION_TEST_ATTRS["flavor"] = attr.string(

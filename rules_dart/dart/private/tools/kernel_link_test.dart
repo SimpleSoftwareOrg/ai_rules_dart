@@ -13,7 +13,7 @@ import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
 import 'kernel_link.dart' show KernelLinkCache;
-import 'lib/worker_protocol.dart' show WorkerFrames, WorkerReader;
+import 'lib/worker_protocol.dart' show WorkerFrames, WorkerReader, sha256Of;
 
 late String _toolDillPath;
 late String _dartBin;
@@ -980,38 +980,45 @@ void main(List<String> args) {
 
     /// Writes an entry module that imports the one library of a dependency
     /// module, and returns the link's arguments.
-    List<String> writeModules() {
-      File('${_tmp.path}/entry/index.json')
+    List<String> writeModules([String at = '']) {
+      File('${_tmp.path}/${at}entry/index.json')
         ..createSync(recursive: true)
         ..writeAsStringSync(
           '{"version": 1, "sccs": [{"dill": "entry.dill", "defines": [], '
           '"imports": ["dep/lib/a.dart"]}]}',
         );
-      File('${_tmp.path}/entry/entry.dill').writeAsStringSync('entry');
-      File('${_tmp.path}/dep/index.json')
+      File('${_tmp.path}/${at}entry/entry.dill').writeAsStringSync('entry');
+      File('${_tmp.path}/${at}dep/index.json')
         ..createSync(recursive: true)
         ..writeAsStringSync(
           '{"version": 1, "sccs": [{"dill": "0.dill", '
           '"defines": ["dep/lib/a.dart"], "imports": []}]}',
         );
-      File('${_tmp.path}/dep/0.dill').writeAsStringSync('dep');
+      File('${_tmp.path}/${at}dep/0.dill').writeAsStringSync('dep');
       return [
         '${_tmp.path}/out.dill',
-        '${_tmp.path}/entry',
-        '${_tmp.path}/dep',
+        for (final module in ['entry', 'dep'])
+          if (at.isEmpty) '${_tmp.path}/$module' else '$at$module',
       ];
     }
 
-    /// Each input's digest, as Bazel sends it: [dep] for the dependency's
-    /// kernel.
-    Map<String, Uint8List> digests(int dep) => {
-      for (final (String path, int digest) in [
-        ('entry/index.json', 1),
-        ('entry/entry.dill', 2),
-        ('dep/index.json', 3),
-        ('dep/0.dill', dep),
+    /// Each input's digest, as Bazel sends it.
+    Map<String, Uint8List> digests([String at = '']) => {
+      for (final path in [
+        'base.keys',
+        'entry/index.json',
+        'entry/entry.dill',
+        'dep/index.json',
+        'dep/0.dill',
       ])
-        '${_tmp.path}/$path': Uint8List.fromList([digest]),
+        if (File('${_tmp.path}/$at$path') case final file
+            when file.existsSync())
+          at.isEmpty ? '${_tmp.path}/$path' : '$at$path': utf8.encode(
+            [
+              for (final int byte in sha256Of(file.readAsBytesSync()))
+                byte.toRadixString(16).padLeft(2, '0'),
+            ].join(),
+          ),
     };
 
     test(
@@ -1029,8 +1036,13 @@ void main(List<String> args) {
             .transform(utf8.decoder)
             .join();
         final responses = StreamIterator<List<int>>(proc.stdout);
-        for (final (int id, int dep) in [(1, 4), (2, 4), (3, 5)]) {
-          proc.stdin.add(_requestFrameForTest(args, id, inputs: digests(dep)));
+        for (final (int id, String dep) in [
+          (1, 'dep'),
+          (2, 'dep'),
+          (3, 'new'),
+        ]) {
+          File('${_tmp.path}/dep/0.dill').writeAsStringSync(dep);
+          proc.stdin.add(_requestFrameForTest(args, id, inputs: digests()));
           await proc.stdin.flush();
           final (
             int code,
@@ -1042,7 +1054,7 @@ void main(List<String> args) {
         }
         await proc.stdin.close();
         expect(await proc.exitCode, 0);
-        expect(File('${_tmp.path}/out.dill').readAsStringSync(), 'entrydep');
+        expect(File('${_tmp.path}/out.dill').readAsStringSync(), 'entrynew');
         final List<String> lines = const LineSplitter().convert(
           await stderrFuture,
         );
@@ -1076,13 +1088,12 @@ void main(List<String> args) {
     );
 
     /// Links [args] [times] times in one worker started with [flags], each
-    /// request with the digests [digests] gives for [dep], and returns the
-    /// worker's timing lines.
+    /// request with the digests of its inputs, and returns the worker's timing
+    /// lines.
     Future<List<String>> linkInWorker(
       List<String> args, {
       List<String> flags = const [],
       int times = 2,
-      int dep = 4,
     }) async {
       final Process proc = await Process.start(_dartBin, [
         _toolDillPath,
@@ -1095,7 +1106,7 @@ void main(List<String> args) {
           .join();
       final responses = StreamIterator<List<int>>(proc.stdout);
       for (var id = 1; id <= times; id++) {
-        proc.stdin.add(_requestFrameForTest(args, id, inputs: digests(dep)));
+        proc.stdin.add(_requestFrameForTest(args, id, inputs: digests()));
         await proc.stdin.flush();
         final (
           int code,
@@ -1162,6 +1173,78 @@ void main(List<String> args) {
       },
     );
 
+    for (final at in ['', 'bazel-out/bin/']) {
+      test(
+        'keeps nothing of a file that changed after Bazel looked at it'
+        "${at.isEmpty ? '' : ', below bazel-out'}",
+        skip: skip,
+        () async {
+          final List<String> args = writeModules(at);
+          final keys = File('${_tmp.path}/${at}base.keys')
+            ..writeAsStringSync('other/lib/o.dart\n');
+          final String index = File('${_tmp.path}/${at}dep/index.json')
+              .readAsStringSync();
+          File('${_tmp.path}/${at}dep/1.dill').writeAsStringSync('other');
+          final Process proc = await Process.start(
+            File(_dartBin).absolute.path,
+            [File(_toolDillPath).absolute.path, '--persistent_worker'],
+            workingDirectory: _tmp.path,
+          );
+          final responses = StreamIterator<List<int>>(proc.stdout);
+          var id = 0;
+          Future<String> link(Map<String, Uint8List> sent) async {
+            proc.stdin.add(
+              _requestFrameForTest(
+                [
+                  '--base-keys',
+                  if (at.isEmpty) keys.path else '${at}base.keys',
+                  ...args,
+                ],
+                ++id,
+                inputs: sent,
+              ),
+            );
+            await proc.stdin.flush();
+            final (int code, String output, _) = await _readResponseForTest(
+              responses,
+            ).timeout(const Duration(minutes: 2));
+            expect((code, output), (0, ''));
+            return File('${_tmp.path}/out.dill').readAsStringSync();
+          }
+
+          for (final (String path, String late, String answer) in [
+            ('dep/0.dill', 'late', 'entrylate'),
+            ('entry/entry.dill', 'LATE', 'LATEdep'),
+            (
+              'dep/index.json',
+              index.replaceAll('0.dill', '1.dill'),
+              'entryother',
+            ),
+            ('base.keys', 'dep/lib/a.dart\n', 'entry'),
+          ]) {
+            final file = File('${_tmp.path}/$at$path');
+            final String good = file.readAsStringSync();
+            // Bazel has never sent this digest before.
+            file.writeAsStringSync('$good ');
+            final Map<String, Uint8List> sent = digests(at);
+            // After the request was sent, and long before the worker sees it.
+            file.writeAsStringSync(late);
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            expect(await link(sent), answer, reason: path);
+            file.writeAsStringSync('$good ');
+            expect(
+              (await link(sent)).replaceAll(' ', ''),
+              'entrydep',
+              reason: path,
+            );
+            file.writeAsStringSync(good);
+          }
+          await proc.stdin.close();
+          expect(await proc.exitCode, 0);
+        },
+      );
+    }
+
     test('writes nothing when it is off', skip: skip, () async {
       final List<String> args = writeModules();
       final Process proc = await Process.start(_dartBin, [
@@ -1171,7 +1254,7 @@ void main(List<String> args) {
       final Future<String> stderrFuture = proc.stderr
           .transform(utf8.decoder)
           .join();
-      proc.stdin.add(_requestFrameForTest(args, 1, inputs: digests(4)));
+      proc.stdin.add(_requestFrameForTest(args, 1, inputs: digests()));
       await proc.stdin.flush();
       final (int code, _, _) = await _readResponseForTest(
         StreamIterator<List<int>>(proc.stdout),
@@ -1229,10 +1312,10 @@ void main(List<String> args) {
             .join();
         // Send two concurrent requests back-to-back without awaiting the first.
         proc.stdin.add(
-          _requestFrameForTest([out1, ...args.skip(1)], 10, inputs: digests(4)),
+          _requestFrameForTest([out1, ...args.skip(1)], 10, inputs: digests()),
         );
         proc.stdin.add(
-          _requestFrameForTest([out2, ...args.skip(1)], 11, inputs: digests(4)),
+          _requestFrameForTest([out2, ...args.skip(1)], 11, inputs: digests()),
         );
         await proc.stdin.flush();
         await proc.stdin.close();

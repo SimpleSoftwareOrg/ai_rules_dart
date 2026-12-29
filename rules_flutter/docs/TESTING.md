@@ -121,9 +121,13 @@ The end-to-end check needs a device and the stock tool of the rules' Flutter rel
 (`flutter_dev` refuses another). `agent_e2e` copies `e2e/stock_dev_loop` into a temporary
 directory, starts it with `flutter_dev run --machine`, and verifies: first frame built, every
 `ext.rules_flutter.*` command of the debug agent, Dart edit + hot reload keeping widget state,
-`.arb` edit visible after hot reload, VM service breakpoint binding to a line, hot restart resetting
-state, Dart syntax error injection + recovery reload, and clean exit with zero orphan child
-processes. Nightly CI wires this automatically in `.github/workflows/flutter-full.yaml`
+`.arb` edit visible after hot reload, a debugger over the VM service (the source text of every
+loaded script is its file's; a breakpoint that is hit, and the line shown there; the lines of the
+stack; an expression evaluated in the frame; a step; coverage) in the program as built and again
+after the reloads, hot restart resetting state, Dart syntax error injection + recovery reload, and
+clean exit with zero orphan child processes. The Linux run is also a job of
+`.github/workflows/flutter-ci.yaml` (`dev-loop-linux`) on pushes to main that change what it reads.
+Nightly CI wires this automatically in `.github/workflows/flutter-full.yaml`
 (`e2e-hot-reload-linux`, `e2e-hot-reload-android`, `e2e-hot-reload-ios`—which boots an iOS
 simulator via `ios_simulator_boot.dart` when `--device=ios-simulator` is passed—and
 `e2e-hot-reload-macos`; live macOS CI runs await un-drafting). It prints a JSON report, tails the
@@ -396,7 +400,7 @@ machine with a logged-in desktop.)
 Reload and restart are the stock tool's; what the rules decide is what it runs on (the APK or
 bundle, the package config, the links to generated sources). After a change to those, run the
 app with `flutter_dev run` and check by eye that an edit in the app, in another workspace package
-and in a generated source (an `.arb` file, then `bazel build -c dbg <generator>`) shows after
+and in a generated source (an `.arb` file, then `bazel build <generator>`) shows after
 `r`, and that `R` shows an edit inside `main()`. `agent_e2e` (§ 2) checks the agent commands
 after a restart.
 
@@ -419,11 +423,10 @@ is not one.
 
 Neither responds to `touch` (bazel invalidates on content digest, not mtime, so
 rewriting identical bytes is a no-op) or to `bazel shutdown` (the action cache is on
-disk, not in the server). Only the configurations you actually built are affected — a
-`-c dbg` session leaves the `fastbuild` tree clean. But a package is staged once per
+disk, not in the server). Only the configurations you actually built are affected. But a package is staged once per
 configuration, and the macOS runner adds min-OS-transitioned `*-ST-*` configs, so a
 single session can leave several copies behind: check every one rather than assuming
-plain `-c dbg`.
+plain `fastbuild`.
 
 **Diagnose — diff the staged copy against its source.** For the loud variant the
 error names the staged path; for the quiet variant, diff the file you just edited.
@@ -435,7 +438,7 @@ cd e2e/codegen
 
 # Loud variant — the error names the exact staged path; diff that one file.
 diff dep_part/lib/settings.dart \
-  bazel-out/darwin_arm64-dbg/bin/app.dep_part.pkgsrcs/lib/settings.dart
+  bazel-out/darwin_arm64-fastbuild/bin/app.dep_part.pkgsrcs/lib/settings.dart
 
 # Quiet variant — nothing names a configuration, so check every staged copy.
 for t in bazel-out/*/bin/app.dep_part.pkgsrcs; do
@@ -449,16 +452,16 @@ is an action-cache hit — only the downstream compile re-runs, and fails identi
 every time.
 
 ```sh
-bazel build :app -c dbg --explain=/tmp/explain.log --verbose_explanations
+bazel build :app --explain=/tmp/explain.log --verbose_explanations
 grep pkgsrcs /tmp/explain.log   # poisoned: no output
 ```
 
 **Fix — delete that one tree and rebuild.**
 
 ```sh
-TREE=bazel-out/darwin_arm64-dbg/bin/app.dep_part.pkgsrcs   # the one the diff flagged
+TREE=bazel-out/darwin_arm64-fastbuild/bin/app.dep_part.pkgsrcs   # the one the diff flagged
 chmod -R u+w "$TREE" && rm -rf "$TREE"
-bazel build :app -c dbg
+bazel build :app
 ```
 
 `--explain` then reports `Executing action 'Copying files to directory
@@ -727,5 +730,5 @@ makes the test VM fail with `Unrecognized flags`. Press Ctrl+C to stop and kill
 
 `flutter_dev` hands an `ios_application`'s `.ipa` or `.app` to the stock tool, which finds the
 device and its VM service itself. Untested so far: run `flutter_dev run` against
-`e2e/ios_example` on a simulator and on a device, wired and wireless, and confirm that the app
+`e2e/ios_example` on a simulator and on a device (`--bazel-target=//:app_iphone`), wired and wireless, and confirm that the app
 renders and that `r` and `R` show an edit.

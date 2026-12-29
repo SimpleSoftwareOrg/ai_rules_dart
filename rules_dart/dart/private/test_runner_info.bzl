@@ -11,7 +11,7 @@ DartTestRunnerInfo = provider(
     fields = {
         "runner": "File: the runner the launcher runs — its kernel (`.dill`), or the app-JIT snapshot of it where one was built.",
         "sdk_version": "str: The Dart SDK version that compiled `runner` when it is a kernel, or empty.",
-        "suite_host": "Experimental. `DartTestSuiteHostInfo` or None: the snapshot tests start from. Absent or None while `//dart:test_suite_host` is off and where it cannot be built.",
+        "suite_host": "Experimental. `DartTestSuiteHostInfo` or None: the snapshot tests start from. Absent or None when `//dart:test_suite_host=false` and where it cannot be built.",
     },
 )
 

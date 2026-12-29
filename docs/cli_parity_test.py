@@ -59,6 +59,10 @@ SPECS = (
                 "e2e",
                 "rules_flutter/e2e/hello_world/e2e.yaml",
             ),
+            "bazel build //:app_linux": (
+                "e2e",
+                "rules_flutter/e2e/stock_dev_loop/e2e.yaml",
+            ),
             "bazel run @rules_flutter//flutter:pub -- add <pkg>": (
                 "e2e",
                 "rules_flutter/e2e/pub_first_lock/e2e.yaml",

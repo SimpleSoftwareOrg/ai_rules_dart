@@ -8,15 +8,17 @@
 # kernel worker keeps its front-end state between edits. That alone (no
 # import) takes a body edit of a 20,000-file package from 36 s to about 15 s.
 # One worker for the pool ensures Bazel hands every request for a big module to
-# the same process; `--module-budget-mb=1280` with `--module-kb-per-source=85`
+# the same process; `--module-budget-mb=2048` with `--module-kb-per-source=85`
 # (and a `--max-rss-mb=2560` hard RSS ceiling) keeps big packages resident
-# without letting front-end state grow unboundedly across edits.
+# without letting front-end state grow unboundedly across edits. A package that
+# both tests and programs need is compiled in two versions: the budget has room
+# for both, so that neither pushes the other out before your first edit.
 #
 # `consumer.bazelrc` already has Bazel's JVM give unused heap back; a `-Xmx`
 # cap saves nothing on top of that and can fail a very large graph.
 common --worker_max_instances=DartKernelBig=1
 common --worker_extra_flag=DartKernelBig=--max-rss-mb=2560
-common --worker_extra_flag=DartKernelBig=--module-budget-mb=1280
+common --worker_extra_flag=DartKernelBig=--module-budget-mb=2048
 common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
 #
 # The same for analysis: a package of 2,048 or more sources is summarized and
@@ -32,19 +34,25 @@ common --worker_extra_flag=DartKernelBig=--module-kb-per-source=85
 # override with `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>`
 # or pass `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` to turn
 # off the disk tier while keeping the in-memory cache enabled.
-# `DartAnalyzerSummaryBig` uses 512 MB in memory and leaves the disk tier off
-# because with fine-grained dependencies its linked cycles stay in memory only.
+# `DartAnalyzerSummaryBig` uses 512 MB in memory and leaves the disk tier off.
+#
+# `--analysis-fine-dependencies`, which this file set up to rules_dart 1.10.0,
+# has no effect from 1.11.0 on, in a Flutter workspace from rules_flutter 1.12.0
+# on: after an edit the worker could report outdated findings (issue 1718 of
+# SimpleSoftwareOrg/ai_rules_dart).
 common --worker_max_instances=DartAnalyzeBig=1
 common --worker_max_instances=DartAnalyzerSummaryBig=1
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=1024
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-cache-mb=512
 common --worker_extra_flag=DartAnalyzeBig=--analysis-session-files=40000
 common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-session-files=40000
-common --worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies
-common --worker_extra_flag=DartAnalyzerSummaryBig=--analysis-fine-dependencies
 common --worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=rules_dart_analysis_cache
 #
-# Tests of a large package whose files import each other copy the same closure
-# into every linked program. Split the shared part of the largest direct
-# dependency (64 or more own sources) out once per configuration.
-common --@rules_dart//dart:shared_test_part
+# A package of 50 MB of source or more in fewer than 2,048 files is kept from its
+# first compile only with (experimental; the README says what it costs):
+#   common --worker_extra_flag=DartKernel=--keep-large-from-first
+#
+# Shared test parts are on by default (`//dart:dart_test_part` for `dart_test`,
+# `@rules_flutter//flutter:flutter_test_part` for `flutter_test`), so tests of a
+# large package (64 or more own sources) already share its part once per
+# configuration. Set either flag to `false` to turn it off.

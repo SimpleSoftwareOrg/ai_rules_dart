@@ -687,6 +687,333 @@ String junitXml(List<TestCaseResult> cases, {required String suiteName}) {
   return out.toString();
 }
 
+/// Removes the leading `'<suitePath> '` group prefix a `flutter_test_group`
+/// prepends to every test name inside a member file's group.
+String stripGroupPrefix(String testName, String suitePath) {
+  final prefix = '$suitePath ';
+  return testName.startsWith(prefix)
+      ? testName.substring(prefix.length)
+      : testName;
+}
+
+/// One member of a `flutter_test_group` from `<name>.suites.json`.
+typedef GroupSuiteEntry = ({
+  String label,
+  String path,
+  String? libraryTagsKey,
+});
+
+/// Parses the `<name>.suites.json` manifest written by `flutter_test_group`.
+List<GroupSuiteEntry> parseFlutterGroupSuites(String jsonText) {
+  final Object? decoded;
+  try {
+    decoded = json.decode(jsonText);
+  } on FormatException catch (e) {
+    throw FormatException(
+      'FLUTTER_TEST_SUITES is not valid JSON: ${e.message}',
+    );
+  }
+  if (decoded is! Map || decoded['suites'] is! List) {
+    throw const FormatException(
+      'FLUTTER_TEST_SUITES does not hold {"suites": [...]}',
+    );
+  }
+  final suites = <GroupSuiteEntry>[];
+  for (final dynamic item in decoded['suites'] as List) {
+    if (item is! Map || item['label'] is! String || item['path'] is! String) {
+      throw const FormatException(
+        'FLUTTER_TEST_SUITES contains a malformed suite entry',
+      );
+    }
+    final dynamic tagsKey = item['libraryTags'];
+    suites.add((
+      label: item['label'] as String,
+      path: item['path'] as String,
+      libraryTagsKey: tagsKey is String && tagsKey.isNotEmpty ? tagsKey : null,
+    ));
+  }
+  return suites;
+}
+
+/// Reads `FLUTTER_TEST_SUITES` from [env] when set, or returns null for a
+/// single `flutter_test`.
+List<GroupSuiteEntry>? readGroupSuites(
+  Map<String, String> env,
+  String Function(String) rlocation,
+) {
+  final String? key = env['FLUTTER_TEST_SUITES'];
+  if (key == null || key.isEmpty) return null;
+  final file = File(rlocation(key));
+  if (!file.existsSync()) {
+    throw FormatException(
+      'FLUTTER_TEST_SUITES names "$key", which is not in runfiles',
+    );
+  }
+  return parseFlutterGroupSuites(file.readAsStringSync());
+}
+
+/// Message for an unsupported mode (`--debug`, `--update-goldens`, `coverage`)
+/// requested on a `flutter_test_group`, naming all members.
+String groupUnsupportedMessage(String mode, List<GroupSuiteEntry> suites) {
+  final String labels = suites.map((s) => s.label).join(', ');
+  final String command = switch (mode) {
+    'debug' => '--debug',
+    'update-goldens' => '--update-goldens',
+    'coverage' => 'bazel coverage',
+    _ => mode,
+  };
+  return 'flutter_test_group does not support $command; '
+      'run the member targets separately: $labels';
+}
+
+/// Message naming every member file of a group that stopped without a result.
+String groupIncompleteMessage(List<GroupSuiteEntry> missing) =>
+    'flutter_test_group: stopped before all files finished; no result for: '
+    '${missing.map((s) => s.label).join(', ')}';
+
+/// Message naming every member file of a group that registered no tests.
+String groupEmptyFilesMessage(List<GroupSuiteEntry> empty) =>
+    'flutter_test_group: file(s) reported no tests: '
+    '${empty.map((s) => s.label).join(', ')}';
+
+/// Merges each member file's extracted `@Tags` onto its top-level group's
+/// `metadata.tags` so tag selectors inherit down as in `dart_test_group`.
+Map<String, dynamic> applyGroupLibraryTags(
+  Map<String, dynamic> root,
+  Map<String, Set<String>> tagsByPath,
+) {
+  if (tagsByPath.isEmpty) return root;
+  final entries = <Object?>[];
+  final Object? rawEntries = root['entries'];
+  final List<Object?> entryList = rawEntries is List
+      ? rawEntries
+      : const <Object?>[];
+  for (final raw in entryList) {
+    if (raw is! Map) continue;
+    final Map<String, dynamic> entry = raw.cast<String, dynamic>();
+    final Set<String>? fileTags = entry['type'] == 'group'
+        ? tagsByPath[entry['name']]
+        : null;
+    if (fileTags == null || fileTags.isEmpty) {
+      entries.add(entry);
+      continue;
+    }
+    final Map<String, dynamic> metadata =
+        (entry['metadata'] as Map?)?.cast<String, dynamic>() ??
+        <String, dynamic>{};
+    final List<String> existing = [
+      for (final dynamic t in metadata['tags'] as List? ?? const [])
+        if (t is String) t,
+    ];
+    entries.add({
+      ...entry,
+      'metadata': {
+        ...metadata,
+        'tags': {...existing, ...fileTags}.toList(),
+      },
+    });
+  }
+  return {...root, 'entries': entries};
+}
+
+/// Returns members in [suites] whose top-level group is missing from [root] or
+/// contains zero tests.
+List<GroupSuiteEntry> groupEmptyFiles(
+  Map<String, dynamic> root,
+  List<GroupSuiteEntry> suites,
+) {
+  final groupsByPath = <String, Map<Object?, Object?>>{};
+  final Object? rawEntries = root['entries'];
+  final List<Object?> entries = rawEntries is List
+      ? rawEntries
+      : const <Object?>[];
+  for (final raw in entries) {
+    if (raw is! Map<Object?, Object?>) continue;
+    final Object? name = raw['name'];
+    if (raw['type'] == 'group' && name is String) {
+      groupsByPath[name] = raw;
+    }
+  }
+  return [
+    for (final suite in suites)
+      if (!groupsByPath.containsKey(suite.path) ||
+          !TestSelection.suiteHasTests(
+            groupsByPath[suite.path]!.cast<String, dynamic>(),
+          ))
+        suite,
+  ];
+}
+
+/// Counts tests inside a single group subtree.
+int countTestsInGroup(Map<Object?, Object?> group) {
+  var total = 0;
+  for (final Map<Object?, Object?> m
+      in (group['entries'] as List? ?? const [])
+          .cast<Map<Object?, Object?>>()) {
+    total += m['type'] == 'group' ? countTestsInGroup(m) : 1;
+  }
+  return total;
+}
+
+/// Counts tests inside each member file's top-level group.
+Map<String, int> countGroupTestsByPath(Map<String, dynamic> root) {
+  final counts = <String, int>{};
+  final Object? rawEntries = root['entries'];
+  final List<Object?> entries = rawEntries is List
+      ? rawEntries
+      : const <Object?>[];
+  for (final raw in entries) {
+    if (raw is! Map<Object?, Object?>) continue;
+    final Object? name = raw['name'];
+    if (raw['type'] == 'group' && name is String) {
+      counts[name] = countTestsInGroup(raw);
+    }
+  }
+  return counts;
+}
+
+void _collectGroupCandidates(
+  Map<Object?, Object?> group,
+  String suitePath,
+  Set<String> inherited,
+  List<({Map<Object?, Object?> test, Set<String> tags, String matchName})> into,
+) {
+  final Set<String> own = {...inherited, ...TestSelection._tagsOf(group)};
+  for (final Map<Object?, Object?> m
+      in (group['entries'] as List? ?? const [])
+          .cast<Map<Object?, Object?>>()) {
+    if (m['type'] == 'group') {
+      _collectGroupCandidates(m, suitePath, own, into);
+    } else {
+      final String fullName = m['name'] as String? ?? '';
+      into.add((
+        test: m,
+        tags: {...own, ...TestSelection._tagsOf(m)},
+        matchName: stripGroupPrefix(fullName, suitePath),
+      ));
+    }
+  }
+}
+
+/// Applies [selection] to a `flutter_test_group` tree, matching
+/// `--test_filter` with each member file's `<path> ` prefix stripped
+/// (matching `dart_test_group` and single-file runs).
+Map<String, dynamic>? selectGroupSuiteTests({
+  required TestSelection selection,
+  required Map<String, dynamic> root,
+  required String runnerName,
+  required void Function(String message) onError,
+  required void Function() onEmptySelection,
+  void Function(String line)? log,
+}) {
+  final found =
+      <({Map<Object?, Object?> test, Set<String> tags, String matchName})>[];
+  final Set<String> rootTags = TestSelection._tagsOf(root);
+  final Object? rawEntries = root['entries'];
+  final List<Object?> entries = rawEntries is List
+      ? rawEntries
+      : const <Object?>[];
+  for (final raw in entries) {
+    if (raw is! Map<Object?, Object?>) continue;
+    final Object? name = raw['name'];
+    if (raw['type'] == 'group' && name is String) {
+      _collectGroupCandidates(raw, name, rootTags, found);
+    }
+  }
+  final List<Map<Object?, Object?>> matching = [
+    for (final candidate in found)
+      if (selection._keptByTags(candidate.tags) &&
+          (selection.filter?.hasMatch(candidate.matchName) ?? true))
+        candidate.test,
+  ];
+  if (matching.isEmpty &&
+      selection.includeFromAttribute &&
+      !found.any((candidate) => selection._keptByInclude(candidate.tags))) {
+    onError(
+      'include_tags '
+      '${selection.includeSelectors.map((s) => '"$s"').join(', ')} '
+      'matches no test in this suite; check the tag spelling',
+    );
+    return null;
+  }
+  if (found.isEmpty) {
+    return null;
+  }
+  final double share = matching.length / selection.totalShards;
+  final int start = (share * selection.shardIndex).round();
+  final int end = (share * (selection.shardIndex + 1)).round();
+  final chosen = Set<Map<Object?, Object?>>.identity()
+    ..addAll(matching.sublist(start, end));
+  if (chosen.isEmpty) {
+    if (selection.narrows) {
+      onEmptySelection();
+      final void Function(String) writeLine = log ?? stdout.writeln;
+      writeLine(
+        "$runnerName: no test case in this suite matches this run's "
+        '--test_filter, tags or shard.',
+      );
+    }
+    return null;
+  }
+  return TestSelection._prune(root, chosen);
+}
+
+/// Writes JUnit XML with one `<testsuite>` element per file in [suites],
+/// stripping each file's `'<suiteName> '` group prefix from `<testcase name>`.
+String junitGroupXml(
+  List<({String suiteName, List<TestCaseResult> cases})> suites,
+) {
+  String seconds(Duration d) =>
+      (d.inMicroseconds / Duration.microsecondsPerSecond).toStringAsFixed(3);
+  bool isFailure(TestCaseResult c) => c.failureType == 'TestFailure';
+
+  final out = StringBuffer()
+    ..writeln('<?xml version="1.0" encoding="UTF-8"?>')
+    ..writeln('<testsuites>');
+  for (final suite in suites) {
+    final List<TestCaseResult> cases = suite.cases;
+    final Iterable<TestCaseResult> failures = cases.where(
+      (c) => c.failureType != null && isFailure(c),
+    );
+    final Iterable<TestCaseResult> errors = cases.where(
+      (c) => c.failureType != null && !isFailure(c),
+    );
+    final Iterable<TestCaseResult> skipped = cases.where((c) => c.skipped);
+    final Duration total = cases.fold(
+      Duration.zero,
+      (sum, c) => sum + c.elapsed,
+    );
+    out.writeln(
+      '  <testsuite name="${_attr(suite.suiteName)}" tests="${cases.length}" '
+      'failures="${failures.length}" errors="${errors.length}" '
+      'skipped="${skipped.length}" time="${seconds(total)}">',
+    );
+    for (final c in cases) {
+      final String caseName = stripGroupPrefix(c.name, suite.suiteName);
+      out.write(
+        '    <testcase name="${_attr(caseName)}" '
+        'classname="${_attr(suite.suiteName)}" time="${seconds(c.elapsed)}">',
+      );
+      if (c.skipped) {
+        out.write('<skipped/>');
+      } else if (c.failureType != null) {
+        final tag = isFailure(c) ? 'failure' : 'error';
+        out.write(
+          '<$tag message="${_attr(c.message!.split('\n').first)}">'
+          '${_text(c.detail!)}</$tag>',
+        );
+      }
+      if (c.output.isNotEmpty) {
+        out.write('<system-out>${_text(c.output)}</system-out>');
+      }
+      out.writeln('</testcase>');
+    }
+    out.writeln('  </testsuite>');
+  }
+  out.writeln('</testsuites>');
+  return out.toString();
+}
+
 /// What XML 1.0 has no way to write, not even as a character reference.
 final _notXml = RegExp('[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]');
 

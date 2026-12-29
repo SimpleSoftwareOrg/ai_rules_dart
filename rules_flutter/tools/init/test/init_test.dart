@@ -226,32 +226,97 @@ void main() {
     },
   );
 
-  test('prints bazel build //... when the app has no test files', () async {
-    createFlutterProject(tempRoot, withTests: false);
+  test(
+    'the check of an app without tests names the app in debug mode',
+    () async {
+      const check = 'bazel build //:counter_app_application //...\n';
+      createFlutterProject(tempRoot, withTests: false);
 
-    final dryOut = StringBuffer();
-    final dryErr = StringBuffer();
-    final int dryCode = await runInit(
-      <String>['--cwd=${tempRoot.path}', '--dry-run'],
-      out: dryOut,
-      err: dryErr,
-    );
-    expect(dryCode, 0, reason: dryErr.toString());
-    expect(dryOut.toString(), contains('bazel build //...'));
-    expect(dryOut.toString(), isNot(contains('bazel test //...')));
+      final dryOut = StringBuffer();
+      final dryErr = StringBuffer();
+      final int dryCode = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--dry-run'],
+        out: dryOut,
+        err: dryErr,
+      );
+      expect(dryCode, 0, reason: dryErr.toString());
+      expect(dryOut.toString(), contains(check));
+      expect(dryOut.toString(), isNot(contains('bazel test //...')));
 
-    final out = StringBuffer();
-    final err = StringBuffer();
-    final int code = await runInit(
-      <String>['--cwd=${tempRoot.path}'],
-      out: out,
-      err: err,
-    );
-    expect(code, 0, reason: err.toString());
-    expect(err.toString(), isEmpty);
-    expect(out.toString(), contains('bazel build //...'));
-    expect(out.toString(), isNot(contains('bazel test //...')));
-  });
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+      expect(err.toString(), isEmpty);
+      expect(out.toString(), contains(check));
+      expect(out.toString(), isNot(contains('bazel test //...')));
+    },
+  );
+
+  test(
+    'leaves Gazelle to the user when the printed snippet has the flutter_application',
+    () async {
+      createFlutterProject(tempRoot, platforms: const <String>['linux']);
+      writeFile(
+        tempRoot,
+        'MODULE.bazel',
+        moduleWithGazelle('bazel_dep(name = "gazelle", version = "0.54.0")'),
+      );
+      final String gazelleOnly = buildWithDirectives(
+        const <String>['# gazelle:dart_flutter_rules on'],
+      );
+      Future<(String, List<String>)> init() async {
+        final ran = <String>[];
+        final out = StringBuffer();
+        final err = StringBuffer();
+        final int code = await runInit(
+          <String>['--cwd=${tempRoot.path}'],
+          out: out,
+          err: err,
+          commandRunner:
+              (
+                String executable,
+                List<String> arguments, {
+                required String workingDirectory,
+              }) {
+                ran.add(arguments.last);
+                return Future<CommandResult>.value(
+                  const CommandResult(exitCode: 0),
+                );
+              },
+        );
+        expect(code, 0, reason: err.toString());
+        return (out.toString(), ran);
+      }
+
+      // Gazelle would write a second `counter_app_application`, without tag.
+      writeFile(tempRoot, 'BUILD.bazel', gazelleOnly);
+      final (String printed, List<String> ran) = await init();
+      expect(ran, isEmpty);
+      expect(
+        printed,
+        stringContainsInOrder(<String>[
+          'flutter_application(\n    name = "counter_app_application",\n',
+          '# Apply the snippets above to: ',
+          'bazel run //:gazelle\n',
+        ]),
+      );
+
+      // With the target in the file, it runs as before.
+      writeFile(
+        tempRoot,
+        'BUILD.bazel',
+        '$gazelleOnly\n'
+            'flutter_application(name = "mine", main = "lib/main.dart")\n',
+      );
+      final (_, List<String> ranAgain) = await init();
+      expect(ranAgain, <String>['//:gazelle']);
+    },
+  );
 
   test(
     'a new .bazelrc has no fast_tests config, and an old one keeps it',
@@ -275,6 +340,7 @@ void main() {
         bazelRc.split('\n').where((l) => l.isNotEmpty && !l.startsWith('#')),
         <String>[
           'startup --windows_enable_symlinks',
+          'common --@rules_flutter//flutter:fastbuild_mode=debug',
           'try-import %workspace%/.bazelrc.user',
         ],
       );
@@ -1288,6 +1354,7 @@ register_toolchains("@flutter_toolchains//:all")
           'flutter_android_app(\n'
           '    name = "omni_app_android_release",\n'
           '    application = ":omni_app_application",\n'
+          '    tags = ["manual"],\n'
           '    variant = "release",\n'
           ')',
         ),
@@ -1309,9 +1376,10 @@ register_toolchains("@flutter_toolchains//:all")
         stringContainsInOrder(<String>[
           'flutter pub get',
           'bazel run //:android_pin',
-          'bazel build //:omni_app_android',
-          'bazel build //:omni_app_android_release',
+          'bazel build //:omni_app_android\n',
           'bazel test //...',
+          '# Release builds, only when you want one',
+          'bazel build //:omni_app_android_release',
         ]),
       );
 
@@ -1365,6 +1433,7 @@ register_toolchains("@flutter_toolchains//:all")
           'flutter_android_app(\n'
           '    name = "omni_app_android_release",\n'
           '    application = ":omni_app_application",\n'
+          '    tags = ["manual"],\n'
           '    variant = "release",\n'
           ')',
         ),
@@ -1445,7 +1514,7 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         contains(
-          'bazel build -c dbg --ios_multi_cpus=sim_arm64 //:omni_app_ios',
+          'bazel build --ios_multi_cpus=sim_arm64 //:omni_app_ios',
         ),
       );
     },
@@ -1519,7 +1588,14 @@ register_toolchains("@flutter_toolchains//:all")
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_macos'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build //:omni_app_macos\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_macos\n',
+        ]),
+      );
     },
   );
 
@@ -1556,10 +1632,18 @@ register_toolchains("@flutter_toolchains//:all")
           '    app_name = "omni_bin",\n'
           '    application = ":omni_app_application",\n'
           '    gtk_app_id = "com.example.omniLinux",\n'
+          '    tags = ["manual"],\n'
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_linux'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build //:omni_app_linux\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_linux\n',
+        ]),
+      );
     },
   );
 
@@ -1594,10 +1678,18 @@ register_toolchains("@flutter_toolchains//:all")
           '    name = "omni_app_windows",\n'
           '    app_name = "OmniWin",\n'
           '    application = ":omni_app_application",\n'
+          '    tags = ["manual"],\n'
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_windows'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build //:omni_app_windows\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_windows\n',
+        ]),
+      );
     },
   );
 
@@ -1626,11 +1718,105 @@ register_toolchains("@flutter_toolchains//:all")
           'flutter_web_app(\n'
           '    name = "omni_app_web",\n'
           '    package_name = "omni_app",\n'
+          '    tags = ["manual"],\n'
           '    deps = [":omni_app"],\n'
           ')',
         ),
       );
-      expect(out.toString(), contains('bazel build //:omni_app_web'));
+      expect(
+        out.toString(),
+        stringContainsInOrder(<String>[
+          'bazel build //:omni_app_web\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_web\n',
+        ]),
+      );
+    },
+  );
+
+  test(
+    'keeps every release compile of the app out of bazel test //...',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['android', 'linux', 'windows', 'web'],
+      );
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: StringBuffer(),
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+
+      final String build = readFile(tempRoot, 'BUILD.bazel');
+      expect(
+        build,
+        contains(
+          'flutter_application(\n'
+          '    name = "omni_app_application",\n'
+          '    package_name = "omni_app",\n'
+          '    main = "lib/main.dart",\n'
+          '    deps = [":omni_app"],\n'
+          ')',
+        ),
+      );
+      expect(
+        build,
+        contains(
+          'load("@rules_flutter//flutter:defs.bzl", "flutter_application")',
+        ),
+      );
+      final targets = <String, bool>{
+        for (final RegExpMatch m in RegExp(
+          r'^(flutter_\w+)\(\n    name = "(\w+)",\n(.*?)^\)',
+          multiLine: true,
+          dotAll: true,
+        ).allMatches(build))
+          m.group(2)!: m.group(3)!.contains('    tags = ["manual"],\n'),
+      };
+      expect(targets, <String, bool>{
+        // `//...` checks that it compiles, in debug.
+        'omni_app_application': false,
+        // Debug: its build compiles no release code.
+        'omni_app_android': false,
+        'omni_app_android_release': true,
+        'omni_app_linux': true,
+        'omni_app_windows': true,
+        'omni_app_web': true,
+      });
+      // It would also keep the `dart_analyze` aspect off every library.
+      expect(
+        readFile(tempRoot, '.bazelrc'),
+        isNot(contains('build_tests_only')),
+      );
+    },
+  );
+
+  test(
+    'names the existing flutter_application and adds no second one',
+    () async {
+      createFlutterProject(
+        tempRoot,
+        name: 'omni_app',
+        platforms: const <String>['web'],
+      );
+      writeFile(
+        tempRoot,
+        'BUILD.bazel',
+        'flutter_application(name = "mine", main = "lib/main.dart")\n',
+      );
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final int code = await runInit(
+        <String>['--cwd=${tempRoot.path}', '--no-gazelle'],
+        out: out,
+        err: err,
+      );
+      expect(code, 0, reason: err.toString());
+      expect(out.toString(), contains('flutter_web_app('));
+      expect(out.toString(), isNot(contains('flutter_application(')));
     },
   );
 

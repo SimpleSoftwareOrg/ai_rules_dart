@@ -30,8 +30,10 @@ void main() {
         key: key,
         root: 'bin',
         outputs: ['kmod'],
+        envRecord: null,
+        texts: null,
       );
-      expect(merged.extract(request, into: dir.path), isTrue);
+      expect(merged.extract(request, inputs: {}, into: dir.path), isTrue);
       expect(File('${dir.path}/bin/kmod/a').readAsBytesSync(), [1, 2]);
     }
     expect(
@@ -48,7 +50,12 @@ void main() {
       key: 'a' * 64,
       root: 'bin',
       outputs: ['kmod'],
+      envRecord: null,
+      texts: null,
     );
-    expect(PrebuiltPack.open(out).extract(request, into: dir.path), isFalse);
+    expect(
+      PrebuiltPack.open(out).extract(request, inputs: {}, into: dir.path),
+      isFalse,
+    );
   });
 }

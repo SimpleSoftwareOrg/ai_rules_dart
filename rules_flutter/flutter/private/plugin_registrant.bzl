@@ -5,6 +5,7 @@ at application startup, and native registrant source files for method channel
 plugins (pluginClass) on desktop platforms.
 """
 
+load("//flutter/private:constants.bzl", "GENERATED_DART_VERSION")
 load(
     "//flutter/private:plugin_federation.bzl",
     "collect_legacy_dart_plugins",
@@ -16,7 +17,7 @@ visibility(["//flutter/..."])
 
 def _render_plugin_registrant(dart_plugins):
     """Renders the `_PluginRegistrant` Dart source for collected entries."""
-    lines = ["// GENERATED — do not edit.", "// ignore_for_file: depend_on_referenced_packages"]
+    lines = [GENERATED_DART_VERSION, "// GENERATED — do not edit.", "// ignore_for_file: depend_on_referenced_packages"]
     lines += ["import 'package:%s/%s';" % (p.package, p.dart_file_name) for p in dart_plugins]
     lines += ["", "@pragma('vm:entry-point')", "class _PluginRegistrant {"]
     lines += ["  @pragma('vm:entry-point')", "  static void register() {"]

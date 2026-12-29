@@ -74,6 +74,20 @@ const Map<String, List<String>> apiEditVariants = {
     "import 'leaf.dart';\ntypedef Fn = Leaf Function(Leaf);\nFn? fn;\n",
     "import 'leaf.dart';\ntypedef Fn = Leaf? Function(Leaf);\nFn? fn;\n",
   ],
+  // What the constants of valued.dart are worth depends on whether a K is an I,
+  // which nothing says but the initializers of the fields.
+  'valued_type.dart': [
+    'class I {}\nclass K implements I {}\n',
+    'class I {}\nclass K {}\n',
+  ],
+  'valued_class.dart': [
+    "import 'valued_type.dart';\nclass Valued {\n  final Object i = const <K>[] as List<I>;\n  const Valued();\n}\nclass Sub extends Valued {\n  const Sub();\n}\n",
+    "import 'valued_type.dart';\nclass Valued {\n  final Object i = const <I>[] as List<K>;\n  const Valued();\n}\nclass Sub extends Valued {\n  const Sub();\n}\n",
+    'class Valued {\n  const Valued();\n}\nclass Sub extends Valued {\n  const Sub();\n}\n',
+  ],
+  'valued.dart': [
+    "import 'valued_class.dart';\nconst Object made = Sub();\nconst Object valued = made;\n",
+  ],
   'clash.dart': [
     "import 'base.dart';\nclass Clash extends Base {}\n",
     "import 'base.dart';\nclass Clash extends Base {}\nint Clash() => 1;\n",
@@ -128,6 +142,15 @@ const Map<String, List<String>> userEditVariants = {
     "import 's_barrel.dart';\nint barrelUse(Base x) => x.e + a;\n",
     "import 's_barrel.dart';\nimport 's_own.dart';\nint barrelUse() => own() + a;\n",
   ],
+  's_valued.dart': [
+    "import 'package:dep/valued.dart';\nconst values = {valued: 1, valued: 2};\n",
+    "import 's_valued_own.dart';\nconst values = {ownValued: 1, ownValued: 2};\n",
+  ],
+  's_valued_own.dart': [
+    "import 'package:dep/valued_type.dart';\nclass Own {\n  final Object i = const <K>[] as List<I>;\n  const Own();\n}\nconst Object ownValued = Own();\n",
+    "import 'package:dep/valued_type.dart';\nclass Own {\n  final Object i = const <I>[] as List<K>;\n  const Own();\n}\nconst Object ownValued = Own();\n",
+    'class Own {\n  const Own();\n}\nconst Object ownValued = Own();\n',
+  ],
   's_own.dart': ['int own() => 1;\n', 'int own() => 1;\nint a = 2;\n'],
   's_lib.dart': [
     "import 'package:dep/leaf.dart';\npart 's_part.dart';\nint _hidden() => 1;\nint lib(Leaf l) => l.m();\n",
@@ -167,3 +190,132 @@ const Map<String, List<String>> userEditVariants = {
     "import 'package:dep/mix.dart';\nclass Ap2 extends App {\n  int x() => 2;\n}\n",
   ],
 };
+
+/// A declaration and the constant it is used in.
+typedef ConstantShape = ({String declaration, String expression});
+
+/// The places a constant's value may be written in, those of language 3.13
+/// among them: `@` stands for an expression that throws or not, and `#` for
+/// the type argument that decides it.
+const List<ConstantShape> constantShapes = [
+  (declaration: 'class const P() { final Object o = @; }', expression: 'P()'),
+  (
+    declaration: 'class const P.named() { final Object n = 1, o = @; }',
+    expression: 'P.named()',
+  ),
+  (
+    declaration:
+        'class /* of */ const P<T>([final int n = 0]) {\n'
+        '  this : assert(n == 0);\n'
+        '  final List<Object> o = @;\n'
+        '}',
+    expression: 'P<int>()',
+  ),
+  (
+    declaration:
+        'abstract class const B() { final Object o = @; }\n'
+        'class const P() extends B;',
+    expression: 'P()',
+  ),
+  (declaration: 'class const P() { final o = @; }', expression: 'P()'),
+  (
+    declaration:
+        'class const P([Object p = const <#>[]]) {\n'
+        '  this : assert(p is List<K>);\n'
+        '}',
+    expression: 'P()',
+  ),
+  (
+    declaration: 'class const P() { final Object o; this : o = @; }',
+    expression: 'P()',
+  ),
+  (
+    declaration: 'class P { const new(); final Object o = @; }',
+    expression: 'P()',
+  ),
+  (
+    declaration: 'class P { const P(); final Object o = @; }',
+    expression: 'P()',
+  ),
+  (declaration: 'enum const P() { a; final Object o = @; }', expression: 'P.a'),
+  (
+    declaration: 'extension type const P(Object o) { const P.n() : o = @; }',
+    expression: 'P.n()',
+  ),
+];
+
+/// A library of [shape], whose constant throws when [type] is `I` and does
+/// not when it is `K`.
+String constantLibrary(ConstantShape shape, String type) =>
+    '// @dart=3.13\n'
+    'class I {}\n'
+    'class K {}\n'
+    '${shape.declaration.replaceAll('@', '(const <K>[] as List<#>)').replaceAll('#', type)}\n';
+
+/// The files whose findings an edit of [shape]'s constant changes: those of
+/// [constantUsers], or for a value of an enum, which is reported where it is
+/// declared, that one.
+Iterable<String> constantReports(ConstantShape shape) =>
+    shape.declaration.startsWith('enum')
+    ? const ['c.dart']
+    : constantUsers(shape).keys;
+
+/// Matches an error the analyzer reports in [file].
+RegExp errorIn(String file) =>
+    RegExp('error - .*\\b${RegExp.escape(file)}:.*const_eval_throws_exception');
+
+/// Three libraries that each use the constant of [shape], in `c.dart`.
+Map<String, String> constantUsers(ConstantShape shape) => {
+  for (final user in ['a', 'd', 'e'])
+    '$user.dart':
+        "import 'c.dart';\nconst Object $user = ${shape.expression};\n",
+};
+
+/// [files] and two copies of each library among them.
+///
+/// The analyzer keeps what it works out of a dependency, such as the value of
+/// a constant, so only the first library that uses it asks for all of what it
+/// is made from. An error in what the others ask for shows with several only.
+Map<String, String> severalUsers(Map<String, String> files) => {
+  for (final MapEntry(key: name, value: text) in files.entries) ...{
+    name: text,
+    if (!text.contains(RegExp('^part ', multiLine: true)))
+      for (final n in [2, 3]) name.replaceFirst('.dart', '_$n.dart'): text,
+  },
+};
+
+/// Classes `C` with a constant `C()` that fails, whose finding for another
+/// file is at the offset the failing `[const <int>[]].length` has in theirs.
+const misplacedClasses = [
+  'class C { const C(); final Object o = [const <int>[]].length; }',
+  'class const C() { final Object o = [const <int>[]].length; }',
+  '''
+class C { const C._(Object o); const C() : this._(const [const <int>[]].length); }''',
+];
+
+/// A library with [declaration], one of [misplacedClasses], [below] blank
+/// lines from the top, and `user.dart`, which makes a `C()`.
+///
+/// With nothing above the class, the offset of what fails is on a line of the
+/// user with an `// ignore:`, and the two pass.
+Map<String, String> misplacedConstant(
+  String declaration, {
+  required int below,
+}) {
+  const code = 'const_eval_property_access';
+  String library(int below) =>
+      '// @dart=3.13\n'
+      '// ignore_for_file: $code\n'
+      '// ignore_for_file: const_constructor_with_field_initialized_by_non_const\n'
+      '// ignore_for_file: invalid_constant\n'
+      '${'\n' * below}$declaration\n';
+  final int place = library(0).indexOf('[const');
+  final user = StringBuffer("import 'c.dart';\nconst c = C();\n");
+  while (user.length < place - 20) {
+    user.write('//\n');
+  }
+  user
+    ..write('int a = 1; // ignore: $code\n')
+    ..write('//\n' * 100);
+  return {'c.dart': library(below), 'user.dart': '$user'};
+}

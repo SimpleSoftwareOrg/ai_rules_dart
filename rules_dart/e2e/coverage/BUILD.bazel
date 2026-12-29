@@ -29,6 +29,15 @@ dart_test(
     deps = [":coverage_fixture"],
 )
 
+# The only measured library of this test has no line that can run: it passes with an
+# empty coverage file and says so (`e2e.yaml`).
+dart_test(
+    name = "constants_only_test",
+    size = "small",
+    main = "test/constants_only_test.dart",
+    deps = ["//constants_only"],
+)
+
 # The checker's logic, shared by the binaries and the test below.
 dart_library(
     name = "lcov_check_lib",

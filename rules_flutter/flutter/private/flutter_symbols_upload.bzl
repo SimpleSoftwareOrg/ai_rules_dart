@@ -2,6 +2,9 @@
 
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter/private:apple_symbols.bzl", "AppleSymbolsInfo", "dedup_apple_symbols", "symbols_aspect")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
+load("//flutter/private:debug_guard.bzl", "device_debug_refusal", "ship_refusal")
+load("//flutter/private:flutter_bundle_info.bzl", "apple_flutter_bundle_aspect", "flutter_app_mode")
 
 visibility(["//flutter/..."])
 
@@ -57,7 +60,15 @@ def _flutter_symbols_upload_impl(ctx):
             "target_label": str(ctx.label),
             "app_label": str(app_target.label),
             "service": ctx.attr.service,
+            # lint-allow: flutter-build-mode the text of a message
             "compilation_mode": ctx.var.get("COMPILATION_MODE", ""),
+            "refusal": device_debug_refusal(app_target) or ship_refusal(
+                ctx.label,
+                app_target.label,
+                flutter_app_mode(app_target),
+                ctx.attr._build_mode[BuildModeInfo],
+                only_unasked = True,
+            ),
             "tool": runfiles_path(ctx.executable.tool, ws),
             "config": runfiles_path(ctx.file.config, ws) if ctx.file.config else "",
             "dsyms": [runfiles_path(f, ws) for f in dsym_files],
@@ -95,7 +106,7 @@ flutter_symbols_upload = rule(
     attrs = {
         "app": attr.label(
             mandatory = True,
-            aspects = [symbols_aspect],
+            aspects = [symbols_aspect, apple_flutter_bundle_aspect],
             doc = (
                 "The `flutter_ios_app` or `ios_application` target whose `.dSYM` bundles " +
                 "(`dsyms` output group) and Dart symbol files (`debug_info` / " +
@@ -133,7 +144,7 @@ flutter_symbols_upload = rule(
             cfg = "exec",
             doc = "Host launcher binary resolving runfiles and invoking `tool`.",
         ),
-    },
+    } | BUILD_MODE_ATTR,
     doc = (
         "Creates a runnable `bazel run` target that collects an iOS app's `.dSYM` bundles " +
         "(`--apple_generate_dsym`) and optional Dart symbol files (`split_debug_info = True` / " +
@@ -141,6 +152,6 @@ flutter_symbols_upload = rule(
         "Run with `bazel run -c opt --apple_generate_dsym //:<name>` (or pass `-- --dry-run` " +
         "to print the command and every path without uploading). Authentication tokens are never " +
         "read from `BUILD` files or build actions; they are inherited from the runtime " +
-        "environment when `bazel run` executes."
+        "environment when `bazel run` executes. A debug app is refused when the command runs."
     ),
 )

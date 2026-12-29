@@ -110,12 +110,92 @@ class Check(unittest.TestCase):
         self.assertEqual(problems[0]["rules"], ["unsharded p95 200.0s is over 120s; give it a shard_count"])
         self.assertIn("no test.log on the runner", problems[0]["log"])
 
+    def aborted(self, label, reason="ANALYSIS_FAILURE", description="", key="configuredLabel"):
+        body = {"reason": reason}
+        if description:
+            body["description"] = description
+        ident = {key: {"label": label}}
+        if key == "configuredLabel":
+            ident[key]["configuration"] = {"id": "cfg"}
+        self.events.append({"id": ident, "aborted": body})
+
     def test_timing_only_when_asked(self):
         self.summary("//a:slow")
         self.timeout("//a:slow", 60)
         self.result("//a:slow", took=50)
         self.assertEqual(self.check()[0], 0)
         self.assertEqual(self.check("--timing")[0], 1)
+
+    def test_analysis_failure_beside_passing_tests(self):
+        self.summary("//a:ok")
+        self.timeout("//a:ok", 60)
+        self.result("//a:ok", took=1)
+        self.aborted("//a:bad", key="targetConfigured")
+        self.aborted("//a:bad", description="\x1b[31mError in fail:\x1b[0m\n" + "line\n" * 300 + "boom\n")
+        self.aborted("//a:bad", description="", key="targetConfigured")
+        code, out, problems = self.check("--timing")
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: //a:bad: failed: ANALYSIS_FAILURE", out)
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0]["label"], "//a:bad")
+        self.assertEqual(problems[0]["rules"], ["failed: ANALYSIS_FAILURE"])
+        self.assertEqual(problems[0]["run"], "analysis")
+        self.assertNotIn("\x1b", problems[0]["log"])
+        self.assertTrue(problems[0]["log"].endswith("boom\n"))
+        self.assertEqual(problems[0]["log"].count("\n"), flake_sweep_check.LOG_LINES)
+
+    def test_analysis_failure_without_test_summaries_still_reports(self):
+        self.aborted("//a:bad", reason="LOADING_FAILURE")
+        code, out, problems = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("no test summaries", out)
+        self.assertIn("ERROR: //a:bad: failed: LOADING_FAILURE", out)
+        self.assertEqual(problems, [{
+            "label": "//a:bad",
+            "rules": ["failed: LOADING_FAILURE"],
+            "run": "analysis",
+            "log": "(no error description in the build events)",
+        }])
+
+    def expected(self, label, **completed):
+        """A test as Bazel 9.3.0 writes it: configured with a size, then completed, or aborted without a reason."""
+        self.events.append({"id": {"targetConfigured": {"label": label}},
+                            "configured": {"targetKind": "dart_test rule", "testSize": "SMALL"}})
+        self.events.append({"id": {"targetCompleted": {"label": label}},
+                            **({"completed": completed} if completed else {"aborted": {}})})
+
+    def test_names_the_tests_that_were_not_built_beside_other_findings(self):
+        self.expected("//a:flaky", success=True)
+        self.summary("//a:flaky", status="FLAKY")
+        self.expected("//a:broken", failureDetail={"message": "worker spawn failed for DartKernel"})
+        self.expected("//a:stopped")
+        self.expected("//a:left_out_by_a_tag", success=True)
+        code, out, problems = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn("ERROR: //a:broken: no result: the test was not built", out)
+        self.assertEqual({p["label"]: p["rules"] for p in problems}, {
+            "//a:flaky": ["FLAKY"],
+            "//a:broken": ["no result: the test was not built"],
+            "//a:stopped": ["no result: the test was not built"],
+        })
+        self.assertEqual({p["label"]: p["log"] for p in problems}["//a:broken"], "worker spawn failed for DartKernel")
+
+    def test_names_the_only_test_when_it_was_not_built(self):
+        self.expected("//a:broken")
+        code, _, problems = self.check()
+        self.assertEqual(code, 1)
+        self.assertEqual([p["label"] for p in problems], ["//a:broken"])
+
+    def test_a_test_for_another_system_is_skipped(self):
+        self.summary("//a:ok")
+        self.expected("//a:mac")
+        self.events[-1]["aborted"] = {"reason": "SKIPPED", "description": "Target //a:mac build was skipped."}
+        self.assertEqual(self.check()[0], 0)
+
+    def test_no_result_is_only_for_tests(self):
+        self.summary("//a:ok")
+        self.events.append({"id": {"targetCompleted": {"label": "//a:library"}}, "completed": {}})
+        self.assertEqual(self.check()[0], 0)
 
 
 if __name__ == "__main__":

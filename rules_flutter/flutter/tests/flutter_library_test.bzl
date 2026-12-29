@@ -91,7 +91,43 @@ _package_pubspec_test = analysistest.make(
     attrs = {"expected": attr.string_list()},
 )
 
+def _package_owners_impl(ctx):
+    env = analysistest.begin(ctx)
+    info = analysistest.target_under_test(env)[DartInfo]
+    records = [r for r in info.transitive_packages.to_list() if r.package_name == "part_fixture"]
+    asserts.equals(env, ctx.attr.records, len(records))
+
+    # `closure_facts.bzl` calls a closure clean when both lists are as long.
+    keys = [k for k in info.closure_facts.owner_keys.to_list() if "part_fixture" in k]
+    owners = [o for k, o in info.closure_facts.owners.to_list() if "part_fixture" in k]
+    asserts.equals(env, 2, len(keys), "one name and one root")
+    asserts.equals(env, ctx.attr.owners, len(owners))
+    names = [f.basename for f in info.transitive_srcs.to_list()]
+    asserts.equals(env, ["base.dart", "main.dart"], sorted(names))
+    return analysistest.end(env)
+
+_package_owners_test = analysistest.make(
+    _package_owners_impl,
+    attrs = {"owners": attr.int(), "records": attr.int()},
+)
+
+def _package_part_refused_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.expect_failure(env, ctx.attr.expected)
+    return analysistest.end(env)
+
+_package_part_refused_test = analysistest.make(
+    _package_part_refused_impl,
+    expect_failure = True,
+    attrs = {"expected": attr.string()},
+)
+
 def flutter_library_test_suite(name):
+    """Tests of `flutter_library`.
+
+    Args:
+        name: The test suite name.
+    """
     small_unittest_suite(name, _t0_test, _t1_test, _t2_test, _t3_test, _t4_test, _t5_test, _t6_test)
 
     # The package's own `pubspec.yaml` is a package file, listed or not, once.
@@ -113,3 +149,27 @@ def flutter_library_test_suite(name):
         expected = [],
         size = "small",
     )
+
+    # A `package_part` leaves its package one owner; a plain dependency on a
+    # target of the same package makes it a split package with two.
+    fixture = "//flutter/tests/package_part_fixture:"
+    for target, owners in {"main": 2, "two_owners": 4}.items():
+        _package_owners_test(
+            name = "%s_package_part_%s" % (name, target),
+            target_under_test = fixture + target,
+            owners = owners,
+            records = 1,
+            size = "small",
+        )
+    for target, expected in {
+        "another_bazel_package": "is in another Bazel package",
+        "another_version": "states another package record",
+        "lists_a_file_twice": "lists `flutter/tests/package_part_fixture/lib/base.dart` too",
+        "not_a_dependency": "is not in `deps`",
+    }.items():
+        _package_part_refused_test(
+            name = "%s_package_part_%s" % (name, target),
+            target_under_test = fixture + target,
+            expected = expected,
+            size = "small",
+        )

@@ -20,7 +20,7 @@ commands:
     min_tests_executed: 1
   - name: linux_app
     os: [linux]
-    run: bazel build //:linux
+    run: bazel build -c opt //:linux
   # A Mac cross-compiles the Linux app with the hermetic LLVM toolchain, in debug mode only:
   # gen_snapshot writes AOT code for the host OS alone, so the release build stays on Linux.
   - name: linux_app_from_macos

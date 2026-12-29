@@ -29,16 +29,17 @@ load("//flutter/private:starlark_literal.bzl", "starlark_string_literal")
 
 visibility(["//flutter/..."])
 
-def scc_flutter_test_package_bzl_content(ctx = None):
+def scc_flutter_test_package_bzl_content(ctx = None, suite_host = False):
     """Returns the `flutter_test_package.bzl` content for a `test` SCC member.
 
     Args:
         ctx: The repository or module context, forwarded to pick the runner providers' `.bzl`.
+        suite_host: Whether `@rules_dart` supports `suite_host` on `dart_test_package`.
 
     Returns:
         The Starlark source string.
     """
-    return make_flutter_test_package_bzl_content(forward_flutter_providers = True, ctx = ctx)
+    return make_flutter_test_package_bzl_content(forward_flutter_providers = True, ctx = ctx, suite_host = suite_host)
 
 def _dedupe_labels(labels):
     """Deduplicates a label list while preserving order."""
@@ -213,7 +214,7 @@ def _apple_ios_privacy_bundles(apple):
         return apple.ios_privacy_bundles
     return {}
 
-def _render_dart_member_content(package_name, language_version, version, plugin, assets = None):
+def _render_dart_member_content(package_name, language_version, version, plugin, assets = None, suite_host = False):
     """Renders the `dart_package_member` block (and `test` runner when needed).
 
     The member's `data` holds the files its pubspec names (`assets`), as a
@@ -226,6 +227,7 @@ def _render_dart_member_content(package_name, language_version, version, plugin,
     if assets and assets.data_patterns:
         base = package_files if package_files != None else ["pubspec.yaml", "LICENSE*"]
         package_files = base + [p for p in assets.data_patterns if p not in base]
+    extra = {"suite_host": True} if suite_host and package_name == "test" else {}
     if package_files != None:
         content = make_dart_package_member_build_content(
             package_name,
@@ -235,6 +237,7 @@ def _render_dart_member_content(package_name, language_version, version, plugin,
             hook_error = hook_error,
             link_hook = link_hook,
             package_files = package_files,
+            **extra
         )
     else:
         content = make_dart_package_member_build_content(
@@ -244,16 +247,29 @@ def _render_dart_member_content(package_name, language_version, version, plugin,
             version = version,
             hook_error = hook_error,
             link_hook = link_hook,
+            **extra
         )
     if package_name != "test":
         return content
-    patched = content.replace(
-        '    "dart_test_package",\n',
-        "",
-    ).replace(
-        'dart_test_package(\n    name = "test",\n    library = "//:merged",',
-        'flutter_test_package(\n    name = "test",\n    library = "//:_test_member",',
-    )
+    old_block = 'dart_test_package(\n    name = "test",\n    library = "//:merged",'
+    if suite_host:
+        head, _, tail = content.partition(old_block)
+        new_tail = tail.replace(
+            '    visibility = ["//visibility:public"],\n)',
+            '    visibility = ["//visibility:private"],\n)\n\n' +
+            'flutter_test_package(\n    name = "test",\n    library = "//:_test_member",\n' +
+            '    runner = ":_test_runner_pkg",\n    visibility = ["//visibility:public"],\n)',
+            1,
+        )
+        patched = head + 'dart_test_package(\n    name = "_test_runner_pkg",\n    library = "//:merged",' + new_tail
+    else:
+        patched = content.replace(
+            '    "dart_test_package",\n',
+            "",
+        ).replace(
+            old_block,
+            'flutter_test_package(\n    name = "test",\n    library = "//:_test_member",',
+        )
     return 'load(":flutter_test_package.bzl", "flutter_test_package")\n' + patched
 
 def _member_extra_targets(
@@ -328,7 +344,8 @@ def make_scc_member_build_content(
         plugin = None,
         assets = None,
         apple = None,
-        desktop = None):
+        desktop = None,
+        suite_host = False):
     """Generates the BUILD.bazel content for one member of an SCC spoke.
 
     Args:
@@ -339,6 +356,7 @@ def make_scc_member_build_content(
         assets: Optional asset inputs struct.
         apple: Optional Apple sources detection struct.
         desktop: Optional desktop plugin detection struct.
+        suite_host: Whether `@rules_dart` supports `suite_host` on `dart_test_package`.
 
     Returns:
         The content string for the member BUILD.bazel file.
@@ -378,7 +396,7 @@ def make_scc_member_build_content(
         windows_unsupported,
     )
 
-    dart_content = _render_dart_member_content(package_name, language_version, version, plugin, assets)
+    dart_content = _render_dart_member_content(package_name, language_version, version, plugin, assets, suite_host = suite_host)
     dart_loads, dart_body = _split_loads_and_body(dart_content)
     extra_loads, _ = _split_loads_and_body(plugin_extra_loads(
         macos_srcs,
@@ -471,7 +489,7 @@ def _strip_overlay_info_srcs(tail):
         return tail
     return scope[:idx] + "    srcs = [],\n" + scope[close + len("),\n"):] + rest
 
-def adapt_scc_member_overlay_content(package_name, language_version, version, plugin, overlay_content):
+def adapt_scc_member_overlay_content(package_name, language_version, version, plugin, overlay_content, suite_host = False):
     """Adapts a package's top-level `BUILD.bazel.tpl` overlay for an SCC member.
 
     Args:
@@ -480,12 +498,13 @@ def adapt_scc_member_overlay_content(package_name, language_version, version, pl
         version: Package version string.
         plugin: Optional hook metadata struct.
         overlay_content: Substituted top-level overlay BUILD content.
+        suite_host: As for `make_scc_member_build_content`; the same value as `flutter_test_package.bzl` was written with.
 
     Returns:
         Combined member BUILD.bazel content defining `<package_name>` as a
         `dart_package_member` and `_flutter_info` from the overlay's target.
     """
-    dart_content = _render_dart_member_content(package_name, language_version, version, plugin)
+    dart_content = _render_dart_member_content(package_name, language_version, version, plugin, suite_host = suite_host)
     dart_loads, dart_body = _split_loads_and_body(dart_content)
     rewritten = overlay_content.replace(
         '"//:',

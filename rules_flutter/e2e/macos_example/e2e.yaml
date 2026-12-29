@@ -29,7 +29,7 @@ commands:
     min_tests_executed: 1
   - name: app_symbols fails in an action when split_debug_info is off
     os: [macos]
-    run: bazel build //:app_symbols
+    run: bazel build -c opt //:app_symbols
     expect:
       non_zero: true
       output_contains: 'set split_debug_info = True on :app_flutter'
@@ -43,9 +43,22 @@ commands:
   # sqlite3's, signed, and launched it calls both.
   - name: a macOS app with build hooks runs
     os: [macos]
-    run: bazel test //:verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+    run: bazel test -c opt //:verify_macos_hooks_app_test --test_env=EXPECTED_MODE=release --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
     min_tests_executed: 1
   - name: obfuscated macOS release stack trace decodes with app_release_symbols
     os: [macos]
     run: bazel test //:verify_macos_release_stack_trace_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
     min_tests_executed: 1
+  # Last, for it writes the app into this folder.
+  - name: bazel run copies the debug app to the folder of flutter build
+    os: [macos]
+    run: bazel run -c dbg //:export_macos
+    expect:
+      exit_code: 0
+      output_contains: build/macos/Build/Products/Debug/
+  - name: bazel run copies the release app to the folder of flutter build
+    os: [macos]
+    run: bazel run -c opt //:export_macos
+    expect:
+      exit_code: 0
+      output_contains: build/macos/Build/Products/Release/

@@ -1,0 +1,81 @@
+load("@rules_dart//dart:defs.bzl", "dart_test")
+load("//flutter:defs.bzl", "flutter_desktop_export", "flutter_dist")
+load("//flutter:ios.bzl", "flutter_symbols_upload")
+load("//flutter:macos.bzl", "flutter_macos_notarize")
+load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load(":start.bzl", "fake_app", "started_tools")
+
+# One target of every rule that `bazel run` starts, each named after its rule.
+fake_app(
+    name = "app",
+    testonly = True,
+    src = "start.bzl",
+    tags = ["manual"],
+)
+
+flutter_desktop_export(
+    name = "flutter_desktop_export",
+    testonly = True,
+    app = ":app",
+    tags = ["manual"],
+)
+
+flutter_dist(
+    name = "flutter_dist",
+    testonly = True,
+    app_name = "fake",
+    outputs = {"app": ":app"},
+    tags = ["manual"],
+)
+
+flutter_macos_notarize(
+    name = "flutter_macos_notarize",
+    testonly = True,
+    app = ":app",
+    tags = ["manual"],
+)
+
+flutter_symbols_upload(
+    name = "flutter_symbols_upload",
+    testonly = True,
+    app = ":app",
+    service = "custom",
+    tags = ["manual"],
+    tool = "//flutter/private/tools:symbols_upload",
+)
+
+started_tools(
+    name = "tools",
+    testonly = True,
+    tags = ["manual"],
+    tools = [
+        ":flutter_desktop_export",
+        ":flutter_dist",
+        ":flutter_macos_notarize",
+        ":flutter_symbols_upload",
+    ],
+)
+
+dart_test(
+    name = "start_test",
+    size = "small",
+    data = [
+        ":tools",
+        "//docs:api/README.md",
+        # The rules above hold these in hidden attributes. A change of one, or of a file that it imports, has to run this test.
+        "//flutter/private/tools:desktop_export",
+        "//flutter/private/tools:flutter_dist",
+        "//flutter/private/tools:macos_notarize",
+        "//flutter/private/tools:symbols_upload",
+    ],
+    env = {
+        "RULES": "$(rlocationpath //docs:api/README.md)",
+        "TOOLS": "$(rlocationpath :tools)",
+    },
+    main = "start_test.dart",
+    target_compatible_with = HOST_COMPATIBLE,
+    deps = [
+        "@rules_dart//dart/runfiles",
+        "@tool_deps//:test",
+    ],
+)

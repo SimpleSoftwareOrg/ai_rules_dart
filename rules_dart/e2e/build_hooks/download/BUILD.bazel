@@ -3,7 +3,7 @@ load("@rules_dart//dart:defs.bzl", "dart_binary")
 exports_files(["pubspec.lock"])
 
 # sqlite3 in its default mode: its hook downloads a prebuilt library. The hook
-# action has no network, so the build fails and names the package and both
+# action has no network (on Windows, a proxy that refuses), so the build fails and names the package and both
 # ways out. Built only by `e2e.yaml`'s `download_refused`.
 dart_binary(
     name = "refused",
@@ -13,7 +13,7 @@ dart_binary(
 )
 
 # The same with `hook_network = ["sqlite3"]` on the hub: that one action may
-# download. Manual: it needs the network.
+# download. Manual: it needs the network. `e2e.yaml` builds it on Windows only.
 dart_binary(
     name = "allowed",
     main = "main.dart",

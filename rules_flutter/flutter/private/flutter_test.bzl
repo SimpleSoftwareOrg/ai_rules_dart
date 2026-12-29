@@ -104,6 +104,7 @@ load(
 )
 load(
     "//flutter/private:flutter_test_common.bzl",
+    _FlutterTestSuiteInfo = "FlutterTestSuiteInfo",
     _can_bootstrap = "can_bootstrap",
     _find_test_config = "find_test_config",
     _flutter_test_bootstrap_action = "flutter_test_bootstrap_action",
@@ -215,6 +216,9 @@ def _flutter_test_sources(ctx, closure):
         staged_comparator = staged_comparator,
         packages = packages,
         closure = closure,
+        test_import = test_import,
+        main_in_library = entry_point != None,
+        test_config = test_config,
     )
 
 def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
@@ -231,7 +235,7 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     # `flutter test` does not take either). Only the entry module reads them; the closure's modules
     # stay the ones every test and app shares.
     version_defines = app_version_outputs(ctx, flutter_sdk_info, app_version(ctx), defines = True).defines
-    base_dill, part = compile_flutter_modular_test_kernel(
+    base_dill, part, whole_kernel_dill = compile_flutter_modular_test_kernel(
         ctx,
         flutter_sdk_info,
         modular_tools,
@@ -245,8 +249,10 @@ def _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets):
     )
     return struct(
         kernel_dill = kernel_dill,
+        whole_kernel_dill = whole_kernel_dill,
         base_dill = base_dill,
         part = part,
+        version_defines = version_defines,
     )
 
 _NO_TEST_ASSETS = Label("//flutter/private:no_test_assets")
@@ -433,9 +439,10 @@ def _flutter_test_run(ctx, artifacts, native_assets, sources):
         runfiles = runner.runfiles,
         env = runner.env,
         library_tags = library_tags,
+        dart_test_yaml = dart_test_yaml,
     )
 
-def _flutter_test_providers(ctx, sources, artifacts, runner):
+def _flutter_test_providers(ctx, sources, artifacts, runner, native_assets):
     instrumented_files_info = coverage_common.instrumented_files_info(
         ctx,
         source_attributes = ["srcs", "main"],
@@ -463,6 +470,54 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
             executable = runner.executable,
             files = depset([runner.executable] + generated_dart_srcs),
             runfiles = runner.runfiles,
+        ),
+        _FlutterTestSuiteInfo(
+            test_import = sources.test_import,
+            main_in_library = sources.main_in_library,
+            main_file = ctx.file.main,
+            srcs = depset(transitive = [s[DefaultInfo].files for s in ctx.attr.srcs]),
+            test_config_file = sources.test_config,
+            dep_infos = tuple([
+                dep[FlutterKernelModuleInfo]
+                for dep in module_deps_of(ctx)
+                if FlutterKernelModuleInfo in dep
+            ]),
+            transitive_packages = depset(transitive = [
+                dep[DartInfo].transitive_packages
+                for dep in module_deps_of(ctx)
+                if DartInfo in dep
+            ]),
+            language_version = ctx.attr.language_version,
+            has_flutter_test = sources.staged_comparator != None,
+            snapshot_dir = artifacts.snapshot_dir,
+            flutter_assets = artifacts.flutter_assets,
+            pubspec = ctx.file.pubspec,
+            pubspec_srcs = depset(transitive = [s[DefaultInfo].files for s in ctx.attr.pubspec_srcs]),
+            asset_transformers = tuple(sorted([(str(k.label), v) for k, v in ctx.attr.asset_transformers.items()])),
+            build_name = ctx.attr.build_name,
+            build_number = ctx.attr.build_number,
+            version_defines = artifacts.version_defines,
+            project_dir = _project_dir(ctx),
+            enable_impeller = ctx.attr.enable_impeller,
+            defines = tuple(ctx.attr.defines),
+            track_widget_creation = ctx.attr.tracked,
+            env = ctx.attr.env,
+            env_inherit = tuple(getattr(ctx.attr, "env_inherit", [])),
+            include_tags = tuple(ctx.attr.include_tags),
+            exclude_tags = tuple(ctx.attr.exclude_tags),
+            dart_test_yaml = ctx.attr.dart_test_yaml,
+            dart_test_yaml_file = ctx.file.dart_test_yaml_file,
+            dart_test_yaml_json = runner.dart_test_yaml,
+            library_tags = runner.library_tags,
+            has_code_assets = native_assets.any,
+            args = tuple(getattr(ctx.attr, "args", [])),
+            shard_count = getattr(ctx.attr, "shard_count", 1),
+            data_runfiles = ctx.runfiles(
+                files = [ctx.file.pubspec] if ctx.file.pubspec else [],
+                transitive_files = depset(transitive = [d[DefaultInfo].files for d in ctx.attr.data]),
+            ).merge_all([d[DefaultInfo].default_runfiles for d in ctx.attr.data]),
+            package_name = ctx.attr.package_name,
+            lib_root = sources.lib_root,
         ),
         runner.env,
         instrumented_files_info,
@@ -503,20 +558,21 @@ def _flutter_test_providers(ctx, sources, artifacts, runner):
             package_srcs = ctx.files.srcs,
         ),
         # The test's own build products, for `flutter_prebuilt_test` to run
-        # without compiling: `test_kernel` is exactly the test `.dill`,
+        # without compiling: `test_kernel` is always a whole test `.dill`
+        # (linked without any shared part; when the test itself uses a part, a
+        # second link action produces it only when this group is requested),
         # `test_base_kernel` the base dill it links against at run time
         # (empty when the kernel was compiled whole-program),
-        # `test_part` the shared part symlink or empty file it links against
-        # (empty when no shared part is used),
-        # `test_assets` its `flutter_assets/` tree, and `test_library_tags`
-        # the entrypoint's `@Tags` as a `{"tags": [...]}` JSON file, for
-        # `flutter_prebuilt_test`'s `library_tags`. A `filegroup` with
-        # `output_group` on one of these feeds the matching
+        # `test_part` always empty (kept so `flutter_prebuilt_test(part = [...])`
+        # targets keep working), `test_assets` its `flutter_assets/` tree, and
+        # `test_library_tags` the entrypoint's `@Tags` as a `{"tags": [...]}`
+        # JSON file, for `flutter_prebuilt_test`'s `library_tags`. A `filegroup`
+        # with `output_group` on one of these feeds the matching
         # `flutter_prebuilt_test` attr.
         OutputGroupInfo(
-            test_kernel = depset([artifacts.kernel_dill]),
+            test_kernel = depset([artifacts.whole_kernel_dill]),
             test_base_kernel = depset([artifacts.base_dill]) if artifacts.base_dill != None else depset(),
-            test_part = depset([artifacts.part]) if artifacts.part != None else depset(),
+            test_part = depset(),
             test_assets = depset([artifacts.flutter_assets]),
             test_library_tags = depset([runner.library_tags]),
             # The strict-layering check on `main`, `srcs` and every first-party
@@ -537,13 +593,15 @@ def _flutter_test_impl(ctx):
     kernel = _flutter_test_kernel(ctx, flutter_sdk_info, sources, native_assets)
     artifacts = struct(
         kernel_dill = kernel.kernel_dill,
+        whole_kernel_dill = kernel.whole_kernel_dill,
         base_dill = kernel.base_dill,
         part = kernel.part,
+        version_defines = kernel.version_defines,
         snapshot_dir = _test_snapshot_dir(ctx),
         flutter_assets = _flutter_test_assets(ctx, flutter_sdk_info, native_assets),
     )
     runner = _flutter_test_run(ctx, artifacts, native_assets, sources)
-    return _flutter_test_providers(ctx, sources, artifacts, runner)
+    return _flutter_test_providers(ctx, sources, artifacts, runner, native_assets)
 
 # flutter_test takes the compilation attrs plus the asset-bundle attrs: the
 # pubspec says what the test's flutter_assets/ tree holds (Material widgets
@@ -568,24 +626,38 @@ _TEST_ATTRS = {
 _TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT],
-    # The test's own `defines` are the configuration of its `deps`, so every module compiles with them and the
-    # test stays modular.
+    aspects = [LAYERING_CHECK_ASPECT],
     cfg = defines_transition,
 )
 _TEST_ATTRS["track_widget_creation"] = attr.bool(
     doc = "Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. " +
           "With True, the test shares its compiled modules with debug `flutter_application` targets (unless it " +
-          "sets `defines`), and widget error messages name where each widget was created. Default False. " +
-          "Not configurable: a `select()` here fails when the test is declared.",
+          "sets `defines`), and widget error messages name where each widget was created. A test that sets " +
+          "neither True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is off " +
+          "by default. Not configurable: a `select()` here fails when the test is declared.",
     default = False,
 )
+_TEST_ATTRS["tracked"] = attr.bool(
+    doc = "Whether the test tracks widget creation: `track_widget_creation`, or what the flag says where it is " +
+          "unset. Set by the rule; leave it unset.",
+)
+_TEST_ATTRS["tracks_modules"] = attr.bool(
+    doc = "The parameter of the module aspect of `module_deps`, whose modules always track. Leave it unset.",
+    default = True,
+)
 _TEST_ATTRS["module_deps"] = attr.label_list(
-    doc = "Set to `deps` by the rule when `track_widget_creation` is True; leave it unset. The edge a tracked " +
+    doc = "Set to `deps` by the rule when the test tracks widget creation; leave it unset. The edge a tracked " +
           "test's modules compile on: a debug application's, so it shares every module with it.",
-    providers = [DartInfo],
     aspects = [flutter_app_kernel_module_aspect],
     cfg = test_modules_transition,
+)
+_TEST_ATTRS["untracked_module_deps"] = attr.label_list(
+    doc = "Set to `deps` by the rule when the test does not track widget creation; leave it unset. The edge the " +
+          "modules of such a test compile on.",
+    aspects = [flutter_kernel_module_aspect],
+    # The test's own `defines` are the configuration of its modules, so every module compiles with them and the
+    # test stays modular.
+    cfg = defines_transition,
 )
 
 # Standard `data` attr — files made available at test runtime via runfiles.
@@ -648,6 +720,21 @@ _TEST_ATTRS["_test_snapshot"] = attr.label(
     doc = "The //flutter:test_snapshot build setting: run from a core framework " +
           "snapshot on Linux and macOS instead of concatenating base_dill.",
     default = Label("//flutter:test_snapshot"),
+    providers = [BuildSettingInfo],
+)
+
+_TEST_ATTRS["_embed_test_sources"] = attr.label(
+    doc = "The //flutter:embed_test_sources build setting: whether a test's " +
+          "kernel holds the source text of its dependencies.",
+    default = Label("//flutter:embed_test_sources"),
+    providers = [BuildSettingInfo],
+)
+
+_TEST_ATTRS["_flutter_test_part"] = attr.label(
+    doc = "The //flutter:flutter_test_part build setting: whether `flutter_test` " +
+          "splits the shared part of its largest direct (or else inherited) " +
+          "dependency out of each test's linked kernel.",
+    default = Label("//flutter:flutter_test_part"),
     providers = [BuildSettingInfo],
 )
 
@@ -775,14 +862,37 @@ def track_widget_creation_problem(value):
             "modules compile tracked, so a configured value would build a test that is tracked only in part. Use " +
             "two flutter_test targets instead.") % type(value)
 
-def _flutter_test_initializer(name = None, deps = None, track_widget_creation = None, **_kwargs):
+def _flutter_test_deps_impl(_ctx):
+    return []
+
+flutter_test_deps = rule(
+    implementation = _flutter_test_deps_impl,
+    attrs = {"deps": attr.label_list(doc = "The `deps` of the test.")},
+    doc = "The `deps` of one `flutter_test`, where they hold a `select()`: a `select()` takes no other one inside, but " +
+          "it takes this target. The module aspects see through it.",
+)
+
+def _flutter_test_initializer(name = None, deps = None, module_deps = None, track_widget_creation = None, **_kwargs):
     problem = track_widget_creation_problem(track_widget_creation)
     if problem:
         fail("flutter_test %s: %s" % (name, problem))
 
     # A tracked test compiles its modules on `module_deps`, `deps` on the edge of `test_modules_transition`; an
-    # untracked one leaves it empty and compiles them on `deps`, so its closure is configured once.
-    return {"module_deps": deps if track_widget_creation else None}
+    # untracked one on `untracked_module_deps`, configured as `deps`. The other edge stays empty, so that only one
+    # of the two module aspects visits the closure.
+    if track_widget_creation != None:
+        return {
+            "module_deps": deps if track_widget_creation else None,
+            "tracked": track_widget_creation,
+            "untracked_module_deps": None if track_widget_creation else deps,
+        }
+    edge = module_deps or deps or []
+    flag = Label("//flutter/private/settings:tests_track_widget_creation")
+    return {
+        "module_deps": select({flag: edge, "//conditions:default": []}),
+        "tracked": select({flag: True, "//conditions:default": False}),
+        "untracked_module_deps": select({flag: [], "//conditions:default": edge}),
+    }
 
 flutter_test = rule(
     implementation = _flutter_test_impl,

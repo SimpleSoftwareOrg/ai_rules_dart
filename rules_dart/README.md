@@ -165,7 +165,7 @@ archive_override(
 )
 
 dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")
-dart.toolchain(dart_version = "3.14.4")
+dart.toolchain(dart_version = "3.14.5")
 use_repo(dart, "dart_toolchains")
 
 register_toolchains("@dart_toolchains//:all")
@@ -180,11 +180,11 @@ A `dart.toolchain(...)` request from the root module takes precedence over
 requests from dependencies (rules_dart's included), even when the root's version
 is older; with no root request, the highest requested version is selected.
 
-The SDKs this release lists are three stable lines: the current one, Dart 3.14.4 (the Dart of Flutter 3.50.4),
+The SDKs this release lists are three stable lines: the current one, Dart 3.14.5, 3.14.4 (the Dart of Flutter 3.50.4),
 3.14.3 (the Dart of Flutter 3.50.3), 3.14.2, 3.14.1 and 3.14.0 (the Dart of Flutter 3.50.1), the previous one, Dart
 3.13.7 (the Dart of Flutter 3.47.9) and 3.13.5 (the Dart of Flutter 3.47.7), selected with
 `dart.toolchain(dart_version = "3.13.7")`, and Dart 3.12.2 (the Dart of Flutter 3.44.8), selected with
-`dart.toolchain(dart_version = "3.12.2")`. A workspace that names no version gets 3.14.4: Dart 3.11.0 to 3.13.7
+`dart.toolchain(dart_version = "3.12.2")`. A workspace that names no version gets 3.14.5: Dart 3.11.0 to 3.13.7
 miscompile an AOT loop that reads through a null test (dart-lang/sdk#63413, fixed in 3.14.0). Every rule works on each of them. On 3.12 and 3.13
 `dart_format` runs the SDK's own `dart format`, since the formatter built into
 the rules is 3.14's; on 3.14 it formats in process, as 3.14's `dart format` does.
@@ -386,45 +386,54 @@ rather than the build host's, which is meant to let a remote cache share the
 snapshot across machines. Set `--@rules_dart//dart:test_runner_snapshot=false`
 to run the kernel instead, for example when a snapshot misbehaves.
 
-**Experimental: the suite host.** The runner loads each test into an isolate
-group of its own, where the VM compiles `package:test` again. With
-`common --@rules_dart//dart:test_suite_host` in `.bazelrc`, each test starts
-from one more app-JIT snapshot, which holds `package:test` compiled. It is off
-by default.
+**The suite host.** The runner loads each test into an isolate group of its own,
+where the VM would otherwise compile `package:test` again. Each test starts
+from one more app-JIT snapshot, which holds `package:test` compiled. Set
+`--@rules_dart//dart:test_suite_host=false` to load `package:test` into each
+test's own isolate group instead, for example when the host misbehaves.
 
 - It works for tests whose `package:test` comes from a hub of rules_dart's `pub`
-  extension. rules_flutter's hubs have no suite host yet.
+  extension or from rules_flutter's hubs (with a rules_flutter release that
+  supports it).
 - These tests run as without the flag: a test with code assets or its own
   `defines`, `bazel coverage`, `--debug`, a `dart_test_group`, a test without
-  `package:test`, and every test on a Windows host or for another platform than
-  the host's.
+  `package:test`, every test with a Dart SDK of a line that the rules do not
+  list, and every test on a Windows host or for another platform than the host's.
 - A test that calls `exit()` fails either way (see
   [docs/testing.md](docs/testing.md#tests-that-call-exit)), but the report
-  loses its last cases more often with the host.
-- The first build after a new `package:test` version takes about 1 to 3 s longer;
-  then it is cached.
+  loses its last events more often with the host.
+- The first build takes about 1 to 3 s longer, and so does one after a new
+  version of the Dart SDK, of `package:test` or of a package it uses; then it is
+  cached.
 - To `dart:mirrors`, the isolate's root library is the host's, not the one the
   rules generate for the test.
 - An older `package:matcher` or another library of `package:test` is never
   replaced by the snapshot's: each version of `package:test` has a host of its
   own, and a test runs in the one it was compiled against or in none.
 
-**Experimental: shared test part.** When many tests depend on a package whose
-files import each other, the program of every test holds the same large part of
-that package and of what it uses. With
-`common --@rules_dart//dart:shared_test_part` in `.bazelrc`
-(`dart/consumer_big_module.bazelrc` has it), that part is written once, and a
-test that uses it has a small program of its own and a link to the part. A test
-that does not keeps its whole program. It is off by default.
+**Shared test part.** When many tests depend on a package whose files import
+each other, the program of every test holds the same large part of that package
+and of what it uses. On by default, that part is written once, and a `dart_test`
+that uses it has a small program of its own and a link to the part. A test that
+does not keeps its whole program. To turn it off, put
+`common --@rules_dart//dart:dart_test_part=false` in `.bazelrc` and remove
+`common --@rules_dart//dart:shared_test_part` if it is there: that older,
+experimental flag (off by default) turns the part on for `dart_test` and
+`flutter_test`, whatever the newer flags say.
 
 - With 500 tests on a package of 2,456 files, an edit in it took 33 to 52 % less
   time without a disk cache and 53 to 66 % less with one, and the disk cache
   grew by 0.05 instead of 10.3 GB (three machines with 4 cores, workflow run
   51700273068). Clean builds are not measured.
-- A test is linked as without the flag on Windows, when it runs without
-  `package:test`, and when none of its direct dependencies has 64 or more
-  sources of its own. The same holds for a dependency built for another
-  configuration than the test, as one that reads the test's own `defines` is.
+- It does not apply (a test is linked as without the flag) on Windows, when it
+  runs without `package:test`, and when no library in its dependency chain has
+  64 or more sources of its own built with a part (`package:test` and its base
+  packages do not pass a part on, and targets without `DartKernelInfo` under
+  `dart_test_module_aspect` make none). When a direct dependency has one, that
+  part wins over any inherited part, even a larger one. A test that does not
+  use the large package's shared files waits for its part without gain. The
+  same holds for a dependency built for another configuration than the test, as
+  one that reads the test's own `defines` is.
 
 A `dart_test`'s runfiles carry only the parts of the SDK it needs to run its
 kernel. A test that runs SDK commands itself (`dart format`, `dart compile`)
@@ -917,6 +926,11 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   `flutter: sdk: flutter` under `dependencies:`, excludes `l10n.yaml` generated
   outputs, and skips `integration_test/` with a notice naming
   `flutter_integration_test`. `off` or `false` switches it off again below.
+  A new `flutter_application` is tagged `manual`, because a build of the app
+  takes time, and with `-c opt` compiles all of it for release:
+  `bazel test //...` passes over it, so build the app by name where you want
+  that check.
+  The tags of a target that is already there never change.
 
 - **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
   a directory and below (`flutter_test`, `dart_test`, or empty to restore the
@@ -1198,6 +1212,19 @@ archive's file):
 import %workspace%/third_party/rules_dart/dart/consumer.bazelrc
 ```
 
+If you do not import it, copy at least the limits for the module compiler:
+
+```
+common --worker_max_instances=DartKernel=2
+common --worker_max_instances=DartKernelBig=1
+```
+
+Without these limits Bazel starts up to four module compiles of each kind at
+once. Four packages of about 50 MB of source can then use up a machine with
+16 GB; with them, the same builds left at least 5 GB free. Measured on Linux with
+made-up packages, 4 CPUs
+([#1834](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1834)).
+
 Each setting, and what it saves:
 
 - `--nobuild_runfile_links` saves linking a runfiles tree for every binary and
@@ -1218,7 +1245,8 @@ Each setting, and what it saves:
   `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`, `DartAnalyze`,
   `DartAnalyzeBig`, `DartFormat`, and `DartFix` so switching between
   `-c fastbuild`, `-c dbg` and `-c opt` with a disk or remote cache reuses
-  cached modules, links, import checks, summaries, and analyses; left opt-in
+  cached modules, links, import checks, summaries, and analyses (Bazel still
+  configures everything again when the mode changes); left opt-in
   because mapped workers run sandboxed and add ~5% on a clean single-mode
   build, and the flag is experimental in Bazel 9.
 - `--worker_max_instances=DartKernel=2` runs two module-compiler workers per
@@ -1595,12 +1623,48 @@ Both run as persistent workers that keep state between requests:
 
 - The module compiler keeps the front end's state for the last two targets and
   environments (target platform, widget-creation tracking, experiments,
-  defines) with the outlines it loaded. Over 2048 MB after a request it drops
-  the states of the other targets and environments, never the one it is
-  using. Set another threshold with
+  defines) with the outlines it loaded. Over 1024 MB after a request (2048 MB
+  in `DartKernelBig`, see below) it drops the states of the other targets and
+  environments, never the one it is using. Set another threshold with
   `--worker_extra_flag=DartKernel=--evict-others-above-mb=N`, or none with
   `0`. `--worker_extra_flag=DartKernel=--max-rss-mb=N` is a hard budget: over
-  it the worker drops the state in use too, so the next request starts over.
+  it the worker drops the state in use too when no other is left to drop, so
+  the next request starts over.
+  Packages that are being edited stay over both budgets, and with them the state
+  in use, while a worker holds less than 3072 MB after a request. Edits in turn
+  between large packages then compile only what changed: the later edits of two
+  packages of 55 MB of source take 3 to 4 % of the instructions, and the worker
+  holds 2.3 GB when idle instead of 1.2 GB. One package that alone takes a
+  worker over 1536 MB stays too, where it starts over at almost every edit with
+  `0`: seen from about 25 MB of source on with dense generated classes and from
+  58 MB on with sources of the Dart compiler, but not with 61 MB of Flutter
+  widgets or the 130 MB of `aws_client`. All this is for each worker, and
+  `dart/consumer.bazelrc` has two.
+  `--worker_extra_flag=DartKernel=--kept-rss-cap-mb=N` sets another N, and `0`
+  turns this off. So does a limit below 3072 that you set yourself with one of
+  the two flags above, unless you set N too, and
+  `dart/consumer_low_ram.bazelrc`, which keeps no edited package.
+  From N on the worker drops them; after an edit of one it first collects its
+  heap, when it grew by an eighth since the last time, and drops none when that
+  is enough. It stops collecting while that keeps no package for its next edit,
+  and tries again every 16 edits that start over. A pair that holds just under N
+  can therefore start over at every second edit.
+  Before it compiles the whole of a large package it drops kept ones that do not
+  fit next to it below N: it takes 25 bytes of memory for each byte of source,
+  or more once a collection found that kept ones did not fit. With N at 3072
+  that is 128 MB of source: two packages of 55 MB fit, two of 95 MB start over
+  at each edit, as with `0`. The estimate never comes down again within a
+  worker: after a package that takes much memory for its source, a pair that
+  would fit can start over until the worker ends. The worker drops none before a
+  compile when neither `--evict-others-above-mb` nor `--max-rss-mb` is set below
+  N.
+  N decides what a worker drops, it does not limit its memory: a compile comes
+  on top of what the worker holds, and what is dropped stays in memory until a
+  later collection. Seen with N at 3072, and no upper bound: 3.2 GB after an
+  edit, with three packages of 40 MB in turn, and 3.8 GB in the compile of a
+  package of 95 MB, where a worker with `0` reached up to 6.4 GB.
+  Of each flag the last value counts, and Bazel puts what `build` lines say
+  after what `common` lines say.
 - A library module of 2,048 sources or more (`BIG_MODULE_MIN_SOURCES`; a source
   directory, which pub packages use, counts as one source) is compiled on a
   state of its own, which the worker keeps for the module's next request: that
@@ -1622,13 +1686,22 @@ Both run as persistent workers that keep state between requests:
   `RULES_DART_MODULE_BUDGET_MB` sets it for a measurement, and the flag wins)
   and another per-source cost with `--module-kb-per-source=N` (a 20,000-file
   package held 39 KB per source).
-  `--evict-others-above-mb` leaves them, `--max-rss-mb` drops them.
+  Over `--evict-others-above-mb` the worker drops all but the one in use, over
+  `--max-rss-mb` that one too when it is alone; with
+  `--worker_extra_flag=DartKernelBig=--kept-rss-cap-mb=N` those that are being
+  edited stay below N megabytes, as in the other pool (`0` by default here). It
+  takes a larger `--module-budget-mb` too, as that budget drops them before:
+  1500 for two packages of 55 MB of source.
   Such a module runs as `DartKernelBig`, a pool of its own, so that Bazel hands
   every request for a big module to a worker that keeps big modules only. That
   split alone takes a 20,000-file body edit from 36 s to about 15 s. For one
-  worker with a 1,280 MB module budget, 85 KB per source, and a 2,560 MB hard
+  worker with a 2,048 MB module budget, 85 KB per source, and a 2,560 MB hard
   RSS cap (`--max-rss-mb=2560`), import `dart/consumer_big_module.bazelrc`
-  after `consumer.bazelrc`.
+  after `consumer.bazelrc`. A package that both tests and programs need is
+  compiled in two versions, and that budget has room for both versions of one
+  package of 2,500 files. With several such packages the idle worker may hold
+  0.7 GB more than with 1,280 MB, for the same work;
+  `--worker_extra_flag=DartKernelBig=--module-budget-mb=1280` goes back.
   Migrating: the action key of a big module changes once (the mnemonic is
   in it), so expect one cache miss; a `--strategy=DartKernel=...`,
   `--worker_extra_flag=DartKernel=...` or `--modify_execution_info=DartKernel=...`
@@ -1640,8 +1713,22 @@ Both run as persistent workers that keep state between requests:
   module is a compile of the whole; so is the second, which also gives the
   module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
   Flutter one); from the third on it compiles only what changed, new files
-  included. A changed dependency or option, or a file that is gone or renamed,
-  starts that over; a build that compiles every module once keeps nothing.
+  included. A changed option, or a file that is gone or renamed, starts that
+  over; a build that compiles every module once keeps nothing.
+  After a changed dependency the module is compiled whole once. When you were
+  editing it, it gets its new state in that compile, so that your next edit of
+  it compiles only what changed. That compile is 7 to 15 % more work for a package
+  of 300 to 1,100 files, and the edit after it a ninth of what it was, or less.
+  The gain ends where the worker reaches `--kept-rss-cap-mb` (3072, see above),
+  often when it compiles the dependency: it then drops the module, which starts
+  over as before. With that at `0` it ends at `--evict-others-above-mb`: with
+  the default limit that was between 7 and 9 MB of source for the package that
+  took the most memory for its size, and above 26 MB for sources of the Dart
+  compiler.
+  From 8 MB of source on, the old state of the module goes before that compile, so
+  that the worker does not hold both; `--free-old-state-from-mb=N` in a
+  `--worker_extra_flag` sets another size.
+  A second change without an edit between starts over as above.
   An error is always that of a compile of the whole
   module: when the compile of what changed reports one, the worker compiles
   the whole module in the same request and answers with that alone. A build with
@@ -1667,15 +1754,31 @@ Both run as persistent workers that keep state between requests:
   there this begins with the first release of rules_flutter after 1.7.0.
 - A library with 50 MB of Dart source or more compiles in groups of about 16 MB,
   each after the files it imports, so that the worker does not hold the code of
-  all of it at once; one that the worker keeps for the next edit does so from
-  75 MB on. The outputs are the same bytes. A clean build of such a library
-  needs 25 to 50 % less memory at its peak and takes up to 15 % longer; an edit
-  takes no longer than without groups. Files that import each other in a circle
-  stay together, and the worker keeps their code for the next edit: the fewer
-  files are in such circles, the less memory the library needs.
-  `--worker_extra_flag=DartKernel=--group-from-mb=N` sets another size for both
-  and `0` turns it off; a library of 2,048 files or more needs the same flag for
+  all of it at once, whether or not the worker keeps it for the next edit. The
+  outputs are the same bytes. A clean build of such a library needs 25 to 50 %
+  less memory at its peak and takes up to 15 % longer; an edit takes no longer
+  than without groups. Files that import each other in a circle stay together,
+  and the worker keeps their code for the next edit: the fewer files are in such
+  circles, the less memory the library needs.
+  A file that names a `part` file of a dependency's library (by an import, say)
+  is compiled first, with all that it imports. Where that reaches a file that
+  exports the whole library, much less memory is saved: list the part instead,
+  or import it only from a file that reaches little.
+  `--worker_extra_flag=DartKernel=--group-from-mb=N` sets another size and `0`
+  turns it off; a library of 2,048 files or more needs the same flag for
   `DartKernelBig`.
+  **Experimental:** for people who edit such a library all day,
+  `common --worker_extra_flag=DartKernel=--keep-large-from-first` keeps it from
+  its first compile on, not from the second. The first edit after a clean build
+  or after a changed dependency then compiles what changed and not the whole
+  library: 1 to 2 s instead of 40 s for a package of 130 MB, 0.7 s instead of
+  15 s for 55 MB of Flutter sources (on a busy machine). It is off because a
+  build that nobody edits pays for it: 14 % more CPU time for a clean build of
+  three such Flutter packages. In a library with a large import cycle the first
+  edit inside the cycle compiles all of the cycle, and the peak can be 20 %
+  higher. It has no effect on libraries of 2,048 files or more, which are always
+  kept from the first compile, nor with `--keep-edited-min-sources=0`. Flutter
+  workspaces need rules_flutter 1.11.0 or later.
 - `kernel_link` keeps the `index.json`, base keys and `.dill` files it read,
   within 1024 MB: enough for an app of about 60k files, whose kernels come to
   about 850 MB. Set another budget with
@@ -1695,11 +1798,15 @@ Both run as persistent workers that keep state between requests:
   (`--analysis-session-min-files=N`) open between builds, so a body edit in a
   20,000-file package is checked in about a quarter of a second, within
   30,000 files per worker (`--analysis-session-files=N`, about 25 KB each,
-  and 1,600 more per package), and writes a package's summary again only
-  when an edit changed its API; the summary worker keeps such a package
-  open the same way. The analyze worker does not keep a package open that has
-  files of its own in a directory an `analyzer: exclude:` names without `/**`
-  (`lib/gen`, `**/gen`), as an edit can change which of them are reported:
+  and 1,600 more per package). It writes a package's summary again only when an
+  edit changed its API or when it no longer has the record of the last one:
+  after 45 seconds without a request, or over its memory limit, a worker keeps
+  only its newest record, and the next edit of a small package may reach another
+  worker of the pool, which has none. The summary worker keeps a package of
+  1,024 or more files open the same way. The analyze worker does not keep a
+  package open that has files of its own in a directory an `analyzer: exclude:`
+  names without `/**` (`lib/gen`, `**/gen`), as an edit can change which of them
+  are reported:
   write `lib/gen/**`, which also leaves out a part there whose library is
   elsewhere. With
   `--analysis-cache-dir=<dir>` — an absolute path, or a path relative to Bazel's
@@ -1717,32 +1824,29 @@ Both run as persistent workers that keep state between requests:
   summary does not let go.
   `--verify-analysis-cache` checks every request against one run without any
   of it and fails the request when the two differ.
-  `--worker_extra_flag=DartAnalyzeBig=--analysis-fine-dependencies` turns on the
-  analyzer's fine-grained dependencies in analyze requests: a library keeps its
-  diagnostics while the declarations it uses did not change, so an edit that
-  adds a declaration to a file 18,000 others import is checked in about 0.9 s
-  instead of 5 s, and an API edit in a dependency package re-checks only the
-  libraries that use what changed. The same flag for `DartAnalyzerSummaryBig`
-  links again only those of the edited package for its summary; with both, an
-  API edit in a dependency of 9,000 files takes 1.1 s instead of 6 s. It opens a
-  package about 20% slower (10.2 s instead of 8.5 s in the worker for 20,000
-  files; 15 s after `bazel shutdown` with `--analysis-cache-dir`, against 9.5 s),
-  so it pays where workers live long; `consumer_big_module.bazelrc` turns on
-  both.
+  `--analysis-fine-dependencies` has no effect from rules_dart 1.11.0 on, in a
+  Flutter workspace from rules_flutter 1.12.0 on: after an edit the worker could
+  report outdated findings, so a lint could pass although the code had a finding
+  ([issue 1718](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1718)).
+  A `.bazelrc` that still sets it, such as your copy of an older
+  `consumer_big_module.bazelrc`, goes on working; take it out while you use an
+  older version.
   `consumer_big_module.bazelrc` gives the big pools one worker each with
   bounded budgets (`--analysis-cache-mb=1024` for `DartAnalyzeBig`, `512` for
   `DartAnalyzerSummaryBig`, and `--analysis-session-files=40000` for both), and
   enables `--analysis-cache-dir=rules_dart_analysis_cache` by default for
   `DartAnalyzeBig` (about 25 KB per analyzed file on disk, bounded by the
   4096 MB default of `--analysis-cache-dir-mb`; `DartAnalyzerSummaryBig` leaves
-  the disk tier off because its fine-grained summary links stay in memory
-  only). Override the directory or disk budget
+  the disk tier off). Override the directory or disk budget
   with later `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=<dir>` or
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir-mb=N` flags; to
   disable the disk tier while keeping memory caching, pass
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-dir=` (or pass
   `--worker_extra_flag=DartAnalyzeBig=--analysis-cache-mb=0` to turn off the
   store altogether).
+- `format_runner` keeps the digest of each file it found formatted, with the
+  options and the SDK it was checked with, and gives the formatter only the
+  other files. That takes about 0.5 MB for 1,000 files, and stops at 50,000.
 
 A build is slow when that state is dropped, so the workers can say when and
 why:
@@ -1755,11 +1859,12 @@ build:worker_timing --worker_extra_flag=DartKernelLink=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyze=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzeBig=--worker-timing
 build:worker_timing --worker_extra_flag=DartAnalyzerSummaryBig=--worker-timing
+build:worker_timing --worker_extra_flag=DartFormat=--worker-timing
 ```
 
 `bazel build --config=worker_timing //app` then writes one line per request to
 each worker's log, `$(bazel info output_base)/bazel-workers/worker-<n>-DartKernel.log`
-(plus `-DartKernelBig.log`, `-DartKernelLink.log`, `-DartAnalyze.log`, `-DartAnalyzeBig.log`, and `-DartAnalyzerSummaryBig.log`):
+(plus `-DartKernelBig.log`, `-DartKernelLink.log`, `-DartAnalyze.log`, `-DartAnalyzeBig.log`, `-DartAnalyzerSummaryBig.log`, and `-DartFormat.log`):
 
 ```
 module_compiler: timing //lib:util total=412ms read=1ms init=38ms compile=350ms check=2ms write=21ms state=fresh outlines=12 passes=1 loaded=12 exit=0 rss=610MB reason=evicted: requests for 2 other targets or environments came since (the worker keeps 2)
@@ -1781,6 +1886,13 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   `retry` (an internal front-end error), or `reset` (the front end started
   over: the platform or an option changed). `loaded` counts the dependency
   outlines it read again, of `outlines`.
+- `trim=2100>1300MB/900ms` says that the module compiler collected its heap
+  before it would have dropped a package that is being edited (see
+  `--kept-rss-cap-mb`): the memory before and after, and the time it took.
+  `freed=` says the same of the collection after it dropped one, when it had not
+  collected before.
+  `room=1` says that it dropped the state of one large package before a compile
+  that would not fit next to it.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
   `reason`: `module-new`, `module-edited` (the second request in a row for a
@@ -1798,8 +1910,14 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   (`hit`, `new`, `swapped`, `relinked`, or `none`) and `reopen` when a kept
   session had to reopen (`inputs`, `key`, `stale`, `changed:<file>`, or
   `swap:<error>`); `replay` (`hit` or `miss`) and `memo` (`hit` or `miss`) for
-  its summary replay and summary memo caches; plus the shared cache store's
+  its summary replay and summary memo caches; `missed`, why nothing was
+  replayed (`no-record`, `api`, `sources`, `dep-source`, or `outputs`);
+  `record`, what became of the new record (`kept`, `late`, `too-large`,
+  `sources`, `no-digest`, `dep-dir`, `no-store`, or `no-unused`), and
+  `records`, how many the worker holds; plus the shared cache store's
   `hits`, `misses`, `puts`, `storeMb`, and `storeEntries`, and `rss`.
+- `format_runner` counts the `files` of a format check, how many of them it
+  `remembered` as formatted, and how many the formatter `checked`.
 
 The flag is not part of any action key, so turning it on or off rebuilds
 nothing, but Bazel starts new worker processes for new flags: the first request
@@ -1867,9 +1985,12 @@ its own), generated files are never checked, and targets in other repositories
 (pub packages, other Bazel modules) are left to the module that owns them.
 Options files from other repositories are refused; to share a ruleset across
 modules, `include:` it from an options file of your own and put its package in
-that `dart_analysis_options`'s `deps`. Tag a target `no-dart-analyze` to skip
+that `dart_analysis_options`'s `deps`. A `dart_test_group` or
+`flutter_test_group` has its members checked with it, `manual` ones too, but not
+on a platform where Bazel skips the group. Tag a target `no-dart-analyze` to skip
 its analysis, and `no-dart-format` to skip its format check; each tag leaves
-the other check in place. `rules_dart` does not run analyzer plugins: when a
+the other check in place. For a test group the tags go on its members; on the
+group itself they do nothing. `rules_dart` does not run analyzer plugins: when a
 governing `analysis_options.yaml` (or an included file) lists top-level
 `plugins:`, `dart_analyze` warns and writes the warning to its output file; set
 `ignore_plugins = True` on `dart_analysis_config` to hide it, or
@@ -2136,7 +2257,8 @@ the SDK, and the format check is unchanged.
 #### Checking targets `//...` does not reach
 
 The `.bazelrc` setup checks the targets a test run names, so it never reaches a
-target tagged `manual`, or a fixture that must not be built by a wildcard.
+target tagged `manual`, or a fixture that must not be built by a wildcard. The
+members of a test group are the exception: naming the group checks them.
 `dart_analysis_test` applies the same aspect to the targets it lists:
 
 ```starlark

@@ -2,8 +2,8 @@
 
 Chains: sources → kernel .dill → AOT native code → asset bundle.
 
-In debug mode (-c dbg): produces kernel .dill + assets (JIT, no gen_snapshot).
-In fastbuild/opt mode: produces AOT native code + assets (release).
+In debug mode (-c dbg, or no -c): produces kernel .dill + assets (JIT, no gen_snapshot).
+In release mode (-c opt): produces AOT native code + assets.
 With -c opt and `--@rules_flutter//flutter:profile`: AOT for profile mode,
 compiled by the profile gen_snapshot the toolchain selects.
 
@@ -23,12 +23,14 @@ load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo", "MODULAR_KERNEL_
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:code_assets.bzl", "FLUTTER_CODE_ASSETS_ATTRS", "flutter_code_assets")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "PLATFORM_CONSTRAINT_ATTRS", "android_platform_for_abi", "check_hook_errors", "collect_native_libs", "declare_flutter_assets_dir", "detect_target_platform", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
+load("//flutter/private:debug_guard.bzl", "FAIL_TOOL_ATTR", "debug_size_file")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "FlutterPubPackagesInfo", "app_version", "app_version_outputs", "flutter_bundle", "implements_android", "lock_android_plugins")
 load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "app_modules_transition", "effective_flavor")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
-load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
+load("//flutter/private:flutter_kernel_module.bzl", "TRACKS_MODULES_ATTR", "flutter_app_kernel_module_aspect")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_check_for", "layering_toolchains")
+load("//flutter/private:module_branches.bzl", "check_module_branches", "module_branches_aspect")
 load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
 visibility(["//flutter/..."])
@@ -107,7 +109,7 @@ def _compile_application_kernel(
         ),
     )
 
-def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, kernel_dill, strip, min_os_version):
+def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, compilation, strip, min_os_version):
     """Runs Step 2: AOT compile in the platform's format (release only).
 
     Collects gen_snapshot extra flags from user attrs (shared with
@@ -115,15 +117,13 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
     `--strip`: unstripped DWARF would leak the original names.
     """
     wants_analyze_size = getattr(ctx.attr, "analyze_size", False) or ("analyze_size" in getattr(ctx, "features", []))
-    if wants_analyze_size and is_debug:
-        fail("%s: analyze_size is not supported in debug mode: gen_snapshot does not run in debug mode" % ctx.label)
     if is_debug:
         return struct(
             aot_output = None,
             aot_object = None,
             debug_info_output = None,
             obfuscation_map_output = None,
-            size_output = None,
+            size_output = debug_size_file(ctx) if wants_analyze_size else None,
             strip = strip,
         )
     extra_flags, extra_outputs, debug_info_output, obfuscation_map_output, strip = flutter_aot_gen_snapshot_flags(
@@ -148,7 +148,8 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
         flutter_aot_macho_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = aot_output,
             macho = macho_snapshot_options(
                 min_os_version = min_os_version if min_os_version else None,
@@ -163,7 +164,8 @@ def _compile_application_aot(ctx, flutter_sdk_info, is_debug, is_ios, is_macos, 
         flutter_aot_elf_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = aot_output,
             strip = strip,
             extra_flags = extra_flags,
@@ -499,6 +501,7 @@ _AotKernelInfo = provider(
         "kernel_dill": "File: the whole-program kernel.",
         "package_config": "File: the package config it was compiled with.",
         "recorded_uses": "File or None: the compiler's recorded uses.",
+        "source_count": "int: how many Dart sources the kernel was compiled from.",
     },
 )
 
@@ -534,6 +537,7 @@ def _flutter_aot_kernel_impl(ctx):
             kernel_dill = compilation.kernel_dill,
             package_config = compilation.package_config,
             recorded_uses = recorded_uses,
+            source_count = compilation.source_count,
         ),
     ]
 
@@ -583,11 +587,14 @@ def _flutter_application_impl(ctx):
 
     mode = flutter_build_mode(ctx)
     is_debug = mode == "debug"
+    if is_debug:
+        check_module_branches(ctx)
 
     # Profile strips like release, as `flutter build --profile` does: the
     # profiler names Dart code from the snapshot, not from native symbols.
     # An Android app whose bundle carries native symbols (`flutter_android_bundle`
     # sets the flag) keeps them here, as a stock build does: its packer strips.
+    # lint-allow: flutter-build-mode AOT code alone is stripped, and only `-c opt` asks for it
     strip = ctx.var["COMPILATION_MODE"] == "opt" and not (
         flutter_sdk_info.target_os == "android" and ctx.attr._android_aot_symbols[BuildSettingInfo].value
     )
@@ -654,7 +661,7 @@ def _flutter_application_impl(ctx):
         is_debug,
         platform.is_ios,
         platform.is_macos,
-        compilation.kernel_dill,
+        compilation,
         strip,
         min_os_version,
     )
@@ -724,7 +731,7 @@ def _flutter_application_impl(ctx):
         built.aot_output,
         is_debug,
         compilation.kernel_dill,
-        built.size_output,
+        None if is_debug else built.size_output,
     ) + built.bundled_code_assets
 
     seed_kernel = None
@@ -772,9 +779,9 @@ def _flutter_application_impl(ctx):
         ctx.actions.write(plugins_file, "".join([line + "\n" for line in lines]))
     return _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, plugins_file)
 
-def _flutter_application_initializer(deps = None, **_kwargs):
+def _flutter_application_initializer(deps = None, track_widget_creation = None, **_kwargs):
     # `module_deps` is `deps` on another edge (see `app_modules_transition`), whoever declares the target.
-    return {"module_deps": deps}
+    return {"module_deps": deps, "tracks_modules": True if track_widget_creation == None else track_widget_creation}
 
 def _flutter_application_macro_impl(name, visibility, **kwargs):
     aot_kwargs = dict(kwargs, tags = ["manual"], visibility = ["//visibility:private"])
@@ -800,13 +807,14 @@ def _flutter_application_macro_impl(name, visibility, **kwargs):
     )
 
 _APPLICATION_COMMON_ATTRS = dicts.add(
-    FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | SHARE_FLAVOUR_MODULES_ATTRS,
+    FLUTTER_APPLICATION_ATTRS | MODULAR_KERNEL_ATTRS | BUNDLE_ATTRS | FLUTTER_CODE_ASSETS_ATTRS | (SHARE_FLAVOUR_MODULES_ATTRS | FAIL_TOOL_ATTR),
     {
         "analyze_size": attr.bool(
             default = False,
             doc = (
                 "Passes `--print-instructions-sizes-to` to `gen_snapshot` and " +
-                "writes a size breakdown JSON to `<name>_size.json`."
+                "writes a size breakdown JSON to `<name>_size.json`. A debug build has no " +
+                "sizes: there only asking for the `analyze_size` output group fails."
             ),
         ),
         "_android_aot_symbols": attr.label(
@@ -817,7 +825,7 @@ _APPLICATION_COMMON_ATTRS = dicts.add(
         "deps": attr.label_list(
             doc = FLUTTER_DEPS_DOC,
             providers = [DartInfo],
-            aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+            aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect, module_branches_aspect],
             cfg = app_deps_transition,
         ),
         # Configured like `module_deps`, so the app and its modules read one defines file.
@@ -883,9 +891,10 @@ _flutter_application_rule = rule(
                   "the modules up), and, for an Apple platform, with the host platform, so an app's iOS and " +
                   "macOS builds share modules.",
             providers = [DartInfo],
-            aspects = [flutter_app_kernel_module_aspect],
+            aspects = [flutter_app_kernel_module_aspect, module_branches_aspect],
             cfg = app_modules_transition,
         ),
+        "tracks_modules": TRACKS_MODULES_ATTR,
         "aot_kernel": attr.label(
             doc = "Set by the `flutter_application` macro in an Android profile or release build: the kernel all ABIs share.",
             providers = [_AotKernelInfo],
@@ -897,14 +906,23 @@ _flutter_application_rule = rule(
 )
 
 def flutter_application_error(name, kwargs):
-    """Returns an error message if `kwargs` sets hidden `module_deps`, else `None`."""
-    if "module_deps" in kwargs:
-        return "%s: `module_deps` is internal and cannot be set" % name
+    """The error for an application that sets the hidden `module_deps` or `tracks_modules`.
+
+    Args:
+        name: The name of the application.
+        kwargs: The attributes it is declared with.
+
+    Returns:
+        The message, or None.
+    """
+    for internal in ("module_deps", "tracks_modules"):
+        if internal in kwargs:
+            return "%s: `%s` is internal and cannot be set" % (name, internal)
     return None
 
 flutter_application = macro(
     implementation = _flutter_application_macro_impl,
     inherit_attrs = _flutter_application_rule,
-    attrs = {"module_deps": None, "aot_kernel": None},
+    attrs = {"module_deps": None, "tracks_modules": None, "aot_kernel": None},
     doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
 )

@@ -59,9 +59,13 @@ and an empty `classes.jar`. No Gradle and no host tool is involved.
 Output groups:
 - `engine_maven`: the pinned engine `flutter.jar` for `android_abi` (the Java
   embedding classes and `libflutter.so`), from the `flutter_android_engine_<abi>`
-  repository and its sha256 pin.
+  repository, in a profile build `flutter_android_engine_<abi>_profile`, and its
+  sha256 pin.
 
-Release and profile only: a debug build fails analysis.
+Always a release build, whatever `-c` says, or a profile build with
+`--@rules_flutter//flutter:profile`: there is no debug AAR. So `bazel build //...` compiles the
+module ahead of time; tag the target `manual` to leave it out. An app that carries the AAR
+(`flutter_android_app.aars`) builds it in the mode of the Flutter engine its Gradle file names.
 
 ### Attributes
 
@@ -100,7 +104,7 @@ Gradle model packages it; see docs/android-model.md.
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `application` | `LABEL` | Yes | — | A flutter_application target providing the compiled artifacts. |
-| `analyze_size` | `BOOLEAN` | No | `False` | Whether to transition application with analyze_size feature and forward analyze_size output group. |
+| `analyze_size` | `BOOLEAN` | No | `False` | Whether to analyse the size of the application's AOT code (`analyze_size` output group). The bundle is then a release build whatever `-c` says, or a profile build with `-c opt --@rules_flutter//flutter:profile`. |
 
 ## `flutter_android_debug_key`
 

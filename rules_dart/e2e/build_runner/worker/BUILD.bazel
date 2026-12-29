@@ -2,6 +2,9 @@ load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 
 # buildifier: disable=bzl-visibility - e2e worker test wraps disk_test_runner as a build_runner_tool.
 load("@rules_dart//dart/build_runner/private:build_runner.bzl", "build_runner_tool")
+
+# buildifier: disable=bzl-visibility - the rules' own test of all other workers.
+load("@rules_dart//dart/private/late_read:worker_requests.bzl", "E2E_WORKERS", "worker_requests")
 load(":runner_launcher.bzl", "runner_launcher")
 
 exports_files(["own_analysis/pubspec.lock"])
@@ -70,8 +73,12 @@ dart_binary(
             "SDK_SUMMARY": "$(rlocationpath @%s//build_runner:sdk_summary)" % hub,
         },
         main = main,
+        # On Windows its cases take longer together than one test may.
+        shard_count = 4 if main == "kept_state_test.dart" else None,
         deps = [
+            "@pub_deps//:crypto",
             "@pub_deps//:test",
+            "@pub_deps//build_runner:runner_lib",
             "@rules_dart//dart/runfiles",
         ],
     )
@@ -108,6 +115,7 @@ dart_test(
     },
     main = "package_on_disk_test.dart",
     deps = [
+        "@pub_deps//:crypto",
         "@pub_deps//:path",
         "@pub_deps//:test",
         "@rules_dart//dart/runfiles",
@@ -122,5 +130,24 @@ dart_test(
         "@pub_deps//:path",
         "@pub_deps//:test",
         "@pub_deps//build_runner:runner_lib",
+    ],
+)
+
+worker_requests(
+    name = "late_read_requests",
+    testonly = True,
+    targets = {"//pkgs/transitive_model:gen": " ".join(E2E_WORKERS)},
+    tools = ["@pub_deps//build_runner:runner"],
+)
+
+dart_test(
+    name = "late_read_test",
+    size = "medium",
+    args = ["$(rlocationpath :late_read_requests)"] + E2E_WORKERS,
+    data = [":late_read_requests"],
+    main = "late_read_test.dart",
+    deps = [
+        "@pub_deps//:test",
+        "@rules_dart//dart/private/late_read:late_read_driver",
     ],
 )

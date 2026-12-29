@@ -1,0 +1,12 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "wrapper",
+    package_name = "wrapper",
+    srcs = [
+        "lib/leaf.dart",
+        "lib/wrapper.dart",
+    ],
+    visibility = ["//visibility:public"],
+    deps = ["//big"],
+)

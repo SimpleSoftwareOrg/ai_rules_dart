@@ -75,6 +75,7 @@ Two tiers of API:
 - [`flutter_drive_test`](#flutter_drive_test)
 - [`flutter_entitlements_merge`](#flutter_entitlements_merge)
 - [`flutter_ios_app`](#flutter_ios_app)
+- [`flutter_ios_device_debug_app`](#flutter_ios_device_debug_app)
 - [`flutter_ios_engine`](#flutter_ios_engine)
 - [`flutter_ios_framework_gen`](#flutter_ios_framework_gen)
 - [`flutter_ios_info_plist_gen`](#flutter_ios_info_plist_gen)
@@ -196,7 +197,7 @@ load("@rules_flutter//flutter:ios.bzl", "flutter_symbols_upload")
 
 Creates a runnable `bazel run` target that collects an iOS app's `.dSYM` bundles (`--apple_generate_dsym`) and optional Dart symbol files (`split_debug_info = True` / `obfuscate = True`) and invokes a symbol upload tool outside the build.
 
-Run with `bazel run -c opt --apple_generate_dsym //:<name>` (or pass `-- --dry-run` to print the command and every path without uploading). Authentication tokens are never read from `BUILD` files or build actions; they are inherited from the runtime environment when `bazel run` executes.
+Run with `bazel run -c opt --apple_generate_dsym //:<name>` (or pass `-- --dry-run` to print the command and every path without uploading). Authentication tokens are never read from `BUILD` files or build actions; they are inherited from the runtime environment when `bazel run` executes. A debug app is refused when the command runs.
 
 ### Attributes
 
@@ -439,7 +440,7 @@ service list is preserved.
 | `application` | Yes | — | A `flutter_application` target (required). Its flavor is the iOS app's flavor; declare one `flutter_application` and one `flutter_ios_app` per flavor, as there is no second way to set it. |
 | `bundle_id` | Yes | — | CFBundleIdentifier (required — rules_apple constraint). |
 | `families` | No | `["iphone", "ipad"]` | Device families. Defaults to `["iphone", "ipad"]`, as `flutter create`'s project (`TARGETED_DEVICE_FAMILY = "1,2"`). `["iphone"]` builds an iPhone-only app, which runs in a small window on iPadOS. The App Store does not let an app that supported iPad drop it later. With `"ipad"` (or a `select()`), the template's 76x76@1x iPad icon is left out of a copy of the icon set, as actool rejects it through rules_apple; see `ipad_app_icon.bzl`. |
-| `app_name` | No | `None` | User-facing display name. Defaults to name. |
+| `app_name` | No | `None` | User-facing display name. Defaults to name. The program inside the app has this name too, or `Runner` when `codesign` would not find it: with an accent, in Korean, and so on. `executable_name` sets another one. A `select()` is not checked. |
 | `minimum_os_version` | No | `None` | Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`. |
 | `info_plist` | No | `None` | Override conventional ios/Runner/Info.plist. The macro substitutes `$(PRODUCT_MODULE_NAME)` with the runner's module name (unless overridden in `info_plist_values`); an overriding plist that spells `UISceneDelegateClassName` out as `Runner.SceneDelegate` will not find the scene delegate. Keep the `$(PRODUCT_MODULE_NAME)` variable, or write `<name>.SceneDelegate`. A device build adds `UIRequiredDeviceCapabilities = [arm64]`, as Xcode does, unless the plist declares that key; a declared value is kept as it is. |
 | `info_plist_values` | No | `{}` | Mapping from `$(VAR)` / `${VAR}` placeholder names to replacement strings applied to `Info.plist` and entitlements files. Values are XML-escaped and cannot contain nested `$(...)` or `${...}` references. Accepts `select()`. |
@@ -470,6 +471,36 @@ service list is preserved.
 ### Attributes forwarded via `**kwargs`
 
 Forwards additional `@rules_apple` bundle attributes to `@rules_apple//apple:ios.bzl#ios_application` (after macro validation).
+
+## `flutter_ios_device_debug_app`
+
+*Macro* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_device_debug_app")
+
+flutter_ios_device_debug_app(name, app, **kwargs)
+```
+
+Experimental. An iOS app built for an iPhone or iPad in debug (JIT) mode, for `flutter_dev`.
+
+It sets `-c dbg` and `--ios_multi_cpus=arm64` for the app alone. The command line names neither, so Bazel keeps its
+analysis when tests and the app on a phone are built in turn.
+
+The output is no `.ipa` but `<name>.debug_ios_app.zip`, and what ships an app refuses this target: a debug app
+starts only from a tool. Its name and its output may change in a minor release.
+
+### Parameters
+
+| Parameter | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | Name of the target. |
+| `app` | Yes | — | The `flutter_ios_app` or `ios_application` to build, with its `provisioning_profile`. |
+| `**kwargs` | No | — | Common attributes. `tags` defaults to `["manual"]`, as in `flutter_ios_app`: `bazel build //...` must not need a provisioning profile. |
+
+### Attributes forwarded via `**kwargs`
+
+Forwards common Bazel target attributes (such as `visibility` and `testonly`).
 
 ## `flutter_ios_engine`
 
@@ -757,8 +788,8 @@ flutter_ios_simulator_build_test(name, targets, **kwargs)
 
 A build test of iOS simulator apps, built with `-c dbg`.
 
-A plain `build_test` of a simulator app fails under a default
-`bazel test //...`, because the app is refused outside debug mode. See
+A plain `build_test` of a simulator app fails under
+`bazel test -c opt //...`, because the app is refused outside debug mode. See
 `flutter_ios_simulator_build`.
 
 ### Parameters
@@ -795,13 +826,15 @@ The target's `DefaultInfo.files` are the xcframework bundle:
 - `App.xcframework` with exactly two slices, `ios-arm64/App.framework` and
   `ios-arm64_x86_64-simulator/App.framework`. Both carry an AOT snapshot;
   the simulator slice is universal arm64 + x86_64.
-- `Flutter.xcframework`, built from the pinned iOS engine the rules already
-  select for the configuration. Its files are symlinks to that engine, not
-  copies.
+- `Flutter.xcframework`, the pinned release iOS engine. Its files are
+  symlinks to that engine, not copies.
 - `FlutterPluginRegistrant.xcframework`, a dynamic framework linked from
   the application's generated `GeneratedPluginRegistrant.swift`.
 - One `<Plugin>.xcframework` per native iOS plugin in the application's
   transitive graph, named after the plugin's pub package.
+
+The set is a release build whatever `-c` and
+`--@rules_flutter//flutter:profile` say.
 
 The layout and every `Info.plist` are written by the rule, so no
 `xcodebuild -create-xcframework` runs. Drag the xcframework directories
@@ -840,7 +873,7 @@ Forwards keyword arguments to `flutter_ios_xcframework`.
 | --- | --- | --- | --- | --- |
 | `device_app_framework` | `LABEL` | Yes | — | The device arm64 App.framework target, built through the device transition. |
 | `device_registrant` | `LABEL` | Yes | — | The device arm64 linked GeneratedPluginRegistrant dynamic library. |
-| `engine` | `LABEL` | Yes | — | The pinned Flutter.xcframework filegroup for the active configuration. |
+| `engine` | `LABEL` | Yes | — | The pinned release Flutter.xcframework filegroup. |
 | `sim_arm64_app_framework` | `LABEL` | Yes | — | The simulator arm64 App.framework target, built through the simulator transition. |
 | `sim_arm64_application` | `LABEL` | Yes | — | The same flutter_application target, read in the simulator arm64 configuration so its simulator plugin archives are selected. |
 | `sim_arm64_registrant` | `LABEL` | Yes | — | The simulator arm64 linked GeneratedPluginRegistrant dynamic library. |

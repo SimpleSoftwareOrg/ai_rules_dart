@@ -10,6 +10,7 @@ dart_build_runner(
     name = "gen",
     outs = OUTS,
     runner = "@pub_deps//build_runner",
+    visibility = ["//worker:__pkg__"],
     deps = [
         "//pkgs/transitive_mid",
         "@pub_deps//:json_annotation",

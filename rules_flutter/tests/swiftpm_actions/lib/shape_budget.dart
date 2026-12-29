@@ -11,6 +11,8 @@
 /// and 17 version fix-ups) moved into `Symlink` (24 + 25), not measured again.
 /// `FlutterApplePlistValues` (1 action, #476) renders declared `Info.plist` variables before `FlutterPlistMerge`.
 /// `FileWrite` 69 -> 81 (#1339): each module compile writes its closure (`<module>.closure`) to a file.
+/// `DartKernelLink` 1 -> 4 (#1701): `sky_engine`, `vector_math` and `web` have 64 or more sources, so each
+/// declares the part its tests share. An app build declares these links and does not run them.
 /// Actions of the Dart toolchain repositories and targets (`DartQuietVm`,
 /// `DartPatchSnapshot`, `ExecutableSymlink`) are left out by owner label in
 /// `countShapeActions`.
@@ -29,7 +31,7 @@ CppModuleMap 38
 CreateCombinedDossierZip 1
 DartImportCheck 1
 DartKernel 26
-DartKernelLink 1
+DartKernelLink 4
 FileWrite 81
 FlutterAppVersion 1
 FlutterAppleBundleVersion 1

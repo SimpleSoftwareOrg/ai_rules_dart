@@ -24,8 +24,22 @@ WORKFLOWS below says, per workflow file, what to check; a workflow that splits a
            `bazel query` of the spec writes: then one list has the targets whose label matches, another is `//...`
            without the same match, and the spec tests both. (A test without its list fails by itself.)
            The same holds for the steps of a job whose `TARGETS` is such a query.
+  unrun    every command of every e2e*.yaml runs on each system that its `os` names, or on one when it names none:
+           a job that gates or runs nightly calls the e2e runner for it, or has a step in that folder that holds all
+           targets and flags of the command. A job or a leg that starts only on request does not count. The rest stands
+           in `unrun` with a reason, and leaves it once it runs. What this script cannot read counts as not run: the
+           runner behind another script, or a loop over a shell variable. It does not see whether a step can fail
+           (`continue-on-error`, `|| true`), nor whether it expects what the e2e.yaml expects.
+  shapes   every e2e*.yaml of a module's examples has the keys that the parser of its e2e runner takes, and `replace_in_files`
+           in that runner's form: a runner refuses the whole file otherwise, on main. The keys are read from the parser's source.
+           It is not the parser: a value of a wrong type still gets through.
+  fetches  a Linux job that uses Bazel calls ci_fetch_resilience.sh before its first Bazel command: a network error
+           while Bazel fetches something then gets a second try and does not stop a merge. This holds for every
+           workflow of the merge queue or of pushes to main, but the ones in NO_FETCH_CHECK. Not for a job that only
+           reports (`continue-on-error`); its red stops nothing.
 Offline; needs PyYAML (the matrices use YAML anchors).
 """
+import json
 import pathlib
 import re
 import shlex
@@ -34,12 +48,23 @@ import sys
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+HERE = ".github/workflows/ci_parts_test.py"
 # The only name of such a file: the pre-commit hook of this test runs when one changes.
 PATTERN_FILE = "test_targets.txt"
 
 DISPATCH = "runs on a dispatch that asks for it, never gates"
 NEXT_BAZEL = "a forecast for the next Bazel: nightly and dispatch, never gates"
 FAIL_FAST = "watches a merge_group run to cancel it on first failure; needing it in conclusion would deadlock"
+# The form of `replace_in_files` for each module's e2e runner, and what stands before the keys that its parser takes (`shapes`)
+PARSERS = {
+    "rules_dart": (dict, {"spec": "_topLevelKeys = ", "command": "_commandKeys = ", "expect": "_expectKeys = ", "replace_in_files": r"itemMap,\s*const "}),
+    "rules_flutter": (list, {"spec": "_allowedRootKeys = ", "command": "_allowedCommandKeys = ", "expect": "_allowedExpectKeys = ", "replace_in_files": "_allowedReplaceFileKeys = "}),
+}
+NO_FETCH_CHECK = {  # workflows whose jobs may use Bazel without ci_fetch_resilience.sh, and why (`fetches`)
+    "dart-full.yaml": "after the merge",
+    "flutter-full.yaml": "after the merge",
+    "dart-linux-repo-cache.yaml": "saves a cache, and proves nothing",
+}
 WORKFLOWS = {
     "dart-ci.yaml": {
         "module": "rules_dart",
@@ -62,12 +87,16 @@ WORKFLOWS = {
             "test-windows": (
                 "windows-latest",
                 dict.fromkeys(
-                    ["build_hooks", "build_runner", "closed_outlines", "dev_reload", "kernel_dep_shape", "pub_sources", "pub_workspace"],
+                    ["build_runner", "closed_outlines", "dev_reload", "kernel_dep_shape", "pub_sources", "pub_workspace"],
                     "Linux only, as before the jobs were split",
                 )
                 | {"web_test": "runs in pinned chrome-headless-shell, which has no Windows build"},
             ),
             "e2e-floor": (None, dict.fromkeys([".", "dev", "tools"], "has no e2e.yaml, the floor runs specs only")),
+        },
+        # (workspace, system) -> how many commands of its e2e.yaml no workflow runs there, and why
+        "unrun": {
+            ("e2e/hermetic_canary", "linux"): (1, "quick-d has its strict build, in an output base of its own instead of after `bazel clean`"),
         },
         # In no matrix: workspace -> the job with steps for it. Most are refusals that a step expects.
         "elsewhere": {
@@ -124,6 +153,11 @@ WORKFLOWS = {
             "fail-fast": FAIL_FAST,
         },
         "targets": {"unit-tests": "part", "flake-sweep": "part"},
+        "unrun": {
+            ("e2e/hello_world", "macos"): (2, "they need the commands before them, of which the leg hello_world runs a part; they run on Linux"),
+            ("e2e/ios_path_plugin", "macos"): (4, "the stages of its legs build and start the same apps with other flags"),
+            ("e2e/ios_pods", "macos"): (7, "the stages of its legs build and start the same apps with other flags; the refusal runs on Linux"),
+        },
         "folders": {"e2e-linux-android": (None, None), "e2e-linux-small": (None, None)},
         "elsewhere": {
             ".": "unit-tests",
@@ -169,6 +203,7 @@ WORKFLOWS = {
             "e2e/repro_canary": "quick",
             "e2e/run_home": "e2e-linux-integration",
             "e2e/shared_test_part": "e2e-linux-app",
+            "e2e/test_group": "e2e-linux-app",
             "e2e/smoke": "e2e-linux-small",
             "e2e/swiftpm_model_reader": "e2e-linux-small",
             "e2e/test_libs": "e2e-linux-app",
@@ -259,8 +294,9 @@ def leg_problems(jobs):
     return out
 
 
-def may_run(condition, entry):
-    """Whether a step with this `if` can run for an entry of the matrix. What it asks about anything else may be true."""
+def may_run(condition, entry, event=""):
+    """Whether a job or a step with this `if` can run for an entry of the matrix, and on this event, which has no inputs.
+    What it asks about anything else may be true."""
     text = re.sub(r"^\s*\$\{\{(.*)\}\}\s*$", r"\1", str(condition), flags=re.S)
 
     def known(m):
@@ -269,10 +305,18 @@ def may_run(condition, entry):
         return str(have.startswith(word) if m.group("starts") else (have == word) == (m.group("op") == "=="))
 
     text = re.sub(r"(?P<starts>startsWith\()?matrix\.(?P<key>\w+) *(?:,|(?P<op>[!=]=)) *'(?P<word>[^']*)'(?(starts)\))", known, text)
-    text = re.sub(r"[\w.-]+\([^()]*\)|[\w.-]+ *[!=]= *(?:'[^']*'|[\w.-]+)|\b(?!True\b|False\b)[A-Za-z][\w.-]*", "True", text)
-    text = re.sub(r"! *True", "True", text).replace("&&", " and ").replace("||", " or ")
+    if event:
+        text = re.sub(r"github\.event_name *([!=]=) *'([^']*)'", lambda m: str((m[2] == event) == (m[1] == "==")), text)
+        text = re.sub(r"\binputs\.\w+ *([!=]=) *('[^']*'|true|false)", lambda m: str((m[2] in ("''", "false")) == (m[1] == "==")), text)
+        text = re.sub(r"\binputs\.\w+", "False", text)
+    before = None
+    while text != before:  # a call inside a call
+        before, text = text, re.sub(r"[\w.-]+\((?:[^()']|'[^']*')*\)", "Maybe", text)
+    text = re.sub(r"[\w.-]+ *(?:[!=]=|[<>]=?) *(?:'[^']*'|[\w.-]+)|\b(?!True\b|False\b)[A-Za-z][\w.-]*", "Maybe", text)
+    text = re.sub(r"! *(True|False|Maybe)", lambda m: {"True": "False", "False": "True", "Maybe": "Maybe"}[m[1]], text)
+    text = text.replace("Maybe", "True").replace("&&", " and ").replace("||", " or ")
     if not re.fullmatch(r"(True|False|and|or|[()\s])*", text):
-        raise ValueError(f"ci_parts_test.py cannot read the condition {condition!r}")
+        raise ValueError(f"cannot read the condition {condition!r}: write it with ==, !=, &&, || and calls, or teach it to may_run() in {HERE}")
     return eval(text.strip() or "True")  # noqa: S307 (only True, False, and, or, parentheses)
 
 
@@ -439,6 +483,37 @@ def read_spec(folder, name="e2e.yaml"):
     return {c["name"]: c["run"] if "run" in c else shlex.join(c["args"]) for c in spec["commands"]}
 
 
+def parser_of(module):
+    """The source of the parser of the module's e2e runner; empty when it is no longer there"""
+    path = ROOT / module / "tools/e2e_runner/lib/spec.dart"
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def shape_problems(specs, module, source):
+    """What the module's e2e runner refuses in `specs`, {name: the parsed file}, by the keys in the `source` of its parser"""
+    form, places = PARSERS[module]
+    source = re.sub(r"//.*", "", source)
+    found = {part: re.findall(r"\b" + before + r"\{([^}]*)\}", source) for part, before in places.items()}
+    keys = {part: set(re.findall(r"'(\w+)'", lists[0])) if len(lists) == 1 else set() for part, lists in found.items()}
+    lost = [part for part, names in keys.items() if not names]
+    if lost:
+        return [f"{module}/tools/e2e_runner/lib/spec.dart: this check no longer finds the one list of the keys that the parser takes in {', '.join(lost)}: correct PARSERS in {HERE}"]
+    out = []
+    for name, spec in specs.items():
+        parts = [("spec", name, spec)]
+        for command in spec["commands"]:
+            where, edits = f"{name}: {command['name']}", command.get("replace_in_files") or form()
+            if not isinstance(edits, form):
+                out.append(f"{where}: `replace_in_files` must be {'a map of path: [{find, replace}]' if form is dict else 'a list of {path, from, to}'} for the runner of {module}")
+                edits = form()
+            entries = [e for changes in edits.values() for e in changes] if form is dict else edits
+            parts += [("command", where, command), ("expect", where, command.get("expect") or {}), *(("replace_in_files", where, e) for e in entries)]
+        for part, where, given in parts:
+            if set(given) - keys[part] or (part == "replace_in_files" and set(given) != keys[part]):
+                out.append(f"{where}: {part} has the keys {sorted(given)}, the runner of {module} takes {sorted(keys[part])}")
+    return out
+
+
 def filter_problems(entries, key):
     """Entries that split one `targets` set with `target_filter` / `target_filter_rest` cover both halves."""
     out, pairs, plain = [], {}, {}
@@ -465,6 +540,129 @@ def filter_problems(entries, key):
             out.append(f"targets {' '.join(targets)} repeated without `target_filter` in {names}")
     for targets in sorted(set(plain) & {t for t, _ in pairs}):
         out.append(f"targets {' '.join(targets)} appears both with and without `target_filter`")
+    return out
+
+
+def system_of(job, entry):
+    on = str(job.get("runs-on", ""))
+    on = (on + str(entry.get("os", "")) if "matrix.os" in on else on).lower()
+    # `route` picks the Mac of the full workflows.
+    return "macos" if "macos" in on or "route.outputs" in on else "windows" if "windows" in on else "linux"
+
+
+def entries_of(job, text):
+    """The entries of the job's matrix. A matrix made by an expression has the lines `{"tier": ...}` of the workflow, less
+    the tier `extra`, which starts only on request."""
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    if isinstance(matrix, str):
+        lines = [json.loads(x.strip().rstrip(",")) for x in text.splitlines() if x.strip().startswith('{"tier"')]
+        return [x for x in lines if x["tier"] != "extra"]
+    return (matrix.get("include") or []) + [{k: v} for k, vs in matrix.items() if k != "include" and isinstance(vs, list) for v in vs] or [{}]
+
+
+def steps_of(jobs, text, skip, events):
+    """(system, matrix entry, step, its commands) for each step with `run` that an entry of a matrix reaches on an event"""
+    for name, job in jobs.items():
+        for entry in entries_of(job, text) if name not in skip else []:
+            for step in job.get("steps", []):
+                named = re.search(r"contains\(matrix\.named, '([^']*)'\)", str(step.get("if", "")))
+                if "run" not in step or (named and named.group(1) not in entry.get("named", "")):
+                    continue
+                if not any(may_run(job.get("if", ""), entry, e) and may_run(step.get("if", ""), entry, e) for e in events):
+                    continue
+                run = re.sub(r"\$\{\{ *matrix\.(\w+) *\}\}", lambda m, e=entry: str(e.get(m.group(1), "")), step["run"])
+                lines = [x for x in run.replace("\\\n", " ").splitlines() if not x.lstrip().startswith("#")]
+                yield system_of(job, entry), entry, step, lines
+
+
+def runner_calls(entry, lines):
+    """(folder, spec, the commands or None for all) of each call of the e2e runner"""
+    loops = dict(re.findall(r"\bfor (\w+) in ([^;$]*);", "\n".join(lines)))
+    for line in lines:
+        found = re.search(r'--workspace=("?)([^\s"]+)\1', line)
+        if not found:
+            continue
+        folder = found.group(2).removeprefix("../")
+        only = {a or b for a, b in re.findall(r'"--command=([^"$]+)"|--command=([^\s"$]+)', line)} or None
+        folders = [folder]
+        if "$" in folder:
+            variable = re.search(r"\$\{?(\w+)\}?", folder)
+            if variable.group(1) in loops:
+                folders = [folder.replace(variable.group(0), x) for x in loops[variable.group(1)].split()]
+            else:
+                folders = entry.get("folders", "").split()
+                only = set(entry["commands"].split()) if "commands" in entry else None
+        spec = re.search(r"--spec=\S*/([\w.]+)", line)
+        yield from ((x, spec.group(1) if spec else "e2e.yaml", only) for x in folders)
+
+
+def ran(steps):
+    """What the steps run: {(system, folder, spec): [commands or None]} and [(system, folder, text of a step by hand)]"""
+    calls, by_hand = {}, []
+    for system, entry, step, lines in steps:
+        text = "\n".join(lines)
+        for folder, spec, only in runner_calls(entry, lines) if "e2e_runner" in text else []:
+            calls.setdefault((system, folder, spec), []).append(only)
+        for folder in set(re.findall(r"\be2e/\w+", f"{step.get('working-directory', '')}\n" + "\n".join(re.findall(r"\bcd [^\n]*", text)))):
+            by_hand.append((system, folder, text))
+        # The step that tests whole workspaces: `folder:all`.
+        if "GENERIC" in (step.get("env") or {}):
+            by_hand += [(system, f"e2e/{x.partition(':')[0]}", "bazel test //... --test_output=errors") for x in entry.get("generic", "").split() if x.endswith(":all")]
+    return calls, by_hand
+
+
+def unrun(spec, folder, name, calls, by_hand):
+    """{(command, its system or None)} that nothing runs"""
+    out = set()
+    for command in spec["commands"]:
+        line = command["run"] if "run" in command else shlex.join(command["args"])
+        words = [x for x in line.split() if x.startswith(("//", ":", "@", "--")) or x in ("-c", "dbg", "opt")]
+        for system in command.get("os") or [None]:
+            here = [only for (s, f, n), all_ in calls.items() for only in all_ if system in (None, s) and (f, n) == (folder, name)]
+            hand = any(system in (None, s) and f == folder and all(w in text.split() for w in words) for s, f, text in by_hand)
+            if not hand and not any(only is None or command["name"] in only for only in here):
+                out.add((command["name"], system))
+    return out
+
+
+def unrun_reasons(left, reasons):
+    """`left`: {folder: {(command, system)}} that nothing runs; `reasons`: {(folder, system): (how many, why)}"""
+    out, count = [], {}
+    for folder, commands in left.items():
+        for command, system in commands:
+            count.setdefault((folder, system), []).append(command)
+    for key, commands in sorted(count.items(), key=str):
+        folder, system = key
+        listed = reasons.get(key, (0,))[0]
+        where = f"on {system}" if system else "on any system"
+        if listed > len(commands):
+            out.append(f"{folder}/e2e.yaml: `unrun` in {HERE} has {listed} commands {where}, {len(commands)} are left: correct the number")
+        elif listed < len(commands):
+            out.append(
+                f"{folder}/e2e.yaml: no workflow step that this check can read runs {len(commands)} command(s) {where}, and {listed} of them have a reason: {'; '.join(sorted(commands))}. "
+                f"Start them with the e2e runner in a job {where} that runs in the queue, on main or nightly: copy a step with `--workspace=` from there, set it to {folder}, and name single commands with \"--command=<name>\". "
+                f"If that is not possible, say why in `unrun` in {HERE}"
+            )
+    return out + [f"{key[0]}/e2e.yaml: a workflow runs all of it on {key[1]} now, take its line out of `unrun` in {HERE}" for key in reasons if key not in count]
+
+
+def fetch_problems(jobs):
+    """Linux jobs that use Bazel without the second try for a fetch that failed on the network."""
+    out = []
+    for name, job in jobs.items():
+        systems = str(job.get("runs-on")) + json.dumps(job.get("strategy", {}))
+        if "ubuntu" not in systems or job.get("continue-on-error") is True:
+            continue
+        for step in job.get("steps", []):
+            run = "\n".join(line for line in str(step.get("run", "")).splitlines() if not line.lstrip().startswith("#"))
+            if "ci_fetch_resilience.sh" in run:
+                break
+            if re.search(r"(^|[\s;&|(!])bazel\s(?!shutdown)", run, re.M):
+                out.append(f"{name}: add the step `run: .github/scripts/ci_fetch_resilience.sh` after setup-bazel (before `{step.get('name', run[:40])}`): else one network error of a download fails the job")
+                break
+        else:
+            if any("setup-bazel@" in str(step.get("uses")) for step in job.get("steps", [])):
+                out.append(f"{name}: uses setup-bazel, but no step calls .github/scripts/ci_fetch_resilience.sh")
     return out
 
 
@@ -501,6 +699,23 @@ def check(name, conf):
     if "folders" not in conf:
         return fails
     module = ROOT / conf["module"]
+    calls, by_hand = {}, []
+    for file, skip in ((name, conf["not_needed"]), (name.replace("-ci", "-full"), {})):
+        text = (ROOT / ".github" / "workflows" / file).read_text(encoding="utf-8")
+        workflow = yaml.safe_load(text)
+        # YAML reads the key `on` as true.
+        events = set(workflow[True]) - {"workflow_dispatch", "workflow_call"}
+        more, hand = ran(steps_of(workflow["jobs"], text, skip, events))
+        by_hand += hand
+        for key, value in more.items():
+            calls.setdefault(key, []).extend(value)
+    left = {}
+    for path in sorted(module.glob("e2e/*/e2e*.yaml")):
+        folder = f"e2e/{path.parent.name}"
+        missing = unrun(yaml.safe_load(path.read_text(encoding="utf-8")), folder, path.name, calls, by_hand)
+        if missing:
+            left.setdefault(folder, set()).update(missing)
+    fails += unrun_reasons(left, conf["unrun"])
     skip = re.compile(r"(^|/)(bazel-[^/]*|node_modules|\.[^/]+)(/|$)")
     found = {p.parent.relative_to(module).as_posix() for p in module.rglob("MODULE.bazel")}
     workspaces = {w for w in found if w == "." or not skip.search(w)} - set(conf["parts_of_others"])
@@ -527,7 +742,10 @@ def check(name, conf):
         named = {w if w in (".", "dev", "tools") else f"e2e/{w}" for w in absent}
         fails += [f"{job}: {p}" for p in folder_problems(matrices[job], workspaces - set(elsewhere), named)]
     fails += [f"the workspace {w} is in no matrix and not in `elsewhere`" for w in sorted(nowhere)]
-    for spec in sorted(module.glob("e2e/*/e2e*.yaml")):
+    specs = sorted(module.glob("e2e/*/e2e*.yaml"))
+    loaded = {str(s.relative_to(module)): yaml.safe_load(s.read_text(encoding="utf-8")) for s in specs}
+    fails += shape_problems(loaded, conf["module"], parser_of(conf["module"]))
+    for spec in specs:
 
         def read(path, base=spec.parent):
             return (base / path).read_text(encoding="utf-8") if (base / path).is_file() else None
@@ -577,6 +795,23 @@ def selftest():
     def half_steps(*starts):
         return {"j": {"steps": [{"env": {"TARGETS": f"{start}filter('a', //...) except {MANUAL}"}} for start in starts]}}
 
+    def left(run, on="ubuntu-latest", matrix="", os=("linux",), when="", **step):
+        """What is left of a spec with one command after a job with one step"""
+        job = {"runs-on": on, "if": when, "strategy": {"matrix": matrix}, "steps": [{"run": run, **step}]}
+        spec = {"commands": [{"name": "t", "run": "bazel test -c opt //:t", **({"os": list(os)} if os else {})}]}
+        lines = '          {"tier":"nightly","named":" w ","specs":"v w","generic":"w:all"},\n          {"tier":"extra","named":" z "}'
+        return unrun(spec, "e2e/w", "e2e.yaml", *ran(steps_of({"j": job, "off": job}, lines, {"off"} if on else {"j", "off"}, ["push", "schedule"])))
+
+    def shape(module, command, change=lambda source: source):
+        spec = {"schema": "", "commands": [{"name": "t", "run": "bazel test //:t", **command}]}
+        return shape_problems({"e2e.yaml": spec}, module, change(parser_of(module)))
+
+    def lost(module, part, change):
+        return [p for p in shape(module, {}, change) if f"no longer finds the one list of the keys that the parser takes in {part}:" in p]
+
+    of_dart, of_flutter = {"replace_in_files": {"a": [{"find": "x", "replace": "y"}]}}, {"replace_in_files": [{"path": "a", "from": "x", "to": "y"}]}
+    call = "bazel run //e2e_runner -- --workspace=e2e/w --bazel=bazel"
+    here = {"working-directory": "e2e/w"}
     cases = [
         ("needs", needs_problems(jobs("a", "b"), {"extra": ""}), True),
         ("a job nobody needs", needs_problems(jobs("a"), {"extra": ""}), False),
@@ -640,6 +875,52 @@ def selftest():
         ("two lists that do not match", halves(other="y"), False),
         ("a list that is only built", halves(run="build"), False),
         ("a list of another form", halves(manual=""), False),
+        ("a call of the runner", left(call), True),
+        ("a call for this command", left(call + ' "--command=t"'), True),
+        ("a call for another command", left(call + ' "--command=u"'), False),
+        ("a call for another folder", left(call.replace("e2e/w", "e2e/wx")), False),
+        ("a call for another spec", left(call + " --spec=e2e/w/e2e_nightly.yaml"), False),
+        ("a call in a comment", left("# " + call), False),
+        ("a call on another system", left(call, os=("linux", "macos")), False),
+        ("a call on any system", left(call, on="windows-latest", os=None), True),
+        ("a call in no job that counts", left(call, on=""), False),
+        ("a call for the folders of the matrix", left(call.replace("e2e/w", '"../$1"'), matrix={"include": [{"folders": "e2e/v\ne2e/w"}]}), True),
+        ("a call for other folders", left(call.replace("e2e/w", '"../$1"'), matrix={"include": [{"folders": "e2e/v"}]}), False),
+        ("a call in a loop", left("for ws in ${{ matrix.specs }}; do\n" + call.replace("w ", "$ws "), on="macos-latest", matrix="${{ x }}", os=("macos",)), True),
+        ("a leg that is not there", left(call, on="macos-latest", matrix="${{ x }}", os=("macos",), **{"if": "contains(matrix.named, ' x ')"}), False),
+        ("a leg that starts only on request", left(call, on="macos-latest", matrix="${{ x }}", os=("macos",), **{"if": "contains(matrix.named, ' z ')"}), False),
+        ("a job for every push", left(call, when="(github.event_name != 'pull_request' && needs.c.outputs.d == 'true') && !contains(fromJSON(needs.c.outputs.skip || '[]'), 'j')"), True),
+        ("a nightly job", left(call, when="inputs.legs != 'mac' && !inputs.mac && (inputs.legs == '' || inputs.all) && github.event_name == 'schedule'"), True),
+        ("a job that starts only on request", left(call, when="github.event_name == 'workflow_dispatch'"), False),
+        ("a job that needs an input", left(call, when="needs.c.outputs.n != '0' && inputs.mac"), False),
+        ("a job that needs an input of a value", left(call, when="inputs.legs == 'all'"), False),
+        ("a step that starts only on request", left(call, **{"if": "github.event_name == 'workflow_dispatch'"}), False),
+        ("a job and a step for two events", left(call, when="github.event_name == 'push'", **{"if": "github.event_name != 'push'"}), False),
+        ("a step for every other leg", left(call, matrix={"include": [{"leg": "a"}]}, **{"if": "!startsWith(matrix.leg, 'a')"}), False),
+        ("a number", left(call, matrix={"include": [{"leg": "a"}]}, **{"if": "strategy.job-index > 0"}), True),
+        ("a step by hand", left("bazel --x test //:t -c opt", **here), True),
+        ("a step by hand without a flag", left("bazel test //:t", **here), False),
+        ("a step by hand elsewhere", left("bazel test -c opt //:t"), False),
+        ("a reason", unrun_reasons({"w": {("t", "macos")}}, {("w", "macos"): (1, "")}), True),
+        ("a reason for fewer", unrun_reasons({"w": {("t", "macos"), ("u", "macos")}}, {("w", "macos"): (1, "")}), False),
+        ("a stale reason", unrun_reasons({}, {("w", "macos"): (1, "")}), False),
+        ("a fetch without a second try", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "cd x\nbazel test //..."}]}}), False),
+        ("a fetch behind another command", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "x=$(bazel info)"}, {"run": "../ci_fetch_resilience.sh"}]}}), False),
+        ("Bazel only in a script", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"uses": "o/setup-bazel@1"}, {"run": "./x.sh"}]}}), False),
+        ("a fetch with a second try", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "# bazel x"}, {"run": "../ci_fetch_resilience.sh"}, {"run": "bazel test //..."}]}}), True),
+        ("a job without Bazel", fetch_problems({"j": {"runs-on": "ubuntu-latest", "steps": [{"run": "echo bazel-bin"}]}}), True),
+        ("a job that only reports", fetch_problems({"j": {"runs-on": "ubuntu-latest", "continue-on-error": True, "steps": [{"run": "bazel test //..."}]}}), True),
+        ("the edits of rules_dart", shape("rules_dart", of_dart), True),
+        ("the edits of rules_flutter", shape("rules_flutter", of_flutter), True),
+        ("the edits of rules_flutter in rules_dart", shape("rules_dart", of_flutter), False),
+        ("the edits of rules_dart in rules_flutter", shape("rules_flutter", of_dart), False),
+        ("an edit without its new text", shape("rules_flutter", {"replace_in_files": [{"path": "a", "from": "x"}]}), False),
+        ("an unknown key of a command", shape("rules_dart", {"timeout": 1}), False),
+        ("an unknown key of `expect`", shape("rules_flutter", {"expect": {"contains": "x"}}), False),
+        ("edits and expectations without a value", shape("rules_dart", {"replace_in_files": None, "expect": None}), True),
+        *((f"a parser of {m} whose keys of {part} moved", lost(m, part, lambda s, b=before: re.sub(b, lambda found: "_old" + found[0], s)), False) for m, (_, places) in PARSERS.items() for part, before in places.items()),
+        ("a parser that has its lists twice", lost("rules_dart", ", ".join(PARSERS["rules_dart"][1]), lambda s: s * 2), False),
+        ("a parser with a key commented out", shape("rules_dart", {"os": ["linux"]}, lambda s: s.replace("'os',", "// 'os',")), False),
         ("a pattern file of another name", spec_problems({"t": "bazel test --target_pattern_file=x.txt"}, {"x.txt": "//..."}.get), False),
     ]
     return [f"selftest: {what} is {'refused: ' + str(out) if good else 'accepted'}" for what, out, good in cases if bool(out) == good]
@@ -647,8 +928,16 @@ def selftest():
 
 def main():
     fails = selftest()
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yaml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+        events = workflow[True] if isinstance(workflow[True], dict) else {}
+        if ("merge_group" in events or "branches" in (events.get("push") or {})) and path.name not in NO_FETCH_CHECK:
+            fails += [f"{path.name}: {p}" for p in fetch_problems(workflow["jobs"])]
     for name, conf in WORKFLOWS.items():
-        fails += [f"{name}: {p}" for p in check(name, conf)]
+        try:
+            fails += [f"{name}: {p}" for p in check(name, conf)]
+        except ValueError as error:
+            fails.append(f"{name}: {error}")
     if fails:
         print("\n".join("FAIL " + f for f in fails))
         return 1

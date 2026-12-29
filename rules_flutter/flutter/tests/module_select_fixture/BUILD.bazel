@@ -1,0 +1,92 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("//flutter/tests:module_select_test.bzl", "SELECT_OPTIONS", "TRANSITIONS", "below_transition", "branch_probe", "library_over")
+
+package(default_visibility = ["//flutter/tests:__subpackages__"])
+
+[
+    config_setting(
+        name = "%s=%s" % (option, value),
+        values = {option: value},
+    )
+    for option, values in SELECT_OPTIONS.items()
+    for value in values
+]
+
+[
+    branch_probe(
+        name = option,
+        branch = select({":%s=%s" % (option, value): value for value in values} | {"//conditions:default": "default"}),
+        tags = ["manual"],
+    )
+    for option, values in SELECT_OPTIONS.items()
+]
+
+branch_probe(
+    name = "os",
+    branch = select({
+        "@platforms//os:android": "android",
+        "@platforms//os:ios": "ios",
+        "//conditions:default": "host",
+    }),
+    tags = ["manual"],
+)
+
+branch_probe(
+    name = "debug",
+    branch = select({
+        "//flutter:debug": "debug",
+        "//flutter:release": "release",
+        "//conditions:default": "neither",
+    }),
+    tags = ["manual"],
+)
+
+# A flag of the user's own.
+string_flag(
+    name = "own_flag",
+    build_setting_default = "",
+)
+
+config_setting(
+    name = "own=set",
+    flag_values = {":own_flag": "set"},
+)
+
+branch_probe(
+    name = "own",
+    branch = select({
+        ":own=set": "set",
+        "//conditions:default": "default",
+    }),
+    tags = ["manual"],
+)
+
+# Every probe again as `<what is set>/<option>`: a library over a rule that builds the probe through a transition.
+[
+    below_transition(
+        name = "%s/through/%s" % (sets, option),
+        library = ":" + option,
+        sets = sets,
+        tags = ["manual"],
+    )
+    for sets in TRANSITIONS
+    for option in SELECT_OPTIONS.keys() + [
+        "debug",
+        "os",
+        "own",
+    ]
+]
+
+[
+    library_over(
+        name = "%s/%s" % (sets, option),
+        tags = ["manual"],
+        deps = [":%s/through/%s" % (sets, option)],
+    )
+    for sets in TRANSITIONS
+    for option in SELECT_OPTIONS.keys() + [
+        "debug",
+        "os",
+        "own",
+    ]
+]

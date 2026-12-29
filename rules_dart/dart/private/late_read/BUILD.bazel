@@ -1,0 +1,18 @@
+load("//dart:defs.bzl", "dart_library")
+
+# What `//dart/tests/late_read`, `//dart/tests/kept_state` and the test of
+# `//e2e/build_runner` share.
+dart_library(
+    name = "late_read_driver",
+    package_name = "late_read_driver",
+    srcs = [
+        "lib/kept_state.dart",
+        "lib/late_read.dart",
+        "lib/process_worker.dart",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//dart/private/tools:worker_protocol",
+        "//dart/runfiles",
+    ],
+)

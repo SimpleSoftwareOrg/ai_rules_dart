@@ -25,14 +25,18 @@
 - a `flutter_test` with a source its library lists too fails the same way, and so does one reaching two libraries
   that list one file when neither depends on the other; when one depends on the other, the test analyses;
 - a package at two roots fails at analysis, naming the package, both roots and a target that brings in each: across
-  two branches, each consistent alone, the program finds it; under one library that takes both halves, the library.
+  two branches, each consistent alone, the program finds it; under one library that takes both halves, the library;
+- an app that reaches one library in two compilation modes fails, naming the uppermost such library, both folders and
+  the ways to it.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:flutter_android_application.bzl", "android_platform_transition")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
+load("//flutter/private:ios_sim_debug.bzl", "ios_device_debug_transition", "ios_sim_debug_transition")
 load(":kernel_target_modular_test.bzl", "assert_kernel_target_dbg_modular")
 
 visibility(["//flutter/tests/..."])
@@ -173,12 +177,15 @@ def _modular_env_impl(ctx):
             haystack = req_argv if want.startswith("-D") else action.argv
             asserts.true(env, want in haystack, "%s carries %s: %s" % (action.outputs.to_list()[0].short_path, want, haystack))
     for action in fixups:
-        asserts.equals(
-            env,
-            ctx.attr.embed_sources,
-            "--embed-sources" in action.argv,
-            "%s fixup embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.embed_sources, action.argv),
-        )
+        asserts.false(env, "--embed-sources" in action.argv, "a fixed-up kernel holds no text: %s" % action.argv)
+    dependencies = [m.rpartition("/")[2] for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
+    texts = [f.basename for f in _mnemonics(env, "DartKernelLink")[0].inputs.to_list() if f.basename.endswith(".texts")]
+    asserts.equals(
+        env,
+        sorted([m[:-len(".kmod")] + ".texts" for m in dependencies]) if ctx.attr.embed_sources else [],
+        sorted(texts),
+        "the link takes the text of each dependency module, or none",
+    )
     return analysistest.end(env)
 
 def _native_asset_impl(ctx):
@@ -337,12 +344,10 @@ def _module_embed_sources_impl(ctx):
     else:
         asserts.equals(env, [], actions, "no DartKernel module actions outside debug")
     for action in actions:
-        asserts.equals(
-            env,
-            ctx.attr.expected,
-            "--embed-sources" in action.argv,
-            "%s embed_sources=%s: %s" % (action.outputs.to_list()[0].short_path, ctx.attr.expected, action.argv),
-        )
+        name = action.outputs.to_list()[0].short_path
+        asserts.false(env, "--embed-sources" in action.argv, "%s holds no text: %s" % (name, action.argv))
+        asserts.equals(env, ctx.attr.expected, "--output-texts" in action.argv, "%s writes its text apart: %s" % (name, action.argv))
+        asserts.equals(env, ctx.attr.expected, any([f.basename.endswith(".texts") for f in action.outputs.to_list()]), name)
     return analysistest.end(env)
 
 _app_module_embed_sources_test = analysistest.make(
@@ -350,7 +355,7 @@ _app_module_embed_sources_test = analysistest.make(
     attrs = {
         "expected": attr.bool(),
         "expect_actions": attr.bool(default = True),
-        "track_widget_creation": attr.bool(default = False),
+        "tracks_modules": attr.bool(default = False),
     },
     config_settings = _DBG,
     extra_target_under_test_aspects = [_app_inspect_aspect],
@@ -361,7 +366,7 @@ _app_module_no_embed_sources_test = analysistest.make(
     attrs = {
         "expected": attr.bool(default = False),
         "expect_actions": attr.bool(default = True),
-        "track_widget_creation": attr.bool(default = False),
+        "tracks_modules": attr.bool(default = False),
     },
     config_settings = _DBG_NO_EMBED_SOURCES,
     extra_target_under_test_aspects = [_app_inspect_aspect],
@@ -372,9 +377,10 @@ _app_module_opt_test = analysistest.make(
     attrs = {
         "expected": attr.bool(default = False),
         "expect_actions": attr.bool(default = False),
-        "track_widget_creation": attr.bool(default = False),
+        "tracks_modules": attr.bool(default = False),
     },
-    config_settings = _OPT,
+    # The aspect alone, without the edge of a release application, which turns the modules off.
+    config_settings = _OPT | {str(Label("//flutter/private/settings:debug_modules")): False},
     extra_target_under_test_aspects = [_app_inspect_aspect],
 )
 
@@ -543,6 +549,47 @@ def _main_in_lib_cases(name):
     )
     return [name + "_main_in_lib" + suffix for suffix in ["", "_flutter_test", "_release", "_indirect", "_shared_src"]]
 
+def _two_builds_cases(name):
+    """An app that reaches one library in two compilation modes is refused, and the message names both builds.
+
+    Its defines make it fix each module up for itself (`flavour_module_kernels`), under the label's one name.
+
+    Args:
+        name: The test_suite name.
+
+    Returns:
+        The test names.
+    """
+    fixture = "//flutter/tests/module_branches_fixture:"
+    for app, deps in {
+        "one": ["over_opt"],
+        "two": ["generated_alike", "over_opt"],
+        # The library that is built twice has another one below it.
+        "above": ["over_generated", "rebuilt_opt_over_generated"],
+        "under": ["over_generated", "over_opt"],
+    }.items():
+        flutter_application(name = "_two_builds_%s_app" % app, **(_APP | {"deps": [fixture + d for d in deps], "defines": ["A=1"], "testonly": True}))
+    _shared_src_test(name = name + "_one_other_build", target_under_test = ":_two_builds_one_app")
+    tests = [name + "_one_other_build"]
+    label = "@@//flutter/tests/module_branches_fixture:"
+    for app, (library, ways) in {
+        "two": ("generated_alike", ["@@//flutter/tests:_two_builds_two_app", label + "over_opt"]),
+        "above": ("over_generated", ["@@//flutter/tests:_two_builds_above_app"]),
+        "under": ("generated_alike", [label + "over_generated", label + "over_opt"]),
+    }.items():
+        tests.append("%s_two_builds_%s" % (name, app))
+        _main_in_lib_refused_test(
+            name = tests[-1],
+            target_under_test = ":_two_builds_%s_app" % app,
+            messages = [
+                ":_two_builds_%s_app: this debug app has two builds of %s%s, and a program can hold one:" % (app, label, library),
+                "k8-opt",
+                "k8-fastbuild",
+                "These lead to it, directly or through a rule that hands it on: %s." % ", ".join(ways),
+            ],
+        )
+    return tests
+
 def _shared_src_test_impl(ctx):
     """A `flutter_test` whose libraries list one file, one depending on the other, analyses and links once."""
     env = analysistest.begin(ctx)
@@ -704,34 +751,34 @@ def _link_inspect_aspect_impl(target, _ctx):
 
 _link_inspect_aspect = aspect(implementation = _link_inspect_aspect_impl)
 
-def _dbg_transition_impl(_settings, _attr):
-    return {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False}
-
-_dbg_transition = transition(
-    implementation = _dbg_transition_impl,
-    inputs = [],
-    outputs = ["//command_line_option:compilation_mode", str(Label("//flutter:profile"))],
-)
-
 _CompareSharingInfo = provider(doc = "Inspected app/test targets.", fields = ["entries"])
 
 def _compare_sharing_impl(ctx):
     return [_CompareSharingInfo(entries = {
-        "app": ctx.attr.app[0][_LinkInspectInfo],
+        "app": ctx.attr.app[_LinkInspectInfo],
         "test": ctx.attr.test[_LinkInspectInfo],
-        "untracked_app": ctx.attr.untracked_app[0][_LinkInspectInfo],
+        "untracked_app": ctx.attr.untracked_app[_LinkInspectInfo],
         "untracked_test": ctx.attr.untracked_test[_LinkInspectInfo],
         "defined_test": ctx.attr.defined_test[_LinkInspectInfo],
+        "android_variant": ctx.attr.android_variant[0][_LinkInspectInfo],
+        "phone_app": ctx.attr.phone_app[0][_LinkInspectInfo],
+        "simulator_app": ctx.attr.simulator_app[0][_LinkInspectInfo],
     })]
 
 _compare_sharing = rule(
     implementation = _compare_sharing_impl,
     attrs = {
-        "app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "app": attr.label(aspects = [_link_inspect_aspect]),
         "test": attr.label(aspects = [_link_inspect_aspect]),
-        "untracked_app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "untracked_app": attr.label(aspects = [_link_inspect_aspect]),
         "untracked_test": attr.label(aspects = [_link_inspect_aspect]),
         "defined_test": attr.label(aspects = [_link_inspect_aspect]),
+        # The apps that a rule of ours builds in debug mode, below the transitions of these rules.
+        "android_variant": attr.label(cfg = android_platform_transition, aspects = [_link_inspect_aspect]),
+        "phone_app": attr.label(cfg = ios_device_debug_transition, aspects = [_link_inspect_aspect]),
+        "simulator_app": attr.label(cfg = ios_sim_debug_transition, aspects = [_link_inspect_aspect]),
+        "android_abi": attr.string(default = "arm64-v8a"),
+        "flutter_mode": attr.string(default = "debug"),
     },
 )
 
@@ -756,6 +803,12 @@ def _test_tracking_impl(ctx):
         asserts.equals(env, tracked, ".app_debug.tracked." in module, "tracking=%s module stem: %s" % (tracked, module))
         if not tracked:
             asserts.false(env, ".app_debug." in module, "an untracked test keeps its own module stem: " + module)
+    asserts.equals(
+        env,
+        sorted([m.rpartition("/")[2][:-len(".kmod")] + ".texts" for m in modules]) if ctx.attr.embed_test_sources else [],
+        sorted([f.basename for f in _mnemonics(env, "DartKernelLink")[0].inputs.to_list() if f.basename.endswith(".texts")]),
+        "the test's link takes the text of its modules only with //flutter:embed_test_sources",
+    )
     all_actions = analysistest.target_actions(env)
     for want in ctx.attr.expected_defines:
         for action in entry:
@@ -763,14 +816,17 @@ def _test_tracking_impl(ctx):
             asserts.true(env, want in haystack, "expected %s in entry request: %s" % (want, haystack))
     return analysistest.end(env)
 
-_test_tracked_fastbuild_test = analysistest.make(
+_TEST_TRACKING_ATTRS = {
+    "tracked": attr.bool(default = True),
+    "expected_defines": attr.string_list(),
+    "embed_test_sources": attr.bool(default = False),
+}
+_test_tracked_fastbuild_test = analysistest.make(_test_tracking_impl, attrs = _TEST_TRACKING_ATTRS)
+_test_tracked_dbg_test = analysistest.make(_test_tracking_impl, attrs = _TEST_TRACKING_ATTRS, config_settings = _DBG)
+_test_tracked_sources_test = analysistest.make(
     _test_tracking_impl,
-    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
-)
-_test_tracked_dbg_test = analysistest.make(
-    _test_tracking_impl,
-    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
-    config_settings = _DBG,
+    attrs = _TEST_TRACKING_ATTRS,
+    config_settings = {str(Label("//flutter:embed_test_sources")): True},
 )
 
 def _test_app_sharing_impl(ctx):
@@ -807,6 +863,41 @@ def _test_app_sharing_impl(ctx):
     return analysistest.end(env)
 
 _test_app_sharing_test = analysistest.make(_test_app_sharing_impl)
+_test_app_sharing_dbg_test = analysistest.make(_test_app_sharing_impl, config_settings = _DBG)
+
+def _debug_rule_sharing_impl(ctx):
+    """An Android app with `variant = "debug"`, a phone's and a simulator's iOS app link the tracked test's modules, whatever `-c` says.
+
+    With `--ios_multi_cpus` on the command line only the app of that kind of device does. The test's modules have the
+    option then. The other app's have the settings of a plain build, and compile again in a folder of their own.
+    """
+    env = analysistest.begin(ctx)
+    e = analysistest.target_under_test(env)[_CompareSharingInfo].entries
+    asserts.true(env, len(e["test"].linked_kmods) > 1, "the test links modules: %s" % e["test"].linked_kmods)
+    for app in ["android_variant", "phone_app", "simulator_app"]:
+        if app != ctx.attr.other:
+            asserts.equals(env, e["test"].linked_kmods, e[app].linked_kmods, "%s and tracked flutter_test share every module path" % app)
+    return analysistest.end(env)
+
+def _debug_rule_sharing_test(config_settings = {}, other = ""):
+    return analysistest.make(_debug_rule_sharing_impl, attrs = {"other": attr.string(default = other)}, config_settings = config_settings)
+
+_SIMULATOR = {"//command_line_option:ios_multi_cpus": ["sim_arm64"]}
+_PHONE = {"//command_line_option:ios_multi_cpus": ["arm64"]}
+_debug_rule_sharing_plain_test = _debug_rule_sharing_test()
+_debug_rule_sharing_dbg_test = _debug_rule_sharing_test(_DBG)
+_debug_rule_sharing_opt_test = _debug_rule_sharing_test(_OPT)
+_debug_rule_sharing_simulator_test = _debug_rule_sharing_test(_SIMULATOR, other = "phone_app")
+_debug_rule_sharing_dbg_simulator_test = _debug_rule_sharing_test(_DBG | _SIMULATOR, other = "phone_app")
+_debug_rule_sharing_dbg_phone_test = _debug_rule_sharing_test(_DBG | _PHONE, other = "simulator_app")
+_DEBUG_RULE_SHARING_TESTS = {
+    "plain": _debug_rule_sharing_plain_test,
+    "dbg": _debug_rule_sharing_dbg_test,
+    "opt": _debug_rule_sharing_opt_test,
+    "simulator": _debug_rule_sharing_simulator_test,
+    "dbg_simulator": _debug_rule_sharing_dbg_simulator_test,
+    "dbg_phone": _debug_rule_sharing_dbg_phone_test,
+}
 
 def _flutter_test_sharing_cases(name):
     """Tests `flutter_test` widget tracking default/opt-in, defines isolation, and app module sharing."""
@@ -852,8 +943,18 @@ def _flutter_test_sharing_cases(name):
         tags = ["manual"],
         target_compatible_with = HOST_COMPATIBLE,
     )
+    flutter_application(
+        name = "_sharing_app_phone",
+        package_name = "inputs_fixture",
+        main = "lib/language_version_main.dart",
+        deps = test_deps,
+        tags = ["manual"],
+    )
     _compare_sharing(
         name = "_sharing_app_test_compare",
+        android_variant = ":_sharing_app_phone",
+        phone_app = ":_sharing_app_phone",
+        simulator_app = ":_sharing_app_phone",
         app = ":_sharing_app_default",
         test = ":_sharing_flutter_test_tracked",
         untracked_app = ":_sharing_app_untracked",
@@ -877,6 +978,11 @@ def _flutter_test_sharing_cases(name):
         target_under_test = ":_sharing_flutter_test_tracked",
         tracked = True,
     )
+    _test_tracked_sources_test(
+        name = name + "_flutter_test_embed_test_sources",
+        target_under_test = ":_sharing_flutter_test_tracked",
+        embed_test_sources = True,
+    )
     _test_tracked_fastbuild_test(
         name = name + "_flutter_test_defines_tracks",
         target_under_test = ":_sharing_flutter_test_defined",
@@ -887,12 +993,22 @@ def _flutter_test_sharing_cases(name):
         name = name + "_flutter_test_shares_app_modules",
         target_under_test = ":_sharing_app_test_compare",
     )
-    return [
+    _test_app_sharing_dbg_test(
+        name = name + "_flutter_test_shares_app_modules_dbg",
+        target_under_test = ":_sharing_app_test_compare",
+    )
+    debug_rules = []
+    for build, sharing_test in _DEBUG_RULE_SHARING_TESTS.items():
+        debug_rules.append(name + "_debug_rules_share_test_modules_" + build)
+        sharing_test(name = debug_rules[-1], target_under_test = ":_sharing_app_test_compare")
+    return debug_rules + [
         name + "_flutter_test_default_untracked",
         name + "_flutter_test_tracked",
         name + "_flutter_test_dbg_tracks",
+        name + "_flutter_test_embed_test_sources",
         name + "_flutter_test_defines_tracks",
         name + "_flutter_test_shares_app_modules",
+        name + "_flutter_test_shares_app_modules_dbg",
     ]
 
 def debug_modular_app_test_suite(name):
@@ -941,7 +1057,7 @@ def debug_modular_app_test_suite(name):
         target_under_test = ":_modular_app_widget_tracking",
         expected = ["-DGLOBAL=1", "--track-widget-creation"],
     )
-    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
+    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_builds_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
         name + "_widget_tracking",
         name + "_plain_untracked",
         name + "_release_tracking",
@@ -968,12 +1084,18 @@ def debug_modular_app_test_suite(name):
         tests += ["%s_%s" % (name, variant), "%s_%s_unshared" % (name, variant)]
     _no_embed_env_test(name = name + "_flavor_no_embed_sources", target_under_test = ":_modular_app_flavor", expected = ["-DFLUTTER_APP_FLAVOR=prod"])
     tests.append(name + "_flavor_no_embed_sources")
+
+    # A library without sources hands on the source texts of what it depends on.
+    flutter_library(name = "_modular_facade", package_name = "inputs_fixture", srcs = [], deps = _DEPS, tags = ["manual"])
+    flutter_application(name = "_modular_app_facade", **(_APP | {"deps": [":_modular_facade"], "defines": ["A=1"]}))
+    _env_test(name = name + "_facade", target_under_test = ":_modular_app_facade", expected = ["-DA=1"])
+    tests.append(name + "_facade")
     for target, suffix in [
         ("//flutter/tests/registrant_twin_fixture/flutter", "sdk_flutter"),
         ("//flutter/tests/registrant_twin_fixture/other", "dep"),
     ]:
         _app_module_embed_sources_test(
-            name = "%s_app_module_%s_embeds_sources" % (name, suffix),
+            name = "%s_app_module_%s_writes_texts" % (name, suffix),
             target_under_test = target,
             expected = True,
         )
@@ -990,7 +1112,7 @@ def debug_modular_app_test_suite(name):
             target_under_test = target,
         )
         tests += [
-            "%s_app_module_%s_embeds_sources" % (name, suffix),
+            "%s_app_module_%s_writes_texts" % (name, suffix),
             "%s_app_module_%s_no_embed_sources" % (name, suffix),
             "%s_app_module_%s_opt_no_modules" % (name, suffix),
             "%s_test_module_%s_textless" % (name, suffix),

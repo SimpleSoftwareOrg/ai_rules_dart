@@ -68,7 +68,7 @@ Outputs of the Flutter application compilation pipeline.
 | `flutter_assets` | File: The flutter_assets/ tree artifact. |
 | `icu_data` | File: The icudtl.dat file. |
 | `native_libs` | list[File]: Shared libraries from native_deps (for dart:ffi). |
-| `mode` | str: Flutter's build mode: `"debug"` (`-c dbg`), `"profile"` (`-c opt` with `--@rules_flutter//flutter:profile`) or `"release"` (any other build). Defaults to `"debug"` when `is_debug` is True, else `"release"`. |
+| `mode` | str: Flutter's build mode: `"debug"` (`-c dbg`), `"profile"` (`-c opt` with `--@rules_flutter//flutter:profile`) or `"release"` (`-c opt`). A build without `-c` is `"debug"` unless `--@rules_flutter//flutter:fastbuild_mode` says `release`. Defaults to `"debug"` when `is_debug` is True, else `"release"`. |
 | `is_debug` | bool: Deprecated: read `mode`. True exactly when `mode` is `"debug"`; defaults from it. |
 | `flavor` | str: The flavor the app is built for (`flavor`, else `default_flavor`), or `""` for none, the default. |
 | `package_name` | str: The app's Dart package name, the pubspec's `name:`. Default `""`. |

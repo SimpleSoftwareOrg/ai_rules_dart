@@ -15,16 +15,15 @@ new patch replaces the minor's earlier rows. A new minor does not drop the
 oldest listed line by itself: a line is dropped only on the owner's word, with
 `--drop=` for each of its versions.
 
-**Which version is the default**: the newest listed patch of the current line (Dart 3.14.4, since 2026-12-15, also the
-Dart of Flutter 3.50.4; the current line since 2026-12-06: Dart 3.11.0 to 3.13.7 carry the AOT miscompile dart-lang/sdk#63413, fixed in 3.14.0).
-3.14.3 (the Dart of Flutter 3.50.3), 3.14.2, 3.14.1, 3.14.0 and the previous line's 3.13.7 and 3.13.5 (the Dart of
+**Which version is the default**: the newest listed patch of the current line (Dart 3.14.5, since 2026-12-29; the current line since 2026-12-06: Dart 3.11.0 to 3.13.7 carry the AOT miscompile dart-lang/sdk#63413, fixed in 3.14.0).
+3.14.4 (the Dart of Flutter 3.50.4), 3.14.3 (the Dart of Flutter 3.50.3), 3.14.2, 3.14.1, 3.14.0 and the previous line's 3.13.7 and 3.13.5 (the Dart of
 Flutter 3.47.9 and 3.47.7) stay listed and selectable: a Dart patch that a listed Flutter release carries keeps its
 rows while that release is listed, whatever the rule above says. A new patch is listed (steps 1 to 3) and
 becomes the default (step 4) unless the owner says otherwise. `e2e/other_sdk` selects the listed line that is not the
 default (today 3.13.5); when the default moves to another line, pin the line that is then not the default there and
 relock it with that stock SDK.
 
-**What a bump touches**: two generated files, and two more only when the new
+**What a bump touches**: two generated files, and a few more only when the new
 version becomes the default.
 
 - `dart/private/versions.bzl` and `dart/private/module_compiler_versions.bzl`,
@@ -32,8 +31,10 @@ version becomes the default.
   `gen_snapshot` and `dartaotruntime` checksums, and the module compiler's
   sources (the checksum of the SDK tag's source archive and its commit)
 - When the new version becomes the default: `MODULE.bazel`
-  (`dart.toolchain(dart_version = "...")`) and the installation snippet in
-  `README.md`. Nothing else names the default: e2e workspaces, `dev/` and
+  (`dart.toolchain(dart_version = "...")`), the installation snippet in
+  `README.md` and `defaultDartVersion` in `dart/private/init/lib/src/defaults.dart`
+  with its test, besides the texts that name it (`git grep` the old version).
+  Nothing else names the default: e2e workspaces, `dev/` and
   `tools/` inherit it, tests reach it through `@dart_toolchains//sdk/default`,
   the comma-patch and format tests run against every version in `TOOL_VERSIONS`,
   and `dart/tests/versions_test.bzl` checks the order, not a version
@@ -73,11 +74,21 @@ Change them only when the version they name leaves the table.
    language versions; check them against the `sdk:` lower bounds in
    `pkg/{_fe_analyzer_shared,build_integration,front_end,kernel,vm}/pubspec.yaml`
    of the tag (a value below what the sources use fails the tool's build)
-3. Run the suites with each listed version selected: with the default, then
-   with `dart_version` in `MODULE.bazel` set to each other listed version:
+3. Run the suites with the new version and with the default it replaces, by
+   `dart_version` in `MODULE.bazel`:
    `bazel test //dart/tests:all //dart/private/tools:all //dart/pub/... //docs/...`
    (this covers the module compiler tests, the `package:test` closure and the
-   tool tests). If the front end's API moved, the module compiler does not
+   tool tests).
+   When the bump changes more than the new version's own rows and the default
+   (the module compiler, a flag, a tool), run them with every listed version.
+   Otherwise the other versions run what they ran before, and `e2e/oldest_sdk`
+   and `e2e/other_sdk` cover the older lines.
+   To see that a run used the version it should,
+   `cat "$(bazel info output_base)/external/+dart+dart_linux-x64/version"`
+   (the host's platform) prints it. Most tests show `(cached)` even so: they are
+   decided while Bazel analyzes the rules, and no SDK is among their files. In
+   the first run with a new version no `dart_test` may be cached.
+   If the front end's API moved, the module compiler does not
    build for the version: that is a change to `module_compiler.dart`, and the
    version stays unlisted until it builds on every listed SDK. CI runs only
    the oldest and the default line, so check here that the new version's VM
@@ -92,8 +103,8 @@ Change them only when the version they name leaves the table.
    `nm -D --defined-only bin/dartaotruntime | grep Dart_NotifyDestroyed`
    (`nm -gU` on macOS) must print it. Without it the workers still work, but
    an idle worker keeps its memory
-4. If the version becomes the default: set `dart_version` in `MODULE.bazel` and
-   the `README.md` snippet; check that `e2e/root_sdk_pin` still pins a version
+4. If the version becomes the default: set `dart_version` in `MODULE.bazel`,
+   the `README.md` snippet and `defaultDartVersion`; check that `e2e/root_sdk_pin` still pins a version
    other than the default
 5. `FORMATTER_SDK_SERIES` in `dart/private/format_mode.bzl` (and its mirror
    `formatterSdkSeries` in `dart/private/tools/format_runner.dart`) names the
@@ -106,9 +117,9 @@ Change them only when the version they name leaves the table.
    re-vendored
 6. Regenerate lock files: `cd tools && bazel run //refresh_locks`
 
-**Verification**: the suites of step 3 pass for every listed version, and
-`cd e2e/root_sdk_pin && bazel test //...` and
-`cd e2e/other_sdk && bazel test //...` pass.
+**Verification**: the suites of step 3 pass for the versions it names, and
+`bazel test //...` passes in `e2e/root_sdk_pin`, `e2e/other_sdk` and
+`e2e/oldest_sdk`.
 
 **Automation**: `/bump-dart-sdk {version}` slash command.
 
@@ -402,10 +413,20 @@ workspace's lock moves to a version that is not listed.
      language version, the content hash and `exists`
    - `driver.dart`: the salts have `DATA_VERSION`, and `_getResolvedUnitSignature`
      has the library's signature, the options and the content hash
-   - `../../clients/build_resolvers/build_resolvers.dart`: `createAnalysisDriver`
-     still takes a `byteStore` and passes `withFineDependencies: false`
+   - `../../clients/build_resolvers/build_resolvers.dart`:
+     `runner/shared_analysis.dart` repeats `createAnalysisDriver`, because that
+     takes no store for parsed units; bring it up to date
 
    If a key lost one of these, do not list the version.
+
+   The API signature lacks the initializers of final fields in a class with a
+   primary `const` constructor, so the runner adds them
+   (`dart/private/tools/api_signatures.dart`; see #1719). For every class with a
+   `const` constructor it also adds where they and the arguments of `this(...)`
+   stand. `_checkFields` and `_checkInitializers` in
+   `lib/src/dart/constant/evaluation.dart` report one that fails there in another
+   file, at that offset (#1731). Once the analyzer does both itself in every
+   listed version, take that out.
 
 2. Compare the new `build_runner`'s `lib/src/build/resolver/resolvers_impl.dart`
    with the newest listed version's. `runner/shared_analysis.dart` repeats what

@@ -19,6 +19,7 @@ load(
     "MODULAR_KERNEL_TOOLCHAINS",
     "library_own_module",
 )
+load("//dart/private:kernel_params.bzl", "DART_TEST_PART_ATTR")
 
 # `//docs` extracts the rule's attribute docs (the macro of `//dart:defs.bzl` has none).
 visibility(["//dart/...", "//docs"])
@@ -550,7 +551,7 @@ package, as pub requires.""",
         "version": attr.string(
             doc = "The package's own version, as resolved by pub (e.g. `2.2.0`). Set automatically by `pub.package()` / `pub.from_lock()`; leave it empty on hand-written targets, which have no resolved version to state. Its only use is agreement checking: when one package name arrives twice — two pub hubs each supplying `ffi`, say — a build whose two records name different versions would otherwise compile against whichever came first in dependency order, silently ignoring the other. Two *known*, differing versions fail the build; an empty one never conflicts.",
         ),
-    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | EXTRA_DART_DEFINES_ATTR | LIBRARY_VM_MODULES_ATTR | BUILD_HOOK_ATTRS | READ_ENV_ATTRS,
+    } | PACKAGE_IDENTITY_ATTRS | KERNEL_MODULE_ATTRS | DART_TEST_PART_ATTR | EXTRA_DART_DEFINES_ATTR | LIBRARY_VM_MODULES_ATTR | BUILD_HOOK_ATTRS | READ_ENV_ATTRS,
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     fragments = BUILD_HOOK_FRAGMENTS,
     doc = "Collects Dart sources and propagates dependency information via `DartInfo`. Consumers co-locate generated sources. A package with a build hook (`build_hook`) runs it, through the Dart SDK's hook runner, for each target an app depending on it is built for.",

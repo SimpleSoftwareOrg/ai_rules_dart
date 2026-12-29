@@ -17,6 +17,7 @@ bzl_library(
         "//dart/private:dart_binary",
         "//dart/private:dart_library",
         "//dart/private:source_files",
+        "//dart/private:worker_requirements",
         "@bazel_skylib//lib:paths",
         "@bazel_skylib//rules:common_settings",
     ],

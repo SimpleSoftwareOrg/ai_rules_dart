@@ -155,7 +155,7 @@ load("@rules_dart//dart:utils.bzl", "dart_test_package")
 | `library` | `LABEL` | Yes | — | The `package:test` `dart_library`. |
 | `runner` | `LABEL` | Yes | — | A kernel-mode `dart_binary` built from `library`. |
 | `snapshot` | `LABEL` | No | `None` | A `dart_test_runner_snapshot` of `runner`. Its snapshot runs in place of the kernel when one was built. |
-| `suite_host` | `LABEL` | No | `None` | Experimental. The `dart_test_suite_host` tests start from, or None while `//dart:test_suite_host` is off. |
+| `suite_host` | `LABEL` | No | `None` | Experimental. The `dart_test_suite_host` tests start from, or None when `//dart:test_suite_host=false`. |
 
 ## `dart_test_runner_binary`
 
@@ -1510,7 +1510,7 @@ A list: `["--keep-module-min-sources=..."]` for the pool.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_link_action")
 
-kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None, append_base = None, part_of = None, part_keys_out = None, part_skip_packages = None, part = None, part_output = None)
+kernel_link_action(ctx, dep_kmods, entry = None, output = None, seed_modules = [], base_keys = None, write_keys = None, platform_dill = None, append_base = None, part_of = None, part_keys_out = None, part_skip_packages = None, part = None, part_output = None, texts = None)
 ```
 
 Links an executable's or base module's kernel from reachable module kernels.
@@ -1538,6 +1538,7 @@ SDK as an input unless `platform_dill` is provided.
 | `part_skip_packages` | No | `None` | Optional collection of target names left out of the shared part when `part_of` is set (compared against the target's name, not its Dart `package_name`). Defaults to `package:test`'s base packages (`_TEST_API_BASE_PACKAGES`). |
 | `part` | No | `None` | Optional `struct(dill, keys, src_count)` naming a dependency's shared part; when the linked program reaches its root and holds every key in `part.keys`, `part_output` becomes a relative symlink to `part.dill` and those kernels are left out of `output`. |
 | `part_output` | No | `None` | Optional File receiving the relative symlink to `part.dill`, or an empty file when the linked program does not use the part. |
+| `texts` | No | `None` | Optional depset of source text Files (`--output-texts` of the module compiler) the link puts into the kernels, for a program a debugger attaches to. |
 
 ## `kernel_mnemonic`
 
@@ -1603,7 +1604,7 @@ leaves out for the target, and why.
 ```starlark
 load("@rules_dart//dart:utils.bzl", "kernel_module_inputs")
 
-kernel_module_inputs(sources, packages, dep_kmods, extra_inputs = None, dep_library_digests = (), list_closure = False)
+kernel_module_inputs(sources, packages, dep_kmods, extra_inputs = None, dep_library_digests = (), list_closure = False, short_names = True)
 ```
 
 What a module compile reads: its own sources and its closure.
@@ -1618,6 +1619,7 @@ What a module compile reads: its own sources and its closure.
 | `extra_inputs` | No | `None` | A depset of files the compile may read beyond `sources`, such as the closure's cross-package sources, which an entry module compiles from source when it reaches one. None for a library. |
 | `dep_library_digests` | No | `()` | The `DartKernelInfo.library_digests` of each direct dependency that has them. They become inputs, and the unused-inputs list names the outline of such a dependency, with the digest of each library of it the compile did not use: an edit to the outline of one of its libraries reruns only the dependants that use that library. Only for a compile that writes an unused-inputs list. |
 | `list_closure` | No | `False` | Whether `dep_kmods` and the closure's package records reach the compile in a file that its unused-inputs list names, in place of arguments, so a package joining the closure below does not rerun it. Only where the action's arguments state everything else that decides the module's own sources. |
+| `short_names` | No | `True` | Whether that file may name an outline without the first part of its configuration: not where the closure has several (`DartKernelInfo.closure_config`). |
 
 ### Returns
 
@@ -1967,7 +1969,7 @@ them, and the entry compiles it from source.
 | `link` | Yes | — | The struct from `kernel_link_options()`: `use_base_dill` links `output` as a delta against any shared `base_dill`/`base_keys` in `dep_kernels` and returns `base_dill`; `platform_dill` is prepended to `output`, so it is a whole program a front end can load with `--from-dill`. |
 | `own_defines` | No | `[]` | The executable's own `defines`, which its `deps` edge made the environment of every dependency module (`executable_defines_transition`). The entry compiles with the same canonical list, then the `//dart:extra_dart_defines` flag, exactly as the modules did. |
 | `native_assets` | No | `None` | The code-asset mapping (`native_assets.yaml`) the entry embeds, or None. The VM resolves each `@Native` asset of the linked program through it, as through a whole program's `--native-assets`. |
-| `part_output` | No | `None` | Optional File receiving a relative symlink to the chosen shared part of a direct dependency (or an empty file when unused), or None to link a whole program. |
+| `part_output` | No | `None` | Optional File receiving a relative symlink to the chosen shared part of a dependency (or an empty file when unused), or None to link a whole program. |
 
 ### Returns
 

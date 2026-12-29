@@ -2,9 +2,15 @@ schema: mivr-e2e-spec/1
 commands:
   - name: test all targets
     run: bazel test //... --test_output=errors
-    min_tests_executed: 55
+    min_tests_executed: 56
     expect:
       exit_code: 0
+  - name: an application compiles ahead of time in a release build
+    run: bazel test -c opt //:aot_build_test --test_output=errors
+    min_tests_executed: 1
+  - name: a test holds the source text of its packages when asked
+    run: bazel test //assert_text:assert_text_test --@rules_flutter//flutter:embed_test_sources --test_env=EMBED_TEST_SOURCES=true --test_output=errors
+    min_tests_executed: 1
   - name: collect flutter_test coverage with ignore directives
     run: bazel coverage //:hello_coverage_scope_test //coverage_ignore:coverage_ignore_test --combined_report=lcov --instrument_test_targets=true --nocache_test_results --test_output=errors
     expect:
@@ -175,3 +181,15 @@ commands:
         void main() => testPreamble();
     run: bazel test //test_cycle:all --test_output=errors
     min_tests_executed: 2
+  - name: dart_test from rules_flutter hub uses suite host
+    os: [linux, macos]
+    run: bazel cquery //:bazel_client_test --output=starlark --starlark:expr="providers(target)['RunEnvironmentInfo'].environment.get('RULES_DART_SUITE_HOST', '')"
+    expect:
+      exit_code: 0
+      output_contains: suite_host.jit
+  - name: dart_test with package:test in a cycle uses suite host
+    os: [linux, macos]
+    run: bazel cquery //test_cycle:cycle_dart_test --output=starlark --starlark:expr="providers(target)['RunEnvironmentInfo'].environment.get('RULES_DART_SUITE_HOST', '')"
+    expect:
+      exit_code: 0
+      output_contains: suite_host.jit

@@ -1,5 +1,6 @@
-// The desktop launch directory `flutter_dev` builds when launching with a seed.
+// The folder from which `flutter_dev` starts a desktop app.
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_dev/src/desktop_launch.dart';
 import 'package:path/path.dart' as p;
@@ -9,12 +10,14 @@ void main() {
   late Directory tmp;
   setUp(() => tmp = Directory.systemTemp.createTempSync('desktop_launch_test'));
   tearDown(() {
-    Process.runSync(
-      'chmod',
-      <String>['-R', 'u+w', tmp.path],
-      environment: Platform.environment,
-      includeParentEnvironment: false,
-    );
+    if (!Platform.isWindows) {
+      Process.runSync(
+        'chmod',
+        <String>['-R', 'u+w', tmp.path],
+        environment: Platform.environment,
+        includeParentEnvironment: false,
+      );
+    }
     tmp.deleteSync(recursive: true);
   });
 
@@ -146,7 +149,27 @@ void main() {
         reason: 'Bazel bundle output must never be modified',
       );
     },
+    testOn: '!windows',
   );
+
+  test("links an asset folder with the program's name", () {
+    final File seed = writeFile('project/seed.dill', 'seed');
+    final File exe = writeFile('out/counter/counter', 'elf');
+    const assets = 'data/flutter_assets';
+    writeFile('out/counter/$assets/kernel_blob.bin', 'kernel');
+    final File level = writeFile('out/counter/$assets/counter/level', '1');
+    final String staged = stageDesktopLaunch(
+      exe.path,
+      p.join(tmp.path, 'project'),
+      seed: seed.path,
+    )!;
+    expect(FileSystemEntity.isLinkSync(staged), isFalse);
+    expect(File(staged).readAsStringSync(), 'elf');
+    expect(
+      Link(p.join(p.dirname(staged), assets, 'counter')).targetSync(),
+      level.parent.path,
+    );
+  }, testOn: '!windows');
 
   test('rebuilds cleanly on every launch without serving stale files', () {
     final String project = p.join(tmp.path, 'project');
@@ -198,7 +221,7 @@ void main() {
       File(p.join(launchRoot, 'data', 'stale_data')).existsSync(),
       isFalse,
     );
-  });
+  }, testOn: '!windows');
 
   test(
     'each session has its own launch directory and cleans up ended sessions',
@@ -255,47 +278,264 @@ void main() {
         isFalse,
       );
     },
+    testOn: '!windows',
   );
 
-  test('stages Windows .exe bundle layout with DLLs and kernel_blob.bin -> seed.dill', () {
+  test('Windows: the launch folder is a copy of the app, without a link', () {
     final String project = p.join(tmp.path, 'project');
-    final File seed = writeFile(
-      'project/.dart_tool/flutter_dev/seed.dill',
-      'seed-win',
-    );
-    final File exe = writeFile(
-      p.join('win', 'app_win', 'app_win.exe'),
-      'pe-exe',
-    );
-    writeFile(p.join('win', 'app_win', 'flutter_windows.dll'), 'win-dll');
-    writeFile(p.join('win', 'app_win', 'data', 'icudtl.dat'), 'icu');
-    writeFile(
-      p.join('win', 'app_win', 'data', 'flutter_assets', 'kernel_blob.bin'),
+    final File seed = writeFile('project/seed.dill', 'seed');
+    final String exe = writeFile('win/app/app.exe', 'exe').path;
+    const kernel = 'data/flutter_assets/kernel_blob.bin';
+    writeFile('win/app/flutter_windows.dll', 'dll');
+    writeFile('win/app/data/icudtl.dat', 'icu');
+    writeFile('win/app/$kernel', 'bazel-kernel');
+    writeFile('win/app/data/flutter_assets/fonts/font.ttf', 'font');
+    // Bazel's program path has forward slashes.
+    for (final String program in [exe, exe.replaceAll(r'\', '/')]) {
+      for (final String? given in [null, seed.path]) {
+        final String staged = stageDesktopLaunch(
+          program,
+          project,
+          seed: given,
+        )!;
+        final launch = Directory(p.join(project, desktopLaunchDir, '$pid'));
+        expect(staged, p.join(launch.path, 'app.exe'));
+        expect(
+          {
+            for (final FileSystemEntity e in launch.listSync(
+              recursive: true,
+              followLinks: false,
+            ))
+              if (e is! Directory)
+                p.relative(e.path, from: launch.path).replaceAll(r'\', '/'):
+                    e is File ? e.readAsStringSync() : '$e',
+          },
+          {
+            'app.exe': 'exe',
+            'flutter_windows.dll': 'dll',
+            'data/icudtl.dat': 'icu',
+            kernel: given == null ? 'bazel-kernel' : 'seed',
+            'data/flutter_assets/fonts/font.ttf': 'font',
+          },
+        );
+      }
+    }
+    expect(
+      File(p.join(tmp.path, 'win/app', kernel)).readAsStringSync(),
       'bazel-kernel',
     );
+  }, testOn: 'windows');
 
-    final String? staged = stageDesktopLaunch(
+  test('Windows: a release app has a launch folder too', () {
+    final File exe = writeFile('win/app/app.exe', 'exe');
+    writeFile('win/app/data/app.so', 'aot');
+    writeFile('win/app/data/flutter_assets/AssetManifest.bin', 'manifest');
+    final String staged = stageDesktopLaunch(exe.path, tmp.path)!;
+    expect(
+      File(p.join(p.dirname(staged), 'data', 'app.so')).readAsStringSync(),
+      'aot',
+    );
+  }, testOn: 'windows');
+
+  test(
+    'Windows: the launch folder of an ended session goes when its app does',
+    () async {
+      final File seed = writeFile('project/seed.dill', 'seed');
+      final String project = p.join(tmp.path, 'project');
+      final ping = File(
+        p.join(Platform.environment['SystemRoot']!, 'System32', 'PING.EXE'),
+      );
+      final String exe = writeFile('win/app/app.exe', '').path;
+      ping.copySync(exe);
+      writeFile('win/app/data/icudtl.dat', 'icu');
+      writeFile('win/app/data/flutter_assets/kernel_blob.bin', 'kernel');
+      Future<Process> start(String program) async {
+        final Process app = await Process.start(
+          program,
+          ['-n', '60', '127.0.0.1'],
+          environment: Platform.environment,
+          includeParentEnvironment: false,
+        );
+        addTearDown(app.kill);
+        return app;
+      }
+
+      final Process running = await start(ping.path);
+      // Windows gives even numbers to processes, so these sessions have ended for sure.
+      var number = 1000001;
+      int ended() => number += 2;
+      String stage([int? session]) =>
+          stageDesktopLaunch(exe, project, seed: seed.path, session: session)!;
+      // Windows can hold a program for a moment after it was copied or has ended.
+      Future<bool> goes(String program) async {
+        final folder = Directory(p.dirname(program));
+        for (var i = 0; i < 25 && folder.existsSync(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          stage(ended());
+        }
+        return !folder.existsSync();
+      }
+
+      List<String> files(String program) => [
+        for (final FileSystemEntity e in Directory(
+          p.dirname(program),
+        ).listSync(recursive: true))
+          p.basename(e.path),
+      ];
+      final String other = stage(running.pid);
+      final String left = stage(ended());
+      final Process app = await start(left);
+      final String gone = stage(ended());
+      Process.runSync(
+        'attrib',
+        ['+R', gone],
+        environment: Platform.environment,
+        includeParentEnvironment: false,
+      );
+      final String own = stage();
+      expect(await goes(gone), isTrue);
+      expect(files(other), hasLength(5));
+      expect(files(left), hasLength(5), reason: 'its app runs');
+
+      final Process ownApp = await start(own);
+      await removeDesktopLaunch(project);
+      expect(files(own), hasLength(5), reason: 'its app runs');
+      ownApp.kill();
+      await ownApp.exitCode;
+      await removeDesktopLaunch(project);
+      expect(Directory(p.dirname(own)).existsSync(), isFalse);
+
+      app.kill();
+      await app.exitCode;
+      expect(await goes(left), isTrue);
+      expect(files(other), hasLength(5));
+    },
+    testOn: 'windows',
+  );
+
+  test('Windows: a file that another program holds is tried again', () async {
+    final String exe = writeFile('win/app/app.exe', 'exe').path;
+    writeFile('win/app/data/flutter_assets/AssetManifest.bin', 'manifest');
+    final String project = tmp.path;
+    final RandomAccessFile held = File(exe).openSync(mode: FileMode.append)
+      ..lockSync();
+    expect(
+      () => stageDesktopLaunch(exe, project),
+      throwsA(
+        isA<FileSystemException>()
+            .having((e) => e.path, 'path', p.normalize(exe))
+            .having((e) => e.message, 'message', contains('close it and')),
+      ),
+    );
+    final Future<String?> staged = Isolate.run(
+      () => stageDesktopLaunch(exe, project),
+    );
+    await Future<void>.delayed(const Duration(seconds: 2));
+    held.closeSync();
+    expect(File((await staged)!).readAsStringSync(), 'exe');
+  }, testOn: 'windows');
+
+  test(
+    'Windows: an app folder that a build has emptied is not the app',
+    () async {
+      final String project = tmp.path;
+      final String exe = p.join(project, 'win', 'app', 'app.exe');
+      // The function can have a file open at this moment.
+      Future<void> insist(void Function() step) async {
+        for (var i = 0; ; i++) {
+          try {
+            return step();
+          } on FileSystemException {
+            if (i == 200) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        }
+      }
+
+      var started = 'old';
+      // With the old app the copy was ready before the folder was empty, which proves nothing.
+      for (var round = 0; round < 5 && started == 'old'; round++) {
+        writeFile(exe, 'old');
+        writeFile('win/app/data/flutter_assets/AssetManifest.bin', 'manifest');
+        final RandomAccessFile held = File(exe).openSync(mode: FileMode.append)
+          ..lockSync();
+        final Future<String?> staged = Isolate.run(
+          () => stageDesktopLaunch(exe, project),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 1250));
+        held.closeSync();
+        await insist(() {
+          final app = Directory(p.dirname(exe));
+          if (app.existsSync()) app.deleteSync(recursive: true);
+          app.createSync();
+        });
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await insist(() => writeFile('win/new', 'new').renameSync(exe));
+        started = File((await staged)!).readAsStringSync();
+      }
+      expect(started, 'new');
+    },
+    testOn: 'windows',
+  );
+
+  test(
+    'Windows: an app that a build writes all the time does not start',
+    () async {
+      final String exe = writeFile('win/app/app.exe', 'exe').path;
+      final File changing = writeFile('win/app/data/flutter_assets/a', '');
+      // The copy takes a moment.
+      writeFile('win/app/data/filler', 'x' * (1 << 25));
+      final String project = tmp.path;
+      final Future<String?> staged = Isolate.run(
+        () => stageDesktopLaunch(exe, project),
+      );
+      var ended = false;
+      staged.whenComplete(() => ended = true).ignore();
+      for (var n = 1; !ended; n++) {
+        changing.setLastModifiedSync(DateTime(2000, 1, 1, 0, 0, n));
+        await Future<void>.delayed(Duration.zero);
+      }
+      final Matcher message = contains('when that build has ended');
+      await expectLater(
+        staged,
+        throwsA(
+          isA<FileSystemException>().having((e) => e.message, '', message),
+        ),
+      );
+    },
+    testOn: 'windows',
+  );
+
+  test('Windows: a link in an old launch folder goes alone', () {
+    final File seed = writeFile('project/seed.dill', 'seed');
+    final File exe = writeFile('win/app/app.exe', 'exe');
+    final File font = writeFile('win/app/data/flutter_assets/f/font', 'font');
+    final old = Directory(
+      p.join(tmp.path, 'project', desktopLaunchDir, '$pid'),
+    )..createSync(recursive: true);
+    // A junction needs no right to make links.
+    final ProcessResult made = Process.runSync(
+      'cmd',
+      [
+        '/c',
+        'mklink',
+        '/J',
+        // It takes a forward slash for an option.
+        p.normalize(p.join(old.path, 'f')),
+        p.normalize(font.parent.path),
+      ],
+      environment: Platform.environment,
+      includeParentEnvironment: false,
+    );
+    expect(made.exitCode, 0, reason: '${made.stderr}');
+    stageDesktopLaunch(
       exe.path,
-      project,
+      p.join(tmp.path, 'project'),
       seed: seed.path,
     );
-    final String launchRoot = p.join(project, desktopLaunchDir, '$pid');
-    expect(staged, p.join(launchRoot, 'app_win.exe'));
-    expect(
-      FileSystemEntity.typeSync(staged!, followLinks: false),
-      FileSystemEntityType.file,
-    );
-    expect(
-      Link(p.join(launchRoot, 'flutter_windows.dll')).targetSync(),
-      p.join(tmp.path, 'win', 'app_win', 'flutter_windows.dll'),
-    );
-    expect(
-      Link(
-        p.join(launchRoot, 'data', 'flutter_assets', 'kernel_blob.bin'),
-      ).targetSync(),
-      seed.path,
-    );
-  });
+    expect(Directory(p.join(old.path, 'f')).existsSync(), isFalse);
+    expect(font.readAsStringSync(), 'font');
+  }, testOn: 'windows');
 
   test(
     'returns null for non-desktop bundles, bare executables, or missing seed',
@@ -354,5 +594,6 @@ void main() {
         isFalse,
       );
     },
+    testOn: '!windows',
   );
 }

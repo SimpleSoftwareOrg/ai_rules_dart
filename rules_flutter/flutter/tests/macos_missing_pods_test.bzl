@@ -138,7 +138,7 @@ def _spoke_test_impl(ctx):
         '"@platforms//os:macos": [":_hotkey_mac__macos_missing_pods"]',
     ):
         asserts.true(env, part in missing, "%r missing from:\n%s" % (part, missing))
-    asserts.false(env, "unbuildable" in missing, missing)
+    asserts.false(env, "flutter_apple_plugin_refused" in missing, missing)
 
     def check_builds(content, why):
         asserts.false(env, "missing_pods" in content, "%s:\n%s" % (why, content))

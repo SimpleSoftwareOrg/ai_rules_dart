@@ -1,7 +1,7 @@
 """Unit tests for the pure parts of a hook's C toolchain (`build_hooks.bzl`)."""
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//dart/private:build_hooks.bzl", "is_msvc_toolchain", "msvc_developer_prompt")
+load("//dart/private:build_hooks.bzl", "is_msvc_toolchain", "msvc_developer_prompt", "ndk_tools")
 load(":small_suite.bzl", "small_unittest_suite")
 
 visibility(["//dart/..."])
@@ -23,6 +23,23 @@ def _msvc_detection_test_impl(ctx):
     asserts.true(env, is_msvc_toolchain("", "C:/VS/bin/CL.EXE"), "by the compiler's name when the toolchain names no compiler")
     asserts.false(env, is_msvc_toolchain("clang", "external/llvm/bin/clang"))
     asserts.false(env, is_msvc_toolchain("gcc", "/usr/bin/gcc"))
+    return unittest.end(env)
+
+def _ndk_tools_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(
+        env,
+        struct(cc = "ndk/linux-x86_64/bin/clang", ar = "ndk/linux-x86_64/bin/llvm-ar", ld = "ndk/linux-x86_64/bin/ld.lld"),
+        ndk_tools("ndk/linux-x86_64/bin/clang"),
+    )
+    asserts.equals(
+        env,
+        struct(cc = "ndk/windows-x86_64/bin/clang.exe", ar = "ndk/windows-x86_64/bin/llvm-ar.exe", ld = "ndk/windows-x86_64/bin/ld.lld.exe"),
+        ndk_tools("ndk/windows-x86_64/bin/clang.exe"),
+        "a hook on Windows recognises its tools by names with .exe",
+    )
+    asserts.equals(env, None, ndk_tools("external/zig/tools/zig-cc"), "another toolchain's tools need the wrappers")
+    asserts.equals(env, None, ndk_tools("external/llvm/bin/my-clang.exe"))
     return unittest.end(env)
 
 def _msvc_prompt_test_impl(ctx):
@@ -68,6 +85,7 @@ _t0_test = unittest.make(_msvc_detection_test_impl)
 _t1_test = unittest.make(_msvc_prompt_test_impl)
 _t2_test = unittest.make(_msvc_prompt_escapes_test_impl)
 _t3_test = unittest.make(_msvc_prompt_without_env_test_impl)
+_t4_test = unittest.make(_ndk_tools_test_impl)
 
 def build_hooks_test_suite(name):
     small_unittest_suite(
@@ -76,4 +94,5 @@ def build_hooks_test_suite(name):
         _t1_test,
         _t2_test,
         _t3_test,
+        _t4_test,
     )

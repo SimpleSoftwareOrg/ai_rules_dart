@@ -5,11 +5,14 @@
 // So the key knows one shape of request, the one a hosted package's library
 // module is compiled with, and every other request has no key. One that reads
 // or writes library digests is another shape: a package from a lock has none.
+// Three options may be there or not, as the module is for a test alone or for
+// a debug application too ([_optional]).
 
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'lib/kernel_text.dart';
 import 'lib/worker_protocol.dart' show sha256Of;
 import 'module_env.dart' show longPath;
 
@@ -28,7 +31,16 @@ const String packOutputFlag = '--pack-output';
 /// writes two more itself: the package config, before it looks for a module,
 /// and the list of unused inputs. That one names files with their
 /// configuration, and is empty for a module from a pack: every input counted.
-typedef PrebuiltRequest = ({String key, String root, List<String> outputs});
+///
+/// `envRecord` and `texts` are the two of the `outputs` a pack holds in another
+/// form ([packedOutput]), or null.
+typedef PrebuiltRequest = ({
+  String key,
+  String root,
+  List<String> outputs,
+  String? envRecord,
+  String? texts,
+});
 
 /// What an option's value is, and so what the key asks of it.
 enum _Value {
@@ -59,8 +71,11 @@ enum _Value {
   written,
 }
 
-/// Every option of the one shape. Each is there once, but for [_repeated] and
-/// the three of the pack.
+const _envRecordFlag = '--output-env-record';
+const _textsFlag = '--output-texts';
+
+/// Every option of the one shape. Each is there once, but for [_repeated],
+/// [_optional] and [_ofThePack].
 const _options = <String, _Value?>{
   '--target': _Value.text,
   '--dart-sdk-summary': _Value.source,
@@ -79,6 +94,9 @@ const _options = <String, _Value?>{
   '--output': _Value.output,
   '--output-outline': _Value.output,
   '--excluded-output': _Value.output,
+  '--track-widget-creation': null,
+  _envRecordFlag: _Value.output,
+  _textsFlag: _Value.output,
   '--unused-inputs-list': _Value.written,
   prebuiltPackFlag: _Value.source,
   packOutputFlag: _Value.text,
@@ -92,7 +110,32 @@ const _repeated = {
   '--own-source-file',
 };
 
+/// What a module that a debug application shares is compiled with besides.
+/// Each counts, so a module without them never gets the bytes of one with them.
+const Set<String> _optional = {
+  '--track-widget-creation',
+  _envRecordFlag,
+  _textsFlag,
+};
+
 const Set<String> _ofThePack = {prebuiltPackFlag, packOutputFlag};
+
+/// The start flags the key leaves out, by name: they say how much a worker
+/// keeps between requests and when it lets go, which changes no byte of a
+/// module. So a project that gives its workers more or less memory still takes
+/// what a worker with the default flags filled in. Every other start flag
+/// counts, one that nobody thought of here too.
+const _memoryFlags = {
+  '--max-rss-mb',
+  '--evict-others-above-mb',
+  '--kept-rss-cap-mb',
+  '--module-budget-mb',
+  '--module-kb-per-source',
+  '--keep-module-min-sources',
+  '--keep-edited-min-sources',
+  '--keep-large-from-first',
+  '--free-old-state-from-mb',
+};
 
 final _plainText = RegExp(r'^[ -~]+$');
 final _sha256Text = RegExp(r'^[0-9a-f]{64}$');
@@ -106,8 +149,8 @@ final class _NoKey implements Exception {
 /// The key of a worker request, or null, with the reason to [whyNot].
 ///
 /// The key is the SHA-256 over the digests of the running compiler and
-/// runtime, the worker's [startFlags], every argument in order, and the path
-/// and digest of every input. The configuration of `--output` counts as `CFG`
+/// runtime, the worker's [startFlags] but for [_memoryFlags], every argument in
+/// order, and the path and digest of every input. The configuration of `--output` counts as `CFG`
 /// in the paths of the outputs, the closure file and the modules it names. A
 /// request that names it anywhere else, or another one, has no key.
 ///
@@ -159,7 +202,9 @@ List<_Argument> _parse(List<String> arguments) {
     }
     parsed.add((option: option, value: value));
   }
-  missing.removeAll(_ofThePack);
+  missing
+    ..removeAll(_optional)
+    ..removeAll(_ofThePack);
   if (missing.isNotEmpty) throw _NoKey('without ${missing.join(' ')}');
   return parsed;
 }
@@ -247,6 +292,8 @@ PrebuiltRequest _request(
   final counted = <String>[];
   final outputs = <String>[];
   String? pack;
+  String? envRecord;
+  String? texts;
   for (final (:String option, :String? value) in arguments) {
     if (option == prebuiltPackFlag) {
       pack = value;
@@ -257,7 +304,10 @@ PrebuiltRequest _request(
     if (value == null) continue;
     final _Value kind = _options[option]!;
     counted.add(canonical(kind, value));
-    if (kind == _Value.output) outputs.add(value.substring(root.length + 1));
+    if (kind != _Value.output) continue;
+    outputs.add(value.substring(root.length + 1));
+    if (option == _envRecordFlag) envRecord = outputs.last;
+    if (option == _textsFlag) texts = outputs.last;
   }
 
   bool isRead(String file) =>
@@ -289,7 +339,10 @@ PrebuiltRequest _request(
 
   final key = BytesBuilder();
   for (final List<String> part in [
-    startFlags.map(text).toList(),
+    [
+      for (final flag in startFlags)
+        if (!_memoryFlags.contains(flag.split('=').first)) text(flag),
+    ],
     counted,
     sorted,
     contents,
@@ -299,8 +352,73 @@ PrebuiltRequest _request(
       key.add(utf8.encode('${string.length}:$string'));
     }
   }
-  return (key: _hex(sha256Of(key.takeBytes())), root: root, outputs: outputs);
+  return (
+    key: _hex(sha256Of(key.takeBytes())),
+    root: root,
+    outputs: outputs,
+    envRecord: envRecord,
+    texts: texts,
+  );
 }
+
+/// The configuration of a path in a pack's record of the environment.
+const _anyRoot = 'bazel-out/CFG';
+
+/// What a pack holds for the file [name], one of [request]'s outputs or in
+/// one, that has the content [bytes]; null when [_unpacked] would not give
+/// these bytes back.
+///
+/// The record of the environment names dependencies by path, with the
+/// configuration: a pack has [_anyRoot] there. The source texts are inputs of
+/// the request, so a pack has their names alone.
+Uint8List? packedOutput(PrebuiltRequest request, String name, Uint8List bytes) {
+  final Uint8List packed;
+  if (name == request.envRecord) {
+    packed = _withRoot(bytes, request.root, _anyRoot);
+  } else if (name == request.texts) {
+    packed = kernelTextsOf({
+      for (final String uri in readKernelTexts(bytes, name).keys)
+        Uri.parse(uri): Uint8List(0),
+    });
+  } else {
+    return bytes;
+  }
+  try {
+    return _sameBytes(_unpacked(request, name, packed)!, bytes) ? packed : null;
+  } on FileSystemException {
+    return null;
+  }
+}
+
+/// The bytes of the output [name] of [request] that a pack holds as [packed];
+/// null when a source no longer has the digest in [inputs].
+Uint8List? _unpacked(
+  PrebuiltRequest request,
+  String name,
+  Uint8List packed, [
+  Map<String, Uint8List>? inputs,
+]) {
+  if (name == request.envRecord) {
+    return _withRoot(packed, _anyRoot, request.root);
+  }
+  if (name != request.texts) return packed;
+  final texts = <Uri, Uint8List>{};
+  for (final Uri uri in readKernelTexts(packed, name).keys.map(Uri.parse)) {
+    final String path = uri.pathSegments.join('/');
+    final Uint8List text = File(longPath(path)).readAsBytesSync();
+    if (inputs != null &&
+        !_sameBytes(utf8.encode(_hex(sha256Of(text))), inputs[path] ?? [])) {
+      return null;
+    }
+    texts[uri] = text;
+  }
+  return kernelTextsOf(texts);
+}
+
+/// The JSON [record] with the root [to] in every string that starts with the
+/// directory [from].
+Uint8List _withRoot(Uint8List record, String from, String to) =>
+    utf8.encode(utf8.decode(record).replaceAll('"$from/', '"$to/'));
 
 /// Whether [path] is [directory] or below it.
 bool _isIn(String path, String directory) =>
@@ -339,8 +457,9 @@ void _checkEntry(String pack, String key, Iterable<String> paths) {
   }
 }
 
-/// Writes the pack [path]: for each key, the bytes of each file, by its path
-/// relative to the request's `root`. The same [entries] give the same bytes.
+/// Writes the pack [path]: for each key, the bytes of each file
+/// ([packedOutput]), by its path relative to the request's `root`. The same
+/// [entries] give the same bytes.
 void writePrebuiltPack(
   String path,
   Map<String, Map<String, Uint8List>> entries,
@@ -430,13 +549,21 @@ final class PrebuiltPack {
   final Map<String, Map<String, _File>> _entries;
 
   /// Writes the outputs of [request], in the directory [into], and returns
-  /// true, or returns false when the pack has none for it.
+  /// true, or returns false when the pack has none for it, or when a source
+  /// whose text belongs to them has another digest than in [inputs], those the
+  /// key was made of: it was changed since Bazel read it, and a compile takes
+  /// module and text from one state.
   ///
-  /// Every byte is checked before the first file changes: after a
-  /// [FormatException] the outputs are as they were. Otherwise they hold what
-  /// the pack has and nothing older. After any other error the request has to
-  /// fail: the outputs are empty, but for what cannot be removed.
-  bool extract(PrebuiltRequest request, {String into = '.'}) {
+  /// Every byte is checked before the first file changes: after false, a
+  /// [FormatException] or a source that cannot be read the outputs are as they
+  /// were. Otherwise they hold what the pack has and nothing older. After an
+  /// error of a write they are empty, but for what cannot be removed. After any
+  /// error but a [FormatException] the request has to fail.
+  bool extract(
+    PrebuiltRequest request, {
+    required Map<String, Uint8List> inputs,
+    String into = '.',
+  }) {
     final Map<String, _File>? entry = _entries[request.key];
     if (entry == null) return false;
     for (final String output in request.outputs) {
@@ -452,10 +579,13 @@ final class PrebuiltPack {
           throw _fail(_path, 'not an output of the request: $name');
         }
         file.setPositionSync(at.offset);
-        final Uint8List bytes = contents[name] = file.readSync(at.size);
+        final Uint8List bytes = file.readSync(at.size);
         if (_hex(sha256Of(bytes)) != at.sha256) {
           throw _fail(_path, '$name does not match its SHA-256');
         }
+        final Uint8List? unpacked = _unpacked(request, name, bytes, inputs);
+        if (unpacked == null) return false;
+        contents[name] = unpacked;
       }
     } finally {
       file.closeSync();

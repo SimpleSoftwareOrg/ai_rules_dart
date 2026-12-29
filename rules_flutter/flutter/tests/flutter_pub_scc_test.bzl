@@ -37,6 +37,7 @@ load(
 )
 load(
     "//flutter/private:flutter_pub_scc_build.bzl",
+    "adapt_scc_member_overlay_content",
     "make_scc_member_build_content",
     "make_scc_merged_spoke_build_content",
     "scc_flutter_test_package_bzl_content",
@@ -266,6 +267,36 @@ def _merged_spoke_build_3cycle_test_impl(ctx):
     asserts.true(env, '"DartTestRunnerInfo"' in content, content)
     asserts.true(env, '"DartTestRunnerSnapshotInfo"' in content, content)
     asserts.true(env, "dart/private" not in content, content)
+    asserts.true(env, "suite_host" not in test_member_build, test_member_build)
+
+    # With suite_host = True (rules_dart supporting suite_host), SCC delegates
+    # runner/suite_host wiring to a private `dart_test_package` target.
+    sh_member_build = make_scc_member_build_content("test", "3.4", version = "1.25.0", suite_host = True)
+    asserts.true(env, '"dart_test_package"' in sh_member_build, sh_member_build)
+    asserts.true(env, '"dart_test_suite_host"' in sh_member_build, sh_member_build)
+    asserts.true(env, 'dart_test_package(\n    name = "_test_runner_pkg",\n    library = "//:merged",' in sh_member_build, sh_member_build)
+    asserts.true(env, "suite_host = select({" in sh_member_build, sh_member_build)
+    asserts.true(
+        env,
+        'flutter_test_package(\n    name = "test",\n    library = "//:_test_member",\n    runner = ":_test_runner_pkg",\n    visibility = ["//visibility:public"],\n)' in sh_member_build,
+        sh_member_build,
+    )
+    sh_content = scc_flutter_test_package_bzl_content(suite_host = True)
+    asserts.true(env, "runner_info = ctx.attr.runner[DartTestRunnerInfo]" in sh_content, sh_content)
+    asserts.true(env, "DartTestRunnerSnapshotInfo" not in sh_content, sh_content)
+    asserts.true(env, "dart/private" not in sh_content, sh_content)
+
+    # An overlaid member calls the rule that is written beside it: the runner
+    # is mandatory with the suite host, and unknown without it.
+    plugin = struct(hook_error = "", link_hook = None, package_files = None)
+    overlay = 'dart_library(\n    name = "test",\n    srcs = [],\n)\n'
+    for suite_host in [False, True]:
+        rule_text = scc_flutter_test_package_bzl_content(suite_host = suite_host)
+        build = adapt_scc_member_overlay_content("test", "3.4", "1.25.0", plugin, overlay, suite_host = suite_host)
+        call = build.partition("flutter_test_package(\n")[2].partition("\n)")[0]
+        asserts.true(env, "library = " in call, build)
+        for attr in ["runner", "snapshot"]:
+            asserts.equals(env, '"%s": attr.label(' % attr in rule_text, "    %s = " % attr in call, "%s, suite_host = %s:\n%s" % (attr, suite_host, call))
 
     return unittest.end(env)
 

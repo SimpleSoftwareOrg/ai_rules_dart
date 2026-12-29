@@ -118,7 +118,7 @@ _BUILD_HOOK_OWN_ATTRS = {
         doc = "Exec-root-relative path of the `pubspec.yaml` the user defines come from. The hook resolves relative paths in them against its directory, as in a stock build.",
     ),
     "hook_network": attr.bool(
-        doc = "Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. `pub.from_lock(hook_network = [...])` sets it.",
+        doc = "Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. On Windows Bazel cannot keep an action offline: there an ordinary download fails the same way, but a program that ignores proxy settings still gets through. `pub.from_lock(hook_network = [...])` sets it.",
         default = False,
     ),
     "_hook_runner": attr.label(
@@ -288,6 +288,22 @@ def _wrapper(ctx, name, body):
 # environment: the hook runner gives each hook its own temp directory.
 _MSVC_PROMPT_SKIP = ("TEMP", "TMP")
 
+def ndk_tools(cc):
+    """The NDK's own tools, by the path of its compiler.
+
+    Args:
+      cc: The path of the C compiler of an Android toolchain.
+
+    Returns:
+      `struct(cc, ar, ld)`, with `.exe` names on Windows; None when `cc` is
+      not a `clang`, as an NDK's compiler is on every host.
+    """
+    base, _, name = cc.rpartition("/")
+    exe = ".exe" if name.endswith(".exe") else ""
+    if not base or name != "clang" + exe:
+        return None
+    return struct(cc = cc, ar = base + "/llvm-ar" + exe, ld = base + "/ld.lld" + exe)
+
 def is_msvc_toolchain(compiler, cc):
     """Whether a C toolchain is MSVC's or clang-cl, which need MSVC's environment.
 
@@ -383,7 +399,7 @@ def _toolchain_tools(ctx, cc_toolchain, target):
     compiler must end in `clang` or contain `-gcc`, an archiver end in `ar`, a
     linker in `ld`; on Windows `cl.exe`, `lib.exe` and `link.exe`), and
     computes an Android sysroot from the compiler's own directory. So the
-    NDK's `clang` is passed as it is, MSVC's tools (and clang-cl's) are passed
+    NDK's `clang` (`clang.exe`) is passed as it is, MSVC's tools (and clang-cl's) are passed
     as they are with a Developer Command Prompt script holding the
     toolchain's environment, and any other toolchain gets three generated
     tools with those names that run the toolchain's own tools with its flags.
@@ -408,9 +424,9 @@ def _toolchain_tools(ctx, cc_toolchain, target):
     cc = cc_common.get_tool_for_action(feature_configuration = features, action_name = "c-compile")
     ar = cc_common.get_tool_for_action(feature_configuration = features, action_name = "c++-link-static-library")
     ld = cc_common.get_tool_for_action(feature_configuration = features, action_name = "c++-link-dynamic-library")
-    if target.os == "android" and cc.endswith("/clang"):
-        base = cc.rpartition("/")[0]
-        return struct(cc = cc, ar = base + "/llvm-ar", ld = base + "/ld.lld", files = [], developer_prompt = None, env = {})
+    ndk = ndk_tools(cc) if target.os == "android" else None
+    if ndk:
+        return struct(cc = ndk.cc, ar = ndk.ar, ld = ndk.ld, files = [], developer_prompt = None, env = {})
     compile_variables = cc_common.create_compile_variables(
         feature_configuration = features,
         cc_toolchain = cc_toolchain,
@@ -783,6 +799,18 @@ def hook_execution_requirements(network):
     """
     return {"requires-network": "1"} if network else {"block-network": "1"}
 
+_PROXY_ENV = ("http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+
+def _hook_proxies(ctx, args, network):
+    """The proxy settings a user gives Bazel's actions (`--action_env=https_proxy=...`).
+
+    Only for a hook that may use the network. Any other hook's action stays as it is, key included.
+    """
+    env = ctx.configuration.default_shell_env if network else {}
+    proxies = {name: env[name] for name in _PROXY_ENV if name in env}
+    args.add_all(proxies.keys(), before_each = "--pass-env")
+    return proxies
+
 # The Apple `hook_target` OSes. Public (`@rules_dart//dart:utils.bzl`), and
 # not the list of refused OSes: rules_flutter's `code_assets.bzl` before 1.0.0
 # reads it as "an app for this OS embeds each library as a file, not a
@@ -839,6 +867,7 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         args.add("--linking")
     add_target_args(ctx, args, target)
     _add_c_tools_args(args, target, resolved)
+    proxies = _hook_proxies(ctx, args, hooks.record.network)
     unused_inputs = ctx.actions.declare_file(out.basename + ".unused_inputs", sibling = out)
     args.add("--out", out.path)
     args.add("--unused-inputs-list", unused_inputs)
@@ -855,7 +884,7 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         tools = [launch.executable],
         outputs = [out, unused_inputs],
         unused_inputs_list = unused_inputs,
-        env = resolved.env,
+        env = resolved.env | proxies,
         mnemonic = "DartBuildHook",
         progress_message = "Running the build hook of %s" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.record.network),
@@ -1064,6 +1093,7 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
         add_target_args(ctx, args, target)
     resolved = c_tools if c_tools != None else hook_c_toolchain_tools(ctx, target)
     _add_c_tools_args(args, target, resolved)
+    proxies = _hook_proxies(ctx, args, hooks.network)
     args.add_all(build_outputs, before_each = "--build-assets", expand_directories = False)
     if recorded_uses != None:
         args.add("--recorded-uses", recorded_uses)
@@ -1081,7 +1111,7 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
         ),
         tools = [launch.executable],
         outputs = [out] + [asset.file for asset in declared],
-        env = resolved.env,
+        env = resolved.env | proxies,
         mnemonic = "DartLinkHook",
         progress_message = "Running the link hook of %s for %%{label}" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.network),

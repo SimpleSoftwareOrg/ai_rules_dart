@@ -82,15 +82,56 @@ void main() {
       workingDirectory: '${tmp.path}/ipa',
     );
     expect(z.exitCode, 0, reason: '${z.stderr}');
-    final String? app = stageIosApp(
-      '${tmp.path}/app.ipa',
-      '${tmp.path}/project',
-    );
-    expect(app, '${tmp.path}/project/$iosAppDir/$pid/Payload/app.app');
-    final binary = File('$app/app');
-    expect(binary.readAsStringSync(), 'native-A');
-    expect(binary.lastModifiedSync().toUtc(), contentDate(binary));
+    // The second is what `flutter_ios_device_debug_app` names it.
+    for (final name in <String>['app.ipa', 'app_iphone.debug_ios_app.zip']) {
+      if (name != 'app.ipa') {
+        File('${tmp.path}/app.ipa').renameSync('${tmp.path}/$name');
+      }
+      final String? app = stageIosApp(
+        '${tmp.path}/$name',
+        '${tmp.path}/project',
+      );
+      expect(app, '${tmp.path}/project/$iosAppDir/$pid/Payload/app.app');
+      final binary = File('$app/app');
+      expect(binary.readAsStringSync(), 'native-A');
+      expect(binary.lastModifiedSync().toUtc(), contentDate(binary));
+    }
   });
+
+  test('the copy is named after the program, which the stock tool looks for in the log', () {
+    final project = '${tmp.path}/project';
+    String? read;
+    final String? app = stageIosApp(
+      bundle('out1'),
+      project,
+      programName: (plist) {
+        read = File(plist).readAsStringSync();
+        return 'Runner';
+      },
+    );
+    expect(read, '<plist/>');
+    expect(app, '$project/$iosAppDir/$pid/Runner.app');
+    expect(File('$app/app').readAsStringSync(), 'native-A');
+    expect(Directory('$project/$iosAppDir/$pid/app.app').existsSync(), isFalse);
+  });
+
+  test('on a Mac the name comes from Info.plist', () {
+    final String app = bundle('out1');
+    Process.runSync('chmod', <String>['-R', 'u+w', app]);
+    File('$app/Info.plist').writeAsStringSync(
+      '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict> '
+      '<key>CFBundleExecutable</key><string>Größe</string></dict></plist>',
+    );
+    Process.runSync('plutil', <String>[
+      '-convert',
+      'binary1',
+      '$app/Info.plist',
+    ]);
+    expect(
+      stageIosApp(app, '${tmp.path}/project'),
+      endsWith('/$pid/Größe.app'),
+    );
+  }, testOn: 'mac-os');
 
   test(
     'a read-only stage, left by a run that ended before its chmod, is replaced',
@@ -145,6 +186,39 @@ void main() {
       'dart-A',
     );
     expect(Directory('$project/$iosAppDir/${ended.pid}').existsSync(), isFalse);
+  });
+
+  test('an app for the simulator does not go to a real iPhone, when the id says it is one', () {
+    String? why(String? device, {String? platform = 'iphonesimulator'}) =>
+        simulatorAppForPhone(
+          'app.app',
+          '//:app',
+          device,
+          platformName: (_) => platform,
+        );
+    const phones = <String>[
+      '00008110-0123456789ABCDEF',
+      '0123456789abcdef0123456789abcdef01234567',
+    ];
+    for (final phone in phones) {
+      expect(
+        why(phone),
+        '//:app was built for the simulator, and $phone is an iPhone or iPad. '
+        'Name a flutter_ios_device_debug_app of it. Or build it with --bazel-arg=--ios_multi_cpus=arm64, and take out '
+        'any other --ios_multi_cpus (.bazelrc, --bazel-arg): Bazel adds them up and the first one counts.',
+      );
+      expect(why(phone, platform: 'iphoneos'), isNull);
+      expect(why(phone, platform: null), isNull);
+    }
+    // A name, a part of an id, a simulator, no device.
+    for (final device in <String?>[
+      "Ann's iPhone",
+      '00008110',
+      '01234567-89AB-CDEF-0123-456789ABCDEF',
+      null,
+    ]) {
+      expect(why(device), isNull, reason: '$device');
+    }
   });
 
   test('anything else goes to the stock tool as it is', () {

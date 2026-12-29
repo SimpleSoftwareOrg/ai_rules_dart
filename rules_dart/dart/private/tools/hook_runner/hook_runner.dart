@@ -46,6 +46,7 @@ import 'hook_apple_min_os.dart';
 import 'hook_bundle.dart';
 import 'hook_c_compiler.dart';
 import 'hook_file_system.dart';
+import 'hook_network.dart';
 import 'hook_unused_inputs.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -344,16 +345,26 @@ Future<int> _runHook(String hook, ArgResults args) async {
       for (final e in args['env'] as List<String>)
         e.substring(0, e.indexOf('=')): e.substring(e.indexOf('=') + 1),
       // What Bazel set for this action and the hook's tools need: on a Mac,
-      // the developer directory and SDK of the Xcode Bazel is configured for.
-      for (final name in args['pass-env'] as List<String>)
-        if (Platform.environment[name] case final String value) name: value,
+      // the developer directory and SDK of the Xcode Bazel is configured for;
+      // for a hook that may use the network, the proxies the user set.
+      ...passedEnvironment(
+        args['pass-env'] as List<String>,
+        Platform.environment,
+        windows: Platform.isWindows,
+      ),
     };
     final runner = NativeAssetsBuildRunner(
       logger: logger,
       dartExecutable: Uri.file(abs(args['dart'] as String)),
       fileSystem: fileSystem,
       packageLayout: layout,
-      hookEnvironment: environment,
+      hookEnvironment: withHookProxies(
+        environment,
+        hookProxyEnvironment(
+          windows: Platform.isWindows,
+          networkAllowed: args['network'] as bool,
+        ),
+      ),
       userDefines: pubspecUri == null
           ? null
           : UserDefines(workspacePubspec: pubspecUri),
@@ -760,7 +771,8 @@ Map<String, Object?> _mapFiles(
 }
 
 /// Words that mean a hook tried the network. The action has none unless the
-/// package was opted in, so the attempt fails in one of these ways.
+/// package was opted in ([hookProxyEnvironment] on Windows), so the attempt
+/// fails in one of these ways.
 const _networkSignals = [
   'Failed host lookup',
   'SocketException',
@@ -801,12 +813,14 @@ String hookFailureMessage(
         'Bazel neither pins nor caches by content.',
       );
   } else {
-    out.writeln(
-      'The $hook hook of package:$package failed (log above). Hooks run in a '
-      'sandbox: no network${networkAllowed ? ' (allowed for this package)' : ''}, '
-      "no HOME, a PATH with no tools, only the package's own files, the C "
-      'toolchain Bazel resolved and the files listed in `hook_data`.',
-    );
+    out
+      ..writeln(
+        'The $hook hook of package:$package failed (log above). Hooks run in a '
+        'sandbox: no network${networkAllowed ? ' (allowed for this package)' : ''}, '
+        "no HOME, a PATH with no tools, only the package's own files, the C "
+        'toolchain Bazel resolved and the files listed in `hook_data`.',
+      )
+      ..write(hookDownloadHint(package, networkAllowed: networkAllowed));
   }
   return out.toString();
 }

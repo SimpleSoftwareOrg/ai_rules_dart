@@ -1,3 +1,2 @@
-common --@rules_dart//dart:shared_test_part
-
+# Shared test part is on by default via //dart:dart_test_part.
 try-import %workspace%/.bazelrc.user

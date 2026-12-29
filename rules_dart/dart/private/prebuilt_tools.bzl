@@ -52,7 +52,7 @@ load("//dart/private:platforms.bzl", "PLATFORMS")
 
 visibility("public")
 
-MODULE_COMPILER_ABI = 4
+MODULE_COMPILER_ABI = 5
 
 # Minimum prebuilt tool ABI version required when new action flags or
 # outputs are introduced by rules_dart: a prebuilt archive built by an older
@@ -154,7 +154,9 @@ def _forward(ctx, chosen):
     )]
     if DartCompileInfo in chosen:
         info = chosen[DartCompileInfo]
-        providers.append(DartCompileInfo(executable = out, compile_mode = info.compile_mode, sdk_version = info.sdk_version))
+
+        # The file itself, for actions; see `aot_tool_launch`.
+        providers.append(DartCompileInfo(executable = exe, compile_mode = info.compile_mode, sdk_version = info.sdk_version))
     if PrebuiltToolAbiInfo in chosen:
         providers.append(chosen[PrebuiltToolAbiInfo])
     return providers

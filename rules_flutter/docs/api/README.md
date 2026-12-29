@@ -49,13 +49,18 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:build_number` | `string_flag` | `""` | stable |
 | `@rules_flutter//flutter:desktop_beta_notice` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:embed_sources` | `bool_flag` | `True` | stable |
+| `@rules_flutter//flutter:embed_test_sources` | `bool_flag` | `False` | experimental |
 | `@rules_flutter//flutter:extra_dart_defines` | `dart_defines_flag` | `[]` | stable |
+| `@rules_flutter//flutter:fastbuild_mode` | `string_flag` | `""` | stable |
+| `@rules_flutter//flutter:flutter_test_part` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:profile` | `bool_flag` | `False` | stable |
 | `@rules_flutter//flutter:share_flavour_modules` | `bool_flag` | `True` | stable |
+| `@rules_flutter//flutter:share_platform_modules` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:swiftpm_swift_version_check` | `string_flag` | `"warn"` | stable |
 | `@rules_flutter//flutter:test_assets` | `label_flag` | `"//flutter/private:no_test_assets"` | stable |
 | `@rules_flutter//flutter:test_snapshot` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:test_snapshot_kind` | `string_flag` | `"auto"` | stable |
+| `@rules_flutter//flutter:test_track_widget_creation` | `bool_flag` | `False` | stable |
 
 ## Symbols
 
@@ -107,6 +112,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_ide_files`](ide.md#flutter_ide_files) | aspect | `@rules_flutter//flutter:ide.bzl` | Extends `@rules_dart//dart:ide.bzl%dart_ide_files` to cover Flutter targets and apps. |
 | [`flutter_integration_test`](defs.md#flutter_integration_test) | macro | `@rules_flutter//flutter:defs.bzl` | Builds and runs an end-to-end Flutter integration test on a real platform. |
 | [`flutter_ios_app`](ios.md#flutter_ios_app) | macro | `@rules_flutter//flutter:ios.bzl` | Builds a Flutter iOS .app bundle from a flutter_application target. |
+| [`flutter_ios_device_debug_app`](ios.md#flutter_ios_device_debug_app) | macro (experimental) | `@rules_flutter//flutter:ios.bzl` | An iOS app built for an iPhone or iPad in debug (JIT) mode, for `flutter_dev`. |
 | [`flutter_ios_engine`](ios.md#flutter_ios_engine) | macro | `@rules_flutter//flutter:ios.bzl` | Imports the Flutter.xcframework engine, auto-selecting debug or release. |
 | [`flutter_ios_framework`](ios.md#flutter_ios_framework) | rule | `@rules_flutter//flutter:ios.bzl` | Assembles Flutter artifacts into App.framework for iOS (release: AOT binary + assets; debug: assets + kernel). |
 | [`flutter_ios_framework_gen`](ios.md#flutter_ios_framework_gen) | macro | `@rules_flutter//flutter:ios.bzl` | Generates App.framework and wraps it as apple_dynamic_framework_import. |
@@ -161,6 +167,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_test`](defs.md#flutter_test) | macro | `@rules_flutter//flutter:defs.bzl` | Runs Flutter widget tests using the flutter_tester runtime. |
 | [`flutter_test_assets`](defs.md#flutter_test_assets) | rule | `@rules_flutter//flutter:defs.bzl` | Bundles the debug `flutter_assets/` tree `flutter_test` runs with, once, for tests to share via `flutter_test.test_assets` or `--@rules_flutter//flutter:test_assets=<this target>`. |
 | [`flutter_test_bootstrap`](utils.md#flutter_test_bootstrap) | function | `@rules_flutter//flutter:utils.bzl` | Write the bootstrap library a prebuilt test kernel is compiled from. |
+| [`flutter_test_group`](defs.md#flutter_test_group) | macro (experimental) | `@rules_flutter//flutter:defs.bzl` | Runs the files of several `flutter_test` targets in one `flutter_tester` process. |
 | [`flutter_toolchain`](toolchain.md#flutter_toolchain) | rule | `@rules_flutter//flutter:toolchain.bzl` | Defines a Flutter SDK toolchain. |
 | [`flutter_web_app`](web.md#flutter_web_app) | macro | `@rules_flutter//flutter:web.bzl` | Builds a Flutter web application from the project's `pubspec.yaml` and `web/`. |
 | [`flutter_web_bundle`](web.md#flutter_web_bundle) | macro | `@rules_flutter//flutter:web.bzl` | Builds a Flutter web application (WASM or JS) with all deployment artifacts. |

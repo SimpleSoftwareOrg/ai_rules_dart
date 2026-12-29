@@ -57,7 +57,7 @@ load a private file.
 
 ### rules_dart boundary
 
-The Dart side comes from `ai_rules_dart` 1.9.0, which this module names
+The Dart side comes from `ai_rules_dart` 1.13.3, which this module names
 `rules_dart` (`MODULE.bazel:129`). `flutter/private/flutter_library.bzl:3-4`
 loads `DartInfo`, `DartCodeAssetInfo` and the constructors `dart_info`,
 `dart_package_identity`, `dart_analyzable_info_with_package` and friends from
@@ -241,12 +241,14 @@ compiler. The test's own `defines` are the configuration of its `deps`
 (`flutter/private/flutter_defines_files.bzl`), and its native assets ride the
 entry module's native-assets mapping. A test with `track_widget_creation = True`
 compiles its modules on a second edge instead, `module_deps` (`deps` under
-`test_modules_transition`, which sets `compilation_mode = "fastbuild"` and the
-host module platform), into `<name>.app_debug.tracked.flutter.kmod` directories
+`test_modules_transition`, whose settings are those of a plain `bazel test`, so
+that there both edges are one configuration), into `<name>.app_debug.tracked.flutter.kmod` directories
 by `flutter_app_kernel_module_aspect`, and compiles its entry module tracked
 too. Without `defines` of its own it then shares every dependency module with
 debug `flutter_application` targets, whose `app_modules_transition` uses the
-same `fastbuild` module configuration (ADR 0003, #780).
+same configuration (ADR 0003, #780). A test that sets no
+`track_widget_creation` follows `//flutter:test_track_widget_creation` (off by
+default): its two edges are a `select()` on that flag.
 
 `flutter_test` and `dart_test` do not share kernel modules. A `dart_library`
 reached by both is compiled twice: `<name>.kmod` for the VM (`rules_dart`) and

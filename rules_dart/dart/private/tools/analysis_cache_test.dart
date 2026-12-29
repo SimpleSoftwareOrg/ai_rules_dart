@@ -19,6 +19,34 @@ import 'lib/worker_timing.dart';
 
 final Directory _sdkDir = File(Platform.resolvedExecutable).parent.parent;
 
+/// What the analyzer cannot read back of a constant, in a library that imports `X` twice.
+const _unreadConstants = {
+  'an ambiguous call': 'const Object c = X(1);',
+  'an ambiguous call before a dot': 'const Object c = X(1).i;',
+  'an await':
+      'class C {\n  const C() : assert(await f() == 1);\n}\n'
+      'const Object c = C();',
+  'an await before a dot':
+      'class C {\n  final int i;\n'
+      '  const C([this.i = (await f()).sign]) : assert(i == 1);\n}\n'
+      'const Object c = C();',
+  'an await two constants share':
+      '@X(await f())\nconst Object c = 1, other = 2;',
+  'a function type with type parameters':
+      'const Object c = <int Function<T>(T)>[];',
+  'a function type with such a parameter':
+      'const Object c = <int Function(int g<T>(T a))>[];',
+};
+
+/// A package with [constant] in one library, which another uses.
+Map<String, String> _withUnread(String constant) => {
+  'a.dart': 'class X {\n  const X(int i);\n}\n',
+  'b.dart': 'class X {\n  const X(int i);\n}\nint f() => 1;\n',
+  'c.dart': "import 'a.dart';\nimport 'b.dart';\n$constant\n",
+  'd.dart': "import 'c.dart';\nconst Object d = c;\n",
+  'e.dart': 'int e() => 1;\n',
+};
+
 /// One request's result.
 typedef _Run = ({int code, String printed, Map<String, Uint8List?> files});
 
@@ -656,6 +684,30 @@ void main() {
     expect(store.get('huge'), isNull);
   });
 
+  test('a linked cycle that loses something when stored is given only while '
+      'its elements are there', () {
+    final cache = AnalysisByteCache(maxBytes: 1 << 20);
+    final store = SaltedByteStore(cache, 'salt');
+    final linked = Uint8List.fromList([1]);
+    store.loading = const _Loading(loses: true);
+    expect(store.putGet('a.linked', linked), linked);
+    expect(store.get('a.linked'), isNull);
+    store.loading = const _Loading(loaded: true);
+    expect(store.get('a.linked'), linked);
+    // The analyzer asks by itself only for what was loaded before.
+    store.loading = null;
+    expect(store.get('a.linked'), linked);
+    expect(SaltedByteStore(cache, 'salt').get('a.linked'), isNull);
+
+    // Linked again, it loses nothing.
+    final again = Uint8List.fromList([2]);
+    store
+      ..loading = const _Loading()
+      ..putGet('a.linked', again);
+    expect(store.get('a.linked'), again);
+    expect(SaltedByteStore(cache, 'salt').get('a.linked'), again);
+  });
+
   test('parsed units are shared across salts, nothing else is', () {
     final store = AnalysisByteCache(maxBytes: 1 << 20);
     final one = SaltedByteStore(store, 'one');
@@ -699,6 +751,33 @@ void main() {
       return timing.line();
     }
 
+    for (final MapEntry(key: what, value: constant)
+        in _unreadConstants.entries) {
+      test('$what is no error from the store', () async {
+        final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+        final ({
+          List<String> args,
+          Map<String, Uint8List> digests,
+          String stage,
+        })
+        r = stagedSummarize('stored', _withUnread(constant));
+        for (final memo in ['miss', 'hit']) {
+          // Else the recorded outputs are the answer.
+          cache.summaryRecords.clear();
+          final timing = WorkerTiming('t');
+          final _Run cached = await run(
+            r.args,
+            cache: cache,
+            timing: timing,
+            digests: r.digests,
+          );
+          expect(cached.code, 0, reason: cached.printed);
+          expect(timing.line(), contains('memo=$memo'));
+          expectSame(cached, await run(r.args));
+        }
+      });
+    }
+
     test('a body edit writes the recorded outputs', () async {
       final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('s', 10);
@@ -722,12 +801,53 @@ void main() {
       expect(await both('api', files, cache), contains('replay=hit'));
     });
 
+    test('and so does one beside a body edit in an earlier file', () async {
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+      final Map<String, String> files = chain('m', 10);
+      await both('mixed', files, cache);
+      files['f3.dart'] = files['f3.dart']!.replaceFirst('+ 1;', '+ 2;');
+      files['f4.dart'] = '${files['f4.dart']!}\nint added() => 1;\n';
+      expect(await both('mixed', files, cache), contains('replay=miss'));
+    });
+
     test('a language version comment summarizes again', () async {
       final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('v', 3);
       await both('version', files, cache);
       files['f1.dart'] = '// @dart=2.19\n${files['f1.dart']!}';
       expect(await both('version', files, cache), contains('replay=miss'));
+    });
+
+    test(
+      'an edit of a constant of any form of class summarizes again',
+      () async {
+        final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+        for (final (int i, ConstantShape shape) in constantShapes.indexed) {
+          Map<String, String> files(String type) => {
+            ...chain('c', 3),
+            'c.dart': constantLibrary(shape, type),
+          };
+          for (final (int j, type) in ['K', 'I', 'K'].indexed) {
+            expect(
+              await both('constant$i', files(type), cache),
+              contains('replay=miss'),
+              reason: '$shape, request $j',
+            );
+          }
+        }
+      },
+    );
+
+    test('a body edit in a class with a primary const constructor writes the recorded outputs', () async {
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+      Map<String, String> files(int body) => {
+        ...chain('p', 3),
+        'c.dart':
+            '// @dart=3.13\n'
+            'class const P() { final int f = 1; int m() => $body; }\n',
+      };
+      expect(await both('primary', files(1), cache), contains('replay=miss'));
+      expect(await both('primary', files(2), cache), contains('replay=hit'));
     });
 
     test('a request without input digests is not recorded', () async {
@@ -837,6 +957,20 @@ void main() {
         expect(cache.sessions!.length, 1);
         await cache.clear();
       });
+
+      for (final MapEntry(key: what, value: constant)
+          in _unreadConstants.entries) {
+        test('links a library with $what again', () async {
+          final AnalysisCache cache = sessionCache();
+          final Map<String, String> files = _withUnread(constant);
+          expect(await both('unread', files, cache), contains('session=new'));
+          for (final name in ['e.dart', 'd.dart', 'c.dart', 'a.dart']) {
+            files[name] = '${files[name]!}\nint added() => 1;\n';
+            expect(await both('unread', files, cache), contains('session=hit'));
+          }
+          await cache.clear();
+        });
+      }
 
       test('lists as used a summary its package stopped using', () async {
         final String depSum = p.join(tmp.path, 'sdep', 'sdep.sum');
@@ -1057,13 +1191,160 @@ void main() {
         ];
         expect(files, hasLength(1));
         final Uint8List bytes = files.single.readAsBytesSync();
-        files.single.writeAsBytesSync([...bytes.sublist(0, 32), 9, 9, 9]);
+        files.single.writeAsBytesSync([
+          ...bytes.sublist(0, bytes.length - 3),
+          9,
+          9,
+          9,
+        ]);
         final third = AnalysisByteCache(
           maxBytes: 1 << 20,
           disk: DiskTier(dir, maxBytes: 1 << 20),
         );
         expect(third.get('a/key'), isNull);
         expect(files.single.existsSync(), isFalse);
+      });
+
+      test('finds a changed byte anywhere, a cut, a longer and an empty file, '
+          'and a file of an earlier version', () async {
+        final String dir = p.join(tmp.path, 'disk-damage');
+        DiskTier open() => DiskTier(dir, maxBytes: 1 << 20);
+        for (final length in [0, 1, 7, 8, 9, 61]) {
+          final key = 'k$length';
+          final value = Uint8List.fromList([
+            for (var i = 0; i < length; i++) i * 37 + 1,
+          ]);
+          Future<void> write() async {
+            final DiskTier disk = open()..put(key, value);
+            await disk.flush();
+          }
+
+          await write();
+          final File file = Directory(dir)
+              .listSync(recursive: true)
+              .whereType<File>()
+              .single;
+          final Uint8List good = file.readAsBytesSync();
+          final damaged = <String, List<int>>{
+            for (var at = 0; at < good.length; at++)
+              for (final bit in [0, 7])
+                'bit $bit of byte $at': Uint8List.fromList(good)
+                  ..[at] ^= 1 << bit,
+            for (var cut = 0; cut < good.length; cut++)
+              'the first $cut bytes': good.sublist(0, cut),
+            if (good.length >= 32)
+              'the top bits of three bytes': Uint8List.fromList(good)
+                ..[23] ^= 0x80
+                ..[27] ^= 0x80
+                ..[31] ^= 0x80,
+            'a byte more': [...good, 0],
+            'eight more': [...good, 0, 0, 0, 0, 0, 0, 0, 0],
+            'only zeros': Uint8List(good.length),
+            for (var at = 0; at + 8 <= good.length; at += 8)
+              'eight zeros at $at': Uint8List.fromList(good)
+                ..fillRange(at, at + 8, 0),
+            'an earlier version': [...sha256.convert(value).bytes, ...value],
+          };
+          for (final MapEntry(key: what, value: bytes) in damaged.entries) {
+            file.writeAsBytesSync(bytes);
+            expect(open().get(key), isNull, reason: '$length: $what');
+            expect(file.existsSync(), isFalse, reason: '$length: $what');
+          }
+          await write();
+          expect(file.readAsBytesSync(), good);
+          expect(open().get(key), value);
+          file.deleteSync();
+        }
+      });
+
+      group('xxh64', () {
+        // The bytes xxHash's own check is made of.
+        final bytes = Uint8List(222);
+        var next = 0x9e3779b1;
+        for (var i = 0; i < bytes.length; i++) {
+          bytes[i] = next >>> 56;
+          next *= 0x9e3779b1 << 32 | 0x85ebca8d;
+        }
+
+        test('gives the published values', () {
+          for (final (int length, int seed, int high, int low) in [
+            (0, 0, 0xef46db37, 0x51d8e999),
+            (0, 0x9e3779b1, 0xac75fda2, 0x929b17ef),
+            (1, 0, 0xe934a84a, 0xdb052768),
+            (1, 0x9e3779b1, 0x50146076, 0x43a9b4c3),
+            (4, 0, 0x9136a0dc, 0xa57457ee),
+            (14, 0, 0x8282dcc4, 0x994e35c8),
+            (14, 0x9e3779b1, 0xc3bd6bf6, 0x3deb6df0),
+            (222, 0, 0xb641ae8c, 0xb691c174),
+            (222, 0x9e3779b1, 0x20cb8ab7, 0xae10c14a),
+          ]) {
+            final value = Uint8List.sublistView(bytes, 0, length);
+            expect(
+              xxh64(value, seed: seed),
+              high << 32 | low,
+              reason: '$length $seed',
+            );
+          }
+        });
+
+        test('gives the same wherever the bytes begin', () {
+          for (var from = 1; from < 8; from++) {
+            final moved = Uint8List(bytes.length + from)..setAll(from, bytes);
+            expect(xxh64(Uint8List.sublistView(moved, from)), xxh64(bytes));
+          }
+        });
+
+        test('finds the top bits of three bytes, four apart', () {
+          final random = Random(1);
+          for (var round = 0; round < 1000; round++) {
+            final value = Uint8List.fromList([
+              for (var i = 0; i < 64; i++) random.nextInt(256),
+            ]);
+            final int sum = xxh64(value);
+            final int from = 3 + random.nextInt(52);
+            for (final int at in [from, from + 4, from + 8]) {
+              value[at] ^= 0x80;
+            }
+            expect(xxh64(value), isNot(sum), reason: 'round $round');
+          }
+        });
+
+        test('finds a line that is stuck for some bytes', () {
+          final Uint8List text = utf8.encode(
+            '{"path":"package:app/src/a.dart","offset":1234,"message":"unused"}',
+          );
+          final int sum = xxh64(text);
+          for (final step in [1, 2, 4, 8, 16]) {
+            for (var bit = 0; bit < 8; bit++) {
+              for (var from = 0; from < text.length; from++) {
+                final damaged = Uint8List.fromList(text);
+                for (var at = from; at < text.length; at += step) {
+                  damaged[at] ^= 1 << bit;
+                  if (xxh64(damaged) == sum) {
+                    fail('bit $bit from $from to $at, $step apart');
+                  }
+                }
+              }
+            }
+          }
+        });
+      });
+
+      test('does not take the value of another entry', () async {
+        final String dir = p.join(tmp.path, 'disk-swapped');
+        final disk = DiskTier(dir, maxBytes: 1 << 20)
+          ..put('one', Uint8List.fromList([1, 2, 3]));
+        await disk.flush();
+        List<File> files() => [
+          ...Directory(dir).listSync(recursive: true).whereType<File>(),
+        ];
+        final File one = files().single;
+        disk.put('two', Uint8List.fromList([4, 5, 6]));
+        await disk.flush();
+        final File two = files().singleWhere((f) => f.path != one.path);
+        two.writeAsBytesSync(one.readAsBytesSync());
+        expect(disk.get('two'), isNull);
+        expect(disk.get('one'), [1, 2, 3]);
       });
 
       test('trims the least recently written entries', () async {
@@ -1389,6 +1670,107 @@ void main() {
         final timing = WorkerTiming('t');
         expectSame(await run(args, cache: worker(), timing: timing), fresh);
         expect(timing.line(), contains('puts=0'));
+      });
+
+      test(
+        'a new worker with every stored entry damaged finds the same',
+        () async {
+          final List<String> args = analyzeArgs('damaged', chain('e', 10));
+          final _Run fresh = await run(args);
+          for (final cut in [false, true]) {
+            final String dir = p.join(tmp.path, 'disk-damaged-$cut');
+            AnalysisCache worker() => AnalysisCache(
+              maxBytes: 256 << 20,
+              storeMinInputs: 0,
+              disk: DiskTier(dir, maxBytes: 64 << 20),
+            );
+            final AnalysisCache first = worker();
+            expectSame(await run(args, cache: first), fresh);
+            await first.store.disk!.flush();
+            final List<File> files = [
+              ...Directory(dir).listSync(recursive: true).whereType<File>(),
+            ];
+            expect(files.length, greaterThan(10));
+            for (final file in files) {
+              final Uint8List bytes = file.readAsBytesSync();
+              bytes[bytes.length ~/ 2] ^= 4;
+              file.writeAsBytesSync(
+                cut ? bytes.sublist(0, bytes.length ~/ 2) : bytes,
+              );
+            }
+            final timing = WorkerTiming('t');
+            final AnalysisCache second = worker();
+            expectSame(await run(args, cache: second, timing: timing), fresh);
+            expect(timing.line(), contains('hits=0'));
+            await second.store.disk!.flush();
+          }
+        },
+      );
+
+      test(
+        'a new worker sees an edited constant of any form of class',
+        () async {
+          for (final (int i, ConstantShape shape) in constantShapes.indexed) {
+            final String dir = p.join(tmp.path, 'disk-constant$i');
+            AnalysisCache worker() => AnalysisCache(
+              maxBytes: 256 << 20,
+              storeMinInputs: 0,
+              disk: DiskTier(dir, maxBytes: 64 << 20),
+            );
+            final printed = <String>[];
+            for (final type in ['K', 'I', 'K']) {
+              final List<String> args = analyzeArgs('constant_own$i', {
+                'c.dart': constantLibrary(shape, type),
+                ...constantUsers(shape),
+              });
+              final AnalysisCache cache = worker();
+              final _Run cached = await run(args, cache: cache);
+              final _Run fresh = await run(args);
+              expectSame(cached, fresh);
+              await cache.store.disk!.flush();
+              printed.add(fresh.printed);
+            }
+            // The edit is one every user sees.
+            for (final String user in constantReports(shape)) {
+              expect(
+                printed[0],
+                isNot(contains(errorIn(user))),
+                reason: '$shape',
+              );
+              expect(printed[1], contains(errorIn(user)), reason: '$shape');
+            }
+          }
+        },
+      );
+
+      test(
+        'a new worker sees a finding where a constant of another file moved it',
+        () async {
+          for (final (int i, String declaration) in misplacedClasses.indexed) {
+            final String dir = p.join(tmp.path, 'disk-misplaced-$i');
+            for (final below in [0, 60, 90, 0]) {
+              final List<String> args = analyzeArgs(
+                'misplaced_$i',
+                misplacedConstant(declaration, below: below),
+              );
+              final cache = AnalysisCache(
+                maxBytes: 256 << 20,
+                storeMinInputs: 0,
+                disk: DiskTier(dir, maxBytes: 64 << 20),
+              );
+              final _Run cached = await run(args, cache: cache);
+              expectSame(cached, await run(args));
+              expect(cached.code, below == 0 ? 0 : 1, reason: cached.printed);
+              await cache.store.disk!.flush();
+            }
+          }
+        },
+      );
+
+      test('a parsed unit an earlier version stored is not read', () {
+        final store = AnalysisByteCache(maxBytes: 1 << 20)
+          ..put('k.unlinked2', Uint8List(1));
+        expect(SaltedByteStore(store, 's').get('k.unlinked2'), isNull);
       });
 
       test('relative --analysis-cache-dir persists across unsandboxed and sandboxed worker CWDs with --verify-analysis-cache', () async {
@@ -1903,7 +2285,7 @@ void main() {
           (key: referenceSaltPath(raw), abs: p.normalize(p.absolute(raw))),
       ]..sort((a, b) => a.key.compareTo(b.key));
       final lines = <String>[
-        'rules_dart-analysis-cache-3',
+        'rules_dart-analysis-cache-5',
         'sdk\t${referenceSaltPath(sdkPath)}',
         'sdk-summary\t${referenceInputDigest(sdkSummaryPath, inputDigests)}',
         for (final s in summaries)
@@ -2198,6 +2580,11 @@ Set<String> _openLockFds(String baseDir) {
   return found;
 }
 
+/// Windows does not delete a file that is open, and a racing clean-up opens the
+/// lock of each slot it looks at. `close` tries for some milliseconds there and
+/// leaves the slot to the clean-up of a later process.
+final bool _leavesNoSlotBehind = !Platform.isWindows;
+
 Future<void> _runSlotStress(String tempDir, String project, int rounds) async {
   for (var i = 0; i < rounds; i++) {
     final sessions = AnalysisSessions(
@@ -2217,7 +2604,7 @@ Future<void> _runSlotStress(String tempDir, String project, int rounds) async {
       throw StateError('slot contents deleted while held: $slot');
     }
     await sessions.close();
-    if (Directory(slot).existsSync()) {
+    if (_leavesNoSlotBehind && Directory(slot).existsSync()) {
       throw StateError('slot left behind after close: $slot');
     }
   }
@@ -2236,7 +2623,7 @@ Future<void> _runShortSlotStress(String tempDir, int rounds) async {
       throw StateError('short slot contents deleted while held: $dir');
     }
     await shortDir.close();
-    if (Directory(dir).existsSync()) {
+    if (_leavesNoSlotBehind && Directory(dir).existsSync()) {
       throw StateError('short slot left behind after close: $dir');
     }
   }
@@ -2308,4 +2695,17 @@ Future<void> _stopLockHolder(Process proc) async {
       return proc.exitCode;
     },
   );
+}
+
+final class _Loading implements CycleLoading {
+  const _Loading({this.loses = false, this.loaded = false});
+
+  final bool loses;
+  final bool loaded;
+
+  @override
+  bool losesWhenStored() => loses;
+
+  @override
+  bool hasElements() => loaded;
 }

@@ -1,0 +1,2 @@
+common --curses=no --color=no --lockfile_mode=off
+try-import %workspace%/.bazelrc.user

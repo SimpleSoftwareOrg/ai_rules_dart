@@ -18,6 +18,9 @@ Map<String, Object?> _config(Map<String, String> roots) => <String, Object?>{
   ],
 };
 
+/// The `file:` URI of [path], as the seed names a source.
+String _uri(String path) => Uri.file(path).toString();
+
 void main() {
   group('seedMismatch', () {
     const env = <String, String>{
@@ -285,11 +288,11 @@ void main() {
         expect(
           <String, String>{for (final s in got.sources) s.uri: s.text},
           <String, String>{
-            'file://$ws/app/lib/main.dart': '',
-            'file://$ws/app/lib/old.dart': '// $ws/app/lib/old.dart\n',
-            'file://$ws/app/lib/missing.dart': '',
-            'file://$flutter/lib/src/dart_plugin_registrant.dart': '',
-            'file://$ws/app/_flutter_debug_agent/plugin_registrant.dart': '',
+            _uri('$ws/app/lib/main.dart'): '',
+            _uri('$ws/app/lib/old.dart'): '// $ws/app/lib/old.dart\n',
+            _uri('$ws/app/lib/missing.dart'): '',
+            _uri('$flutter/lib/src/dart_plugin_registrant.dart'): '',
+            _uri('$ws/app/_flutter_debug_agent/plugin_registrant.dart'): '',
           },
         );
         expect(seed.stats.toString(), contains('sources=1'));
@@ -326,16 +329,79 @@ void main() {
         expect(
           <String, String>{for (final s in got.sources) s.uri: s.text},
           <String, String>{
-            'file://$ws/app/lib/main.dart': '',
-            'file://$ws/app/lib/old.dart': '// embedded old\n',
-            'file://$flutter/lib/src/dart_plugin_registrant.dart': '',
-            'file://$ws/app/_flutter_debug_agent/plugin_registrant.dart':
+            _uri('$ws/app/lib/main.dart'): '',
+            _uri('$ws/app/lib/old.dart'): '// embedded old\n',
+            _uri('$flutter/lib/src/dart_plugin_registrant.dart'): '',
+            _uri('$ws/app/_flutter_debug_agent/plugin_registrant.dart'):
                 '// bazel registrant\n',
           },
         );
         expect(seed.stats.toString(), contains('sources=0'));
       },
     );
+
+    test('a newer file keeps the text that is still its own', () {
+      final file = File('$flutter/lib/src/fetched.dart')
+        ..writeAsStringSync('// fetched during the build\n')
+        ..setLastModifiedSync(DateTime.now());
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/hub__flutter/lib/src/fetched.dart',
+          text: file.readAsStringSync(),
+          lines: <int>[0],
+        ),
+        Source(
+          'org-dartlang-app:///lib/main.dart',
+          text: '// $ws/app/lib/main.dart ',
+          lines: <int>[0],
+        ),
+      ]);
+      final ({String path, Object? stats}) seed = write(k);
+      final Component got = readComponent(File(seed.path).readAsBytesSync());
+      expect(
+        <String, String>{for (final s in got.sources) s.uri: s.text},
+        <String, String>{
+          _uri(file.path): '// fetched during the build\n',
+          _uri('$ws/app/lib/main.dart'): '',
+        },
+      );
+    });
+
+    test('written again when a newer file was left without text', () {
+      // `embed_sources=false`: the kernel has no text to compare the file with.
+      final file = File('$flutter/lib/src/fetched.dart')
+        ..writeAsStringSync('// fetched during the build\n')
+        ..setLastModifiedSync(DateTime.now());
+      final SeedKernel k = kernel(<Source>[
+        Source(
+          'org-dartlang-app:///external/hub__flutter/lib/src/fetched.dart',
+          lines: <int>[0],
+        ),
+      ]);
+      String text(String seed) => readComponent(
+        File(seed).readAsBytesSync(),
+      ).sources.single.text;
+      expect(text(write(k).path), '');
+      expect(write(k).stats, isNotNull, reason: 'still without text');
+      start = file.lastModifiedSync().add(const Duration(seconds: 1));
+      final ({String path, Object? stats}) next = write(k);
+      expect(next.stats, isNotNull);
+      expect(text(next.path), '// fetched during the build\n');
+      expect(write(k).stats, isNull);
+    });
+
+    test('written again when an older flutter_dev wrote the seed', () {
+      final SeedKernel k = kernel(<Source>[
+        Source('org-dartlang-app:///lib/old.dart'),
+      ]);
+      final stamp = File('${File(write(k).path).parent.path}/seed.json');
+      // Version 2 cleared the text of every newer file for good.
+      final old = jsonDecode(stamp.readAsStringSync()) as Map<String, Object?>
+        ..['version'] = 2;
+      stamp.writeAsStringSync(jsonEncode(old));
+      expect(write(k).stats, isNotNull);
+      expect(write(k).stats, isNull);
+    });
 
     test('kept while the kernel and the stock config are the same', () {
       final SeedKernel k = kernel(<Source>[
@@ -404,8 +470,8 @@ void main() {
       expect(
         <String, String>{for (final s in got.sources) s.uri: s.text},
         <String, String>{
-          'file://$pkgDir/lib/checked.dart': '// checked\n',
-          'file://$pkgDir/lib/gen.dart': '',
+          _uri('$pkgDir/lib/checked.dart'): '// checked\n',
+          _uri('$pkgDir/lib/gen.dart'): '',
         },
       );
       expect(seed.stats.toString(), contains('sources=1'));
@@ -446,9 +512,9 @@ void main() {
       expect(
         <String, String>{for (final s in got.sources) s.uri: s.text},
         <String, String>{
-          'file://$ws/packages/counter_lib/lib/counter_lib.dart':
+          _uri('$ws/packages/counter_lib/lib/counter_lib.dart'):
               '// counter_lib\n',
-          'file://$ws/packages/counter_lib/lib/edited.dart': '',
+          _uri('$ws/packages/counter_lib/lib/edited.dart'): '',
         },
       );
       expect(seed.stats.toString(), contains('sources=1'));

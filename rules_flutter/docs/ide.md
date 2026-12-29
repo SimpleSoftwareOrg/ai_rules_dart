@@ -101,6 +101,8 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
 
    Each entry carries the app's `main` entry as `program`, and the `run` entries include `args: ["--flavor", <flavor>]` when the target has a flavor. If `.vscode/launch.json` already exists, `flutter_dev ide` merges it as JSONC: only entries whose `name` starts with `flutter_dev` are updated or pruned when targets are removed, leaving user configurations, comments, and formatting byte-for-byte intact. If the file cannot be parsed as JSONC, `flutter_dev ide` prints those configurations and exits non-zero.
 
+   For an iPhone or iPad name a `flutter_ios_device_debug_app`: `flutter_dev ide --bazel-target=//:app_iphone`. For the app itself pass the CPU, which the configurations keep: `--bazel-target=//:app_device --bazel-arg=--ios_multi_cpus=arm64`. Without it they build for the simulator.
+
 2. `flutter_dev ide` creates or updates `.vscode/settings.json` non-destructively so VS Code does not overwrite `.dart_tool/package_config.json` on `pubspec.yaml` saves or watch `bazel-*` symlinks:
 
    <!-- block: flutter-dev-vscode-settings -->
@@ -158,11 +160,11 @@ Zed's built-in Dart support talks directly to `dart language-server` and needs o
 
 ## Xcode
 
-Bazel builds iOS and macOS apps directly with `rules_apple` and `rules_swift` and ignores `.xcodeproj` files (`ios/Runner.xcodeproj`, `macos/Runner.xcodeproj`). Use Xcode only to attach the native LLDB debugger to Swift, Objective-C, or C/C++ code (**Debug -> Attach to Process** against an app built with `-c dbg` or launched via `flutter_dev run`) or to mint a provisioning profile for physical devices; Dart editing, breakpoints, and hot reload belong in VS Code, Android Studio, Neovim, or Zed via `flutter_dev`.
+Bazel builds iOS and macOS apps directly with `rules_apple` and `rules_swift` and ignores `.xcodeproj` files (`ios/Runner.xcodeproj`, `macos/Runner.xcodeproj`). Use Xcode only to attach the native LLDB debugger to Swift, Objective-C, or C/C++ code (**Debug -> Attach to Process** against an app built with `-c dbg`, or launched via `flutter_dev run --bazel-arg=--compilation_mode=dbg`) or to mint a provisioning profile for physical devices; Dart editing, breakpoints, and hot reload belong in VS Code, Android Studio, Neovim, or Zed via `flutter_dev`.
 
 ## Generated code in the dev loop
 
-When generated `.dart` files are linked from Bazel, `flutter_dev` prints the exact generator target labels (`bazel build -c dbg <generator>`). After editing a generator input, run `ibazel build -c dbg <generator>` (or `bazel build -c dbg <generator>`) in a second terminal, then trigger hot reload in the running app; automatic generator rebuilds during `flutter_dev run` are tracked in [`#641`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/641).
+When generated `.dart` files are linked from Bazel, `flutter_dev` prints the exact generator target labels (`bazel build <generator>`). After editing a generator input, run `ibazel build <generator>` (or `bazel build <generator>`) in a second terminal, then trigger hot reload in the running app; automatic generator rebuilds during `flutter_dev run` are tracked in [`#641`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/641).
 
 ## The editor shows red lines
 

@@ -50,7 +50,7 @@ that test until the list says the same. The rule it applies:
   | `rules_flutter` | `flutter_assets` | `flutter_ios_framework` with `split_debug_assets` |
   | `rules_flutter` | `hdrs`, `srcs` | `flutter_ios_registrant_gen` |
   | `rules_flutter` | `engine_maven` | `flutter_android_aar` |
-  | `rules_flutter` | `test_kernel`, `test_assets` | `flutter_test` |
+  | `rules_flutter` | `test_kernel`, `test_assets` | `flutter_test` (`test_kernel` is always a whole program, linked without any shared part) |
 
 - **Pin files**: `android_model.json`, `apple_model.json` and `swiftpm_model.json` (see below).
 - **Tags**: `no-dart-analyze` and `no-dart-format` on Dart targets (skip analysis or format checking under `dart_analyze` and `dart_analysis_test`).
@@ -81,7 +81,8 @@ From 1.0.0, each module follows [Semantic Versioning](https://semver.org/):
   warnings (see [Wrong results](#wrong-results)).
 - **Patch** (1.x.y): fixes only. No public name, attribute, default or flag changes.
 
-A new default of public API is a breaking change, with one exception, for a minor release.
+A new default of public API is a breaking change, with two exceptions for a minor release: a default that changes no
+result, and once, the meaning of a build without `-c`.
 
 ### Defaults that change no result
 
@@ -103,6 +104,14 @@ To go back, set the old value, for example `build --@rules_flutter//flutter:test
 
 On macOS `test_snapshot_kind` is always `"core"` again from rules_flutter 1.9.1 on: with 1.9.0, tests crashed at startup
 on some Macs.
+
+### A build without `-c` (rules_flutter 1.15.0)
+
+Before 1.15.0 `bazel build` without `-c` made a release build of a Flutter app; from 1.15.0 on it makes a debug build.
+This changes a result, so by the rule above it belongs in 2.0.0. It is an exception, decided once and for this default
+alone: hardly anybody expects a release from a plain build, one setting in `.bazelrc` brings the old meaning back for all
+of 1.x (`common --@rules_flutter//flutter:fastbuild_mode=release`), and the commands of the rules that ship an app refuse
+a debug build that nobody asked for. `-c dbg`, `-c opt` and the `variant` of an Android app keep their meaning.
 
 ### Breaking changes
 
@@ -191,17 +200,21 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | Item | Where | Stable when |
 |---|---|---|
 | `closed_outlines` | `@rules_dart//dart:closed_outlines` | not planned: its outputs grow a lot on deep graphs |
+| `shared_test_part` | `@rules_dart//dart:shared_test_part` | kept off by default for older `rules_flutter` releases; replaced by `@rules_dart//dart:dart_test_part` and `@rules_flutter//flutter:flutter_test_part` (both stable and on by default) |
 | `dart_link_hook` and `link_hook_assets` | `@rules_dart//dart:defs.bzl`, `flutter_application` | recorded uses and link hooks are stable in the Dart SDK |
 | `owned` and `edges` of `DartKernelInfo` | `@rules_dart//dart:providers.bzl` | #765 settles their shape |
 | `dart_module_compiler_sources` and `module_compiler_sources` of `dart_register_toolchains` | `@rules_dart//dart:repositories.bzl`, `@rules_dart//dart:toolchain.bzl` | for unlisted Dart versions whose module compiler is not pinned |
 | `gradle_fallback` of `flutter_android_pin` | `@rules_flutter//flutter:android.bzl` | not planned: non-hermetic Gradle fallback for plugin projects the model cannot express |
 | `flutter_dev` on iOS and macOS | `@rules_flutter//tools/flutter_dev` | its tests run in CI (planned for 1.2.0) |
 | `flutter_dev` with Windows and Linux targets | `@rules_flutter//tools/flutter_dev` | the desktop platforms are stable |
+| `flutter_ios_device_debug_app`: its name and its output | `@rules_flutter//flutter:ios.bzl` | a signed app of it has run on a real iPhone, with hot reload |
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
 | `FlutterBundleInfo` and the `flutter_bundle_info` rule (new in 1.2.0) | `@rules_flutter//flutter:providers.bzl`; `defs.bzl`, `ios.bzl`, `macos.bzl` | #551's distribution target reads it |
+| `embed_test_sources` | `@rules_flutter//flutter:embed_test_sources` | tests quote the conditions of asserts without loading the source of all they link |
 | `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
-| `test_suite_host`, and what only it reads: `suite_host` of `DartTestRunnerInfo` and `dart_test_package`, `kind` of `dart_test_kernel`, `append_base` of `kernel_link_action` | `@rules_dart//dart:test_suite_host`, `providers.bzl`, `utils.bzl` | a Dart SDK whose training fails falls back by itself, and a real app has the same test results with and without it |
+| What only the suite host reads (`test_suite_host`, itself stable since rules_dart 1.10.0): `suite_host` of `DartTestRunnerInfo` and `dart_test_package`, `kind` of `dart_test_kernel`, `append_base` of `kernel_link_action` | `providers.bzl`, `utils.bzl` | not planned: how the rules build the host may change |
 | `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
+| `flutter_test_group` | `@rules_flutter//flutter:defs.bzl` | #1703 settles its API after field use; Linux and macOS only (Windows refused) |
 | Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc`, `dart/consumer_low_ram.bazelrc` | not planned: worker pools and flags change as optimization work lands |
 
 Beta in 1.0.0:

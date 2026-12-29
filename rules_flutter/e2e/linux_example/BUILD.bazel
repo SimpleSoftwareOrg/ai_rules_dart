@@ -1,7 +1,7 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_analysis_options", "dart_binary", "dart_test")
-load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_dist", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_desktop_export", "flutter_dist", "flutter_library")
 load(
     "@rules_flutter//flutter:linux.bzl",
     "flutter_linux_app",
@@ -14,10 +14,18 @@ load("@rules_pkg//pkg:deb.bzl", "pkg_deb")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_attributes", "pkg_files", "pkg_mklink", "strip_prefix")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load(":bundle_info_test.bzl", "linux_bundle_info_test", "linux_bundle_probe")
-load(":debug_kernel.bzl", "debug_kernel")
+load(":debug_kernel.bzl", "debug_kernel", "fixup_markers")
 load(":extra_dir.bzl", "extra_dir")
+load(":release_build.bzl", "release_build")
 
 exports_files(["pubspec.lock"])
+
+# The apps of `:flavour_copies_test`, by the one part of their environment.
+_COPIES_ENVIRONMENTS = [
+    "defines",
+    "flavor",
+    "version",
+]
 
 flutter_application(
     name = "app_flutter",
@@ -44,6 +52,7 @@ flutter_linux_app(
     name = "app_release",
     application = ":app_flutter_release",
     gtk_app_id = "com.example.linuxexample",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
 )
 
@@ -51,6 +60,7 @@ filegroup(
     name = "app_release_debug_info",
     srcs = [":app_release"],
     output_group = "debug_info",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
 )
 
@@ -58,20 +68,36 @@ filegroup(
     name = "app_release_obfuscation_map",
     srcs = [":app_release"],
     output_group = "obfuscation_map",
+    tags = ["manual"],
     target_compatible_with = ["@platforms//os:linux"],
+)
+
+# `bazel test //...` names no mode; the tests below read a release build.
+release_build(
+    name = "release_app",
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [
+        ":app_release",
+        ":app_release_debug_info",
+        ":app_release_obfuscation_map",
+    ],
+)
+
+release_build(
+    name = "release_symbols",
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [":app_release_symbols"],
 )
 
 dart_test(
     name = "verify_linux_release_symbols_test",
     size = "small",
     data = [
-        ":app_release",
-        ":app_release_debug_info",
-        ":app_release_obfuscation_map",
-        ":app_release_symbols",
+        ":release_app",
+        ":release_symbols",
     ],
     env = {
-        "RELEASE_SYMBOLS": "$(rlocationpaths :app_release_symbols)",
+        "RELEASE_SYMBOLS": "$(rlocationpaths :release_symbols)",
     },
     main = "test/verify_linux_release_symbols_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
@@ -271,12 +297,18 @@ flutter_dist(
     tags = ["manual"],
 )
 
+release_build(
+    name = "release_dist",
+    target_compatible_with = ["@platforms//os:linux"],
+    targets = [":dist"],
+)
+
 dart_test(
     name = "verify_linux_dist_test",
     size = "small",
-    data = [":dist"],
+    data = [":release_dist"],
     env = {
-        "DIST_BIN": "$(rlocationpath :dist)",
+        "DIST_BIN": "$(rlocationpath :release_dist)",
     },
     main = "test/verify_linux_dist_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
@@ -351,6 +383,16 @@ flutter_library(
     deps = [
         "//defines_echo",
         "//defines_env",
+        "//flavour_copies/defined",
+        "//flavour_copies/direct",
+        "//flavour_copies/direct_import",
+        "//flavour_copies/left_out",
+        "//flavour_copies/left_out_stub",
+        "//flavour_copies/locked_reader",
+        "//flavour_copies/locked_user",
+        "//flavour_copies/plain",
+        "//flavour_copies/through_barrel",
+        "//flavour_copies/version",
         "@deps//:flutter",
     ],
 )
@@ -505,6 +547,95 @@ dart_test(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
+# An app with only a flavor, only a version and only defines, over libraries
+# that use `package:flutter`: which of the shared debug modules each compiles
+# again, and that its kernel is the one it links without sharing. The
+# libraries of `package:flutter` that read the flavor and the version are a
+# target of their own, `flutter_app_env`; `flutter` holds the others.
+[
+    flutter_application(
+        name = "app_copies_" + environment,
+        package_name = "linux_example",
+        build_name = "1.2.3" if environment == "version" else "",
+        build_number = "4" if environment == "version" else "",
+        defines = ["COPIES_DEFINE=set"] if environment == "defines" else [],
+        flavor = "qa" if environment == "flavor" else "",
+        main = "lib/main_copies.dart",
+        pub_packages = "@deps//packages",
+        tags = ["manual"],
+        deps = [
+            "//flavour_copies/defined",
+            "//flavour_copies/direct",
+            "//flavour_copies/direct_import",
+            "//flavour_copies/left_out",
+            "//flavour_copies/left_out_stub",
+            "//flavour_copies/locked_reader",
+            "//flavour_copies/locked_user",
+            "//flavour_copies/plain",
+            "//flavour_copies/through_barrel",
+            "//flavour_copies/version",
+            "@deps//:flutter",
+        ],
+    )
+    for environment in _COPIES_ENVIRONMENTS
+]
+
+[
+    debug_kernel(
+        name = "app_copies_%s_%s_kernel" % (
+            environment,
+            "shared" if shared else "unshared",
+        ),
+        app = ":app_copies_" + environment,
+        share_flavour_modules = shared,
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:linux"],
+    )
+    for environment in _COPIES_ENVIRONMENTS
+    for shared in [
+        True,
+        False,
+    ]
+]
+
+[
+    fixup_markers(
+        name = "app_copies_%s_markers" % environment,
+        app = ":app_copies_" + environment,
+        tags = ["manual"],
+        target_compatible_with = ["@platforms//os:linux"],
+    )
+    for environment in _COPIES_ENVIRONMENTS
+]
+
+dart_test(
+    name = "flavour_copies_test",
+    size = "small",
+    data = [
+        ":app_copies_%s_%s" % (environment, output)
+        for environment in _COPIES_ENVIRONMENTS
+        for output in [
+            "markers",
+            "shared_kernel",
+            "unshared_kernel",
+        ]
+    ],
+    env = {
+        "%s_%s" % (
+            environment.upper(),
+            output.upper(),
+        ): "$(rlocationpath :app_copies_%s_%s)" % (environment, output)
+        for environment in _COPIES_ENVIRONMENTS
+        for output in [
+            "markers",
+            "shared_kernel",
+            "unshared_kernel",
+        ]
+    },
+    main = "test/flavour_copies_test.dart",
+    target_compatible_with = ["@platforms//os:linux"],
+)
+
 # A Dart test and a kernel binary with `defines` over the same library: their
 # `deps` edge carries the defines, so they stay modular.
 dart_test(
@@ -556,7 +687,12 @@ pkg_files(
     attributes = pkg_attributes(mode = "0755"),
     prefix = "/opt/linux-example",
     strip_prefix = strip_prefix.from_pkg("app/app"),
-    target_compatible_with = ["@platforms//os:linux"],
+    # Not of a debug app, which a build without `-c` makes. What packages these
+    # files (`:app_tar`, `:app_deb`) follows.
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
 )
 
 pkg_mklink(
@@ -620,4 +756,11 @@ dart_test(
     main = "test/verify_linux_deb_test.dart",
     target_compatible_with = ["@platforms//os:linux"],
     deps = ["@rules_dart//dart/runfiles"],
+)
+
+# `bazel run //:export_linux` copies the app to build/, where packaging tools look.
+flutter_desktop_export(
+    name = "export_linux",
+    app = ":app",
+    tags = ["manual"],
 )

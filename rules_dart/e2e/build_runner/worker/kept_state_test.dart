@@ -2,8 +2,11 @@
 // analyzer computed. It writes what a run without a worker writes, after any
 // order of targets, edits, added files and removed files.
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:rules_dart_build_runner/worker_protocol.dart' show blake3Of;
 import 'package:test/test.dart';
 
 import 'harness.dart';
@@ -71,6 +74,106 @@ void main() {
     },
   );
 
+  // Bazel looks at a file, it is saved, the worker reads it, and it is put back.
+  test('a file saved or gone while a build runs is read again', () async {
+    workspace
+      ..write('extra/lib/extra.dart', _extra('e'))
+      ..write('mid/lib/mid.dart', _mid('core', 'm1'))
+      ..write('core/lib/core.dart', _core('c1'))
+      ..write('model/lib/helper.dart', _helper('h1'));
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+    var edits = 0;
+    for (final (what, base, path, seen, late) in [
+      ('source', 'mid', 'model/lib/item.dart', _item('core'), _item('extra')),
+      ('dependency', 'core', 'core/lib/core.dart', _core('c2'), _core('c3')),
+      ('part', 'helper', 'model/lib/helper.dart', _helper('h2'), _helper('h3')),
+      ('options', 'core', 'model/build.yaml', _options(false), _options(true)),
+      (
+        'options of a dependency',
+        'core',
+        'core/build.yaml',
+        _options(false),
+        _options(true),
+      ),
+      // Only the runner itself reads this one, and only once.
+      (
+        'pubspec of a dependency',
+        'core',
+        'core/pubspec.yaml',
+        _pubspec('core', const ['extra']),
+        _pubspec('core', const ['extra', 'json_annotation']),
+      ),
+    ]) {
+      for (final gone in [false, true]) {
+        final step = '$what, ${gone ? 'gone' : 'saved'}';
+        workspace.write('model/lib/item.dart', _item(base));
+        if (path != 'model/lib/item.dart') workspace.write(path, late);
+        final before = await worker.build();
+        expect(before.log, contains('state kept'), reason: step);
+
+        workspace.write(path, seen);
+        final sent = worker.digests();
+        if (gone) {
+          File('${workspace.root.path}/$path').deleteSync();
+        } else {
+          workspace.write(path, late);
+        }
+        final during = await worker.build('model', sent);
+        expect(during.log, isNot(contains('state kept')), reason: step);
+        workspace.write(path, seen);
+
+        workspace.write('extra/lib/extra.dart', _extra('e${++edits}'));
+        final fresh = workspace.buildWithoutWorker();
+        expect(fresh.exitCode, 0, reason: fresh.log);
+        await check(worker, 'model', fresh, step);
+      }
+    }
+  });
+
+  test('with BLAKE3 digests a target keeps its state too, but none of a file '
+      'saved while a build runs', () async {
+    const item = 'model/lib/item.dart';
+    workspace
+      ..write('extra/lib/extra.dart', _extra('e1'))
+      ..write('core/lib/core.dart', _core('c1'))
+      ..write(item, _item('extra'));
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+    Future<Answer> build() =>
+        worker.build('model', worker.digests('model', blake3Of));
+    expect((await build()).log, contains('state kept'));
+
+    workspace.write(item, _item('core'));
+    final sent = worker.digests('model', blake3Of);
+    workspace.write(item, _item('extra'));
+    final during = await worker.build('model', sent);
+    expect(during.log, isNot(contains('state kept')));
+    workspace.write(item, _item('core'));
+
+    workspace.write('core/lib/core.dart', _core('c2'));
+    final fresh = workspace.buildWithoutWorker();
+    final after = await build();
+    expect(after.exitCode, 0, reason: after.log);
+    expect(after.generated, contains('c2'));
+    expect(after.generated, fresh.generated);
+    expect(after.log, contains('state kept'));
+  });
+
+  test('without a digest of a file a target keeps no state', () async {
+    workspace
+      ..write('extra/lib/extra.dart', _extra('e1'))
+      ..write('model/lib/item.dart', _item('extra'));
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+    for (final digest in ['', base64.encode(List.filled(64, 0x61))]) {
+      final sent = worker.digests().map((path, _) => MapEntry(path, digest));
+      final answer = await worker.build('model', sent);
+      expect(answer.exitCode, 0, reason: answer.log);
+      expect(answer.log, isNot(contains('state kept')));
+    }
+  });
+
   test('a changed SDK counts for every target', () async {
     // The type of `shade` is inferred from the SDK, so what the analyzer
     // computes for `extra` differs while no file of a package does.
@@ -104,6 +207,75 @@ class Extra { var shade = Color().shade; }
       }
     }
   });
+
+  test('an SDK summary saved while a build runs is read again', () async {
+    workspace.write('extra/lib/extra.dart', '''
+import 'dart:ui';
+
+class Extra { var shade = Color().shade; }
+''');
+    for (final target in ['model', 'other']) {
+      workspace.write('$target/lib/item.dart', _item('extra'));
+    }
+    final summary = File('${workspace.root.path}/sdk.sum');
+    Uint8List summaryWith(String type) {
+      workspace.writeSdkSummary(
+        summary,
+        'library dart.ui;\n\nclass Color { $type? shade; }\n',
+      );
+      return summary.readAsBytesSync();
+    }
+
+    final late = summaryWith('bool');
+    final seen = summaryWith('String');
+    workspace.sdkSummary = summary;
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+
+    final sent = worker.digests();
+    summary.writeAsBytesSync(late);
+    final during = await worker.build('model', sent);
+    expect(during.generated, contains("json['shade'] as bool?"));
+    expect(during.log, isNot(contains('state kept')));
+    summary.writeAsBytesSync(seen);
+
+    for (final target in ['model', 'other', 'model']) {
+      final fresh = workspace.buildWithoutWorker(target);
+      expect(fresh.exitCode, 0, reason: fresh.log);
+      expect(fresh.generated, contains("json['shade'] as String?"));
+      await check(worker, target, fresh, target);
+    }
+  });
+
+  // Outside of one Bazel ends the worker with its request. To hash the summary
+  // costs as much as half of a small target.
+  for (final (folder, compares) in [
+    ('execroot/_main', false),
+    ('sandbox/_main', true),
+  ]) {
+    test('in $folder the SDK summary is ${compares ? '' : 'not '}compared '
+        'with its digest', () async {
+      workspace
+        ..write('model/lib/item.dart', _item('extra'))
+        ..write('other/lib/item.dart', _item('extra'))
+        ..write('extra/lib/extra.dart', _extra('e1'));
+      final worker = await workspace.startWorker(
+        at: Directory('${workspace.root.path}/$folder')
+          ..createSync(recursive: true),
+      );
+      addTearDown(worker.close);
+      final sent = worker.digests();
+      final right = await worker.build('model', sent);
+      expect(right.log, contains('state kept'));
+
+      final other = await worker.build('other', {
+        ...worker.digests('other'),
+        workspace.sdkSummaryPath: sent.values.first,
+      });
+      expect(other.exitCode, 0, reason: other.log);
+      expect(other.log.contains('state kept'), !compares, reason: other.log);
+    });
+  }
 
   test(
     'an edit in a body that moves the members counts for every target',
@@ -152,6 +324,49 @@ class Item with Core, Extra {}
       }
     },
   );
+
+  test('an edited annotation of a primary const class counts', () async {
+    // The value of the annotation is an initializer that no member with
+    // `const` in front stands beside.
+    String core(String name) =>
+        "import 'package:json_annotation/json_annotation.dart';\n"
+        'class const Renamed() extends JsonKey {\n'
+        '  @override\n'
+        "  final String name = '$name';\n"
+        '}\n';
+    for (final target in ['model', 'other']) {
+      workspace.write('$target/lib/item.dart', '''
+import 'package:json_annotation/json_annotation.dart';
+import 'package:mid/mid.dart';
+
+part 'item.g.dart';
+
+@JsonSerializable()
+class Item {
+  @Renamed()
+  int? own;
+}
+''');
+    }
+    workspace.write('mid/lib/mid.dart', "export 'package:core/core.dart';\n");
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+
+    for (final (name, targets) in [
+      ('one', ['model']),
+      ('two', ['model', 'other']),
+      ('one', ['other', 'model']),
+      ('three', ['other', 'model']),
+    ]) {
+      workspace.write('core/lib/core.dart', core(name));
+      for (final target in targets) {
+        final fresh = workspace.buildWithoutWorker(target);
+        expect(fresh.exitCode, 0, reason: fresh.log);
+        expect(fresh.generated, contains("json['$name']"));
+        await check(worker, target, fresh, '"$name" for $target');
+      }
+    }
+  });
 
   test('a fixed random sequence of changes', () async {
     final random = _Random(_seed);
@@ -232,6 +447,24 @@ class Item extends ${base[0].toUpperCase()}${base.substring(1)} {
   Item();
   int? own;
 }
+''';
+
+String _pubspec(String name, List<String> dependencies) =>
+    '''
+name: $name
+environment:
+  sdk: ^3.13.0
+dependencies:
+${[for (final name in dependencies) '  $name: any\n'].join()}''';
+
+String _options(bool includeIfNull) =>
+    '''
+targets:
+  \$default:
+    builders:
+      json_serializable:
+        options:
+          include_if_null: $includeIfNull
 ''';
 
 String _helper(String field) => 'class Helper { int? $field; }\n';

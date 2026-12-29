@@ -75,6 +75,13 @@ def semver_gt(a, b):
     return parse_semver(a) > parse_semver(b)
 
 TOOL_VERSIONS = {
+    "3.14.5": {
+        "macos-arm64": "d2d889b38065b497a713ec766c88c73e2f057a3f47b0217b003e3aadcecbb57f",
+        "macos-x64": "3a5bac17aa214cbfa33a0a8ece6152c81a17c39ecb92e1c783c852f6f66fde3c",
+        "linux-x64": "a3adc63537fd9b84a3cc53bd3efff002f9360afb73ca9da6c43e1295e1b1051c",
+        "linux-arm64": "7558b59d3e4c1155a18227a57cbeef7d03169037cb56c08a7e09dca0b80bf8f5",
+        "windows-x64": "179396a62dfd606ee357569587fd7a19fdb37a97470394fde0c2130059ad1449",
+    },
     "3.14.4": {
         "macos-arm64": "8f90ada4add20fd8adcccc5655b69f8034429de824f56610d9dc1293ff322f51",
         "macos-x64": "98a3bd08841337bba469b362f9051f65355bbd82031cbcc7000fccaf4b9c4a56",
@@ -137,6 +144,26 @@ TOOL_VERSIONS = {
 # keyed by SDK version and `<exec_platform>_<target_platform>`.
 # Refresh with: bazel run //dart/private/tools:update_cross_sdk_versions
 CROSS_GEN_SNAPSHOT_VERSIONS = {
+    "3.14.5": {
+        "linux-arm64_linux-arm": "65310add15b40420e71c58df3db10e3391306a5835c155480dc9760d5baab4da",
+        "linux-arm64_linux-riscv64": "330751549f55f9ea02ffe94c9dbaf7ff12246abfc4badad47afdd15bf6be3211",
+        "linux-arm64_linux-x64": "371c145cb116d0c6dfee72b38ea8772b03b218583105166348964b4441cefa9f",
+        "linux-x64_linux-arm": "87841de6de83374147ab6c0fb1974253d11a23a6731906ecf3e47667745f7292",
+        "linux-x64_linux-arm64": "78adc5e87d60f107c7e7e3c34cee9fbbfcabf4e103564b336da5ac1067e20899",
+        "linux-x64_linux-riscv64": "0b481598f564b16dc1248d2ff7bce170911fb79bc83587cbeb4a95f139bc2329",
+        "macos-arm64_linux-arm": "79147880901a9332b93dc97508f2f395dc289f74d75409c2ca6ef72f01d8b389",
+        "macos-arm64_linux-arm64": "05d22eea66ca439c017e3c87e512939eadc77ac35a0d5c94f0a66dd07ccdf7e3",
+        "macos-arm64_linux-riscv64": "3e42bbb45f757e87d3f8cab90910adea8d406a9413a7f2d7e8a086ae56e5f82f",
+        "macos-arm64_linux-x64": "a5f9d7e65714b4c8f3e9b7b1228851fe8c0e323727c491a695e72d6405d3c168",
+        "macos-x64_linux-arm": "3d25646707ea162f12c2e8d94b7039bb0996d20b134ab8baa8922f7165c043db",
+        "macos-x64_linux-arm64": "3d3e403251b9ba8bacd2db5092b3e755b53891a47da7aec051dbee84cfe1204b",
+        "macos-x64_linux-riscv64": "9d665eed4387f9a9a73681b569cd013809d0ea0c9d0a7e7d7dcf310af62a3f42",
+        "macos-x64_linux-x64": "e260d3a06a7cdb484f823c0fd62b6e605585bd410b5f4ae9d98e497794501929",
+        "windows-x64_linux-arm": "8dbd322ab5f52c9207af0a663335aed365c68dc76a26fe9ca2337c43bf298b98",
+        "windows-x64_linux-arm64": "a44e2db7c973edbab8b2862559789355f057a758d78f50129fc58bca60a425c6",
+        "windows-x64_linux-riscv64": "308ba03aee1cc3ee568f67ade2691ac1285cdb28eaaa04546e4101618aeb8b28",
+        "windows-x64_linux-x64": "ec5e65d47b2d2b6359c3e353cd11523b3d4068b72168671bda54060215bbe008",
+    },
     "3.14.4": {
         "linux-arm64_linux-arm": "9cda7e999fa274a654717e78656a6a61ac63666fc48473543bdef4f30132b044",
         "linux-arm64_linux-riscv64": "2f052960060a78e58c7f3a9ee45479e778e36b0832435bc4031325ec8911abd7",
@@ -303,6 +330,12 @@ CROSS_GEN_SNAPSHOT_VERSIONS = {
 # keyed by SDK version and `<target_platform>`.
 # Refresh with: bazel run //dart/private/tools:update_cross_sdk_versions
 CROSS_DARTAOTRUNTIME_VERSIONS = {
+    "3.14.5": {
+        "linux-arm": "ee66777c3424a8f39210f7512f2fac819fdc9f701014e26d6539f6507bcdd349",
+        "linux-arm64": "968969ae700e612d63e21df41525b92296ec3c29eaae91f36de8eed331f7e8d6",
+        "linux-riscv64": "cb11ecb08f0bd73527e1668ea201f6963ace05ba8520d5d3cbb15c42dc64f038",
+        "linux-x64": "b2d3e54a23251686ced6817315cfcf86ed6143e46c847a336dfae63f98ac0656",
+    },
     "3.14.4": {
         "linux-arm": "8b3921048d93c39ebb332701a92823a31d21329f66e35e40f52ae2897acb2a8e",
         "linux-arm64": "a2010b532107bfce77d3ae2ad7fc83169d4bbe69800236a853620efc2587af34",

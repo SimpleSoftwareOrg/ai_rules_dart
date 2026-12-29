@@ -12,6 +12,7 @@ load("@rules_dart//dart:providers.bzl", "DartInfo")
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "MODULAR_KERNEL_ATTRS")
 load("//flutter/private:common.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS", "FLUTTER_APPLICATION_ATTRS", "FLUTTER_DEPS_DOC", "KERNEL_COMPILE_ATTRS", "PLATFORM_CONSTRAINT_ATTRS", "flutter_build_mode", "flutter_compile_kernel", "make_kernel_inputs", "make_kernel_target", "resolve_flutter_sdk_info")
+load("//flutter/private:debug_guard.bzl", "FAIL_TOOL_ATTR", "debug_size_file", "print_debug_notice")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_gen_snapshot_flags", "flutter_aot_macho_action", "is_android_arm", "macho_snapshot_options")
 load("//flutter/private:flutter_defines_files.bzl", "debug_defines_transition")
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
@@ -40,14 +41,15 @@ def _check_aot_cross_compile(flutter_sdk_info, is_debug):
             ),
         )
 
-def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, strip, extra_flags, extra_outputs, min_os_version):
+def _aot_target_compile_action(ctx, platform, flutter_sdk_info, compilation, strip, extra_flags, extra_outputs, min_os_version):
     """Registers the Mach-O or ELF gen_snapshot action and returns the output file."""
     if platform.is_ios or platform.is_macos:
         output = ctx.actions.declare_file(ctx.label.name + ".dylib")
         flutter_aot_macho_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = output,
             macho = macho_snapshot_options(
                 min_os_version = min_os_version if min_os_version else None,
@@ -61,7 +63,8 @@ def _aot_target_compile_action(ctx, platform, flutter_sdk_info, kernel_dill, str
         flutter_aot_elf_action(
             ctx = ctx,
             gen_snapshot = flutter_sdk_info.gen_snapshot,
-            kernel_dill = kernel_dill,
+            kernel_dill = compilation.kernel_dill,
+            source_count = compilation.source_count,
             output = output,
             strip = strip,
             extra_flags = extra_flags,
@@ -74,7 +77,9 @@ def _flutter_aot_target_impl(ctx):
     flutter_sdk_info = resolve_flutter_sdk_info(ctx)
     min_os_version = resolve_deprecated_attr(ctx, "minimum_os_version", "min_os_version", "flutter_aot_target")
 
-    is_debug = flutter_build_mode(ctx) == "debug"
+    mode = flutter_build_mode(ctx)
+    is_debug = mode == "debug"
+    print_debug_notice(ctx, mode)
 
     _check_aot_cross_compile(flutter_sdk_info, is_debug)
 
@@ -83,21 +88,23 @@ def _flutter_aot_target_impl(ctx):
     platform = target_platform_from_constraints(ctx)
 
     # Step 1: Kernel compilation.
-    kernel_dill = flutter_compile_kernel(
+    compilation = flutter_compile_kernel(
         ctx = ctx,
         flutter_sdk_info = flutter_sdk_info,
         target = make_kernel_target(aot = not is_debug, target_platform = platform.target_platform),
         inputs = make_kernel_inputs(),
-    ).kernel_dill
+    )
 
     # In debug mode, return the kernel .dill directly (JIT, no gen_snapshot).
     if is_debug:
-        if getattr(ctx.attr, "analyze_size", False) or ("analyze_size" in getattr(ctx, "features", [])):
-            fail("%s: analyze_size is not supported in debug mode: gen_snapshot does not run in debug mode" % ctx.label)
-        return [DefaultInfo(files = depset([kernel_dill]))]
+        providers = [DefaultInfo(files = depset([compilation.kernel_dill]))]
+        if ctx.attr.analyze_size or "analyze_size" in ctx.features:
+            providers.append(OutputGroupInfo(analyze_size = depset([debug_size_file(ctx)])))
+        return providers
 
     # Step 2: AOT compile — choose format based on target platform.
 
+    # lint-allow: flutter-build-mode AOT code alone is stripped, and only `-c opt` asks for it
     strip = ctx.var["COMPILATION_MODE"] == "opt"
 
     # Obfuscation forces `--strip` (see `flutter_aot_gen_snapshot_flags`):
@@ -117,7 +124,7 @@ def _flutter_aot_target_impl(ctx):
         ctx,
         platform,
         flutter_sdk_info,
-        kernel_dill,
+        compilation,
         strip,
         extra_flags,
         extra_outputs,
@@ -165,19 +172,29 @@ _AOT_ATTRS = KERNEL_COMPILE_ATTRS | {k: v for k, v in FLUTTER_APPLICATION_ATTRS.
         default = False,
         doc = (
             "Passes `--print-instructions-sizes-to` to `gen_snapshot` and " +
-            "writes a size breakdown JSON to `<name>_size.json`."
+            "writes a size breakdown JSON to `<name>_size.json`. A debug build has no " +
+            "sizes: there only asking for the `analyze_size` output group fails."
         ),
     ),
 }
 
+_AOT_TOOLCHAINS = [
+    "@rules_flutter//flutter:toolchain_type",
+    config_common.toolchain_type("@rules_flutter//flutter/private:product_tools_toolchain_type", mandatory = False),
+    config_common.toolchain_type("@rules_flutter//flutter/private:aot_toolchain_type", mandatory = False),
+    config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
+] + COPY_TO_DIRECTORY_TOOLCHAINS
+
 flutter_aot_target = rule(
     implementation = _flutter_aot_target_impl,
-    attrs = dict(_AOT_ATTRS, **PLATFORM_CONSTRAINT_ATTRS),
-    toolchains = [
-        "@rules_flutter//flutter:toolchain_type",
-        config_common.toolchain_type("@rules_flutter//flutter/private:product_tools_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_flutter//flutter/private:aot_toolchain_type", mandatory = False),
-        config_common.toolchain_type("@rules_dart//dart:exec_tools_toolchain_type", mandatory = False),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS,
+    attrs = dict(_AOT_ATTRS, **(PLATFORM_CONSTRAINT_ATTRS | FAIL_TOOL_ATTR)),
+    toolchains = _AOT_TOOLCHAINS,
     doc = "Compiles Flutter sources to an AOT artifact (.so or .dylib depending on target platform).",
+)
+
+# What the rule is made of, for a test that runs the implementation with a `ctx` of its own.
+FLUTTER_AOT_TARGET = struct(
+    implementation = _flutter_aot_target_impl,
+    attrs = dict(_AOT_ATTRS, **(PLATFORM_CONSTRAINT_ATTRS | FAIL_TOOL_ATTR)),
+    toolchains = _AOT_TOOLCHAINS,
 )

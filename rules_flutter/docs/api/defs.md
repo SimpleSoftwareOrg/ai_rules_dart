@@ -21,6 +21,7 @@ rules that compile Dart code, bundle assets, and run tests.
     flagfiles and values, for `flutter_application.dart_defines`. Applications
     naming the same target share their debug modules.
 - `flutter_test`: Runs Flutter widget tests using the flutter_tester runtime.
+- `flutter_test_group`: Experimental. Runs several `flutter_test` files in one `flutter_tester` process.
 - `flutter_test_assets`: One `flutter_assets/` tree shared by `flutter_test`s,
     either per project automatically or via `flutter_test.test_assets` /
     `--@rules_flutter//flutter:test_assets`.
@@ -78,6 +79,7 @@ artifacts:
 - [`flutter_integration_test`](#flutter_integration_test)
 - [`flutter_library`](#flutter_library)
 - [`flutter_test`](#flutter_test)
+- [`flutter_test_group`](#flutter_test_group)
 
 ## `dart_defines`
 
@@ -115,7 +117,7 @@ Compiles Flutter sources to an AOT artifact (.so or .dylib depending on target p
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `main` | `LABEL` | Yes | — | The main .dart entry point. |
 | `package_name` | `STRING` | Yes | — | Dart package name (same value as `pubspec.yaml`'s `name:`). Required: keys the kernel's libraries under stable `package:` URIs (hot-reload parity with the stock tool), anchors codegen sibling co-location, and resolves `package:<self>/...` imports. There is no signal in the Bazel graph that can determine this reliably, so it must be declared explicitly. A target declared beside the library it covers — a `flutter_test` in the same directory as its `flutter_library`, the layout pub uses — *is* that package rather than a consumer of it: give it the library's `package_name` and list the library's sources in `srcs`, instead of depending on the sibling target. Two Dart packages cannot share a directory, so a dependency declaring a different package name at this target's own root is refused. |
-| `analyze_size` | `BOOLEAN` | No | `False` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. |
+| `analyze_size` | `BOOLEAN` | No | `False` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. A debug build has no sizes: there only asking for the `analyze_size` output group fails. |
 | `defines` | `STRING_LIST` | No | `[]` | Dart environment defines (-D flags). |
 | `deps` | `LABEL_LIST` | No | `[]` | `dart_library` or `flutter_library` dependencies. What the asset bundle holds comes from the app's `pubspec.yaml` and the packages these reach, as `flutter build` bundles it. |
 | `extra_gen_snapshot_options` | `STRING_LIST` | No | `[]` | Extra gen_snapshot flags. Only the allow-list in `flutter/private/flutter_aot_compile.bzl` may be used: flags that read or write no file and change neither the snapshot kind, outputs, target nor debugging info. Anything else fails analysis; use `obfuscate` and `split_debug_info` for the obfuscation map and symbols. `--no-obfuscate` fails with `obfuscate = True` and `--no-dwarf-stack-traces` fails with `split_debug_info = True`; remove the flag or set the attribute to False. |
@@ -174,7 +176,9 @@ load("@rules_flutter//flutter:defs.bzl", "flutter_desktop_export")
 
 Experimental. Exports a built desktop Flutter bundle (Linux, Windows, or macOS) to the stock `build/` directory in the workspace.
 
-Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (unpacking macOS `.app` archives via `ditto` on macOS), removes only stale files written by the previous export, and preserves user-added files.
+Run with `bazel run -c opt //:export_windows` (or `export_linux` / `export_macos`). Copies read-only Bazel bundle outputs into writable files while keeping executable bits and symlinks (it unpacks macOS `.app` archives), removes only stale files written by the previous export, and preserves user-added files.
+
+A debug app that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when the command runs: it would go to `build/.../debug`, and an installer that reads the release folder would pack an older app. `-c dbg` exports it.
 
 ### Attributes
 
@@ -201,7 +205,7 @@ Compiles Flutter sources to a kernel .dill file.
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `main` | `LABEL` | Yes | — | The main .dart entry point. |
 | `package_name` | `STRING` | Yes | — | Dart package name (same value as `pubspec.yaml`'s `name:`). Required: keys the kernel's libraries under stable `package:` URIs (hot-reload parity with the stock tool), anchors codegen sibling co-location, and resolves `package:<self>/...` imports. There is no signal in the Bazel graph that can determine this reliably, so it must be declared explicitly. A target declared beside the library it covers — a `flutter_test` in the same directory as its `flutter_library`, the layout pub uses — *is* that package rather than a consumer of it: give it the library's `package_name` and list the library's sources in `srcs`, instead of depending on the sibling target. Two Dart packages cannot share a directory, so a dependency declaring a different package name at this target's own root is refused. |
-| `aot` | `BOOLEAN` | No | `False` | If True, compile for AOT (--aot --tfa). Automatically True in opt/fastbuild mode. |
+| `aot` | `BOOLEAN` | No | `False` | If True, compile for AOT (--aot --tfa). Automatically True in a release or profile build. |
 | `defines` | `STRING_LIST` | No | `[]` | Dart environment defines (-D flags). |
 | `deps` | `LABEL_LIST` | No | `[]` | `dart_library` or `flutter_library` dependencies. What the asset bundle holds comes from the app's `pubspec.yaml` and the packages these reach, as `flutter build` bundles it. |
 | `language_version` | `STRING` | No | `""` | Dart language version for the app's own package, in `<major>.<minor>` form — the same value pub derives from this package's `environment.sdk` lower bound and writes into `package_config.json` (`sdk: ^3.12.0` → `"3.12"`). Optional, and it lives here for the same reason `package_name` does: it is stated in `pubspec.yaml`, which the analysis phase cannot read. Left unset, the app's entry carries no `languageVersion`, and `package_config.json` reads that as the *current* SDK's — so the build accepts newer syntax than the app's own pubspec permits, and applies newer semantics to code written against an older version. That is a divergence from `flutter build`, not a neutral default. Set it to match your pubspec if the two differ. Same attribute, same meaning, as on `flutter_library` and `flutter_plugin`. |
@@ -274,7 +278,7 @@ Declares a Flutter plugin with platform metadata and optional native dependencie
 | `deps` | `LABEL_LIST` | No | `[]` | Dart/Flutter library dependencies. |
 | `env_keys` | `STRING_LIST` | No | `["*"]` | Experimental. Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `"*"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `"*"` is omitted, `read_env` trims executable `defines` to only keys listed here, compilation fails if the module reads any other key, and analysis fails if a dependency's `env_keys` (or its `"*"`) are not all listed here. |
 | `hook_data` | `LABEL_LIST` | No | `[]` | Files outside the package that the build hook reads, such as a source file a user define names. `pub.from_lock(hook_data = ...)` sets it for pub packages. |
-| `hook_network` | `BOOLEAN` | No | `False` | Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. `pub.from_lock(hook_network = [...])` sets it. |
+| `hook_network` | `BOOLEAN` | No | `False` | Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. On Windows Bazel cannot keep an action offline: there an ordinary download fails the same way, but a program that ignores proxy settings still gets through. `pub.from_lock(hook_network = [...])` sets it. |
 | `hook_pubspec` | `STRING` | No | `""` | Exec-root-relative path of the `pubspec.yaml` the user defines come from. The hook resolves relative paths in them against its directory, as in a stock build. |
 | `hook_srcs` | `LABEL_LIST` | No | `[]` | The package's files outside `lib/` that its hooks read: the hooks themselves and their sources, C sources, headers, prebuilt files. Required with `build_hook` (at least the hook). Inputs of the hook actions only, never of runfiles. |
 | `hook_user_defines` | `STRING` | No | `""` | The package's `hooks.user_defines.<package>` from the workspace `pubspec.yaml`, as a JSON object, or empty. `pub.from_lock()` sets it from the pubspec next to the lock, so only an edit of this slice reruns the hook. |
@@ -317,7 +321,7 @@ Runs an already built Flutter test kernel under flutter_tester via the package:t
 | `exclude_tags` | `STRING_LIST` | No | `[]` | Skip tests matching any of these `package:test` tag selectors (library, group or test level), as `flutter test --exclude-tags` unions them. Wins over `include_tags`. |
 | `include_tags` | `STRING_LIST` | No | `[]` | Run only tests matching every one of these `package:test` tag selectors (library, group or test level), as `flutter test --tags` intersects them. Each entry is a boolean selector (`a && b`, `a \|\| b`, `!a`, parentheses); several entries, or comma-separated values in one entry, all have to match. A test matching an `exclude_tags` selector never runs. An attribute selection that matches no test fails the target. |
 | `library_tags` | `LABEL` | No | `None` | The suite entrypoint's `@Tags` as a `{"tags": [...]}` JSON file, reaching every test through the suite's root group. Unset means the suite carries no library tags. |
-| `part` | `LABEL_LIST` | No | `[]` | Experimental. The shared part symlink (or empty file) the kernel links against at run time (`FLUTTER_TEST_PART`), e.g. a `flutter_test`'s `test_part` output group. A list so an empty output group feeds it directly: zero or one `.part` file. Unset when the kernel carries no shared part. |
+| `part` | `LABEL_LIST` | No | `[]` | The shared part symlink (or empty file) a kernel links against at run time (`FLUTTER_TEST_PART`), e.g. a `flutter_test`'s `test_part` output group (always empty now that `test_kernel` is always a whole program). A list so an empty output group feeds it directly: zero or one `.part` file. Unset when the kernel carries no shared part. |
 | `test_path` | `STRING` | No | `""` | Display path for the suite in `package:test` report output. Defaults to the dill's basename. |
 
 ## `flutter_pub_packages`
@@ -436,7 +440,7 @@ Forwards keyword arguments to `flutter_application`.
 | Attribute | Type | Mandatory | Default | Description |
 | --- | --- | --- | --- | --- |
 | `main` | `LABEL` | Yes | — | The main .dart entry point. |
-| `analyze_size` | `BOOLEAN` | No | `None` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. |
+| `analyze_size` | `BOOLEAN` | No | `None` | Passes `--print-instructions-sizes-to` to `gen_snapshot` and writes a size breakdown JSON to `<name>_size.json`. A debug build has no sizes: there only asking for the `analyze_size` output group fails. |
 | `asset_transformers` | `LABEL_STRING_DICT` | No | `None` | Executables run for the pubspec's asset `transformers`, each to the package name the pubspec names: what `dart run <package>` runs for `flutter build`. |
 | `build_name` | `STRING` | No | `None` | The version name, as `flutter build --build-name` takes it; by default the pubspec's `version`. An application's `--@rules_flutter//flutter:build_name` wins over it. It reaches `version.json`. |
 | `build_number` | `STRING` | No | `None` | The build number, as `flutter build --build-number` takes it; by default the pubspec's. An application's `--@rules_flutter//flutter:build_number` wins over it. It reaches `version.json`. |
@@ -480,6 +484,9 @@ Each output is copied to `<out>/<app>-<key>-<mode>-<version>_<number>.<ext>`
 (with `+` replaced by `_`). Directory outputs (such as Linux, Windows, or
 Web bundles) are copied as writable folders with symlinks resolved and
 executable bits preserved. Writes `manifest.json` and `SHA256SUMS`.
+
+A debug output that nobody asked for (no `-c`, see `//flutter:fastbuild_mode`) is refused when `dist` runs; with
+`-c dbg` it is copied, with `debug` in its name.
 
 Targets whose platform cannot be built on the current host (decided from
 `HOST_CONSTRAINTS` rather than `select()`) are omitted from the build graph
@@ -581,7 +588,7 @@ Forwards keyword arguments to `linux_integration_test_rule`, `web_integration_te
 | `native_null_assertions` | `BOOLEAN` | No | `True` | Whether to check JS interop nullability at runtime. |
 | `optimization_level_js` | `STRING` | No | `"1"` | The `-O` level for dart2js compilation. |
 | `optimization_level_wasm` | `STRING` | No | `"0"` | The `-O` level for dart2wasm compilation. |
-| `profile` | `BOOLEAN` | No | `False` | Whether to compile in profile mode. On `platform = "android"`, also maps `android_variant` to its profile build type (`debug` -> `profile`, `<flavor>Debug` -> `<flavor>Profile`). |
+| `profile` | `BOOLEAN` | No | `False` | Whether to build in profile mode. On `platform = "linux"`, the test is built with `-c opt --@rules_flutter//flutter:profile`. On `platform = "android"`, it maps `android_variant` to its profile build type (`debug` -> `profile`, `<flavor>Debug` -> `<flavor>Profile`). |
 | `pub_packages` | `LABEL` | No | `None` | The packages of the lock the package config the tool reads lists, besides those of `deps`; `NOTICES` holds their licences. By default (set by the macros) `@<hub>//packages:main`, the packages the project's regular dependencies reach, of the `flutter.pub` hub whose lock is in the target's package or the nearest enclosing one; failing that, of the hub the first of `deps` that comes from one belongs to; without a hub, the packages of `deps`. `@<hub>//packages` is every package of the lock, dev dependencies too, as `pub get` writes the package config, for their licences in `NOTICES`. |
 | `pubspec` | `LABEL` | No | `None` | The app's `pubspec.yaml`, which says what is bundled, as it does for `flutter build`. Its directory is the project directory. Without one, the bundle holds only what the packages of `deps` contribute. |
 | `pubspec_srcs` | `LABEL_LIST` | No | `[]` | The files `pubspec.yaml` names (assets, fonts, shaders, `web/`), and `l10n.yaml` with the files it names. A file the pubspec names that is not listed here fails the build, naming it. |
@@ -590,6 +597,7 @@ Forwards keyword arguments to `linux_integration_test_rule`, `web_integration_te
 | `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files. |
 | `strip_wasm` | `BOOLEAN` | No | `False` | Whether to strip static symbol names from WASM output. |
 | `track_widget_creation` | `BOOLEAN` | No | `True` | Track widget creation locations (`--track-widget-creation`), which the widget inspector and the stock tool's hot reload need. On by default, as in stock `flutter run` and `flutter build`; like there, it applies to debug and profile builds and never to release. Set False to compile a debug kernel without it. |
+| `tracks_modules` | `BOOLEAN` | No | `True` | Set to `track_widget_creation` by the rule; leave it unset. The parameter of the module aspect. |
 | `tree_shake_icons` | `BOOLEAN` | No | `False` | Whether to tree-shake icon fonts in non-debug builds. |
 | `window_title` | `STRING` | No | `"Flutter Integration Test"` | Window title for the Linux test runner. |
 
@@ -641,13 +649,14 @@ Forwards keyword arguments to `flutter_library`.
 | `deps` | `LABEL_LIST` | No | `[]` | Other `dart_library` or `flutter_library` targets this library depends on. |
 | `env_keys` | `STRING_LIST` | No | `["*"]` | Experimental. Dart environment keys (`String.fromEnvironment`, `int.fromEnvironment`, `bool.fromEnvironment`, `bool.hasEnvironment`) that this library and its transitive dependencies read; `"*"` (the default) means unknown and keeps every executable define. Generated pub spokes populate this automatically from a static scan of `lib/**/*.dart` closed over their dependencies. When `"*"` is omitted, `read_env` trims executable `defines` to only keys listed here, compilation fails if the module reads any other key, and analysis fails if a dependency's `env_keys` (or its `"*"`) are not all listed here. |
 | `hook_data` | `LABEL_LIST` | No | `[]` | Files outside the package that the build hook reads, such as a source file a user define names. `pub.from_lock(hook_data = ...)` sets it for pub packages. |
-| `hook_network` | `BOOLEAN` | No | `False` | Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. `pub.from_lock(hook_network = [...])` sets it. |
+| `hook_network` | `BOOLEAN` | No | `False` | Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. On Windows Bazel cannot keep an action offline: there an ordinary download fails the same way, but a program that ignores proxy settings still gets through. `pub.from_lock(hook_network = [...])` sets it. |
 | `hook_pubspec` | `STRING` | No | `""` | Exec-root-relative path of the `pubspec.yaml` the user defines come from. The hook resolves relative paths in them against its directory, as in a stock build. |
 | `hook_srcs` | `LABEL_LIST` | No | `[]` | The package's files outside `lib/` that its hooks read: the hooks themselves and their sources, C sources, headers, prebuilt files. Required with `build_hook` (at least the hook). Inputs of the hook actions only, never of runfiles. |
 | `hook_user_defines` | `STRING` | No | `""` | The package's `hooks.user_defines.<package>` from the workspace `pubspec.yaml`, as a JSON object, or empty. `pub.from_lock()` sets it from the pubspec next to the lock, so only an edit of this slice reruns the hook. |
 | `language_version` | `STRING` | No | `""` | Dart language version (`<major>.<minor>`) for this package's `package_config.json` entry. Mirrors `dart_library`'s attribute. Empty string means defer to the toolchain default. |
 | `link_hook` | `LABEL` | No | `None` | The package's `hook/link.dart`, if it has one. A release or profile application runs it over the compiler's recorded uses (list any data assets it emits in `link_hook_assets`). Keep it out of `srcs`; its imports (`hooks`, `data_assets`, `record_use`) are ordinary `deps`. |
 | `package_name` | `STRING` | No | `""` | The Dart package name. If omitted, defaults to the last component of the Bazel package path. |
+| `package_part` | `LABEL` | No | `None` | Experimental. A target of the same Bazel package that holds some libraries of this package. Only for generated packages: this target must be the only one that can reach it. |
 | `resources` | `LABEL_LIST` | No | `[]` | Non-Dart files this package ships inside `lib/` — part of its published surface, but never compiled. Anything under `lib/` is addressable as `package:<name>/<path>` whatever its extension, so these are members of the package: they ride `DartInfo.transitive_resources` and are staged wherever the whole package is staged (the analyzer's project tree, `dart_test`/`dart_binary` runfiles), mirroring `dart_library`. `.dart` files belong in `srcs`. |
 | `version` | `STRING` | No | `""` | The package's own version, as resolved by pub (e.g. `2.2.0`). Set automatically by the generated pub spokes; leave it empty on hand-written targets, which have no resolved version to state. Mirrors `dart_library`'s attribute, and has its one use: when a single package name arrives from two hubs, two records stating different versions fail the build instead of the first one silently standing in for the second. An empty version never conflicts. |
 
@@ -719,10 +728,55 @@ Forwards keyword arguments to `flutter_test`.
 | `exclude_tags` | `STRING_LIST` | No | `[]` | Skip tests matching any of these `package:test` tag selectors (library, group or test level), as `flutter test --exclude-tags` unions them. Wins over `include_tags`. |
 | `include_tags` | `STRING_LIST` | No | `[]` | Run only tests matching every one of these `package:test` tag selectors (library, group or test level), as `flutter test --tags` intersects them. Each entry is a boolean selector (`a && b`, `a \|\| b`, `!a`, parentheses); several entries, or comma-separated values in one entry, all have to match. A test matching an `exclude_tags` selector never runs. An attribute selection that matches no test fails the target, so a tag name nobody carries is a typo, not an empty pass. |
 | `language_version` | `STRING` | No | `""` | Dart language version for the app's own package, in `<major>.<minor>` form — the same value pub derives from this package's `environment.sdk` lower bound and writes into `package_config.json` (`sdk: ^3.12.0` → `"3.12"`). Optional, and it lives here for the same reason `package_name` does: it is stated in `pubspec.yaml`, which the analysis phase cannot read. Left unset, the app's entry carries no `languageVersion`, and `package_config.json` reads that as the *current* SDK's — so the build accepts newer syntax than the app's own pubspec permits, and applies newer semantics to code written against an older version. That is a divergence from `flutter build`, not a neutral default. Set it to match your pubspec if the two differ. Same attribute, same meaning, as on `flutter_library` and `flutter_plugin`. |
-| `module_deps` | `LABEL_LIST` | No | `[]` | Set to `deps` by the rule when `track_widget_creation` is True; leave it unset. The edge a tracked test's modules compile on: a debug application's, so it shares every module with it. |
+| `module_deps` | `LABEL_LIST` | No | `[]` | Set to `deps` by the rule when the test tracks widget creation; leave it unset. The edge a tracked test's modules compile on: a debug application's, so it shares every module with it. |
 | `pub_packages` | `LABEL` | No | `None` | The packages of the lock the package config the tool reads lists, besides those of `deps`; `NOTICES` holds their licences. By default (set by the macros) `@<hub>//packages:main`, the packages the project's regular dependencies reach, of the `flutter.pub` hub whose lock is in the target's package or the nearest enclosing one; failing that, of the hub the first of `deps` that comes from one belongs to; without a hub, the packages of `deps`. `@<hub>//packages` is every package of the lock, dev dependencies too, as `pub get` writes the package config, for their licences in `NOTICES`. |
 | `pubspec` | `LABEL` | No | `None` | The app's `pubspec.yaml`, which says what is bundled, as it does for `flutter build`. Its directory is the project directory. Without one, the bundle holds only what the packages of `deps` contribute. |
 | `pubspec_srcs` | `LABEL_LIST` | No | `[]` | The files `pubspec.yaml` names (assets, fonts, shaders, `web/`), and `l10n.yaml` with the files it names. A file the pubspec names that is not listed here fails the build, naming it. |
 | `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files. |
 | `test_assets` | `LABEL` | No | `None` | A `flutter_test_assets` target whose `flutter_assets/` tree the test runs with instead of bundling its own. In a project's package (`PROJECTS`), tests with the project's `pubspec.yaml`, matching `pubspec_srcs` and no `asset_transformers`, `build_name`, `build_number` or code assets share one per-package target automatically; set `test_assets = False` in the macro to keep a test's own per-test bundle. |
-| `track_widget_creation` | `BOOLEAN` | No | `False` | Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. With True, the test shares its compiled modules with debug `flutter_application` targets (unless it sets `defines`), and widget error messages name where each widget was created. Default False. Not configurable: a `select()` here fails when the test is declared. |
+| `track_widget_creation` | `BOOLEAN` | No | `False` | Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. With True, the test shares its compiled modules with debug `flutter_application` targets (unless it sets `defines`), and widget error messages name where each widget was created. A test that sets neither True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is off by default. Not configurable: a `select()` here fails when the test is declared. |
+| `tracked` | `BOOLEAN` | No | `False` | Whether the test tracks widget creation: `track_widget_creation`, or what the flag says where it is unset. Set by the rule; leave it unset. |
+| `tracks_modules` | `BOOLEAN` | No | `True` | The parameter of the module aspect of `module_deps`, whose modules always track. Leave it unset. |
+| `untracked_module_deps` | `LABEL_LIST` | No | `[]` | Set to `deps` by the rule when the test does not track widget creation; leave it unset. The edge the modules of such a test compile on. |
+
+## `flutter_test_group`
+
+*Macro* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:defs.bzl", "flutter_test_group")
+
+flutter_test_group(name, **kwargs)
+```
+
+Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.
+
+For full runs of many small files on Linux and macOS (Windows is refused):
+the 241 MB framework snapshot is read once per group, not once per file.
+The group compiles each member's own sources as one small module with its
+outline under the group's name (leaving every `flutter_test` target
+unchanged) and compiles one small generated entry module linked with the
+members' modules and shared test part. Members that share source files
+(test helpers, or one member's `main` in another's `srcs`) are compiled
+together in one module. An edit of one file reruns the whole group.
+
+Files in a group share Dart statics, so a test can pass in the group although
+it fails alone. Put the tests of one module in one group, tag them `manual`,
+and also run them alone regularly. `--debug`, coverage and golden updates
+need the member's own target.
+
+### Parameters
+
+| Parameter | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | The target's name. |
+| `**kwargs` | No | — | `tests`, the `flutter_test` targets, and common test attributes (`size`, `timeout`, `flaky`, `tags`). There is no `shard_count`. |
+
+### Attributes forwarded via `**kwargs`
+
+Forwards keyword arguments to `flutter_group_test`.
+
+| Attribute | Type | Mandatory | Default | Description |
+| --- | --- | --- | --- | --- |
+| `tests` | `LABEL_LIST` | Yes | — | Experimental. The `flutter_test` targets whose files run in this group. They must share the project directory, assets, defines, `track_widget_creation`, `enable_impeller`, `env`, `env_inherit`, tag selectors, `dart_test.yaml` and `flutter_test_config.dart`. |
+| `data` | `LABEL_LIST` | No | `[]` | Optional extra runtime data files for the group. |

@@ -12,6 +12,9 @@ Connect.
 > identity (`"-"`) and a placeholder profile and verifies its bundle layout,
 > dSYMs, and `Info.plist` version.
 
+Every command on this page has `-c opt`. Without `-c` a Flutter app is a debug build, and a build for a device then
+stops with an error.
+
 ## 1. Configure the app target
 
 A store build reads the version, bundle identifier, app icons, device
@@ -169,7 +172,8 @@ What these targets produce:
 
 Note that `-c opt` builds require a macOS host and a device architecture
 (`--ios_multi_cpus=arm64`); simulator builds are debug-only and refused in
-`-c opt`.
+`-c opt`. An archive to ship needs both options: without any option, `xcarchive`
+packs the debug app for the simulator and says nothing.
 
 ## 4. Upload to TestFlight / App Store Connect
 
@@ -226,7 +230,7 @@ and native frameworks (`native_deps` / `code_assets`), with stripped shipped
 binaries and matching Mach-O UUIDs. `xcarchive` packages those `.dSYM` bundles
 into `my_app_ios_release.xcarchive/dSYMs/` automatically.
 
-For Dart-level stack-trace symbolication (`flutter symbolize`), also set
+To [decode Dart stack traces](crash-symbols.md#decode-a-stack-trace-by-hand), also set
 `split_debug_info = True` (and `obfuscate = True` if obfuscating) on
 `flutter_application` and collect `--output_groups=+debug_info,obfuscation_map`.
 See [Symbols and crash reports](../README.md#symbols-and-crash-reports) for the

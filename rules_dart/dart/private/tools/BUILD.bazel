@@ -1,4 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//rules:select_file.bzl", "select_file")
 load("//dart:defs.bzl", "dart_binary", "dart_library", "dart_test")
 load("//dart/private:dart_test.bzl", "dart_test_kernel")
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
@@ -128,7 +129,10 @@ dart_test(
 dart_library(
     name = "worker_protocol",
     package_name = "rules_dart_worker",
-    srcs = ["lib/worker_protocol.dart"],
+    srcs = [
+        "lib/named_files.dart",
+        "lib/worker_protocol.dart",
+    ],
     visibility = ["//dart:__subpackages__"],
 )
 
@@ -158,9 +162,13 @@ dart_test(
     size = "medium",
     timeout = "long",
     srcs = [
+        "kernel_link.dart",
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
+        "lib/worker_timing.dart",
         "module_edit_series.dart",
         "module_env.dart",
+        "module_flavour_series.dart",
         "module_prebuilt.dart",
         "module_uri_cache.dart",
         "worker_test_encode.dart",
@@ -201,6 +209,7 @@ dart_test(
 dart_binary(
     name = "module_pack_merge",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "module_env.dart",
         "module_prebuilt.dart",
@@ -214,6 +223,7 @@ dart_test(
     name = "module_pack_merge_test",
     size = "small",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "module_env.dart",
         "module_pack_merge.dart",
@@ -228,6 +238,7 @@ dart_test(
     name = "module_prebuilt_test",
     size = "small",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "module_env.dart",
         "module_prebuilt.dart",
@@ -254,6 +265,17 @@ dart_test(
     srcs = ["module_lru.dart"],
     main = "module_lru_test.dart",
     deps = ["@ext_pub_deps//:test"],
+)
+
+# What a worker may keep of a file: only what it read with the digest Bazel sent.
+dart_test(
+    name = "named_files_test",
+    size = "small",
+    main = "named_files_test.dart",
+    deps = [
+        ":worker_protocol",
+        "@ext_pub_deps//:test",
+    ],
 )
 
 # The worker loop the module compiler serves with: concurrent requests keep
@@ -288,6 +310,7 @@ dart_test(
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
+        "@ext_pub_deps//:crypto",
         "@ext_pub_deps//:path",
         "@ext_pub_deps//:test",
     ],
@@ -421,12 +444,15 @@ dart_binary(
         "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary_lints.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     code_assets_from_deps = False,
@@ -465,12 +491,15 @@ dart_binary(
         "analysis_plugins.dart",
         "analyzed_files.dart",
         "analyzer_summary_lints.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     code_assets_from_deps = False,
@@ -791,7 +820,9 @@ dart_binary(
 dart_binary(
     name = "format_runner",
     srcs = [
+        "format_memory.dart",
         "format_options.dart",
+        "lib/worker_timing.dart",
         "private_home.dart",
         "project_layout.dart",
     ],
@@ -864,6 +895,7 @@ dart_binary(
 dart_binary(
     name = "kernel_link",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -881,6 +913,7 @@ dart_binary(
 dart_binary(
     name = "kernel_link_reference",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -896,6 +929,7 @@ dart_test(
     size = "small",
     srcs = [
         "kernel_link.dart",
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
     ],
@@ -927,7 +961,9 @@ filegroup(
         "front_end_compat/current/front_end_compat.dart",
         "front_end_compat/sdk_3_12/front_end_compat.dart",
         "front_end_compat/sdk_3_13/front_end_compat.dart",
+        "lib/kernel_text.dart",
         "lib/layering_message.dart",
+        "lib/named_files.dart",
         "lib/worker_protocol.dart",
         "lib/worker_timing.dart",
         "library_names.dart",
@@ -1125,16 +1161,125 @@ dart_test(
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
         "api_edit_variants.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analysis_cache_test.dart",
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "api_signatures_test",
+    size = "small",
+    srcs = [
+        "api_signatures.dart",
+        "placed_initializers.dart",
+        "primary_const.dart",
+    ],
+    main = "api_signatures_test.dart",
+    deps = [
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# A file saved between Bazel's look at it and the worker's read, and put back:
+# nothing of what was read is kept for a later request.
+dart_test(
+    name = "saved_during_build_test",
+    size = "medium",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analysis_session_test_support.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "api_signatures.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "placed_initializers.dart",
+        "primary_const.dart",
+        "project_layout.dart",
+        "sent_files.dart",
+        "summary_offsets.dart",
+    ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
+    main = "saved_during_build_test.dart",
+    shard_count = 9,
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+# A dependency's summary written again between Bazel's look at it and the
+# worker's read: the same, from one that nobody but another action writes.
+dart_test(
+    name = "late_summary_test",
+    size = "medium",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analysis_session_test_support.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "api_signatures.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "placed_initializers.dart",
+        "primary_const.dart",
+        "project_layout.dart",
+        "sent_files.dart",
+        "summary_offsets.dart",
+        "worker_test_encode.dart",
+    ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
+    main = "late_summary_test.dart",
+    shard_count = 4,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
@@ -1165,18 +1310,22 @@ dart_test(
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
         "api_edit_variants.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analysis_session_test.dart",
-    # One process took 94 to 203 s of its 300 s limit in CI, and timed out once.
-    shard_count = 4,
+    # Shards have as many tests each, in the order of the file: with 4, one took all 900 s of its limit on a slow
+    # Windows runner.
+    shard_count = 8,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
@@ -1207,22 +1356,131 @@ dart_test(
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
         "api_edit_variants.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "letting_go_test.dart",
-    shard_count = 4,
+    # The tests that take the longest are next to each other: with 4, their shard took 881 s of its 900 s limit on a
+    # slow Windows runner.
+    shard_count = 10,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
         "//dart/guard:directive_guard",
         "//dart/lints:rules_dart_project_lints",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
+    name = "supertype_edits_test",
+    size = "medium",
+    timeout = "long",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analysis_session_test_support.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "api_edit_variants.dart",
+        "api_signatures.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "placed_initializers.dart",
+        "project_layout.dart",
+        "sent_files.dart",
+        "summary_offsets.dart",
+    ],
+    data = ["//dart/private:dart_sdk_analyze_files"],
+    main = "supertype_edits_test.dart",
+    # Apart from `analysis_session_test`, where these were in one shard: each took up to 5 min on a slow Windows runner.
+    shard_count = 6,
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//third_party/dart_linter:linter",
+        "@ext_pub_deps//:analyzer",
+        "@ext_pub_deps//:crypto",
+        "@ext_pub_deps//:glob",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+# The syntax tree says which parts a declaration has: every part has to have an edit.
+select_file(
+    name = "analyzer_ast",
+    srcs = "@ext_pub_deps//:analyzer",
+    subpath = "lib/src/dart/ast/ast.dart",
+)
+
+# Whether the signature that a lint or a summary compares changes with every edit of a
+# declaration that a fresh one sees.
+dart_test(
+    name = "declaration_edits_test",
+    size = "medium",
+    timeout = "long",
+    srcs = [
+        "analysis_baseline.dart",
+        "analysis_cache.dart",
+        "analysis_model.dart",
+        "analysis_plugins.dart",
+        "analysis_session_test_support.dart",
+        "analyzed_files.dart",
+        "analyzer_summary.dart",
+        "analyzer_summary_lints.dart",
+        "api_signatures.dart",
+        "baseline_json.dart",
+        "bundle_manifests.dart",
+        "declaration_edits.dart",
+        "declaration_part_edits.dart",
+        "lib/worker_timing.dart",
+        "library_loading.dart",
+        "library_requirements.dart",
+        "placed_initializers.dart",
+        "project_layout.dart",
+        "sent_files.dart",
+        "summary_offsets.dart",
+    ],
+    args = ["$(rlocationpath :analyzer_ast)"],
+    data = [
+        ":analyzer_ast",
+        "//dart/private:dart_sdk_analyze_files",
+    ],
+    main = "declaration_edits_test.dart",
+    shard_count = 6,
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/guard:directive_guard",
+        "//dart/lints:rules_dart_project_lints",
+        "//dart/runfiles",
         "//third_party/dart_linter:linter",
         "@ext_pub_deps//:analyzer",
         "@ext_pub_deps//:crypto",
@@ -1245,12 +1503,15 @@ dart_test(
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
@@ -1283,17 +1544,22 @@ dart_test(
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
         "analyzer_summary_test_support.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
         "worker_test_encode.dart",
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analyzer_summary_test.dart",
+    # One shard took up to 118 s in the nightly sweep, which allows 120 s (#1199).
+    shard_count = 2,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
@@ -1321,12 +1587,15 @@ dart_test(
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     args = [
@@ -1370,13 +1639,16 @@ dart_test(
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "private_home.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     args = ["$(rlocationpath @dart_toolchains//sdk/default:dart)"],
@@ -1417,13 +1689,16 @@ dart_test(
         "analyzed_files.dart",
         "analyzer_summary.dart",
         "analyzer_summary_lints.dart",
+        "api_signatures.dart",
         "baseline_json.dart",
         "bundle_manifests.dart",
         "lib/worker_timing.dart",
         "library_loading.dart",
         "library_requirements.dart",
+        "placed_initializers.dart",
         "private_home.dart",
         "project_layout.dart",
+        "sent_files.dart",
         "summary_offsets.dart",
     ],
     args = [
@@ -1613,8 +1888,10 @@ dart_test(
     name = "format_runner_test",
     size = "medium",
     srcs = [
+        "format_memory.dart",
         "format_options.dart",
         "format_runner.dart",
+        "lib/worker_timing.dart",
         "private_home.dart",
         "project_layout.dart",
     ],
@@ -1715,6 +1992,18 @@ dart_test(
     deps = [
         "@ext_pub_deps//:crypto",
         "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "suite_host_mmap_test",
+    size = "small",
+    srcs = ["suite_host.dart"],
+    main = "suite_host_mmap_test.dart",
+    deps = [
+        "@ext_pub_deps//:stream_channel",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:test_api",
     ],
 )
 

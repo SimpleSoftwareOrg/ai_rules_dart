@@ -1,13 +1,27 @@
 schema: mivr-e2e-spec/1
 commands:
-  # Every target on Linux and Windows: the Linux bundle and Android APK too.
+  # Every target on Linux: the Linux bundle and Android APK too.
   - name: test all targets
-    os: [linux, windows]
+    os: [linux]
     run: bazel test //... --test_output=errors
     min_tests_executed: 4
+  - name: the tests run the hooks on Windows
+    os: [windows]
+    run: bazel test //:hooks_test //nested:nested_hooks_test --test_output=errors
+    min_tests_executed: 2
   - name: an empty manifest still bundles the link hook's data asset (Flutter 3.50)
     os: [linux, windows]
     run: bazel test -c opt //:empty_manifest_bundle_test --test_output=errors
+    min_tests_executed: 1
+  # With the NDK's compiler: the APK holds the hook libraries. The test opens the APK in its runfiles, which
+  # Windows makes only when told to.
+  - name: an Android app carries the hook libraries on Windows
+    os: [windows]
+    run: bazel --windows_enable_symlinks test --enable_runfiles //:app_x64_apk_test --test_output=errors
+    min_tests_executed: 1
+  - name: a release Linux app builds with the hook libraries
+    os: [linux]
+    run: bazel test -c opt //:app_linux_build_test --test_output=errors
     min_tests_executed: 1
   # On a Mac the hooks run for a `flutter_test`, which loads their libraries
   # from its runfiles, and for a macOS app, which carries them in

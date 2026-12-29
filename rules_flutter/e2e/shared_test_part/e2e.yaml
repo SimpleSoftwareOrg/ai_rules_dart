@@ -1,30 +1,99 @@
 schema: mivr-e2e-spec/1
-# `.bazelrc` turns on `--@rules_dart//dart:shared_test_part`.
+# Shared test part is on by default (`//flutter:flutter_test_part`).
 # Each test compares the `flavor()` and `version()` functions compiled into the
 # shared cycle (`big/lib/a20.dart`) with its own compile-time define and `version.txt`.
 commands:
+  - name: plain test runs without building whole test_kernel
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:fit_plain
+    min_tests_executed: 1
+  - name: whole test_kernel was not built by plain bazel test
+    os: [linux, macos]
+    run: bazel run //:check_no_whole
   - name: defines side by side, prebuilt test with part, and leaf test pass
     # The regex names the file that `check_base_packages` reads.
-    run: bazel test --test_output=errors --remote_download_regex=.*flutter_base.keys //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:leaf_test //:fit_prebuilt_test
-    min_tests_executed: 6
+    run: bazel test --test_output=errors --remote_download_regex=.*flutter_base.keys //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test //:fit_prebuilt_test //:fit_wrap_prebuilt_test //:fit_tracked
+    min_tests_executed: 11
   - name: tests in reach of the part link to it and the leaf test keeps its whole program
     os: [linux, macos]
     run: bazel run //:check_part
   - name: the base of flutter_test holds the packages that a part leaves out
     os: [linux, macos]
     run: bazel run //:check_base_packages
-  - name: prebuilt test without part fails loudly
+  - name: prebuilt test without part passes because test_kernel is whole
     os: [linux, macos]
     run: bazel test --test_output=errors //:fit_prebuilt_no_part_test
-    expect:
-      non_zero: true
+    min_tests_executed: 1
   # Path mapping needs a sandbox, which Windows does not have.
   - name: defines side by side under path mapping pass
     os: [linux, macos]
-    run: bazel test --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:fit_red //:fit_blue //:fit_wrap //:fit_diamond //:fit_tracked
+    min_tests_executed: 6
+  - name: a tracked test under -c dbg, configured apart from its modules, passes
+    os: [linux, macos]
+    run: bazel test -c dbg --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
+    min_tests_executed: 2
+  - name: a tracked test and a group of tracked tests quote a failed assert of the shared part on request
+    os: [linux, macos]
+    run: bazel test --@rules_flutter//flutter:embed_test_sources --test_env=EMBED_TEST_SOURCES=true --test_output=errors //:text_tracked //:text_group
+    min_tests_executed: 2
+  - name: without the request the group links to the part, which holds no text
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:text_tracked //:text_untracked //:text_group
     min_tests_executed: 3
+  # `flutter_test(track_widget_creation)`, and the setting for the tests that do not set it.
+  - name: a test that does not say whether it tracks widget creation does not
+    run: bazel test --test_output=errors //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
+    min_tests_executed: 6
+  - name: with the setting such a test tracks, and the others keep what they say
+    run: bazel test --test_output=errors --@rules_flutter//flutter:test_track_widget_creation --test_env=SETTING=on //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
+    min_tests_executed: 6
+  - name: the tests of a package are the ones it declares, a select() in their deps or not
+    run: bazel query --noshow_progress "kind(rule, tests(//says:all))"
+    expect:
+      output_contains:
+        - "//says:nothing_select"
+        - "//says:nowhere_test"
+      output_not_contains:
+        - "module_deps"
+  - name: a wildcard builds nothing for a test that the platform skips
+    run: bazel build //says:all
+    expect:
+      output_contains:
+        - "Target //says:nowhere_test was skipped"
+      output_not_contains:
+        - "module_deps"
+  - name: a dependency that is no library is an error of the test
+    run: bazel build --nobuild //says:wrong_kind
+    expect:
+      non_zero: true
+      output_contains:
+        - "in deps attribute of flutter_test rule //says:wrong_kind: '//says:no_library' does not have mandatory providers"
+      output_not_contains:
+        - "module_deps"
+  - name: a dependency that does not exist is an error of the test
+    run: bazel build --nobuild //says:wrong_name
+    expect:
+      non_zero: true
+      output_contains:
+        - "referenced by '//says:wrong_name'"
+      output_not_contains:
+        - "module_deps"
+  - name: a dependency that the test cannot see is an error of the target that the test's name is in
+    run: bazel build --nobuild //says:wrong_visibility
+    expect:
+      non_zero: true
+      output_contains:
+        - "target '//hidden:hidden' is not visible from"
+        - "target '//says:wrong_visibility.module_deps'"
+  - name: an import of a package that the test does not depend on itself is still found
+    run: bazel build //says:undeclared
+    expect:
+      non_zero: true
+      output_contains:
+        - "package 'big' is not a direct dependency of //says:undeclared"
   - name: global define switched on (red) after an edit
-    run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain
+    run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain //:fit_wrap //:fit_tracked
     replace_in_files:
       - path: version.txt
         from: "1"
@@ -32,19 +101,19 @@ commands:
       - path: big/lib/a20.dart
         from: "int version() => 1;"
         to: "int version() => 2;"
-    min_tests_executed: 1
-  - name: global define switched off
-    run: bazel test --test_output=errors //:fit_plain
-  - name: global define switched on (blue)
-    run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=blue //:fit_plain
-    min_tests_executed: 1
-  - name: global define switched back to red with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain //:fit_red //:fit_blue
     min_tests_executed: 3
+  - name: global define switched off
+    run: bazel test --test_output=errors //:fit_plain //:fit_wrap
+  - name: global define switched on (blue)
+    run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=blue //:fit_plain //:fit_wrap
+    min_tests_executed: 2
+  - name: global define switched back to red with disk cache and minimal downloads
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain //:fit_red //:fit_blue //:fit_wrap
+    min_tests_executed: 4
   - name: global define switched off with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal //:fit_plain //:fit_red //:fit_blue //:fit_wrap
   - name: edit to version 3 with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue //:fit_wrap
     replace_in_files:
       - path: version.txt
         from: "2"
@@ -52,9 +121,9 @@ commands:
       - path: big/lib/a20.dart
         from: "int version() => 2;"
         to: "int version() => 3;"
-    min_tests_executed: 3
+    min_tests_executed: 4
   - name: edit back to version 2 with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue //:fit_wrap
     replace_in_files:
       - path: version.txt
         from: "3"
@@ -62,11 +131,11 @@ commands:
       - path: big/lib/a20.dart
         from: "int version() => 3;"
         to: "int version() => 2;"
-    min_tests_executed: 3
+    min_tests_executed: 4
   - name: clean before loading cached version 3
     run: bazel clean
   - name: older edit after clean with disk cache and minimal downloads
-    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue
+    run: bazel test --test_output=errors --disk_cache=.e2e_disk_cache --remote_download_outputs=minimal --nocache_test_results //:fit_plain //:fit_red //:fit_blue //:fit_wrap
     replace_in_files:
       - path: version.txt
         from: "2"
@@ -74,11 +143,15 @@ commands:
       - path: big/lib/a20.dart
         from: "int version() => 2;"
         to: "int version() => 3;"
-    min_tests_executed: 3
+    min_tests_executed: 4
   - name: coverage passes with shared part and empty part
     os: [linux, macos]
-    run: bazel coverage --test_output=errors //:fit_plain //:leaf_test
-    min_tests_executed: 2
+    run: bazel coverage --test_output=errors //:fit_plain //:fit_wrap //:leaf_test //:leaf_wrap_test
+    min_tests_executed: 4
+  - name: coverage of a tracked test passes with shared part
+    os: [linux, macos]
+    run: bazel coverage --test_output=errors //:fit_tracked
+    min_tests_executed: 1
   - name: test_filter runs matching case with shared part
     run: bazel test --test_output=errors --test_filter=flavor //:fit_plain
     expect:
@@ -90,6 +163,18 @@ commands:
       - path: version.txt
         from: "3"
         to: "99"
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - "Expected: '99'"
+  - name: stale part fails the tracked test
+    run: bazel test --test_output=errors //:fit_tracked
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - "Expected: '99'"
+  - name: stale inherited part fails the wrapper test
+    run: bazel test --test_output=errors //:fit_wrap
     expect:
       non_zero: true
       test_xml_contains:

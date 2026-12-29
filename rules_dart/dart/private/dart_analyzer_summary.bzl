@@ -46,6 +46,7 @@ load("//dart/private:common.bzl", "owned_package_records", "writable_home_env")
 load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:project_staging.bzl", "mangle_package_dir")
 load("//dart/private:source_set.bzl", "package_for_index", "package_index")
+load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility(["//dart/..."])
 
@@ -137,28 +138,6 @@ def analysis_worker_env(dart_sdk_info, beside, mnemonic):
         base,
         RULES_DART_ANALYSIS_MAX_RSS_MB = "2560" if is_big else "1536",
     )
-
-def analysis_execution_requirements(mnemonic):
-    """Returns execution requirements for `DartAnalyze*` and `DartAnalyzerSummary*` actions.
-
-    Small `DartAnalyzerSummary` actions share the `DartAnalyze` persistent
-    worker pool via `worker-key-mnemonic`, keeping `DartAnalyzerSummaryBig` and
-    `DartAnalyzeBig` in separate pools.
-
-    Args:
-      mnemonic: Action mnemonic from `analysis_mnemonic`.
-
-    Returns:
-      An execution-requirements dict for `ctx.actions.run`.
-    """
-    requirements = {
-        "supports-workers": "1",
-        "requires-worker-protocol": "proto",
-        "supports-path-mapping": "1",
-    }
-    if mnemonic == "DartAnalyzerSummary":
-        requirements["worker-key-mnemonic"] = "DartAnalyze"
-    return requirements
 
 def _major_minor(version):
     """Returns `(major, minor)` of an SDK version such as `3.13.5`, or None.
@@ -422,6 +401,10 @@ def closure_owner_index(info, deps):
     of the closure is covered. The owners are expanded once, in Java, by
     `owner_index`: one name or root owned twice anywhere below is a fact no
     flag carried from the direct dependencies can rule out.
+
+    A dependency may hold a part of the target's own package: rules_flutter's
+    `flutter_library.package_part`, which owns the record of both. That rule
+    fails when they share a file, so its summary is read as any other.
 
     Args:
       info: The target's `DartInfo`.
@@ -1282,7 +1265,7 @@ def _summary_run_action(ctx, info, own_records, action, closure):
         # Singleplex: the analyzer worker serves one request at a time, keeps process-wide
         # state (registered lint rules, context-collection counters) and splits its summary
         # cache budget across the singleplex pool, so it cannot answer concurrent requests.
-        execution_requirements = analysis_execution_requirements(mnemonic),
+        execution_requirements = worker_requirements(mnemonic),
         toolchain = _TOOLCHAIN,
     )
     return DartAnalyzerSummaryInfo(

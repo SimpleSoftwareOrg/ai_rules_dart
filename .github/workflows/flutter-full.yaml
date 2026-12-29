@@ -193,7 +193,7 @@ jobs:
           # `workspace:scope` (scope `apple` runs only the workspace's macOS-gated tests,
           # `all` runs //... minus the Android targets, which Linux CI builds); named:
           # workspaces whose own steps run (space padded, the steps test it with
-          # `contains`); flutter and stages: see the Apple model legs; shapes: which of
+          # `contains`); specs: workspaces whose whole e2e.yaml runs; flutter and stages: see the Apple model legs; shapes: which of
           # the ios_pods apps the leg builds, launches and compares (empty: all four; every
           # core and nightly ios_pods leg builds all four).
           # No leg restores or saves a disk cache: the repository's 10 GB cap evicted
@@ -208,15 +208,16 @@ jobs:
           {"tier":"core","id":"swiftpm","name":"swiftpm (ios_spm_model, Flutter 3.47.7)","simulator":true,"flutter":"3.47.7","named":" ios_spm_model ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_pods, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_pods ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_spm, Flutter 3.47.7 (stock SwiftPM build against its description)","flutter":"3.47.7","named":" ios_spm ","generic":"","timeout":75},
-          {"tier":"nightly","name":"ios_spm_model, a device in release and Flutter 3.50.1 (e2e_nightly.yaml)","named":" ios_spm_model_nightly ","generic":"","timeout":75},
+          {"tier":"nightly","name":"ios_spm_model, a device in release and Flutter 3.50.1 (e2e_nightly.yaml), ios_pods for a device on Flutter 3.50.1","named":" ios_spm_model_nightly ios_pods_device_3_50 ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_mixed, Flutter 3.47.7 (pods and SwiftPM in one app)","flutter":"3.47.7","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_mixed, Flutter 3.50.4 (pods and SwiftPM in one app)","flutter":"3.50.4","named":" ios_mixed ","generic":"","timeout":75},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.47.7 (all stages)","flutter":"3.47.7","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
-          {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","generic":"drive_ios:all ios_example:all","timeout":150},
-          {"tier":"nightly","name":"ffi_example","named":" ffi_example ","generic":"ffi_example:all","timeout":150},
-          {"tier":"nightly","name":"ffi_plugin_example","named":"","generic":"ffi_plugin_example:all","timeout":150},
-          {"tier":"nightly","name":"macos_example, multi_window_example","named":" macos_example ","generic":"macos_example:all multi_window_example:all","timeout":150},
+          {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","specs":"ios_example","generic":"drive_ios:all","timeout":150},
+          {"tier":"nightly","name":"ffi_example","named":" ffi_example ","specs":"ffi_example","generic":"","timeout":150},
+          {"tier":"nightly","name":"ffi_plugin_example","named":" ffi_plugin_example ","generic":"ffi_plugin_example:all","timeout":150},
+          {"tier":"nightly","name":"macos_example, multi_window_example","named":" multi_window_example ","specs":"macos_example","generic":"multi_window_example:all","timeout":150},
+          {"tier":"nightly","name":"specs (shared_test_part, version_all, test_group, cross_compile_example, custom_release, ios_plugin_matrix), Linux apps from a Mac","named":" linux_app_from_macos ","specs":"shared_test_part version_all test_group cross_compile_example custom_release ios_plugin_matrix","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_lock_refusals (both lines)","named":" ios_lock_refusals ","generic":"","timeout":150},
           {"tier":"nightly","name":"integration_ios (simulator test lane)","named":" integration_ios ","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_framework, codegen, hello_world on Android","named":" hello_world_android ","generic":"ios_framework:all codegen:apple","timeout":150},
@@ -549,14 +550,14 @@ jobs:
             echo "::error::bazel test failed in:$failed"
             exit 1
           fi
-      - name: bazel test //:widget_test //:web (e2e/other_line)
+      - name: bazel test //:widget_test //:web_release (e2e/other_line)
         if: ${{ !cancelled() && contains(matrix.named, ' other_line ') }}
         working-directory: rules_flutter/e2e/other_line
-        run: bazel test --test_output=errors //:widget_test //:web
-      - name: bazel test //:widget_test //:web (e2e/oldest_line)
+        run: bazel test --test_output=errors //:widget_test //:web_release
+      - name: bazel test //:widget_test //:web_release (e2e/oldest_line)
         if: ${{ !cancelled() && contains(matrix.named, ' oldest_line ') }}
         working-directory: rules_flutter/e2e/oldest_line
-        run: bazel test --test_output=errors //:widget_test //:web
+        run: bazel test --test_output=errors //:widget_test //:web_release
       # An Android build on a Mac host runs the darwin NDK, build-tools (aapt2,
       # d8, zipalign) and JDK, which no Linux job exercises. hello_world's
       # Android targets (the same query the legs exclude) build and test here.
@@ -605,16 +606,37 @@ jobs:
         run: bazel test //:verify_ios_simulator_test --test_output=errors
       # The macOS apps launched, behind `manual` too (they need the GUI session the
       # Mac logs in to, outside the test sandbox): ffi_example's calls into the
-      # library native_sub's own build hook built, and macos_example's
-      # :app_hooks into objective_c's (its own hook) and sqlite3's (#427).
+      # library native_sub's own build hook built, in release as a user
+      # gets them (`//...` builds the apps without `-c`). macos_example's are in its spec.
       - name: macOS runtime (e2e/ffi_example)
         if: ${{ !cancelled() && contains(matrix.named, ' ffi_example ') }}
         working-directory: rules_flutter/e2e/ffi_example
-        run: bazel test //:verify_macos_runtime_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
-      - name: macOS app with build hooks (e2e/macos_example)
-        if: ${{ !cancelled() && contains(matrix.named, ' macos_example ') }}
-        working-directory: rules_flutter/e2e/macos_example
-        run: bazel test //:verify_macos_hooks_app_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+        run: bazel test -c opt //:verify_macos_bundle_test //:verify_macos_runtime_test --test_env=EXPECTED_MODE=release --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+      - name: The release bundle (e2e/ffi_plugin_example)
+        if: ${{ !cancelled() && contains(matrix.named, ' ffi_plugin_example ') }}
+        working-directory: rules_flutter/e2e/ffi_plugin_example
+        run: bazel test -c opt //:verify_macos_bundle_test --test_env=EXPECTED_MODE=release --test_output=errors
+      - name: The release bundle (e2e/multi_window_example)
+        if: ${{ !cancelled() && contains(matrix.named, ' multi_window_example ') }}
+        working-directory: rules_flutter/e2e/multi_window_example
+        run: bazel test -c opt //:verify_macos_bundle_test --test_env=EXPECTED_MODE=release --test_output=errors
+      # Commands for a Mac that no other step runs (ci_parts_test.py, `unrun`).
+      - name: Run the e2e.yaml of ${{ matrix.specs }}
+        if: ${{ !cancelled() && matrix.specs }}
+        run: |
+          status=0
+          for ws in ${{ matrix.specs }}; do
+            .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace="e2e/$ws" --bazel=bazel || status=1
+          done
+          exit "$status"
+      - name: A Linux app from a Mac (e2e/other_line, e2e/oldest_line)
+        if: ${{ !cancelled() && contains(matrix.named, ' linux_app_from_macos ') }}
+        run: |
+          status=0
+          for ws in other_line oldest_line; do
+            .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace="e2e/$ws" --bazel=bazel --command=linux_app_from_macos || status=1
+          done
+          exit "$status"
       # The integration_ios spec runs on the macOS runner through
       # //tools/e2e_runner: `bazel test //...`, the green `:app_test` JUnit
       # proof (suite named after the entrypoint, zero failures), the red twin
@@ -630,7 +652,7 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' drive_ios ') }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/drive_ios --bazel=bazel
       # The ios_lock_refusals spec's Mac commands, on 3.47.7 and 3.50.1: the tests pass, a wildcard
-      # build of the workspace succeeds (3.47.7 only), the three refusals fire where a build on a Mac
+      # build of the workspace succeeds (3.47.7 only), the refusals fire where a build on a Mac
       # reaches them (no `--config`, the Mac's own Xcode), and the apps build for the simulator. The
       # commands with `--config=linux_analysis` or `--config=mac_host` declare an Xcode a Mac does
       # not have; they run on Linux.
@@ -640,12 +662,17 @@ jobs:
           .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
           "--command=the tests pass on this host"
           "--command=a wildcard build of the workspace with the README example succeeds on this host"
-          "--command=on a Mac, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=a build of firebase_core's macOS library is refused"
           "--command=on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=on a Mac, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
+          "--command=on a Mac, a macOS app with firebase_core is refused"
+          "--command=on a Mac, a macOS app with firebase_core is refused in release"
+          "--command=on a Mac, the same macOS app builds with firebase_core excluded"
+          "--command=on a Mac, an app that names firebase_core's library itself is refused when it links"
+          "--command=the plugin test passes where no Xcode is declared"
           "--command=the apps without plugins build for the simulator"
           "--command=Flutter 3.50.1, the tests pass on this host"
-          "--command=Flutter 3.50.1, on a Mac, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=Flutter 3.50.1, a build of firebase_core's macOS library is refused"
           "--command=Flutter 3.50.1, on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, on a Mac, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, the apps without plugins build for the simulator"
@@ -710,6 +737,11 @@ jobs:
       - name: Run e2e/ios_spm_model (e2e_nightly.yaml)
         if: ${{ !cancelled() && contains(matrix.named, ' ios_spm_model_nightly ') }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_spm_model --spec=e2e/ios_spm_model/e2e_nightly.yaml --bazel=bazel
+      # The ios_pods leg on this line stops at the simulator. The first command puts the workspace on 3.50.1.
+      - name: Build e2e/ios_pods for a device on Flutter 3.50.1
+        if: ${{ !cancelled() && contains(matrix.named, ' ios_pods_device_3_50 ') }}
+        run: |
+          .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_pods --bazel=bazel "--command=Flutter 3.50.1, the app and every pod analyse against the host's Xcode" "--command=Flutter 3.50.1, the unsigned device app builds in release" "--command=Flutter 3.50.1, the unsigned device app builds in profile"
       # One app with a plugin from SwiftPM packages and one from pods. Nightly: 22 min on a hosted runner,
       # and each half has its per-merge leg (`swiftpm`, `ios_pods`).
       - name: Run e2e/ios_mixed
@@ -2681,6 +2713,8 @@ jobs:
           mkdir -p "$out" && touch "$out/stages.txt"
           gate "$out/stages.txt"
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always() && matrix.flutter
         with:
           name: apple-model-${{ strategy.job-index }}-${{ matrix.flutter }}
@@ -2785,7 +2819,6 @@ jobs:
     # leg takes under an hour.
     timeout-minutes: 300
     env:
-      WORKSPACES: android_example
       DISK_CACHE_DIR: ~/.cache/bazel-disk
       DISK_CACHE_SHARD: full-linux-android
     steps:
@@ -2857,27 +2890,22 @@ jobs:
           sudo mkswap /mnt/bazel.swap
           sudo swapon /mnt/bazel.swap
           free -m
-      - name: bazel test //... (shard workspaces)
+      - name: bazel test //... (e2e/android_example)
+        working-directory: rules_flutter/e2e/android_example
         run: |
           (while sleep 60; do free -m | awk 'NR==2 {m = $3 " of " $2} NR==3 {print "memory: " m " MB used, swap " $3 " of " $2 " MB"}'; done) &
           trap "kill $!" EXIT
-          failed=""
-          for ws in $WORKSPACES; do
-            echo "::group::e2e/$ws"
-            # At most two persistent worker JVMs at a time (the default is four
-            # of each mnemonic): see the bazelrc input of setup-bazel above.
-            if (cd "e2e/$ws" && ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors --worker_max_instances=2); then
-              echo "PASS e2e/$ws"
-            else
-              echo "FAIL e2e/$ws"
-              failed="$failed $ws"
-            fi
-            echo "::endgroup::"
+          # At most two persistent worker JVMs at a time (the default is four
+          # of each mnemonic): see the bazelrc input of setup-bazel above.
+          ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors --worker_max_instances=2
+      # The release bundles of the two FFI examples. `-c opt` compiles their native libraries and the
+      # C++ runtime again, about 930 files each, which is too much for a pull request.
+      - name: The release bundles of ffi_example and ffi_plugin_example
+        if: ${{ !cancelled() }}
+        run: |
+          for ws in ffi_example ffi_plugin_example; do
+            (cd "e2e/$ws" && ../../.github/scripts/e2e_with_fetch_retry.sh bazel test -c opt //:verify_linux_bundle_test --test_env=EXPECTED_MODE=release --test_output=errors && bazel shutdown)
           done
-          if [ -n "$failed" ]; then
-            echo "failing workspaces:$failed"
-            exit 1
-          fi
       # Cycle-break proof: e2e/pub_cycle_breaks holds one lock whose
       # `cycle_a` and `cycle_b` path packages each declare the other, plus an
       # app depending on both. `deps` breaks `cycle_a`'s edge to `cycle_b` via
@@ -3039,47 +3067,10 @@ jobs:
           } >> "$GITHUB_ENV"
           bazel shutdown
       - name: Run hot-reload driver on Linux desktop (3.47.9 default & 3.50.3 newest)
-        env:
-          LIBGL_ALWAYS_SOFTWARE: "1"
-          # The driver edits app_en.arb; without an English locale (LANG=C.UTF-8)
-          # GLib picks the first supported locale, de, so the app shows German text.
-          LANGUAGE: en_US
         run: |
-          set -euo pipefail
-          lines=(
-            "3.47.9:25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a"
-            "3.50.3:2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce"
-          )
-          for entry in "${lines[@]}"; do
-            ver="${entry%%:*}"
-            sha="${entry##*:}"
-            sdk_dir="$RUNNER_TEMP/flutter-sdk/$ver"
-            archive="$RUNNER_TEMP/flutter_linux_${ver}-stable.tar.xz"
-            echo "::group::Flutter $ver (Linux desktop hot reload)"
-            mkdir -p "$sdk_dir"
-            url="https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${ver}-stable.tar.xz"
-            curl --fail --retry 5 --retry-all-errors -sSL "$url" -o "$archive"
-            echo "${sha}  ${archive}" | sha256sum -c -
-            tar -xJf "$archive" -C "$sdk_dir"
-            rm -f "$archive"
-            flutter_bin="$sdk_dir/flutter/bin/flutter"
-            "$flutter_bin" --suppress-analytics --version
-            for attempt in 1 2 3; do
-              if "$flutter_bin" --suppress-analytics precache --linux; then break; fi
-              if [ "$attempt" -eq 3 ]; then exit 1; fi
-              sleep 5
-            done
-            xvfb-run -a -s "-screen 0 1280x800x24" "$AGENT_E2E" \
-              --cwd=e2e/stock_dev_loop \
-              --device=linux \
-              --target=//:app_linux \
-              --flutter-dev="$FLUTTER_DEV" \
-              --flutter="$flutter_bin" \
-              --flutter-version="$ver" \
-              --start-timeout=600 \
-              --rpc-timeout=120
-            echo "::endgroup::"
-          done
+          # The first line also runs on pushes to main (flutter-ci.yaml, dev-loop-linux).
+          .github/scripts/dev_loop_linux.sh 3.47.9 25ed8c3c29d51a7353f2a944310b478af8214920639524b19c50a19e6c044c5a
+          .github/scripts/dev_loop_linux.sh 3.50.3 2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce
           rm -rf "$RUNNER_TEMP/flutter-sdk/3.50.3"
       - name: Red case — verify driver fails when hot reload is broken on purpose
         env:
@@ -3372,6 +3363,9 @@ jobs:
             fi
             drops_before=$(drop_count)
             driver_rc=0
+            # The driver works in a new folder each time, and setup-bazel gives them all one output base: Bazel would keep
+            # the seed kernel of the attempt before, which names that attempt's files.
+            find "$HOME/.bazel/execroot" -path '*/bazel-out/*' -name '*_seed.dill' -delete 2>/dev/null || true
             "$AGENT_E2E" \
               --cwd=e2e/stock_dev_loop \
               --device=emulator-5554 \
@@ -3414,6 +3408,8 @@ jobs:
             echo "::warning title=Android emulator adb link dropped::attempt $n: retrying with a fresh emulator (issue #499)"
           done
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always()
         with:
           name: android-hot-reload-screenshots
@@ -3503,6 +3499,8 @@ jobs:
             --rpc-timeout=120 \
             --screenshot="$RUNNER_TEMP/ios-hot-reload.png"
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always()
         with:
           name: ios-hot-reload-screenshots
@@ -3591,6 +3589,8 @@ jobs:
             --rpc-timeout=120 \
             --screenshot="$RUNNER_TEMP/macos-hot-reload.png"
       - uses: actions/upload-artifact@v7
+        # Nothing reads this but people; GitHub not answering is no test result.
+        continue-on-error: true
         if: always()
         with:
           name: macos-hot-reload-screenshots
@@ -3635,6 +3635,8 @@ jobs:
           cd "$work"
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel test --repo_env="ANDROID_HOME=$ANDROID_HOME" --test_output=errors //...
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web //:app_android
+          # The web app that a user ships.
+          "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build -c opt --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web
   # A release and a profile APK and an app bundle built on Windows: no other job compiles Dart ahead of time for Android
   # there, and up to rules_flutter 1.7.0 every such build failed (a gen_snapshot named without `.exe`). The app is
   # e2e/android_plugins, whose release build also shrinks the desugared core library.
