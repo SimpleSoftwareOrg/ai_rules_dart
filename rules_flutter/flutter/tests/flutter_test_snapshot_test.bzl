@@ -476,6 +476,7 @@ def flutter_test_snapshot_test_suite(name):
         package_name = "snapshot_fixture",
         main = "lib/language_version_main.dart",
         tags = ["manual"],
+        track_widget_creation = False,
         deps = ["//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk"],
     )
     flutter_test(

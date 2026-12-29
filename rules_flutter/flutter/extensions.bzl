@@ -480,7 +480,7 @@ def _register_local_toolchain(name, local_path, lock_flutter_constraints, tools_
     )
     return struct(version = "", local_path = local_path, source_label = "")
 
-def _register_download_toolchain(name, selected, merged, prebuilt_tools, tracked_packs, tools_pin = None):
+def _register_download_toolchain(name, selected, merged, prebuilt_tools, untracked_packs, tools_pin = None):
     """Registers one downloaded toolchain and its asset tool repo."""
     if selected not in merged.versions:
         fail(unknown_version_message(selected))
@@ -497,7 +497,7 @@ def _register_download_toolchain(name, selected, merged, prebuilt_tools, tracked
         source_url = version_source_url,
         source_strip_prefix = source_strip_prefix(selected, version_source_url),
         prebuilt_tools = prebuilt_tools,
-        tracked_packs = tracked_packs,
+        untracked_packs = untracked_packs,
         module_compiler_pin = _module_compiler_pin(name, tools_pin),
     )
 
@@ -552,7 +552,7 @@ def _register_all_toolchains(module_ctx, registrations, merged, lock_flutter_con
             source.version,
             merged,
             prebuilt.tools.get(source.version, {}),
-            prebuilt.tracked_packs.get(source.version, {}),
+            prebuilt.untracked_packs.get(source.version, {}),
             version_pins.get(source.version),
         )
     return selected_info

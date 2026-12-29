@@ -13,11 +13,11 @@ Flutter version:
     {"tools": {"<flutter version>": {"<platform>": {"url": ..., "sha256": ...}}}}
 
 with rules_dart's platform keys (`macos-arm64`, not `darwin-arm64`). An entry
-may name a second archive, `"tracked_pack": {"url": ..., "sha256": ...}`:
-`package:flutter` compiled in advance as tests with widget creation tracking
-and debug applications share it. The toolchain names it in a `select()` on
-`//flutter:test_track_widget_creation`, so it is fetched with that setting
-only. The table in the repository is empty, and `--repo_env=RULES_DART_TOOLS=source`
+may name a second archive, `"untracked_pack": {"url": ..., "sha256": ...}`:
+`package:flutter` compiled in advance as tests without widget creation tracking
+compile it. The toolchain names it in a `select()` on
+`//flutter:test_track_widget_creation`, so it is fetched only where that
+setting is off. The table in the repository is empty, and `--repo_env=RULES_DART_TOOLS=source`
 turns it off as it does rules_dart's.
 
 An engine repository of a listed version and host takes the archive's module
@@ -82,8 +82,8 @@ def _host_platform(table_key):
 def _archive_repo_name(version, host_platform):
     return "%s_%s_%s" % (_HUB, version.replace(".", "_"), host_platform)
 
-def _tracked_pack_repo_name(version, host_platform):
-    return "rules_flutter_tracked_pack_%s_%s" % (version.replace(".", "_"), host_platform)
+def _untracked_pack_repo_name(version, host_platform):
+    return "rules_flutter_untracked_pack_%s_%s" % (version.replace(".", "_"), host_platform)
 
 def _stage(ctx, src, outputs):
     out = ctx.actions.declare_file("%s/files/%s" % (ctx.label.name, src.basename))
@@ -228,8 +228,8 @@ flutter_tools_archive_repo = repository_rule(
     },
 )
 
-def flutter_tracked_pack_repo_impl(rctx):
-    """Fetches a release's `package:flutter` compiled in advance with widget creation tracking.
+def flutter_untracked_pack_repo_impl(rctx):
+    """Fetches a release's `package:flutter` compiled in advance without widget creation tracking.
 
     Args:
       rctx: The repository context.
@@ -251,9 +251,9 @@ filegroup(name = "module_pack", srcs = [%r], visibility = ["//visibility:public"
 """ % manifest["module_pack"])
     return rctx.repo_metadata(reproducible = True)
 
-flutter_tracked_pack_repo = repository_rule(
-    implementation = flutter_tracked_pack_repo_impl,
-    doc = "One archive of `package:flutter` compiled in advance with widget creation tracking: one Flutter version, one platform.",
+flutter_untracked_pack_repo = repository_rule(
+    implementation = flutter_untracked_pack_repo_impl,
+    doc = "One archive of `package:flutter` compiled in advance without widget creation tracking: one Flutter version, one platform.",
     attrs = {
         "url": attr.string(mandatory = True, doc = "Where the release published the archive."),
         "sha256": attr.string(mandatory = True, doc = "The archive's checksum, from the table."),
@@ -307,7 +307,7 @@ def flutter_prebuilt_tools(
         default_version,
         archive_rule = flutter_tools_archive_repo,
         hub_rule = flutter_tools_hub_repo,
-        tracked_pack_rule = flutter_tracked_pack_repo):
+        untracked_pack_rule = flutter_untracked_pack_repo):
     """Reads the table and declares the archive repositories and the hub.
 
     Args:
@@ -318,13 +318,13 @@ def flutter_prebuilt_tools(
         in unit tests).
       hub_rule: Repository rule declaring the hub repository (overridable in
         unit tests).
-      tracked_pack_rule: Repository rule declaring one `tracked_pack`
+      untracked_pack_rule: Repository rule declaring one `untracked_pack`
         repository (overridable in unit tests).
 
     Returns:
-      struct(tools, tracked_packs), each `{flutter version: {host platform:
+      struct(tools, untracked_packs), each `{flutter version: {host platform:
       repository name}}`, for the engine repositories
-      (`flutter_register_toolchains(prebuilt_tools = ..., tracked_packs = ...)`).
+      (`flutter_register_toolchains(prebuilt_tools = ..., untracked_packs = ...)`).
     """
     table = prebuilt_tools_table(module_ctx, _TABLE)
     repos = {}
@@ -342,20 +342,20 @@ def flutter_prebuilt_tools(
                 flutter_version = version,
             )
             repos.setdefault(version, {})[host] = repo
-            pack = entry.get("tracked_pack")
+            pack = entry.get("untracked_pack")
             if pack == None:
                 continue
-            tracked_pack_rule(
-                name = _tracked_pack_repo_name(version, host),
+            untracked_pack_rule(
+                name = _untracked_pack_repo_name(version, host),
                 url = pack["url"],
                 sha256 = pack["sha256"],
                 flutter_version = version,
             )
-            packs.setdefault(version, {})[host] = _tracked_pack_repo_name(version, host)
+            packs.setdefault(version, {})[host] = _untracked_pack_repo_name(version, host)
     hub_rule(
         name = _HUB,
         flutter_version = default_version,
         platforms = sorted(repos.get(default_version, {}).keys()),
         sources = {name: str(Label("//flutter/private/tools:" + name)) for name in FLUTTER_PREBUILT_TOOLS},
     )
-    return struct(tools = repos, tracked_packs = packs)
+    return struct(tools = repos, untracked_packs = packs)

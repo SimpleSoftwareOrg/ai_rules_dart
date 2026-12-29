@@ -128,11 +128,13 @@ A `flutter_test` with `track_widget_creation = True` and a debug
 (`<name>.app_debug.tracked.flutter.kmod`). Stock `flutter test` enables
 `--track-widget-creation` by default (`usesTrackWidgetCreation` in
 `flutter_tools/lib/src/commands/test.dart`), so tracked test modules match stock
-Flutter behaviour and remove the compiler-flag split. In 1.x the attribute
-defaults to False on `flutter_test`, because tracking changes what a test sees
-(widget error texts name creation locations, and `const` widgets created at
-different places are no longer identical): turning it on is opt-in. An untracked
-test compiles its modules as before, `<name>.flutter.kmod` on `deps`, and
+Flutter behaviour and remove the compiler-flag split. Tracking changes what a
+test sees (widget error texts name creation locations, and `const` widgets
+created at different places are no longer identical), so before 1.16.0 it was
+opt-in. Since then it is the default (#1306), and
+`//flutter:test_track_widget_creation` turns it off. A release has the
+`package:flutter` of both ready-made, in two archives. An untracked test
+compiles its modules as before, `<name>.flutter.kmod` on `deps`, and
 configures its closure once.
 
 - **One module configuration: that of a plain `bazel test`.**

@@ -1220,11 +1220,11 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
 def module_pack_use(target_name, package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output, pack_tracks):
     """Whether a module compile takes a pack of prebuilt modules, or writes one.
 
-    A pack holds the target `flutter` of `package:flutter`, as a lock of an external repository gives it: as tests
-    without widget creation tracking compile it, or, with `//flutter:test_track_widget_creation`, as tests with it and
-    debug applications do, which record its environment. Only a compile of the pack's kind asks. A pack does not hold
-    `flutter_app_env`, the few libraries that read an app's flavor or version, so that one does not ask. The module
-    compiler finds no match without a worker.
+    A pack holds the target `flutter` of `package:flutter`, as a lock of an external repository gives it: as tests and
+    debug applications share it, with widget creation tracking and the record of its environment, or, with
+    `//flutter:test_track_widget_creation` off, as tests without tracking compile it. Only a compile of the pack's kind
+    asks. A pack does not hold `flutter_app_env`, the few libraries that read an app's flavor or version, so that one
+    does not ask. The module compiler finds no match without a worker.
 
     Args:
         target_name: The name of the module's target.

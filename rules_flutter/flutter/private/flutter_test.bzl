@@ -631,10 +631,10 @@ _TEST_ATTRS["deps"] = attr.label_list(
 )
 _TEST_ATTRS["track_widget_creation"] = attr.bool(
     doc = "Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. " +
-          "With True, the test shares its compiled modules with debug `flutter_application` targets (unless it " +
-          "sets `defines`), and widget error messages name where each widget was created. A test that sets " +
-          "neither True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is off " +
-          "by default. Not configurable: a `select()` here fails when the test is declared.",
+          "The test then shares its compiled modules with debug `flutter_application` targets (unless it sets " +
+          "`defines`), and widget error messages name where each widget was created. A test that sets neither " +
+          "True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is on by " +
+          "default. Not configurable: a `select()` here fails when the test is declared.",
     default = False,
 )
 _TEST_ATTRS["tracked"] = attr.bool(

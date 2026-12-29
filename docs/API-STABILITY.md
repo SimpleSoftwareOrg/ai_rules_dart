@@ -81,8 +81,9 @@ From 1.0.0, each module follows [Semantic Versioning](https://semver.org/):
   warnings (see [Wrong results](#wrong-results)).
 - **Patch** (1.x.y): fixes only. No public name, attribute, default or flag changes.
 
-A new default of public API is a breaking change, with two exceptions for a minor release: a default that changes no
-result, and once, the meaning of a build without `-c`.
+A new default of public API is a breaking change. A minor release may still change a default that changes no result, and
+two defaults that do, each named below: the meaning of a build without `-c`, and whether a `flutter_test` tracks widget
+creation.
 
 ### Defaults that change no result
 
@@ -108,10 +109,24 @@ on some Macs.
 ### A build without `-c` (rules_flutter 1.15.0)
 
 Before 1.15.0 `bazel build` without `-c` made a release build of a Flutter app; from 1.15.0 on it makes a debug build.
-This changes a result, so by the rule above it belongs in 2.0.0. It is an exception, decided once and for this default
-alone: hardly anybody expects a release from a plain build, one setting in `.bazelrc` brings the old meaning back for all
+This changes a result, so by the rule above it belongs in 2.0.0. It is an exception, decided for this default alone: hardly anybody expects a release from a plain build, one setting in `.bazelrc` brings the old meaning back for all
 of 1.x (`common --@rules_flutter//flutter:fastbuild_mode=release`), and the commands of the rules that ship an app refuse
 a debug build that nobody asked for. `-c dbg`, `-c opt` and the `variant` of an Android app keep their meaning.
+
+### Tests track widget creation (rules_flutter 1.16.0)
+
+From 1.16.0 on a `flutter_test` that sets no `track_widget_creation` tracks widget creation; before, it did not. This can
+change what a test sees, so by the rule above it belongs in 2.0.0. It is the second exception, decided for this default
+alone:
+
+- **What changes:** two equal `const` widgets written at different places are no longer `identical`, and the error texts
+  of a widget name where it was created. A test that relies on one of the two can fail.
+- **Why now:** stock `flutter test` does the same, and tests and a debug build of the app then compile each module once
+  instead of twice.
+- **The way back**, for all of 1.x: `common --no@rules_flutter//flutter:test_track_widget_creation` in `.bazelrc`, or
+  `track_widget_creation = False` on one test. A test that says `True` or `False` is not affected.
+
+`docs/api_release_check.py` accepts this new default of the flag and no other value of it.
 
 ### Breaking changes
 

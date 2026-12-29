@@ -823,7 +823,7 @@ _compare_sharing = rule(
 )
 
 def _test_tracking_impl(ctx):
-    """A `flutter_test` is untracked by default and tracks widget creation with `track_widget_creation = True`."""
+    """A `flutter_test` tracks widget creation by default and not with `track_widget_creation = False`."""
     env = analysistest.begin(ctx)
     asserts.equals(env, [], _mnemonics(env, "FlutterKernelCompile"), "no FlutterKernelCompile")
     asserts.equals(env, 1, len(_mnemonics(env, "DartKernelLink")), "one DartKernelLink")
@@ -950,6 +950,14 @@ def _flutter_test_sharing_cases(name):
         tags = ["manual"],
     )
     flutter_test(
+        name = "_sharing_flutter_test_untracked",
+        package_name = "shared_lib_test",
+        main = "lib/web_fixture_main.dart",
+        track_widget_creation = False,
+        deps = test_deps,
+        tags = ["manual"],
+    )
+    flutter_test(
         name = "_sharing_flutter_test_tracked",
         package_name = "shared_lib_test",
         main = "lib/web_fixture_main.dart",
@@ -998,14 +1006,19 @@ def _flutter_test_sharing_cases(name):
         app = ":_sharing_app_default",
         test = ":_sharing_flutter_test_tracked",
         untracked_app = ":_sharing_app_untracked",
-        untracked_test = ":_sharing_flutter_test_default",
+        untracked_test = ":_sharing_flutter_test_untracked",
         defined_test = ":_sharing_flutter_test_defined",
         tags = ["manual"],
         testonly = True,
     )
     _test_tracked_fastbuild_test(
-        name = name + "_flutter_test_default_untracked",
+        name = name + "_flutter_test_default_tracks",
         target_under_test = ":_sharing_flutter_test_default",
+        tracked = True,
+    )
+    _test_tracked_fastbuild_test(
+        name = name + "_flutter_test_untracked",
+        target_under_test = ":_sharing_flutter_test_untracked",
         tracked = False,
     )
     _test_tracked_fastbuild_test(
@@ -1042,7 +1055,8 @@ def _flutter_test_sharing_cases(name):
         debug_rules.append(name + "_debug_rules_share_test_modules_" + build)
         sharing_test(name = debug_rules[-1], target_under_test = ":_sharing_app_test_compare")
     return debug_rules + [
-        name + "_flutter_test_default_untracked",
+        name + "_flutter_test_default_tracks",
+        name + "_flutter_test_untracked",
         name + "_flutter_test_tracked",
         name + "_flutter_test_dbg_tracks",
         name + "_flutter_test_embed_test_sources",
