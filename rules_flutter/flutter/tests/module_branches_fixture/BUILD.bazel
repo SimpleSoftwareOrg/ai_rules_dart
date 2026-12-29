@@ -325,6 +325,20 @@ over_rebuilt(
     mode = "opt",
 )
 
+dart_library(
+    name = "over_generated",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    tags = ["manual"],
+    deps = [":generated_alike"],
+)
+
+over_rebuilt(
+    name = "opt_over_generated",
+    library = ":over_generated",
+    mode = "opt",
+)
+
 over_rebuilt(
     name = "fastbuild",
     library = ":generated_alike",
