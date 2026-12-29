@@ -57,6 +57,7 @@ load(
     "app_main_package_uri",
     "app_scheme_location",
     "app_scheme_rel_path",
+    "fail_conflicting_inputs",
     "package_lib_prefix",
     "synthesize_app_package",
 )
@@ -279,7 +280,7 @@ def _note_module_input(ctx, seen, f):
         seen[rel] = f
         return
     if not prev.is_source and not f.is_source:
-        fail("%s: conflicting generated inputs at %s: %s and %s" % (ctx.label, rel, prev.path, f.path))
+        fail_conflicting_inputs(ctx, rel, prev, f)
     if prev.is_source and not f.is_source:
         seen[rel] = f
 
@@ -335,6 +336,10 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
     compiler writes the config from `--record` arguments, expanded from the
     depset when the action runs). `records` is that pair, or None.
     """
+
+    # Every file, before the dedup below keeps one per URI: `_module_roots` refuses two generated ones at one path.
+    # An entry point a dependency module defines has no file here.
+    read = [s.file for s in sources if s.file != None]
     sources = _dedup_module_sources(sources)
     package_config = ctx.actions.declare_file(output.basename + ".package_config.json", sibling = output)
     records = packages if type(packages) == "tuple" else None
@@ -344,8 +349,6 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
             content = kernel_package_config(packages, scheme = scheme),
         )
 
-    # An entry point a dependency module defines has no file here.
-    read = [s.file for s in sources if s.file != None]
     if extra_inputs != None:
         # lint-allow: depset-flatten terminal: an entry's cross-package sources (empty unless a package is split), once per program
         read = read + extra_inputs.to_list()

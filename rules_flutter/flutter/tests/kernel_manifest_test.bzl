@@ -13,6 +13,7 @@ load(
     "write_kernel_manifest",
 )
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition")
+load("//flutter/private:flutter_kernel_target.bzl", "flutter_kernel_target")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -422,13 +423,22 @@ _configurations_test = analysistest.make(
     config_settings = _RELEASE,
 )
 
+_exec_configuration_files = rule(
+    implementation = lambda ctx: [DefaultInfo(files = depset(ctx.files.srcs))],
+    doc = "Hands on `srcs` as a build tool gets them: generated files of another configuration.",
+    attrs = {"srcs": attr.label_list(allow_files = [".dart"], cfg = "exec")},
+)
+
 def _one_path_twice_test_impl(ctx):
     """Two declared files at one path stop the analysis: the compile could read only one."""
     env = analysistest.begin(ctx)
-    asserts.expect_failure(env, "conflicting generated inputs at org-dartlang-app:///flutter/tests/two_main.g.dart: ")
+    asserts.expect_failure(env, "conflicting generated inputs at ")
+    asserts.expect_failure(env, "flutter/tests/two_main.g.dart: ")
+    asserts.expect_failure(env, "one file built in two configurations, list it once, in the `srcs` of one target")
     return analysistest.end(env)
 
 _one_path_twice_test = analysistest.make(_one_path_twice_test_impl, expect_failure = True, config_settings = _RELEASE)
+_one_path_twice_debug_test = analysistest.make(_one_path_twice_test_impl, expect_failure = True)
 _unit_direct_nones_test = unittest.make(_manifest_write_direct_with_nones_test_impl)
 _unit_full_test = unittest.make(_manifest_full_fields_test_impl)
 _unit_from_dill_test = unittest.make(_manifest_from_dill_and_minimal_test_impl)
@@ -502,6 +512,25 @@ def kernel_manifest_test_suite(name):
             size = "small",
             target_under_test = ":%s_one_path_%s_subject" % (name, shape),
         )
+
+    # A debug build compiles modules, and refuses it too.
+    _exec_configuration_files(
+        name = name + "_one_path_exec",
+        srcs = ["two_main.g.dart"],
+        tags = ["manual"],
+    )
+    flutter_kernel_target(
+        name = name + "_one_path_debug_subject",
+        package_name = "one_path_debug",
+        srcs = [":" + name + "_one_path_exec"],
+        main = "two_main.g.dart",
+        tags = ["manual"],
+    )
+    _one_path_twice_debug_test(
+        name = name + "_one_path_debug",
+        size = "small",
+        target_under_test = ":" + name + "_one_path_debug_subject",
+    )
     small_unittest_suite(
         name + "_unit",
         _unit_direct_nones_test,
@@ -517,5 +546,6 @@ def kernel_manifest_test_suite(name):
             ":" + name + "_three_configurations",
             ":" + name + "_one_path_first",
             ":" + name + "_one_path_others",
+            ":" + name + "_one_path_debug",
         ],
     )

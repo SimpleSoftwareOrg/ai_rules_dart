@@ -90,6 +90,23 @@ def app_scheme_location(file):
     root = file.path[:len(file.path) - len(rel)].rstrip("/")
     return struct(uri = "%s:///%s" % (APP_SCHEME, rel), root = root)
 
+def fail_conflicting_inputs(ctx, path, first, second):
+    """Fails for two generated files a compile would read at one path.
+
+    Args:
+        ctx: The rule or aspect context, for its label.
+        path: The path both files have in the compile.
+        first: One generated `File`.
+        second: The other one.
+    """
+    fail(("%s: conflicting generated inputs at %s: %s and %s. " +
+          "If this is one file built in two configurations, list it once, in the `srcs` of one target.") % (
+        ctx.label,
+        path,
+        first.path,
+        second.path,
+    ))
+
 def _note_in_place_input(ctx, seen, rel, f):
     """Records generated `f` under its `APP_SCHEME` path `rel`.
 
@@ -100,12 +117,7 @@ def _note_in_place_input(ctx, seen, rel, f):
     if prev == None:
         seen[rel] = f
     elif prev != f:
-        fail("%s: conflicting generated inputs at %s: %s and %s" % (
-            ctx.label,
-            rel,
-            prev.path,
-            f.path,
-        ))
+        fail_conflicting_inputs(ctx, rel, prev, f)
 
 def in_place_roots(ctx, files):
     """The roots a whole-program compile reads `files` in place from, under `APP_SCHEME`.
