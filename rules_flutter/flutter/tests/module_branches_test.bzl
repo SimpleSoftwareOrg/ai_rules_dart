@@ -1,12 +1,12 @@
 """`module_branches.bzl`: a debug app never compiles another branch of a `select()` than its `deps` have, without a word.
 
 The modules of a debug Android app compile for the machine that builds (`app_modules_transition`). Each library of the
-fixture has one attribute that a `select()` on the platform decides. An app over it must fail, name the library, and
-build with `//flutter:share_platform_modules` false, from the Android branch. A generated source of one name is a
-warning, and what no compile reads is neither.
+fixture has one attribute that a `select()` on the platform decides. An app over it must build with one warning, which
+names the library, or the rule that generates a source of one name, and what differs. With
+`//flutter:share_platform_modules` false it has the Android branch, without a warning.
 
 A library that a user's transition builds in another mode has a mark on one edge only. That alone is no difference; a
-`select()` above it, beside it or below it is.
+`select()` above it, beside it or below it is. `e2e/smoke` proves that the application prints the warning.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -25,16 +25,15 @@ _FASTBUILD_MODE = str(Label("//flutter:fastbuild_mode"))
 _SHARE = str(Label("//flutter:share_platform_modules"))
 _WAY_OUT = "common --@rules_flutter//flutter:share_platform_modules=false"
 
-# Each library, and what the message says of it.
-_REFUSED = {
+# Each library, and what the one warning says; none is expected for an empty list.
+_SAYS = {
     "srcs": ["%s:srcs " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
     "deps": ["%s:deps " % _FIXTURE, "%s/android:impl" % _FIXTURE, "%s/host:impl" % _FIXTURE],
     "source_set": ["%s:folder " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
     "through_alias": ["%s:through_alias " % _FIXTURE, "%s/host:impl" % _FIXTURE],
     # The library that has the `select()`, not the one the app names.
     "far_below": ["%s:deps " % _FIXTURE],
-    # The user's rule itself: it could hand on another library than the one it names.
-    "library": ["%s:library " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/android/lib/impl.dart"],
+    "library": ["%s:deps " % _FIXTURE],
     "named_twice": ["%s:folder " % _FIXTURE],
     "package_part": ["%s:part " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
     "two_below": ["%s:deps " % _FIXTURE],
@@ -53,30 +52,31 @@ _REFUSED = {
     "linux_first": ["%s:rebuilt_opt_deps " % _FIXTURE],
     "linux_last": ["%s:rebuilt_opt_deps " % _FIXTURE],
     "beside_opt": ["%s:deps " % _FIXTURE, "%s/android:impl" % _FIXTURE],
-}
-
-# Each library that passes, and what the one warning names, if there is one.
-_PASSES = {
-    "generated": "%s:content generates Dart code" % _FIXTURE,
-    "generated_alike": "",
-    "order": "",
-    "resources": "",
-    "over_opt": "",
-    "rebuilt_opt": "",
-    "over_fastbuild": "",
-    "over_release": "",
-    "over_android": "",
-    "over_opt_twice": "",
+    # The app is right in these: it does not compile the `deps` of a library in `srcs`, has a file that moved in another
+    # library, or imports no file that one branch alone has. The names do not say so, and the build goes on.
+    "library_in_srcs": ["%s:deps " % _FIXTURE],
+    "moved_file": ["%s:moved_from " % _FIXTURE],
+    "source_set_place": ["%s:place " % _FIXTURE, "for_android.dart", "for_others.dart"],
+    "generated": ["%s:content generates Dart code" % _FIXTURE],
+    "generated_alike": [],
+    "order": [],
+    "resources": [],
+    "over_opt": [],
+    "rebuilt_opt": [],
+    "over_fastbuild": [],
+    "over_release": [],
+    "over_android": [],
+    "over_opt_twice": [],
     # Only a generator reads the library with the `select()`.
-    "reads_srcs": "%s:written_srcs generates Dart code" % _FIXTURE,
-    "reads_far_below": "%s:written_far_below generates Dart code" % _FIXTURE,
-    "reads_opt_deps": "%s:written_opt_deps generates Dart code" % _FIXTURE,
-    "reads_opt": "",
-    "read_only": "%s:read_only generates Dart code" % _FIXTURE,
-    "other_name": "",
-    "env_keys_order": "",
-    "split": "",
-    "generated_beside_opt": "%s:content generates Dart code" % _FIXTURE,
+    "reads_srcs": ["%s:srcs " % _FIXTURE],
+    "reads_far_below": ["%s:deps " % _FIXTURE],
+    "reads_opt_deps": ["%s:rebuilt_opt_deps " % _FIXTURE],
+    "reads_opt": [],
+    "read_only": ["%s:srcs " % _FIXTURE],
+    "other_name": ["%s:other_name " % _FIXTURE],
+    "env_keys_order": [],
+    "split": [],
+    "generated_beside_opt": ["%s:content generates Dart code" % _FIXTURE],
 }
 
 _CheckedInfo = provider(doc = "What the check said.", fields = ["marked", "sources", "warnings"])
@@ -101,35 +101,21 @@ _checked = rule(
     },
 )
 
-def _refused_test_impl(ctx):
-    env = analysistest.begin(ctx)
-    for text in ctx.attr.says + [_WAY_OUT]:
-        asserts.expect_failure(env, text)
-    return analysistest.end(env)
-
 _ANDROID = {_PLATFORMS: [Label("//flutter/platforms:android_arm64")]}
-
-_refused_test = analysistest.make(
-    _refused_test_impl,
-    attrs = {"says": attr.string_list(mandatory = True)},
-    config_settings = _ANDROID,
-    expect_failure = True,
-)
 
 def _passes_test_impl(ctx):
     env = analysistest.begin(ctx)
     said = analysistest.target_under_test(env)[_CheckedInfo]
-    asserts.equals(env, 1 if ctx.attr.warns_of else 0, len(said.warnings), str(said.warnings))
-    for warning in said.warnings:
-        asserts.true(env, ctx.attr.warns_of in warning, warning)
-        asserts.true(env, _WAY_OUT in warning, warning)
+    asserts.equals(env, 1 if ctx.attr.says else 0, len(said.warnings), str(said.warnings))
+    for text in ctx.attr.says + ([_WAY_OUT] if ctx.attr.says else []):
+        asserts.true(env, text in "".join(said.warnings), "%s is not in %s" % (text, said.warnings))
     for path in ctx.attr.compiles:
         asserts.true(env, path in said.sources, "%s is not among %s" % (path, said.sources))
     return analysistest.end(env)
 
 _PASSES_ATTRS = {
     "compiles": attr.string_list(doc = "Sources the modules must have."),
-    "warns_of": attr.string(doc = "What the one warning names; none is expected without it."),
+    "says": attr.string_list(doc = "What the one warning says; none is expected without it."),
 }
 _shared_test = analysistest.make(_passes_test_impl, attrs = _PASSES_ATTRS, config_settings = _ANDROID)
 
@@ -163,6 +149,13 @@ def _release_test_impl(ctx):
 _release_test = analysistest.make(_release_test_impl, config_settings = _ANDROID | {_MODE: "opt"})
 _fastbuild_release_test = analysistest.make(_release_test_impl, config_settings = _ANDROID | {_FASTBUILD_MODE: "release"})
 
+def _app_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    asserts.true(env, DefaultInfo in analysistest.target_under_test(env))
+    return analysistest.end(env)
+
+_app_test = analysistest.make(_app_test_impl, config_settings = _ANDROID)
+
 def module_branches_test_suite(name):
     """Declares the tests of the check.
 
@@ -172,7 +165,7 @@ def module_branches_test_suite(name):
     tests = []
 
     add = tests.append
-    for library in list(_REFUSED.keys()) + list(_PASSES.keys()) + ["make_variable"]:
+    for library in list(_SAYS.keys()) + ["make_variable"]:
         under_test = "_module_branches_" + library
         _checked(
             name = under_test,
@@ -193,31 +186,23 @@ def module_branches_test_suite(name):
             )
             add("module_branches_%s_%s_test" % (library, kind))
 
-    for library, says in _REFUSED.items():
-        _refused_test(
-            name = "module_branches_%s_test" % library,
-            says = says,
-            target_under_test = ":_module_branches_" + library,
-        )
-        add("module_branches_%s_test" % library)
-
-    for library, warns_of in _PASSES.items():
+    for library, says in _SAYS.items():
         for kind, test in {"": _shared_test, "dbg_": _dbg_test, "only_dbg_": _only_dbg_test}.items():
             test(
                 name = "module_branches_%s_%stest" % (library, kind),
+                says = says,
                 target_under_test = ":_module_branches_" + library,
-                warns_of = warns_of,
             )
             add("module_branches_%s_%stest" % (library, kind))
 
     _shared_arm_test(
         name = "module_branches_make_variable_test",
+        says = ["%s:cpu generates Dart code" % _FIXTURE],
         target_under_test = ":_module_branches_make_variable",
-        warns_of = "%s:cpu generates Dart code" % _FIXTURE,
     )
     add("module_branches_make_variable_test")
 
-    # From the Android branch, not only without an error.
+    # From the Android branch, not only without a warning.
     _own_platform_test(
         name = "module_branches_way_out_test",
         compiles = ["flutter/tests/module_branches_fixture/android/lib/impl.dart"],
@@ -257,7 +242,7 @@ def module_branches_test_suite(name):
         )
         add("module_branches_%s_own_platform_test" % library)
 
-    # The application itself asks.
+    # The application itself is analysed, whatever its warning.
     flutter_application(
         name = "_module_branches_app",
         testonly = True,
@@ -266,9 +251,8 @@ def module_branches_test_suite(name):
         tags = ["manual"],
         deps = [_FIXTURE + ":far_below"],
     )
-    _refused_test(
+    _app_test(
         name = "module_branches_app_test",
-        says = ["_module_branches_app: ", "%s:deps " % _FIXTURE],
         target_under_test = ":_module_branches_app",
     )
     add("module_branches_app_test")

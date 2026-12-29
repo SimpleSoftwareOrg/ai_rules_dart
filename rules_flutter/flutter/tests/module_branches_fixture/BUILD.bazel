@@ -384,7 +384,7 @@ dart_library(
     ],
 )
 
-# A generator reads the library with the `select()`. The app has that library only in the last two.
+# A generator reads the library with the `select()`. The app has that library only in `reads_first` and `reads_last`.
 [
     (
         written_from(
@@ -501,5 +501,64 @@ dart_library(
         "@platforms//os:android": ["TWO"],
         "//conditions:default": ["ONE"],
     }),
+    tags = ["manual"],
+)
+
+# The compile reads only the files of a library in `srcs`, not its `deps`. The walk comes there for the other source.
+dart_library(
+    name = "library_in_srcs",
+    package_name = "above",
+    srcs = [
+        ":content",
+        ":deps",
+    ],
+    tags = ["manual"],
+)
+
+# A `select()` decides which of two libraries has the file.
+dart_library(
+    name = "moved_from",
+    package_name = "branches",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+    deps = [":moved_to"],
+)
+
+dart_library(
+    name = "moved_to",
+    package_name = "branches",
+    srcs = select({
+        "@platforms//os:android": [],
+        "//conditions:default": ["lib/extra.dart"],
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "moved_file",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":moved_from"],
+)
+
+# The same file on both platforms, in another place.
+dart_source_set(
+    name = "place",
+    srcs = ["lib/common.dart"],
+    replace_prefixes = select({
+        "@platforms//os:android": {"lib/common.dart": "lib/for_android.dart"},
+        "//conditions:default": {"lib/common.dart": "lib/for_others.dart"},
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "source_set_place",
+    package_name = "branches",
+    srcs_dir = ":place",
     tags = ["manual"],
 )
