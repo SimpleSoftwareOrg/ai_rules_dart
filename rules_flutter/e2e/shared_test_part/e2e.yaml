@@ -33,6 +33,14 @@ commands:
     os: [linux, macos]
     run: bazel test -c dbg --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
     min_tests_executed: 2
+  - name: a tracked test and a group of tracked tests quote a failed assert of the shared part on request
+    os: [linux, macos]
+    run: bazel test --@rules_flutter//flutter:embed_test_sources --test_env=EMBED_TEST_SOURCES=true --test_output=errors //:text_tracked //:text_group
+    min_tests_executed: 2
+  - name: without the request the group links to the part, which holds no text
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:text_tracked //:text_untracked //:text_group
+    min_tests_executed: 3
   - name: global define switched on (red) after an edit
     run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain //:fit_wrap //:fit_tracked
     replace_in_files:

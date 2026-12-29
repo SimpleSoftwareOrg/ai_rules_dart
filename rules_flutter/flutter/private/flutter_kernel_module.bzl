@@ -640,8 +640,8 @@ def _shared_test_part(ctx, dep_infos):
     if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
         return None
     texts = getattr(ctx.attr, "_embed_test_sources", None)
-    if getattr(ctx.attr, "module_deps", None) and texts != None and texts[BuildSettingInfo].value:
-        return None  # a part holds no source text: a tracked test that asks for it keeps its whole program
+    if texts != None and texts[BuildSettingInfo].value and _closure_texts(dep_infos):
+        return None  # a part holds no source text: a test or group that asks for it keeps its whole program
     direct = _best_part(ctx, dep_infos, ("part",))
     if direct != None:
         return direct

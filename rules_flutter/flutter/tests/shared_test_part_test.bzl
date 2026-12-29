@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test")
+load("//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test", "flutter_test_group")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "FlutterKernelModuleInfo",
@@ -343,6 +343,27 @@ _tracked_texts_no_part_test = analysistest.make(
     config_settings = {str(Label("//flutter:embed_test_sources")): True},
 )
 
+def _tracked_group_impl(ctx):
+    env = analysistest.begin(ctx)
+    links = _link_actions(analysistest.target_actions(env))
+    asserts.equals(env, 1, len(links), "a group links one program")
+    parts = [f.basename for f in links[0].inputs.to_list() if f.basename.endswith(".flutter.part.dill")]
+    asserts.equals(env, [ctx.attr.part] if ctx.attr.part else [], parts, "the shared part that the group links to")
+    asserts.equals(
+        env,
+        not ctx.attr.part,
+        any([f.basename.endswith(".texts") for f in links[0].inputs.to_list()]),
+        "the group's program holds the source text of its modules, or links to a part",
+    )
+    return analysistest.end(env)
+
+_tracked_group_part_test = analysistest.make(_tracked_group_impl, attrs = {"part": attr.string(mandatory = True)})
+_tracked_group_texts_no_part_test = analysistest.make(
+    _tracked_group_impl,
+    attrs = {"part": attr.string()},
+    config_settings = {str(Label("//flutter:embed_test_sources")): True},
+)
+
 def _base_pkg_no_part_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -494,6 +515,11 @@ def shared_test_part_test_suite(name):
             _BIG64,
             _TEST_DEP,
         ],
+    )
+    flutter_test_group(
+        name = name + "_tracked_group_subject",
+        tags = ["manual"],
+        tests = [":" + name + "_tracked_subject"],
     )
     flutter_test(
         name = name + "_wrap1_subject",
@@ -762,6 +788,17 @@ def shared_test_part_test_suite(name):
         name = name + "_tracked_texts_no_part",
         target_under_test = ":" + name + "_tracked_subject",
     )
+    _tracked_group_part_test(
+        name = name + "_tracked_group_part",
+        part = "big64.app_debug.tracked.flutter.part.dill",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_tracked_group_subject",
+    )
+    _tracked_group_texts_no_part_test(
+        name = name + "_tracked_group_texts_no_part",
+        target_compatible_with = _POSIX_ONLY,
+        target_under_test = ":" + name + "_tracked_group_subject",
+    )
     _windows_no_part_lib_test(
         name = name + "_windows_no_part_lib",
         target_under_test = _BIG64,
@@ -824,6 +861,8 @@ def shared_test_part_test_suite(name):
             ":" + name + "_tracked_part",
             ":" + name + "_tracked_dbg_no_part",
             ":" + name + "_tracked_texts_no_part",
+            ":" + name + "_tracked_group_part",
+            ":" + name + "_tracked_group_texts_no_part",
             ":" + name + "_windows_no_part_lib",
             ":" + name + "_prebuilt_part",
             ":" + name + "_coverage_includes_part",

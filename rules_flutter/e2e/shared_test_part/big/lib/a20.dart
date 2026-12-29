@@ -16,6 +16,16 @@ String flavor() => const String.fromEnvironment('flavor', defaultValue: 'none');
 
 int version() => 1;
 
+/// What a failed `assert` in the shared cycle says.
+String failedAssert(int n) {
+  try {
+    assert(n == 42);
+  } on AssertionError catch (error) {
+    return '$error';
+  }
+  return 'no assert failed';
+}
+
 bool flutterDebug() => kDebugMode;
 
 String? flutterFlavor() => appFlavor;
