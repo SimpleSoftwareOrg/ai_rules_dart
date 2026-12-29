@@ -187,10 +187,11 @@ bool isTopOfDisk(String path, {required String workspace}) {
 final RegExp _git = RegExp(r'[/\\]\.git[. ]*$', caseSensitive: false);
 
 /// Whether [path] is a `.git` or lies in one, also in what the `.git` of
-/// [workspace] links to. Both are absolute, with their links followed.
+/// [workspace] links to. Both are absolute.
 ///
-/// A [workspace] can lie in a `.git` itself, as some worktrees do: for a path
-/// in the workspace only the part below the workspace counts.
+/// Ask for a target as typed and with its links followed. A [workspace] can lie
+/// in a `.git` itself, as some worktrees do: for a path in the workspace only
+/// the part below the workspace counts.
 bool isInGitFolder(String path, {required String workspace}) {
   if (_upwards(path)
       .takeWhile((above) => !isSameFolder(above, workspace))
