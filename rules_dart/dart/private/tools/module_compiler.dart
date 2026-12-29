@@ -1856,9 +1856,15 @@ class Compiler {
 
   /// Writes the outputs the pack of [request] has, and returns whether it has
   /// them. A damaged pack has none, and [log] says so.
-  bool _extract(Request request, PrebuiltRequest prebuilt, StringBuffer log) {
+  bool _extract(
+    Request request,
+    PrebuiltRequest prebuilt,
+    Map<String, Uint8List> digests,
+    StringBuffer log,
+  ) {
     try {
-      return PrebuiltPack.open(request.prebuiltPack!).extract(prebuilt);
+      return PrebuiltPack.open(request.prebuiltPack!)
+          .extract(prebuilt, inputs: digests);
     } on FormatException catch (e) {
       log.writeln(
         '$_tool: the pack of prebuilt modules is damaged: ${e.message}',
@@ -1982,7 +1988,7 @@ class Compiler {
       }
       final bool hit;
       try {
-        hit = _extract(request, prebuilt, log);
+        hit = _extract(request, prebuilt, digests, log);
       } on Exception catch (e) {
         log.writeln('$_tool: cannot take the module from the pack: $e');
         return 1;
