@@ -1994,7 +1994,8 @@ def _dsym_tests(name):
     )
 
     # Without the three tests that build an `ios_framework`: CI's `strict` job
-    # leaves them out, and a suite that names them would bring them back.
+    # leaves them out (#1890), and a suite that names them would bring them back.
+    # `//flutter/tests/...` has them, so the unit tests in CI run them.
     return [
         name + "_framework_dsym_off",
         name + "_framework_dsym_on_stripped",
