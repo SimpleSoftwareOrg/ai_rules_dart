@@ -9,8 +9,9 @@ def _stands_for_impl(ctx):
 stands_for = rule(
     implementation = _stands_for_impl,
     attrs = {
-        "deps": attr.label_list(providers = [DartInfo], doc = "Libraries it reads and does not hand on."),
+        "deps": attr.label_list(doc = "What it reads and does not hand on."),
         "library": attr.label(mandatory = True, providers = [DartInfo], doc = "The library that is handed on."),
+        "target": attr.string(doc = "What it is told, as a rule is that generates a library."),
     },
 )
 
