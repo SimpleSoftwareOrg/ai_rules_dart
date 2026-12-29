@@ -40,6 +40,7 @@ import java.util.Enumeration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
@@ -847,10 +848,14 @@ public final class ToolsTest {
 
   /** Creates a minimal `android.jar` carrying `android.R$attr` for concurrent `symbols` stress tests. */
   private static Path stubAndroidJar(Path out) throws Exception {
+    return stubAndroidJar(out, "text", 0x0101014f);
+  }
+
+  private static Path stubAndroidJar(Path out, String attr, int id) throws Exception {
     org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
     w.visit(org.objectweb.asm.Opcodes.V11, org.objectweb.asm.Opcodes.ACC_PUBLIC, "android/R$attr", null, "java/lang/Object", null);
     w.visitField(org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC | org.objectweb.asm.Opcodes.ACC_FINAL,
-        "text", "I", null, 0x0101014f).visitEnd();
+        attr, "I", null, id).visitEnd();
     w.visitEnd();
     try (ZipOutputStream z = new ZipOutputStream(Files.newOutputStream(out))) {
       z.putNextEntry(new ZipEntry("android/R$attr.class"));
@@ -862,11 +867,15 @@ public final class ToolsTest {
 
   /** Creates a real PKCS12 debug keystore using `keytool`, or returns null if `keytool` is absent. */
   private static Path createDebugKeystore(Path ks) throws Exception {
+    return createDebugKeystore(ks, "PKCS12");
+  }
+
+  private static Path createDebugKeystore(Path ks, String type) throws Exception {
     String keytool = Path.of(System.getProperty("java.home"), "bin",
         System.getProperty("os.name").toLowerCase().contains("win") ? "keytool.exe" : "keytool").toString();
     if (!Files.isExecutable(Path.of(keytool))) return null;
     Process kp = new ProcessBuilder(keytool, "-genkeypair", "-v", "-keystore", ks.toString(),
-        "-storetype", "PKCS12", "-storepass", "android", "-alias", "androiddebugkey",
+        "-storetype", type, "-storepass", "android", "-alias", "androiddebugkey",
         "-keypass", "android", "-keyalg", "RSA", "-keysize", "2048", "-validity", "365",
         "-dname", "CN=Android Debug,O=Android,C=US").redirectErrorStream(true).start();
     String kpOut = new String(kp.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -1412,6 +1421,83 @@ public final class ToolsTest {
     }
   }
 
+  private static byte[] signerCertificate(Path store, String alias) throws Exception {
+    return Apk.signer(store.toString(), "android", alias, "android").getCertificates().get(0).getEncoded();
+  }
+
+  private static Integer attrId(Path jar, String name) throws Exception {
+    for (com.android.ide.common.symbols.Symbol s : Resources.platformAttrs(jar.toString()).getSymbols().values()) {
+      if (s.getName().equals(name)) return s.getIntValue();
+    }
+    return null;
+  }
+
+  /** What a worker keeps of a file is used only for a file of the same content (#1743). */
+  private static void filesReplacedUnderTheWorker(Path tmp) throws Exception {
+    Path dir = Files.createDirectories(tmp.resolve("replaced"));
+    Path jar = stubAndroidJar(dir.resolve("android.jar"), "text", 0x0101014f);
+    check(Objects.equals(attrId(jar, "text"), 0x0101014f), "the attribute of android.jar");
+    stubAndroidJar(jar, "text", 0x01010150);
+    check(Objects.equals(attrId(jar, "text"), 0x01010150), "an attribute whose number changed at the same path");
+    stubAndroidJar(jar, "other", 0x01010151);
+    check(attrId(jar, "text") == null && Objects.equals(attrId(jar, "other"), 0x01010151), "another attribute at the same path");
+
+    // Every kind of key store that `KeyStore.getInstance(File, char[])` knows, one after the other at one path.
+    Path store = dir.resolve("debug.keystore");
+    List<byte[]> stores = new ArrayList<>();
+    List<byte[]> certificates = new ArrayList<>();
+    for (String type : List.of("PKCS12", "JKS", "JCEKS")) {
+      Files.deleteIfExists(store);
+      if (createDebugKeystore(store, type) == null) return;
+      byte[] expected = KeyStore.getInstance(store.toFile(), "android".toCharArray()).getCertificate("androiddebugkey").getEncoded();
+      check(Arrays.equals(signerCertificate(store, "androiddebugkey"), expected), "the key of a " + type + " key store at the same path");
+      stores.add(Files.readAllBytes(store));
+      certificates.add(expected);
+    }
+    Files.writeString(store, "no key store");
+    try {
+      signerCertificate(store, "androiddebugkey");
+      check(false, "a file that is no key store signs nothing");
+    } catch (java.io.IOException e) {
+      check(e.getMessage().contains(store.toString()) && e.getMessage().contains("PKCS12, JKS or JCEKS"), "the failure names the file and what it is not: " + e.getMessage());
+    }
+
+    // The file changes while requests read it. An alias in other letters is a request of its own to the worker, so each
+    // round has a new chance to keep a key under the name of the other file. Windows does not replace an open file.
+    if (System.getProperty("os.name").toLowerCase().contains("win")) return;
+    Files.write(store, stores.get(0));
+    java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    List<String> aliases = new ArrayList<>();
+    try {
+      Future<Integer> swaps = pool.submit(() -> {
+        int n = 0;
+        for (; !stop.get(); n++) {
+          Path next = Files.write(dir.resolve("next"), stores.get((n + 1) % 2));
+          Files.move(next, store, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+        return n;
+      });
+      for (int i = 0; i < 200; i++) {
+        char[] alias = "androiddebugkey".toCharArray();
+        for (int bit = 0; bit < 8; bit++) if ((i >> bit & 1) == 1) alias[bit] = Character.toUpperCase(alias[bit]);
+        aliases.add(new String(alias));
+        signerCertificate(store, aliases.get(i));
+      }
+      stop.set(true);
+      check(swaps.get(30, TimeUnit.SECONDS) > 0, "the key store was replaced meanwhile");
+    } finally {
+      stop.set(true);
+      pool.shutdownNow();
+    }
+    int wrong = 0;
+    for (int which = 0; which < 2; which++) {
+      Files.write(store, stores.get(which));
+      for (String alias : aliases) if (!Arrays.equals(signerCertificate(store, alias), certificates.get(which))) wrong++;
+    }
+    check(wrong == 0, wrong + " of " + 2 * aliases.size() + " requests got the key of the other key store");
+  }
+
   private static byte[] minimalClass(String internalName, String methodName, String methodDesc, String callOwner, String callName, String callDesc) {
     String superName = "java/lang/Object".equals(internalName) ? null : "java/lang/Object";
     org.objectweb.asm.ClassWriter w = new org.objectweb.asm.ClassWriter(0);
@@ -1931,6 +2017,8 @@ public final class ToolsTest {
     closed("bundleStreamSign", tmp);
     multiplexWorkerAndCaches(tmp);
     closed("multiplexWorkerAndCaches", tmp);
+    filesReplacedUnderTheWorker(tmp);
+    closed("filesReplacedUnderTheWorker", tmp);
     l8SplitAndParity(tmp);
     closed("l8SplitAndParity", tmp);
     bundleWorkerAndTempCleanup(tmp);
