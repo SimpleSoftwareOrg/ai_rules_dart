@@ -1369,8 +1369,10 @@ Keep the app target in the committed BUILD file and put only the `local_provisio
 Then run it:
 
 ```sh
-bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_ios_device -d <device id>
+bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_ios_device --bazel-arg=--ios_multi_cpus=arm64 -d <device id>
 ```
+
+`--ios_multi_cpus=arm64` makes it an app for a device. Without it `rules_apple` builds for the simulator, also from a target with a `provisioning_profile`, and the result does not install on an iPhone or iPad.
 
 Each iOS example ships a `device.example/` folder. Copy it to a git-ignored `device/` and set your bundle id.
 
