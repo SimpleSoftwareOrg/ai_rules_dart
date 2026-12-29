@@ -355,7 +355,7 @@ _app_module_embed_sources_test = analysistest.make(
     attrs = {
         "expected": attr.bool(),
         "expect_actions": attr.bool(default = True),
-        "track_widget_creation": attr.bool(default = False),
+        "tracks_modules": attr.bool(default = False),
     },
     config_settings = _DBG,
     extra_target_under_test_aspects = [_app_inspect_aspect],
@@ -366,7 +366,7 @@ _app_module_no_embed_sources_test = analysistest.make(
     attrs = {
         "expected": attr.bool(default = False),
         "expect_actions": attr.bool(default = True),
-        "track_widget_creation": attr.bool(default = False),
+        "tracks_modules": attr.bool(default = False),
     },
     config_settings = _DBG_NO_EMBED_SOURCES,
     extra_target_under_test_aspects = [_app_inspect_aspect],
@@ -377,7 +377,7 @@ _app_module_opt_test = analysistest.make(
     attrs = {
         "expected": attr.bool(default = False),
         "expect_actions": attr.bool(default = False),
-        "track_widget_creation": attr.bool(default = False),
+        "tracks_modules": attr.bool(default = False),
     },
     # The aspect alone, without the edge of a release application, which turns the modules off.
     config_settings = _OPT | {str(Label("//flutter/private/settings:debug_modules")): False},

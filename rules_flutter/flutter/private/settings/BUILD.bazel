@@ -45,6 +45,14 @@ bool_flag(
     visibility = ["//flutter:__subpackages__"],
 )
 
+# On for the `flutter_test` targets that set no `track_widget_creation`: the `select()` that the rule writes for them,
+# in the user's package.
+config_setting(
+    name = "tests_track_widget_creation",
+    flag_values = {"//flutter:test_track_widget_creation": "true"},
+    visibility = ["//visibility:public"],
+)
+
 config_setting(
     name = "plugins_from_model_on",
     flag_values = {":plugins_from_model": "true"},

@@ -409,13 +409,13 @@ _profile_attribute_opt_test = analysistest.make(_profile_attribute_impl, config_
 _native_asset_test = analysistest.make(_native_asset_impl, config_settings = _DBG)
 _defines_transition_test = analysistest.make(
     _defines_transition_impl,
-    attrs = {"track_widget_creation": attr.bool(default = True)},
+    attrs = {"tracks_modules": attr.bool(default = True)},
     config_settings = _DBG,
     extra_target_under_test_aspects = [_inspect_aspect],
 )
 _release_resets_deps_defines_test = analysistest.make(
     _release_resets_deps_defines_impl,
-    attrs = {"track_widget_creation": attr.bool(default = True)},
+    attrs = {"tracks_modules": attr.bool(default = True)},
     config_settings = _OPT,
     extra_target_under_test_aspects = [_inspect_aspect],
 )

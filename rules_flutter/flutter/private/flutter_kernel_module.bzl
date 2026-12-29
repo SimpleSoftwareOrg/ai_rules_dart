@@ -117,7 +117,8 @@ def module_deps_of(ctx):
     Returns:
       The list of Targets.
     """
-    return getattr(ctx.attr, "module_deps", None) or getattr(ctx.attr, "untracked_module_deps", None) or ctx.attr.deps
+    deps = getattr(ctx.attr, "module_deps", None) or getattr(ctx.attr, "untracked_module_deps", None) or ctx.attr.deps
+    return deps[0][ModuleEdgeInfo].deps if deps and ModuleEdgeInfo in deps[0] else deps
 
 # The debug build's constant registrant URI: `package:flutter/src/dart_plugin_registrant.dart` reads it,
 # and only a program with a registrant imports that library, so the SDK `flutter` module always carries it.
@@ -131,10 +132,22 @@ MODULAR_KERNEL_ATTRS = _DART_MODULAR_KERNEL_ATTRS | {
     ),
 }
 
-# The `track_widget_creation` value of `flutter_application` and `flutter_test`, as an aspect parameter: with True
-# every module of the closure compiles with `--track-widget-creation`.
+# Whether every module of the closure compiles with `--track-widget-creation`, as an aspect parameter: Bazel reads it
+# from the attribute of the same name of the rule, and takes no `select()` there. An attribute of its own, so that a
+# `flutter_test` that follows `//flutter:test_track_widget_creation` need not claim a `track_widget_creation`.
 TRACK_WIDGET_CREATION_FLAG = "--track-widget-creation"
-_TRACK_ATTR = {"track_widget_creation": attr.bool(doc = "Whether the target tracks widget creation.", default = False)}
+_TRACK_ATTR = {"tracks_modules": attr.bool(doc = "Whether the modules track widget creation.", default = False)}
+
+# The same attribute for the rules whose `track_widget_creation` says it (their initializers set it).
+TRACKS_MODULES_ATTR = attr.bool(
+    doc = "Set to `track_widget_creation` by the rule; leave it unset. The parameter of the module aspect.",
+    default = True,
+)
+
+ModuleEdgeInfo = provider(
+    doc = "What the module aspects say of a `flutter_test_deps` target: the dependencies it stands for.",
+    fields = {"deps": "list[Target]: its `deps`, with the providers of the aspect."},
+)
 _DEBUG_MODULES_ATTR = {
     "_debug_modules": attr.label(
         doc = "The private debug_modules setting: false on the edges of an application that compiles no module.",
@@ -1738,11 +1751,13 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
 
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The aspect of an application, a tracked `flutter_test` and a Linux integration test (it takes
-    # `track_widget_creation`) compiles modules where `debug_modules` is on: a profile or release application and
+    # `tracks_modules`) compiles modules where `debug_modules` is on: a profile or release application and
     # integration test turn it off and compile whole-program AOT, a test compiles modules in every mode. Its outputs carry an `.app_debug` stem so they never collide with the
     # `flutter_kernel_module_aspect` outputs for a library both reach in one configuration.
-    app = hasattr(ctx.attr, "track_widget_creation")
-    tracked = getattr(ctx.attr, "track_widget_creation", False)
+    app = hasattr(ctx.attr, "tracks_modules")
+    tracked = getattr(ctx.attr, "tracks_modules", False)
+    if ctx.rule.kind == "flutter_test_deps":
+        return [ModuleEdgeInfo(deps = ctx.rule.attr.deps)]
     embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
     if DartInfo not in target or (app and not ctx.attr._debug_modules[BuildSettingInfo].value):
         return _no_flutter_kernel_module()
@@ -1864,7 +1879,7 @@ def _module_aspect(extra_attrs):
     """Builds a module aspect over `deps`.
 
     Args:
-        extra_attrs: Attrs added to the aspect's own: the `track_widget_creation` parameter makes it the
+        extra_attrs: Attrs added to the aspect's own: the `tracks_modules` parameter makes it the
             `flutter_application` / `flutter_test` aspect, which registers modules where `debug_modules` is on.
 
     Returns:
@@ -2232,7 +2247,7 @@ def compile_flutter_modular_test_kernel(
         dep_kernels,
         ctx.label.name + ".flutter_entry.kmod",
         flutter_sdk_info.platform_kernel_dill,
-        [TRACK_WIDGET_CREATION_FLAG] if getattr(ctx.attr, "track_widget_creation", False) else [],
+        [TRACK_WIDGET_CREATION_FLAG] if ctx.attr.tracked else [],
         native_assets = native_assets,
         version_defines = version_defines,
         closure_root_files = direct_dep_root_files(dep_infos),

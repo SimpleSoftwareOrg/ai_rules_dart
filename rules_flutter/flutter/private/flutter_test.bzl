@@ -500,7 +500,7 @@ def _flutter_test_providers(ctx, sources, artifacts, runner, native_assets):
             project_dir = _project_dir(ctx),
             enable_impeller = ctx.attr.enable_impeller,
             defines = tuple(ctx.attr.defines),
-            track_widget_creation = ctx.attr.track_widget_creation,
+            track_widget_creation = ctx.attr.tracked,
             env = ctx.attr.env,
             env_inherit = tuple(getattr(ctx.attr, "env_inherit", [])),
             include_tags = tuple(ctx.attr.include_tags),
@@ -632,21 +632,27 @@ _TEST_ATTRS["deps"] = attr.label_list(
 _TEST_ATTRS["track_widget_creation"] = attr.bool(
     doc = "Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. " +
           "With True, the test shares its compiled modules with debug `flutter_application` targets (unless it " +
-          "sets `defines`), and widget error messages name where each widget was created. Default False. " +
-          "Not configurable: a `select()` here fails when the test is declared.",
-    default = False,
+          "sets `defines`), and widget error messages name where each widget was created. A test that sets " +
+          "neither True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is off " +
+          "by default. Not configurable: a `select()` here fails when the test is declared.",
+)
+_TEST_ATTRS["tracked"] = attr.bool(
+    doc = "Whether the test tracks widget creation: `track_widget_creation`, or what the flag says where it is " +
+          "unset. Set by the rule; leave it unset.",
+)
+_TEST_ATTRS["tracks_modules"] = attr.bool(
+    doc = "The parameter of the module aspect of `module_deps`, whose modules always track. Leave it unset.",
+    default = True,
 )
 _TEST_ATTRS["module_deps"] = attr.label_list(
-    doc = "Set to `deps` by the rule when `track_widget_creation` is True; leave it unset. The edge a tracked " +
+    doc = "Set to `deps` by the rule when the test tracks widget creation; leave it unset. The edge a tracked " +
           "test's modules compile on: a debug application's, so it shares every module with it.",
-    providers = [DartInfo],
     aspects = [flutter_app_kernel_module_aspect],
     cfg = test_modules_transition,
 )
 _TEST_ATTRS["untracked_module_deps"] = attr.label_list(
-    doc = "Set to `deps` by the rule when `track_widget_creation` is False; leave it unset. The edge the modules " +
-          "of such a test compile on.",
-    providers = [DartInfo],
+    doc = "Set to `deps` by the rule when the test does not track widget creation; leave it unset. The edge the " +
+          "modules of such a test compile on.",
     aspects = [flutter_kernel_module_aspect],
     # The test's own `defines` are the configuration of its modules, so every module compiles with them and the
     # test stays modular.
@@ -855,7 +861,17 @@ def track_widget_creation_problem(value):
             "modules compile tracked, so a configured value would build a test that is tracked only in part. Use " +
             "two flutter_test targets instead.") % type(value)
 
-def _flutter_test_initializer(name = None, deps = None, track_widget_creation = None, **_kwargs):
+def _flutter_test_deps_impl(_ctx):
+    return []
+
+flutter_test_deps = rule(
+    implementation = _flutter_test_deps_impl,
+    attrs = {"deps": attr.label_list(doc = "The `deps` of the test.")},
+    doc = "The `deps` of one `flutter_test`, where they hold a `select()`: a `select()` takes no other one inside, but " +
+          "it takes this target. The module aspects see through it.",
+)
+
+def _flutter_test_initializer(name = None, deps = None, module_deps = None, track_widget_creation = None, **_kwargs):
     problem = track_widget_creation_problem(track_widget_creation)
     if problem:
         fail("flutter_test %s: %s" % (name, problem))
@@ -863,9 +879,18 @@ def _flutter_test_initializer(name = None, deps = None, track_widget_creation = 
     # A tracked test compiles its modules on `module_deps`, `deps` on the edge of `test_modules_transition`; an
     # untracked one on `untracked_module_deps`, configured as `deps`. The other edge stays empty, so that only one
     # of the two module aspects visits the closure.
+    if track_widget_creation != None:
+        return {
+            "module_deps": deps if track_widget_creation else None,
+            "tracked": track_widget_creation,
+            "untracked_module_deps": None if track_widget_creation else deps,
+        }
+    edge = module_deps or deps or []
+    flag = Label("//flutter/private/settings:tests_track_widget_creation")
     return {
-        "module_deps": deps if track_widget_creation else None,
-        "untracked_module_deps": None if track_widget_creation else deps,
+        "module_deps": select({flag: edge, "//conditions:default": []}),
+        "tracked": select({flag: True, "//conditions:default": False}),
+        "untracked_module_deps": select({flag: [], "//conditions:default": edge}),
     }
 
 flutter_test = rule(

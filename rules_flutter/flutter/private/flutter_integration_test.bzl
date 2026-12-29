@@ -434,12 +434,17 @@ def flutter_integration_test_with_projects(
         # The GTK app runs under the hermetic Xvfb: a Linux target, so another
         # host skips the test rather than failing its analysis.
         kwargs["target_compatible_with"] = _with_linux_constraint(kwargs.get("target_compatible_with", []))
+
+        # `tracks_modules` is internal, set by the rule's initializer. Next to a copy of `kwargs` it stays out of the
+        # public API (`docs/public_api_test.py`).
+        rule_kwargs = {k: v for k, v in kwargs.items()}
         linux_integration_test_rule(
             name = name,
             package_name = resolved_package_name,
             deps = merged_deps,
             platform = platform,
-            **kwargs
+            tracks_modules = None,
+            **rule_kwargs
         )
     else:
         # No pinned headless Chrome elsewhere, so a wildcard build skips the test.

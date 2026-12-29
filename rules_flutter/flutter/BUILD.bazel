@@ -159,6 +159,23 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether a `flutter_test` that sets no `track_widget_creation` tracks widget creation, as stock `flutter test`
+# does; one that says True or False keeps what it says. On, the tests and a debug application share their compiled
+# modules, so building both compiles each module once:
+#
+#   common --@rules_flutter//flutter:test_track_widget_creation
+#
+# `package:flutter` is compiled once on each machine or cache then, as the compiled one that comes with these rules
+# does not track.
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+bool_flag(
+    name = "test_track_widget_creation",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # Whether the modules of a debug Android, iOS or macOS application compile for the
 # platform that builds, so that tests and the apps of every platform share them.
 # A library below the app whose `srcs` or `deps` are a `select()` on the platform

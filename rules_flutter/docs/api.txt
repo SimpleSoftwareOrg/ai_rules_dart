@@ -284,7 +284,7 @@
 @rules_flutter//flutter:defs.bzl flutter_test kwarg pubspec_srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg srcs LABEL_LIST default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test kwarg test_assets LABEL default=(none)
-@rules_flutter//flutter:defs.bzl flutter_test kwarg track_widget_creation BOOLEAN default=False
+@rules_flutter//flutter:defs.bzl flutter_test kwarg track_widget_creation BOOLEAN default=(none)
 @rules_flutter//flutter:defs.bzl flutter_test param **kwargs
 @rules_flutter//flutter:defs.bzl flutter_test param name mandatory
 @rules_flutter//flutter:defs.bzl flutter_test_assets attr asset_transformers LABEL_STRING_DICT default={}
@@ -1225,6 +1225,7 @@ flag @rules_flutter//flutter:swiftpm_swift_version_check string_flag default="wa
 flag @rules_flutter//flutter:test_assets label_flag default="//flutter/private:no_test_assets"
 flag @rules_flutter//flutter:test_snapshot bool_flag default=True
 flag @rules_flutter//flutter:test_snapshot_kind string_flag default="auto"
+flag @rules_flutter//flutter:test_track_widget_creation bool_flag default=False
 
 # Output groups (by hand): output_group <rule or macro> <group>
 output_group flutter_android_aar engine_maven

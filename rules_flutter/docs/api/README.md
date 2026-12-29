@@ -60,6 +60,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:test_assets` | `label_flag` | `"//flutter/private:no_test_assets"` | stable |
 | `@rules_flutter//flutter:test_snapshot` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:test_snapshot_kind` | `string_flag` | `"auto"` | stable |
+| `@rules_flutter//flutter:test_track_widget_creation` | `bool_flag` | `False` | stable |
 
 ## Symbols
 

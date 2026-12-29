@@ -75,6 +75,7 @@ load(
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "MODULAR_KERNEL_ATTRS",
+    "TRACKS_MODULES_ATTR",
     "compile_flutter_modular_app_kernel",
     "flutter_app_kernel_module_aspect",
     "flutter_closure_packages",
@@ -416,6 +417,7 @@ _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     aspects = [flutter_app_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
     cfg = debug_modules_transition,
 )
+_LINUX_INTEGRATION_TEST_ATTRS["tracks_modules"] = TRACKS_MODULES_ATTR
 _LINUX_INTEGRATION_TEST_ATTRS["dart_defines"] = attr.label(
     doc = DART_DEFINES_DOC,
     providers = [DartDefinesInfo],
@@ -486,8 +488,12 @@ _profile_transition = transition(
     outputs = [_COMPILATION_MODE, _PROFILE],
 )
 
+def _linux_integration_test_initializer(track_widget_creation = None, **_kwargs):
+    return {"tracks_modules": True if track_widget_creation == None else track_widget_creation}
+
 _flutter_linux_integration_test = rule(
     implementation = _flutter_linux_integration_test_impl,
+    initializer = _linux_integration_test_initializer,
     attrs = _LINUX_INTEGRATION_TEST_ATTRS,
     cfg = _profile_transition,
     fragments = ["cpp"],

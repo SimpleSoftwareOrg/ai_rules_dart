@@ -1,8 +1,8 @@
-"""`flutter_test(track_widget_creation)` takes a plain bool only (#1309)."""
+"""`flutter_test(track_widget_creation)` takes a plain bool only (#1309); unset, the test follows the flag (#1306)."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:defs.bzl", "flutter_test", "flutter_test_group")
-load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "ModuleEdgeInfo")
 load("//flutter/private:flutter_test.bzl", "track_widget_creation_problem")
 
 visibility(["//flutter/tests/..."])
@@ -30,30 +30,44 @@ _plain_values_test = unittest.make(_plain_values_impl)
 _select_test = unittest.make(_select_impl)
 
 _EdgesInfo = provider(
-    doc = "How many modules the aspects of each dependency edge of a test compile.",
-    fields = ["modules"],
+    doc = "How many modules the aspects of each dependency edge of a test compile, and whether the test tracks.",
+    fields = ["modules", "tracked"],
 )
 
 def _edges_impl(_target, ctx):
-    return [_EdgesInfo(modules = {
-        edge: len([d for d in getattr(ctx.rule.attr, edge) if FlutterKernelModuleInfo in d])
-        for edge in ["deps", "module_deps", "untracked_module_deps"]
-    })]
+    modules = {}
+    for edge in ["deps", "module_deps", "untracked_module_deps"]:
+        deps = getattr(ctx.rule.attr, edge)
+        if deps and ModuleEdgeInfo in deps[0]:
+            deps = deps[0][ModuleEdgeInfo].deps
+        modules[edge] = len([d for d in deps if FlutterKernelModuleInfo in d])
+    return [_EdgesInfo(modules = modules, tracked = ctx.rule.attr.tracked)]
 
 _edges_aspect = aspect(implementation = _edges_impl)
 
 def _one_edge_impl(ctx):
     """One edge of a test compiles modules; two would analyse every module of the closure twice."""
     env = analysistest.begin(ctx)
-    modules = analysistest.target_under_test(env)[_EdgesInfo].modules
-    asserts.equals(env, [ctx.attr.edge], [edge for edge, count in modules.items() if count], "the edges that compile modules")
+    info = analysistest.target_under_test(env)[_EdgesInfo]
+    asserts.equals(env, {ctx.attr.edge: 2}, {edge: count for edge, count in info.modules.items() if count}, "the modules by edge")
+    tracked = ctx.attr.edge == "module_deps"
+    asserts.equals(env, tracked, info.tracked, "whether the test tracks")
+    entry = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernel" and "--closure-file" in a.argv]
+    asserts.true(env, len(entry) > 0, "the entry module compiles")
+    for action in entry:
+        asserts.equals(env, tracked, "--track-widget-creation" in action.argv, "whether the entry module tracks")
     return analysistest.end(env)
 
-_one_edge_test = analysistest.make(
-    _one_edge_impl,
-    attrs = {"edge": attr.string(mandatory = True)},
-    extra_target_under_test_aspects = [_edges_aspect],
-)
+def _make_one_edge_test(flag):
+    return analysistest.make(
+        _one_edge_impl,
+        attrs = {"edge": attr.string(mandatory = True)},
+        config_settings = {str(Label("//flutter:test_track_widget_creation")): flag},
+        extra_target_under_test_aspects = [_edges_aspect],
+    )
+
+_one_edge_off_test = _make_one_edge_test(False)
+_one_edge_on_test = _make_one_edge_test(True)
 
 def _named_modules(action, content):
     """The outlines a module compile reads by the lines of its closure file, as the module compiler resolves them."""
@@ -104,25 +118,37 @@ def track_widget_creation_test_suite(name):
         outs = [main_file],
         cmd = "echo 'void main() {}' > $@",
     )
-    for tracked, edge in [(True, "module_deps"), (False, "untracked_module_deps")]:
-        subject = "%s_%s_subject" % (name, edge)
+    deps = [
+        "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
+        "//flutter/tests/shared_test_part_fixture/small63",
+    ]
+    configured = deps[:1] + select({"//conditions:default": deps[1:]})
+
+    # What a test says, its `deps`, and the edge its modules compile on with the flag off and on.
+    for says, tracked, test_deps, off, on in [
+        ("module_deps", True, deps, "module_deps", "module_deps"),
+        ("untracked_module_deps", False, deps, "untracked_module_deps", "untracked_module_deps"),
+        ("nothing", None, deps, "untracked_module_deps", "module_deps"),
+        ("nothing_select", None, configured, "untracked_module_deps", "module_deps"),
+        ("true_select", True, configured, "module_deps", "module_deps"),
+        ("false_select", False, configured, "untracked_module_deps", "untracked_module_deps"),
+    ]:
+        subject = "%s_%s_subject" % (name, says)
         flutter_test(
             name = subject,
             main = main_file,
             package_name = "track_widget_creation_subject",
             tags = ["manual", "no-dart-analyze", "no-dart-format"],
             track_widget_creation = tracked,
-            deps = [
-                "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
-                "//flutter/tests/shared_test_part_fixture/small63",
-            ],
+            deps = test_deps,
         )
-        _one_edge_test(
-            name = "%s_%s" % (name, edge),
-            edge = edge,
-            target_under_test = ":" + subject,
-        )
-        tests.append(":%s_%s" % (name, edge))
+        for flag, test, edge in [("off", _one_edge_off_test, off), ("on", _one_edge_on_test, on)]:
+            test(
+                name = "%s_%s_%s" % (name, says, flag),
+                edge = edge,
+                target_under_test = ":" + subject,
+            )
+            tests.append(":%s_%s_%s" % (name, says, flag))
     flutter_test(
         name = name + "_member",
         main = name + "_member.dart",

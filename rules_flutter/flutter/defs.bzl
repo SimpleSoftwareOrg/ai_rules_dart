@@ -74,7 +74,7 @@ load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values =
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
 load("//flutter/private:flutter_symbols_archive.bzl", _flutter_symbols_archive = "flutter_symbols_archive")
-load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test")
+load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test", _flutter_test_deps = "flutter_test_deps")
 load("//flutter/private:flutter_test_assets.bzl", "project_test_assets", _flutter_test_assets = "flutter_test_assets")
 load("//flutter/private:flutter_test_group.bzl", _flutter_group_test = "flutter_group_test", _same_package_rule_name = "same_package_rule_name")
 
@@ -237,18 +237,31 @@ def flutter_test(name, **kwargs):
     project_test_data(kwargs, PROJECTS)
     project_pub_packages(kwargs)
     project_test_assets(name, kwargs, PROJECTS)
-    for internal in ("module_deps", "untracked_module_deps"):
+    for internal in ("module_deps", "tracked", "tracks_modules", "untracked_module_deps"):
         if internal in kwargs:
             fail("%s: `%s` is internal and cannot be set" % (name, internal))
 
-    # Both are internal: the rule's initializer sets one of them. Naming them next to a copy of `kwargs` keeps them
-    # out of the public API (`docs/public_api_test.py` excludes such keywords).
+    # They are internal: the rule's initializer sets them. Naming them next to a copy of `kwargs` keeps them out of
+    # the public API (`docs/public_api_test.py` excludes such keywords).
     rule_kwargs = {k: v for k, v in kwargs.items()}
     if "dart_test_yaml_file" not in rule_kwargs:
         dart_test_yaml_file = project_dart_test_yaml(kwargs)
         if dart_test_yaml_file:
             rule_kwargs["dart_test_yaml_file"] = dart_test_yaml_file
-    _flutter_test(name = name, module_deps = None, untracked_module_deps = None, **rule_kwargs)
+
+    # A test that follows the flag has its `deps` in a `select()` on it, and theirs may be one already.
+    edge = None
+    if type(kwargs.get("deps")) == "select" and kwargs.get("track_widget_creation") == None:
+        edge = [":_%s_module_deps" % name]
+        _flutter_test_deps(
+            name = "_%s_module_deps" % name,
+            testonly = True,
+            tags = ["manual"],
+            target_compatible_with = kwargs.get("target_compatible_with"),
+            visibility = ["//visibility:private"],
+            deps = kwargs["deps"],
+        )
+    _flutter_test(name = name, module_deps = edge, tracked = None, tracks_modules = None, untracked_module_deps = None, **rule_kwargs)
 
 def flutter_test_group(name, **kwargs):
     """Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.
