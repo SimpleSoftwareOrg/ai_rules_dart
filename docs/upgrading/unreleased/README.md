@@ -31,6 +31,7 @@ buildozer 'rename old_name new_name' //...:%dart_library
 ````
 
 - Write links as whole addresses: the text moves to another folder.
+- Keep the name of a file that a release has until the entry is on the page: under a new name it counts as new.
 - A change in both modules has a file in each folder, because the modules release apart. Each says what changes
   for the users of that module.
 - `python3 -I .github/upgrade_entries.py check` checks the form; the commit hook runs it.

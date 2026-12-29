@@ -6,8 +6,8 @@ upgrade_entries.py check
     itself has an unreleased entry. The form is in docs/upgrading/unreleased/README.md.
 upgrade_entries.py move MODULE VERSION
     After the release MODULE-vVERSION: moves the entries that the release has to the top of the
-    page's breaking changes, sorted by file name. Entries that landed after its tag stay. A second
-    run finds nothing to move.
+    page's breaking changes, sorted by file name. Entries that landed after its tag stay, also
+    under a name that the release had. A second run finds nothing to move.
 
 Run it from the repository root (RELEASING.md, "Upgrade entries").
 """
@@ -35,6 +35,8 @@ def problems_of(path):
         problems.append("must start with its title: ### <what changed>")
     elif re.search(r"^unreleased\b|^(rules_\w+ )?\d+\.\d|\(rules_\w+\)$", title[1], re.I):
         problems.append("the title names a module or a version: the folder and the release do that")
+    if re.search(r"\]\((?!https?://|#)", text):
+        problems.append("a link is not a whole address (https://...): the text moves to another folder")
     missing = [part for part in PARTS if f"\n{part}" not in text]
     return problems + [f"has no paragraph that starts with {part}" for part in missing]
 
@@ -54,15 +56,25 @@ def check():
     return problems
 
 
+def git(*args):
+    """The names that git prints with -z."""
+    run = subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE)
+    return {name.strip("\n") for name in run.stdout.decode().split("\0")} - {""}
+
+
 def move(module, version):
     """Moves the entries of the release; returns their files."""
     if module not in MODULES or not re.fullmatch(r"\d+\.\d+\.\d+", version):
         sys.exit("usage: upgrade_entries.py move rules_dart|rules_flutter 1.2.3")
     tag = f"refs/tags/{module}-v{version}"
     folder = f"{UNRELEASED.as_posix()}/{module}/"
-    command = ["git", "ls-tree", "-r", "-z", "--name-only", tag, "--", folder]
-    released = subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout.decode()
-    files = [f for f in map(pathlib.Path, sorted(filter(None, released.split("\0")))) if f.is_file()]
+    released = git("ls-tree", "-r", "-z", "--name-only", tag, "--", folder)
+    if subprocess.run(["git", "merge-base", "--is-ancestor", tag, "HEAD"]).returncode:
+        sys.exit(f"HEAD does not come after {tag}, or this clone lacks the history: git fetch --unshallow --tags")
+    # Each merge as one change of main, so that a shallow clone does as long as it reaches the tag.
+    added = ["log", "-m", "--first-parent", "--no-renames", "--diff-filter=A", "--name-only", "-z", "--format="]
+    again = git(*added, f"{tag}..HEAD", "--", folder)
+    files = [f for f in map(pathlib.Path, sorted(released - again)) if f.is_file()]
     entries = ""
     for file in files:
         title, rest = file.read_text(encoding="utf-8").strip().removeprefix("### ").split("\n", 1)
