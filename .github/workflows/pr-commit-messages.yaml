@@ -1,6 +1,6 @@
 # Checks the commits of a pull request against the commit policy in AGENTS.md (conventional
 # subject, `Changelog:` trailer rules) before it merges, that none adds a large file
-# (.github/large_blobs.sh), that each breaking one has an entry in docs/upgrading.md
+# (.github/large_blobs.sh), that each breaking one has an upgrade entry
 # (.github/upgrade_entry.sh), and that no public API line goes away since the last release
 # without a breaking mark (docs/api_release_check.py); a required check of main. The push
 # checks (dart-commit-messages.yaml, flutter-commit-messages.yaml) stay as the record on main.

@@ -65,8 +65,8 @@ def move(module, version):
     files = [f for f in map(pathlib.Path, sorted(filter(None, released.split("\0")))) if f.is_file()]
     entries = ""
     for file in files:
-        text = file.read_text(encoding="utf-8").strip()
-        entries += text.replace("### ", f"### {module} {version}: ", 1) + "\n\n"
+        title, rest = file.read_text(encoding="utf-8").strip().removeprefix("### ").split("\n", 1)
+        entries += f"### {version}: {title} ({module})\n{rest}\n\n"
     page = PAGE.read_text(encoding="utf-8")
     PAGE.write_text(page.replace(TOP, TOP + entries), encoding="utf-8", newline="\n")
     for file in files:

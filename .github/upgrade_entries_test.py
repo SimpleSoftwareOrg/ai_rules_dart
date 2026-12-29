@@ -11,7 +11,7 @@ SCRIPT = pathlib.Path(__file__).resolve().with_name("upgrade_entries.py")
 # A commit hook sets GIT_DIR and others, and git would then act on the real repository.
 ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 ENTRY = "### {}\n\n**Who is affected:** all.\n\n**Before / after:** a, b.\n\n**What to do:** nothing.\n"
-PAGE = "# Upgrading\n\n## Breaking changes\n\n### rules_dart 1.0.0: Old\n\nText.\n"
+PAGE = "# Upgrading\n\n## Breaking changes\n\n### 1.0.0: Old (rules_dart)\n\nText.\n"
 
 
 class UpgradeEntries(unittest.TestCase):
@@ -56,7 +56,7 @@ class UpgradeEntries(unittest.TestCase):
             ("rules_dart/a.txt", good, "must be <module>/<short-name>.md"),
             ("rules_dart/a.md", "\n" + good, "must start with its title"),
             ("rules_dart/a.md", ENTRY.format("Unreleased: A"), "names a module or a version"),
-            ("rules_dart/a.md", ENTRY.format("rules_dart 1.2.0: A"), "names a module or a version"),
+            ("rules_dart/a.md", ENTRY.format("1.2.0: A"), "names a module or a version"),
             ("rules_dart/a.md", ENTRY.format("A (rules_dart)"), "names a module or a version"),
             ("rules_dart/a.md", good.replace("**Who", "Who"), "starts with **Who"),
             ("rules_dart/a.md", good.replace("**Before", "Before"), "starts with **Before"),
@@ -89,8 +89,8 @@ class UpgradeEntries(unittest.TestCase):
         code, out = self.run_script("move", "rules_dart", "1.2.0")
         folder = "docs/upgrading/unreleased/rules_dart"
         self.assertEqual((code, out), (0, f"moved {folder}/a.md\nmoved {folder}/b.md\n"))
-        first = ENTRY.format("rules_dart 1.2.0: A, corrected")
-        second = ENTRY.format("rules_dart 1.2.0: B")
+        first = ENTRY.format("1.2.0: A, corrected (rules_dart)")
+        second = ENTRY.format("1.2.0: B (rules_dart)")
         top = "## Breaking changes\n\n"
         want = PAGE.replace(top, f"{top}{first}\n{second}\n")
         self.assertEqual(self.page.read_text(encoding="utf-8"), want)

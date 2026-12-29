@@ -2,7 +2,7 @@
 
 The folders `rules_dart` and `rules_flutter` beside this file hold one file for each breaking change that has no
 release yet. After the release of a module, its entries move to the top of the breaking changes in
-[docs/upgrading.md](../../upgrading.md), with the version in their titles.
+[docs/upgrading.md](../../upgrading.md), with the version and the module in their titles.
 
 A commit marked breaking (`!` in its subject, see `AGENTS.md`) must add its entry in the same commit: the
 `PR commit messages` check fails a pull request with one that does not (`.github/upgrade_entry.sh`). Any other

@@ -190,7 +190,7 @@ def last(lines, code):
 def messages(check):
     span = (check.base, "HEAD")
     check.expect("large files", ["bash", ".github/large_blobs.sh", *span], "take the file out of the commit that adds it")
-    check.expect("upgrade entry", ["bash", ".github/upgrade_entry.sh", *span], "add the entry to docs/upgrading.md in the same commit", pick=r"^([0-9a-f]{12} .*)")
+    check.expect("upgrade entry", ["bash", ".github/upgrade_entry.sh", *span], "add the entry to docs/upgrading/unreleased in the same commit", pick=r"^([0-9a-f]{12} .*)")
     if git("rev-parse", "--is-shallow-repository") == "true":
         check.left.append("API lines gone since the last release: this clone lacks the history (`git fetch --unshallow --tags`)")
     else:
