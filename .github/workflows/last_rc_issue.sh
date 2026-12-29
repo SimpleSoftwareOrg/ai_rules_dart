@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Opens, comments on, or closes the `last_rc` tracking issue for one workflow
-# (`Dart CI` or `Flutter CI`) based on the `last_rc*` jobs of a completed run:
-#   - any red `last_rc*` job (failure or timed_out): opens one issue with label `last_rc`,
-#     or comments on the open issue of that title;
-#   - zero red `last_rc*` jobs and at least one green `last_rc*` job: closes any open
-#     issue of that title with a comment;
-#   - all `last_rc*` jobs skipped (e.g. no RC > newest release): leaves issues untouched.
+# Opens, comments on, or closes the tracking issues of the early-warning jobs of one workflow
+# (`Dart CI` or `Flutter CI`) based on a completed run: one issue for its `last_rc*` jobs, label
+# `last_rc`, and one for its jobs with Bazel's strict flags, label `strict-flags`. For each of the two:
+#   - any red job (failure or timed_out): opens one issue with the label, or comments on the open
+#     issue of that title;
+#   - zero red jobs and at least one green one: closes any open issue of that title with a comment;
+#   - all of them skipped (e.g. no RC > newest release): leaves issues untouched.
 #
 #   last_rc_issue.sh --run <id>
 #
@@ -24,9 +24,6 @@ if [ "${1:-}" != --run ] || [ -z "${2:-}" ]; then
 fi
 run="$2"
 [[ "$run" =~ ^[0-9]+$ ]] || { echo "last_rc_issue: not a run id: $run" >&2; exit 2; }
-
-label=last_rc
-title="Bazel last_rc failed ($WORKFLOW)"
 
 read -r sha ended < <(gh api "repos/$REPO/actions/runs/$run" --jq '"\(.head_sha) \(.conclusion)"')
 main_sha="$(gh api "repos/$REPO/branches/main" --jq .commit.sha)"
@@ -50,46 +47,47 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100&filter=latest" \
-  --jq '.jobs[] | select(.name | test("^(last_rc|Bazel last_rc)")) | {name: .name, conclusion: .conclusion, url: .html_url}' \
-  | jq -s . >"$tmp/jobs"
+  --jq '.jobs[] | {name: .name, conclusion: .conclusion, url: .html_url}' | jq -s . >"$tmp/all"
 
-jq '[.[] | select(.conclusion == "failure" or .conclusion == "timed_out")]' "$tmp/jobs" >"$tmp/red"
-jq '[.[] | select(.conclusion == "success")]' "$tmp/jobs" >"$tmp/green"
+# follow <label> <what it is called in texts> <the names of its jobs, a regular expression>
+follow() {
+  local label="$1" what="$2" jobs="$3" title="Bazel $2 failed ($WORKFLOW)" red_count green_count open_number
+  jq --arg jobs "$jobs" '[.[] | select((.name | test($jobs)) and (.conclusion == "failure" or .conclusion == "timed_out"))]' "$tmp/all" >"$tmp/red"
+  red_count="$(jq length "$tmp/red")"
+  green_count="$(jq --arg jobs "$jobs" '[.[] | select((.name | test($jobs)) and .conclusion == "success")] | length' "$tmp/all")"
 
-red_count="$(jq length "$tmp/red")"
-green_count="$(jq length "$tmp/green")"
+  gh issue list --repo "$REPO" --label "$label" --state open --limit 100 --json number,title,author \
+    --jq '[.[] | select(.author.login == "app/github-actions")]' >"$tmp/open"
+  open_number="$(jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty' "$tmp/open")"
 
-gh issue list --repo "$REPO" --label "$label" --state open --limit 100 --json number,title,author \
-  --jq '[.[] | select(.author.login == "app/github-actions")]' >"$tmp/open"
-open_number="$(jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty' "$tmp/open")"
-
-if [ "$red_count" -gt 0 ]; then
-  gh label create "$label" --repo "$REPO" --force --color D93F0B \
-    --description "Nightly Bazel last_rc job failed" >/dev/null
-  {
-    echo "The \`last_rc\` check of $WORKFLOW failed on \`${sha:0:9}\` in $RUN_URL:"
-    echo
-    jq -r '.[] | "- [\(.name | gsub("[\\[\\]`]"; ""))](\(.url | gsub("[()\\s]"; ""))) (\(.conclusion))"' "$tmp/red"
-    echo
-    echo "This check is non-blocking (\`continue-on-error: true\`): pull requests and releases never wait for it."
-  } >"$tmp/body"
-  if [ -n "$open_number" ]; then
-    gh issue comment "$open_number" --repo "$REPO" --body-file "$tmp/body" >/dev/null
-    echo "last_rc_issue: commented on #$open_number ($red_count failed)"
-  else
-    gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file "$tmp/body" >/dev/null
-    echo "last_rc_issue: opened '$title' ($red_count failed)"
-  fi
-elif [ "$green_count" -gt 0 ]; then
-  if [ -n "$open_number" ]; then
+  if [ "$red_count" -gt 0 ]; then
+    gh label create "$label" --repo "$REPO" --force --color D93F0B \
+      --description "Nightly Bazel $what job failed" >/dev/null
     {
-      echo "All \`last_rc\` jobs of $WORKFLOW passed ($green_count green) on \`${sha:0:9}\` in $RUN_URL. Closing."
-    } >"$tmp/close_body"
-    gh issue close "$open_number" --repo "$REPO" --comment "$(cat "$tmp/close_body")" >/dev/null
-    echo "last_rc_issue: closed #$open_number ($green_count passed)"
+      echo "The \`$what\` check of $WORKFLOW failed on \`${sha:0:9}\` in $RUN_URL:"
+      echo
+      jq -r '.[] | "- [\(.name | gsub("[\\[\\]`]"; ""))](\(.url | gsub("[()\\s]"; ""))) (\(.conclusion))"' "$tmp/red"
+      echo
+      echo "This check is non-blocking (\`continue-on-error: true\`): pull requests and releases never wait for it."
+    } >"$tmp/body"
+    if [ -n "$open_number" ]; then
+      gh issue comment "$open_number" --repo "$REPO" --body-file "$tmp/body" >/dev/null
+      echo "last_rc_issue: commented on #$open_number ($red_count failed)"
+    else
+      gh issue create --repo "$REPO" --title "$title" --label "$label" --body-file "$tmp/body" >/dev/null
+      echo "last_rc_issue: opened '$title' ($red_count failed)"
+    fi
+  elif [ "$green_count" -gt 0 ]; then
+    if [ -n "$open_number" ]; then
+      gh issue close "$open_number" --repo "$REPO" >/dev/null \
+        --comment "All \`$what\` jobs of $WORKFLOW passed ($green_count green) on \`${sha:0:9}\` in $RUN_URL. Closing."
+      echo "last_rc_issue: closed #$open_number ($green_count passed)"
+    else
+      echo "last_rc_issue: $what: all green ($green_count passed) and no open issue"
+    fi
   else
-    echo "last_rc_issue: all green ($green_count passed) and no open issue"
+    echo "last_rc_issue: no $what jobs ran (all skipped); nothing to do"
   fi
-else
-  echo "last_rc_issue: no last_rc jobs ran (all skipped); nothing to do"
-fi
+}
+follow last_rc last_rc "^(last_rc|Bazel last_rc)"
+follow strict-flags "strict flags" "^(strict [(]part|Bazel strict flags)"

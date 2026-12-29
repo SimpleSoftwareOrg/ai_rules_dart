@@ -51,7 +51,7 @@ jobs:
       actions: write # dispatch and rerun the CI and Full workflows
       checks: read # a failed job's annotations
       contents: write # the temporary tag
-      issues: read # those of the real-app gate
+      issues: read # those of the real-app gate and of our other automation
     runs-on: ubuntu-latest
     concurrency:
       # The release gate's own group: it comes later in the same run, and no job that either waits for needs it.
@@ -79,6 +79,12 @@ jobs:
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a version: $VERSION"; exit 1; }
           ! git rev-parse -q --verify "refs/tags/rules_flutter-$VERSION" || { echo "::error::the tag rules_flutter-$VERSION exists"; exit 1; }
           echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+      - name: Name the open issues of our own automation
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash .github/workflows/release_list_issues.sh
       - name: No real app is red
         working-directory: .
         env:
