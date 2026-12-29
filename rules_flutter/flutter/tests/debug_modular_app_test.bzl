@@ -25,7 +25,9 @@
 - a `flutter_test` with a source its library lists too fails the same way, and so does one reaching two libraries
   that list one file when neither depends on the other; when one depends on the other, the test analyses;
 - a package at two roots fails at analysis, naming the package, both roots and a target that brings in each: across
-  two branches, each consistent alone, the program finds it; under one library that takes both halves, the library.
+  two branches, each consistent alone, the program finds it; under one library that takes both halves, the library;
+- an app that reaches one library in two compilation modes fails, naming the uppermost such library, both folders and
+  the ways to it.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -547,6 +549,47 @@ def _main_in_lib_cases(name):
     )
     return [name + "_main_in_lib" + suffix for suffix in ["", "_flutter_test", "_release", "_indirect", "_shared_src"]]
 
+def _two_builds_cases(name):
+    """An app that reaches one library in two compilation modes is refused, and the message names both builds.
+
+    Its defines make it fix each module up for itself (`flavour_module_kernels`), under the label's one name.
+
+    Args:
+        name: The test_suite name.
+
+    Returns:
+        The test names.
+    """
+    fixture = "//flutter/tests/module_branches_fixture:"
+    for app, deps in {
+        "one": ["over_opt"],
+        "two": ["generated_alike", "over_opt"],
+        # The library that is built twice has another one below it.
+        "above": ["over_generated", "rebuilt_opt_over_generated"],
+        "under": ["over_generated", "over_opt"],
+    }.items():
+        flutter_application(name = "_two_builds_%s_app" % app, **(_APP | {"deps": [fixture + d for d in deps], "defines": ["A=1"], "testonly": True}))
+    _shared_src_test(name = name + "_one_other_build", target_under_test = ":_two_builds_one_app")
+    tests = [name + "_one_other_build"]
+    label = "@@//flutter/tests/module_branches_fixture:"
+    for app, (library, ways) in {
+        "two": ("generated_alike", ["@@//flutter/tests:_two_builds_two_app", label + "over_opt"]),
+        "above": ("over_generated", ["@@//flutter/tests:_two_builds_above_app"]),
+        "under": ("generated_alike", [label + "over_generated", label + "over_opt"]),
+    }.items():
+        tests.append("%s_two_builds_%s" % (name, app))
+        _main_in_lib_refused_test(
+            name = tests[-1],
+            target_under_test = ":_two_builds_%s_app" % app,
+            messages = [
+                ":_two_builds_%s_app: this debug app has two builds of %s%s, and a program can hold one:" % (app, label, library),
+                "k8-opt",
+                "k8-fastbuild",
+                "These lead to it, directly or through a rule that hands it on: %s." % ", ".join(ways),
+            ],
+        )
+    return tests
+
 def _shared_src_test_impl(ctx):
     """A `flutter_test` whose libraries list one file, one depending on the other, analyses and links once."""
     env = analysistest.begin(ctx)
@@ -1000,7 +1043,7 @@ def debug_modular_app_test_suite(name):
         target_under_test = ":_modular_app_widget_tracking",
         expected = ["-DGLOBAL=1", "--track-widget-creation"],
     )
-    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
+    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_builds_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
         name + "_widget_tracking",
         name + "_plain_untracked",
         name + "_release_tracking",
