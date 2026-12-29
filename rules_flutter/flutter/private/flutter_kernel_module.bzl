@@ -57,6 +57,7 @@ load(
     "app_main_package_uri",
     "app_scheme_location",
     "app_scheme_rel_path",
+    "fail_conflicting_inputs",
     "package_lib_prefix",
     "synthesize_app_package",
 )
@@ -279,7 +280,7 @@ def _note_module_input(ctx, seen, f):
         seen[rel] = f
         return
     if not prev.is_source and not f.is_source:
-        fail("%s: conflicting generated inputs at %s: %s and %s" % (ctx.label, rel, prev.path, f.path))
+        fail_conflicting_inputs(ctx, rel, prev, f)
     if prev.is_source and not f.is_source:
         seen[rel] = f
 
