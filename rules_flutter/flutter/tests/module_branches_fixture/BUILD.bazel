@@ -1,5 +1,7 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_dart//dart:defs.bzl", "dart_library", "dart_package_member", "dart_source_set")
+load("//flutter:defs.bzl", "flutter_library")
+load(":stands_for.bzl", "stands_for")
 
 package(
     default_testonly = True,
@@ -82,6 +84,32 @@ dart_library(
     srcs = ["lib/common.dart"],
     tags = ["manual"],
     deps = [":impl"],
+)
+
+stands_for(
+    name = "library",
+    library = ":deps",
+    tags = ["manual"],
+)
+
+# A part is always in `deps` too, and is followed there.
+flutter_library(
+    name = "part",
+    package_name = "part",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+flutter_library(
+    name = "package_part",
+    package_name = "part",
+    srcs = [],
+    package_part = ":part",
+    tags = ["manual"],
+    deps = [":part"],
 )
 
 dart_library(

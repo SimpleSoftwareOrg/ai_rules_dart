@@ -27,6 +27,8 @@ _REFUSED = {
     "through_alias": ["%s:through_alias " % _FIXTURE, "%s/host:impl" % _FIXTURE],
     # The library that has the `select()`, not the one the app names.
     "far_below": ["%s:deps " % _FIXTURE],
+    "library": ["%s:deps " % _FIXTURE],
+    "package_part": ["%s:part " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
     "two_below": ["%s:deps " % _FIXTURE],
     "package_name": ["%s:package_name " % _FIXTURE, "for_android", "for_others"],
     "language_version": ["%s:language_version " % _FIXTURE, "3.10", "3.11"],
@@ -85,6 +87,13 @@ _PASSES_ATTRS = {
     "warns_of": attr.string(doc = "What the one warning names; none is expected without it."),
 }
 _shared_test = analysistest.make(_passes_test_impl, attrs = _PASSES_ATTRS, config_settings = _ANDROID)
+
+# A phone of a CPU that no machine builds on: `TARGET_CPU` of an arm64 phone is that of an arm64 Mac.
+_shared_arm_test = analysistest.make(
+    _passes_test_impl,
+    attrs = _PASSES_ATTRS,
+    config_settings = {_PLATFORMS: [Label("//flutter/platforms:android_arm")]},
+)
 _own_platform_test = analysistest.make(_passes_test_impl, attrs = _PASSES_ATTRS, config_settings = _ANDROID | {_SHARE: False})
 _own_mode_test = analysistest.make(
     _passes_test_impl,
@@ -134,7 +143,6 @@ def module_branches_test_suite(name):
     for library, warns_of in {
         "generated": "%s:content generates Dart code" % _FIXTURE,
         "generated_alike": "",
-        "make_variable": "%s:cpu generates Dart code" % _FIXTURE,
         "order": "",
         "resources": "",
     }.items():
@@ -144,6 +152,13 @@ def module_branches_test_suite(name):
             warns_of = warns_of,
         )
         add("module_branches_%s_test" % library)
+
+    _shared_arm_test(
+        name = "module_branches_make_variable_test",
+        target_under_test = ":_module_branches_make_variable",
+        warns_of = "%s:cpu generates Dart code" % _FIXTURE,
+    )
+    add("module_branches_make_variable_test")
 
     # From the Android branch, not only without an error.
     _own_platform_test(

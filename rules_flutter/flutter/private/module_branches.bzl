@@ -35,7 +35,7 @@ _BranchInfo = provider(
 )
 
 # The libraries a compile follows, and what leads to a rule that generates a source.
-_LIBRARY_EDGES = ["deps", "library", "package_part", "members", "srcs_dir"]
+_LIBRARY_EDGES = ["deps", "library", "members", "srcs_dir"]
 _SOURCE_EDGES = ["srcs"]
 
 # Attributes of a generator that say nothing of what it writes.
@@ -177,8 +177,8 @@ def check_module_branches(ctx, warn = print):
             named = [sorted([f.short_path for f in side.files.to_list()]) for side in pair]
         if named[0] == named[1]:
             named = [[side.identity] for side in pair]
-        fail(("%s: the debug modules of this app are compiled for the machine that builds, and there %s is another " +
-              "library than for the app, by a `select()`:\n%s\n%s") % (ctx.label, pair[0].label, _only(*named), _WAY_OUT))
+        fail(("%s: the debug modules of this app are compiled for the machine that builds, in `fastbuild`, and there " +
+              "%s is another library than for the app, by a `select()`:\n%s\n%s") % (ctx.label, pair[0].label, _only(*named), _WAY_OUT))
     pair = _differing(pairs, "generated")
     if pair:
         warn(("WARNING: %s: %s generates Dart code and is told other things for the app's platform than for the " +
