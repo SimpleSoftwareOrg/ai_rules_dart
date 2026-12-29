@@ -333,6 +333,43 @@ dart_library(
     deps = [":generated_alike"],
 )
 
+config_setting(
+    name = "with_opt",
+    values = {"compilation_mode": "opt"},
+)
+
+# No sources, or none in one of the two modes, and another library below it in each.
+[
+    (
+        dart_library(
+            name = name,
+            package_name = "branches",
+            srcs = srcs,
+            tags = ["manual"],
+            deps = select({
+                ":with_opt": [":generated"],
+                "//conditions:default": [":generated_alike"],
+            }),
+        ),
+        over_rebuilt(
+            name = "opt_" + name,
+            library = ":" + name,
+            mode = "opt",
+        ),
+    )
+    for name, srcs in {
+        "no_sources": [],
+        "sources_in_opt": select({
+            ":with_opt": ["lib/extra.dart"],
+            "//conditions:default": [],
+        }),
+        "sources_in_others": select({
+            ":with_opt": [],
+            "//conditions:default": ["lib/extra.dart"],
+        }),
+    }.items()
+]
+
 over_rebuilt(
     name = "opt_over_generated",
     library = ":over_generated",

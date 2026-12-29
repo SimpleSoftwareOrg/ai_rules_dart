@@ -120,6 +120,65 @@ flutter_application(
     ],
 )
 
+# A library without sources, over another library in each of the two modes: the app holds both.
+config_setting(
+    name = "with_opt",
+    values = {"compilation_mode": "opt"},
+)
+
+[
+    flutter_library(
+        name = name,
+        package_name = "test_group_modes",
+        srcs = ["lib/%s.dart" % name],
+    )
+    for name in [
+        "opt_only",
+        "plain_only",
+    ]
+]
+
+flutter_library(
+    name = "no_sources",
+    package_name = "test_group_modes",
+    srcs = [],
+    deps = select({
+        ":with_opt": [":opt_only"],
+        "//conditions:default": [":plain_only"],
+    }),
+)
+
+opt_library(
+    name = "no_sources_opt",
+    library = ":no_sources",
+)
+
+[
+    (
+        flutter_library(
+            name = "both_" + order,
+            package_name = "test_group_modes",
+            srcs = ["lib/both.dart"],
+            deps = deps,
+        ),
+        flutter_application(
+            name = "app_of_both_" + order,
+            package_name = "test_group_modes",
+            defines = ["A=1"],
+            main = "lib/app_of_both.dart",
+            tags = ["manual"],
+            deps = [
+                ":both_" + order,
+                "@deps//:flutter",
+            ],
+        ),
+    )
+    for order, deps in {
+        "opt_first": [":no_sources_opt"] + [":no_sources"],
+        "opt_last": [":no_sources"] + [":no_sources_opt"],
+    }.items()
+]
+
 # Without the tests of `:other`, whose outline in the mode of the build then stays as it was.
 test_suite(
     name = "another_mode",

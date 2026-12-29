@@ -1,0 +1,1 @@
+const optOnly = 'opt';
