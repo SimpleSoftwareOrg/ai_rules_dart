@@ -32,7 +32,7 @@ def apple_plugins_refused_error(entries, platform):
     return "\n".join([refusals[plugin] for plugin in sorted(refusals)]) or None
 
 def _flutter_apple_plugin_refused_impl(ctx):
-    refusal = ctx.actions.declare_file(ctx.label.name + ".refused")
+    refusal = ctx.actions.declare_file(ctx.label.name + ".refused.a")
     ctx.actions.run_shell(
         arguments = [ctx.attr.message],
         command = 'echo "$1" >&2; exit 1',
@@ -41,14 +41,20 @@ def _flutter_apple_plugin_refused_impl(ctx):
         progress_message = "Refusing the Apple side of Flutter plugin " + ctx.attr.plugin,
         toolchain = None,
     )
+    library = cc_common.create_library_to_link(
+        actions = ctx.actions,
+        alwayslink = True,
+        static_library = refusal,
+    )
     linker_input = cc_common.create_linker_input(
-        additional_inputs = depset([refusal]),
+        libraries = depset([library]),
         owner = ctx.label,
     )
     return [
         DefaultInfo(files = depset([refusal])),
-        # What names this library itself and links it, such as a hand-written `ios_application`, needs the file and
-        # so runs the refusal: it would be linked without the plugin otherwise.
+        # What names this library itself and links or archives it, such as a hand-written `ios_application` or
+        # `apple_static_library`, needs the file and so runs the refusal: it would be built without the plugin
+        # otherwise.
         CcInfo(
             compilation_context = cc_common.create_compilation_context(headers = depset([refusal])),
             linking_context = cc_common.create_linking_context(linker_inputs = depset([linker_input])),
@@ -86,6 +92,6 @@ flutter_apple_plugin_refused = rule(
     provides = [CcInfo, FlutterApplePluginInfo, FlutterApplePluginRefusedInfo],
     doc = "Stands in for a plugin's library on a platform where it cannot be built. An application of that " +
           "platform that links the plugin fails analysis with the refusal (`flutter_apple_plugins_aggregator`), " +
-          "and so does a build of this target and the link of anything that depends on it. Its own analysis " +
+          "and so does a build of this target and the link or archive of anything that depends on it. Its own analysis " +
           "never fails: a test on a Mac reaches the macOS side of every plugin and builds none of it.",
 )

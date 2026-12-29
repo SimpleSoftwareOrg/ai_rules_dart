@@ -5,6 +5,7 @@ Its side is refused (`flutter_apple_plugin_refused`), or the Mac has no Xcode (`
 
 load("@apple_support//xcode:xcode_config.bzl", "xcode_config")
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@rules_apple//apple:apple_static_library.bzl", "apple_static_library")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("//flutter:defs.bzl", "flutter_plugin")
 load("//flutter:ios.bzl", "flutter_apple_plugin_library")
@@ -119,16 +120,20 @@ def _build_fails_test_impl(ctx):
 
 _build_fails_test = analysistest.make(_build_fails_test_impl)
 
-def _link_takes_the_refusal_test_impl(ctx):
+def _takes_the_refusal_test_impl(ctx):
     env = analysistest.begin(ctx)
-    links = [a for a in analysistest.target_actions(env) if a.mnemonic == "CppLink"]
-    asserts.true(env, len(links) > 0, "a cc_binary links")
-    for link in links:
-        refusals = [f for f in link.inputs.to_list() if f.basename.endswith("_refusal.refused")]
-        asserts.equals(env, 1, len(refusals), "the link of what names the library itself runs the refusal")
+    actions = [a for a in analysistest.target_actions(env) if a.mnemonic == ctx.attr.mnemonic]
+    asserts.true(env, len(actions) > 0, "the target has a %s action" % ctx.attr.mnemonic)
+    for action in actions:
+        refusals = [f for f in action.inputs.to_list() if f.basename.endswith("_refusal.refused.a")]
+        asserts.equals(env, 1, len(refusals), "what names the library itself runs the refusal")
     return analysistest.end(env)
 
-_link_takes_the_refusal_test = analysistest.make(_link_takes_the_refusal_test_impl)
+_MNEMONIC = {"mnemonic": attr.string(doc = "The mnemonic of the actions that link or archive the target.")}
+
+_link_takes_the_refusal_test = analysistest.make(_takes_the_refusal_test_impl, attrs = _MNEMONIC)
+
+_archive_takes_the_refusal_test = analysistest.make(_takes_the_refusal_test_impl, attrs = _MNEMONIC, config_settings = _MACOS)
 
 def apple_plugin_refused_test_suite(name):
     """Registers the unit and analysis tests.
@@ -244,11 +249,26 @@ def apple_plugin_refused_test_suite(name):
     _link_takes_the_refusal_test(
         name = name + "_link_takes_the_refusal_test",
         size = "small",
+        mnemonic = "CppLink",
         target_under_test = ":" + name + "_links_the_refusal",
+    )
+    apple_static_library(
+        name = name + "_archives_the_refusal",
+        minimum_os_version = "12.0",
+        platform_type = "macos",
+        tags = ["manual"],
+        deps = [":" + name + "_refusal"],
+    )
+    _archive_takes_the_refusal_test(
+        name = name + "_archive_takes_the_refusal_test",
+        size = "small",
+        mnemonic = "CppArchive",
+        target_under_test = ":" + name + "_archives_the_refusal",
     )
     native.test_suite(
         name = name,
         tests = tests + [
+            ":" + name + "_archive_takes_the_refusal_test",
             ":" + name + "_link_takes_the_refusal_test",
             ":" + name + "_build_fails_test",
             ":" + name + "_plugin_alone_passes_test",
