@@ -152,8 +152,18 @@ check "no report: part 5" grep -Fq -- "--title Flake sweep: the job flake-sweep 
 check "no report: the nightly comments on its issue" test "$(calls "issue comment 8 ")" -eq 1
 check "no report: Flutter CI's sweep" grep -Fq -- "--title Flake sweep: the job Flake sweep (root unit tests, part 2) left no report" "$work/calls"
 check "no report: nothing else" test "$(calls "issue create")" -eq 3
-check "no report: why and where" grep -Fq -- '- `the job ended cancelled and left no report: a timeout, a build failure, or no build events`' "$work/bodies"
+check "no report: why and where" grep -Fq -- '- `the job ended cancelled and left no report: a time limit, a build failure, or no build events`' "$work/bodies"
 check "no report: the job's log" grep -Fq -- "Its log: https://x/job/5" "$work/bodies"
+# The nightly that ran into its time limit: GitHub calls the job and the run cancelled.
+echo '{"artifacts": []}' >"$work/artifacts"
+echo '{"jobs": [{"name": "flake-sweep-nightly", "conclusion": "cancelled", "html_url": "https://x/job/9"},
+  {"name": "coverage", "conclusion": "success", "html_url": "https://x/job/10"}]}' >"$work/jobs"
+for event in schedule push workflow_dispatch; do
+  echo "{\"head_sha\": \"1111111111111111111111111111111111111111\", \"conclusion\": \"cancelled\", \"event\": \"$event\"}" >"$work/run"
+  RUN=42 report '[]'
+  [ "$event" = schedule ] && want=1 || want=0
+  check "a cancelled run by $event" test "$(calls "issue create .*--title Flake sweep: the job flake-sweep-nightly left no report")" -eq "$want"
+done
 RUN='1;x' report '[]'
 check "--run: not a run id" test "$(calls .)" -eq 0
 

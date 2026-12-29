@@ -7,7 +7,7 @@
 # tests, and this runs the files of main only. It reads the run's artifacts `flake-sweep-*-report*`, which the sweep
 # leaves only when it found something, and its red sweep jobs: one that left no report (a timeout, a build failure, no
 # build events) gets an issue too, so a red sweep is never silent. A run whose commit is not on main's history (a tag
-# can be named `main` too) or that was cancelled reports nothing.
+# can be named `main` too) or that was cancelled reports nothing, but for a nightly: a sweep over its time limit cancels it.
 name: Flake sweep report
 on:
   workflow_run:
