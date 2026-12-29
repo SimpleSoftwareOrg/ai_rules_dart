@@ -392,14 +392,35 @@ app_modules_transition = transition(
 )
 
 def _test_modules_impl(settings, attr):
-    return _target_settings(attr) | _module_platform(settings) | _MODULE_CONFIGURATION
+    own = _target_settings(attr)
+    if getattr(attr, "module_deps_apart", False):
+        return own | {k: settings[k] for k in _TEST_MODULE_OPTIONS}
+    return own | _module_platform(settings) | _MODULE_CONFIGURATION
+
+def _apart_modules_impl(settings, _attr):
+    if not settings[_TESTS_TRACK]:
+        return {}
+    return _module_platform(settings) | _MODULE_CONFIGURATION
+
+_TESTS_TRACK = str(Label("//flutter:test_track_widget_creation"))
+_TEST_MODULE_OPTIONS = [_MODE, _PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES] + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys()
+_TEST_MODULE_INPUTS = [_PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU] + _APPLE_PLATFORM_OPTIONS.keys()
 
 # `flutter_test.module_deps`, set only on a tracked test: the configuration of a debug application's modules, with
 # the test's own `defines`, so the test's modules are the application's.
 test_modules_transition = transition(
     implementation = _test_modules_impl,
-    inputs = [_PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU] + _APPLE_PLATFORM_OPTIONS.keys(),
-    outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES] + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
+    inputs = _TEST_MODULE_INPUTS + [_MODE, _DEBUG_MODULES] + _UNREAD_BY_MODULES.keys(),
+    outputs = _SETTINGS + _TEST_MODULE_OPTIONS,
+)
+
+# `flutter_test_deps.deps`, where a test that says nothing of `track_widget_creation` has a `select()` in its `deps`.
+# That `select()` follows the test, as it does in every other test: so the edge from the test to this target
+# (`test_modules_transition` with `module_deps_apart`) sets the `defines` alone, and this one the rest.
+apart_modules_transition = transition(
+    implementation = _apart_modules_impl,
+    inputs = _TEST_MODULE_INPUTS + [_TESTS_TRACK],
+    outputs = _TEST_MODULE_OPTIONS,
 )
 
 SHARE_FLAVOUR_MODULES_ATTRS = {
