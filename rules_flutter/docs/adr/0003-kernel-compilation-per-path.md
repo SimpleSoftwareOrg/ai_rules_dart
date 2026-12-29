@@ -185,6 +185,17 @@ configures its closure once.
   one closure would analyse every module twice, on each build that configures
   the workspace again. `deps` has `defines_transition` and
   `LAYERING_CHECK_ASPECT`.
+- **One setting for the tests that do not say.** For a test without
+  `track_widget_creation` each edge is a `select()` on
+  `//flutter:test_track_widget_creation`, so one edge is still empty. The
+  aspect's parameter takes no `select()`, and needs none: it is an attribute of
+  its own, `tracks_modules`, always True on `module_deps`. A `select()` takes no
+  other one inside, so where the test's `deps` hold one, the `flutter_test`
+  macro declares a private `flutter_test_deps` target with them, which the
+  edges name and the aspects see through. Rejected: both edges full for such a
+  test (its closure analysed twice, also with the flag off), and an edge
+  computed from `deps`, which Bazel refuses above 64 combinations of the
+  branches, so that a package that loaded before would not.
 - **Sharing and isolation.** A tracked `flutter_test` without `defines` shares every
   dependency `.kmod` and `.koutline` action with a debug `flutter_application`
   (including flavored or define-bearing applications when

@@ -447,7 +447,7 @@ def _app_aspect_no_part_impl(ctx):
 _app_aspect_no_part_test = analysistest.make(
     _app_aspect_no_part_impl,
     attrs = {
-        "track_widget_creation": attr.bool(default = False),
+        "tracks_modules": attr.bool(default = False),
     },
     config_settings = {
         _FLAG: True,

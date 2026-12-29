@@ -137,7 +137,7 @@ def _make_test(inspect, extra_attrs = {}):
 
 _library_test = _make_test(_inspect_aspect)
 
-_app_test = _make_test(_app_inspect_aspect, {"track_widget_creation": attr.bool()})
+_app_test = _make_test(_app_inspect_aspect, {"tracks_modules": attr.bool()})
 
 def module_pack_test_suite(name):
     """Defines the tests of which module compiles name a pack.
@@ -163,5 +163,5 @@ def module_pack_test_suite(name):
     _add(_library_test, "flutter", flutter, modules = [_FLUTTER, _APP_ENV], named = [_FLUTTER])
     _add(_library_test, "dependant", other, modules = [_FLUTTER, _APP_ENV, _OTHER], named = [_FLUTTER])
     _add(_app_test, "app", other, modules = [_FLUTTER, _APP_ENV, _OTHER])
-    _add(_app_test, "tracked", other, modules = [_FLUTTER, _APP_ENV, _OTHER], track_widget_creation = True)
+    _add(_app_test, "tracked", other, modules = [_FLUTTER, _APP_ENV, _OTHER], tracks_modules = True)
     native.test_suite(name = name, tests = tests)

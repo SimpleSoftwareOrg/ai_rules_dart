@@ -28,7 +28,7 @@ load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flu
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "FlutterPubPackagesInfo", "app_version", "app_version_outputs", "flutter_bundle", "implements_android", "lock_android_plugins")
 load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_FLAVOUR_MODULES_ATTRS", "app_deps_transition", "app_modules_transition", "effective_flavor")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
-load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
+load("//flutter/private:flutter_kernel_module.bzl", "TRACKS_MODULES_ATTR", "flutter_app_kernel_module_aspect")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_check_for", "layering_toolchains")
 load("//flutter/private:module_branches.bzl", "check_module_branches", "module_branches_aspect")
 load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
@@ -779,9 +779,9 @@ def _flutter_application_impl(ctx):
         ctx.actions.write(plugins_file, "".join([line + "\n" for line in lines]))
     return _application_providers(ctx, flutter_sdk_info, mode, outputs, plugins, plugins_file)
 
-def _flutter_application_initializer(deps = None, **_kwargs):
+def _flutter_application_initializer(deps = None, track_widget_creation = None, **_kwargs):
     # `module_deps` is `deps` on another edge (see `app_modules_transition`), whoever declares the target.
-    return {"module_deps": deps}
+    return {"module_deps": deps, "tracks_modules": True if track_widget_creation == None else track_widget_creation}
 
 def _flutter_application_macro_impl(name, visibility, **kwargs):
     aot_kwargs = dict(kwargs, tags = ["manual"], visibility = ["//visibility:private"])
@@ -894,6 +894,7 @@ _flutter_application_rule = rule(
             aspects = [flutter_app_kernel_module_aspect, module_branches_aspect],
             cfg = app_modules_transition,
         ),
+        "tracks_modules": TRACKS_MODULES_ATTR,
         "aot_kernel": attr.label(
             doc = "Set by the `flutter_application` macro in an Android profile or release build: the kernel all ABIs share.",
             providers = [_AotKernelInfo],
@@ -905,14 +906,23 @@ _flutter_application_rule = rule(
 )
 
 def flutter_application_error(name, kwargs):
-    """Returns an error message if `kwargs` sets hidden `module_deps`, else `None`."""
-    if "module_deps" in kwargs:
-        return "%s: `module_deps` is internal and cannot be set" % name
+    """The error for an application that sets the hidden `module_deps` or `tracks_modules`.
+
+    Args:
+        name: The name of the application.
+        kwargs: The attributes it is declared with.
+
+    Returns:
+        The message, or None.
+    """
+    for internal in ("module_deps", "tracks_modules"):
+        if internal in kwargs:
+            return "%s: `%s` is internal and cannot be set" % (name, internal)
     return None
 
 flutter_application = macro(
     implementation = _flutter_application_macro_impl,
     inherit_attrs = _flutter_application_rule,
-    attrs = {"module_deps": None, "aot_kernel": None},
+    attrs = {"module_deps": None, "tracks_modules": None, "aot_kernel": None},
     doc = "Compiles a Flutter application to AOT native code + asset bundle (release) or kernel .dill + assets (debug).",
 )

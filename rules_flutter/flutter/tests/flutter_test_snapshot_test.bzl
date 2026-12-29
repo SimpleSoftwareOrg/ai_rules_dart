@@ -288,7 +288,7 @@ def _tracked_module_impl(ctx):
 def _make_snapshot_test(impl, config_settings, aspect = _untracked_inspect_aspect, tracked = False):
     return analysistest.make(
         impl,
-        attrs = {"track_widget_creation": attr.bool(default = True)} if tracked else {},
+        attrs = {"tracks_modules": attr.bool(default = True)} if tracked else {},
         config_settings = config_settings,
         extra_target_under_test_aspects = [aspect] if aspect != None else [],
     )

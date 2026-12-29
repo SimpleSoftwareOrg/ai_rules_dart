@@ -246,7 +246,9 @@ that there both edges are one configuration), into `<name>.app_debug.tracked.flu
 by `flutter_app_kernel_module_aspect`, and compiles its entry module tracked
 too. Without `defines` of its own it then shares every dependency module with
 debug `flutter_application` targets, whose `app_modules_transition` uses the
-same configuration (ADR 0003, #780).
+same configuration (ADR 0003, #780). A test that sets no
+`track_widget_creation` follows `//flutter:test_track_widget_creation` (off by
+default): its two edges are a `select()` on that flag.
 
 `flutter_test` and `dart_test` do not share kernel modules. A `dart_library`
 reached by both is compiled twice: `<name>.kmod` for the VM (`rules_dart`) and

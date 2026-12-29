@@ -355,7 +355,7 @@ _app_tracked_probe = rule(
         "defines": attr.string_list(),
         "flavor": attr.string(),
         "dart_defines": attr.label(cfg = app_modules_transition, providers = [DartDefinesInfo]),
-        "track_widget_creation": attr.bool(default = True),
+        "tracks_modules": attr.bool(default = True),
         "tool": attr.label(cfg = "exec", allow_single_file = True),
     },
 )
@@ -369,7 +369,7 @@ _test_probe = rule(
             aspects = [flutter_app_kernel_module_aspect, _bin_dir_aspect],
         ),
         "defines": attr.string_list(),
-        "track_widget_creation": attr.bool(default = True),
+        "tracks_modules": attr.bool(default = True),
     },
 )
 

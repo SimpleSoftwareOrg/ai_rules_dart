@@ -1,0 +1,86 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_test")
+
+config_setting(
+    name = "is_opt",
+    values = {"compilation_mode": "opt"},
+)
+
+constraint_setting(name = "nowhere")
+
+constraint_value(
+    name = "no_platform",
+    constraint_setting = ":nowhere",
+)
+
+filegroup(
+    name = "no_library",
+    srcs = ["says_test.dart"],
+)
+
+_DEPS = [
+    "@deps//:flutter",
+    "@deps//:flutter_test",
+]
+
+# What a test says of `track_widget_creation`, alone and with a `select()` in its `deps`.
+[
+    flutter_test(
+        name = name + suffix,
+        package_name = "says",
+        size = "small",
+        env = {"SAYS": str(says)},
+        main = "says_test.dart",
+        tags = ["manual"],
+        track_widget_creation = says,
+        deps = deps,
+    )
+    for name, says in {
+        "nothing": None,
+        "yes": True,
+        "no": False,
+    }.items()
+    for suffix, deps in {
+        "": _DEPS + ["//big"],
+        "_select": _DEPS + select({
+            ":is_opt": [],
+            "//conditions:default": ["//big"],
+        }),
+    }.items()
+]
+
+# Skipped wherever it runs, with what the macro declares for its `deps`.
+flutter_test(
+    name = "nowhere_test",
+    package_name = "says",
+    size = "small",
+    main = "says_test.dart",
+    target_compatible_with = [":no_platform"],
+    deps = _DEPS + select({"//conditions:default": ["//big"]}),
+)
+
+# Each names a dependency it cannot have.
+[
+    flutter_test(
+        name = "wrong_" + name,
+        package_name = "says",
+        size = "small",
+        main = "says_test.dart",
+        tags = ["manual"],
+        deps = _DEPS + select({"//conditions:default": [dep]}),
+    )
+    for name, dep in {
+        "kind": ":no_library",
+        "name": "//big:no_target",
+        "visibility": "//hidden",
+    }.items()
+]
+
+# Imports a package that only a dependency of its own dependency names.
+flutter_test(
+    name = "undeclared",
+    package_name = "says",
+    size = "small",
+    main = "undeclared_test.dart",
+    tags = ["manual"],
+    deps = _DEPS + select({"//conditions:default": ["//wrapper"]}),
+)

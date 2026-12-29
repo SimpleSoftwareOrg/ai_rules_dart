@@ -41,6 +41,57 @@ commands:
     os: [linux, macos]
     run: bazel test --test_output=errors //:text_tracked //:text_untracked //:text_group
     min_tests_executed: 3
+  # `flutter_test(track_widget_creation)`, and the setting for the tests that do not set it.
+  - name: a test that does not say whether it tracks widget creation does not
+    run: bazel test --test_output=errors //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
+    min_tests_executed: 6
+  - name: with the setting such a test tracks, and the others keep what they say
+    run: bazel test --test_output=errors --@rules_flutter//flutter:test_track_widget_creation --test_env=SETTING=on //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
+    min_tests_executed: 6
+  - name: the tests of a package are the ones it declares, a select() in their deps or not
+    run: bazel query --noshow_progress "kind(rule, tests(//says:all))"
+    expect:
+      output_contains:
+        - "//says:nothing_select"
+        - "//says:nowhere_test"
+      output_not_contains:
+        - "module_deps"
+  - name: a wildcard builds nothing for a test that the platform skips
+    run: bazel build //says:all
+    expect:
+      output_contains:
+        - "Target //says:nowhere_test was skipped"
+      output_not_contains:
+        - "module_deps"
+  - name: a dependency that is no library is an error of the test
+    run: bazel build --nobuild //says:wrong_kind
+    expect:
+      non_zero: true
+      output_contains:
+        - "in deps attribute of flutter_test rule //says:wrong_kind: '//says:no_library' does not have mandatory providers"
+      output_not_contains:
+        - "module_deps"
+  - name: a dependency that does not exist is an error of the test
+    run: bazel build --nobuild //says:wrong_name
+    expect:
+      non_zero: true
+      output_contains:
+        - "referenced by '//says:wrong_name'"
+      output_not_contains:
+        - "module_deps"
+  - name: a dependency that the test cannot see is an error of the target that the test's name is in
+    run: bazel build --nobuild //says:wrong_visibility
+    expect:
+      non_zero: true
+      output_contains:
+        - "target '//hidden:hidden' is not visible from"
+        - "target '//says:wrong_visibility.module_deps'"
+  - name: an import of a package that the test does not depend on itself is still found
+    run: bazel build //says:undeclared
+    expect:
+      non_zero: true
+      output_contains:
+        - "package 'big' is not a direct dependency of //says:undeclared"
   - name: global define switched on (red) after an edit
     run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain //:fit_wrap //:fit_tracked
     replace_in_files:

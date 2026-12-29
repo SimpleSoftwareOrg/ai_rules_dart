@@ -7983,6 +7983,8 @@ base class User with Sized {}
       bool shares = true,
       int inputsEvery = 0,
       bool savesLate = false,
+      bool tracks = false,
+      int libraries = 60,
     }) async {
       final random = Random(seed);
       var late = 0;
@@ -7990,7 +7992,7 @@ base class User with Sized {}
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(
         seed,
-        setting('RDF_EDIT_LIBS', 60),
+        setting('RDF_EDIT_LIBS', libraries),
         inputsEvery: inputsEvery,
         shares: shares,
       );
@@ -8009,6 +8011,12 @@ base class User with Sized {}
           ...?Platform.environment['RDF_EDIT_FLAGS']?.split(' '),
         ],
       );
+      // Where the outline of `kdep` is that each request for `kedit` reads: the
+      // tests that do not track widget creation, and the debug application.
+      final turns = {
+        'out': const <String>[],
+        if (tracks) 'tracked': const ['--track-widget-creation'],
+      };
       var before = <String, String>{};
       var dependency = '';
       var wasNew = false;
@@ -8031,21 +8039,34 @@ base class User with Sized {}
             if (released) ...[!wasNew, wasNew],
           ]) {
             series.newDependency = newer;
-            writeAll(series.dependency());
+            writeAll({
+              for (final MapEntry(:key, :value) in series.dependency().entries)
+                key: tracks
+                    ? value.replaceAll(
+                        RegExp('^class Shape ', multiLine: true),
+                        "@pragma('track-creation-locations')\nclass Shape ",
+                      )
+                    : value,
+            });
             final Map<String, String> versions = {
               'kdep': series.dependencyVersion,
             };
-            _compile(versioned(_digestArgs('kdep', out: 'cold'), versions));
-            final ({int exitCode, String output}) result = await worker.request(
-              versioned(_digestArgs('kdep'), versions),
-            );
-            expect(result.exitCode, 0, reason: '$why\n${result.output}');
-            for (final tree in ['kdep.kmod', 'kdep.koutline', 'kdep.klib']) {
-              expect(
-                _sameTree('cold/$tree', 'out/$tree'),
-                isTrue,
-                reason: '$why: $tree',
-              );
+            for (final MapEntry(key: out, value: also) in turns.entries) {
+              List<String> into(String out) => versioned([
+                ..._digestArgs('kdep', out: out),
+                ...also,
+              ], versions);
+              _compile(into('cold'));
+              final ({int exitCode, String output}) result = await worker
+                  .request(into(out));
+              expect(result.exitCode, 0, reason: '$why\n${result.output}');
+              for (final tree in ['kdep.kmod', 'kdep.koutline', 'kdep.klib']) {
+                expect(
+                  _sameTree('cold/$tree', '$out/$tree'),
+                  isTrue,
+                  reason: '$why: $out $tree',
+                );
+              }
             }
           }
         }
@@ -8059,121 +8080,138 @@ base class User with Sized {}
         }
         writeAll(files);
         before = files;
-        // As Bazel does before it runs the action.
-        for (final out in ['cold', 'kept']) {
-          final directory = Directory('${_ws.path}/$out');
-          if (directory.existsSync()) directory.deleteSync(recursive: true);
-        }
         final List<String> listed = [...files.keys, ...series.shared];
-        // As Bazel sends them with each request.
-        Map<String, Uint8List> sent() =>
-            _sent([...listed, 'out/kdep.koutline', 'out/kdep.klib']);
-        // With a record the unused inputs are told of more modules.
-        List<String> into(String out) => versioned(
-          request(out, listed, flag: series.flag, records: inputsEvery > 0),
-          versions,
-        );
-        if (savesLate && i > 0) {
-          // The worker compiles the step first with some files saved after
-          // Bazel looked, which are then put back or stay as they are.
-          final Map<String, Uint8List> before = sent();
-          final saved = <String, Uint8List>{};
-          void save(String path, List<int> bytes) {
-            final file = File('${_ws.path}/$path');
-            saved[path] = file.readAsBytesSync();
-            file.writeAsBytesSync(bytes);
+        for (final MapEntry(key: turn, value: also) in turns.entries) {
+          // The worker knows a module by its output.
+          final kept = 'kept_$turn';
+          // As Bazel does before it runs the action.
+          for (final out in ['cold', kept]) {
+            final directory = Directory('${_ws.path}/$out');
+            if (directory.existsSync()) directory.deleteSync(recursive: true);
           }
+          // As Bazel sends them with each request.
+          Map<String, Uint8List> sent() =>
+              _sent([...listed, '$turn/kdep.koutline', '$turn/kdep.klib']);
+          // With a record the unused inputs are told of more modules.
+          List<String> into(String out) => versioned([
+            for (final String arg in request(
+              out,
+              listed,
+              flag: series.flag,
+              records: inputsEvery > 0,
+            ))
+              arg.replaceFirst(RegExp('^out/'), '$turn/'),
+            ...also,
+          ], versions);
+          if (savesLate && i > 0) {
+            // The worker compiles the step first with some files saved after
+            // Bazel looked, which are then put back or stay as they are.
+            final Map<String, Uint8List> before = sent();
+            final saved = <String, Uint8List>{};
+            void save(String path, List<int> bytes) {
+              final file = File('${_ws.path}/$path');
+              saved[path] = file.readAsBytesSync();
+              file.writeAsBytesSync(bytes);
+            }
 
-          for (int k = random.nextInt(3); k >= 0; k--) {
-            final String path = listed[random.nextInt(listed.length)];
-            if (saved.containsKey(path)) continue;
-            save(
-              path,
-              utf8.encode(
-                _text(path).replaceAllMapped(
+            for (int k = random.nextInt(3); k >= 0; k--) {
+              final String path = listed[random.nextInt(listed.length)];
+              if (saved.containsKey(path)) continue;
+              save(
+                path,
+                utf8.encode(
+                  _text(path).replaceAllMapped(
+                    RegExp(r'\b\d+;'),
+                    (match) => '1${match[0]}',
+                  ),
+                ),
+              );
+            }
+            final stays = random.nextInt(3) == 0;
+            if (!stays && random.nextInt(3) == 0) {
+              final String text = _text('kdep/lib/kdep.dart');
+              _write(
+                'kdep/lib/kdep.dart',
+                text.replaceAllMapped(
                   RegExp(r'\b\d+;'),
                   (match) => '1${match[0]}',
                 ),
-              ),
-            );
-          }
-          final stays = random.nextInt(3) == 0;
-          if (!stays && random.nextInt(3) == 0) {
-            final String text = _text('kdep/lib/kdep.dart');
-            _write(
-              'kdep/lib/kdep.dart',
-              text.replaceAllMapped(
-                RegExp(r'\b\d+;'),
-                (match) => '1${match[0]}',
-              ),
-            );
-            _compile(
-              versioned(_digestArgs('kdep', out: 'late'), {
-                'kdep': series.dependencyVersion,
-              }),
-            );
-            _write('kdep/lib/kdep.dart', text);
-            for (final name in ['index.json', 'outline.dill']) {
-              save(
-                'out/kdep.koutline/$name',
-                _read('late/kdep.koutline/$name'),
+              );
+              _compile(
+                versioned(_digestArgs('kdep', out: 'late'), {
+                  'kdep': series.dependencyVersion,
+                }),
+              );
+              _write('kdep/lib/kdep.dart', text);
+              for (final name in ['index.json', 'outline.dill']) {
+                save(
+                  'out/kdep.koutline/$name',
+                  _read('late/kdep.koutline/$name'),
+                );
+              }
+            }
+            edits.add(null);
+            await worker.request(into(kept), inputs: before);
+            Directory('${_ws.path}/$kept').deleteSync(recursive: true);
+            late++;
+            if (!stays) {
+              saved.forEach(
+                (path, bytes) =>
+                    File('${_ws.path}/$path').writeAsBytesSync(bytes),
               );
             }
           }
-          edits.add(null);
-          await worker.request(into('kept'), inputs: before);
-          Directory('${_ws.path}/kept').deleteSync(recursive: true);
-          late++;
-          if (!stays) {
-            saved.forEach(
-              (path, bytes) =>
-                  File('${_ws.path}/$path').writeAsBytesSync(bytes),
+          final ProcessResult cold = _run(into('cold'));
+          final ({int exitCode, String output}) warm = await worker.request(
+            into(kept),
+            inputs: sent(),
+          );
+          edits.add({...series.kinds});
+          expect(
+            cold.exitCode,
+            series.broken ? isNot(0) : 0,
+            reason: '$why\n${cold.stderr}',
+          );
+          expect(warm.exitCode, cold.exitCode, reason: '$why\n${warm.output}');
+          expect(
+            const LineSplitter().convert(warm.output),
+            const LineSplitter().convert('${cold.stdout}${cold.stderr}'),
+            reason: '$why: what it says',
+          );
+          if (cold.exitCode != 0) {
+            expect(warm.output, contains('nope'), reason: why);
+            continue;
+          }
+          expect(
+            _sameBytes(_read('$kept/kedit.texts'), _read('cold/kedit.texts')),
+            isTrue,
+            reason: '$why: kedit.texts',
+          );
+          for (final tree in ['kedit.kmod', 'kedit.koutline', 'kedit.klib']) {
+            expect(
+              _sameTree('cold/$tree', '$kept/$tree'),
+              isTrue,
+              reason: '$why: $tree',
             );
           }
-        }
-        final ProcessResult cold = _run(into('cold'));
-        final ({int exitCode, String output}) kept = await worker.request(
-          into('kept'),
-          inputs: sent(),
-        );
-        edits.add({...series.kinds});
-        expect(
-          cold.exitCode,
-          series.broken ? isNot(0) : 0,
-          reason: '$why\n${cold.stderr}',
-        );
-        expect(kept.exitCode, cold.exitCode, reason: '$why\n${kept.output}');
-        expect(
-          const LineSplitter().convert(kept.output),
-          const LineSplitter().convert('${cold.stdout}${cold.stderr}'),
-          reason: '$why: what it says',
-        );
-        if (cold.exitCode != 0) {
-          expect(kept.output, contains('nope'), reason: why);
-          continue;
-        }
-        expect(
-          _sameBytes(_read('kept/kedit.texts'), _read('cold/kedit.texts')),
-          isTrue,
-          reason: '$why: kedit.texts',
-        );
-        for (final tree in ['kedit.kmod', 'kedit.koutline', 'kedit.klib']) {
-          expect(
-            _sameTree('cold/$tree', 'kept/$tree'),
-            isTrue,
-            reason: '$why: $tree',
-          );
-        }
-        for (final file in [
-          'kedit.unused',
-          'kedit.excluded',
-          if (inputsEvery > 0) 'kedit.env',
-        ]) {
-          expect(
-            _text('kept/$file'),
-            _text('cold/$file'),
-            reason: '$why: $file',
-          );
+          for (final file in [
+            'kedit.unused',
+            'kedit.excluded',
+            if (inputsEvery > 0) 'kedit.env',
+          ]) {
+            expect(
+              _text('$kept/$file'),
+              _text('cold/$file'),
+              reason: '$why: $file',
+            );
+          }
+          if (also.isNotEmpty) {
+            expect(
+              _sameTree('kept_out/kedit.kmod', '$kept/kedit.kmod'),
+              isFalse,
+              reason: '$why: widget tracking changes the kernels',
+            );
+          }
         }
       }
       expect(await worker.close(), 0);
@@ -8196,6 +8234,13 @@ base class User with Sized {}
         'steps from a kept state, of each kind: '
         '${[for (final String kind in came.keys.toList()..sort()) '$kind ${met[kind]}/${came[kind]}'].join(', ')}',
       );
+      if (tracks) {
+        for (final first in const [0, 1]) {
+          expect([
+            for (var i = first; i < all.length; i += 2) all[i],
+          ], contains('module-kept'));
+        }
+      }
       if (savesLate) {
         final int seen = RegExp(r' late=\d+ ').allMatches(worker.log).length;
         stderr.writeln('saved late: $late, noticed: $seen');
@@ -8216,8 +8261,10 @@ base class User with Sized {}
       }
       if (inputsEvery > 0) {
         final int goesOn = [
-          for (var i = 1; i < all.length; i++)
-            if (all[i] == 'module-fresh' && all[i - 1] == 'module-kept') i,
+          for (var i = turns.length; i < all.length; i++)
+            if (all[i] == 'module-fresh' &&
+                all[i - turns.length] == 'module-kept')
+              i,
         ].length;
         stderr.writeln('kept over another input: $goesOn');
         expect(goesOn, greaterThan(steps ~/ 16));
@@ -8239,6 +8286,11 @@ base class User with Sized {}
       test(
         'and one whose files are saved while the worker compiles, seed $seed',
         () => compareSeries(seed, inputsEvery: 3, savesLate: true),
+      );
+      test(
+        'and one that the tests and the debug application ask for in turn, '
+        'without and with widget tracking, seed $seed',
+        () => compareSeries(seed, inputsEvery: 3, tracks: true, libraries: 12),
       );
     }
     for (final seed in only > 0 ? [only] : const [1, 4]) {
