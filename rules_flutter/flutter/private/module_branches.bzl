@@ -9,6 +9,11 @@ library on each, and the app would hold the wrong one.
 marks below it. `check_module_branches` compares the marks of the app's direct `deps` and walks down only where they
 differ, so it flattens nothing in a build that is right.
 
+A library that a user's transition builds in another mode has no mark on `deps`, where the aspect cannot know that the
+application is a debug one, but has one on `module_deps`. The marks above it then differ without a `select()`, so the
+walk goes on to that library and compares the sources and packages of its closure. Below such a transition a rule that
+generates a source, and `env_keys`, are not compared.
+
 What a rule that generates a source is told is a mark of its own: a different one is a warning, not an error, as the
 content can still be the same. What a generator decides itself from the platform is not seen.
 """
@@ -22,15 +27,16 @@ load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
 
 visibility(["//flutter/..."])
 
-_BranchInfo = provider(
+BranchInfo = provider(
     doc = "What the compile of a library reads, on one edge of an application.",
     fields = {
-        "below": "list[_BranchInfo]: The libraries it names, and the rules that generate its sources.",
-        "files": "depset[File]: Its own files.",
+        "below": "list[BranchInfo]: The libraries it names, and the rules that generate its sources; None when the aspect did not look.",
+        "dart": "DartInfo, or the DartPackageInfo of a library without one; None for another rule.",
         "generated": "str: The mark of the rules that generate its sources, and of those below; empty without any.",
-        "identity": "str: Its packages' names, roots and language versions, and its `env_keys`.",
+        "identity": "str: Its packages' names, roots and language versions, and its `env_keys`; the mark of what a generator is told.",
         "label": "Label: The target.",
         "mark": "str: The mark of the library, and of those below; empty for a rule that generates sources.",
+        "read": "list[File]: The sources its compile reads.",
     },
 )
 
@@ -64,12 +70,24 @@ def _plain(value):
         return [(k.label if type(k) == "Target" else k, v.label if type(v) == "Target" else v) for k, v in value.items()]
     return value
 
+def _dart(target):
+    return target[DartInfo] if DartInfo in target else target[DartPackageInfo] if DartPackageInfo in target else None
+
+def _branch(target):
+    """The target's `BranchInfo`, one that says only its closure for a library the aspect did not mark, or None."""
+    if type(target) != "Target":
+        return None
+    if BranchInfo in target:
+        return target[BranchInfo]
+    dart = _dart(target)
+    return BranchInfo(label = target.label, below = None, dart = dart, generated = "", mark = "") if dart else None
+
 def _branches(rule_attr, names):
     found = []
     for name in names:
         value = getattr(rule_attr, name, None)
-        found.extend(value if type(value) == "list" else [value])
-    return [t[_BranchInfo] for t in found if type(t) == "Target" and _BranchInfo in t]
+        found.extend([_branch(t) for t in (value if type(value) == "list" else [value])])
+    return [b for b in found if b]
 
 def _module_branches_aspect_impl(target, ctx):
     if not (is_debug_build(ctx) or ctx.attr._debug_modules[BuildSettingInfo].value):
@@ -79,10 +97,8 @@ def _module_branches_aspect_impl(target, ctx):
     sources = _branches(rule_attr, _SOURCE_EDGES)
     below = libraries + sources
     generated = ["%s %s" % (b.label, b.generated) for b in below if b.generated]
-    own = target[DefaultInfo].files
     if ctx.rule.kind == "dart_source_set":
         # A folder of a library's sources: its name says nothing of what is in it.
-        own = depset(ctx.rule.files.srcs)
         identity = repr([rule_attr.root_paths, rule_attr.replace_prefixes])
     elif DartInfo in target or DartPackageInfo in target:
         records = owned_package_records(target[DartInfo]) if DartInfo in target else [target[DartPackageInfo]]
@@ -96,21 +112,23 @@ def _module_branches_aspect_impl(target, ctx):
             if not name.startswith("_") and name not in _IGNORED
         ])
         told += "".join([ctx.var.get(name, "") for name in _MAKE_VARIABLES if "$(%s)" % name in told])
-        return [_BranchInfo(
+        return [BranchInfo(
             label = target.label,
-            identity = "",
-            files = None,
+            identity = _hash([told]),
+            read = [],
             below = below,
+            dart = None,
             mark = "",
             generated = _hash([told] + [b.mark for b in libraries] + generated),
         )]
 
     files = getattr(ctx.rule.files, "srcs", []) + getattr(ctx.rule.files, "srcs_dir", [])
-    return [_BranchInfo(
+    return [BranchInfo(
         label = target.label,
         identity = identity,
-        files = own,
+        read = files,
         below = below,
+        dart = _dart(target),
         # Sorted: a `select()` that only changes an order gives the same library.
         mark = _hash([identity] + sorted([f.short_path for f in files]) + sorted(["%s %s" % (b.label, b.mark) for b in libraries])),
         generated = _hash(generated) if generated else "",
@@ -130,19 +148,67 @@ module_branches_aspect = aspect(
     doc = "Marks each library below a debug application with what its compile reads.",
 )
 
-def _differing(pairs, field):
-    """The first pair of one target's two sides that differs, below which nothing does; None when all agree."""
-    found = None
-    for _ in range(100000):
-        pair = [(a, b) for a, b in pairs if getattr(a, field) != getattr(b, field)][:1]
-        if not pair:
-            return found
-        found = pair[0]
-        below = [sorted(side.below, key = lambda b: str(b.label)) for side in found]
-        if [b.label for b in below[0]] != [b.label for b in below[1]]:
-            return found
-        pairs = zip(*below)
+def _closure(branches):
+    """The names of the sources and the packages that one library's parts and those below have, each once."""
+    files, records = {}, {}
+    for dart in [b.dart for b in branches]:
+        # lint-allow: depset-flatten only for a library below a user's transition to another mode
+        files.update({f.short_path: True for f in (dart.transitive_srcs.to_list() if hasattr(dart, "transitive_srcs") else [])})
+
+        # lint-allow: depset-flatten as above
+        packages = dart.transitive_packages.to_list() if hasattr(dart, "transitive_packages") else [dart]
+        records.update({repr((p.package_name, p.lib_root, getattr(p, "language_version", None))): True for p in packages})
+    return sorted(files) + sorted(records)
+
+def _difference(ours, theirs):
+    """What a target's two sides, each a list of its parts, have that is not the same, as two lists of texts, or None."""
+    if len(ours) > 1 or len(theirs) > 1 or ours[0].below == None or theirs[0].below == None:
+        named = [_closure(ours), _closure(theirs)]
+        return named if named[0] != named[1] else None
+    sides = [ours[0], theirs[0]]
+    libraries = [sorted([str(b.label) for b in side.below if b.dart]) for side in sides]
+    if libraries[0] != libraries[1]:
+        return libraries
+    read = [sorted([f.short_path for f in side.read]) for side in sides]
+    if sides[0].identity == sides[1].identity and read[0] == read[1]:
+        return None
+    return read if read[0] != read[1] else [[side.identity] for side in sides]
+
+def _by_label(branches):
+    """The parts of each label: a split transition gives one label several, in an order that says nothing."""
+    found = {}
+    for branch in branches:
+        found.setdefault(branch.label, []).append(branch)
     return found
+
+def _first_differences(pairs):
+    """The first library and the first generator whose two sides differ in themselves, each with its difference, or None.
+
+    A difference of two marks alone says nothing: one side of a library below may have none. So the walk goes on until
+    a target differs itself, and looks at each two marks of a target once.
+    """
+    generator = None
+    seen = {}
+    todo = [([a], [b]) for a, b in pairs[::-1]]
+    for _ in range(1000000):
+        if not todo:
+            break
+        ours, theirs = todo.pop()
+        marks = [sorted([(b.mark, b.generated) for b in side]) for side in (ours, theirs)]
+        key = (ours[0].label, repr(marks))
+        if marks[0] == marks[1] or key in seen:
+            continue
+        seen[key] = True
+        is_library = ours[0].dart or ours[0].mark
+        difference = _difference(ours, theirs) if is_library or len(ours) == 1 and len(theirs) == 1 else None
+        if difference and is_library:
+            return struct(label = ours[0].label, difference = difference), None
+        if difference:
+            generator = generator or struct(label = ours[0].label)
+        elif len(ours) == 1 and len(theirs) == 1 and ours[0].below != None and theirs[0].below != None:
+            others = _by_label(theirs[0].below)
+            todo.extend([(parts, others[label]) for label, parts in _by_label(ours[0].below).items()[::-1] if label in others])
+    return None, generator
 
 def _only(ours, theirs):
     """What each of two lists has that the other has not, as a text for a message."""
@@ -165,22 +231,15 @@ def check_module_branches(ctx, warn = print):
         warn: Prints the warning about a source generated differently; a test's stand-in.
     """
     pairs = [
-        (a[_BranchInfo], b[_BranchInfo])
+        (_branch(a), _branch(b))
         for a, b in zip(ctx.attr.deps, ctx.attr.module_deps)
-        if _BranchInfo in a and _BranchInfo in b
+        if _branch(a) and _branch(b)
     ]
-    pair = _differing(pairs, "mark")
-    if pair:
-        named = [sorted([str(b.label) for b in side.below if b.mark]) for side in pair]
-        if named[0] == named[1]:
-            # lint-allow: depset-flatten a failing build only: the message names one library's own files
-            named = [sorted([f.short_path for f in side.files.to_list()]) for side in pair]
-        if named[0] == named[1]:
-            named = [[side.identity] for side in pair]
+    library, generator = _first_differences(pairs)
+    if library:
         fail(("%s: the debug modules of this app are compiled for the machine that builds, in `fastbuild`, and there " +
-              "%s is another library than for the app, by a `select()`:\n%s\n%s") % (ctx.label, pair[0].label, _only(*named), _WAY_OUT))
-    pair = _differing(pairs, "generated")
-    if pair:
+              "%s is another library than for the app, by a `select()`:\n%s\n%s") % (ctx.label, library.label, _only(*library.difference), _WAY_OUT))
+    if generator:
         warn(("WARNING: %s: %s generates Dart code and is told other things for the app's platform than for the " +
               "machine that builds, by a `select()` or a make variable. The debug modules of this app hold the code " +
-              "generated for the machine that builds. %s") % (ctx.label, pair[0].label, _WAY_OUT))
+              "generated for the machine that builds. %s") % (ctx.label, generator.label, _WAY_OUT))

@@ -1,6 +1,7 @@
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_dart//dart:defs.bzl", "dart_library", "dart_package_member", "dart_source_set")
 load("//flutter:defs.bzl", "flutter_library")
+load(":rebuilt.bzl", "over_rebuilt", "split_library")
 load(":stands_for.bzl", "stands_for")
 
 package(
@@ -279,4 +280,106 @@ dart_library(
     srcs = ["lib/common.dart"],
     tags = ["manual"],
     target_compatible_with = ["@platforms//os:android"],
+)
+
+# `rebuilt_X` is a library that a user's transition builds otherwise, `over_X` one over it.
+over_rebuilt(
+    name = "opt",
+    library = ":generated_alike",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_deps",
+    library = ":far_below",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_language_version",
+    library = ":language_version",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_twice",
+    library = ":twice",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "fastbuild",
+    library = ":generated_alike",
+    mode = "fastbuild",
+)
+
+over_rebuilt(
+    name = "release",
+    fastbuild_mode = "release",
+    library = ":generated_alike",
+)
+
+over_rebuilt(
+    name = "android",
+    library = ":far_below",
+    platform = "//flutter/platforms:android_arm64",
+)
+
+over_rebuilt(
+    name = "android_alike",
+    library = ":generated_alike",
+    platform = "//flutter/platforms:android_arm64",
+)
+
+# One generated source of two platforms: with `opt` around it, two files on one edge and one on the other.
+dart_library(
+    name = "twice",
+    package_name = "twice",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":generated_alike",
+        ":over_android_alike",
+    ],
+)
+
+# One label for two platforms, each of which is the same library on both edges.
+split_library(
+    name = "split",
+    tags = ["manual"],
+    deps = [":far_below"],
+)
+
+# The `select()` is above the transition, or beside it.
+dart_library(
+    name = "srcs_over_opt",
+    package_name = "branches",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+    deps = [":over_opt"],
+)
+
+dart_library(
+    name = "beside_opt",
+    package_name = "beside",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":deps",
+        ":over_opt",
+    ],
+)
+
+dart_library(
+    name = "generated_beside_opt",
+    package_name = "beside",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":generated",
+        ":over_opt",
+    ],
 )

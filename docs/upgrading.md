@@ -73,7 +73,8 @@ same line repairs a debug build that said "incompatible" or "doesn't match" for 
 **What the build cannot see:** a rule that generates Dart code for the platform into a file of the same name. When
 its attributes differ, through a `select()` or `$(TARGET_CPU)`, the first build prints a warning. The
 builds after it do not repeat it, and the app still holds the same code. When the rule reads the platform itself,
-nothing is said: add the line if you have such a rule.
+nothing is said: add the line if you have such a rule. The same holds for a generator, and for `env_keys`, below a
+library that a rule of your own builds in another compilation mode.
 
 ### 1.15.0: `flutter_dist --out /folder` writes to another drive on Windows (rules_flutter)
 
