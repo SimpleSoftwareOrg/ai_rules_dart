@@ -208,7 +208,10 @@ const _outlineDill = 'outline.dill';
 typedef _Undeclared = ({String reason, String file});
 
 class Request {
-  Request(List<String> args) : arguments = List.unmodifiable(args) {
+  /// The compile [args] describe. [declared] holds the inputs a worker's
+  /// request names, and is empty for one compile in its own process.
+  Request(List<String> args, {Map<String, Uint8List> declared = const {}})
+    : arguments = List.unmodifiable(args) {
     String value(int i) => i < args.length
         ? args[i]
         : throw FormatException('${args[i - 1]} needs a value.');
@@ -336,14 +339,20 @@ class Request {
       }
     }
     if (closureRoots.isNotEmpty || inputModules.any((m) => m.startsWith('='))) {
+      final named = <String>{};
       for (var j = 0; j < inputModules.length; j++) {
         final String mod = inputModules[j];
         if (!mod.startsWith('=')) continue;
+        if (!named.add(mod)) {
+          // Two directories of the closure, written as one name.
+          throw _ambiguous(inputModulesFile, mod);
+        }
         inputModules[j] = _resolveClosureMod(
           mod,
           closureRoots,
           output,
           inputModulesFile,
+          declared,
         );
       }
     }
@@ -425,11 +434,20 @@ class Request {
     defines = {...fromFiles, ...defines};
   }
 
+  /// The directory a closure file means by [mod], `=<rel>` or
+  /// `=<st>|<kind>|<rel>`: a name without the first part of its configuration
+  /// (`k8-dbg`), so that `--experimental_output_paths=strip` shares the file.
+  ///
+  /// Two output folders can differ in that part only, and a dependency that a
+  /// transition builds in another mode lies in one that [closureRoots] does not
+  /// hold. So the name means the one directory that the request declares, never
+  /// what is on the disk: an output folder keeps what an earlier build wrote.
   static String _resolveClosureMod(
     String mod,
     List<String> closureRoots,
     String? output,
     String? closureFile,
+    Map<String, Uint8List> declared,
   ) {
     final String spec = mod.substring(1);
     final List<String> roots;
@@ -444,46 +462,59 @@ class Request {
       }
       roots = [fallback];
     }
-    final int firstBar = spec.indexOf('|');
-    if (firstBar >= 0) {
-      final int secondBar = spec.indexOf('|', firstBar + 1);
-      if (secondBar > firstBar) {
-        final String st = spec.substring(0, firstBar);
-        final String kind = spec.substring(firstBar + 1, secondBar);
-        final String rel = spec.substring(secondBar + 1);
-        var hasCfg = false;
-        String? firstBazelCfg;
-        for (final root in roots) {
-          final String normRoot = posixPath(root);
-          final List<String> parts = normRoot.split('/');
-          if (parts.length == 3 && parts[0] == 'bazel-out') {
-            final String outCfg = parts[1];
-            if (outCfg == 'cfg') {
-              hasCfg = true;
-              continue;
-            }
-            final int stIdx = outCfg.indexOf('-ST-');
-            final String rootBase = stIdx >= 0
-                ? outCfg.substring(0, stIdx)
-                : outCfg;
-            final String rootSt = stIdx >= 0 ? outCfg.substring(stIdx) : '';
-            if (rootSt == st && parts[2] == kind) {
-              return 'bazel-out/$outCfg/$kind/$rel';
-            }
-            firstBazelCfg ??= rootBase;
-          }
-        }
-        if (hasCfg) return 'bazel-out/cfg/$kind/$rel';
-        if (firstBazelCfg != null) {
-          return 'bazel-out/$firstBazelCfg$st/$kind/$rel';
-        }
-        final String root = roots.first;
-        return root.isEmpty ? rel : '$root/$rel';
+    final List<String> name = spec.split('|');
+    if (name.length < 3) {
+      final String root = roots.first;
+      return root.isEmpty ? spec : '$root/$spec';
+    }
+    final [String st, String kind, ...List<String> rest] = name;
+    final String rel = rest.join('|');
+    final found = <String>{};
+    String? base;
+    for (final root in roots) {
+      final List<String> parts = posixPath(root).split('/');
+      if (parts.length != 3 || parts[0] != 'bazel-out') continue;
+      final String config = parts[1];
+      if (config == 'cfg') return 'bazel-out/cfg/$kind/$rel';
+      final int at = config.indexOf('-ST-');
+      final (String first, String last) = at < 0
+          ? (config, '')
+          : (config.substring(0, at), config.substring(at));
+      base ??= first;
+      if (last == st && parts[2] == kind) {
+        found.add('bazel-out/$config/$kind/$rel');
       }
     }
+    if (base != null && declared.isNotEmpty) {
+      found.removeWhere((dir) => !declared.containsKey('$dir/index.json'));
+      if (found.isEmpty) {
+        final tail = '$st/$kind/$rel/index.json';
+        for (final String path in declared.keys) {
+          if (!path.startsWith('bazel-out/') || !path.endsWith(tail)) continue;
+          final String config = path.substring(
+            'bazel-out/'.length,
+            path.length - tail.length,
+          );
+          if (config.contains('/') || config.contains('-ST-')) continue;
+          found.add('bazel-out/$config$st/$kind/$rel');
+        }
+      }
+    }
+    if (found.length > 1) throw _ambiguous(closureFile, mod, found);
+    if (found.isNotEmpty) return found.single;
+    if (base != null) return 'bazel-out/$base$st/$kind/$rel';
     final String root = roots.first;
-    return root.isEmpty ? spec : '$root/$spec';
+    return root.isEmpty ? rel : '$root/$rel';
   }
+
+  static FormatException _ambiguous(
+    String? closureFile,
+    String mod, [
+    Iterable<String> found = const [],
+  ]) => FormatException(
+    '$closureFile: --input-kmod "$mod" names more than one module'
+    '${found.isEmpty ? '' : ': ${found.join(' and ')}'}.',
+  );
 
   static String? _binRootOf(String? path) {
     if (path == null) return null;
@@ -1521,6 +1552,12 @@ class Compiler {
     final path = '$dir/index.json';
     final Uint8List? digest = digests[path];
     if (digest == null) {
+      if (digests.isNotEmpty) {
+        // What lies there is of another build, if anything does.
+        throw FormatException(
+          '--input-kmod: $path is no input of the request.',
+        );
+      }
       final file = File(path);
       if (!file.existsSync()) return (index: null, key: '');
       final String text = file.readAsStringSync();
@@ -1755,7 +1792,7 @@ class Compiler {
       }
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
-      final request = Request(args);
+      final request = Request(args, declared: digests);
       if (_requests > 0 && request.checkDummyParentsForTest) {
         final String? leaked = _leakedDummyState();
         if (leaked != null) {
@@ -2225,7 +2262,7 @@ class Compiler {
     final int code = await Compiler(
       timing: false,
       keepModuleMinSources: keepModuleMinSources,
-    )._attempt(Request(args), digests, log);
+    )._attempt(Request(args, declared: digests), digests, log);
     if (code != 0) {
       return '$_tool: --verify-dep-edit: the compile from scratch of '
           '${request.output} failed (exit $code) where the seeded one '

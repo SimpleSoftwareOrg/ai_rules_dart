@@ -1,0 +1,25 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary")
+load(":opt.bzl", "opt_library")
+
+# `print_near` compiles `//modes/other` in the mode of the build, `print_deep` reaches it below `//modes/deep` through a transition
+# to `-c opt`: the outline that `print_near` left behind must never be the one that `print_deep` compiles against. Each library is
+# a package of its own, as a module names its closure in a file only over other packages.
+opt_library(
+    name = "other_opt",
+    library = "//modes/other",
+    visibility = ["//modes:__subpackages__"],
+)
+
+[
+    dart_binary(
+        name = "print_" + name,
+        compile_mode = "kernel",
+        launcher = True,
+        main = "bin/%s.dart" % name,
+        deps = [library],
+    )
+    for name, library in {
+        "deep": "//modes/deep",
+        "near": "//modes/other",
+    }.items()
+]

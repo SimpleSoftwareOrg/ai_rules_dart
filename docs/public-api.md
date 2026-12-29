@@ -240,6 +240,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_dill` (field)
   - `base_keys` (field)
   - `base_kmods` (field)
+  - `closure_config` (field) **experimental**
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
   - `dep_part` (field)
@@ -446,6 +447,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_dill` (field)
   - `base_keys` (field)
   - `base_kmods` (field)
+  - `closure_config` (field) **experimental**
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
   - `dep_part` (field)

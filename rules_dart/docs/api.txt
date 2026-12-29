@@ -298,6 +298,7 @@
 @rules_dart//dart:providers.bzl DartKernelInfo field base_dill
 @rules_dart//dart:providers.bzl DartKernelInfo field base_keys
 @rules_dart//dart:providers.bzl DartKernelInfo field base_kmods
+@rules_dart//dart:providers.bzl DartKernelInfo field closure_config [experimental]
 @rules_dart//dart:providers.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:providers.bzl DartKernelInfo field cross_pkg_srcs
 @rules_dart//dart:providers.bzl DartKernelInfo field dep_part
@@ -415,6 +416,7 @@
 @rules_dart//dart:utils.bzl DartKernelInfo field base_dill
 @rules_dart//dart:utils.bzl DartKernelInfo field base_keys
 @rules_dart//dart:utils.bzl DartKernelInfo field base_kmods
+@rules_dart//dart:utils.bzl DartKernelInfo field closure_config [experimental]
 @rules_dart//dart:utils.bzl DartKernelInfo field closure_excluded
 @rules_dart//dart:utils.bzl DartKernelInfo field cross_pkg_srcs
 @rules_dart//dart:utils.bzl DartKernelInfo field dep_part
@@ -671,6 +673,7 @@
 @rules_dart//dart:utils.bzl kernel_module_inputs param extra_inputs default=None
 @rules_dart//dart:utils.bzl kernel_module_inputs param list_closure default=False
 @rules_dart//dart:utils.bzl kernel_module_inputs param packages mandatory
+@rules_dart//dart:utils.bzl kernel_module_inputs param short_names default=True
 @rules_dart//dart:utils.bzl kernel_module_inputs param sources mandatory
 @rules_dart//dart:utils.bzl kernel_module_options function
 @rules_dart//dart:utils.bzl kernel_module_options param check_imports default=False

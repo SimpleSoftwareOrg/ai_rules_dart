@@ -150,6 +150,40 @@ commands:
     expect:
       output_contains:
         - "dep"
+  # Below `//modes:print_deep` lies a library that a transition builds with `-c opt`.
+  # Each command finds the outline that the one before wrote for the other mode.
+  - name: a library in the mode of the build
+    run: bazel run //modes:print_near
+    expect:
+      output_contains:
+        - "near 10"
+  - name: the same library in another mode below another one, compiled without a sandbox
+    run: bazel run --strategy=DartKernel=local //modes:print_deep
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 5;"
+          replace: "= 6;"
+    expect:
+      output_contains:
+        - "deep 12 24"
+  - name: in a worker without a sandbox
+    run: bazel run --noworker_sandboxing //modes:print_deep
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 6;"
+          replace: "= 7;"
+    expect:
+      output_contains:
+        - "deep 14 28"
+  - name: in a sandboxed worker
+    run: bazel run //modes:print_deep
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 7;"
+          replace: "= 8;"
+    expect:
+      output_contains:
+        - "deep 16 32"
   # A syntax error in a dependency's own source fails that dependency's
   # module, naming the error, before any module or entry that imports it
   # compiles. Last: the edit stays for the commands after it.
