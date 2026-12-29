@@ -1067,7 +1067,7 @@ Set<int> _collectDescendantPidsLinux(int rootPid) {
   final procDir = Directory('/proc');
   if (!procDir.existsSync()) return const <int>{};
   final childrenByParent = <int, List<int>>{};
-  for (final FileSystemEntity entry in procDir.listSync(followLinks: false)) {
+  for (final FileSystemEntity entry in _listProc(procDir)) {
     final String name = p.basename(entry.path);
     final int? pid = int.tryParse(name);
     if (pid == null || pid <= 0) continue;
@@ -1078,6 +1078,18 @@ Set<int> _collectDescendantPidsLinux(int rootPid) {
     }
   }
   return _bfsDescendants(rootPid, childrenByParent);
+}
+
+/// The entries of [procDir]. Any process of the machine that ends while they are read makes the
+/// whole listing throw, so it is read again; the tenth failure is not that, and is thrown.
+List<FileSystemEntity> _listProc(Directory procDir) {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      return procDir.listSync(followLinks: false);
+    } on FileSystemException {
+      if (attempt == 10) rethrow;
+    }
+  }
 }
 
 int? _parseLinuxStatPpid(File statFile) {
@@ -1562,6 +1574,15 @@ class _AppSession {
       err: _err,
     );
 
+    if (Platform.isWindows) {
+      report.unsupported(
+        'shutdown',
+        'no orphan child processes',
+        'not looked for on Windows',
+        err: _err,
+      );
+      return;
+    }
     final orphanWatch = Stopwatch()..start();
     var alive = <int>{};
     while (true) {

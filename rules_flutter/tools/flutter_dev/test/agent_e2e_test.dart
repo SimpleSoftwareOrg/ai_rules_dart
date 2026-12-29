@@ -49,6 +49,34 @@ class MyHomePage {
 ''');
 }
 
+/// `/proc` with [entries], whose first [failures] listings throw, as when a process ends meanwhile.
+class _Proc implements Directory {
+  _Proc(this.entries, {required this.failures});
+
+  final List<FileSystemEntity> entries;
+  final int failures;
+  int listings = 0;
+
+  @override
+  bool existsSync() => true;
+
+  @override
+  List<FileSystemEntity> listSync({
+    bool recursive = false,
+    bool followLinks = true,
+  }) {
+    if (++listings > failures) return entries;
+    throw const PathNotFoundException(
+      '/proc/999999999',
+      OSError('No such file or directory', 2),
+      'Directory listing failed',
+    );
+  }
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// Where the stock fixture's `lib/main.dart` increments its counter.
 const _incrementLine = 4;
 
@@ -1350,6 +1378,39 @@ void main() {
       <int>{202, 303},
     );
   });
+
+  test('collectDescendantPids finds a child although other processes end meanwhile', () async {
+    final Process parent = await Process.start('sh', <String>[
+      '-c',
+      r'sleep 30 & echo $!; wait',
+    ]);
+    addTearDown(() => parent.kill(ProcessSignal.sigkill));
+    final int child = int.parse(
+      await parent.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first,
+    );
+    addTearDown(() => Process.killPid(child, ProcessSignal.sigkill));
+    // The first one ended after the listing, before its `stat` was read.
+    final entries = <FileSystemEntity>[
+      for (final pid in <int>[999999999, child, parent.pid])
+        Directory('/proc/$pid'),
+    ];
+    Set<int> collect(_Proc proc) => IOOverrides.runZoned(
+      () => collectDescendantPids(parent.pid),
+      createDirectory: (_) => proc,
+    );
+
+    expect(collect(_Proc(entries, failures: 0)), <int>{child});
+    final twice = _Proc(entries, failures: 2);
+    expect(collect(twice), <int>{child});
+    expect(twice.listings, 3);
+
+    final always = _Proc(entries, failures: 1000);
+    expect(() => collect(always), throwsA(isA<PathNotFoundException>()));
+    expect(always.listings, 10);
+  }, testOn: 'linux');
 
   test(
     'runAgentE2e reads plain stdout log lines without duplicating JSON protocol lines',
