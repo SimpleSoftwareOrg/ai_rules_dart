@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Tests of .github/scripts/mac_warm.sh, mac_warm_bin/bazel and the install of mac_bin/xcrun, with fake tools: optlab
 # and every run but a push or a pull request stay cold, the kept trees go when what they were made with changes or
-# they grow too big, every server a job started is stopped at its end, and an app is installed from nothing and is
-# the one built. Offline, about 15 seconds.
+# they grow too big, their module caches go with the repository cache, every server a job started is stopped at its
+# end, and an app is installed from nothing and is the one built. Offline, about 15 seconds.
 set -o errexit -o nounset -o pipefail
 export LC_ALL=C
 # Run from a git hook, GIT_DIR and GIT_INDEX_FILE name the repository being committed: the fake workspace below must
@@ -314,6 +314,52 @@ chmod +x "$tmp/dufake/du"
 check "setup with main/bazel" rc_setup "${v[@]}" PATH="$tmp/dufake:$PATH"
 check "  measures main/bazel once" test "$(grep -c "main/bazel" "$tmp/du-calls")" = 1
 check "  and never the whole runner folder" not has "$tmp/du-calls" "-sk $kept$"
+
+# The repository cache of the kept trees: when it is another one, their module caches and external links go (#1907).
+mark="$HOME/.cache/bazel-repo/kept-trees-id"
+out="$kept/main/bazel/execroot/_main/bazel-out/ios-dbg/bin"
+ws="$kept/branches/e2e/ws1/ob/execroot/_main/bazel-out/ios-dbg/bin"
+modules() { # what a build leaves in main/bazel and in an e2e workspace of the other lane
+  local bin
+  for bin in "$out" "$ws"; do
+    mkdir -p "$bin/_swift_module_cache/H" "$bin/_objc_module_cache/H" "${bin%/execroot/*}/external/repo"
+    echo kept | tee "$bin/_swift_module_cache/H/Flutter-A.pcm" "$bin/_objc_module_cache/H/UIKit-A.pcm" "$bin/app.ipa" "${bin%/execroot/*}/external/repo/f" >/dev/null
+  done
+  chmod 0555 "$out/_swift_module_cache/H"
+}
+modules_gone() {
+  local bin
+  for bin in "$out" "$ws"; do
+    [ ! -e "$bin/_swift_module_cache" ] && [ ! -e "$bin/_objc_module_cache" ] && [ ! -e "${bin%/execroot/*}/external" ] && [ -f "$bin/app.ipa" ] || return 1
+  done
+}
+modules_kept() {
+  local bin
+  for bin in "$out" "$ws"; do
+    [ -f "$bin/_swift_module_cache/H/Flutter-A.pcm" ] && [ -f "$bin/_objc_module_cache/H/UIKit-A.pcm" ] && [ -f "${bin%/execroot/*}/external/repo/f" ] || return 1
+  done
+}
+check "main's push" rc_setup "${v[@]}"
+modules
+rm -f "$kept/repository-cache"
+check "kept trees from before the repository cache had an id" rc_setup "${v[@]}"
+check "  lose their module caches and external links, and nothing else" modules_gone
+check "  the cache has its id" test -s "$mark"
+modules
+check "the same repository cache" rc_setup "${v[@]}"
+check "  keeps them" modules_kept
+rm -rf "$HOME/.cache/bazel-repo"
+check "a repository cache that was removed" rc_setup "${v[@]}"
+check "  they go" modules_gone
+check "  says why" has "$tmp/out" "the repository cache is not the one"
+modules
+rm -rf "$HOME/.cache/bazel-repo"
+mkdir -p "$HOME/.cache/bazel-repo/content_addressable"
+check "a repository cache that another job filled again" rc_setup "${v[@]}" GITHUB_REF=refs/heads/ci/x
+check "  they go, in both lanes" modules_gone
+modules
+check "main's push after that" rc_setup "${v[@]}"
+check "  keeps them" modules_kept
 
 # The switch: MAC_WARM=off is cold for every run, and the kept trees go.
 mkdir -p "$kept/main/e2e/ws1/ob" "$kept/branches/e2e/ws1/ob"
