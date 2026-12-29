@@ -21,7 +21,7 @@ load("//dart/private:common.bzl", "kernel_sdk_mismatch_error")
 #   old-generation pages back to the OS (`madvise`: MADV_DONTNEED on Linux,
 #   MADV_FREE on macOS, which the kernel reclaims lazily; a no-op on Windows).
 #   Workers' idle RSS -8 % on Linux, peaks and timed steps unchanged (#1351).
-# Every supported SDK (Dart 3.12.2 to 3.14.4) accepts both on every host OS.
+# Every supported SDK (Dart 3.12.2 to 3.14.5) accepts both on every host OS.
 # A VM that does not know a flag refuses to start every worker, and CI runs
 # only some SDK lines: an SDK bump checks the new line accepts each flag
 # (docs/CHORES.md, Dart SDK Version Bump).

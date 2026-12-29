@@ -85,7 +85,8 @@ For **Flutter 3.44** (`3.44.8`), iOS builds and tests are supported with the **C
 
 | Version | Analyzer engine | State | Note |
 |---|---|---|---|
-| 3.14.4 | pinned analyzer worker | tested | the default of `rules_dart`; every `rules_dart` test; the Dart of Flutter 3.50.4, through `rules_flutter/e2e/other_line` |
+| 3.14.5 | pinned analyzer worker | tested | the default of `rules_dart`; every `rules_dart` test |
+| 3.14.4 | pinned analyzer worker | tested | the Dart of Flutter 3.50.4, through `rules_flutter/e2e/other_line` |
 | 3.14.3 | pinned analyzer worker | tested | the Dart of Flutter 3.50.3, through `rules_flutter/e2e/android_template` |
 | 3.14.2 | pinned analyzer worker | listed, not tested | |
 | 3.14.1 | pinned analyzer worker | listed, not tested | |

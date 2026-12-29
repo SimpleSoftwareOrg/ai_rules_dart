@@ -523,7 +523,7 @@ for Flutter's):
   source. `--repo_env=RULES_DART_TOOLS=source` does the same for a consumer of a release, in both modules.
 - A bump of the default SDK needs only rules_flutter's locks written again (`tools/module_pack/renew.sh`): the
   release builds the tools of whatever SDK the tag pins.
-- A release builds the set for the module's default version (rules_dart: Dart 3.14.4, the newest listed patch;
+- A release builds the set for the module's default version (rules_dart: Dart 3.14.5, the newest listed patch;
   rules_flutter: Flutter 3.47.9, the customers' line, not the newest listed one). rules_flutter's is built for a second
   version too, the newest listed patch of the other line, now Flutter 3.50.4 (`alsoVersion` in
   `rules_dart/tools/release/lib/tools.dart`), by five more jobs beside the default's. Those may fail: the
