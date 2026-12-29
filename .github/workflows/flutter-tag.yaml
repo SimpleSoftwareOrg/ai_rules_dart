@@ -21,6 +21,11 @@ on:
         description: Version to release, as vMAJOR.MINOR.PATCH (e.g. v0.30.3); the tag is rules_flutter-<version>
         required: true
         type: string
+      accepted_issues:
+        description: Open issues of the real-app gate (label real-app-gate) to release with all the same, as 12,34; any other open one stops the release
+        required: false
+        type: string
+        default: ""
   # auto-release.yaml calls this with the version `release next` chose and
   # the main commit that CI and Full passed on, their nightlies included.
   workflow_call:
@@ -46,6 +51,7 @@ jobs:
       actions: write # dispatch and rerun the CI and Full workflows
       checks: read # a failed job's annotations
       contents: write # the temporary tag
+      issues: read # those of the real-app gate
     runs-on: ubuntu-latest
     concurrency:
       # The release gate's own group: it comes later in the same run, and no job that either waits for needs it.
@@ -73,6 +79,13 @@ jobs:
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a version: $VERSION"; exit 1; }
           ! git rev-parse -q --verify "refs/tags/rules_flutter-$VERSION" || { echo "::error::the tag rules_flutter-$VERSION exists"; exit 1; }
           echo "sha=$SHA" >>"$GITHUB_OUTPUT"
+      - name: No real app is red
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ACCEPTED: ${{ inputs.accepted_issues }}
+        run: bash .github/workflows/release_check_apps.sh "$ACCEPTED"
       - name: A cold CI run and a cold Full run of the commit passed (else start them)
         id: gate
         env:
