@@ -8,7 +8,7 @@ void main() {
     'a library of another mode below another one is the one of this build',
     () {
       final version = int.parse(File('version.txt').readAsStringSync().trim());
-      expect(fourfold, 4 * version);
+      expect('$twice $fourfold', '${2 * version} ${4 * version}');
     },
   );
 }
