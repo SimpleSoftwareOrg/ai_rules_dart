@@ -27,6 +27,7 @@ load("@rules_dart//dart/internal:utils.bzl", "BUILD_HOOK_ATTRS", "BUILD_HOOK_FRA
 load("@rules_swift//swift:swift.bzl", "SwiftInfo")
 load("//flutter:providers.bzl", "FlutterApplePluginInfo", "FlutterDataAssetInfo")
 load("//flutter/private:common.bzl", "collect_native_libs")
+load("//flutter/private:flutter_apple_plugin_refused.bzl", "FlutterApplePluginRefusedInfo")
 load("//flutter/private:flutter_desktop_plugin_info.bzl", "FlutterLinuxPluginInfo", "FlutterWindowsPluginInfo")
 load("//flutter/private:flutter_info.bzl", "LINK_HOOK_ATTR", "flutter_asset_channels", "flutter_info", "flutter_info_forward_aspect", "flutter_native_channels", "flutter_plugin_libraries")
 load("//flutter/private:flutter_ios_swiftpm_notice.bzl", "FlutterIosSwiftpmNoticeInfo")
@@ -267,6 +268,7 @@ def _collect_extra_apple_libraries(libs, platform, package_name, attr_name):
             resource_info = lib[AppleResourceInfo] if AppleResourceInfo in lib else None,
             framework_import_info = lib[AppleFrameworkImportInfo] if AppleFrameworkImportInfo in lib else None,
             swiftpm_notice = notice,
+            refused = lib[FlutterApplePluginRefusedInfo] if FlutterApplePluginRefusedInfo in lib else None,
             missing_pods = lib[FlutterMacosMissingPodsInfo] if FlutterMacosMissingPodsInfo in lib else None,
             package = package_name,
         ))

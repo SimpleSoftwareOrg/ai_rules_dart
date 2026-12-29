@@ -277,7 +277,7 @@ A plugin is refused, where an iOS build reaches it, when:
   the plugin's BUILD file (`flutter.plugin_overlays`); a user `flutter.plugin_overlays` entry overrides
   any built-in overlay;
 - it has no `Package.swift` (CocoaPods-only) and its podspec declares external `s.dependency` pods while built
-  under `swiftpm_model` without `apple_model`: an iOS build fails analysis (`flutter_apple_plugin_unbuildable`)
+  under `swiftpm_model` without `apple_model`: an iOS build fails analysis (`flutter_apple_plugins_aggregator`)
   and directs you to pin its pods with `apple_model.pin(swiftpm_model = ...)` (and load `flutter_ios_app` from
   `@apple_model//:defs.bzl`, or map it via `flutter.pub(apple_plugin_deps = ...)`);
 - its own `Package.swift` declares a package dependency or several targets, and is in a form the rules' reader

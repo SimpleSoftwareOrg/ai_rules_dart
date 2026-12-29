@@ -2,8 +2,11 @@
 # macOS side the rules refuse without a `Package.resolved` (firebase_core, firebase_messaging,
 # google_sign_in_ios). The app and the test use none of them, so nothing of theirs may stop them,
 # on any host.
+load("@rules_apple//apple:ios.bzl", "ios_application")
+load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_test")
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_app")
+load("@rules_flutter//flutter:macos.bzl", "flutter_macos_app")
 
 exports_files(["pubspec.lock"])
 
@@ -32,6 +35,21 @@ flutter_test(
     ],
 )
 
+# A test of code that depends on firebase_core: on a Mac it reaches the plugin's macOS side, which is
+# refused without a `Package.resolved`, and builds none of it.
+flutter_test(
+    name = "plugin_test",
+    package_name = "macos_refused",
+    size = "small",
+    srcs = ["lib/main.dart"],
+    main = "test/main_test.dart",
+    deps = [
+        "@macos_refused//:firebase_core",
+        "@macos_refused//:flutter",
+        "@macos_refused//:flutter_test",
+    ],
+)
+
 # The same app with firebase_core in its Dart graph: an iOS build reaches the plugin's iOS side, which
 # is refused without a `Package.resolved`, and must say so.
 flutter_application(
@@ -50,4 +68,41 @@ flutter_ios_app(
     application = ":app_with_plugin_flutter",
     bundle_id = "dev.rdf.macosrefused.plugin",
     tags = ["manual"],
+)
+
+# The macOS apps of the same graph: refused with firebase_core, and built without it.
+flutter_macos_app(
+    name = "macos_app_with_plugin",
+    application = ":app_with_plugin_flutter",
+    bundle_id = "dev.rdf.macosrefused.macos",
+    tags = ["manual"],
+)
+
+flutter_macos_app(
+    name = "macos_app_without_plugin",
+    application = ":app_with_plugin_flutter",
+    bundle_id = "dev.rdf.macosrefused.excluded",
+    exclude_plugins = ["firebase_core"],
+    tags = ["manual"],
+)
+
+# An app that names the plugin's library itself, past `flutter_ios_app`: its link must run the refusal,
+# or the app would be built without the plugin.
+objc_library(
+    name = "direct_main",
+    srcs = ["direct_main.m"],
+    tags = ["manual"],
+)
+
+ios_application(
+    name = "direct_app",
+    bundle_id = "dev.rdf.macosrefused.direct",
+    families = ["iphone"],
+    infoplists = ["DirectInfo.plist"],
+    minimum_os_version = "15.0",
+    tags = ["manual"],
+    deps = [
+        ":direct_main",
+        "@macos_refused__firebase_core//:firebase_core_apple_ios",
+    ],
 )

@@ -625,10 +625,20 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_apple_plugin_refused",
+    srcs = ["flutter_apple_plugin_refused.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rules_cc//cc/common",
+    ],
+)
+
+bzl_library(
     name = "flutter_apple_plugins_aggregator",
     srcs = ["flutter_apple_plugins_aggregator.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":flutter_apple_plugin_refused",
         ":flutter_macos_missing_pods",
         ":macos_one_cpu",
         "//flutter:providers",
@@ -1414,6 +1424,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":common",
+        ":flutter_apple_plugin_refused",
         ":flutter_desktop_plugin_info",
         ":flutter_info",
         ":flutter_ios_swiftpm_notice",
@@ -1602,7 +1613,6 @@ bzl_library(
         ":flutter_pub_apple_local_refusal",
         ":flutter_pub_apple_local_targets",
         ":flutter_pub_apple_pods",
-        ":flutter_pub_apple_unbuildable",
         ":flutter_pub_swiftpm_own",
         ":flutter_pub_walk",
         ":podspec_read",
@@ -1639,12 +1649,6 @@ bzl_library(
 bzl_library(
     name = "flutter_pub_apple_pods",
     srcs = ["flutter_pub_apple_pods.bzl"],
-    visibility = ["//visibility:public"],
-)
-
-bzl_library(
-    name = "flutter_pub_apple_unbuildable",
-    srcs = ["flutter_pub_apple_unbuildable.bzl"],
     visibility = ["//visibility:public"],
 )
 

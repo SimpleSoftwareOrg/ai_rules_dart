@@ -652,7 +652,7 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' drive_ios ') }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/drive_ios --bazel=bazel
       # The ios_lock_refusals spec's Mac commands, on 3.47.7 and 3.50.1: the tests pass, a wildcard
-      # build of the workspace succeeds (3.47.7 only), the three refusals fire where a build on a Mac
+      # build of the workspace succeeds (3.47.7 only), the refusals fire where a build on a Mac
       # reaches them (no `--config`, the Mac's own Xcode), and the apps build for the simulator. The
       # commands with `--config=linux_analysis` or `--config=mac_host` declare an Xcode a Mac does
       # not have; they run on Linux.
@@ -662,12 +662,17 @@ jobs:
           .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
           "--command=the tests pass on this host"
           "--command=a wildcard build of the workspace with the README example succeeds on this host"
-          "--command=on a Mac, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=a build of firebase_core's macOS library is refused"
           "--command=on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=on a Mac, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
+          "--command=on a Mac, a macOS app with firebase_core is refused"
+          "--command=on a Mac, a macOS app with firebase_core is refused in release"
+          "--command=on a Mac, the same macOS app builds with firebase_core excluded"
+          "--command=on a Mac, an app that names firebase_core's library itself is refused when it links"
+          "--command=the plugin test passes where no Xcode is declared"
           "--command=the apps without plugins build for the simulator"
           "--command=Flutter 3.50.1, the tests pass on this host"
-          "--command=Flutter 3.50.1, on a Mac, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=Flutter 3.50.1, a build of firebase_core's macOS library is refused"
           "--command=Flutter 3.50.1, on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, on a Mac, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, the apps without plugins build for the simulator"

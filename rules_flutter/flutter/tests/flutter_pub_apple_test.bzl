@@ -529,11 +529,6 @@ def _swiftpm_plugin_keeps_its_library_in_a_model_app_test_impl(ctx):
     asserts.false(env, ios_model_branch in no_ios, no_ios)
     asserts.true(env, model_branch in no_ios, no_ios)
 
-    # The stand-in of a refused side is no package: a pod-built plugin must not reach it in a model app.
-    refused = with_apple_swiftpm_deps(libs, "p", [], [":p_apple_ios_unbuildable"], own_library = False)
-    asserts.false(env, ios_model_branch in refused, refused)
-    asserts.true(env, model_branch in refused, refused)
-
     # Mixed macOS + iOS plugin with privacy manifests and model resource libs:
     # keep_apple_own_ios_library is idempotent and keeps plugins_from_model_on: [] for macOS.
     plugin = 'flutter_plugin(\n    name = "p",\n    visibility = ["//visibility:public"],\n)\n'
@@ -993,15 +988,14 @@ def _refused_manifest_fails_only_the_apple_targets_test_impl(ctx):
     env = unittest.begin(ctx)
     written = {}
     rendered = _helper_spoke('"Helper"', '"BigInt"', written = written)
-    asserts.equals(env, ["apple_unbuildable.bzl"], written.keys())
-    asserts.true(env, "fail(ctx.attr.message)" in written["apple_unbuildable.bzl"])
+    asserts.equals(env, {}, written)
     asserts.true(
         env,
-        rendered.startswith('load(":apple_unbuildable.bzl", "flutter_apple_plugin_unbuildable")\n'),
+        rendered.startswith('load("@rules_flutter//flutter/private:flutter_apple_plugin_refused.bzl", "flutter_apple_plugin_refused")\n'),
         rendered,
     )
-    asserts.equals(env, 1, len(rendered.split('":spm_bigint_plugin_apple_ios_unbuildable",')) - 1, rendered)
-    asserts.true(env, 'name = "spm_bigint_plugin_apple_ios_unbuildable",' in rendered, rendered)
+    asserts.equals(env, 1, rendered.count('flutter_apple_plugin_refused(\n    name = "spm_bigint_plugin_apple_ios",'), rendered)
+    asserts.equals(env, 1, rendered.count('name = "spm_bigint_plugin_apple_ios",'), rendered)
     asserts.true(env, "its ios side cannot be built" in rendered, rendered)
     asserts.true(env, 'of target \\"Helper\\"' in rendered, rendered)
     asserts.equals(env, 0, len(rendered.split("@deps__swiftpm-bigint//:BigInt")) - 1)
