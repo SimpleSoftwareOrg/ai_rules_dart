@@ -1,14 +1,21 @@
-load("@rules_dart//dart:defs.bzl", "dart_binary")
+load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 load(":opt.bzl", "opt_library")
 
-# `print_near` compiles `//modes/other` in the mode of the build, `print_deep` reaches it below `//modes/deep` through a transition
-# to `-c opt`: the outline that `print_near` left behind must never be the one that `print_deep` compiles against. Each library is
-# a package of its own, as a module names its closure in a file only over other packages.
-opt_library(
-    name = "other_opt",
-    library = "//modes/other",
-    visibility = ["//modes:__subpackages__"],
-)
+# `print_near` compiles `//modes/other` in the mode of the build, `print_deep` reaches it below `//modes/deep` through
+# a transition to `-c opt`: the outline that `print_near` left behind must never be the one that `print_deep` compiles
+# against. Each library is a package of its own, as a module names its closure in a file only over other packages.
+[
+    opt_library(
+        name = name + "_opt",
+        library = library,
+        visibility = ["//modes:__subpackages__"],
+    )
+    for name, library in {
+        "mode": "//modes/mode",
+        "other": "//modes/other",
+        "same": "//modes/mode:same",
+    }.items()
+]
 
 [
     dart_binary(
@@ -16,10 +23,34 @@ opt_library(
         compile_mode = "kernel",
         launcher = True,
         main = "bin/%s.dart" % name,
-        deps = [library],
+        tags = ["manual"] if name == "two" else [],
+        deps = deps,
     )
-    for name, library in {
-        "deep": "//modes/deep",
-        "near": "//modes/other",
+    for name, deps in {
+        # The same library in both modes: one of the two, as they are equal.
+        "both": [
+            ":same_opt",
+            "//modes/deep",
+            "//modes/mode:same",
+            "//modes/other",
+        ],
+        "deep": ["//modes/deep"],
+        "near": ["//modes/other"],
+        # A library whose `select()` reads the mode: the two differ, which is an error.
+        "two": [
+            ":mode_opt",
+            "//modes/mode",
+        ],
     }.items()
 ]
+
+dart_test(
+    name = "both_test",
+    main = "bin/both.dart",
+    deps = [
+        ":same_opt",
+        "//modes/deep",
+        "//modes/mode:same",
+        "//modes/other",
+    ],
+)

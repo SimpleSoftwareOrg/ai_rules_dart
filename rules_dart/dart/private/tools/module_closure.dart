@@ -34,6 +34,138 @@ import 'dart:typed_data';
 
 import 'lib/worker_protocol.dart' show sha256Of;
 
+/// The directories that a closure file means by its short names, `=<rel>` or
+/// `=<st>|<kind>|<rel>`: names without the first part of their configuration
+/// (`k8-dbg`), so that `--experimental_output_paths=strip` shares the file.
+///
+/// Two output folders can differ in that part only, and a dependency that a
+/// transition builds in another mode lies in one that no `--closure-root`
+/// names. So a name means the directories that the request declares, never
+/// what is on the disk: an output folder keeps what an earlier build wrote.
+/// There are two when one library is built in two modes ([twinModules]).
+class ClosureNames {
+  /// The names in [file], under the output folders [roots]. [declared] holds
+  /// the inputs of a worker's request, and is empty in a process of its own.
+  ClosureNames(this.roots, {required this.declared, this.file});
+
+  final List<String> roots;
+  final Map<String, Object?> declared;
+  final String? file;
+
+  final _seen = <String>{};
+
+  /// The [roots] below `bazel-out`, each once.
+  late final Set<String> _outRoots = {
+    for (final root in roots)
+      if (root.startsWith(_out) && root.split('/').length == 3) root,
+  };
+
+  /// Whether Bazel mapped the paths: every configuration is `cfg` then.
+  late final bool _mapped = _outRoots.any(
+    (r) => r.startsWith('bazel-out/cfg/'),
+  );
+
+  /// Every folder a name can lie in: those of the [declared] inputs, which are
+  /// a handful however many modules there are, else the roots.
+  late final Set<String> _folders = declared.isEmpty
+      ? _outRoots
+      : _foldersOf(declared.keys);
+
+  /// Of each start of a name, `=<st>|<kind>|`: the [_folders] that fit it.
+  final _fitting = <String, List<String>>{};
+
+  /// The directories that [name] means: none for a name that came before.
+  /// Throws where nothing says which of two it is.
+  List<String> directoriesOf(String name) {
+    if (roots.isEmpty) {
+      throw FormatException(
+        'Relative --input-kmod "$name" in --closure-file requires '
+        '--closure-root.',
+      );
+    }
+    final bool again = !_seen.add(name);
+    final int bar = name.indexOf('|');
+    final int kind = bar < 0 ? -1 : name.indexOf('|', bar + 1);
+    final String rel = name.substring(kind + 1);
+    if (kind < 0 || _outRoots.isEmpty) {
+      final String dir = kind < 0 ? name.substring(1) : rel;
+      return [if (roots.first.isEmpty) dir else '${roots.first}/$dir'];
+    }
+    // Bazel maps the paths only where no two of them become one.
+    if (_mapped) return ['bazel-out/cfg/${name.substring(bar + 1, kind)}/$rel'];
+    if (again && declared.isNotEmpty) return const [];
+    final String start = name.substring(0, kind);
+    final List<String> folders = _fitting[start] ??= () {
+      final String short = start.substring(1).replaceFirst('|', '/');
+      return [
+        for (final folder in _folders)
+          if (folder.substring(_shortStart(folder)) == short) folder,
+      ];
+    }();
+    final found = <String>[
+      for (final folder in folders)
+        if (declared.isEmpty || declared.containsKey('$folder/$rel/index.json'))
+          '$folder/$rel',
+    ];
+    if (declared.isEmpty && (again || found.length > 1)) {
+      throw FormatException(
+        '$file: --input-kmod "$name" names more than one module'
+        '${found.length > 1 ? ': ${found.join(' and ')}' : ''}.',
+      );
+    }
+    if (found.isNotEmpty) return found;
+    // No input, which the read of its index refuses, or not known here: the
+    // folder beside the first root.
+    final String root = _outRoots.first;
+    final String beside = root.substring(0, _shortStart(root));
+    final String short = start.substring(1).replaceFirst('|', '/');
+    return ['$beside$short/$rel'];
+  }
+}
+
+/// Of each of [dirs] that is the module of another of them, built in another
+/// compilation mode: that other one, the first.
+Map<String, String> twinModules(Iterable<String> dirs) {
+  final Set<String> folders = _foldersOf(dirs);
+  final Set<String> shorts = {
+    for (final f in folders) f.substring(_shortStart(f)),
+  };
+  if (shorts.length == folders.length) return const {};
+  final first = <String, String>{};
+  return {
+    for (final dir in dirs)
+      if (dir.startsWith(_out))
+        if (first.putIfAbsent(dir.substring(_shortStart(dir)), () => dir)
+            case final String other when other != dir)
+          dir: other,
+  };
+}
+
+const _out = 'bazel-out/';
+
+/// The output folders, `bazel-out/<configuration>/<kind>`, of [paths].
+Set<String> _foldersOf(Iterable<String> paths) {
+  final result = <String>{};
+  var last = '$_out/';
+  for (final path in paths) {
+    if (path.startsWith(last) || !path.startsWith(_out)) continue;
+    final int config = path.indexOf('/', _out.length);
+    final int kind = config < 0 ? -1 : path.indexOf('/', config + 1);
+    if (kind < 0) continue;
+    last = path.substring(0, kind + 1);
+    result.add(path.substring(0, kind));
+  }
+  return result;
+}
+
+/// Where [path], below [_out], goes on after the first part of its
+/// configuration (`k8-opt`): at `-ST-` or at the folder's kind.
+int _shortStart(String path) {
+  final int slash = path.indexOf('/', _out.length);
+  final int st = path.indexOf('-ST-', _out.length);
+  return st < 0 || st > slash ? slash : st;
+}
+
 /// The directory a module's index names its carried modules by.
 const closureDir = 'closure';
 

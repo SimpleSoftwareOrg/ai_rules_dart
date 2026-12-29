@@ -14836,7 +14836,23 @@ String userGreeting() => coreGreeting();
 
       final ({int exitCode, String output}) two = await ask(both, both);
       expect(two.exitCode, isNot(0));
-      expect(two.output, contains('names more than one module'));
+      expect(two.output, contains('two different builds of one library'));
+      expect(two.output, contains('bazel-out/k8-fastbuild/bin/pkg/core'));
+
+      // The same outline in both modes: one of them.
+      final olds = Directory(
+        '${_ws.path}/bazel-out/k8-fastbuild/bin/pkg/core.koutline',
+      );
+      final Map<String, Uint8List> kept = {
+        for (final File file in olds.listSync().whereType<File>())
+          file.path: file.readAsBytesSync(),
+      };
+      for (final String path in kept.keys) {
+        File(path.replaceFirst('k8-fastbuild', 'k8-dbg')).copySync(path);
+      }
+      final ({int exitCode, String output}) same = await ask(both, both);
+      expect(same.exitCode, 0, reason: same.output);
+      kept.forEach((path, bytes) => File(path).writeAsBytesSync(bytes));
 
       // A dependency that a transition builds in another mode: no root names
       // its folder, and the request does.

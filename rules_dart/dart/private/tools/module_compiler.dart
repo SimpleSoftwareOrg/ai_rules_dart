@@ -338,23 +338,25 @@ class Request {
           }
       }
     }
-    if (closureRoots.isNotEmpty || inputModules.any((m) => m.startsWith('='))) {
-      final named = <String>{};
-      for (var j = 0; j < inputModules.length; j++) {
-        final String mod = inputModules[j];
-        if (!mod.startsWith('=')) continue;
-        if (!named.add(mod)) {
-          // Two directories of the closure, written as one name.
-          throw _ambiguous(inputModulesFile, mod);
-        }
-        inputModules[j] = _resolveClosureMod(
-          mod,
-          closureRoots,
-          output,
-          inputModulesFile,
-          declared,
-        );
-      }
+    if (inputModules.any((m) => m.startsWith('='))) {
+      final names = ClosureNames(
+        [
+          if (closureRoots.isNotEmpty)
+            ...closureRoots.map(posixPath)
+          else if (_binRootOf(output) ?? _binRootOf(inputModulesFile)
+              case final root?)
+            root,
+        ],
+        declared: declared,
+        file: inputModulesFile,
+      );
+      final dirs = <String>[
+        for (final mod in inputModules)
+          if (mod.startsWith('=')) ...names.directoriesOf(mod) else mod,
+      ];
+      inputModules
+        ..clear()
+        ..addAll(dirs);
     }
     if (platform == null || packages == null || output == null) {
       throw const FormatException(
@@ -433,88 +435,6 @@ class Request {
     }
     defines = {...fromFiles, ...defines};
   }
-
-  /// The directory a closure file means by [mod], `=<rel>` or
-  /// `=<st>|<kind>|<rel>`: a name without the first part of its configuration
-  /// (`k8-dbg`), so that `--experimental_output_paths=strip` shares the file.
-  ///
-  /// Two output folders can differ in that part only, and a dependency that a
-  /// transition builds in another mode lies in one that [closureRoots] does not
-  /// hold. So the name means the one directory that the request declares, never
-  /// what is on the disk: an output folder keeps what an earlier build wrote.
-  static String _resolveClosureMod(
-    String mod,
-    List<String> closureRoots,
-    String? output,
-    String? closureFile,
-    Map<String, Uint8List> declared,
-  ) {
-    final String spec = mod.substring(1);
-    final List<String> roots;
-    if (closureRoots.isNotEmpty) {
-      roots = closureRoots;
-    } else {
-      final String? fallback = _binRootOf(output) ?? _binRootOf(closureFile);
-      if (fallback == null) {
-        throw FormatException(
-          'Relative --input-kmod "$mod" in --closure-file requires --closure-root.',
-        );
-      }
-      roots = [fallback];
-    }
-    final List<String> name = spec.split('|');
-    if (name.length < 3) {
-      final String root = roots.first;
-      return root.isEmpty ? spec : '$root/$spec';
-    }
-    final [String st, String kind, ...List<String> rest] = name;
-    final String rel = rest.join('|');
-    final found = <String>{};
-    String? base;
-    for (final root in roots) {
-      final List<String> parts = posixPath(root).split('/');
-      if (parts.length != 3 || parts[0] != 'bazel-out') continue;
-      final String config = parts[1];
-      if (config == 'cfg') return 'bazel-out/cfg/$kind/$rel';
-      final int at = config.indexOf('-ST-');
-      final (String first, String last) = at < 0
-          ? (config, '')
-          : (config.substring(0, at), config.substring(at));
-      base ??= first;
-      if (last == st && parts[2] == kind) {
-        found.add('bazel-out/$config/$kind/$rel');
-      }
-    }
-    if (base != null && declared.isNotEmpty) {
-      found.removeWhere((dir) => !declared.containsKey('$dir/index.json'));
-      if (found.isEmpty) {
-        final tail = '$st/$kind/$rel/index.json';
-        for (final String path in declared.keys) {
-          if (!path.startsWith('bazel-out/') || !path.endsWith(tail)) continue;
-          final String config = path.substring(
-            'bazel-out/'.length,
-            path.length - tail.length,
-          );
-          if (config.contains('/') || config.contains('-ST-')) continue;
-          found.add('bazel-out/$config$st/$kind/$rel');
-        }
-      }
-    }
-    if (found.length > 1) throw _ambiguous(closureFile, mod, found);
-    if (found.isNotEmpty) return found.single;
-    if (base != null) return 'bazel-out/$base$st/$kind/$rel';
-    final String root = roots.first;
-    return root.isEmpty ? rel : '$root/$rel';
-  }
-
-  static FormatException _ambiguous(
-    String? closureFile,
-    String mod, [
-    Iterable<String> found = const [],
-  ]) => FormatException(
-    '$closureFile: --input-kmod "$mod" names more than one module'
-    '${found.isEmpty ? '' : ': ${found.join(' and ')}'}.',
-  );
 
   static String? _binRootOf(String? path) {
     if (path == null) return null;
@@ -1552,7 +1472,9 @@ class Compiler {
     final path = '$dir/index.json';
     final Uint8List? digest = digests[path];
     if (digest == null) {
-      if (digests.isNotEmpty) {
+      // A mapped path exists in the sandbox of the request alone, and the
+      // request lists its inputs under the paths they have outside of it.
+      if (digests.isNotEmpty && !path.startsWith('bazel-out/cfg/')) {
         // What lies there is of another build, if anything does.
         throw FormatException(
           '--input-kmod: $path is no input of the request.',
@@ -1792,7 +1714,7 @@ class Compiler {
       }
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
-      final request = Request(args, declared: digests);
+      final request = _requestOf(args, digests);
       if (_requests > 0 && request.checkDummyParentsForTest) {
         final String? leaked = _leakedDummyState();
         if (leaked != null) {
@@ -2262,7 +2184,7 @@ class Compiler {
     final int code = await Compiler(
       timing: false,
       keepModuleMinSources: keepModuleMinSources,
-    )._attempt(Request(args, declared: digests), digests, log);
+    )._attempt(_requestOf(args, digests), digests, log);
     if (code != 0) {
       return '$_tool: --verify-dep-edit: the compile from scratch of '
           '${request.output} failed (exit $code) where the seeded one '
@@ -2304,6 +2226,39 @@ class Compiler {
           in directory.listSync(recursive: true).whereType<File>())
         posixPath(file.path.substring(path.length + 1)): file.readAsBytesSync(),
     };
+  }
+
+  /// The request [args] describe, with a library that its closure holds in two
+  /// compilation modes once. Throws where the two differ: a program holds one.
+  Request _requestOf(List<String> args, Map<String, Uint8List> digests) {
+    final request = Request(args, declared: digests);
+    final Map<String, String> twins = twinModules(request.inputModules);
+    bool same(String a, String b) => switch ((digests[a], digests[b])) {
+      (final Uint8List x?, final Uint8List y?) => _sameObjects(x, y),
+      _ =>
+        File(a).existsSync() == File(b).existsSync() &&
+            (!File(a).existsSync() ||
+                _sameObjects(
+                  File(a).readAsBytesSync(),
+                  File(b).readAsBytesSync(),
+                )),
+    };
+    twins.forEach((dir, other) {
+      if (same('$dir/index.json', '$other/index.json') &&
+          same('$dir/$_outlineDill', '$other/$_outlineDill')) {
+        return;
+      }
+      throw FormatException(
+        '${request.label}: its dependencies hold two different builds of one '
+        'library:\n  $other\n  $dir\n'
+        'A transition builds it in another compilation mode, and what it '
+        'declares is not the same there. A program can hold only one: take the '
+        'transition off one of the two ways to it, or build everything in one '
+        'mode with `-c`.',
+      );
+    });
+    if (twins.isNotEmpty) request.inputModules.removeWhere(twins.containsKey);
+    return request;
   }
 
   List<int> _digest(String path, Map<String, Uint8List> digests) =>
