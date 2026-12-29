@@ -335,6 +335,10 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
     compiler writes the config from `--record` arguments, expanded from the
     depset when the action runs). `records` is that pair, or None.
     """
+
+    # Every file, before the dedup below keeps one per URI: `_module_roots` refuses two generated ones at one path.
+    # An entry point a dependency module defines has no file here.
+    read = [s.file for s in sources if s.file != None]
     sources = _dedup_module_sources(sources)
     package_config = ctx.actions.declare_file(output.basename + ".package_config.json", sibling = output)
     records = packages if type(packages) == "tuple" else None
@@ -344,8 +348,6 @@ def _kernel_module_inputs(ctx, sources, output, extra_inputs, packages, scheme):
             content = kernel_package_config(packages, scheme = scheme),
         )
 
-    # An entry point a dependency module defines has no file here.
-    read = [s.file for s in sources if s.file != None]
     if extra_inputs != None:
         # lint-allow: depset-flatten terminal: an entry's cross-package sources (empty unless a package is split), once per program
         read = read + extra_inputs.to_list()
