@@ -147,7 +147,7 @@ configures its closure once.
   `debug_modules` setting off, and `flutter_app_kernel_module_aspect` then
   registers no module.
 - **No option that a `select()` can name.** The edges set no `compilation_mode`
-  and no `ios_multi_cpus`: until 1.15.0 they set the first to `fastbuild`, and a
+  and no `ios_multi_cpus`: until 1.15.1 they set the first to `fastbuild`, and a
   library with a `select()` on it compiled for another branch than its assets
   and native code. A plain build and one with `-c dbg` therefore have modules of
   their own, and so has a `flutter_ios_simulator_debug_app`, which sets both.
@@ -182,7 +182,7 @@ configures its closure once.
   code and is given other attributes is a warning only: its attributes differ,
   the code need not, and a build that is right must not stop.
   `//flutter:share_platform_modules` set to false keeps the application's own
-  platform and mode on `module_deps`.
+  platform on `module_deps`.
 - **Custom and non-app modular rules.** `flutter_kernel_target`,
   `flutter_aot_target`, `flutter_web_bundle`, and the public
   `FLUTTER_MODULAR_KERNEL_ATTRS` (`flutter_kernel_module_aspect`) keep their

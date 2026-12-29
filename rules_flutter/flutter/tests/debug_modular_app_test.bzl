@@ -375,7 +375,8 @@ _app_module_opt_test = analysistest.make(
         "expect_actions": attr.bool(default = False),
         "track_widget_creation": attr.bool(default = False),
     },
-    config_settings = _OPT,
+    # The aspect alone, without the edge of a release application, which turns the modules off.
+    config_settings = _OPT | {str(Label("//flutter/private/settings:debug_modules")): False},
     extra_target_under_test_aspects = [_app_inspect_aspect],
 )
 
@@ -705,22 +706,13 @@ def _link_inspect_aspect_impl(target, _ctx):
 
 _link_inspect_aspect = aspect(implementation = _link_inspect_aspect_impl)
 
-def _dbg_transition_impl(_settings, _attr):
-    return {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False}
-
-_dbg_transition = transition(
-    implementation = _dbg_transition_impl,
-    inputs = [],
-    outputs = ["//command_line_option:compilation_mode", str(Label("//flutter:profile"))],
-)
-
 _CompareSharingInfo = provider(doc = "Inspected app/test targets.", fields = ["entries"])
 
 def _compare_sharing_impl(ctx):
     return [_CompareSharingInfo(entries = {
-        "app": ctx.attr.app[0][_LinkInspectInfo],
+        "app": ctx.attr.app[_LinkInspectInfo],
         "test": ctx.attr.test[_LinkInspectInfo],
-        "untracked_app": ctx.attr.untracked_app[0][_LinkInspectInfo],
+        "untracked_app": ctx.attr.untracked_app[_LinkInspectInfo],
         "untracked_test": ctx.attr.untracked_test[_LinkInspectInfo],
         "defined_test": ctx.attr.defined_test[_LinkInspectInfo],
     })]
@@ -728,9 +720,9 @@ def _compare_sharing_impl(ctx):
 _compare_sharing = rule(
     implementation = _compare_sharing_impl,
     attrs = {
-        "app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "app": attr.label(aspects = [_link_inspect_aspect]),
         "test": attr.label(aspects = [_link_inspect_aspect]),
-        "untracked_app": attr.label(cfg = _dbg_transition, aspects = [_link_inspect_aspect]),
+        "untracked_app": attr.label(aspects = [_link_inspect_aspect]),
         "untracked_test": attr.label(aspects = [_link_inspect_aspect]),
         "defined_test": attr.label(aspects = [_link_inspect_aspect]),
     },
@@ -784,7 +776,7 @@ _test_tracked_sources_test = analysistest.make(
 )
 
 def _test_app_sharing_impl(ctx):
-    """`flutter_test` and debug `flutter_application` link the exact same `.kmod` output paths."""
+    """`flutter_test` and debug `flutter_application` of one command line link the exact same `.kmod` output paths."""
     env = analysistest.begin(ctx)
     e = analysistest.target_under_test(env)[_CompareSharingInfo].entries
     app_kmods = e["app"].linked_kmods
@@ -817,6 +809,7 @@ def _test_app_sharing_impl(ctx):
     return analysistest.end(env)
 
 _test_app_sharing_test = analysistest.make(_test_app_sharing_impl)
+_test_app_sharing_dbg_test = analysistest.make(_test_app_sharing_impl, config_settings = _DBG)
 
 def _flutter_test_sharing_cases(name):
     """Tests `flutter_test` widget tracking default/opt-in, defines isolation, and app module sharing."""
@@ -902,6 +895,10 @@ def _flutter_test_sharing_cases(name):
         name = name + "_flutter_test_shares_app_modules",
         target_under_test = ":_sharing_app_test_compare",
     )
+    _test_app_sharing_dbg_test(
+        name = name + "_flutter_test_shares_app_modules_dbg",
+        target_under_test = ":_sharing_app_test_compare",
+    )
     return [
         name + "_flutter_test_default_untracked",
         name + "_flutter_test_tracked",
@@ -909,6 +906,7 @@ def _flutter_test_sharing_cases(name):
         name + "_flutter_test_embed_test_sources",
         name + "_flutter_test_defines_tracks",
         name + "_flutter_test_shares_app_modules",
+        name + "_flutter_test_shares_app_modules_dbg",
     ]
 
 def debug_modular_app_test_suite(name):

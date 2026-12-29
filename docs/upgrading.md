@@ -50,6 +50,22 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
+### 1.16.0: The Dart modules of a debug app follow `-c dbg` (rules_flutter)
+
+**Who is affected:** workspaces that build an app with `-c dbg` and run tests without it, when the tests set
+`track_widget_creation = True`. Also apps with a `select()` on the compilation mode in a Dart library.
+
+**Before / after:** the Dart modules of a debug app always compiled in `fastbuild` mode, so an app with `-c dbg` and
+tests without it shared them. They now compile in the mode of the build, and the two share only when both have the
+same `-c`. A library with a `select()` on the compilation mode takes the same branch as the app, so an app that
+1.15.1 refused for it builds again.
+
+**What to do:** use one mode for both. If `-c dbg` is in your `.bazelrc` but your CI runs its tests without that
+file or with another `-c`, take it out of the `.bazelrc`: a build without `-c` is a debug build since 1.15.0. If you
+keep the two modes, nothing breaks, but every Dart module is compiled and stored twice. If
+`share_platform_modules=false` is in your `.bazelrc` only for a `select()` on the compilation mode, take it out too.
+The first debug build after the upgrade compiles the modules once more.
+
 ### 1.15.1: A debug app fails when a library below it has a `select()` on the platform (rules_flutter)
 
 **Who is affected:** Android, iOS and macOS apps with a Dart library below them whose `srcs`, `deps`, package

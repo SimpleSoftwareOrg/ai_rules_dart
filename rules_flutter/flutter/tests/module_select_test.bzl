@@ -2,12 +2,14 @@
 
 `app_modules_transition` and `test_modules_transition` give a debug application and a tracked `flutter_test` one set
 of modules by setting options back. An option that a `select()` can name must not be among them: the library would compile for
-another branch than its assets and native code are built for, without a word. `_PHONE` lists where it happens today.
+another branch than its assets and native code are built for. `_PHONE` lists where it happens today: there
+`check_module_branches` must see each of them, and none is left with `//flutter:share_platform_modules` false.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition", "defines_transition", "test_modules_transition")
 load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_transition")
+load("//flutter/private:module_branches.bzl", "check_module_branches", "module_branches_aspect")
 
 visibility(["//flutter/tests/..."])
 
@@ -41,24 +43,33 @@ branch_probe = rule(
     attrs = {"branch": attr.string(mandatory = True)},
 )
 
-_EdgesInfo = provider(doc = "The branches on each edge, by option.", fields = ["deps", "modules"])
+_EdgesInfo = provider(doc = "The branches on each edge, by option.", fields = ["deps", "modules", "seen"])
 
 def _edges_impl(ctx):
     def branches(targets):
         return {t[_BranchInfo].option: t[_BranchInfo].branch for t in targets}
 
-    return [_EdgesInfo(deps = branches(ctx.attr.deps), modules = branches(ctx.attr.module_deps))]
+    seen = []
+    for a, b in zip(ctx.attr.deps, ctx.attr.module_deps):
+        warnings = []
+        check_module_branches(
+            struct(label = ctx.label, attr = struct(deps = [a], module_deps = [b])),
+            warn = warnings.append,
+        )
+        if warnings:
+            seen.append(a[_BranchInfo].option)
+    return [_EdgesInfo(deps = branches(ctx.attr.deps), modules = branches(ctx.attr.module_deps), seen = seen)]
 
-def _edges_attrs(deps_cfg, module_cfg):
+def _edges_attrs(deps_cfg, module_cfg, aspects = []):
     return {
-        "deps": attr.label_list(cfg = deps_cfg),
-        "module_deps": attr.label_list(cfg = module_cfg),
+        "deps": attr.label_list(cfg = deps_cfg, aspects = aspects),
+        "module_deps": attr.label_list(cfg = module_cfg, aspects = aspects),
         "defines": attr.string_list(),
         "flavor": attr.string(),
         "dart_defines": attr.label(),
     }
 
-_app_edges = rule(implementation = _edges_impl, attrs = _edges_attrs(app_deps_transition, app_modules_transition))
+_app_edges = rule(implementation = _edges_impl, attrs = _edges_attrs(app_deps_transition, app_modules_transition, [module_branches_aspect]))
 _test_edges = rule(implementation = _edges_impl, attrs = _edges_attrs(defines_transition, test_modules_transition))
 
 # What an application's own rule sets above its edges (`app_module_config_test.bzl`).
@@ -89,9 +100,10 @@ def _built_as_impl(settings, attr):
             "//command_line_option:minimum_os_version": "15.0",
             "//command_line_option:platforms": [Label("@apple_support//platforms:ios_arm64")],
         }
-    return {o: settings[o] for o in _OPTIONS} | chosen
+    return {o: settings[o] for o in _OPTIONS} | chosen | {_SHARE_PLATFORM: attr.share_platform}
 
-_built_as = transition(implementation = _built_as_impl, inputs = _OPTIONS, outputs = _OPTIONS)
+_SHARE_PLATFORM = str(Label("//flutter:share_platform_modules"))
+_built_as = transition(implementation = _built_as_impl, inputs = _OPTIONS, outputs = _OPTIONS + [_SHARE_PLATFORM])
 
 def _forward_impl(ctx):
     return [ctx.attr.edges[0][_EdgesInfo]]
@@ -102,6 +114,7 @@ _built = rule(
         "edges": attr.label(cfg = _built_as, providers = [_EdgesInfo]),
         "mode": attr.string(),
         "platform": attr.string(),
+        "share_platform": attr.bool(default = True),
     },
 )
 
@@ -124,8 +137,9 @@ def _branches_impl(ctx):
     for name, edges in builds.items():
         asserts.equals(env, len(SELECT_OPTIONS) + 2, len(edges.deps), "%s: a probe for every option" % name)
         differ = {o: "%s -> %s" % (b, edges.modules[o]) for o, b in edges.deps.items() if edges.modules[o] != b}
-        phone = [] if name.partition("_opt_")[1] else _PHONE.get(name.rpartition("_")[2], [])
+        phone = [] if name.partition("_opt_")[1] else _PHONE.get(name.rpartition("_")[2], [])  # none in "..._own"
         asserts.equals(env, sorted(phone), sorted(differ), "%s: `deps` -> compiled modules %s" % (name, differ))
+        asserts.equals(env, sorted(phone), sorted(edges.seen), "%s: what `check_module_branches` sees" % name)
 
     # The probes see what they ask for: else nothing could differ.
     for mode in ["dbg", "opt"]:
@@ -156,6 +170,16 @@ def module_select_test_suite(name):
                 build = "_module_select_%s_%s_%s" % (edges, mode or "plain", platform or "host")
                 _built(name = build, edges = ":_module_select_" + edges, mode = mode, platform = platform, tags = ["manual"])
                 builds.append(build)
+                if edges == "app" and platform:
+                    _built(
+                        name = build + "_own",
+                        edges = ":_module_select_app",
+                        mode = mode,
+                        platform = platform,
+                        share_platform = False,
+                        tags = ["manual"],
+                    )
+                    builds.append(build + "_own")
         _for_simulator(name = "_module_select_%s_sim" % edges, edges = ":_module_select_" + edges, tags = ["manual"])
         builds.append("_module_select_%s_sim" % edges)
     _compare(name = "_module_select_compare", builds = builds, tags = ["manual"])

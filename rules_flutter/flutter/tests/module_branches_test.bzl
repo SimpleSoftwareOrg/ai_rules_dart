@@ -100,6 +100,11 @@ _own_mode_test = analysistest.make(
     attrs = _PASSES_ATTRS,
     config_settings = _ANDROID | {_SHARE: False, "//command_line_option:compilation_mode": "dbg"},
 )
+_shared_mode_test = analysistest.make(
+    _passes_test_impl,
+    attrs = _PASSES_ATTRS,
+    config_settings = _ANDROID | {"//command_line_option:compilation_mode": "dbg"},
+)
 _host_test = analysistest.make(_passes_test_impl, attrs = _PASSES_ATTRS)
 _release_test = analysistest.make(
     _passes_test_impl,
@@ -168,7 +173,7 @@ def module_branches_test_suite(name):
     )
     add("module_branches_way_out_test")
 
-    # The app's own compilation mode comes with its platform.
+    # The compilation mode is the app's own, whether its modules are shared or not.
     _checked(
         name = "_module_branches_mode",
         testonly = True,
@@ -182,6 +187,12 @@ def module_branches_test_suite(name):
         target_under_test = ":_module_branches_mode",
     )
     add("module_branches_mode_own_platform_test")
+    _shared_mode_test(
+        name = "module_branches_mode_test",
+        compiles = ["flutter/tests/module_branches_fixture/lib/extra.dart"],
+        target_under_test = ":_module_branches_mode",
+    )
+    add("module_branches_mode_test")
 
     # A library for Android alone fails the shared modules with an error of Bazel's own, and has the same way out.
     # Without it the test of `android_only` is skipped, not red: Bazel skips a test of an incompatible target.
