@@ -50,31 +50,6 @@ Do these in order, from the workspace root. Skip a step that names something you
 
 ## Breaking changes
 
-### 1.15.1: A debug app fails when a library below it has a `select()` on the platform (rules_flutter)
-
-**Who is affected:** Android, iOS and macOS apps with a Dart library below them whose `srcs`, `deps`, package
-name, `language_version` or `env_keys` are a `select()` on the operating system, the CPU or the compilation mode.
-Linux and Windows apps too, when the `select()` is on the compilation mode and you build with `-c dbg`.
-
-**Before / after:** a debug build compiled such a library for the machine that builds. A debug Android app built
-on Linux held the Linux branch, and nothing said so: iOS and macOS apps since 0.40.0, Android apps since 0.47.0.
-The modules also compiled in `fastbuild` mode, whatever `-c dbg` said, on every system. Now the build fails and names
-the library with what differs. A release or profile build always had the right branch.
-
-**What to do:** add this line to `.bazelrc`. The Dart code of an app then compiles for the app's own platform and mode:
-
-```
-common --@rules_flutter//flutter:share_platform_modules=false
-```
-
-Each platform and ABI compiles its own Dart modules with it, so the first debug build for each takes longer. The
-same line repairs a debug build that said "incompatible" or "doesn't match" for a library made for the phone alone.
-
-**What the build cannot see:** a rule that generates Dart code for the platform into a file of the same name. When
-its attributes differ, through a `select()` or `$(TARGET_CPU)`, the first build prints a warning. The
-builds after it do not repeat it, and the app still holds the same code. When the rule reads the platform itself,
-nothing is said: add the line if you have such a rule.
-
 ### 1.15.0: `flutter_dist --out /folder` writes to another drive on Windows (rules_flutter)
 
 **Who is affected:** scripts on Windows that run `flutter_dist` with `--out` and a path from the root

@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_library")
-load("@rules_flutter//flutter:defs.bzl", "flutter_kernel_target", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_kernel_target", "flutter_library")
 load(":consumer_compile.bzl", "consumer_caller")
 load(":consumer_extra_roots_test.bzl", "consumer_extra_roots_test_suite")
 load(":consumer_hermetic_test.bzl", "consumer_hermetic_test_suite")
@@ -339,4 +339,29 @@ flutter_kernel_target(
     deps = [
         "//modular_dep",
     ],
+)
+
+# A debug application over a library that is another one in `-c dbg` than in the `fastbuild` of its modules. Manual:
+# e2e.yaml analyses it for the warning.
+config_setting(
+    name = "dbg",
+    values = {"compilation_mode": "dbg"},
+)
+
+dart_library(
+    name = "by_mode",
+    package_name = "consumer_dep",
+    srcs = select({
+        ":dbg": ["lib/consumer_dep.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+flutter_application(
+    name = "app_by_mode",
+    package_name = "consumer_dep",
+    main = "consumer_main.dart",
+    tags = ["manual"],
+    deps = [":by_mode"],
 )

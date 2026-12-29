@@ -349,7 +349,7 @@ def _app_modules_impl(settings, attr):
 # `plugins_from_model = True` so pure Dart module graphs never analyze native host plugin libraries (e.g. macOS
 # unbuildable stand-ins on an iOS app). In profile and release no module compiles, and the edge keeps the
 # configuration of `deps`. With `//flutter:share_platform_modules` false an app's modules keep its own platform and
-# mode: what a `select()` on them needs, which `check_module_branches` refuses otherwise.
+# mode: what a `select()` on them needs, which `check_module_branches` warns of otherwise.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
     inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
