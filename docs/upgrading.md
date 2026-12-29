@@ -53,22 +53,28 @@ Do these in order, from the workspace root. Skip a step that names something you
 ### 1.16.0: The Dart modules of a debug app follow `-c dbg` (rules_flutter)
 
 **Who is affected:** workspaces that build an app with `-c dbg` on the command line or in `.bazelrc` and run tests
-without it, when the tests set `track_widget_creation = True`. Also apps with a `select()` on the compilation mode in
-a Dart library. An Android app with `variant = "debug"` and `flutter_ios_simulator_debug_app` need no `-c`, and their
-modules still are those of the tests.
+without it, when the tests set `track_widget_creation = True`. Also apps with a `select()` on the compilation mode
+in a Dart library, and `flutter_ios_simulator_debug_app` over a library with a `select()` on `ios_multi_cpus`. An
+Android app with `variant = "debug"` and `flutter_ios_simulator_debug_app` need no `-c`, and their modules still are
+those of the tests.
 
 **Before / after:** the Dart modules of a debug app always compiled in `fastbuild` mode, so an app with `-c dbg` and
 tests without it shared them. They now compile in the mode of the build, and the two share only when both have the
-same `-c`. A library with a `select()` on the compilation mode takes the branch of the command line's `-c`. That is the
-app's own mode, so the warning for it is gone, except in an app that a rule builds in debug mode by itself (Android's
-`variant = "debug"`, `flutter_ios_simulator_debug_app`) when the command line has no `-c dbg`.
+same `-c`. A library with a `select()` on the compilation mode takes the branch of the command line's `-c`. That is
+the app's own mode, so the warning for it is gone, except in an app that a rule builds in debug mode by itself
+(Android's `variant = "debug"`, `flutter_ios_simulator_debug_app`) when the command line has no `-c dbg`.
 
-**What to do:** use one mode for both. If `-c dbg` is in your `.bazelrc` but your CI runs its tests without that
-file or with another `-c`, take it out of the `.bazelrc`: a build without `-c` is a debug build since 1.15.0. If you
-keep the two modes, nothing breaks, but every Dart module is compiled and stored twice. A debug app for a real iPhone
-still needs `-c dbg`; it shares its modules with `bazel test -c dbg` and not with a plain `bazel test`. If
-`share_platform_modules=false` is in your `.bazelrc` only for a `select()` on the compilation mode, take it out too.
-The first debug build after the upgrade compiles the modules once more.
+Below `flutter_ios_simulator_debug_app` a `select()` on `ios_multi_cpus` took the `sim_arm64` branch. It now takes
+the branch of the command line, and a warning names the library. The simulator app is also built again when the `-c`
+of the command line changes, which it was not before: with one `-c` for tests and app it is not.
+
+**What to do:** if a library needs the `sim_arm64` branch, `--@rules_flutter//flutter:share_platform_modules=false`
+brings it back. For the rest, use one mode for both. If `-c dbg` is in your `.bazelrc` but your CI runs its tests
+without that file or with another `-c`, take it out of the `.bazelrc`: a build without `-c` is a debug build since
+1.15.0. If you keep the two modes, nothing breaks, but every Dart module is compiled and stored twice. A debug app
+for a real iPhone still needs `-c dbg`; it shares its modules with `bazel test -c dbg` and not with a plain
+`bazel test`. If `share_platform_modules=false` is in your `.bazelrc` only for a `select()` on the compilation mode,
+take it out too. The first debug build after the upgrade compiles the modules once more.
 
 ### 1.15.0: `flutter_dist --out /folder` writes to another drive on Windows (rules_flutter)
 
