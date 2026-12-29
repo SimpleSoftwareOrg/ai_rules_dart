@@ -1219,6 +1219,12 @@ common --worker_max_instances=DartKernel=2
 common --worker_max_instances=DartKernelBig=1
 ```
 
+Without these limits Bazel starts up to four module compiles of each kind at
+once. Four packages of about 50 MB of source can then use up a machine with
+16 GB; with them, the same builds left at least 5 GB free. Measured on Linux with
+made-up packages, 4 CPUs
+([#1834](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1834)).
+
 Each setting, and what it saves:
 
 - `--nobuild_runfile_links` saves linking a runfiles tree for every binary and
