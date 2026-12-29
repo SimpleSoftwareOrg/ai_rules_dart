@@ -31,7 +31,7 @@ void main() {
       'bazel_dep(name = "ai_rules_dart", version = "1.3.1", repo_name = "rules_dart")\n'
       'bazel_dep(name = "gazelle", version = "0.54.0")\n'
       'dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")\n'
-      'dart.toolchain(dart_version = "3.14.4")\n'
+      'dart.toolchain(dart_version = "3.14.5")\n'
       'use_repo(dart, "dart_toolchains")\n'
       'register_toolchains("@dart_toolchains//:all")\n'
       'pub = use_extension("@rules_dart//dart/pub:extensions.bzl", "pub")\n'
