@@ -14,7 +14,10 @@ package(default_visibility = [
 ])
 
 exports_files(
-    ["BUILD.bazel"],
+    [
+        "BUILD.bazel",
+        "lib/main.dart",
+    ],
     visibility = ["//flutter/tests:__pkg__"],
 )
 
