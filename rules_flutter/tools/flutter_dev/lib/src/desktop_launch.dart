@@ -49,6 +49,7 @@ String? stageDesktopLaunch(
   final String program = p.basename(binary);
   for (var tries = 1; ; tries++) {
     try {
+      final String? before = Platform.isWindows ? _state(bundle) : null;
       if (stage.existsSync()) _removeStage(stage);
       // An asset folder can have the program's name, so the program is named by its path.
       _stage(
@@ -57,13 +58,20 @@ String? stageDesktopLaunch(
         copied: Platform.isWindows ? null : p.join(bundle.path, program),
         replaced: {if (seed != null) kernel: File(seed).absolute.path},
       );
-      break;
+      // A build empties the folder of the app first.
+      final bool whole = File(p.join(stage.path, program)).existsSync();
+      if (before == null || whole && before == _state(bundle)) break;
+      throw FileSystemException(
+        'A build wrote the app each time it was copied. Start again when that build has ended',
+        bundle.path,
+      );
     } on FileSystemException catch (e) {
       if (!Platform.isWindows) rethrow;
       const advice =
           'If another program, or an app left from an earlier session, uses one of these '
           'files, close it and start again';
       if (tries == 10) {
+        if (e.osError == null) rethrow;
         throw FileSystemException('${e.message}. $advice', e.path, e.osError);
       }
       // A virus scanner or an indexer can hold a new file for a moment.
@@ -74,6 +82,12 @@ String? stageDesktopLaunch(
   _makeExecutable(result);
   return result;
 }
+
+/// The names, sizes and times of the files of [app], which a build that writes it anew changes.
+String _state(Directory app) => [
+  for (final File f in app.listSync(recursive: true).whereType())
+    '${f.path} ${f.lengthSync()} ${f.lastModifiedSync()}',
+].join('\n');
 
 /// Deletes the launch folder of this session, which has ended, on Windows, where it is a copy of the
 /// app. It stays when the app still runs (`d` in the terminal detaches it), for a later session.
