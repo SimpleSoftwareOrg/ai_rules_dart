@@ -142,8 +142,10 @@ plain build does not do:
 
 It comes after your `--bazel-arg`s, so a `--config` with `-c opt` in it still gives a debug session. A `-c` of your own
 in `--bazel-arg` wins. The tool remembers that a plain build is a release until your `--bazel-arg`s or `.bazelrc` change.
-After a change in a file that `.bazelrc` imports, delete `.dart_tool/flutter_dev/plain_build_is_release`. When the app is no debug build after all, for example an Android app with
-`variant = "release"`, the tool warns that hot reload does not work.
+After a change in a file that `.bazelrc` imports, delete `.dart_tool/flutter_dev/plain_build_is_release`.
+
+When the app is no debug build after all, for example an Android app with `variant = "release"`, the tool warns that
+hot reload does not work.
 
 The Dart side of the app is the same either way. C++, Swift and other native code follow Bazel's mode: without
 `-c` they have less debug information, so pass `--bazel-arg=--compilation_mode=dbg` to debug them. Then nothing is asked.

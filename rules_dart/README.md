@@ -927,8 +927,9 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   outputs, and skips `integration_test/` with a notice naming
   `flutter_integration_test`. `off` or `false` switches it off again below.
   A new `flutter_application` is tagged `manual`, because a build of the app
-  takes time, and with `-c opt` compiles all of it for release: `bazel test
-  //...` passes over it, so build the app by name where you want that check.
+  takes time, and with `-c opt` compiles all of it for release:
+  `bazel test //...` passes over it, so build the app by name where you want
+  that check.
   The tags of a target that is already there never change.
 
 - **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
