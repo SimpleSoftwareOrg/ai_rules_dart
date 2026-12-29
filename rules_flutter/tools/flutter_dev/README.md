@@ -263,8 +263,8 @@ command. `agent_e2e` (`tool/agent_e2e.dart`) runs the shared end-to-end dev-loop
 `e2e/stock_dev_loop` inside a temporary workspace copy (so sources stay clean): first frame,
 all `ext.rules_flutter.*` commands, Dart edit + hot reload preserving widget state, `.arb` edit +
 hot reload visibility, VM service breakpoint binding, hot restart resetting state, Dart syntax error
-injection + recovery reload, and clean exit with zero orphan child processes (passing
-`--device=ios-simulator` also boots an iOS simulator via `ios_simulator_boot.dart` and sets
+injection + recovery reload, and clean exit with zero orphan child processes (not
+looked for on Windows; passing `--device=ios-simulator` also boots an iOS simulator via `ios_simulator_boot.dart` and sets
 `--bazel-arg=--ios_multi_cpus=sim_arm64`):
 
 ```sh
