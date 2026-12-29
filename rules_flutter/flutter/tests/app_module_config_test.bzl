@@ -31,7 +31,7 @@ load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo")
 load("//flutter/private:flutter_android_application.bzl", "android_platform_transition")
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition", "defines_transition", "test_modules_transition")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
-load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_transition")
+load("//flutter/private:ios_sim_debug.bzl", "ios_device_debug_transition", "ios_sim_debug_transition")
 
 visibility(["//flutter/tests/..."])
 
@@ -398,6 +398,11 @@ _for_simulator = rule(
     attrs = {"probe": attr.label(cfg = ios_sim_debug_transition, providers = [_ProbeInfo])},
 )
 
+_for_phone = rule(
+    implementation = _on_platform_impl,
+    attrs = {"probe": attr.label(cfg = ios_device_debug_transition, providers = [_ProbeInfo])},
+)
+
 # An application below the transition of an Android variant, which names the mode itself.
 _for_variant = rule(
     implementation = _on_platform_impl,
@@ -478,14 +483,14 @@ def _debug_rules_impl(ctx):
         # Also with `--ios_multi_cpus`: an option the edges set to something else would give the modules a folder that
         # no build without it has.
         asserts.equals(env, test.deps_dirs, test.module_dirs, "one output folder for the test")
-    for app in ["_app_variant", "_app_variant_x64"] + (["_app_simulator"] if ctx.attr.simulator_shares else []):
+    for app in ["_app_variant", "_app_variant_x64"] + (["_app_simulator"] if ctx.attr.simulator_shares else []) + ["_app_phone"]:
         asserts.equals(env, test.kmods, b[app].kmods, "%s compiles the test's modules" % app)
         asserts.equals(env, test.module_dirs, b[app].module_dirs, "%s has its modules in the test's configuration" % app)
         asserts.true(env, "-dbg" in b[app].deps_dirs[native], "%s: native code has the mode of the rule: %s" % (app, b[app].deps_dirs[native]))
     asserts.equals(env, [], b["_app_variant_release"].kmods, "a release variant compiles no module")
 
     # Nothing below the rule follows the command line: a Runner, a pod or a plugin would be built again when its `-c` changes.
-    for app in ["_app_variant", "_app_simulator"]:
+    for app in ["_app_variant", "_app_simulator", "_app_phone"]:
         for mode in ["dbg", "fastbuild", "opt"]:
             other = b["%s_%s" % (app, mode)]
             asserts.equals(env, b[app].own_dir, other.own_dir, "%s: the app itself, with -c %s" % (app, mode))
@@ -647,14 +652,27 @@ def app_module_config_test_suite(name):
     )
     _for_simulator(name = "_app_simulator", probe = ":_app_on_simulator", tags = ["manual"])
     _with_device(name = "_app_simulator_device", probe = ":_app_simulator", tags = ["manual"])
+    device = _APPLE_PLATFORMS["ios"]
+    _on_platform(
+        name = "_app_on_phone",
+        probe = ":_app_tracked_probe_dev",
+        platform = device.platform,
+        cpu = device.cpu,
+        platform_type = device.platform_type,
+        split_cpu = device.split_cpu,
+        min_os = device.min_os,
+        tags = ["manual"],
+    )
+    _for_phone(name = "_app_phone", probe = ":_app_on_phone", tags = ["manual"])
     in_modes = [":_app_simulator_device"]
-    for app in ["_app_simulator", "_app_variant"]:
+    for app in ["_app_phone", "_app_simulator", "_app_variant"]:
         for mode in ["dbg", "fastbuild", "opt"]:
             in_modes.append(":%s_%s" % (app, mode))
             _in_mode(name = in_modes[-1][1:], mode = mode, probe = ":" + app, tags = ["manual"])
     _compare(
         name = "_debug_rules_compare",
         builds = in_modes + [
+            ":_app_phone",
             ":_app_simulator",
             ":_app_variant",
             ":_app_variant_own_mode",

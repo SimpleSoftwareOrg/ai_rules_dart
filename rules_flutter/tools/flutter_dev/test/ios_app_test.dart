@@ -82,14 +82,20 @@ void main() {
       workingDirectory: '${tmp.path}/ipa',
     );
     expect(z.exitCode, 0, reason: '${z.stderr}');
-    final String? app = stageIosApp(
-      '${tmp.path}/app.ipa',
-      '${tmp.path}/project',
-    );
-    expect(app, '${tmp.path}/project/$iosAppDir/$pid/Payload/app.app');
-    final binary = File('$app/app');
-    expect(binary.readAsStringSync(), 'native-A');
-    expect(binary.lastModifiedSync().toUtc(), contentDate(binary));
+    // The second is what `flutter_ios_device_debug_app` names it.
+    for (final name in <String>['app.ipa', 'app_iphone.debug_ios_app.zip']) {
+      if (name != 'app.ipa') {
+        File('${tmp.path}/app.ipa').renameSync('${tmp.path}/$name');
+      }
+      final String? app = stageIosApp(
+        '${tmp.path}/$name',
+        '${tmp.path}/project',
+      );
+      expect(app, '${tmp.path}/project/$iosAppDir/$pid/Payload/app.app');
+      final binary = File('$app/app');
+      expect(binary.readAsStringSync(), 'native-A');
+      expect(binary.lastModifiedSync().toUtc(), contentDate(binary));
+    }
   });
 
   test('the copy is named after the program, which the stock tool looks for in the log', () {
@@ -198,8 +204,8 @@ void main() {
       expect(
         why(phone),
         '//:app was built for the simulator, and $phone is an iPhone or iPad. '
-        'Build it with --bazel-arg=--ios_multi_cpus=arm64, and take out any other --ios_multi_cpus '
-        '(.bazelrc, --bazel-arg): Bazel adds them up and the first one counts.',
+        'Name a flutter_ios_device_debug_app of it. Or build it with --bazel-arg=--ios_multi_cpus=arm64, and take out '
+        'any other --ios_multi_cpus (.bazelrc, --bazel-arg): Bazel adds them up and the first one counts.',
       );
       expect(why(phone, platform: 'iphoneos'), isNull);
       expect(why(phone, platform: null), isNull);

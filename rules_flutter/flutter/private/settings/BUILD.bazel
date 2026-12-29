@@ -35,8 +35,8 @@ bool_flag(
     visibility = ["//flutter:__subpackages__"],
 )
 
-# Whether `flutter_ios_simulator_debug_app` set `--ios_multi_cpus` to another value than the command line's. The edge
-# on which the app's debug modules compile then empties it, so that they are those of a plain `bazel test`
+# Whether `flutter_ios_simulator_debug_app` or `flutter_ios_device_debug_app` set `--ios_multi_cpus` to another value than
+# the command line's. The edge on which the app's debug modules compile then empties it, so that they are those of a plain `bazel test`
 # (`ios_multi_cpus_of_tests` in `build_mode.bzl`).
 bool_flag(
     name = "ios_multi_cpus_replaced",

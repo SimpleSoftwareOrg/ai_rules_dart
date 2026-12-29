@@ -1,10 +1,11 @@
 """An app in a mode nobody meant: the notice of a debug app, the refusals of what ships one, and of a mixed app.
 
-A build without `-c` is a debug build. Before rules_flutter 1.15.0 it was a release, and the two look alike, so three things keep it from a user's customers:
+A build without `-c` is a debug build. Before rules_flutter 1.15.0 it was a release, and the two look alike, so these things keep it from a user's customers:
 
 - a notice where an app is made (`print_debug_notice`), while the setting is not named;
 - a refusal when a command that ships an app is RUN (`ship_refusal`). Building or testing `//...` stays green;
-- a refusal at analysis for a real iPhone (`plain_iphone_error`), where a debug app closes at once from the home screen.
+- a refusal at analysis for a real iPhone (`plain_iphone_error`), where a debug app closes at once from the home screen;
+- the same refusal to ship for a `flutter_ios_device_debug_app` (`device_debug_refusal`), which is debug with every `-c`.
 
 An application follows its own configuration and the engine beside it follows the bundle's. Every rule that puts the two
 together calls `check_one_mode`: with a transition around the application alone the two differ, and such an app builds
@@ -18,6 +19,36 @@ visibility(["//flutter/..."])
 
 # The first release in which a build without `-c` is a debug build by default.
 _SINCE = "1.15.0"
+
+# How the file of a `flutter_ios_device_debug_app` ends. `flutter_dev` knows it too (`debugIosAppSuffix`).
+DEBUG_IOS_APP_SUFFIX = ".debug_ios_app.zip"
+
+IosDeviceDebugAppInfo = provider(
+    doc = "Says that a target is a `flutter_ios_device_debug_app`.",
+    fields = {"app": "Label: The app it builds."},
+)
+
+def device_debug_refusal(target, files = []):
+    """Why a command that ships `target` must not run, when that is a debug app for an iPhone.
+
+    Args:
+        target: The target to ship.
+        files: Its files, which name such an app when a target in between hides it.
+
+    Returns:
+        The text, or `""` when it is no such app.
+    """
+    found = None
+    app = "its app"
+    if IosDeviceDebugAppInfo in target:
+        found = shown_label(target.label)
+        app += ", %s," % shown_label(target[IosDeviceDebugAppInfo].app)
+    for f in files:
+        if not found and f.basename.endswith(DEBUG_IOS_APP_SUFFIX):
+            found = f.basename
+    if not found:
+        return ""
+    return "%s is always a debug build, for flutter_dev. Name %s and run this with `-c opt --ios_multi_cpus=arm64`." % (found, app)
 
 def shown_app(label, *suffixes):
     """The app that an inner target `__<app><suffix>` of its macro belongs to, as a user writes it.

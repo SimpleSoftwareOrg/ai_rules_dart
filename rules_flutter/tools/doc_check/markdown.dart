@@ -247,6 +247,13 @@ const Map<String, List<ForwardedRuleSpec>> defaultFlutterForwardedRules = {
       note: 'Forwards additional target attributes to `@rules_swift//swift:swift.bzl#swift_library`.',
     ),
   ],
+  '//flutter:ios.bzl#flutter_ios_device_debug_app': [
+    ForwardedRuleSpec(
+      fileLabel: '',
+      symbolName: '_ios_device_debug_app',
+      note: 'Forwards common Bazel target attributes (such as `visibility` and `testonly`).',
+    ),
+  ],
   '//flutter:ios.bzl#flutter_ios_simulator_build': [
     ForwardedRuleSpec(
       fileLabel: '//flutter/private:debug_build.bzl',

@@ -40,21 +40,22 @@ def build_mode(compilation_mode, profile = False, fastbuild_mode = ""):
 IOS_MULTI_CPUS = "//command_line_option:ios_multi_cpus"
 IOS_MULTI_CPUS_REPLACED = str(Label("//flutter/private/settings:ios_multi_cpus_replaced"))
 
-def simulator_ios_multi_cpus(settings):
-    """`--ios_multi_cpus` of the simulator, and whether that replaces another value.
+def set_ios_multi_cpus(settings, cpu):
+    """`--ios_multi_cpus` for one kind of device, and whether that replaces another value.
 
     Args:
         settings: A transition's settings, with both options.
+        cpu: `sim_arm64` for the simulator, `arm64` for an iPhone or iPad.
 
     Returns:
         A dict with a value for both. The whole app has the second, so it says neither which value was replaced nor
         anything of `-c`: the app would be built again at every change of them.
     """
-    replaced = settings[IOS_MULTI_CPUS_REPLACED] or list(settings[IOS_MULTI_CPUS]) != ["sim_arm64"]
-    return {IOS_MULTI_CPUS: ["sim_arm64"], IOS_MULTI_CPUS_REPLACED: replaced}
+    replaced = settings[IOS_MULTI_CPUS_REPLACED] or list(settings[IOS_MULTI_CPUS]) != [cpu]
+    return {IOS_MULTI_CPUS: [cpu], IOS_MULTI_CPUS_REPLACED: replaced}
 
 def ios_multi_cpus_of_tests(settings):
-    """`--ios_multi_cpus` without what `simulator_ios_multi_cpus` set.
+    """`--ios_multi_cpus` without what `set_ios_multi_cpus` set.
 
     Args:
         settings: A transition's settings, with both options.

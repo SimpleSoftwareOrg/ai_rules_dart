@@ -75,6 +75,7 @@ Two tiers of API:
 - [`flutter_drive_test`](#flutter_drive_test)
 - [`flutter_entitlements_merge`](#flutter_entitlements_merge)
 - [`flutter_ios_app`](#flutter_ios_app)
+- [`flutter_ios_device_debug_app`](#flutter_ios_device_debug_app)
 - [`flutter_ios_engine`](#flutter_ios_engine)
 - [`flutter_ios_framework_gen`](#flutter_ios_framework_gen)
 - [`flutter_ios_info_plist_gen`](#flutter_ios_info_plist_gen)
@@ -470,6 +471,36 @@ service list is preserved.
 ### Attributes forwarded via `**kwargs`
 
 Forwards additional `@rules_apple` bundle attributes to `@rules_apple//apple:ios.bzl#ios_application` (after macro validation).
+
+## `flutter_ios_device_debug_app`
+
+*Macro* · **Experimental**
+
+```starlark
+load("@rules_flutter//flutter:ios.bzl", "flutter_ios_device_debug_app")
+
+flutter_ios_device_debug_app(name, app, **kwargs)
+```
+
+Experimental. An iOS app built for an iPhone or iPad in debug (JIT) mode, for `flutter_dev`.
+
+It sets `-c dbg` and `--ios_multi_cpus=arm64` for the app alone. The command line names neither, so Bazel keeps its
+analysis when tests and the app on a phone are built in turn.
+
+The output is no `.ipa` but `<name>.debug_ios_app.zip`, and what ships an app refuses this target: a debug app
+starts only from a tool. Its name and its output may change in a minor release.
+
+### Parameters
+
+| Parameter | Required | Default | Description |
+| --- | --- | --- | --- |
+| `name` | Yes | — | Name of the target. |
+| `app` | Yes | — | The `flutter_ios_app` or `ios_application` to build, with its `provisioning_profile`. |
+| `**kwargs` | No | — | Common attributes. `tags` defaults to `["manual"]`, as in `flutter_ios_app`: `bazel build //...` must not need a provisioning profile. |
+
+### Attributes forwarded via `**kwargs`
+
+Forwards common Bazel target attributes (such as `visibility` and `testonly`).
 
 ## `flutter_ios_engine`
 

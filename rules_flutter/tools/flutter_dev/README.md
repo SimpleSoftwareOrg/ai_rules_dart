@@ -8,7 +8,7 @@ the rules' own copy of `flutter run`, `flutter_bazel`; see "Moving from `flutter
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app -d emulator-5554
 bazel run @rules_flutter//tools/flutter_dev -- attach --bazel-target=//:app -d emulator-5554
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:web -d chrome
-bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app_device --bazel-arg=--ios_multi_cpus=arm64 -d <iPhone id>
+bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app_iphone -d <iPhone id>
 bazel run @rules_flutter//tools/flutter_dev -- ide --all
 ```
 
@@ -22,7 +22,7 @@ there. Its own options:
 | `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, a `flutter_web_app` / `flutter_web_bundle`, or a target with a `flutter_application` below it. Required for `run` and `attach`; repeatable for `ide`. |
 | `--all` | Query all host-compatible Flutter app targets under the project (`ide` only). |
 | `--bazel=<path>` | The Bazel executable. Default: `$BAZEL`, then `bazel`. |
-| `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. `--bazel-arg=--compilation_mode=dbg` builds native code with full debug information. An iPhone or iPad needs `--bazel-arg=--ios_multi_cpus=arm64`: without it the build is for the simulator. |
+| `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. `--bazel-arg=--compilation_mode=dbg` builds native code with full debug information. An iPhone or iPad needs a `flutter_ios_device_debug_app` as the target, or `--bazel-arg=--ios_multi_cpus=arm64`: without either the build is for the simulator. |
 | `--bazel-flutter=<path>` | The stock `flutter` executable or its SDK root. Default: `$FLUTTER_ROOT`, then `flutter` on `PATH`. |
 | `--bazel-allow-version-mismatch` | Run a stock tool whose version differs from the rules' Flutter. |
 | `--bazel-no-restart` | No hot restart after the launch (see below). |
@@ -147,7 +147,7 @@ says what a build without `-c` is, with your `.bazelrc` and `--bazel-arg`s. It a
 plain build does not do:
 
 - it is a release (`--@rules_flutter//flutter:fastbuild_mode=release`, or `-c opt` in `.bazelrc` or in a `--config`);
-- it is for a real iPhone (`--ios_multi_cpus=arm64`), and `-d` names no other kind of device.
+- it is for a real iPhone (`--bazel-arg=--ios_multi_cpus=arm64`), and `-d` names no other kind of device.
 
 It comes after your `--bazel-arg`s, so a `--config` with `-c opt` in it still gives a debug session. A `-c` of your own
 in `--bazel-arg` wins. The tool remembers that a session needs `-c dbg` until your `--bazel-arg`s, `.bazelrc` or

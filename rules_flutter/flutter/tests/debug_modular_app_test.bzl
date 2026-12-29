@@ -36,7 +36,7 @@ load("//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_te
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_android_application.bzl", "android_platform_transition")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
-load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_transition")
+load("//flutter/private:ios_sim_debug.bzl", "ios_device_debug_transition", "ios_sim_debug_transition")
 load(":kernel_target_modular_test.bzl", "assert_kernel_target_dbg_modular")
 
 visibility(["//flutter/tests/..."])
@@ -761,6 +761,7 @@ def _compare_sharing_impl(ctx):
         "untracked_test": ctx.attr.untracked_test[_LinkInspectInfo],
         "defined_test": ctx.attr.defined_test[_LinkInspectInfo],
         "android_variant": ctx.attr.android_variant[0][_LinkInspectInfo],
+        "phone_app": ctx.attr.phone_app[0][_LinkInspectInfo],
         "simulator_app": ctx.attr.simulator_app[0][_LinkInspectInfo],
     })]
 
@@ -774,6 +775,7 @@ _compare_sharing = rule(
         "defined_test": attr.label(aspects = [_link_inspect_aspect]),
         # The apps that a rule of ours builds in debug mode, below the transitions of these rules.
         "android_variant": attr.label(cfg = android_platform_transition, aspects = [_link_inspect_aspect]),
+        "phone_app": attr.label(cfg = ios_device_debug_transition, aspects = [_link_inspect_aspect]),
         "simulator_app": attr.label(cfg = ios_sim_debug_transition, aspects = [_link_inspect_aspect]),
         "android_abi": attr.string(default = "arm64-v8a"),
         "flutter_mode": attr.string(default = "debug"),
@@ -864,26 +866,37 @@ _test_app_sharing_test = analysistest.make(_test_app_sharing_impl)
 _test_app_sharing_dbg_test = analysistest.make(_test_app_sharing_impl, config_settings = _DBG)
 
 def _debug_rule_sharing_impl(ctx):
-    """An Android app with `variant = "debug"` and a simulator app link the tracked test's modules, whatever the command line says."""
+    """An Android app with `variant = "debug"`, a phone's and a simulator's iOS app link the tracked test's modules, whatever `-c` says.
+
+    With `--ios_multi_cpus` on the command line only the app of that kind of device does. The test's modules have the
+    option then. The other app's have the settings of a plain build, and compile again in a folder of their own.
+    """
     env = analysistest.begin(ctx)
     e = analysistest.target_under_test(env)[_CompareSharingInfo].entries
     asserts.true(env, len(e["test"].linked_kmods) > 1, "the test links modules: %s" % e["test"].linked_kmods)
-    for app in ["android_variant", "simulator_app"]:
-        asserts.equals(env, e["test"].linked_kmods, e[app].linked_kmods, "%s and tracked flutter_test share every module path" % app)
+    for app in ["android_variant", "phone_app", "simulator_app"]:
+        if app != ctx.attr.other:
+            asserts.equals(env, e["test"].linked_kmods, e[app].linked_kmods, "%s and tracked flutter_test share every module path" % app)
     return analysistest.end(env)
 
+def _debug_rule_sharing_test(config_settings = {}, other = ""):
+    return analysistest.make(_debug_rule_sharing_impl, attrs = {"other": attr.string(default = other)}, config_settings = config_settings)
+
 _SIMULATOR = {"//command_line_option:ios_multi_cpus": ["sim_arm64"]}
-_debug_rule_sharing_plain_test = analysistest.make(_debug_rule_sharing_impl)
-_debug_rule_sharing_dbg_test = analysistest.make(_debug_rule_sharing_impl, config_settings = _DBG)
-_debug_rule_sharing_opt_test = analysistest.make(_debug_rule_sharing_impl, config_settings = _OPT)
-_debug_rule_sharing_simulator_test = analysistest.make(_debug_rule_sharing_impl, config_settings = _SIMULATOR)
-_debug_rule_sharing_dbg_simulator_test = analysistest.make(_debug_rule_sharing_impl, config_settings = _DBG | _SIMULATOR)
+_PHONE = {"//command_line_option:ios_multi_cpus": ["arm64"]}
+_debug_rule_sharing_plain_test = _debug_rule_sharing_test()
+_debug_rule_sharing_dbg_test = _debug_rule_sharing_test(_DBG)
+_debug_rule_sharing_opt_test = _debug_rule_sharing_test(_OPT)
+_debug_rule_sharing_simulator_test = _debug_rule_sharing_test(_SIMULATOR, other = "phone_app")
+_debug_rule_sharing_dbg_simulator_test = _debug_rule_sharing_test(_DBG | _SIMULATOR, other = "phone_app")
+_debug_rule_sharing_dbg_phone_test = _debug_rule_sharing_test(_DBG | _PHONE, other = "simulator_app")
 _DEBUG_RULE_SHARING_TESTS = {
     "plain": _debug_rule_sharing_plain_test,
     "dbg": _debug_rule_sharing_dbg_test,
     "opt": _debug_rule_sharing_opt_test,
     "simulator": _debug_rule_sharing_simulator_test,
     "dbg_simulator": _debug_rule_sharing_dbg_simulator_test,
+    "dbg_phone": _debug_rule_sharing_dbg_phone_test,
 }
 
 def _flutter_test_sharing_cases(name):
@@ -940,6 +953,7 @@ def _flutter_test_sharing_cases(name):
     _compare_sharing(
         name = "_sharing_app_test_compare",
         android_variant = ":_sharing_app_phone",
+        phone_app = ":_sharing_app_phone",
         simulator_app = ":_sharing_app_phone",
         app = ":_sharing_app_default",
         test = ":_sharing_flutter_test_tracked",
