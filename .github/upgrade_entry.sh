@@ -3,8 +3,8 @@
 # conventional subject, AGENTS.md) and does not add or change an entry in docs/upgrading/unreleased, which
 # tells users what to change (README.md there). Each such commit carries its own entry: pull requests land as
 # merge commits, so the commit is what the release notes and a later reader see. A commit that corrects or, as
-# older ones did, adds an entry in docs/upgrading.md itself passes too. The check `PR commit messages`
-# runs it on every pull request.
+# older ones did, adds an entry in docs/upgrading.md itself passes too. It also fails when <head> adds a title
+# to that page with a version that has no tag. The check `PR commit messages` runs it on every pull request.
 set -o errexit -o nounset -o pipefail
 [ $# = 2 ] || { echo "usage: upgrade_entry.sh <base> <head>" >&2; exit 2; }
 entries=docs/upgrading/unreleased
@@ -25,4 +25,11 @@ if [ -n "$missing" ]; then
   echo "Add one for each, in the same commit; $entries/README.md has the form."
   exit 1
 fi
-echo "upgrade_entry: every breaking commit has an entry in $entries"
+titles="$(git diff "$1...$2" -- docs/upgrading.md | sed -nE 's/^\+### ([0-9.]+): .*\((rules_[a-z]+)\)$/\2-v\1/p')"
+for tag in $titles; do
+  git rev-parse --verify -q "refs/tags/$tag" > /dev/null && continue
+  echo "docs/upgrading.md has a new entry of $tag, but there is no such tag."
+  echo "Until the release an entry is a file: $entries/README.md. Is $tag out? Then run: git fetch --tags"
+  exit 1
+done
+echo "upgrade_entry: every breaking commit has an entry"

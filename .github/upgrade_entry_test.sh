@@ -46,6 +46,13 @@ git merge -q --no-ff -m "Merge branch 'side'!: x" side; merged="$(git rev-parse 
 echo "old" > docs/upgrading.md && echo 10 > src.txt; page="$(commit "fix!: an entry on the page")"
 expect "an entry on the page itself" 0 "every breaking commit" "$merged" "$page"
 expect "a merge of a breaking commit with its entry" 0 "every breaking commit" "$bang" "$merged"
+echo "### 1.2.0: New (rules_dart)" >> docs/upgrading.md; early="$(commit "docs: an entry before its release")"
+expect "a version that is not out" 1 "rules_dart-v1.2.0, but there is no such tag" "$page" "$early"
+expect "a title that the base has" 0 "every breaking commit" "$early" "$early"
+git tag rules_flutter-v1.2.0 "$early"
+expect "the version of the other module" 1 "rules_dart-v1.2.0, but" "$page" "$early"
+git tag rules_dart-v1.2.0 "$early"
+expect "a version that is out" 0 "every breaking commit" "$page" "$early"
 # `git log` dies: the script does not know the commits, and must not say that all is well.
 mkdir bin && printf '#!/bin/sh\n[ "$1" != log ] || kill -9 $$\nPATH="${PATH#*:}" exec git "$@"\n' > bin/git && chmod +x bin/git
 PATH="$PWD/bin:$PATH" expect "a git that is killed" 137 "" "$good" "$noscope"

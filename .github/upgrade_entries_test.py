@@ -41,6 +41,9 @@ class UpgradeEntries(unittest.TestCase):
         self.git("commit", "-qm", tag)
         self.git("tag", tag)
 
+    def sha(self, name):
+        return subprocess.check_output(["git", "rev-parse", name], cwd=self.root, env=ENV)
+
     def run_script(self, *args):
         command = [sys.executable, "-I", str(SCRIPT), *args]
         run = subprocess.run(command, cwd=self.root, env=ENV, capture_output=True, text=True)
@@ -48,7 +51,7 @@ class UpgradeEntries(unittest.TestCase):
 
     def test_check(self):
         good = ENTRY.format("A `name` is gone")
-        self.entry("rules_dart/good.md", good)
+        self.entry("rules_dart/good.md", good + "\n[a](https://example.com/b.md) [c](#c)\n")
         self.assertEqual(self.run_script("check"), (0, ""))
         for path, text, want in (
             ("loose.md", good, "must be <module>/<short-name>.md"),
@@ -58,6 +61,7 @@ class UpgradeEntries(unittest.TestCase):
             ("rules_dart/a.md", ENTRY.format("Unreleased: A"), "names a module or a version"),
             ("rules_dart/a.md", ENTRY.format("1.2.0: A"), "names a module or a version"),
             ("rules_dart/a.md", ENTRY.format("A (rules_dart)"), "names a module or a version"),
+            ("rules_dart/a.md", good + "\n[a](../b.md)\n", "not a whole address"),
             ("rules_dart/a.md", good.replace("**Who", "Who"), "starts with **Who"),
             ("rules_dart/a.md", good.replace("**Before", "Before"), "starts with **Before"),
             ("rules_dart/a.md", good.replace("**What to do", "Do"), "starts with **What to do"),
@@ -99,6 +103,37 @@ class UpgradeEntries(unittest.TestCase):
         self.assertEqual(self.run_script("check"), (0, ""))
         self.assertEqual(self.run_script("move", "rules_dart", "1.2.0"), (0, ""))
         self.assertEqual(self.page.read_text(encoding="utf-8"), want)
+
+    def test_a_name_used_again(self):
+        file = self.entry("rules_dart/a.md", ENTRY.format("A"))
+        self.release("rules_dart-v1.2.0")
+        self.run_script("move", "rules_dart", "1.2.0")
+        self.release("moved")
+        page = self.page.read_text(encoding="utf-8")
+        self.entry("rules_dart/a.md", ENTRY.format("Another"))
+        self.release("again")
+        self.assertEqual(self.run_script("move", "rules_dart", "1.2.0"), (0, ""))
+        self.assertEqual(self.page.read_text(encoding="utf-8"), page)
+        self.assertTrue(file.exists())
+
+    def test_a_shallow_clone(self):
+        self.entry("rules_dart/a.md", ENTRY.format("A"))
+        self.release("old")
+        self.git("tag", "rules_dart-v1.2.0")
+        # A branch from before the point where the clone ends: its commit looks as if it added every file.
+        self.git("checkout", "-qb", "side")
+        self.entry("rules_dart/b.md", ENTRY.format("B"))
+        self.release("side-tip")
+        self.git("checkout", "-q", "-")
+        self.entry("rules_dart/a.md", ENTRY.format("A, corrected"))
+        self.release("main-tip")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge side", "side")
+        shallow = self.root / ".git/shallow"
+        for cuts, want in ((("main-tip", "side-tip"), 1), (("side-tip",), 0)):
+            shallow.write_bytes(b"".join(map(self.sha, cuts)))
+            with self.subTest(cuts=cuts):
+                code, out = self.run_script("move", "rules_dart", "1.2.0")
+                self.assertEqual((code, "--unshallow" in out, out.count("moved")), (want, want == 1, 1 - want), out)
 
     def test_refusals(self):
         self.entry("rules_dart/a.md", ENTRY.format("A"))
