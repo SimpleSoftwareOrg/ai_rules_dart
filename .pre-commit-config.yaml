@@ -233,7 +233,7 @@ repos:
         entry: python .github/workflows/ci_parts_test.py
         language: python
         additional_dependencies: ["pyyaml==6.0.3"]
-        files: ^(\.github/workflows/(ci_parts_test\.py|[^/]*\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e[^/]*\.yaml|test_targets\.txt)|rules_(dart|flutter)/e2e/.*BUILD\.bazel)$
+        files: ^(\.github/workflows/(ci_parts_test\.py|[^/]*\.yaml)|rules_(dart|flutter)/(.*/)?(MODULE\.bazel|e2e[^/]*\.yaml|test_targets\.txt)|rules_(dart|flutter)/(e2e/.*BUILD\.bazel|tools/e2e_runner/lib/spec\.dart))$
         pass_filenames: false
       - id: tool-tests-test
         name: tool tests of a pull request, and their list of known failures
