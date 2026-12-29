@@ -173,19 +173,24 @@ List<String> appDefineArgs(Map<String, String> environment, StockArgs given) {
 /// [versionFile]: the stock tool itself knows only the pubspec's, which it compiles the framework's
 /// constants with when it does not start from Bazel's kernel, and refuses these keys in
 /// `--dart-define`. They reach its compiler after its own values, and the last one wins. A value
-/// with a comma is left out, since the option splits there.
-List<String> appVersionArgs(String versionFile) {
+/// with a comma is left out, since the option splits there, and [err] gets a line about it.
+List<String> appVersionArgs(String versionFile, StringSink err) {
   final version =
       jsonDecode(File(versionFile).readAsStringSync()) as Map<String, Object?>;
-  return <String>[
-    for (final (String key, String define) in const <(String, String)>[
-      ('build_name', 'FLUTTER_BUILD_NAME'),
-      ('build_number', 'FLUTTER_BUILD_NUMBER'),
-    ])
-      if (version[key] case final String value
-          when value.isNotEmpty && !value.contains(','))
-        '--extra-front-end-options=-D$define=$value',
-  ];
+  final args = <String>[];
+  for (final (String key, String define) in const <(String, String)>[
+    ('build_name', 'FLUTTER_BUILD_NAME'),
+    ('build_number', 'FLUTTER_BUILD_NUMBER'),
+  ]) {
+    if (version[key] case final String value when value.contains(',')) {
+      err.writeln(
+        "flutter_dev: the stock tool does not get the app's $key, $value: it has a comma.",
+      );
+    } else if (version[key] case final String value when value.isNotEmpty) {
+      args.add('--extra-front-end-options=-D$define=$value');
+    }
+  }
+  return args;
 }
 
 /// The `--web-define`s that give the stock tool, run with [given], the web bundle's [webDefines]:

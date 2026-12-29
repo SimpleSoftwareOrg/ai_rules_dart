@@ -26,14 +26,21 @@ void main() {
   test('appVersionArgs: the values there are, except one that the option would split', () {
     final Directory tmp = Directory.systemTemp.createTempSync('defines_test');
     addTearDown(() => tmp.deleteSync(recursive: true));
+    final err = StringBuffer();
     List<String> args(String json) => appVersionArgs(
       (File('${tmp.path}/app.version.json')..writeAsStringSync(json)).path,
+      err,
     );
     expect(args('{"build_name":"7.8.9","build_number":"42"}'), <String>[
       '--extra-front-end-options=-DFLUTTER_BUILD_NAME=7.8.9',
       '--extra-front-end-options=-DFLUTTER_BUILD_NUMBER=42',
     ]);
+    expect(err.toString(), isEmpty);
     expect(args('{"build_name":"1,2","build_number":""}'), isEmpty);
+    expect(
+      err.toString(),
+      "flutter_dev: the stock tool does not get the app's build_name, 1,2: it has a comma.\n",
+    );
   });
 
   test('StockArgs.parse: defines in each spelling, the last one winning', () {
