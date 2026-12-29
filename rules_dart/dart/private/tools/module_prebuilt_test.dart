@@ -736,8 +736,10 @@ void main(List<String> args) {
       ..createSync(recursive: true)
       ..writeAsStringSync(text);
     PrebuiltPack open() => PrebuiltPack.open(pack);
-    bool extract([PrebuiltRequest? of]) =>
-        open().extract(of ?? request, into: tmp.path);
+    bool extract([
+      PrebuiltRequest? of,
+      Map<String, Uint8List> inputs = const {},
+    ]) => open().extract(of ?? request, inputs: inputs, into: tmp.path);
 
     /// Every file and link below `bazel-out`, with its text.
     Map<String, String> there() {
@@ -831,7 +833,11 @@ void main(List<String> args) {
       final Uint8List held = packedOutput(texts, 'bin/m.texts', whole)!;
       expect(held, of({'lib/b.dart': '', 'lib/a%20b.dart': ''}));
       write({'bin/m.texts': held});
-      expect(extract(texts), isTrue);
+      final Map<String, Uint8List> inputs = {
+        'lib/b.dart': _digest('int b = 1; // ☃'),
+        'lib/a b.dart': _digest('int a = 1;'),
+      };
+      expect(extract(texts, inputs), isTrue);
       expect(
         File('${tmp.path}/bazel-out/c/bin/m.texts').readAsBytesSync(),
         whole,
@@ -843,9 +849,17 @@ void main(List<String> args) {
       ]) {
         expect(packedOutput(texts, 'bin/m.texts', of(other)), isNull);
       }
-      // A source that cannot be read fails the request: nothing is written.
+      // A source saved since Bazel read it: the module in the pack is not made
+      // of this text, so nothing is taken.
+      put('lib/b.dart', 'int b = 2; // ☃');
+      expect(extract(texts, inputs), isFalse);
+      expect(
+        File('${tmp.path}/bazel-out/c/bin/m.texts').readAsBytesSync(),
+        whole,
+      );
+      // One that cannot be read fails the request, and nothing is written.
       File('lib/b.dart').deleteSync();
-      expect(() => extract(texts), throwsA(isA<FileSystemException>()));
+      expect(() => extract(texts, inputs), throwsA(isA<FileSystemException>()));
       expect(
         File('${tmp.path}/bazel-out/c/bin/m.texts').readAsBytesSync(),
         whole,
@@ -955,7 +969,7 @@ void main(List<String> args) {
       final PrebuiltPack opened = open();
       File(pack).writeAsBytesSync(bytes.sublist(0, bytes.length - 1));
       expect(
-        () => opened.extract(request, into: tmp.path),
+        () => opened.extract(request, inputs: {}, into: tmp.path),
         throwsFormatException,
       );
       expect(there(), before);

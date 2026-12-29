@@ -14300,6 +14300,24 @@ class A {
       }
     });
 
+    test('compiles when a source was saved after Bazel read it', () async {
+      await fill(shared: true);
+      final List<String> request = look(shared: true);
+      final Map<String, Uint8List> inputs = inputsOf(request);
+      _edit('pk/lib/b.dart', 'A().run(x)', 'A().run(x) + 7');
+      final ({int exitCode, String output}) result = await worker.request(
+        request,
+        inputs: inputs,
+      );
+      expect(result.exitCode, 0, reason: result.output);
+      final Map<String, List<int>> made = outputs('pk');
+      await worker.close();
+      worker = await _Worker.start(flags: flags);
+      await compile(worker, args('pk', deps: ['dep'], shared: true));
+      expect(made, outputs('pk'));
+      expect(latin1.decode(made['texts']!), contains('A().run(x) + 7'));
+    });
+
     test('leaves the worker able to compile what comes next', () async {
       final Map<String, List<int>> compiled = await fill();
       // A hit after a compile of the module the worker keeps.

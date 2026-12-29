@@ -384,22 +384,35 @@ Uint8List? packedOutput(PrebuiltRequest request, String name, Uint8List bytes) {
     return bytes;
   }
   try {
-    return _sameBytes(_unpacked(request, name, packed), bytes) ? packed : null;
+    return _sameBytes(_unpacked(request, name, packed)!, bytes) ? packed : null;
   } on FileSystemException {
     return null;
   }
 }
 
-/// The bytes of the output [name] of [request] that a pack holds as [packed].
-Uint8List _unpacked(PrebuiltRequest request, String name, Uint8List packed) {
+/// The bytes of the output [name] of [request] that a pack holds as [packed];
+/// null when a source no longer has the digest in [inputs].
+Uint8List? _unpacked(
+  PrebuiltRequest request,
+  String name,
+  Uint8List packed, [
+  Map<String, Uint8List>? inputs,
+]) {
   if (name == request.envRecord) {
     return _withRoot(packed, _anyRoot, request.root);
   }
   if (name != request.texts) return packed;
-  return kernelTextsOf({
-    for (final Uri uri in readKernelTexts(packed, name).keys.map(Uri.parse))
-      uri: File(longPath(uri.pathSegments.join('/'))).readAsBytesSync(),
-  });
+  final texts = <Uri, Uint8List>{};
+  for (final Uri uri in readKernelTexts(packed, name).keys.map(Uri.parse)) {
+    final String path = uri.pathSegments.join('/');
+    final Uint8List text = File(longPath(path)).readAsBytesSync();
+    if (inputs != null &&
+        !_sameBytes(utf8.encode(_hex(sha256Of(text))), inputs[path] ?? [])) {
+      return null;
+    }
+    texts[uri] = text;
+  }
+  return kernelTextsOf(texts);
 }
 
 /// The JSON [record] with the root [to] in every string that starts with the
@@ -536,13 +549,21 @@ final class PrebuiltPack {
   final Map<String, Map<String, _File>> _entries;
 
   /// Writes the outputs of [request], in the directory [into], and returns
-  /// true, or returns false when the pack has none for it.
+  /// true, or returns false when the pack has none for it, or when a source
+  /// whose text belongs to them has another digest than in [inputs], those the
+  /// key was made of: it was changed since Bazel read it, and a compile takes
+  /// module and text from one state.
   ///
-  /// Every byte is checked before the first file changes: after a
-  /// [FormatException] the outputs are as they were. Otherwise they hold what
-  /// the pack has and nothing older. After any other error the request has to
-  /// fail: the outputs are empty, but for what cannot be removed.
-  bool extract(PrebuiltRequest request, {String into = '.'}) {
+  /// Every byte is checked before the first file changes: after false, a
+  /// [FormatException] or a source that cannot be read the outputs are as they
+  /// were. Otherwise they hold what the pack has and nothing older. After an
+  /// error of a write they are empty, but for what cannot be removed. After any
+  /// error but a [FormatException] the request has to fail.
+  bool extract(
+    PrebuiltRequest request, {
+    required Map<String, Uint8List> inputs,
+    String into = '.',
+  }) {
     final Map<String, _File>? entry = _entries[request.key];
     if (entry == null) return false;
     for (final String output in request.outputs) {
@@ -562,7 +583,9 @@ final class PrebuiltPack {
         if (_hex(sha256Of(bytes)) != at.sha256) {
           throw _fail(_path, '$name does not match its SHA-256');
         }
-        contents[name] = _unpacked(request, name, bytes);
+        final Uint8List? unpacked = _unpacked(request, name, bytes, inputs);
+        if (unpacked == null) return false;
+        contents[name] = unpacked;
       }
     } finally {
       file.closeSync();
