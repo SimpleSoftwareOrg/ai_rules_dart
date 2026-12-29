@@ -635,6 +635,7 @@ _TEST_ATTRS["track_widget_creation"] = attr.bool(
           "sets `defines`), and widget error messages name where each widget was created. A test that sets " +
           "neither True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is off " +
           "by default. Not configurable: a `select()` here fails when the test is declared.",
+    default = False,
 )
 _TEST_ATTRS["tracked"] = attr.bool(
     doc = "Whether the test tracks widget creation: `track_widget_creation`, or what the flag says where it is " +
