@@ -21,6 +21,8 @@ flutter_plugin(
     ],
     tags = ["manual"],
     visibility = ["//flutter/tests:__subpackages__"],
+    # A debug app's registrant needs the SDK's `flutter` below the plugin, as a real plugin has it.
+    deps = ["//flutter/tests/registrant_twin_fixture/flutter"],
 )
 
 # Stands in for the plugin's macOS native code: a `CcInfo` with nothing in it,
