@@ -96,14 +96,26 @@ const Duration defaultAndroidBootTimeout = Duration(seconds: 300);
 ///
 /// Throws a [StateError] with an actionable message when `/dev/kvm` is missing
 /// or inaccessible so the test fails immediately rather than hanging or
-/// silently skipping.
-void verifyKvmAvailable(String kvmPath) {
+/// silently skipping. On any [system] but Linux it says that no setting helps.
+void verifyKvmAvailable(String kvmPath, {String? system}) {
   RandomAccessFile? reader;
   RandomAccessFile? writer;
   try {
     reader = File(kvmPath).openSync(mode: FileMode.read);
     writer = File(kvmPath).openSync(mode: FileMode.writeOnlyAppend);
   } on FileSystemException catch (e) {
+    final String? other = switch (system ?? Platform.operatingSystem) {
+      'windows' => 'Windows',
+      'macos' => 'macOS',
+      _ => null,
+    };
+    if (other != null) {
+      throw StateError(
+        '$other cannot run Android emulator tests of rules_flutter: their '
+        'emulator needs the KVM device ("$kvmPath"), which only Linux has. '
+        'Run this test on a Linux machine.',
+      );
+    }
     final int? osCode = e.osError?.errorCode;
     if (osCode == 2) {
       throw StateError(

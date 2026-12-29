@@ -801,6 +801,15 @@ void main() {
       expect(await both('api', files, cache), contains('replay=hit'));
     });
 
+    test('and so does one beside a body edit in an earlier file', () async {
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+      final Map<String, String> files = chain('m', 10);
+      await both('mixed', files, cache);
+      files['f3.dart'] = files['f3.dart']!.replaceFirst('+ 1;', '+ 2;');
+      files['f4.dart'] = '${files['f4.dart']!}\nint added() => 1;\n';
+      expect(await both('mixed', files, cache), contains('replay=miss'));
+    });
+
     test('a language version comment summarizes again', () async {
       final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('v', 3);

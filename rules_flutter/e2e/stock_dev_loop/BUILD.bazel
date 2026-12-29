@@ -8,6 +8,12 @@ load(":dev_files_probe.bzl", "dev_files_probe")
 
 exports_files(["pubspec.lock"])
 
+# The assets of pubspec.yaml.
+ASSETS = [
+    "assets/shared_greeting.txt",
+    "counter/level.txt",
+]
+
 # The generated source: gen-l10n writes what l10n.yaml says under bazel-bin, at
 # the path stock `flutter gen-l10n` writes it to (lib/l10n/), and the app
 # depends on it with no target here. A copy the stock tool wrote into lib/l10n/
@@ -18,7 +24,7 @@ flutter_application(
     srcs = glob(["lib/**/*.dart"]),
     main = "lib/main.dart",
     pub_packages = "@deps//packages",
-    pubspec_srcs = ["assets/shared_greeting.txt"],
+    pubspec_srcs = ASSETS,
     deps = [
         # The debug agent (`ext.rules_flutter.*`): scripts drive the running app with it through
         # the stock tool's `app.callServiceExtension`. It registers in debug builds only; its
@@ -63,7 +69,7 @@ flutter_test(
     srcs = TEST_CONFIG,
     main = "test/project_files_test.dart",
     pubspec = "pubspec.yaml",
-    pubspec_srcs = ["assets/shared_greeting.txt"],
+    pubspec_srcs = ASSETS,
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         "@deps//:flutter",
@@ -80,7 +86,7 @@ flutter_test(
     srcs = TEST_CONFIG,
     main = "test/shared_assets_test.dart",
     pubspec = "pubspec.yaml",
-    pubspec_srcs = ["assets/shared_greeting.txt"],
+    pubspec_srcs = ASSETS,
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         "@deps//:flutter",
@@ -96,7 +102,7 @@ flutter_test(
     srcs = TEST_CONFIG,
     main = "test/shared_assets_test.dart",
     pubspec = "pubspec.yaml",
-    pubspec_srcs = ["assets/shared_greeting.txt"],
+    pubspec_srcs = ASSETS,
     target_compatible_with = ["@platforms//os:linux"],
     test_assets = False,
     deps = [
@@ -217,7 +223,7 @@ flutter_application(
     flavor = "dev",
     main = "lib/main.dart",
     pub_packages = "@deps//packages",
-    pubspec_srcs = ["assets/shared_greeting.txt"],
+    pubspec_srcs = ASSETS,
     tags = ["manual"],
     deps = [
         "//packages/counter_lib",

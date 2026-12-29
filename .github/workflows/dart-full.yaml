@@ -609,9 +609,10 @@ jobs:
 #u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
 #u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
 #u|      queue: max
-    # A cold build of the root workspace plus ten runs of every test, with
-    # headroom for a slow night. GitHub caps jobs at 6 h.
-    timeout-minutes: 240
+    # A cold build of the root workspace plus ten runs of every test (150 to 214 min
+    # at the end of December 2026), with headroom: at the limit the night's report is
+    # lost. GitHub caps jobs at 6 h.
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces

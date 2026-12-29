@@ -393,7 +393,7 @@ def flutter_test_group_test_suite(name):
             cmd = "echo 'int %s() => 1;' > $@" % helper,
             tags = ["manual"],
         )
-    for sname in ["ftg_s0", "ftg_s1", "ftg_s2", "ftg_m0", "ftg_m1", "ftg_t0", "ftg_t1", "ftg_t2", "ftg_t3", "ftg_assets_2", "ftg_build_name_a", "ftg_build_name_b"]:
+    for sname in ["ftg_s0", "ftg_s1", "ftg_s2", "ftg_m0", "ftg_m1", "ftg_t0", "ftg_t1", "ftg_t2", "ftg_t3", "ftg_assets_2", "ftg_build_name_a", "ftg_build_name_b", "ftg_language_a", "ftg_language_b", "ftg_language_by_lib"]:
         native.genrule(
             name = sname + "_main",
             outs = [sname + ".dart"],
@@ -413,6 +413,16 @@ def flutter_test_group_test_suite(name):
     member("ftg_assets_2", test_assets = ":ftg_shared_assets_2")
     member("ftg_build_name_a", build_name = "1.0.0")
     member("ftg_build_name_b", build_name = "2.0.0")
+    member("ftg_language_a", language_version = "3.0")
+    member("ftg_language_b", language_version = "3.6")
+    dart_library(
+        name = "ftg_language_lib",
+        package_name = "group_fixture",
+        srcs = [":ftg_code_asset_src"],
+        language_version = "3.0",
+        tags = ["manual"],
+    )
+    member("ftg_language_by_lib", deps = [_TEST_DEP, ":ftg_language_lib"])
     member("ftg_s0", srcs = [":ftg_h1_src"])
     member("ftg_s1", srcs = [":ftg_h1_src"])
     member("ftg_s2")
@@ -497,6 +507,9 @@ def flutter_test_group_test_suite(name):
         ("diff_assets", [":ftg_a", ":ftg_assets"], "set the same `test_assets` target"),
         ("diff_assets_two_shared", [":ftg_assets", ":ftg_assets_2"], "ftg_shared_assets_2"),
         ("diff_assets_build_name", [":ftg_build_name_a", ":ftg_build_name_b"], "`build_name`"),
+        ("diff_language_version", [":ftg_language_a", ":ftg_language_b"], "ftg_language_b has the language version 3.6"),
+        ("one_language_version", [":ftg_language_a", ":ftg_a"], "ftg_a states no language version"),
+        ("library_language_version", [":ftg_a", ":ftg_language_by_lib"], "ftg_language_by_lib has the language version 3.0"),
         ("diff_project", [":ftg_a", ":ftg_project"], "project directory"),
         ("diff_yaml_mode", [":ftg_a", ":ftg_yaml_mode"], "`dart_test.yaml`"),
         ("diff_yaml_file", [":ftg_a", ":ftg_yaml_file"], "`dart_test.yaml`"),

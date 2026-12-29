@@ -55,6 +55,8 @@ Useful CLI flags:
 - `--dry-run` — print source and destination without writing or deleting files.
 - `--dest <dir>` — override destination (allows exporting outside the workspace; relative paths still cannot target `/` or the workspace root itself).
 
+On Windows, `--dest` (and `--out` of `flutter_dist`) can be a folder of a drive (`D:\releases`), of a network share (`\\server\share\releases`), or a path from the root (`\releases`), which is on the drive where you type the command. The top of a drive or share, and `D:releases` without a separator after the colon, are refused.
+
 #### Default stock destinations
 
 Paths are relative to the package containing the `flutter_desktop_export` target (`BUILD_WORKSPACE_DIRECTORY` when the target sits in the root package):

@@ -247,6 +247,36 @@ class Extra { var shade = Color().shade; }
     }
   });
 
+  // Outside of one Bazel ends the worker with its request. To hash the summary
+  // costs as much as half of a small target.
+  for (final (folder, compares) in [
+    ('execroot/_main', false),
+    ('sandbox/_main', true),
+  ]) {
+    test('in $folder the SDK summary is ${compares ? '' : 'not '}compared '
+        'with its digest', () async {
+      workspace
+        ..write('model/lib/item.dart', _item('extra'))
+        ..write('other/lib/item.dart', _item('extra'))
+        ..write('extra/lib/extra.dart', _extra('e1'));
+      final worker = await workspace.startWorker(
+        at: Directory('${workspace.root.path}/$folder')
+          ..createSync(recursive: true),
+      );
+      addTearDown(worker.close);
+      final sent = worker.digests();
+      final right = await worker.build('model', sent);
+      expect(right.log, contains('state kept'));
+
+      final other = await worker.build('other', {
+        ...worker.digests('other'),
+        workspace.sdkSummaryPath: sent.values.first,
+      });
+      expect(other.exitCode, 0, reason: other.log);
+      expect(other.log.contains('state kept'), !compares, reason: other.log);
+    });
+  }
+
   test(
     'an edit in a body that moves the members counts for every target',
     () async {

@@ -2210,21 +2210,33 @@ jobs:
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "::error::the app does not build or start with:$failed"; exit 1; }
-      # `flutter_dev run` starts a debug app from a folder of its own, made of links. From 1.1.0 to 1.14.1 no app
-      # started there (#1829): the engine does not take a link for kernel_blob.bin.
-      - name: The app starts from the launch folder of flutter_dev (e2e/windows_example)
+      # `flutter_dev run` starts an app from a folder of its own. From 1.1.0 to 1.14.1 no app started there (#1829).
+      # Windows does not delete a file that a running program holds, so with links in that folder no build after an
+      # edit went through while the app ran (#1840).
+      - name: The app starts from the launch folder of flutter_dev, and again after an edit (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
         working-directory: rules_flutter/e2e/windows_example
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: |
-          ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build -c dbg //:app
-          bin="$(bazel --output_user_root=C:/b info -c dbg bazel-bin)"
-          exe="$(bazel --output_user_root=C:/b run @rules_flutter//tools/flutter_dev:stage_desktop -- "${bin%$'\r'}/app/app/app.exe" "$(cygpath -m "$PWD")")"
-          exe="${exe%$'\r'}"
-          # Only with links does this show anything.
-          [ -L "$(cygpath -u "$(dirname "$exe")")/flutter_windows.dll" ] || { echo "::error::no links in $(dirname "$exe")"; exit 1; }
-          bazel --output_user_root=C:/b run @rules_flutter//dart -- "$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")" "$exe" hello_world
+          start() {
+            ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build -c dbg //:app
+            bin="$(bazel --output_user_root=C:/b info -c dbg bazel-bin)"
+            exe="$(bazel --output_user_root=C:/b run @rules_flutter//tools/flutter_dev:stage_desktop -- "${bin%$'\r'}/app/app/app.exe" "$(cygpath -m "$PWD")")"
+            exe="${exe%$'\r'}"
+            bazel --output_user_root=C:/b run @rules_flutter//dart -- "$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")" "$exe" hello_world
+          }
+          start
+          first="$exe"
+          "$first" &
+          app=$!
+          trap 'kill "$app"; git checkout -- lib/main.dart' EXIT
+          sleep 10
+          sed -i 's/Hello from rules_flutter/Hello again from rules_flutter/' lib/main.dart
+          start
+          kill -0 "$app" || { echo "::error::the first app has ended, so this shows nothing"; exit 1; }
+          [ "$exe" != "$first" ] && [ -s "$(dirname "$first")/flutter_windows.dll" ] ||
+            { echo "::error::the folder of the running app is not whole: $first"; exit 1; }
       # Up to 1.13.0 the tool behind `bazel run` did not start on any system.
       - name: bazel run copies the app to the folder of flutter build (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
