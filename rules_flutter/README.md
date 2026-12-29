@@ -878,7 +878,7 @@ Three attributes of `flutter.pub` widen what a hook may use, as `pub.from_lock` 
 
 - `hooks: user_defines: <package>:` in the `pubspec.yaml` next to the lock reaches that one hook, so an unrelated pubspec edit reruns none;
 - `hook_data` maps files outside a package that its hook reads (`{"@sqlite3//:sqlite3.c": "sqlite3"}`);
-- `hook_network` lets one package's hook download, which Bazel then neither pins nor caches by content. Without it, a hook that downloads fails with a message naming the package and both ways out.
+- `hook_network` lets one package's hook download, which Bazel then neither pins nor caches by content. Without it, a hook that downloads fails with a message naming the package and both ways out (on Windows, where Bazel cannot keep an action offline, only a hook that follows proxy settings).
 
 An app on `drift` or `sqlite3` 3.x compiles SQLite from source: the `user_defines` and `bazel_dep` / `hook_data` lines are in rules_dart's `docs/pub.md`, "Migrating from `ignore_hooks` and the curated code assets", with `hook_data` on the `flutter.pub` tag.
 

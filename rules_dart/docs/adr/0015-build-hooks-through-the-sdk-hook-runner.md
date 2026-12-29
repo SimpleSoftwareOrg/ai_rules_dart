@@ -33,7 +33,9 @@ package with a hook failed the build or was declared away with
   pubspec, as JSON, so an edit elsewhere in the pubspec reruns no hook.
 - A hook that downloads fails with a message naming the package and the
   remedies. `hook_network` on the lock tag lets that one action use the
-  network (`requires-network`).
+  network (`requires-network`). Bazel cannot enforce `block-network` on
+  Windows; there the hook gets a proxy that refuses every connection, which
+  fails an ordinary download and stops nothing that ignores it.
 - An app's or test's manifest (`native_assets.yaml`) and the bundle of its
   libraries come from one `DartNativeAssets` action over the closure's hook
   outputs and `dart_code_asset`s, written with `package:hooks_runner`'s own

@@ -24,7 +24,7 @@ HOOK_TAG_ATTRS = {
         default = {},
     ),
     "hook_network": attr.string_list(
-        doc = "Packages whose build hook may use the network. A hook runs offline by default, and one that downloads at build time fails with a message naming the package. Listing it lets that one hook action reach the network: what it downloads is then neither pinned nor cached by Bazel, so the build is only as reproducible as the hook's own checks make it.",
+        doc = "Packages whose build hook may use the network. A hook runs offline by default, and one that downloads at build time fails with a message naming the package. On Windows Bazel cannot keep an action offline: there an ordinary download fails the same way, but a program that ignores proxy settings still gets through. Listing it lets that one hook action reach the network: what it downloads is then neither pinned nor cached by Bazel, so the build is only as reproducible as the hook's own checks make it.",
         default = [],
     ),
 }
