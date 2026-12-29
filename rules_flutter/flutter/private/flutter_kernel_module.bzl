@@ -639,6 +639,9 @@ def _shared_test_part(ctx, dep_infos):
     """The shared part for a test in `ctx`'s configuration: best direct `kernel_info.part`, or best `dep_part` when none."""
     if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
         return None
+    texts = getattr(ctx.attr, "_embed_test_sources", None)
+    if texts != None and texts[BuildSettingInfo].value and _closure_texts(dep_infos):
+        return None  # a part holds no source text: a test or group that asks for it keeps its whole program
     direct = _best_part(ctx, dep_infos, ("part",))
     if direct != None:
         return direct
@@ -1849,7 +1852,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
             dep_library_digests = dep_library_digests(dep.dep_kernels),
             closure_root_files = dep.root_anchors,
             recipes = dep.recipes,
-            skip_shared_part = app,
+            skip_shared_part = app and not tracked,
             dep_part = dep_part,
             texts = texts,
             env_keys = None if "*" in getattr(ctx.rule.attr, "env_keys", ["*"]) else tuple(getattr(ctx.rule.attr, "env_keys", ["*"])),

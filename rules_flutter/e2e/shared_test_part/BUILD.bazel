@@ -1,4 +1,4 @@
-load("@rules_flutter//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test")
+load("@rules_flutter//flutter:defs.bzl", "flutter_prebuilt_test", "flutter_test", "flutter_test_group")
 
 exports_files(["pubspec.lock"])
 
@@ -39,6 +39,50 @@ exports_files(["pubspec.lock"])
         "blue": ["flavor=blue"],
     }.items()
 ]
+
+# Its modules are those of the debug app, and so is the part it links to.
+flutter_test(
+    name = "fit_tracked",
+    package_name = "shared_test_part",
+    size = "small",
+    data = ["version.txt"],
+    main = "test/fit_test.dart",
+    track_widget_creation = True,
+    deps = [
+        "//big",
+        "@deps//:collection",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)
+
+[
+    flutter_test(
+        name = name,
+        package_name = "shared_test_part",
+        size = "small",
+        main = "test/text_test.dart",
+        tags = ["manual"],
+        track_widget_creation = tracked,
+        deps = [
+            "//big",
+            "@deps//:collection",
+            "@deps//:flutter",
+            "@deps//:flutter_test",
+        ],
+    )
+    for name, tracked in {
+        "text_tracked": True,
+        "text_untracked": False,
+    }.items()
+]
+
+flutter_test_group(
+    name = "text_group",
+    size = "small",
+    tags = ["manual"],
+    tests = [":text_tracked"],
+)
 
 flutter_test(
     name = "fit_base_name",

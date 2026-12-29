@@ -12,8 +12,8 @@ commands:
     run: bazel run //:check_no_whole
   - name: defines side by side, prebuilt test with part, and leaf test pass
     # The regex names the file that `check_base_packages` reads.
-    run: bazel test --test_output=errors --remote_download_regex=.*flutter_base.keys //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test //:fit_prebuilt_test //:fit_wrap_prebuilt_test
-    min_tests_executed: 10
+    run: bazel test --test_output=errors --remote_download_regex=.*flutter_base.keys //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test //:fit_prebuilt_test //:fit_wrap_prebuilt_test //:fit_tracked
+    min_tests_executed: 11
   - name: tests in reach of the part link to it and the leaf test keeps its whole program
     os: [linux, macos]
     run: bazel run //:check_part
@@ -27,10 +27,22 @@ commands:
   # Path mapping needs a sandbox, which Windows does not have.
   - name: defines side by side under path mapping pass
     os: [linux, macos]
-    run: bazel test --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:fit_red //:fit_blue //:fit_wrap //:fit_diamond
-    min_tests_executed: 5
+    run: bazel test --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:fit_red //:fit_blue //:fit_wrap //:fit_diamond //:fit_tracked
+    min_tests_executed: 6
+  - name: a tracked test under -c dbg, configured apart from its modules, passes
+    os: [linux, macos]
+    run: bazel test -c dbg --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
+    min_tests_executed: 2
+  - name: a tracked test and a group of tracked tests quote a failed assert of the shared part on request
+    os: [linux, macos]
+    run: bazel test --@rules_flutter//flutter:embed_test_sources --test_env=EMBED_TEST_SOURCES=true --test_output=errors //:text_tracked //:text_group
+    min_tests_executed: 2
+  - name: without the request the group links to the part, which holds no text
+    os: [linux, macos]
+    run: bazel test --test_output=errors //:text_tracked //:text_untracked //:text_group
+    min_tests_executed: 3
   - name: global define switched on (red) after an edit
-    run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain //:fit_wrap
+    run: bazel test --test_output=errors --@rules_flutter//flutter:extra_dart_defines=flavor=red //:fit_plain //:fit_wrap //:fit_tracked
     replace_in_files:
       - path: version.txt
         from: "1"
@@ -38,7 +50,7 @@ commands:
       - path: big/lib/a20.dart
         from: "int version() => 1;"
         to: "int version() => 2;"
-    min_tests_executed: 2
+    min_tests_executed: 3
   - name: global define switched off
     run: bazel test --test_output=errors //:fit_plain //:fit_wrap
   - name: global define switched on (blue)
@@ -85,6 +97,10 @@ commands:
     os: [linux, macos]
     run: bazel coverage --test_output=errors //:fit_plain //:fit_wrap //:leaf_test //:leaf_wrap_test
     min_tests_executed: 4
+  - name: coverage of a tracked test passes with shared part
+    os: [linux, macos]
+    run: bazel coverage --test_output=errors //:fit_tracked
+    min_tests_executed: 1
   - name: test_filter runs matching case with shared part
     run: bazel test --test_output=errors --test_filter=flavor //:fit_plain
     expect:
@@ -96,6 +112,12 @@ commands:
       - path: version.txt
         from: "3"
         to: "99"
+    expect:
+      non_zero: true
+      test_xml_contains:
+        - "Expected: '99'"
+  - name: stale part fails the tracked test
+    run: bazel test --test_output=errors //:fit_tracked
     expect:
       non_zero: true
       test_xml_contains:
