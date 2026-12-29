@@ -122,6 +122,7 @@ load(":maven_urls_test.bzl", "maven_urls_test_suite")
 load(":modular_api_test.bzl", "modular_api_test_suite")
 load(":module_branches_test.bzl", "module_branches_test_suite")
 load(":module_pack_test.bzl", "module_pack_test_suite")
+load(":module_select_test.bzl", "module_select_test_suite")
 load(":native_assets_test.bzl", "native_assets_test_suite")
 load(":native_library_test.bzl", "native_library_test_suite")
 load(":objc_drift_test.bzl", "objc_drift_test_suite")
@@ -602,6 +603,8 @@ profile_mode_test_suite(name = "profile_mode_test")
 app_entrypoint_test_suite(name = "app_entrypoint_test")
 
 app_module_config_test_suite(name = "app_module_config_test")
+
+module_select_test_suite(name = "module_select_test")
 
 agent_uris_test_suite(name = "agent_uris_test")
 

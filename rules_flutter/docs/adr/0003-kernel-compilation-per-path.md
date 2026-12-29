@@ -135,39 +135,72 @@ different places are no longer identical): turning it on is opt-in. An untracked
 test compiles its modules as before, `<name>.flutter.kmod` on `deps`, and
 configures its closure once.
 
-- **One module configuration (`fastbuild`).** `app_modules_transition` (when
-  `compilation_mode` is `dbg`) and `test_modules_transition` both set
-  `compilation_mode = "fastbuild"`, `plugins_from_model = True`, and normalize
-  the module platform (`_module_platform`: host platform for Apple/Android,
-  `dynamic_mode = "default"` for Android), and set the private
-  `debug_modules` setting. `flutter_app_kernel_module_aspect` compiles modules
-  only under `debug_modules` or in `-c dbg`, so a `fastbuild` (release)
-  application registers none, as before.
-- **A second edge on a tracked `flutter_test`.** `_flutter_test_initializer`
-  sets `module_deps` to `deps` only when `track_widget_creation = True`;
-  `module_deps` has `test_modules_transition` and
-  `flutter_app_kernel_module_aspect`, and the entry module compiles with
-  `--track-widget-creation`. `deps` keeps `defines_transition` with
-  `flutter_kernel_module_aspect` and `LAYERING_CHECK_ASPECT`, so an untracked
-  test's build graph is unchanged, and a tracked test configures its closure
-  twice (once per edge) and compiles its modules on `module_deps` only.
+- **One module configuration: that of a plain `bazel test`.**
+  `app_modules_transition` (in a debug build) and `test_modules_transition` both
+  normalize the module platform (`_module_platform`: host platform for
+  Apple/Android, `dynamic_mode = "default"` for Android), set `compilation_mode`
+  to `fastbuild`, and set back what no module reads and an edge above may have set
+  (`vm_product`, `plugins_from_model`). So in a plain build a tracked test's `deps` and
+  `module_deps` are one configuration, and the debug application takes the
+  modules from there. The mark is on the other side: a profile or release
+  application, and such a Linux `flutter_integration_test`, turns the private
+  `debug_modules` setting off, and `flutter_app_kernel_module_aspect` then
+  registers no module.
+- **The mode is fixed, whatever `-c` the command line has.** Then the app of
+  `flutter_ios_simulator_debug_app`, one with `variant = "debug"` and one built
+  with `-c dbg` all take the modules of a plain `bazel test`. Rejected: modules
+  in the command line's mode. A rule that makes a debug build by itself sets
+  `-c dbg`, so the command line's mode would have to come down to `module_deps`
+  through every target of the application, as a setting. The Runner and the pods
+  would have it too, and be built again at every change of `-c`. The price of the
+  fixed mode: with `-c dbg` on the command line a tracked test configures its
+  dependencies twice, and a library with a `select()` on the mode compiles for
+  another branch than its assets and native code, which the application warns of.
+- **`ios_multi_cpus` is the command line's.** `flutter_ios_simulator_debug_app`
+  sets it to `sim_arm64`, and says in the private `ios_multi_cpus_replaced`
+  setting whether that was another value; then `app_modules_transition` empties
+  it. Rejected: to empty it on both edges in every build. Bazel names a folder
+  by the options that differ from the command line's, so an app for a device,
+  with `--ios_multi_cpus=arm64`, would have a folder for its modules that no
+  plain `bazel test` has. Rejected as well: a setting that holds the replaced
+  value. The whole app has it, so the Runner and the pods would be built again
+  at a change between no option and `arm64`. The price: with
+  `--ios_multi_cpus=arm64` the simulator app shares no module with the tests of
+  that command, as before, and its own Dart code compiles again whenever that
+  option comes or goes. `module_select_test` lists every option that a
+  `select()` can name and that is set back.
+- **Native code of plugins.** In that configuration the module edge analyses the
+  native libraries of plugins for the host, which it did not before, and builds
+  none of them. On a Mac that includes every plugin's macOS side, so analysis of
+  a side that cannot be built passes (`flutter_apple_plugin_refused`), and
+  without Xcode there is none (`macos_without_xcode`).
+- **An edge of its own for the modules of a `flutter_test`.**
+  `_flutter_test_initializer` sets one of two attributes to `deps`:
+  `module_deps` when `track_widget_creation = True`, with
+  `test_modules_transition` and `flutter_app_kernel_module_aspect` (the entry
+  module then compiles with `--track-widget-creation`), else
+  `untracked_module_deps`, with `defines_transition` and
+  `flutter_kernel_module_aspect`. The other one stays empty: both aspects over
+  one closure would analyse every module twice, on each build that configures
+  the workspace again. `deps` has `defines_transition` and
+  `LAYERING_CHECK_ASPECT`.
 - **Sharing and isolation.** A tracked `flutter_test` without `defines` shares every
   dependency `.kmod` and `.koutline` action with a debug `flutter_application`
   (including flavored or define-bearing applications when
   `//flutter:share_flavour_modules` is enabled). A `flutter_test` with
   `defines` of its own still isolates its `module_deps` configuration via
   `test_modules_transition` and compiles its closure with those defines.
-- **A `select()` on the platform.** The shared modules of an Android, iOS or macOS
-  application compile for the machine that builds, so a library whose `srcs`
-  or `deps` are a `select()` on the platform would be the wrong one (#1875).
-  `module_branches_aspect` marks each library on `deps` and on `module_deps`,
-  and where the marks differ the application looks for the reason: a library
-  whose sources or packages differ, or a rule that generates Dart code and is
-  given other attributes. A library that a user's transition builds in another
-  mode has a mark on `module_deps` only: a missing mark is no reason. What it
-  finds is a warning, never an error: analysis sees names and not imports, so
-  a file that one branch has and nobody imports differs too, and a build that
-  is right must not stop.
+- **A `select()` on the platform.** The shared modules of an Android, iOS or
+  macOS application compile for the machine that builds, so a library whose
+  `srcs` or `deps` are a `select()` on the platform would be the wrong one
+  (#1875). `module_branches_aspect` marks each library on `deps` and on
+  `module_deps`, and where the marks differ the application looks for the
+  reason: a library whose sources or packages differ, or a rule that generates
+  Dart code and is given other attributes. Both edges have `debug_modules`, so a
+  library that a user's transition builds in another mode is marked on both.
+  What it finds is a warning, never an error: analysis sees names and not
+  imports, so a file that one branch has and nobody imports differs too, and a
+  build that is right must not stop.
   `//flutter:share_platform_modules` set to false keeps the application's own
   platform and mode on `module_deps`.
 - **Custom and non-app modular rules.** `flutter_kernel_target`,

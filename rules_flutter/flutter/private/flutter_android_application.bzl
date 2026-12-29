@@ -87,7 +87,7 @@ def _android_platform_transition_impl(settings, attr):
 # `android_abi` (or `--platforms`, `--android_platforms`, `--cpu` when unset).
 # `//command_line_option:platforms` and `//command_line_option:dynamic_mode`
 # are set; every other setting is the caller's.
-_android_platform_transition = transition(
+android_platform_transition = transition(
     implementation = _android_platform_transition_impl,
     inputs = [
         "//command_line_option:platforms",
@@ -490,7 +490,7 @@ Gradle model packages it; see docs/android-model.md."""
 
 flutter_android_bundle = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS,
     toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
     doc = _ANDROID_BUNDLE_DOC,
@@ -498,7 +498,7 @@ flutter_android_bundle = rule(
 
 flutter_android_bundle_internal = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS | _ANDROID_BUNDLE_INTERNAL_ATTRS,
     toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
     doc = _ANDROID_BUNDLE_DOC,
@@ -508,7 +508,7 @@ flutter_android_bundle_internal = rule(
 # the Gradle variant to check the application's flavor against. Internal, so not on the public rule.
 flutter_android_variant_bundle = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS | _ANDROID_BUNDLE_INTERNAL_ATTRS | {
         "variant": attr.string(
             doc = "The Gradle variant the app is built from, for example `devRelease`.",

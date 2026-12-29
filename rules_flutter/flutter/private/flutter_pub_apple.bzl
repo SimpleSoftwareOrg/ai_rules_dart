@@ -1468,8 +1468,8 @@ def keep_apple_own_ios_library(content):
     from the model's pods. Leaving only `_MODEL_BRANCH` would drop both the
     plugin's native iOS library (`apple_libs`, `ios_libs`) and privacy manifest
     (`apple_privacy_files`) under `@apple_model` apps, while dropping
-    `_MODEL_BRANCH` entirely would re-enable macOS/desktop targets when debug
-    `module_deps` sets `plugins_from_model = True` on the host platform. Add a
+    `_MODEL_BRANCH` entirely would re-enable macOS/desktop targets of an app
+    whose setting `plugins_from_model` is on. Add a
     more-specific `plugins_from_model_ios_on` branch mirroring `@platforms//os:ios`
     while keeping `plugins_from_model_on: []`. Idempotent.
 
