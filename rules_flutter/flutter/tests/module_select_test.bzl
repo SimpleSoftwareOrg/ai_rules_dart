@@ -43,6 +43,42 @@ branch_probe = rule(
     attrs = {"branch": attr.string(mandatory = True)},
 )
 
+# What a rule of the user sets above a library: `below_transition` builds `library` so and hands it on.
+TRANSITIONS = {
+    "mode": {"//command_line_option:compilation_mode": "opt"},
+    "own": {str(Label("//flutter/tests/module_select_fixture:own_flag")): "set"},
+    "platform": {"//command_line_option:platforms": [Label("//flutter/platforms:android_x64")]},
+}
+
+def _user_transition_impl(settings, attr):
+    return dict(settings) | TRANSITIONS[attr.sets]
+
+_USER_OPTIONS = [option for sets in TRANSITIONS.values() for option in sets]
+_user_transition = transition(implementation = _user_transition_impl, inputs = _USER_OPTIONS, outputs = _USER_OPTIONS)
+
+def _hand_on(ctx, library):
+    return [_BranchInfo(option = ctx.label.name, branch = library[_BranchInfo].branch)]
+
+def _below_transition_impl(ctx):
+    return _hand_on(ctx, ctx.attr.library[0])
+
+below_transition = rule(
+    implementation = _below_transition_impl,
+    attrs = {
+        "library": attr.label(cfg = _user_transition, providers = [_BranchInfo], mandatory = True),
+        "sets": attr.string(mandatory = True, values = TRANSITIONS.keys()),
+    },
+)
+
+def _library_over_impl(ctx):
+    return _hand_on(ctx, ctx.attr.deps[0])
+
+# Stands for a library over another one, so that an application reaches the transition through it.
+library_over = rule(
+    implementation = _library_over_impl,
+    attrs = {"deps": attr.label_list(providers = [_BranchInfo], mandatory = True)},
+)
+
 _EdgesInfo = provider(doc = "The branches on each edge, by option.", fields = ["deps", "modules", "seen"])
 
 def _edges_impl(ctx):
@@ -135,11 +171,22 @@ def _branches_impl(ctx):
     env = analysistest.begin(ctx)
     builds = analysistest.target_under_test(env)[_BuildsInfo].builds
     for name, edges in builds.items():
-        asserts.equals(env, len(SELECT_OPTIONS) + 2, len(edges.deps), "%s: a probe for every option" % name)
+        asserts.equals(env, _PROBES * (1 + len(TRANSITIONS)), len(edges.deps), "%s: a probe for every option" % name)
         differ = {o: "%s -> %s" % (b, edges.modules[o]) for o, b in edges.deps.items() if edges.modules[o] != b}
+        below = {
+            sets: sorted([o.removeprefix(sets + "/") for o in differ if o.startswith(sets + "/")])
+            for sets in TRANSITIONS
+        }
         phone = [] if name.partition("_opt_")[1] else _PHONE.get(name.rpartition("_")[2], [])  # none in "..._own"
-        asserts.equals(env, sorted(phone), sorted(differ), "%s: `deps` -> compiled modules %s" % (name, differ))
-        asserts.equals(env, sorted(phone), sorted(edges.seen), "%s: what `check_module_branches` sees" % name)
+        asserts.equals(env, sorted(phone), sorted([o for o in differ if "/" not in o]), "%s: `deps` -> compiled modules %s" % (name, differ))
+        asserts.equals(env, sorted(differ), sorted(edges.seen), "%s: what `check_module_branches` sees" % name)
+
+        # Below a transition of the user: what it sets is the same on both edges, the rest is as above it.
+        for sets, options in below.items():
+            asserts.equals(env, sorted([o for o in phone if sets != "platform" or o != "os"]), options, "%s: below a transition that sets the %s" % (name, sets))
+        asserts.equals(env, "opt", edges.modules["mode/compilation_mode"], "%s: the user's mode" % name)
+        asserts.equals(env, "android", edges.modules["platform/os"], "%s: the user's platform" % name)
+        asserts.equals(env, ["default", "set"], [edges.modules[o] for o in ["own", "own/own"]], "%s: the user's own flag" % name)
 
     # The probes see what they ask for: else nothing could differ.
     for mode in ["dbg", "opt"]:
@@ -154,13 +201,18 @@ _branches_test = analysistest.make(_branches_impl)
 
 _FIXTURE = "//flutter/tests/module_select_fixture:"
 
+# The probes of the fixture: every option, and three more.
+_MORE = ["debug", "os", "own"]
+_PROBES = len(SELECT_OPTIONS) + len(_MORE)
+
 def module_select_test_suite(name):
     """One library with a `select()` for each option, below an application and a tracked test in every mode.
 
     Args:
         name: The test suite name.
     """
-    libraries = [_FIXTURE + o for o in SELECT_OPTIONS.keys() + ["os", "debug"]]
+    options = SELECT_OPTIONS.keys() + _MORE
+    libraries = [_FIXTURE + above + o for above in [""] + [sets + "/" for sets in TRANSITIONS] for o in options]
     _app_edges(name = "_module_select_app", deps = libraries, module_deps = libraries, tags = ["manual"])
     _test_edges(name = "_module_select_test", deps = libraries, module_deps = libraries, tags = ["manual"])
     builds = []
