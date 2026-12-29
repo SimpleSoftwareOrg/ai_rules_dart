@@ -21,7 +21,8 @@
 # longer hold: when macOS, the simulator runtimes or a .bazelversion change (the key below), when they grow past
 # MAC_WARM_MAX_GB (40) together (main/bazel alone past MAC_WARM_BAZEL_MAX_GB, 30: then only it goes; a warning
 # from 80% of either cap), or when the disk has under MAC_WARM_MIN_FREE_GB (30) free. An Xcode change is
-# xcode_config_refresh.sh's: it is run on every kept output base. They live in ~/.cache/ai-rules-warm, which the
+# xcode_config_refresh.sh's: it is run on every kept output base. When the repository cache was emptied, their module
+# caches go (new_repository_cache below). They live in ~/.cache/ai-rules-warm, which the
 # runner's job_completed.sh hook never deletes (it drops ~/.bazel, the nested output bases under
 # ~/Library/Caches/bazel and the disk and repository caches, and stops every server under $HOME, the kept ones too).
 # The switch: the repository variable MAC_WARM=off makes every job cold and deletes the kept trees at its start
@@ -82,6 +83,26 @@ within() { # <size in KB> <cap in GB> <what>: says whether it is within the cap;
 
 free_gb() { # free space of the disk that holds the kept trees
   echo "${MAC_WARM_FREE_GB:-$(df -k "$1" | awk 'NR == 2 {print int($4 / 1024 / 1024)}')}"
+}
+
+new_repository_cache() { # <runner root> <output base...>
+  # Most of an output base's external repositories are links into ~/.cache/bazel-repo, which job_completed.sh removes
+  # when the disk fills. Fetched again, a repository has another real path. Clang names a module after that path, so a
+  # kept module cache then holds the Flutter module twice and no Swift compile that uses it works (#1907). A header
+  # that is a link into a repository that is not there yet is left out of its target, so the links go too.
+  # A file in the cache tells whether it is still the one the kept trees were built with.
+  local root="$1" mark="${HOME:?}/.cache/bazel-repo/kept-trees-id" base dir
+  shift
+  if [ ! -s "$mark" ]; then
+    mkdir -p "${mark%/*}"
+    echo "$(date +%s)-$$-$RANDOM" >"$mark"
+  fi
+  if cmp -s "$mark" "$root/repository-cache"; then return 0; fi
+  echo "the repository cache is not the one the kept trees were built with: their module caches and external links go"
+  for base in "$@"; do
+    for dir in "$base"/execroot/*/bazel-out/*/bin/_{swift,objc}_module_cache "$base/external"; do wipe "$dir"; done
+  done
+  cp "$mark" "$root/repository-cache"
 }
 
 setup() {
@@ -176,6 +197,7 @@ setup() {
 
   local refresh="${GITHUB_WORKSPACE:?}/.github/scripts/xcode_config_refresh.sh" bases=()
   for base in "$runner_root"/*/e2e/*/ob "$runner_root"/main/bazel; do [ -d "$base" ] && bases+=("$base"); done
+  new_repository_cache "$runner_root" ${bases[@]+"${bases[@]}"}
   if [ -f "$refresh" ] && [ "${#bases[@]}" -gt 0 ]; then
     bash "$refresh" "${bases[@]}"
   fi
