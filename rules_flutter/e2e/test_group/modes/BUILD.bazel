@@ -25,6 +25,13 @@ opt_library(
     library = ":other",
 )
 
+flutter_library(
+    name = "deep",
+    package_name = "test_group_modes",
+    srcs = ["lib/deep.dart"],
+    deps = [":other_opt"],
+)
+
 [
     flutter_test(
         name = "%s_%s" % (name, kind),
@@ -46,7 +53,9 @@ opt_library(
     for name, library in {
         "a": ":version",
         "b": ":version",
+        "deep": ":deep",
         "mixed": ":other_opt",
+        "other": ":other",
     }.items()
 ]
 
@@ -66,13 +75,26 @@ opt_library(
     ]
 ]
 
+# Without the tests of `:other`, whose outline in the mode of the build then stays as it was.
+test_suite(
+    name = "another_mode",
+    tags = ["manual"],
+    tests = [
+        ":deep_tracked",
+        ":deep_untracked",
+        ":mixed_tracked",
+        ":mixed_untracked",
+    ],
+)
+
 test_suite(
     name = "modes",
     tags = ["manual"],
     tests = [
+        ":another_mode",
         ":group_tracked",
         ":group_untracked",
-        ":mixed_tracked",
-        ":mixed_untracked",
+        ":other_tracked",
+        ":other_untracked",
     ],
 )

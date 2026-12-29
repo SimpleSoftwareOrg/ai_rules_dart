@@ -1,0 +1,3 @@
+import 'package:test_group_modes/other.dart';
+
+const fourfold = 2 * twice;
