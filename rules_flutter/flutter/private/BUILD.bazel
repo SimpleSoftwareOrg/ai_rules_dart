@@ -1,5 +1,7 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
+load("@bazel_skylib//lib:selects.bzl", "selects")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_flag")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load(":android_emulator_snapshot.bzl", _android_emulator_snapshot = "android_emulator_snapshot")
 load(":build_mode.bzl", "flutter_build_mode_flag")
 load(":flutter_apple_plugin_library.bzl", "apple_engine_framework_targets")
@@ -151,6 +153,49 @@ config_setting(
     name = "dbg",
     flag_values = {":flutter_mode": "debug"},
     visibility = ["//visibility:public"],
+)
+
+# An app for a real iPhone: the three ways to ask for one.
+config_setting(
+    name = "ios_multi_cpus_arm64",
+    values = {"ios_multi_cpus": "arm64"},
+)
+
+config_setting(
+    name = "cpu_ios_arm64",
+    values = {"cpu": "ios_arm64"},
+)
+
+config_setting(
+    name = "ios_device",
+    constraint_values = [
+        "@platforms//os:ios",
+        "@apple_support//constraints:device",
+    ],
+)
+
+selects.config_setting_group(
+    name = "iphone",
+    match_any = [
+        ":cpu_ios_arm64",
+        ":ios_device",
+        ":ios_multi_cpus_arm64",
+    ],
+)
+
+# What a build is, for `flutter_dev`, which builds this before the app and reads it. A build and not
+# `bazel cquery`, which takes the `test` lines of `.bazelrc` too. Not `manual`: with
+# `build --build_tag_filters=-manual` Bazel would leave it out.
+write_file(
+    name = "session_mode",
+    out = "session_mode.txt",
+    content = select({
+        ":dbg": ["debug"],
+        "//conditions:default": ["release"],
+    }) + select({
+        ":iphone": ["iphone"],
+        "//conditions:default": [""],
+    }),
 )
 
 # Profile mode: `-c opt` with `--@rules_flutter//flutter:profile`. Selects the
@@ -625,10 +670,20 @@ bzl_library(
 )
 
 bzl_library(
+    name = "flutter_apple_plugin_refused",
+    srcs = ["flutter_apple_plugin_refused.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rules_cc//cc/common",
+    ],
+)
+
+bzl_library(
     name = "flutter_apple_plugins_aggregator",
     srcs = ["flutter_apple_plugins_aggregator.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":flutter_apple_plugin_refused",
         ":flutter_macos_missing_pods",
         ":macos_one_cpu",
         "//flutter:providers",
@@ -1414,6 +1469,7 @@ bzl_library(
     visibility = ["//visibility:public"],
     deps = [
         ":common",
+        ":flutter_apple_plugin_refused",
         ":flutter_desktop_plugin_info",
         ":flutter_info",
         ":flutter_ios_swiftpm_notice",
@@ -1602,7 +1658,6 @@ bzl_library(
         ":flutter_pub_apple_local_refusal",
         ":flutter_pub_apple_local_targets",
         ":flutter_pub_apple_pods",
-        ":flutter_pub_apple_unbuildable",
         ":flutter_pub_swiftpm_own",
         ":flutter_pub_walk",
         ":podspec_read",
@@ -1639,12 +1694,6 @@ bzl_library(
 bzl_library(
     name = "flutter_pub_apple_pods",
     srcs = ["flutter_pub_apple_pods.bzl"],
-    visibility = ["//visibility:public"],
-)
-
-bzl_library(
-    name = "flutter_pub_apple_unbuildable",
-    srcs = ["flutter_pub_apple_unbuildable.bzl"],
     visibility = ["//visibility:public"],
 )
 

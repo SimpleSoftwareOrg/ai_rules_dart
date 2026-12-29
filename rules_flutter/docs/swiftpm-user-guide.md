@@ -28,7 +28,7 @@ Every command below was run, on macOS with Xcode 27.2 and Flutter 3.47.7, on `e2
    source and one per plugin; `e2e/ios_spm_model/MODULE.bazel` is the example).
 4. Pin: `bazel run //:swiftpm_pin`. It needs a Swift toolchain (Xcode). It printed
    `swiftpm_pin: evaluated 15, from cache 0 (6.4s)` and wrote `swiftpm_model.json`.
-5. Build: `bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`.
+5. Build: `bazel build //:app --ios_multi_cpus=sim_arm64`.
 
 ## What to commit
 
@@ -277,7 +277,7 @@ A plugin is refused, where an iOS build reaches it, when:
   the plugin's BUILD file (`flutter.plugin_overlays`); a user `flutter.plugin_overlays` entry overrides
   any built-in overlay;
 - it has no `Package.swift` (CocoaPods-only) and its podspec declares external `s.dependency` pods while built
-  under `swiftpm_model` without `apple_model`: an iOS build fails analysis (`flutter_apple_plugin_unbuildable`)
+  under `swiftpm_model` without `apple_model`: an iOS build fails analysis (`flutter_apple_plugins_aggregator`)
   and directs you to pin its pods with `apple_model.pin(swiftpm_model = ...)` (and load `flutter_ios_app` from
   `@apple_model//:defs.bzl`, or map it via `flutter.pub(apple_plugin_deps = ...)`);
 - its own `Package.swift` declares a package dependency or several targets, and is in a form the rules' reader

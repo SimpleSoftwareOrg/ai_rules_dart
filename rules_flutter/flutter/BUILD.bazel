@@ -163,10 +163,10 @@ bool_flag(
 # its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
 # package sources. False omits non-entry source text for smaller, faster debug
 # builds. `flutter_test`, profile, and release builds are unaffected; a Linux
-# `flutter_integration_test` under `-c dbg` is built as an application and
+# `flutter_integration_test` in a debug build is built as an application and
 # follows the setting:
 #
-#   bazel build -c dbg //app --@rules_flutter//flutter:embed_sources=false
+#   bazel build //app --@rules_flutter//flutter:embed_sources=false
 bool_flag(
     name = "embed_sources",
     build_setting_default = True,

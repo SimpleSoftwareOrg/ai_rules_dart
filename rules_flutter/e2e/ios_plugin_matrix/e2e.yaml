@@ -1,4 +1,6 @@
 schema: mivr-e2e-spec/1
+# A side that cannot be built passes analysis (`flutter_apple_plugin_refused`), so the commands that
+# prove one is accepted ask for the kind of its library.
 commands:
   - name: test workspace and the matrix self-tests
     run: bazel test //... --test_output=errors
@@ -29,18 +31,43 @@ commands:
     run: bazel query @deps__flutter_inappwebview_ios//:all
   - name: the flutter_inappwebview_ios iOS side analyzes with its storyboard and OrderedSet overlay
     os: [macos]
-    run: bazel build --nobuild --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__flutter_inappwebview_ios//:flutter_inappwebview_ios_apple_ios
+    run: bazel cquery --output=label_kind --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__flutter_inappwebview_ios//:flutter_inappwebview_ios_apple_ios
+    expect:
+      output_contains:
+        - '//:flutter_inappwebview_ios_apple_ios ('
+      output_not_contains:
+        - 'flutter_apple_plugin_refused rule'
   - name: the flutter_inappwebview_ios iOS side analyzes on Linux against a declared Xcode
     os: [linux]
-    run: bazel build --nobuild --config=linux_analysis --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__flutter_inappwebview_ios//:flutter_inappwebview_ios_apple_ios
+    run: bazel cquery --output=label_kind --config=linux_analysis --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__flutter_inappwebview_ios//:flutter_inappwebview_ios_apple_ios
+    expect:
+      output_contains:
+        - '//:flutter_inappwebview_ios_apple_ios ('
+      output_not_contains:
+        - 'flutter_apple_plugin_refused rule'
   - name: link_app with flutter_inappwebview_ios analyzes on Linux against a declared Xcode
     os: [linux]
-    run: bazel build --nobuild --config=linux_analysis --ios_multi_cpus=sim_arm64 //link_app:app
+    run: bazel cquery --output=label_kind --config=linux_analysis --ios_multi_cpus=sim_arm64 'filter("_apple_ios$", deps(//link_app:app))'
+    expect:
+      output_contains:
+        - '//:flutter_inappwebview_ios_apple_ios ('
+      output_not_contains:
+        - 'flutter_apple_plugin_refused rule'
   - name: query google_mlkit_commons spoke
     run: bazel query @deps__google_mlkit_commons//:all
   - name: the stripe_ios iOS side analyzes, its asset catalog compiled by rules_apple
     os: [macos]
-    run: bazel build --nobuild --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__stripe_ios//:stripe_ios_apple_ios
+    run: bazel cquery --output=label_kind --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__stripe_ios//:stripe_ios_apple_ios
+    expect:
+      output_contains:
+        - '//:stripe_ios_apple_ios ('
+      output_not_contains:
+        - 'flutter_apple_plugin_refused rule'
   - name: the stripe_ios iOS side analyzes on Linux against a declared Xcode
     os: [linux]
-    run: bazel build --nobuild --config=linux_analysis --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__stripe_ios//:stripe_ios_apple_ios
+    run: bazel cquery --output=label_kind --config=linux_analysis --platforms=@rules_flutter//flutter/platforms:ios_arm64 --ios_multi_cpus=arm64 @deps__stripe_ios//:stripe_ios_apple_ios
+    expect:
+      output_contains:
+        - '//:stripe_ios_apple_ios ('
+      output_not_contains:
+        - 'flutter_apple_plugin_refused rule'

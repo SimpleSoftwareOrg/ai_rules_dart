@@ -32,6 +32,7 @@ flutter_plugin(
     ),
     apple_libs = select({
         "@platforms//os:macos": [":{PKG}_apple_macos"],
+        "@rules_flutter//flutter/private/settings:macos_without_xcode": [],
         "@platforms//os:ios": [":{PKG}_apple_ios"],
         "//conditions:default": [],
     }),

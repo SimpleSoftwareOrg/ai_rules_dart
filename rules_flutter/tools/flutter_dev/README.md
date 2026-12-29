@@ -21,14 +21,15 @@ there. Its own options:
 | `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, a `flutter_web_app` / `flutter_web_bundle`, or a target with a `flutter_application` below it. Required for `run` and `attach`; repeatable for `ide`. |
 | `--all` | Query all host-compatible Flutter app targets under the project (`ide` only). |
 | `--bazel=<path>` | The Bazel executable. Default: `$BAZEL`, then `bazel`. |
-| `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. |
+| `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. `--bazel-arg=--compilation_mode=dbg` builds native code with full debug information. |
 | `--bazel-flutter=<path>` | The stock `flutter` executable or its SDK root. Default: `$FLUTTER_ROOT`, then `flutter` on `PATH`. |
 | `--bazel-allow-version-mismatch` | Run a stock tool whose version differs from the rules' Flutter. |
 | `--bazel-no-restart` | No hot restart after the launch (see below). |
 
 ## What `run` and `attach` do
 
-1. `bazel build -c dbg <target>` (`-c opt` with `--profile` or `--release`) with the
+1. `bazel build <target>` (with `-c opt` for `--profile` or `--release`; see
+   [The mode of the build](#the-mode-of-the-build)) with the
    `flutter_dev_files` aspect, which brings the application's package config and every generated
    Dart source onto disk. The outputs come from the build event file. On `run` in debug mode,
    when the target device is not desktop or web and `--bazel-arg` does not already set
@@ -136,10 +137,35 @@ there. Its own options:
    `--machine` mode `app.started` is held back until the restart is done. The restart costs about
    one second on an Android emulator.
 
+## The mode of the build
+
+A debug session builds without `-c`, as `bazel test` does. When the compilation mode changes between
+two commands, Bazel throws its analysis away and configures everything again; with `-c dbg` here, a
+session and the tests beside it would do that to each other. Before the app the tool builds one small file that
+says what a build without `-c` is, with your `.bazelrc` and `--bazel-arg`s. It adds `-c dbg`, and says why, where the
+plain build does not do:
+
+- it is a release (`--@rules_flutter//flutter:fastbuild_mode=release`, or `-c opt` in `.bazelrc` or in a `--config`);
+- it is for a real iPhone (`--ios_multi_cpus=arm64`), and `-d` names no other kind of device.
+
+It comes after your `--bazel-arg`s, so a `--config` with `-c opt` in it still gives a debug session. A `-c` of your own
+in `--bazel-arg` wins. The tool remembers that a session needs `-c dbg` until your `--bazel-arg`s, `.bazelrc` or
+the kind of device change. After a change in a file that `.bazelrc` imports, delete `.dart_tool/flutter_dev/needs_dbg`.
+
+When the app is no debug build after all, for example an Android app with `variant = "release"`, the tool warns that
+hot reload does not work.
+
+The Dart side of the app is the same either way. C++, Swift and other native code follow Bazel's mode: without
+`-c` they have less debug information, so pass `--bazel-arg=--compilation_mode=dbg` to debug them. Then nothing is asked.
+
+A flag that only the session has also costs the analysis: a `--bazel-arg` that sets a build option, and the
+`android_abis` of step 1. Put it in `.bazelrc`, for example
+`common --@rules_flutter//flutter:android_abis=arm64-v8a` for the device on your desk. Release builds ignore that setting.
+
 ## After an edit
 
 - Dart, in the app or in any workspace package: hot reload (`r`), as with stock `flutter run`.
-- An input of a generator (an `.arb` file, a builder input): run `bazel build -c dbg <generator>`
+- An input of a generator (an `.arb` file, a builder input): run `bazel build <generator>`
   (the tool prints the labels), then hot reload. The link already points at that output.
 - A project that keeps `l10n.yaml` gets the stock tool's own gen-l10n, which runs at start and
   before every reload and restart and writes `lib/l10n/*.dart` into the source tree (the same

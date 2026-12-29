@@ -21,6 +21,19 @@ late Map<(String, String), List<String>> appGroups;
 
 String get _log => '${tmp.path}/log';
 
+/// What a fake Bazel does when the tool builds the file that says the mode: `$execRoot/mode`.
+String get _answersMode =>
+    '''
+case "\$*" in *:session_mode)
+  echo "\$*" >> ${tmp.path}/asked
+  for a in "\$@"; do case "\$a" in --build_event_json_file=*) cp ${tmp.path}/bep_mode.json "\${a#*=}";; esac; done
+  exit;;
+esac''';
+
+/// The arguments of the builds of a session, and of its questions for the mode, without those that
+/// every session has.
+typedef _Session = ({List<String> builds, List<String> asked, String err});
+
 /// The `--dart-define`s that give the stock tool the fixture app's defines.
 const String _appDefines =
     '--dart-define=API_URL=https://dev.example.com --dart-define=APP_ENV=dev';
@@ -266,6 +279,13 @@ void main() {
         '$st/app_flutter.flutter_stock_dev_generated.json',
       ],
     };
+    _write('$execRoot/mode', 'debug\n\n');
+    _write(
+      '${tmp.path}/bep_mode.json',
+      _events(<(String, String), List<String>>{
+        ('@@rules+//flutter/private:session_mode', 'default'): <String>['mode'],
+      }),
+    );
     _write('${tmp.path}/bep_app.json', _events(appGroups));
     _write(
       '${tmp.path}/bep_gen.json',
@@ -275,6 +295,7 @@ void main() {
     );
     _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 echo "bazel \$*" >> $_log
 for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
 if [ -f ${tmp.path}/bazel_fails ]; then exit 3; fi
@@ -342,7 +363,7 @@ esac
     expect(
       lines[0],
       allOf(
-        contains('bazel build -c dbg'),
+        startsWith('bazel build --aspects='),
         contains(
           '--output_groups=+flutter_stock_dev,+flutter_stock_dev_generated,'
           '+flutter_stock_dev_seed',
@@ -354,7 +375,7 @@ esac
     expect(
       lines[1],
       allOf(
-        startsWith('bazel build -c dbg'),
+        startsWith('bazel build --build_event_json_file='),
         isNot(contains('--aspects')),
         endsWith('-- //:l10n'),
       ),
@@ -933,6 +954,155 @@ esac
     });
   });
 
+  group('the mode of a debug session', () {
+    Future<_Session> session([List<String> args = const <String>[]]) async {
+      final asked = File('${tmp.path}/asked');
+      for (final f in <File>[File(_log), asked]) {
+        if (f.existsSync()) f.deleteSync();
+      }
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>[
+          'run',
+          '--machine',
+          '--bazel-no-restart',
+          '--bazel-target=//:app',
+          ...args,
+        ],
+        self: '${tmp.path}/flutter_dev',
+        environment: env(),
+        input: Stream<List<int>>.value(utf8.encode('{}\n')),
+        output: File('${tmp.path}/stdout').openWrite(),
+        error: err,
+      );
+      expect(code, 0);
+      String own(String line) => line
+          .split(' -- ')
+          .first
+          .split(' ')
+          .skip(line.startsWith('bazel ') ? 2 : 1)
+          .where(
+            (String a) => !a.startsWith(
+              RegExp('--(aspects|output_groups|build_event_json_file)='),
+            ),
+          )
+          .join(' ');
+      return (
+        builds: <String>[
+          for (final l in log())
+            if (l.startsWith('bazel build ')) own(l),
+        ],
+        asked: <String>[
+          if (asked.existsSync()) ...asked.readAsLinesSync().map(own),
+        ],
+        err: '$err',
+      );
+    }
+
+    void mode(String words) => _write('$execRoot/mode', words);
+
+    test('names no mode where a plain build is a debug build', () async {
+      final _Session s = await session(<String>['--bazel-arg=--config=x']);
+      // The app, then the generator that was not known yet.
+      expect(s.builds, <String>['--config=x', '--config=x']);
+      expect(s.asked, <String>['--config=x']);
+      expect(s.err, isNot(contains('warning')));
+    });
+
+    test(
+      'says -c dbg, after the arguments of the user, where a plain build is a '
+      'release',
+      () async {
+        mode('release\n\n');
+        final _Session s = await session(<String>['--bazel-arg=--config=x']);
+        expect(s.asked, <String>['--config=x']);
+        expect(s.builds, everyElement('--config=x -c dbg'));
+      },
+    );
+
+    test(
+      'remembers a release until the arguments or .bazelrc change',
+      () async {
+        mode('release\n\n');
+        expect((await session()).asked, hasLength(1));
+        mode('debug\n\n');
+        final _Session same = await session();
+        expect(same.asked, isEmpty);
+        expect(same.builds, <String>['-c dbg']);
+        _write('$ws/.bazelrc', '');
+        expect((await session()).builds, <String>['']);
+        expect((await session()).asked, hasLength(1));
+      },
+    );
+
+    test('says -c dbg for a real iPhone, but not on another device', () async {
+      mode('debug\niphone\n');
+      expect(
+        (await session(<String>['-d', 'linux'])).builds,
+        everyElement(''),
+      );
+      expect((await session()).builds, <String>['-c dbg']);
+    });
+
+    test('remembers the iPhone, for its arguments and not for another '
+        'device', () async {
+      mode('debug\niphone\n');
+      expect((await session()).asked, hasLength(1));
+      final _Session same = await session();
+      expect(same.asked, isEmpty);
+      expect(same.builds, <String>['-c dbg']);
+      mode('debug\n\n');
+      const simulator = '--ios_multi_cpus=sim_arm64';
+      final _Session sim = await session(<String>['--bazel-arg=$simulator']);
+      expect(sim.asked, <String>[simulator]);
+      expect(sim.builds, everyElement(simulator));
+      final _Session desktop = await session(<String>['-d', 'linux']);
+      expect(desktop.asked, hasLength(1));
+      expect(desktop.builds, everyElement(''));
+    });
+
+    test(
+      'says -c dbg when Bazel leaves the question out, and asks again',
+      () async {
+        mode('');
+        for (var i = 0; i < 2; i++) {
+          final _Session s = await session();
+          expect(s.asked, hasLength(1));
+          expect(s.builds, everyElement('-c dbg'));
+        }
+      },
+    );
+
+    test('takes the mode of --bazel-arg, and asks nothing for it or for a '
+        'release', () async {
+      const own = '--compilation_mode=dbg';
+      final _Session dbg = await session(<String>['--bazel-arg=$own']);
+      expect(dbg.builds, everyElement(own));
+      expect(dbg.asked, isEmpty);
+      final _Session release = await session(<String>['--release']);
+      expect(release.builds, everyElement('-c opt'));
+      expect(release.asked, isEmpty);
+    });
+
+    test('warns when the app is not a debug build after all', () async {
+      final info = File(
+        '$execRoot/bazel-out/k8-dbg-ST-1/bin/app_flutter.flutter_stock_dev.json',
+      );
+      final json = jsonDecode(info.readAsStringSync()) as Map<String, Object?>;
+      info.writeAsStringSync(
+        jsonEncode(<String, Object?>{...json, 'debug': false}),
+      );
+      expect(
+        (await session()).err,
+        contains('warning: //:app_flutter is not a debug build'),
+      );
+      expect(
+        (await session(<String>['--release'])).err,
+        isNot(contains('is not a debug build')),
+      );
+    });
+  });
+
   test(
     "a failed build stops with Bazel's exit code, before the stock tool",
     () async {
@@ -1090,6 +1260,7 @@ esac
     _write('${tmp.path}/bep_multi.json', multiBep);
     _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 echo "bazel \$*" >> $_log
 if [ "\$1" = "query" ]; then
   echo "${Platform.isMacOS ? 'macos_application' : 'flutter_linux_bundle_rule'} rule //apps/a:app"
@@ -1325,6 +1496,7 @@ cp ${tmp.path}/bep_multi.json "\$out"
       );
       _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 echo "bazel \$*" >> $_log
 for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
 case "\$*" in
@@ -2190,6 +2362,7 @@ esac
       );
       _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 echo "bazel \$*" >> $_log
 for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
 case "\$*" in
@@ -2287,6 +2460,7 @@ esac
     test('warns when running a non-web application on a web device and workspace has a web bundle', () async {
       _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 echo "bazel \$*" >> $_log
 if [ "\$1" = query ]; then
   echo '@@//:web'
@@ -2441,7 +2615,7 @@ esac
       expect(
         lines[1],
         allOf(
-          startsWith('bazel build -c dbg'),
+          startsWith('bazel build --build_event_json_file='),
           isNot(contains('--aspects')),
           endsWith('-- @@ext_mod+//sub/pkg:gen'),
         ),
@@ -2638,6 +2812,7 @@ esac
         );
         _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 echo "bazel \$*" >> $_log
 for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
 case "\$*" in
@@ -2979,6 +3154,7 @@ esac
         );
         _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
 cp ${tmp.path}/bep_web.json "\$out"
 ''', executable: true);
@@ -3191,6 +3367,7 @@ cp ${tmp.path}/bep_web.json "\$out"
       );
       _write('${tmp.path}/bazel', '''
 #!/bin/sh
+$_answersMode
 echo "bazel \$*" >> $_log
 for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#--build_event_json_file=}";; esac; done
 cp ${tmp.path}/bep_web.json "\$out"

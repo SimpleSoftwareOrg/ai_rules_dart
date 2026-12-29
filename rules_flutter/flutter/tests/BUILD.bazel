@@ -35,6 +35,7 @@ load(":app_entrypoint_test.bzl", "app_entrypoint_test_suite")
 load(":app_module_config_test.bzl", "app_module_config_test_suite")
 load(":apple_executable_name_test.bzl", "apple_executable_name_test_suite")
 load(":apple_objc_deps_test.bzl", "apple_objc_deps_test_suite")
+load(":apple_plugin_refused_test.bzl", "apple_plugin_refused_test_suite")
 load(":apple_privacy_bundles_test.bzl", "apple_privacy_bundles_test_suite")
 load(":apple_private_headers_test.bzl", "apple_private_headers_test_suite")
 load(":apple_runner_sources_test.bzl", "apple_runner_sources_test_suite")
@@ -81,7 +82,6 @@ load(":flutter_plugin_test.bzl", "flutter_plugin_test_suite")
 load(":flutter_prebuilt_test.bzl", "flutter_prebuilt_test_suite")
 load(":flutter_pub_apple_deps_test.bzl", "flutter_pub_apple_deps_test_suite")
 load(":flutter_pub_apple_test.bzl", "flutter_pub_apple_test_suite")
-load(":flutter_pub_apple_unbuildable_test.bzl", "flutter_pub_apple_unbuildable_test_suite")
 load(":flutter_pub_cycle_breaks_test.bzl", "flutter_pub_cycle_breaks_test_suite")
 load(":flutter_pub_git_test.bzl", "flutter_pub_git_test_suite")
 load(":flutter_pub_overlays_test.bzl", "flutter_pub_overlays_test_suite")
@@ -395,8 +395,6 @@ flutter_pub_apple_test_suite(name = "flutter_pub_apple_test")
 pinned_build_golden_test(name = "pinned_build_golden_test")
 
 flutter_pub_apple_deps_test_suite(name = "flutter_pub_apple_deps_test")
-
-flutter_pub_apple_unbuildable_test_suite(name = "flutter_pub_apple_unbuildable_test")
 
 flutter_pub_package_test_suite(name = "flutter_pub_package_test")
 
@@ -776,6 +774,8 @@ flutter_dist_test_suite(name = "flutter_dist_test")
 desktop_symbols_test_suite(name = "desktop_symbols_test")
 
 apple_executable_name_test_suite(name = "apple_executable_name_test")
+
+apple_plugin_refused_test_suite(name = "apple_plugin_refused_test")
 
 apple_privacy_bundles_test_suite(name = "apple_privacy_bundles_test")
 
