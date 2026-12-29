@@ -385,6 +385,37 @@ def apple_build_hook_network_test(name, target_platform, **kwargs):
 def apple_link_hook_actions_test(name, target_platform, **kwargs):
     _APPLE_PLATFORM_TESTS[target_platform][1](name = name, **kwargs)
 
+def _hook_proxies_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    runs = _actions(env, "DartBuildHook") + _actions(env, "DartLinkHook")
+    asserts.equals(env, 1, len(runs), "one hook run")
+    for run in runs:
+        found = {k: v for k, v in run.env.items() if k in _USER_ENV}
+        asserts.equals(env, _PROXIES if ctx.attr.allow_network else {}, found)
+        passed = [run.argv[i + 1] for i, arg in enumerate(run.argv) if arg == "--pass-env"]
+        asserts.equals(env, sorted(found.keys()), sorted([name for name in passed if name in _USER_ENV]))
+    return analysistest.end(env)
+
+_PROXIES = {
+    "HTTPS_PROXY": "http://proxy.example:1",
+    "HTTP_PROXY": "http://proxy.example:2",
+    "NO_PROXY": "a.example",
+    "http_proxy": "http://proxy.example:3",
+    "https_proxy": "http://proxy.example:4",
+    "no_proxy": "b.example",
+}
+_USER_ENV = _PROXIES | {"OTHER": "x"}
+
+# Only a hook that `hook_network` lists gets the user's proxies, and nothing else of `--action_env`.
+hook_proxies_test = analysistest.make(
+    _hook_proxies_test_impl,
+    attrs = {"allow_network": attr.bool(mandatory = True)},
+    config_settings = {
+        "//command_line_option:action_env": ["%s=%s" % item for item in _USER_ENV.items()],
+        "//command_line_option:platforms": str(Label("//dart/pub/tests:ios_arm64")),
+    },
+)
+
 def _validation_runs_assetless_hook_test_impl(ctx):
     # A hook whose package declares no assets still runs, as a validation
     # output, so its verdict on the program's uses is never skipped.

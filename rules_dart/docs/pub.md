@@ -317,7 +317,7 @@ dependencies and the C toolchain. Three things on the lock tag
 - **`hook_network`**: packages whose hook may use the network. A hook runs
   offline (`block-network`) by default, and one that downloads fails with a
   message naming the package. Listing it gives that one action the network
-  (`requires-network`) and nothing else. What it downloads is then neither
+  (`requires-network`). What it downloads is then neither
   pinned nor cached by content: the action's key is its inputs, so a changed
   download upstream does not rerun it, and a fresh machine or a cache miss
   fetches whatever is there now. The build is only as reproducible as the
@@ -330,9 +330,23 @@ dependencies and the C toolchain. Three things on the lock tag
   A server on the same machine still answers, and a program that ignores the
   proxy variables still gets through.
 
-  A listed hook does not see the machine's own proxy settings on any system, so
-  where only a proxy leads out its download fails too
-  ([#1906](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1906)).
+  Where only a proxy leads out, give its address to Bazel's actions. A listed
+  hook gets `http_proxy`, `https_proxy` and `no_proxy`, in lower or upper case;
+  a hook that is not listed gets none of them:
+
+  ```
+  # .bazelrc.user
+  build --action_env=https_proxy=http://proxy.example:3128
+  build --action_env=no_proxy=localhost,.example
+  ```
+
+  Write the value out: `--action_env=https_proxy` alone does not reach a hook,
+  and neither does the variable of your shell. For a tool that the build itself
+  runs, set the same with `--host_action_env`. The address is part of the
+  hook's action: another one runs the hook again, and machines with different
+  addresses do not share its result in a remote cache. Other actions that take
+  `--action_env`, such as a `genrule`, run again as well. The address also shows
+  in Bazel's logs, with the password if it has one.
 
 For example, `package:sqlite3` 3.x downloads a prebuilt library unless told
 otherwise:
