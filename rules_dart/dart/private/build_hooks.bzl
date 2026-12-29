@@ -118,7 +118,7 @@ _BUILD_HOOK_OWN_ATTRS = {
         doc = "Exec-root-relative path of the `pubspec.yaml` the user defines come from. The hook resolves relative paths in them against its directory, as in a stock build.",
     ),
     "hook_network": attr.bool(
-        doc = "Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. `pub.from_lock(hook_network = [...])` sets it.",
+        doc = "Let this package's build hook use the network. Off by default: a hook that downloads at build time fails with a message naming the package. On Windows Bazel cannot keep an action offline: there an ordinary download fails the same way, but a program that ignores proxy settings still gets through. `pub.from_lock(hook_network = [...])` sets it.",
         default = False,
     ),
     "_hook_runner": attr.label(

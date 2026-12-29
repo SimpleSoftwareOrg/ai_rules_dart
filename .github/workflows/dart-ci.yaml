@@ -1363,6 +1363,7 @@ jobs:
             shard: 6
             parallelism: 3
             folders: |
+              e2e/build_hooks
               e2e/root_sdk_pin
               e2e/oldest_sdk
           - os: windows-latest

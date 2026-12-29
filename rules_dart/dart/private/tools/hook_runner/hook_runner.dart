@@ -46,6 +46,7 @@ import 'hook_apple_min_os.dart';
 import 'hook_bundle.dart';
 import 'hook_c_compiler.dart';
 import 'hook_file_system.dart';
+import 'hook_network.dart';
 import 'hook_unused_inputs.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -353,7 +354,13 @@ Future<int> _runHook(String hook, ArgResults args) async {
       dartExecutable: Uri.file(abs(args['dart'] as String)),
       fileSystem: fileSystem,
       packageLayout: layout,
-      hookEnvironment: environment,
+      hookEnvironment: withHookProxies(
+        environment,
+        hookProxyEnvironment(
+          windows: Platform.isWindows,
+          networkAllowed: args['network'] as bool,
+        ),
+      ),
       userDefines: pubspecUri == null
           ? null
           : UserDefines(workspacePubspec: pubspecUri),
@@ -760,7 +767,8 @@ Map<String, Object?> _mapFiles(
 }
 
 /// Words that mean a hook tried the network. The action has none unless the
-/// package was opted in, so the attempt fails in one of these ways.
+/// package was opted in ([hookProxyEnvironment] on Windows), so the attempt
+/// fails in one of these ways.
 const _networkSignals = [
   'Failed host lookup',
   'SocketException',
