@@ -9,4 +9,7 @@ test --output_groups=+dart_analyze
 test --output_groups=+dart_format
 common --@rules_dart//dart:analysis_config=//:analysis_config
 
+# A build without -c is a debug build. To ship the app, add -c opt.
+common --@rules_flutter//flutter:fastbuild_mode=debug
+
 try-import %workspace%/.bazelrc.user
