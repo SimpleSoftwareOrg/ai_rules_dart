@@ -224,7 +224,7 @@ Each one is a finding; most are blocking.
 - **Breaking changes.** Anything that can make a working build fail, or change its outputs, has:
   - `!` in the subject;
   - a `Changelog:` entry that says what users do;
-  - upgrade text in `docs/upgrading.md` in the same commit.
+  - upgrade text in `docs/upgrading/unreleased/` in the same commit.
 
   Example: #980 changed how quoted `.env` values come out, with no `!` and no upgrade note.
 - **Deprecations** follow the #432 policy. A warning that says it "will become an error" after

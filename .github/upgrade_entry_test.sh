@@ -19,18 +19,18 @@ expect() { # expect <name> <exit code> <text in the output> <arguments...>
     echo "FAIL $name: exit $rc, want $want with '$text'; got: $out"; fails=$((fails + 1))
   fi
 }
-mkdir docs && echo "# Upgrading" > docs/upgrading.md && echo 1 > src.txt; base="$(commit "chore: base")"
+dir=docs/upgrading/unreleased; mkdir -p $dir/rules_dart; echo "# Form" > $dir/README.md; echo 1 > src.txt; base="$(commit "chore: base")"
 echo 2 > src.txt; plain="$(commit "feat(ios): a new attribute")"
 echo 3 > src.txt; bad="$(commit "feat(ios)!: drop the old attribute")"
 expect "no breaking commit" 0 "every breaking commit" "$base" "$plain"
 expect "a breaking commit without an entry" 1 "${bad:0:12} feat(ios)!: drop the old attribute" "$base" "$bad"
-echo "entry" >> docs/upgrading.md; late="$(commit "docs: the entry, one commit late")"
+echo "entry" > $dir/rules_dart/a.md; late="$(commit "docs: the entry, one commit late")"
 expect "an entry in a later commit is not the commit's" 1 "${bad:0:12} feat(ios)!: drop" "$base" "$late"
 expect "the base holds the breaking commit" 0 "every breaking commit" "$bad" "$late"
-echo 4 > src.txt && echo "entry 2" >> docs/upgrading.md; good="$(commit "fix!: rename the flag")"
+echo 4 > src.txt && echo "entry 2" > $dir/rules_dart/b.md; good="$(commit "fix!: rename the flag")"
 expect "a breaking commit with its entry" 0 "every breaking commit" "$late" "$good"
-echo 5 > src.txt; noscope="$(commit "refactor!: remove a macro")"
-expect "a breaking commit without a scope" 1 "${noscope:0:12} refactor!: remove a macro" "$good" "$noscope"
+echo 5 > src.txt && echo "form" >> $dir/README.md && rm $dir/rules_dart/b.md; noscope="$(commit "refactor!: remove a macro")"
+expect "neither the README nor a removal is an entry" 1 "${noscope:0:12} refactor!: remove a macro" "$good" "$noscope"
 expect "only the commits without an entry are named" 1 "refactor!" "$late" "$noscope"
 out="$(bash "$script" "$late" "$noscope" 2>&1)" || true
 [[ "$out" != *"fix!"* ]] || { echo "FAIL the commit with an entry is named: $out"; fails=$((fails + 1)); }
@@ -40,9 +40,11 @@ echo 7 > src.txt; bang="$(commit "docs: say why it breaks!: nothing")"
 expect "a later '!:' is not the marker" 0 "every breaking commit" "$fixup" "$bang"
 # A merge commit that brings in a breaking commit with its entry: the merge itself is not judged.
 git checkout -q -b side "$bang"
-echo 8 > src.txt && echo "entry 3" >> docs/upgrading.md; side="$(commit "feat!: side change")"
+echo 8 > src.txt && echo "entry 3" > $dir/rules_dart/c.md; side="$(commit "feat!: side change")"
 git checkout -q - && echo 9 > other.txt && commit "chore: main moves" > /dev/null
 git merge -q --no-ff -m "Merge branch 'side'!: x" side; merged="$(git rev-parse HEAD)"
+echo "old" > docs/upgrading.md && echo 10 > src.txt; page="$(commit "fix!: an entry on the page")"
+expect "an entry on the page itself" 0 "every breaking commit" "$merged" "$page"
 expect "a merge of a breaking commit with its entry" 0 "every breaking commit" "$bang" "$merged"
 # `git log` dies: the script does not know the commits, and must not say that all is well.
 mkdir bin && printf '#!/bin/sh\n[ "$1" != log ] || kill -9 $$\nPATH="${PATH#*:}" exec git "$@"\n' > bin/git && chmod +x bin/git

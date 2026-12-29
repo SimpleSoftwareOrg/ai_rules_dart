@@ -436,6 +436,18 @@ repos:
         language: system
         files: ^\.github/upgrade_entry(_test)?\.sh$
         pass_filenames: false
+      - id: upgrade-entries
+        name: upgrade entries (one file each until the release)
+        entry: python3 -I .github/upgrade_entries.py check
+        language: system
+        files: ^(docs/upgrading(\.md$|/)|\.github/upgrade_entries\.py$)
+        pass_filenames: false
+      - id: upgrade-entries-test
+        name: upgrade entries tests
+        entry: python3 -I .github/upgrade_entries_test.py
+        language: system
+        files: ^\.github/upgrade_entries(_test)?\.py$
+        pass_filenames: false
       - id: ci-scope-test
         name: ci scope (pull request job gating) tests
         entry: bash .github/ci_scope_test.sh

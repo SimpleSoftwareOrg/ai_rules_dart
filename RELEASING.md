@@ -675,6 +675,15 @@ must then hold `<tag>/<file>`.
    `auto-release.yaml` merges it like the floor pull request. The registry entry of `rules_flutter` needs
    `ai_rules_dart` at the floor on the registry first.
 
+## Upgrade entries
+
+9. After each release, move its upgrade entries from `docs/upgrading/unreleased/<module>/` into `docs/upgrading.md`, on
+   a branch from `main` that has the tag: `python3 -I .github/upgrade_entries.py move rules_dart 0.29.0`. It takes the
+   entries that the release has and writes the version and the module into their titles; what landed after the tag stays.
+   Without entries it does nothing. The maintainer's release script does this step and refuses the next release of the
+   module while an entry of the last one is still there. `auto-release.yaml` does not do it: add the step before you turn
+   the automatic releases on.
+
 ## A line is added or dropped
 
 [docs/SUPPORT.md](docs/SUPPORT.md) is the promise to users; these steps keep it.
