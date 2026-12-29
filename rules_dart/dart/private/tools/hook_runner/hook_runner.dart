@@ -345,9 +345,13 @@ Future<int> _runHook(String hook, ArgResults args) async {
       for (final e in args['env'] as List<String>)
         e.substring(0, e.indexOf('=')): e.substring(e.indexOf('=') + 1),
       // What Bazel set for this action and the hook's tools need: on a Mac,
-      // the developer directory and SDK of the Xcode Bazel is configured for.
-      for (final name in args['pass-env'] as List<String>)
-        if (Platform.environment[name] case final String value) name: value,
+      // the developer directory and SDK of the Xcode Bazel is configured for;
+      // for a hook that may use the network, the proxies the user set.
+      ...passedEnvironment(
+        args['pass-env'] as List<String>,
+        Platform.environment,
+        windows: Platform.isWindows,
+      ),
     };
     final runner = NativeAssetsBuildRunner(
       logger: logger,

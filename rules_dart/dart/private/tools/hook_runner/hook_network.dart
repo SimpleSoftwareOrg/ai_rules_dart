@@ -35,6 +35,21 @@ Map<String, String> withHookProxies(
         ...proxies,
       };
 
+/// What [environment] holds for [names]. On Windows, where the names have no
+/// case, the first of two spellings counts.
+Map<String, String> passedEnvironment(
+  Iterable<String> names,
+  Map<String, String> environment, {
+  required bool windows,
+}) {
+  final seen = <String>{};
+  return {
+    for (final name in names)
+      if (environment[name] case final String value)
+        if (seen.add(windows ? name.toLowerCase() : name)) name: value,
+  };
+}
+
 /// Port 1 of this machine: no service of Windows listens there, so the
 /// machine itself refuses the connection, and nothing waits for an answer.
 const _refusingProxy = 'http://127.0.0.1:1';

@@ -799,6 +799,18 @@ def hook_execution_requirements(network):
     """
     return {"requires-network": "1"} if network else {"block-network": "1"}
 
+_PROXY_ENV = ("http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY")
+
+def _hook_proxies(ctx, args, network):
+    """The proxy settings a user gives Bazel's actions (`--action_env=https_proxy=...`).
+
+    Only for a hook that may use the network. Any other hook's action stays as it is, key included.
+    """
+    env = ctx.configuration.default_shell_env if network else {}
+    proxies = {name: env[name] for name in _PROXY_ENV if name in env}
+    args.add_all(proxies.keys(), before_each = "--pass-env")
+    return proxies
+
 # The Apple `hook_target` OSes. Public (`@rules_dart//dart:utils.bzl`), and
 # not the list of refused OSes: rules_flutter's `code_assets.bzl` before 1.0.0
 # reads it as "an app for this OS embeds each library as a file, not a
@@ -855,6 +867,7 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         args.add("--linking")
     add_target_args(ctx, args, target)
     _add_c_tools_args(args, target, resolved)
+    proxies = _hook_proxies(ctx, args, hooks.record.network)
     unused_inputs = ctx.actions.declare_file(out.basename + ".unused_inputs", sibling = out)
     args.add("--out", out.path)
     args.add("--unused-inputs-list", unused_inputs)
@@ -871,7 +884,7 @@ def register_hook_actions(ctx, hooks, package, dep_infos):
         tools = [launch.executable],
         outputs = [out, unused_inputs],
         unused_inputs_list = unused_inputs,
-        env = resolved.env,
+        env = resolved.env | proxies,
         mnemonic = "DartBuildHook",
         progress_message = "Running the build hook of %s" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.record.network),
@@ -1080,6 +1093,7 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
         add_target_args(ctx, args, target)
     resolved = c_tools if c_tools != None else hook_c_toolchain_tools(ctx, target)
     _add_c_tools_args(args, target, resolved)
+    proxies = _hook_proxies(ctx, args, hooks.network)
     args.add_all(build_outputs, before_each = "--build-assets", expand_directories = False)
     if recorded_uses != None:
         args.add("--recorded-uses", recorded_uses)
@@ -1097,7 +1111,7 @@ def run_link_hook(ctx, launch, sdk, package, records, dart_closure, build_output
         ),
         tools = [launch.executable],
         outputs = [out] + [asset.file for asset in declared],
-        env = resolved.env,
+        env = resolved.env | proxies,
         mnemonic = "DartLinkHook",
         progress_message = "Running the link hook of %s for %%{label}" % package.package_name,
         execution_requirements = hook_execution_requirements(hooks.network),

@@ -49,6 +49,16 @@ void main() {
     expect(withHookProxies(user, const {}), same(user));
   });
 
+  test('a hook gets what is set, and each name once on Windows', () {
+    const names = ['http_proxy', 'no_proxy', 'HTTP_PROXY'];
+    const user = {'http_proxy': 'a', 'HTTP_PROXY': 'b', 'PATH': 'p'};
+    expect(passedEnvironment(names, user, windows: false), {
+      'http_proxy': 'a',
+      'HTTP_PROXY': 'b',
+    });
+    expect(passedEnvironment(names, user, windows: true), {'http_proxy': 'a'});
+  });
+
   test('an unlisted hook on Windows fails to download at once', () async {
     final client = HttpClient()
       ..findProxy = (url) =>

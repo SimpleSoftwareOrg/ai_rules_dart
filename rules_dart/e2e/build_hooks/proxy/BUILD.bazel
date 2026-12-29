@@ -1,0 +1,35 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+load("//:hook_output.bzl", "hook_output")
+
+# One package whose hook downloads through a proxy, with and without
+# `hook_network`. Built only by `e2e.yaml`, which sets the proxy.
+[
+    dart_library(
+        name = name + "_lib",
+        package_name = "proxied",
+        build_hook = "hook/build.dart",
+        hook_network = network,
+        hook_srcs = [
+            "hook/build.dart",
+            "pubspec.yaml",
+        ],
+        tags = ["manual"],
+        deps = ["@pub_deps//:hooks"],
+    )
+    for name, network in {
+        "listed": True,
+        "unlisted": False,
+    }.items()
+]
+
+[
+    hook_output(
+        name = name,
+        tags = ["manual"],
+        deps = [name + "_lib"],
+    )
+    for name in [
+        "listed",
+        "unlisted",
+    ]
+]
