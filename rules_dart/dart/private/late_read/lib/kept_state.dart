@@ -10,7 +10,8 @@ import 'package:late_read_driver/late_read.dart' show Answer;
 typedef Request = ({
   List<String> arguments,
 
-  /// The text of each input, by path from the execution root.
+  /// The bytes of each input, a character for each, by path from the execution
+  /// root.
   Map<String, String> files,
 
   /// The files and folders the worker writes, by path, and whether each is a
@@ -287,7 +288,9 @@ final class _Counts {
       for (final MapEntry(key: kind, value: count) in kinds.entries) {
         if (count < atLeast) {
           return 'the $what "$kind" changed the answer $count times where the '
-              'worker used what it keeps, not $atLeast';
+              'worker used what it keeps, not $atLeast. That says nothing '
+              'about the worker: take another seed or more steps, or have '
+              'this kind come more often';
         }
       }
     }

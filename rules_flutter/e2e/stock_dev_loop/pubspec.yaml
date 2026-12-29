@@ -68,6 +68,7 @@ flutter:
 
   assets:
     - assets/shared_greeting.txt
+    - counter/level.txt # in a folder with the name of the Linux program
 
   # To add assets to your application, add an assets section, like this:
   # assets:

@@ -108,8 +108,9 @@ Map<String, String> chain(String prefix, int n, {String body = '1'}) => {
 /// summarizes them to `dep.sum` and `dep.digest` there.
 Future<void> summarizeLibraries(
   Directory dep,
-  Map<String, String> libraries,
-) async {
+  Map<String, String> libraries, {
+  String languageVersion = '3.3',
+}) async {
   for (final MapEntry(:key, :value) in libraries.entries) {
     File(p.join(dep.path, 'lib', key))
       ..parent.createSync(recursive: true)
@@ -123,7 +124,7 @@ Future<void> summarizeLibraries(
           'name': 'dep',
           'rootUri': p.toUri(dep.path).toString(),
           'packageUri': 'lib/',
-          'languageVersion': '3.3',
+          'languageVersion': languageVersion,
         },
       ],
     }),
@@ -242,6 +243,7 @@ final class RequestTarget {
   final List<String> digests = [];
   final List<String> extraPackages = [];
   bool named = false;
+  String languageVersion = '3.0';
   String? unusedOut;
 
   String get project => p.join(dir, 'out', '$name.stage', '$name.proj');
@@ -260,7 +262,7 @@ final class RequestTarget {
       'name\t$name',
       'sdk\t${Platform.version.split(' ').first}',
       'named\t${named ? '1' : '0'}',
-      'pkg\t$name\tpkg/$name\t3.0\t',
+      'pkg\t$name\tpkg/$name\t$languageVersion\t',
       ...extraPackages,
     ];
     for (final MapEntry(key: String rel, value: String text) in files.entries) {

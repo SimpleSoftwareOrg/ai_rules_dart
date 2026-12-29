@@ -83,7 +83,7 @@ void main(List<String> arguments) {
 
   Future<void> run(
     int seed, {
-    int steps = 80,
+    int steps = 100,
     int large = 1,
     int atLeast = 3,
     List<String> flags = const [],
@@ -144,7 +144,7 @@ void main(List<String> arguments) {
       test('seed $seed, with room for few kernels', () {
         return runCrowded(seed, steps: 400);
       });
-      // Twelve of them, each longer than the 30 seconds that the worker waits.
+      // Fifteen or more of them, each longer than the 30 seconds that the worker waits.
       test('after real pauses', () {
         return run(9, realPause: const Duration(seconds: 40));
       });
@@ -152,15 +152,18 @@ void main(List<String> arguments) {
     return;
   }
 
-  // Together they find each of 23 planted faults, most of them all three: what
+  // Together they find each of 28 planted faults, most of them all three: what
   // is served without a look at its digest or kept without a look at whether it
   // is what Bazel saw, also only right after a pause, a restart or a failure.
+  //
+  // About one seed in six fails as a kind of edit or of request comes too
+  // rarely. After a change to the edits choose others, by the faults they find.
   for (final seed in const [5, 13, 17]) {
     test('seed $seed', () => run(seed));
   }
 
   // There a late file can look older than the request.
-  for (final seed in const [2, 21]) {
+  for (final seed in const [2, 19]) {
     test('seed $seed, in a sandbox', () => run(seed, inSandbox: true));
   }
 
@@ -181,6 +184,48 @@ void main(List<String> arguments) {
     expect(answer.outputs, hasLength(2));
   });
 
+  test('a folder that is named as a file is refused', () async {
+    final KeptWorker worker = await ProcessWorker.start(
+      action,
+      servedIn: RegExp(r' hits=(\d+)'),
+    );
+    addTearDown(worker.close);
+    final Request request = LinkEdits(1).now;
+    await expectLater(
+      worker.ask((
+        arguments: request.arguments,
+        files: {...request.files, 'bazel-out/left/file': 'in a folder'},
+        outputs: {...request.outputs, 'bazel-out/left': false},
+        unusedInputs: null,
+      )),
+      throwsA(isA<StateError>()),
+    );
+  });
+
+  test('a file that the request does not name is refused', () async {
+    final KeptWorker worker = await ProcessWorker.start(
+      action,
+      servedIn: RegExp(r' hits=(\d+)'),
+    );
+    addTearDown(worker.close);
+    final Request request = LinkEdits(1).now;
+    await expectLater(
+      worker.ask((
+        arguments: request.arguments,
+        files: request.files,
+        outputs: const {'bazel-out/another': false},
+        unusedInputs: null,
+      )),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('the request does not name it'),
+        ),
+      ),
+    );
+  });
+
   test('digests of before the edit are found out', () {
     expect(run(9, as: _OldDigests.new), fails('fails after these steps'));
   });
@@ -188,7 +233,7 @@ void main(List<String> arguments) {
   // Short, as it costs more than all the others. It finds a worker that serves
   // the wrong bytes once it threw something out.
   test('with room for few kernels', () {
-    return runCrowded(22, steps: 40, atLeast: 2);
+    return runCrowded(22, steps: 50, atLeast: 2);
   });
 
   test('a worker that forgets everything proves nothing', () {

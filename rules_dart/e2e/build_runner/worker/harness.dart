@@ -172,7 +172,7 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
       if (!(withheld[package]?.contains(name) ?? false)) name,
   ];
 
-  String get _sdkSummary => sdkSummary?.path ?? _runfile('SDK_SUMMARY');
+  String get sdkSummaryPath => sdkSummary?.path ?? _runfile('SDK_SUMMARY');
 
   List<String> _inputs(String package) => [
     for (final path in _files.keys)
@@ -245,7 +245,7 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
     ...['--pubspec', '${root.path}/$package/pubspec.yaml'],
     ...['--bin-dir', '${root.path}/bin'],
     ...['--package-graph', _runfile('PACKAGE_GRAPH')],
-    ...['--sdk-summary', _sdkSummary],
+    ...['--sdk-summary', sdkSummaryPath],
     for (final name in _dependenciesOf(package)) ...[
       '--pkg',
       '$name=${root.path}/$name=3.13',
@@ -308,10 +308,11 @@ ${[for (final name in dependencies) '  $name: any\n'].join()}dev_dependencies:
     );
   }
 
-  Future<Worker> startWorker() async {
+  /// Starts a worker in the folder [at], or else in [root].
+  Future<Worker> startWorker({Directory? at}) async {
     final process = await Process.start(_runner, [
       '--persistent_worker',
-    ], workingDirectory: root.path);
+    ], workingDirectory: (at ?? root).path);
     return Worker._(this, process, process.stderr.forEach(stderr.add));
   }
 }
@@ -335,7 +336,7 @@ class Worker {
   ]) => {
     for (final input in [
       ..._workspace._inputs(package),
-      _workspace._sdkSummary,
+      _workspace.sdkSummaryPath,
       _workspace._runfile('PACKAGE_GRAPH'),
     ])
       input: _digest(hash(File(input).readAsBytesSync())),

@@ -192,6 +192,7 @@ typedef GroupSource = ({Uri uri, int bytes, Directives? directives});
         owned.add(named);
       } else {
         last.add(uri);
+        if (named != null) isThere(named);
       }
     }
   }

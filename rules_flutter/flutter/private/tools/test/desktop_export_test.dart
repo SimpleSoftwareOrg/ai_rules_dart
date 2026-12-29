@@ -13,7 +13,9 @@ import 'package:test/test.dart';
 
 import '../chmod.dart';
 import '../desktop_export.dart';
+import '../user_path.dart';
 import '../zip_writer.dart';
+import 'one_folder_disk.dart';
 
 ExportConfig _config({
   required String platform,
@@ -243,33 +245,138 @@ void main() {
         throwsFormatException,
       );
     });
+  });
 
-    test(
-      'case-folds Windows paths in same-path check and rejects drive-relative paths as non-absolute',
-      () {
-        expect(
-          canonicalPathKey(r'C:\Users\Dev\Repo', isWindows: true),
-          'c:/users/dev/repo',
-        );
-        expect(
-          isSamePath(
-            r'C:\Users\Dev\Repo',
-            'c:/users/dev/repo',
-            isWindows: true,
-          ),
-          isTrue,
-        );
-        expect(
-          isSamePath('/tmp/Repo', '/tmp/repo', isWindows: false),
-          isFalse,
-        );
-        expect(isAbsolutePath('C:foo'), isFalse);
-        expect(isAbsolutePath('C:'), isFalse);
-        expect(isAbsolutePath(r'C:\foo'), isTrue);
-        expect(isAbsolutePath('C:/foo'), isTrue);
-        expect(isAbsolutePath('/foo'), isTrue);
-      },
+  group('resolveExportDest follows links', () {
+    late Directory tmpDir;
+    late String root;
+
+    setUp(() {
+      tmpDir = Directory.systemTemp.createTempSync('desktop_export_link_test_');
+      root = tmpDir.resolveSymbolicLinksSync();
+      for (final folder in [
+        'ws/.git/hooks',
+        'ws/out',
+        'outside',
+        'git/hooks',
+      ]) {
+        Directory('$root/$folder').createSync(recursive: true);
+      }
+      final String top = Platform.isWindows ? root.substring(0, 3) : '/';
+      for (final MapEntry(key: name, value: target) in {
+        'top': top,
+        'self': '$root/ws',
+        'git': '$root/ws/.git',
+        'outside': '$root/outside',
+        'inside': '$root/ws/out',
+      }.entries) {
+        Link('$root/ws/$name').createSync(target);
+      }
+    });
+    tearDown(() => tmpDir.deleteSync(recursive: true));
+
+    /// The answer for [dest], as `--dest` or as the attribute of the rule.
+    String resolve(String dest, {required bool cli, String workspace = 'ws'}) =>
+        resolveExportDest(
+          config: _config(platform: 'linux', destAttr: cli ? '' : dest),
+          workspaceDir: '$root/$workspace',
+          cliDest: cli ? dest : null,
+        ).replaceAll(r'\', '/');
+
+    Matcher refuses(String why) => throwsA(
+      isA<FormatException>().having((e) => e.message, 'message', contains(why)),
     );
+
+    for (final MapEntry(key: dest, value: why) in {
+      'top': 'filesystem root',
+      'self': 'workspace root',
+      'git': '.git directory',
+      'git/hooks/new': '.git directory',
+      'missing/../top': 'filesystem root',
+      'missing/../self': 'workspace root',
+      'missing/../git/hooks': '.git directory',
+    }.entries) {
+      test('$dest is refused', () {
+        expect(() => resolve(dest, cli: true), refuses(why));
+        expect(() => resolve(dest, cli: false), refuses(why));
+      });
+    }
+
+    test('a link out of the workspace is taken from --dest alone', () {
+      final String want = '$root/outside/new'.replaceAll(r'\', '/');
+      for (final dest in ['outside/new', 'missing/../outside/new']) {
+        expect(resolve(dest, cli: true), want);
+        expect(() => resolve(dest, cli: false), refuses('outside workspace'));
+      }
+    });
+
+    test('a link in the workspace is followed', () {
+      final String want = '$root/ws/out/new'.replaceAll(r'\', '/');
+      expect(resolve('inside/new', cli: false), want);
+      expect(resolve('missing/../inside/new', cli: false), want);
+    });
+
+    test('never writes into a .git folder', () {
+      Directory('$root/other/.git/hooks').createSync(recursive: true);
+      for (final dest in [
+        '$root/other/.git',
+        '$root/other/.git/hooks/new',
+        '$root/other/new/.git/new',
+      ]) {
+        expect(() => resolve(dest, cli: true), refuses('.git directory'));
+      }
+      // A worktree can lie in a .git folder itself.
+      Directory('$root/other/.git/wt/app').createSync(recursive: true);
+      const app = 'other/.git/wt/app';
+      final String dist = '$root/$app/dist'.replaceAll(r'\', '/');
+      expect(resolve('dist', cli: true, workspace: app), dist);
+      expect(resolve('dist', cli: false, workspace: app), dist);
+      expect(
+        () => resolve('$root/other/.git/hooks', cli: true, workspace: app),
+        refuses('.git directory'),
+      );
+      final String near = '$root/other/.github'.replaceAll(r'\', '/');
+      expect(resolve(near, cli: true), near);
+    });
+
+    test('.git can be a link itself', () {
+      Directory('$root/linked').createSync();
+      Link('$root/linked/.git').createSync('$root/git');
+      expect(
+        () => resolve('.git/hooks', cli: true, workspace: 'linked'),
+        refuses('.git directory'),
+      );
+    });
+
+    test('compares folders, not texts', () {
+      Directory('$root/again/.git').createSync(recursive: true);
+      String again(String below) => normalizePath('$root/again$below');
+      IOOverrides.runWithIOOverrides(() {
+        expect(() => resolve(again(''), cli: true), refuses('workspace root'));
+        expect(
+          () => resolve(again('/.git/new'), cli: true),
+          refuses('.git directory'),
+        );
+        expect(
+          resolve(again('/new'), cli: false),
+          again('/new').replaceAll(r'\', '/'),
+        );
+      }, OneFolderDisk(normalizePath('$root/ws'), again('')));
+
+      // The top of a disk has the whole path of the workspace below it.
+      final String ws = normalizePath('$root/ws');
+      final String below = normalizePath(
+        '$root/disk/${ws.replaceFirst(RegExp('^[A-Za-z]:'), '')}',
+      );
+      Directory(below).createSync(recursive: true);
+      IOOverrides.runWithIOOverrides(
+        () => expect(
+          () => resolve(normalizePath('$root/disk'), cli: true),
+          refuses('filesystem root'),
+        ),
+        OneFolderDisk(ws, below),
+      );
+    });
   });
 
   group('executeExport behavior', () {
@@ -654,6 +761,61 @@ void main() {
       );
       expect(Directory('${wsDir.path}/out').listSync(), isEmpty);
     });
+
+    test('keeps its result when its working folder cannot be deleted', () {
+      final zipFile = File('${tmpDir.path}/app.zip')
+        ..writeAsBytesSync(
+          encodeDeterministicZip([
+            ZipEntry(path: 'my_app.app/file', data: utf8.encode('content')),
+          ]),
+        );
+      final out = StringBuffer();
+      final locked = <Directory>[];
+      addTearDown(() {
+        for (final folder in locked) {
+          chmodFile(folder.path, 0x1ed);
+        }
+      });
+      String export() => executeExport(
+        config: _config(platform: 'macos', destAttr: 'out/my_app.app'),
+        bundlePath: zipFile.path,
+        workspaceDir: wsDir.path,
+        manifestDir: manifestDir,
+        out: out,
+        onChange: () {
+          final Directory working = Directory('${wsDir.path}/out')
+              .listSync()
+              .whereType<Directory>()
+              .lastWhere((d) => d.path.contains('.flutter_export_'));
+          final folder = Directory('${working.path}/locked')..createSync();
+          File('${folder.path}/file').createSync();
+          chmodFile(folder.path, 0x16d); // r-xr-xr-x
+          locked.add(folder);
+        },
+      );
+      final String dest = export();
+      expect(File('$dest/file').readAsStringSync(), 'content');
+      expect('$out', contains('could not delete the working folder "'));
+      expect('$out', endsWith('$dest\n'));
+
+      // The error of an export that failed stays the one to read.
+      chmodFile(locked.single.path, 0x1ed);
+      locked.single.parent.deleteSync(recursive: true);
+      locked.clear();
+      File('$dest/file').deleteSync();
+      Directory('$dest/file').createSync();
+      expect(
+        export,
+        throwsA(
+          isA<FileSystemException>().having(
+            (e) => e.message,
+            'message',
+            contains('Refusing to overwrite existing directory'),
+          ),
+        ),
+      );
+      expect(locked, hasLength(1));
+    }, testOn: '!windows');
 
     test('says what it leaves out, and when it begins to change files', () {
       final zipFile = File('${tmpDir.path}/app.zip');
