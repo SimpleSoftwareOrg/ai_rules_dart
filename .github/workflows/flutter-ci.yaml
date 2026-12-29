@@ -2499,6 +2499,7 @@ jobs:
             --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
             --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \
             --test_output=errors //:unit_test //:widget_test
+          # A debug build, the first command of the README. The nightly builds the release (flutter-full.yaml).
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build \
             --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
             --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \

@@ -170,12 +170,11 @@ String resolveExportDest({
             ? config.destAttr
             : defaultExportRelativePath(config));
 
-  final String resolved = followLinks(
-    resolveTypedPath(
-      rawDest,
-      from: hasCliDest ? (workingDir ?? canonicalWorkspace) : projectDir,
-    ),
+  final String typed = resolveTypedPath(
+    rawDest,
+    from: hasCliDest ? (workingDir ?? canonicalWorkspace) : projectDir,
   );
+  final String resolved = followLinks(typed);
 
   if (isTopOfDisk(resolved, workspace: canonicalWorkspace)) {
     throw FormatException(
@@ -187,7 +186,10 @@ String resolveExportDest({
       'Refusing to export directly into workspace root "$canonicalWorkspace".',
     );
   }
-  if (isInGitFolder(resolved, workspace: canonicalWorkspace)) {
+  if ([
+    typed,
+    resolved,
+  ].any((dest) => isInGitFolder(dest, workspace: canonicalWorkspace))) {
     throw FormatException(
       'Refusing to export into .git directory "$resolved".',
     );

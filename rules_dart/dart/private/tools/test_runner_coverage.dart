@@ -27,6 +27,13 @@ import 'package:coverage/src/util.dart' show getIgnoredLines;
 /// `package:coverage`. `dart_test` writes them to `RULES_DART_COVERAGE_IGNORES`;
 /// a file that is not in there is read, where it can be.
 
+/// One line printed to stderr when a coverage file is empty because the loaded
+/// libraries that coverage counts have no line that can run, only constants for
+/// example.
+const nothingToCountMessage =
+    'dart_test: the loaded libraries that coverage counts have no functions, '
+    'so the coverage file is empty.';
+
 /// How long the VM may take to publish its service URI.
 const _serviceUriTimeout = Duration(seconds: 60);
 
@@ -269,14 +276,16 @@ LcovResult lcovFromCoverage({
 /// [scoped] to the packages [packagesToCollect] names. Last, a report that holds
 /// none of the files it was meant to (every `.dart` file of the manifest, or
 /// without a manifest every mapped file) is a failure naming them: an empty
-/// report is only right when nothing was to be instrumented (or every matched
-/// file was excluded by `// coverage:ignore-file`).
+/// report is only right when nothing was to be instrumented, when every matched
+/// file was excluded by `// coverage:ignore-file`, or when the VM said that the
+/// loaded files have [nothingToCount].
 LcovResult lcovFromHitMaps({
   required Map<String, HitMap> hits,
   required Map<String, String> uriMap,
   Set<String>? manifest,
   List<String> partial = const [],
   bool scoped = false,
+  bool nothingToCount = false,
   int? isolatesCollected,
   bool checkIgnoredLines = true,
   String? Function(String execPath)? resolveSource,
@@ -308,7 +317,11 @@ LcovResult lcovFromHitMaps({
     byPath.merge({path: entry.value});
     urisByPath.putIfAbsent(path, () => <String>[]).add(entry.key);
   }
-  if (byPath.isEmpty) return _emptyReport(paths.mapped, manifest);
+  if (byPath.isEmpty) {
+    return nothingToCount
+        ? (lcov: '', exitCode: 0, error: null)
+        : _emptyReport(paths.mapped, manifest);
+  }
   if (!checkIgnoredLines) {
     return (lcov: _formatLcov(byPath), exitCode: 0, error: null);
   }

@@ -716,6 +716,7 @@ bzl_library(
         ":flutter_info",
         ":flutter_kernel_module",
         ":layering_check",
+        ":module_branches",
         ":validation",
         "//flutter:providers",
         "@apple_support//lib:apple_support",
@@ -2012,6 +2013,18 @@ bzl_library(
         "@rules_dart//dart:providers",
         "@rules_dart//dart:utils",
         "@rules_dart//dart/internal:import_check",
+        "@rules_dart//dart/internal:utils",
+    ],
+)
+
+bzl_library(
+    name = "module_branches",
+    srcs = ["module_branches.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_mode",
+        "@bazel_skylib//rules:common_settings",
+        "@rules_dart//dart:providers",
         "@rules_dart//dart/internal:utils",
     ],
 )

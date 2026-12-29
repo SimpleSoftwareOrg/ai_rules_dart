@@ -426,6 +426,18 @@ failure that no known failure of the app's `app.yaml` covers: fix it, or give it
 claim what its issue tracks. The weekly run (Mondays) builds `main` the same way, and opens or updates one issue per
 app (`real-app-gate`).
 
+**An open issue with that label stops the release.** The tag workflows look for one before they start a cold run or
+make a tag, for every version, and name it; no answer from GitHub stops them too. To go on:
+
+- **Repair it, then let the gate close it:** a full run from `main` (the command above) in which the app passes on
+  every host closes its issue. A run with `apps=`, or from another branch, writes no issue. Close an issue by hand only
+  when its app is no longer in `real_apps/`.
+- **Or release with it,** when the fault is not in the rules (the app's build got no answer from a server, say): give
+  its number, `-f accepted_issues=12,34` or the field of that name. The run's summary names what was accepted. An issue
+  that is not in the list still stops the run.
+
+The automatic releases accept none. A tag pushed by hand passes this by.
+
 ## Release `rules_dart`
 
 1. **Choose the version.** `cd rules_dart/tools && bazel run //release:release -- latest --module=rules_dart` prints

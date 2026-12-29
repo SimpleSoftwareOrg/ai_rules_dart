@@ -344,6 +344,7 @@ def _module_platform(settings):
     return neutral
 
 _SHARE = str(Label("//flutter:share_flavour_modules"))
+_SHARE_PLATFORM = str(Label("//flutter:share_platform_modules"))
 
 # The one configuration debug modules compile in, for applications and tests: the one of `bazel test` with the same
 # command line, so that a test's closure is configured once and the app takes the test's modules. No option is set
@@ -361,7 +362,8 @@ def _app_modules_impl(settings, attr):
         kept = {k: settings[k] for k in _UNREAD_BY_MODULES}
         return executable_defines_settings() | _platform_unchanged(settings) | kept | _no_modules(settings)
     base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
-    return base | _module_platform(settings) | _MODULE_CONFIGURATION | {HOOK_LINKING_SETTING: False}
+    platform = _module_platform(settings) if settings[_SHARE_PLATFORM] else _platform_unchanged(settings)
+    return base | platform | _MODULE_CONFIGURATION | {HOOK_LINKING_SETTING: False}
 
 # `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile
 # without the app's defines, flavor and `dart_defines`, so every flavour and `flutter_test` shares them, and the app
@@ -372,10 +374,12 @@ def _app_modules_impl(settings, attr):
 # split APKs' three ABIs share modules with each other and with host desktop builds. The edge analyses the plugins'
 # native libraries for the host, as a test's `deps` do, and builds none of them: on a Mac a macOS side that cannot be
 # built must therefore not fail its analysis (`flutter_apple_plugin_refused`, `macos_without_xcode`). In profile and
-# release no module compiles, and the edge keeps the configuration of `deps`.
+# release no module compiles, and the edge keeps the configuration of `deps`. With `//flutter:share_platform_modules`
+# false an app's modules keep its own platform: what a `select()` on it needs, which `check_module_branches` refuses
+# otherwise.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE] + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
+    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM] + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
     outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES, HOOK_LINKING_SETTING] + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
 )
 

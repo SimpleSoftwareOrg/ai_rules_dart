@@ -91,6 +91,9 @@ void main() {
     Link('${workspace.path}/escape_link').createSync(outside.path);
     Link('${outside.path}/up').createSync(tempRoot.path);
     Directory('${workspace.path}/.git').createSync();
+    Link('${workspace.path}/.git/kept').createSync(outside.path);
+    Directory('${outside.path}/linked').createSync();
+    Link('${outside.path}/linked/.git').createSync(tempRoot.path);
     Link('${outside.path}/top').createSync(
       Platform.isWindows ? tempRoot.path.substring(0, 3) : '/',
     );
@@ -113,6 +116,8 @@ void main() {
       // Never writes into a .git folder.
       '${outside.path}/.git/hooks': 'in a .git directory',
       '${outside.path}/new/.git': 'in a .git directory',
+      '${outside.path}/linked/.git/new': 'in a .git directory',
+      '${workspace.path}/.git/kept/new': 'in a .git directory',
     }.entries) {
       expect(
         () => resolve(out),
