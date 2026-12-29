@@ -34,6 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
-          WORKFLOW: ${{ github.event.workflow_run.name }}
+          # Not the name of the run, which is "Flutter CI (cold)" at night: each name had an issue of its own.
+          WORKFLOW: ${{ github.event.workflow.name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: bash .github/workflows/last_rc_issue.sh --run "$RUN_ID"
