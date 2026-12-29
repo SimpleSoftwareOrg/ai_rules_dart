@@ -12,3 +12,8 @@ commands:
   - name: test_debug_release
     run: bazel test -c dbg --target_pattern_file=debug_release.txt --skip_incompatible_explicit_targets --test_output=errors
     min_tests_executed: 5
+  # A Mac without Xcode, analysed on Linux: the debug app's modules reach the macOS side of every plugin (Swift, or
+  # refused without a pinned `Package.resolved`), which such a Mac cannot build and an app for Android does not need.
+  - name: mac_without_xcode
+    os: [linux]
+    run: bazel build --nobuild -c dbg --platforms=@rules_flutter//flutter/platforms:android_arm64 --extra_execution_platforms=@@apple_support+//platforms:macos_arm64 --host_platform=@@apple_support+//platforms:macos_arm64 //:counter

@@ -11,6 +11,7 @@ analyse this app in debug mode instead of failing in `flutter_build_mode`,
 which rejects profile mode outside `-c opt`.
 """
 
+load("//flutter/private:build_mode.bzl", "IOS_MULTI_CPUS", "IOS_MULTI_CPUS_REPLACED", "simulator_ios_multi_cpus")
 load(":flutter_drive_test.bzl", _flutter_drive_test = "flutter_drive_test")
 
 visibility(["//flutter/..."])
@@ -21,28 +22,29 @@ _PROFILE_FLAG = str(Label("//flutter:profile"))
 # rules so that `ios.bzl` exports it from one place.
 flutter_drive_test = _flutter_drive_test
 
-def ios_sim_debug_transition_impl(_settings, _attr):
+def ios_sim_debug_transition_impl(settings, _attr):
     """Transition implementation that selects a debug simulator build.
 
     Args:
-      _settings: The incoming build settings; unused because the outputs are fixed.
+      settings: The incoming `--ios_multi_cpus`, and whether a rule above replaced it.
       _attr: The attributes of the transitioned rule; unused.
 
     Returns:
-      A dict setting `-c dbg`, `--ios_multi_cpus=sim_arm64` and clearing `//flutter:profile`.
+      A dict setting `-c dbg`, `--ios_multi_cpus=sim_arm64` and clearing `//flutter:profile`, and whether
+      `--ios_multi_cpus` was another one, for the app's debug modules.
     """
     return {
         "//command_line_option:compilation_mode": "dbg",
-        "//command_line_option:ios_multi_cpus": ["sim_arm64"],
         _PROFILE_FLAG: False,
-    }
+    } | simulator_ios_multi_cpus(settings)
 
-_ios_sim_debug_transition = transition(
+ios_sim_debug_transition = transition(
     implementation = ios_sim_debug_transition_impl,
-    inputs = [],
+    inputs = [IOS_MULTI_CPUS, IOS_MULTI_CPUS_REPLACED],
     outputs = [
         "//command_line_option:compilation_mode",
-        "//command_line_option:ios_multi_cpus",
+        IOS_MULTI_CPUS,
+        IOS_MULTI_CPUS_REPLACED,
         _PROFILE_FLAG,
     ],
 )
@@ -63,7 +65,7 @@ def _legacy_ios_sim_debug_app_impl(ctx):
 
 _IOS_SIM_DEBUG_ATTRS = {
     "app": attr.label(
-        cfg = _ios_sim_debug_transition,
+        cfg = ios_sim_debug_transition,
         mandatory = True,
         doc = "The ios_application to rebuild for the simulator in debug.",
     ),

@@ -20,6 +20,7 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "flutter_integration_test")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:build_mode.bzl", "IOS_MULTI_CPUS", "IOS_MULTI_CPUS_REPLACED", "ios_multi_cpus_of_tests")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load(
     "//flutter/private:flutter_integration_test.bzl",
@@ -152,13 +153,13 @@ def _bundle_id_default_test_impl(ctx):
 
 def _transition_settings_test_impl(ctx):
     env = unittest.begin(ctx)
-    expected = dict(_DBG)
-    expected["//command_line_option:ios_multi_cpus"] = ["sim_arm64"]
-    asserts.equals(
-        env,
-        expected,
-        ios_sim_debug_transition_impl({}, None),
-    )
+
+    # One app for no option and for a device's; the simulator's own stays the command line's.
+    for given, replaced, modules in [([], True, []), (["arm64"], True, []), (["sim_arm64"], False, ["sim_arm64"])]:
+        found = ios_sim_debug_transition_impl({IOS_MULTI_CPUS: given, IOS_MULTI_CPUS_REPLACED: False}, None)
+        asserts.equals(env, _DBG | {IOS_MULTI_CPUS: ["sim_arm64"], IOS_MULTI_CPUS_REPLACED: replaced}, found)
+        asserts.equals(env, found, ios_sim_debug_transition_impl(found, None), "below another one")
+        asserts.equals(env, {IOS_MULTI_CPUS: modules, IOS_MULTI_CPUS_REPLACED: False}, ios_multi_cpus_of_tests(found))
     return unittest.end(env)
 
 def _app_kwarg_keys_test_impl(ctx):

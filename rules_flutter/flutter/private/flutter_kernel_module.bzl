@@ -61,7 +61,6 @@ load(
     "package_lib_prefix",
     "synthesize_app_package",
 )
-load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
 load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load(
     "//flutter/private:flutter_defines_files.bzl",
@@ -107,9 +106,10 @@ FlutterKernelModuleInfo = provider(
 def module_deps_of(ctx):
     """The dependency Targets a program's debug modules come from.
 
-    `flutter_application` and `flutter_test` compile their modules on
+    `flutter_application` and a tracked `flutter_test` compile their modules on
     `module_deps`, `deps` on the edge of `app_modules_transition` or
-    `test_modules_transition`; every other program on `deps`.
+    `test_modules_transition`; an untracked `flutter_test` on
+    `untracked_module_deps`; every other program on `deps`.
 
     Args:
       ctx: The rule context.
@@ -117,7 +117,7 @@ def module_deps_of(ctx):
     Returns:
       The list of Targets.
     """
-    return getattr(ctx.attr, "module_deps", None) or ctx.attr.deps
+    return getattr(ctx.attr, "module_deps", None) or getattr(ctx.attr, "untracked_module_deps", None) or ctx.attr.deps
 
 # The debug build's constant registrant URI: `package:flutter/src/dart_plugin_registrant.dart` reads it,
 # and only a program with a registrant imports that library, so the SDK `flutter` module always carries it.
@@ -137,7 +137,7 @@ TRACK_WIDGET_CREATION_FLAG = "--track-widget-creation"
 _TRACK_ATTR = {"track_widget_creation": attr.bool(doc = "Whether the target tracks widget creation.", default = False)}
 _DEBUG_MODULES_ATTR = {
     "_debug_modules": attr.label(
-        doc = "The private debug_modules setting: true in the configuration debug modules compile in.",
+        doc = "The private debug_modules setting: false on the edges of an application that compiles no module.",
         default = Label("//flutter/private/settings:debug_modules"),
         providers = [BuildSettingInfo],
     ),
@@ -1735,15 +1735,13 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
 
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The aspect of an application, a tracked `flutter_test` and a Linux integration test (it takes
-    # `track_widget_creation`) compiles modules only in `-c dbg` or in the configuration a debug application and a
-    # tracked `flutter_test` share (`fastbuild` with `debug_modules`): a profile or release program compiles
-    # whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with the
+    # `track_widget_creation`) compiles modules where `debug_modules` is on: a profile or release application and
+    # integration test turn it off and compile whole-program AOT, a test compiles modules in every mode. Its outputs carry an `.app_debug` stem so they never collide with the
     # `flutter_kernel_module_aspect` outputs for a library both reach in one configuration.
     app = hasattr(ctx.attr, "track_widget_creation")
     tracked = getattr(ctx.attr, "track_widget_creation", False)
     embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
-    debug = not app or is_debug_build(ctx) or ctx.attr._debug_modules[BuildSettingInfo].value
-    if DartInfo not in target or not debug:
+    if DartInfo not in target or (app and not ctx.attr._debug_modules[BuildSettingInfo].value):
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's
@@ -1864,7 +1862,7 @@ def _module_aspect(extra_attrs):
 
     Args:
         extra_attrs: Attrs added to the aspect's own: the `track_widget_creation` parameter makes it the
-            `flutter_application` / `flutter_test` aspect, which registers modules in `fastbuild`.
+            `flutter_application` / `flutter_test` aspect, which registers modules where `debug_modules` is on.
 
     Returns:
         The aspect compiling each `DartInfo` library into a modular `.flutter.kmod` directory.
@@ -1914,7 +1912,7 @@ def _module_aspect(extra_attrs):
     )
 
 flutter_kernel_module_aspect = _module_aspect({})
-flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR | BUILD_MODE_ATTR)
+flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR)
 
 def _entry_point_in_lib(sources, packages):
     """An entry module's sources, its entry point named as the front end names it.
@@ -3015,10 +3013,10 @@ def _closure_root_files(closure_file, direct_files):
     """Returns unique root representative `File`s from `direct_files`, falling back to `[closure_file]`.
 
     Direct dependencies' outlines are used without appending `closure_file` when
-    any exist: a debug `flutter_application` entry sits in `dbg` while its
-    `module_deps` sit in `fastbuild`, and appending the entry's `dbg` root after
-    a `-ST-` `fastbuild` root would let `_resolveClosureMod` match non-`-ST-`
-    transitive outlines against `dbg`. When `direct_files` has no file with a
+    any exist: the entry of a debug `flutter_application` for a phone sits in
+    the phone's configuration while its `module_deps` sit in the host's, and
+    appending the entry's root would let `_resolveClosureMod` match the
+    outlines of the closure against it. When `direct_files` has no file with a
     root (no deps, facade-only deps with `koutline = None`, or
     `fixes_up_flavour` structs without `koutline`), falls back to `[closure_file]`.
     """

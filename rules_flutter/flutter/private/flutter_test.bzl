@@ -626,9 +626,7 @@ _TEST_ATTRS = {
 _TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
-    aspects = [flutter_kernel_module_aspect, LAYERING_CHECK_ASPECT],
-    # The test's own `defines` are the configuration of its `deps`, so every module compiles with them and the
-    # test stays modular.
+    aspects = [LAYERING_CHECK_ASPECT],
     cfg = defines_transition,
 )
 _TEST_ATTRS["track_widget_creation"] = attr.bool(
@@ -644,6 +642,15 @@ _TEST_ATTRS["module_deps"] = attr.label_list(
     providers = [DartInfo],
     aspects = [flutter_app_kernel_module_aspect],
     cfg = test_modules_transition,
+)
+_TEST_ATTRS["untracked_module_deps"] = attr.label_list(
+    doc = "Set to `deps` by the rule when `track_widget_creation` is False; leave it unset. The edge the modules " +
+          "of such a test compile on.",
+    providers = [DartInfo],
+    aspects = [flutter_kernel_module_aspect],
+    # The test's own `defines` are the configuration of its modules, so every module compiles with them and the
+    # test stays modular.
+    cfg = defines_transition,
 )
 
 # Standard `data` attr — files made available at test runtime via runfiles.
@@ -854,8 +861,12 @@ def _flutter_test_initializer(name = None, deps = None, track_widget_creation = 
         fail("flutter_test %s: %s" % (name, problem))
 
     # A tracked test compiles its modules on `module_deps`, `deps` on the edge of `test_modules_transition`; an
-    # untracked one leaves it empty and compiles them on `deps`, so its closure is configured once.
-    return {"module_deps": deps if track_widget_creation else None}
+    # untracked one on `untracked_module_deps`, configured as `deps`. The other edge stays empty, so that only one
+    # of the two module aspects visits the closure.
+    return {
+        "module_deps": deps if track_widget_creation else None,
+        "untracked_module_deps": None if track_widget_creation else deps,
+    }
 
 flutter_test = rule(
     implementation = _flutter_test_impl,

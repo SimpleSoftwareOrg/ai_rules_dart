@@ -734,6 +734,7 @@ Forwards keyword arguments to `flutter_test`.
 | `srcs` | `LABEL_LIST` | No | `[]` | Additional Dart source files. |
 | `test_assets` | `LABEL` | No | `None` | A `flutter_test_assets` target whose `flutter_assets/` tree the test runs with instead of bundling its own. In a project's package (`PROJECTS`), tests with the project's `pubspec.yaml`, matching `pubspec_srcs` and no `asset_transformers`, `build_name`, `build_number` or code assets share one per-package target automatically; set `test_assets = False` in the macro to keep a test's own per-test bundle. |
 | `track_widget_creation` | `BOOLEAN` | No | `False` | Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. With True, the test shares its compiled modules with debug `flutter_application` targets (unless it sets `defines`), and widget error messages name where each widget was created. Default False. Not configurable: a `select()` here fails when the test is declared. |
+| `untracked_module_deps` | `LABEL_LIST` | No | `[]` | Set to `deps` by the rule when `track_widget_creation` is False; leave it unset. The edge the modules of such a test compile on. |
 
 ## `flutter_test_group`
 

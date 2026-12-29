@@ -5,8 +5,8 @@ fixture has one attribute that a `select()` on the platform decides. An app over
 names the library, or the rule that generates a source of one name, and what differs. With
 `//flutter:share_platform_modules` false it has the Android branch, without a warning.
 
-A library that a user's transition builds in another mode has a mark on one edge only. That alone is no difference; a
-`select()` above it, beside it or below it is. `e2e/smoke` proves that the application prints the warning.
+A library that a user's transition builds in another mode or for another platform is compared like any other: that alone
+is no difference; a `select()` above it, beside it or below it is. `e2e/smoke` proves that the application prints the warning.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
@@ -41,16 +41,19 @@ _SAYS = {
     "language_version": ["%s:language_version " % _FIXTURE, "3.10", "3.11"],
     "env_keys": ["%s:env_keys " % _FIXTURE, "ON_ANDROID", "ELSEWHERE"],
     "members": ["%s:member " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
-    # Below a user's transition, which the message names, and directly over it.
-    "over_opt_deps": ["%s:rebuilt_opt_deps " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/android/lib/impl.dart"],
-    "rebuilt_opt_deps": ["%s:rebuilt_opt_deps " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/android/lib/impl.dart"],
+    # Below a user's transition, and directly over it.
+    "over_opt_deps": ["%s:deps " % _FIXTURE, "%s/android:impl" % _FIXTURE, "%s/host:impl" % _FIXTURE],
+    "rebuilt_opt_deps": ["%s:deps " % _FIXTURE, "%s/android:impl" % _FIXTURE, "%s/host:impl" % _FIXTURE],
+    "over_opt_env_keys": ["%s:env_keys " % _FIXTURE, "ON_ANDROID", "ELSEWHERE"],
+    "over_opt_generated": ["%s:content generates Dart code" % _FIXTURE],
     "over_opt_language_version": ["%s:rebuilt_opt_language_version " % _FIXTURE, "3.10", "3.11"],
+    "over_opt_source_set": ["%s:folder " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
     "srcs_over_opt": ["%s:srcs_over_opt " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
     # In the order of the names, and against it.
     "reads_first": ["%s:srcs " % _FIXTURE],
     "reads_last": ["%s:srcs " % _FIXTURE],
-    "linux_first": ["%s:rebuilt_opt_deps " % _FIXTURE],
-    "linux_last": ["%s:rebuilt_opt_deps " % _FIXTURE],
+    "linux_first": ["%s:deps " % _FIXTURE],
+    "linux_last": ["%s:deps " % _FIXTURE],
     "beside_opt": ["%s:deps " % _FIXTURE, "%s/android:impl" % _FIXTURE],
     # The app is right in these: it does not compile the `deps` of a library in `srcs`, has a file that moved in another
     # library, or imports no file that one branch alone has. The names do not say so, and the build goes on.
@@ -58,6 +61,11 @@ _SAYS = {
     "moved_file": ["%s:moved_from " % _FIXTURE],
     "source_set_place": ["%s:place " % _FIXTURE, "for_android.dart", "for_others.dart"],
     "generated": ["%s:content generates Dart code" % _FIXTURE],
+    # A user's rule that hands on a library of one name, from another schema or for another target.
+    "from_schema": ["%s:from_schema generates Dart code" % _FIXTURE],
+    "over_schema": ["%s:from_schema generates Dart code" % _FIXTURE],
+    "for_target": ["%s:for_target generates Dart code" % _FIXTURE],
+    "for_target_env_keys": ["%s:env_keys " % _FIXTURE, "ON_ANDROID", "ELSEWHERE"],
     "generated_alike": [],
     "order": [],
     "resources": [],
@@ -70,7 +78,7 @@ _SAYS = {
     # Only a generator reads the library with the `select()`.
     "reads_srcs": ["%s:srcs " % _FIXTURE],
     "reads_far_below": ["%s:deps " % _FIXTURE],
-    "reads_opt_deps": ["%s:rebuilt_opt_deps " % _FIXTURE],
+    "reads_opt_deps": ["%s:deps " % _FIXTURE],
     "reads_opt": [],
     "read_only": ["%s:srcs " % _FIXTURE],
     "other_name": ["%s:other_name " % _FIXTURE],
@@ -133,7 +141,7 @@ _own_mode_test = analysistest.make(
 )
 _dbg_test = analysistest.make(_passes_test_impl, attrs = _PASSES_ATTRS, config_settings = _ANDROID | {_MODE: "dbg"})
 
-# Only `-c dbg` is a debug build here, so a library that a transition builds in `fastbuild` has no mark on `deps`.
+# Only `-c dbg` is a debug build here, and a library that a transition builds in `fastbuild` still has its two marks.
 _only_dbg_test = analysistest.make(
     _passes_test_impl,
     attrs = _PASSES_ATTRS,

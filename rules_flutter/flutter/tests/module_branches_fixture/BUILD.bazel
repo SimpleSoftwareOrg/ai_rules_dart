@@ -302,6 +302,24 @@ over_rebuilt(
 )
 
 over_rebuilt(
+    name = "opt_env_keys",
+    library = ":env_keys",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_generated",
+    library = ":generated",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_source_set",
+    library = ":source_set",
+    mode = "opt",
+)
+
+over_rebuilt(
     name = "opt_twice",
     library = ":twice",
     mode = "opt",
@@ -427,7 +445,7 @@ dart_library(
     deps = [":srcs"] + [":reads_srcs"],
 )
 
-# One library over `rebuilt_opt_deps`, for the app's platform and for another, with one mark on `deps`.
+# One library over `rebuilt_opt_deps`, for the app's platform and for another.
 over_rebuilt(
     name = "linux",
     library = ":over_opt_deps",
@@ -561,4 +579,39 @@ dart_library(
     package_name = "branches",
     srcs_dir = ":place",
     tags = ["manual"],
+)
+
+# A rule of the user generates a library, from another schema or for another target.
+stands_for(
+    name = "from_schema",
+    library = ":generated_alike",
+    tags = ["manual"],
+    deps = select({
+        "@platforms//os:android": [":content"],
+        "//conditions:default": [":same_content"],
+    }),
+)
+
+[
+    stands_for(
+        name = "for_target" + suffix,
+        library = library,
+        tags = ["manual"],
+        target = select({
+            "@platforms//os:android": "android",
+            "//conditions:default": "other",
+        }),
+    )
+    for suffix, library in {
+        "": ":generated_alike",
+        "_env_keys": ":env_keys",
+    }.items()
+]
+
+dart_library(
+    name = "over_schema",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":from_schema"],
 )

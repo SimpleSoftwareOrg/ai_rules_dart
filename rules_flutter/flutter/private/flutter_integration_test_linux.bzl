@@ -44,7 +44,7 @@ load(
 load(
     "//flutter/private:flutter_defines_files.bzl",
     "DART_DEFINES_DOC",
-    "debug_defines_transition",
+    "debug_modules_transition",
 )
 load("//flutter/private:flutter_info.bzl", "flutter_info_forward_aspect")
 load(
@@ -414,12 +414,12 @@ _LINUX_INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
     aspects = [flutter_app_kernel_module_aspect, LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
-    cfg = debug_defines_transition,
+    cfg = debug_modules_transition,
 )
 _LINUX_INTEGRATION_TEST_ATTRS["dart_defines"] = attr.label(
     doc = DART_DEFINES_DOC,
     providers = [DartDefinesInfo],
-    cfg = debug_defines_transition,
+    cfg = debug_modules_transition,
 )
 _LINUX_INTEGRATION_TEST_ATTRS["_allowlist_function_transition"] = attr.label(
     doc = "Function-transition allowlist the `deps` edge's defines transition requires.",
