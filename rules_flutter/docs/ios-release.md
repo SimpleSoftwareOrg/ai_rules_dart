@@ -172,7 +172,8 @@ What these targets produce:
 
 Note that `-c opt` builds require a macOS host and a device architecture
 (`--ios_multi_cpus=arm64`); simulator builds are debug-only and refused in
-`-c opt`.
+`-c opt`. An archive to ship needs both options: without any option, `xcarchive`
+packs the debug app for the simulator and says nothing.
 
 ## 4. Upload to TestFlight / App Store Connect
 
