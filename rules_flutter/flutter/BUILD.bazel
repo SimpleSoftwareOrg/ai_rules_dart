@@ -162,8 +162,9 @@ bool_flag(
 # Whether the modules of a debug Android, iOS or macOS application compile for the
 # platform that builds, so that tests and the apps of every platform share them.
 # A library below the app whose `srcs` or `deps` are a `select()` on the platform
-# can then be the wrong one, and the build prints a warning. False compiles the
-# modules for the app's own platform:
+# can then be the wrong one, and the build prints a warning; so can one with a
+# `select()` on the compilation mode below an app that a rule builds in debug mode
+# by itself. False compiles the modules for the app's own platform and mode:
 #
 #   common --@rules_flutter//flutter:share_platform_modules=false
 #

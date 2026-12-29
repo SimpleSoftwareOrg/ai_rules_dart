@@ -37,6 +37,52 @@ def build_mode(compilation_mode, profile = False, fastbuild_mode = ""):
         return fastbuild_mode or _DEFAULT_FASTBUILD_MODE
     return "profile" if profile else "release"
 
+# lint-allow: flutter-build-mode written for a debug build, and given back by `replaced_by_debug_build`
+_COMPILATION_MODE = "//command_line_option:compilation_mode"
+_PROFILE = str(Label("//flutter:profile"))
+_IOS_MULTI_CPUS = "//command_line_option:ios_multi_cpus"
+_BEFORE_DEBUG = str(Label("//flutter/private/settings:options_before_debug"))
+
+# What a transition to a debug build reads and may write.
+DEBUG_BUILD_OPTIONS = [_COMPILATION_MODE, _PROFILE, _IOS_MULTI_CPUS, _BEFORE_DEBUG]
+NO_DEBUG_BUILD = {_BEFORE_DEBUG: []}
+
+def debug_build_settings(settings, ios_multi_cpus = None):
+    """A debug build below a rule of ours, whatever the command line says, with a note of the options it replaces.
+
+    The debug modules of an application follow the command line and not the rule, so that they are the modules of
+    the tests: `replaced_by_debug_build` reads the note on their edge. Without a change there is none.
+
+    Args:
+        settings: A transition's settings, with `DEBUG_BUILD_OPTIONS`.
+        ios_multi_cpus: The `--ios_multi_cpus` of the debug build; None leaves it.
+
+    Returns:
+        A dict with a value for each of `DEBUG_BUILD_OPTIONS`.
+    """
+    mode = str(settings[_COMPILATION_MODE])  # Not a string in a transition.
+    before = [mode, str(settings[_PROFILE])] + list(settings[_IOS_MULTI_CPUS])
+    cpus = list(settings[_IOS_MULTI_CPUS]) if ios_multi_cpus == None else ios_multi_cpus
+    if settings[_BEFORE_DEBUG] and mode == "dbg":
+        before = settings[_BEFORE_DEBUG]
+    elif before == ["dbg", "False"] + cpus:
+        before = []
+    return {_COMPILATION_MODE: "dbg", _PROFILE: False, _IOS_MULTI_CPUS: cpus, _BEFORE_DEBUG: before}
+
+def replaced_by_debug_build(settings):
+    """The options as they were above `debug_build_settings`; unchanged where a rule of the user set another mode since.
+
+    Args:
+        settings: A transition's settings, with `DEBUG_BUILD_OPTIONS`.
+
+    Returns:
+        A dict with a value for each of `DEBUG_BUILD_OPTIONS`.
+    """
+    before = settings[_BEFORE_DEBUG]
+    if not before or str(settings[_COMPILATION_MODE]) != "dbg":
+        return {o: settings[o] for o in DEBUG_BUILD_OPTIONS} | NO_DEBUG_BUILD
+    return {_COMPILATION_MODE: before[0], _PROFILE: before[1] == "True", _IOS_MULTI_CPUS: before[2:]} | NO_DEBUG_BUILD
+
 BuildModeInfo = provider(
     doc = "Flutter's build mode in the configuration of the target that provides it.",
     fields = {

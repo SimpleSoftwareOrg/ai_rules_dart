@@ -31,7 +31,7 @@ load(
     "executable_dart_defines",
     "executable_defines_settings",
 )
-load("//flutter/private:build_mode.bzl", "build_mode")
+load("//flutter/private:build_mode.bzl", "DEBUG_BUILD_OPTIONS", "NO_DEBUG_BUILD", "build_mode", "replaced_by_debug_build")
 load("//flutter/private:validation.bzl", "merge_dart_defines_with_flavor", "validate_dart_defines")
 
 visibility(["//flutter/..."])
@@ -347,22 +347,36 @@ _SHARE = str(Label("//flutter:share_flavour_modules"))
 _SHARE_PLATFORM = str(Label("//flutter:share_platform_modules"))
 
 # The one configuration debug modules compile in, for applications and tests: the one of `bazel test` with the same
-# command line, so that a test's closure is configured once and the app takes the test's modules. No option is set
-# that a `select()` of a library can name: the library would compile for another branch than its assets and native
-# code, without a word. So `compilation_mode` stays, and a plain build and a `-c dbg` one have modules of their own.
-# What is special carries the mark: a profile or release application, which compiles no module, turns `debug_modules`
-# off on both of its edges.
+# command line, so that a test's closure is configured once and the app takes the test's modules. A rule of ours that
+# makes a debug build of an app (an Android variant, the simulator app) sets `-c dbg` for it, whatever the command line
+# says; the modules follow the command line (`replaced_by_debug_build`), and native code and assets follow the rule. A
+# mode that a rule of the user sets stays, and so do its other options. Where a `select()` of a library names an option
+# that is set back, the library compiles for another branch than its assets and native code: `check_module_branches`
+# warns of it. A profile or release application compiles no module, and turns `debug_modules` off on both of its edges.
 _MODULE_CONFIGURATION = _UNREAD_BY_MODULES | {_DEBUG_MODULES: True}
 
 def _no_modules(settings):
     return {_DEBUG_MODULES: _is_debug(settings), HOOK_LINKING_SETTING: not _is_debug(settings)}
 
+def _debug_note_below(settings):
+    """The note of `debug_build_settings` on an application's `deps`.
+
+    A simulator app carries it as a whole, the Runner and the pods too, so `deps` keep it: without it the Swift
+    modules of the system's SDK would compile twice. An Android app's native code is below `deps` alone. There it is
+    emptied, so that the native code is the same one whatever `-c` the command line has.
+    """
+    return {option: settings[option] if _is_apple_platform(settings) else none for option, none in NO_DEBUG_BUILD.items()}
+
 def _app_modules_impl(settings, attr):
     if not _is_debug(settings):
         kept = {k: settings[k] for k in _UNREAD_BY_MODULES}
+        kept |= {option: settings[option] for option in DEBUG_BUILD_OPTIONS} | _debug_note_below(settings)
         return executable_defines_settings() | _platform_unchanged(settings) | kept | _no_modules(settings)
     base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
-    platform = _module_platform(settings) if settings[_SHARE_PLATFORM] else _platform_unchanged(settings)
+    if settings[_SHARE_PLATFORM]:
+        platform = _module_platform(settings) | replaced_by_debug_build(settings)
+    else:
+        platform = _platform_unchanged(settings) | {option: settings[option] for option in DEBUG_BUILD_OPTIONS} | NO_DEBUG_BUILD
     return base | platform | _MODULE_CONFIGURATION | {HOOK_LINKING_SETTING: False}
 
 # `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile
@@ -375,12 +389,12 @@ def _app_modules_impl(settings, attr):
 # native libraries for the host, as a test's `deps` do, and builds none of them: on a Mac a macOS side that cannot be
 # built must therefore not fail its analysis (`flutter_apple_plugin_refused`, `macos_without_xcode`). In profile and
 # release no module compiles, and the edge keeps the configuration of `deps`. With `//flutter:share_platform_modules`
-# false an app's modules keep its own platform: what a `select()` on it needs, which `check_module_branches` warns
-# of otherwise.
+# false an app's modules keep its own platform and mode: what a `select()` on them needs, which
+# `check_module_branches` warns of otherwise.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM] + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
-    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES, HOOK_LINKING_SETTING] + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
+    inputs = [_FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM] + DEBUG_BUILD_OPTIONS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
+    outputs = _SETTINGS + [_PLATFORMS, _DYNAMIC_MODE, _DEBUG_MODULES, HOOK_LINKING_SETTING] + DEBUG_BUILD_OPTIONS + _APPLE_PLATFORM_OPTIONS.keys() + _UNREAD_BY_MODULES.keys(),
 )
 
 def _test_modules_impl(settings, attr):
@@ -424,14 +438,14 @@ def fixes_up_flavour(ctx):
     return bool(own_dart_env(ctx.attr.defines, effective_flavor(ctx) or "")) or dart_defines != None
 
 def _no_defines_impl(settings, _attr):
-    return executable_defines_settings() | _no_modules(settings)
+    return executable_defines_settings() | _no_modules(settings) | _debug_note_below(settings)
 
 # `flutter_application.deps`: everything but the debug modules (native code, plugins, assets, the layering
 # check), which reads no Dart environment, so every flavour of an app shares it.
 app_deps_transition = transition(
     implementation = _no_defines_impl,
-    inputs = [_MODE, _FASTBUILD_MODE],
-    outputs = _SETTINGS + [HOOK_LINKING_SETTING, _DEBUG_MODULES],
+    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS] + NO_DEBUG_BUILD.keys(),
+    outputs = _SETTINGS + [HOOK_LINKING_SETTING, _DEBUG_MODULES] + NO_DEBUG_BUILD.keys(),
 )
 
 def _defines_impl(_settings, attr):

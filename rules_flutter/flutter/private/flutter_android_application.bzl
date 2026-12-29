@@ -11,7 +11,7 @@ including its AOT compile and any FFI or native deps, always builds for the matc
 """
 
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
-load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR")
+load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "DEBUG_BUILD_OPTIONS", "NO_DEBUG_BUILD", "debug_build_settings")
 load("//flutter/private:common.bzl", "ANDROID_ABIS", "PLATFORM_CONSTRAINT_ATTRS", "android_elf_machine_for_abi", "android_platform_for_abi")
 load("//flutter/private:debug_guard.bzl", "check_one_mode", "print_debug_notice")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
@@ -20,19 +20,11 @@ load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 visibility(["//flutter/..."])
 
 # Flutter's profile mode (see //flutter:profile).
-_PROFILE_FLAG = "//flutter:profile"
+_PROFILE_FLAG = str(Label("//flutter:profile"))
 _AOT_SYMBOLS_FLAG = "//flutter/private:android_aot_symbols"
 _AOT_ABIS_FLAG = "//flutter/private:android_aot_abis"
 _DEFAULT_ANDROID_ABI = "arm64-v8a"
 _ANDROID_PLATFORMS = tuple([spec.platform for spec in ANDROID_ABIS.values()])
-
-# What a Gradle variant's build mode means for the Dart payload, whatever `-c` the command line has:
-# the variant names the mode, as `flutter build apk --release` does.
-_MODE_SETTINGS = {
-    "debug": ("dbg", False),
-    "profile": ("opt", True),
-    "release": ("opt", False),
-}
 
 def _android_platform_transition_platforms(settings, attr):
     # An ABI the rule does not know is reported by the rule itself; the transition needs a platform.
@@ -71,13 +63,18 @@ def _android_platform_transition_impl(settings, attr):
     if not mode and getattr(attr, "analyze_size", False) and not settings[_PROFILE_FLAG]:
         # Only AOT code has sizes, so a plain build and `-c dbg` make a release of it too.
         mode = "release"
-    if mode:
-        result["//command_line_option:compilation_mode"] = _MODE_SETTINGS[mode][0]
-        result[_PROFILE_FLAG] = _MODE_SETTINGS[mode][1]
+
+    # A Gradle variant names the mode whatever `-c` the command line has, as `flutter build apk --release` does.
+    if mode == "debug":
+        result |= debug_build_settings(settings)
     else:
         # lint-allow: flutter-build-mode passed on as it came
-        result["//command_line_option:compilation_mode"] = settings["//command_line_option:compilation_mode"]
-        result[_PROFILE_FLAG] = settings[_PROFILE_FLAG]
+        result |= {option: settings[option] for option in DEBUG_BUILD_OPTIONS}
+        if mode:
+            result |= {
+                "//command_line_option:compilation_mode": "opt",
+                _PROFILE_FLAG: mode == "profile",
+            } | NO_DEBUG_BUILD
     result[_AOT_SYMBOLS_FLAG] = getattr(attr, "native_debug_symbols", False)
     result[_AOT_ABIS_FLAG] = list(getattr(attr, "android_aot_abis", None) or [])
     return result
@@ -87,31 +84,27 @@ def _android_platform_transition_impl(settings, attr):
 # `android_abi` (or `--platforms`, `--android_platforms`, `--cpu` when unset).
 # `//command_line_option:platforms` and `//command_line_option:dynamic_mode`
 # are set; every other setting is the caller's.
-_android_platform_transition = transition(
+android_platform_transition = transition(
     implementation = _android_platform_transition_impl,
     inputs = [
         "//command_line_option:platforms",
         "//command_line_option:android_platforms",
         "//command_line_option:cpu",
         "//command_line_option:features",
-        "//command_line_option:compilation_mode",
-        _PROFILE_FLAG,
-    ],
+    ] + DEBUG_BUILD_OPTIONS,
     outputs = [
         "//command_line_option:platforms",
         "//command_line_option:dynamic_mode",
         "//command_line_option:features",
-        "//command_line_option:compilation_mode",
-        _PROFILE_FLAG,
         _AOT_SYMBOLS_FLAG,
         _AOT_ABIS_FLAG,
-    ],
+    ] + DEBUG_BUILD_OPTIONS,
 )
 
 def _android_aar_transition_impl(settings, attr):
     # An AAR ships, and holds AOT code only: it is built with `-c opt` whatever the command line says, so a plain
     # build and `-c dbg` make it too. `//flutter:profile` still chooses profile.
-    return _android_platform_transition_impl(settings, attr) | {"//command_line_option:compilation_mode": "opt"}
+    return _android_platform_transition_impl(settings, attr) | {"//command_line_option:compilation_mode": "opt"} | NO_DEBUG_BUILD
 
 _android_aar_transition = transition(
     implementation = _android_aar_transition_impl,
@@ -120,18 +113,14 @@ _android_aar_transition = transition(
         "//command_line_option:android_platforms",
         "//command_line_option:cpu",
         "//command_line_option:features",
-        "//command_line_option:compilation_mode",
-        _PROFILE_FLAG,
-    ],
+    ] + DEBUG_BUILD_OPTIONS,
     outputs = [
         "//command_line_option:platforms",
         "//command_line_option:dynamic_mode",
         "//command_line_option:features",
-        "//command_line_option:compilation_mode",
-        _PROFILE_FLAG,
         _AOT_SYMBOLS_FLAG,
         _AOT_ABIS_FLAG,
-    ],
+    ] + DEBUG_BUILD_OPTIONS,
 )
 
 def _copy_assets_with_kernel(ctx, flutter_assets, kernel_dill, flutter_sdk_info):
@@ -490,7 +479,7 @@ Gradle model packages it; see docs/android-model.md."""
 
 flutter_android_bundle = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS,
     toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
     doc = _ANDROID_BUNDLE_DOC,
@@ -498,7 +487,7 @@ flutter_android_bundle = rule(
 
 flutter_android_bundle_internal = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS | _ANDROID_BUNDLE_INTERNAL_ATTRS,
     toolchains = _ANDROID_BUNDLE_TOOLCHAINS,
     doc = _ANDROID_BUNDLE_DOC,
@@ -508,7 +497,7 @@ flutter_android_bundle_internal = rule(
 # the Gradle variant to check the application's flavor against. Internal, so not on the public rule.
 flutter_android_variant_bundle = rule(
     implementation = _flutter_android_bundle_impl,
-    cfg = _android_platform_transition,
+    cfg = android_platform_transition,
     attrs = _ANDROID_BUNDLE_COMMON_ATTRS | _ANDROID_BUNDLE_INTERNAL_ATTRS | {
         "variant": attr.string(
             doc = "The Gradle variant the app is built from, for example `devRelease`.",

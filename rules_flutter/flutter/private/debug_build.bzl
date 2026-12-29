@@ -1,22 +1,16 @@
 """Builds targets with `-c dbg`, whatever the command line asked for."""
 
+load("//flutter/private:build_mode.bzl", "DEBUG_BUILD_OPTIONS", "debug_build_settings")
+
 visibility(["//flutter/..."])
 
-_PROFILE_FLAG = str(Label("//flutter:profile"))
-
-def _dbg_transition_impl(_settings, _attr):
-    return {
-        "//command_line_option:compilation_mode": "dbg",
-        _PROFILE_FLAG: False,
-    }
+def _dbg_transition_impl(settings, _attr):
+    return debug_build_settings(settings)
 
 _dbg_transition = transition(
     implementation = _dbg_transition_impl,
-    inputs = [],
-    outputs = [
-        "//command_line_option:compilation_mode",
-        _PROFILE_FLAG,
-    ],
+    inputs = DEBUG_BUILD_OPTIONS,
+    outputs = DEBUG_BUILD_OPTIONS,
 )
 
 def _debug_build_impl(ctx):

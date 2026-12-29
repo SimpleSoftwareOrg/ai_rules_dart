@@ -152,13 +152,15 @@ def _bundle_id_default_test_impl(ctx):
 
 def _transition_settings_test_impl(ctx):
     env = unittest.begin(ctx)
-    expected = dict(_DBG)
-    expected["//command_line_option:ios_multi_cpus"] = ["sim_arm64"]
-    asserts.equals(
-        env,
-        expected,
-        ios_sim_debug_transition_impl({}, None),
-    )
+    cpus = "//command_line_option:ios_multi_cpus"
+    note = str(Label("//flutter/private/settings:options_before_debug"))
+    debug = _DBG | {cpus: ["sim_arm64"]}
+    for found, noted in [
+        (_DBG | {cpus: ["sim_arm64"], note: []}, []),
+        (_DBG | {"//command_line_option:compilation_mode": "fastbuild", cpus: [], note: []}, ["fastbuild", "False"]),
+        (_DBG | {cpus: ["arm64"], note: ["opt", "True"]}, ["opt", "True"]),
+    ]:
+        asserts.equals(env, debug | {note: noted}, ios_sim_debug_transition_impl(found, None))
     return unittest.end(env)
 
 def _app_kwarg_keys_test_impl(ctx):

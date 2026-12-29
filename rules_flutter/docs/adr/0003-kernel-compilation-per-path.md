@@ -146,13 +146,24 @@ configures its closure once.
   application, and such a Linux `flutter_integration_test`, turns the private
   `debug_modules` setting off, and `flutter_app_kernel_module_aspect` then
   registers no module.
-- **No option that a `select()` can name.** The edges set no `compilation_mode`
-  and no `ios_multi_cpus`: until 1.15.1 they set the first to `fastbuild`, and a
-  library with a `select()` on it compiled for another branch than its assets
-  and native code. A plain build and one with `-c dbg` therefore have modules of
-  their own, and so has a `flutter_ios_simulator_debug_app`, which sets both.
-  The options of a phone's platform are still set back; `module_select_test`
-  lists them.
+- **The mode is the command line's.** Until 1.15.1 the edges set
+  `compilation_mode` to `fastbuild`, and a library with a `select()` on it
+  compiled for another branch than its assets and native code. Now a plain build
+  and one with `-c dbg` have modules of their own. A rule of ours that makes a
+  debug build of an app by itself (`variant = "debug"` of an Android app,
+  `flutter_ios_simulator_debug_app`, `debug_build`) sets `-c dbg`,
+  `//flutter:profile` and, for the simulator, `ios_multi_cpus`; else no plain
+  build of an app would share a module with a plain `bazel test`. It notes what
+  it replaced in the private `options_before_debug` setting
+  (`debug_build_settings`), and `app_modules_transition` puts that back
+  (`replaced_by_debug_build`). Native code, plugins and assets on `deps` keep the
+  rule's mode. The module edge empties the note. An Android app's `deps` empty it
+  too, so its native code is built once whatever `-c` the command line has; the
+  SDK's own few targets, which the app reads beside `deps`, are configured twice
+  for each ABI. An Apple app's `deps` keep it: the Runner and the pods have it as
+  well, and without it the Swift modules of the system's SDK would compile twice. A mode that a user's rule sets stays. `module_select_test`
+  lists every option that a `select()` can name and that is set back; for those
+  the application warns.
 - **Native code of plugins.** In that configuration the module edge analyses the
   native libraries of plugins for the host, which it did not before, and builds
   none of them. On a Mac that includes every plugin's macOS side, so analysis of
@@ -185,7 +196,7 @@ configures its closure once.
   a file that one branch has and nobody imports differs too, and a build that
   is right must not stop.
   `//flutter:share_platform_modules` set to false keeps the application's own
-  platform on `module_deps`.
+  platform and mode on `module_deps`.
 - **Custom and non-app modular rules.** `flutter_kernel_target`,
   `flutter_aot_target`, `flutter_web_bundle`, and the public
   `FLUTTER_MODULAR_KERNEL_ATTRS` (`flutter_kernel_module_aspect`) keep their

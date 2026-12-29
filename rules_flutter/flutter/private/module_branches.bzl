@@ -3,7 +3,8 @@
 A debug `flutter_application` reads its libraries on two edges: `deps` in the app's own configuration (native code,
 plugins, assets) and `module_deps` in the one its modules share with tests, for the platform that builds
 (`app_modules_transition`). A library below it whose `srcs` or `deps` are a `select()` on the platform is another
-library on each, and the app holds the one for the platform that builds.
+library on each, and the app holds the one for the platform that builds. So is one with a `select()` on the compilation
+mode where a rule of ours makes a debug build of the app and the command line has another `-c`.
 
 `module_branches_aspect` goes on both edges and gives each library a mark: a hash of what its compile reads and of the
 marks below it. `check_module_branches` compares the marks of the app's direct `deps` and walks down only where they
@@ -214,11 +215,11 @@ def check_module_branches(ctx, warn = print):
     if not found:
         return
     if found.difference:
-        what = "is another library for the app's platform than for the machine that builds, by a `select()`:\n%s\n" % _only(*found.difference)
+        what = "is another library for the app's platform or mode than for the machine that builds, by a `select()`:\n%s\n" % _only(*found.difference)
     else:
-        what = "generates Dart code and is told other things for the app's platform than for the machine that builds, by a `select()` or a make variable.\n"
+        what = "generates Dart code and is told other things for the app's platform or mode than for the machine that builds, by a `select()` or a make variable.\n"
     warn(("WARNING: %s: %s %sThe debug modules of this app hold the code for the machine that builds, so the app may be " +
-          "wrong if it uses that code. To compile the modules of this repository's debug apps for the app's own platform, " +
-          "put this into .bazelrc:\n\n" +
+          "wrong if it uses that code. To compile the modules of this repository's debug apps for the app's own platform " +
+          "and mode, put this into .bazelrc:\n\n" +
           "  common --@rules_flutter//flutter:share_platform_modules=false\n\n" +
           "Tests and apps for several platforms then share fewer modules.") % (ctx.label, found.label, what))

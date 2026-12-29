@@ -436,6 +436,7 @@ bzl_library(
     name = "debug_build",
     srcs = ["debug_build.bzl"],
     visibility = ["//visibility:public"],
+    deps = [":build_mode"],
 )
 
 bzl_library(
@@ -2253,7 +2254,10 @@ bzl_library(
     name = "ios_sim_debug",
     srcs = ["ios_sim_debug.bzl"],
     visibility = ["//visibility:public"],
-    deps = [":flutter_drive_test"],
+    deps = [
+        ":build_mode",
+        ":flutter_drive_test",
+    ],
 )
 
 bzl_library(

@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_list_setting")
 load(":xcode_installed.bzl", "xcode_installed")
 
 # True in the configuration of an iOS app that takes its CocoaPods plugins from a pinned model
@@ -31,6 +31,16 @@ bool_flag(
 bool_flag(
     name = "debug_modules",
     build_setting_default = True,
+    scope = "target",
+    visibility = ["//flutter:__subpackages__"],
+)
+
+# The options that a rule of ours replaced for a debug build (`debug_build_settings` in `build_mode.bzl`): the
+# compilation mode, `//flutter:profile`, then each `--ios_multi_cpus`. Empty where none did. The edge on which an
+# application's debug modules compile puts them back and empties the list (`flutter_defines_files.bzl`).
+string_list_setting(
+    name = "options_before_debug",
+    build_setting_default = [],
     scope = "target",
     visibility = ["//flutter:__subpackages__"],
 )

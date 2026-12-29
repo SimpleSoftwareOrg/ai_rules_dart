@@ -28,6 +28,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo")
+load("//flutter/private:flutter_android_application.bzl", "android_platform_transition")
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition", "defines_transition", "test_modules_transition")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
 load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_transition")
@@ -52,7 +53,7 @@ _bin_dir_aspect = aspect(
 
 _ProbeInfo = provider(
     doc = "What one probe's closure compiled, and where each edge configured its targets.",
-    fields = ["kmods", "deps_dirs", "module_dirs", "tool_path"],
+    fields = ["kmods", "own_dir", "deps_dirs", "module_dirs", "tool_path"],
 )
 
 def _dirs(targets):
@@ -66,6 +67,7 @@ def _app_probe_impl(ctx):
     tool = getattr(ctx.file, "tool", None)
     return [_ProbeInfo(
         kmods = sorted([f.path for f in kmods]),
+        own_dir = ctx.bin_dir.path,
         deps_dirs = _dirs(ctx.attr.deps),
         module_dirs = _dirs(ctx.attr.module_deps),
         tool_path = tool.path if tool else "",
@@ -396,6 +398,16 @@ _for_simulator = rule(
     attrs = {"probe": attr.label(cfg = ios_sim_debug_transition, providers = [_ProbeInfo])},
 )
 
+# An application below the transition of an Android variant, which names the mode itself.
+_for_variant = rule(
+    implementation = _on_platform_impl,
+    attrs = {
+        "probe": attr.label(cfg = android_platform_transition, providers = [_ProbeInfo]),
+        "android_abi": attr.string(default = "arm64-v8a"),
+        "flutter_mode": attr.string(default = "debug"),
+    },
+)
+
 def _mode_impl(_settings, attr):
     return {"//command_line_option:compilation_mode": attr.mode}
 
@@ -440,6 +452,53 @@ def _test_shares_modules_impl(ctx):
     return analysistest.end(env)
 
 _test_shares_modules_test = analysistest.make(_test_shares_modules_impl)
+
+def _debug_rules_impl(ctx):
+    """An app that a rule of ours builds in debug mode compiles the modules of the tests, whatever `-c` the build has."""
+    env = analysistest.begin(ctx)
+    b = analysistest.target_under_test(env)[_CompareInfo].builds
+    native = str(Label(_NATIVE))
+    test = b["_test_plain"]
+    asserts.true(env, len(test.kmods) > 0, "the test probe must compile modules")
+    asserts.equals(env, test.deps_dirs, test.module_dirs, "one output folder for the test")
+    for app in ["_app_variant", "_app_variant_x64", "_app_simulator"]:
+        asserts.equals(env, test.kmods, b[app].kmods, "%s compiles the test's modules" % app)
+        asserts.equals(env, test.module_dirs, b[app].module_dirs, "%s has its modules in the test's configuration" % app)
+        asserts.true(env, "-dbg" in b[app].deps_dirs[native], "%s: native code has the mode of the rule: %s" % (app, b[app].deps_dirs[native]))
+    asserts.equals(env, [], b["_app_variant_release"].kmods, "a release variant compiles no module")
+
+    # What the rule sets below it is what `-c dbg` on the command line sets, so native code is built once for both.
+    asserts.equals(env, b["_app_variant"].deps_dirs[native], b["_app_variant_dbg"].deps_dirs[native], "native code of a variant does not follow the command line")
+
+    # The whole simulator app has the note, the Runner and the pods too: `deps` are built in the app's configuration.
+    asserts.equals(env, b["_app_simulator"].own_dir, b["_app_simulator"].deps_dirs[native], "native code of the simulator app")
+
+    # A rule of the user between the two sets the mode for good.
+    own = b["_app_variant_own_mode"]
+    asserts.equals(env, len(test.kmods) if ctx.attr.fastbuild_is_debug else 0, len(own.kmods), "the user's mode: each module once")
+    asserts.true(env, all(["-fastbuild" in k for k in own.kmods]), "the user's mode stays: %s" % own.kmods)
+    return analysistest.end(env)
+
+def _debug_rules_test(config_settings, fastbuild_is_debug = True):
+    return analysistest.make(
+        _debug_rules_impl,
+        attrs = {"fastbuild_is_debug": attr.bool(default = fastbuild_is_debug)},
+        config_settings = config_settings,
+    )
+
+_debug_rules_plain_test = _debug_rules_test({"//command_line_option:compilation_mode": "fastbuild"})
+_debug_rules_dbg_test = _debug_rules_test({"//command_line_option:compilation_mode": "dbg"})
+_debug_rules_opt_test = _debug_rules_test({"//command_line_option:compilation_mode": "opt"})
+_debug_rules_profile_test = _debug_rules_test(
+    config_settings = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): True},
+)
+_debug_rules_release_test = _debug_rules_test(
+    fastbuild_is_debug = False,
+    config_settings = {"//command_line_option:compilation_mode": "fastbuild", str(Label("//flutter:fastbuild_mode")): "release"},
+)
+_debug_rules_simulator_test = _debug_rules_test(
+    config_settings = {"//command_line_option:compilation_mode": "fastbuild", "//command_line_option:ios_multi_cpus": ["arm64"]},
+)
 
 def _simulator_command_line_impl(ctx):
     """With `-c dbg --ios_multi_cpus=sim_arm64` an app that a rule builds for the simulator takes the modules of the tests."""
@@ -547,7 +606,49 @@ def app_module_config_test_suite(name):
     _compare(name = "_simulator_compare", builds = [":_test_plain", ":_test_plain_simulator"], tags = ["manual"])
     _simulator_command_line_test(name = name + "_simulator_command_line", size = "small", target_under_test = ":_simulator_compare")
 
-    native.test_suite(name = name, tests = [
+    _for_variant(name = "_app_variant", probe = ":_app_tracked_probe_dev", tags = ["manual"])
+    _for_variant(name = "_app_variant_x64", android_abi = "x86_64", probe = ":_app_tracked_probe_dev", tags = ["manual"])
+    _for_variant(name = "_app_variant_release", flutter_mode = "release", probe = ":_app_tracked_probe_dev", tags = ["manual"])
+    _in_mode(name = "_app_variant_dbg", mode = "dbg", probe = ":_app_variant", tags = ["manual"])
+    _in_mode(name = "_app_own_mode", mode = "fastbuild", probe = ":_app_tracked_probe_dev", tags = ["manual"])
+    _for_variant(name = "_app_variant_own_mode", probe = ":_app_own_mode", tags = ["manual"])
+    sim = _APPLE_PLATFORMS["ios_sim"]
+    _on_platform(
+        name = "_app_on_simulator",
+        probe = ":_app_tracked_probe_dev",
+        platform = sim.platform,
+        cpu = sim.cpu,
+        platform_type = sim.platform_type,
+        split_cpu = sim.split_cpu,
+        min_os = sim.min_os,
+        tags = ["manual"],
+    )
+    _for_simulator(name = "_app_simulator", probe = ":_app_on_simulator", tags = ["manual"])
+    _compare(
+        name = "_debug_rules_compare",
+        builds = [
+            ":_app_simulator",
+            ":_app_variant",
+            ":_app_variant_dbg",
+            ":_app_variant_own_mode",
+            ":_app_variant_release",
+            ":_app_variant_x64",
+            ":_test_plain",
+        ],
+        tags = ["manual"],
+    )
+    debug_rules = {
+        "plain": _debug_rules_plain_test,
+        "dbg": _debug_rules_dbg_test,
+        "opt": _debug_rules_opt_test,
+        "profile": _debug_rules_profile_test,
+        "fastbuild_release": _debug_rules_release_test,
+        "ios_multi_cpus": _debug_rules_simulator_test,
+    }
+    for build, test in debug_rules.items():
+        test(name = "%s_debug_rules_%s" % (name, build), size = "small", target_under_test = ":_debug_rules_compare")
+
+    native.test_suite(name = name, tests = [":%s_debug_rules_%s" % (name, build) for build in debug_rules] + [
         ":" + name + "_simulator_command_line",
         ":" + name + "_debug_shares_modules",
         ":" + name + "_debug_unshared",

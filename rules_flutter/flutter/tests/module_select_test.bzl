@@ -7,6 +7,7 @@ another branch than its assets and native code are built for. `_PHONE` lists whe
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
+load("//flutter/private:flutter_android_application.bzl", "android_platform_transition")
 load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition", "defines_transition", "test_modules_transition")
 load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_transition")
 load("//flutter/private:module_branches.bzl", "check_module_branches", "module_branches_aspect")
@@ -30,6 +31,9 @@ SELECT_OPTIONS = {
 _PHONE = {
     "android": ["dynamic_mode", "os"],
     "ios": ["apple_platform_type", "apple_split_cpu", "cpu", "ios_minimum_os", "minimum_os_version", "os"],
+    # Below a rule of ours that makes a debug build of the app, in a plain build: the modules follow the build.
+    "sim": ["compilation_mode", "ios_multi_cpus"],
+    "variant": ["compilation_mode", "dynamic_mode", "os"],
 }
 
 _BranchInfo = provider(doc = "The branch a `select()` took.", fields = ["option", "branch"])
@@ -159,6 +163,15 @@ _for_simulator = rule(
     attrs = {"edges": attr.label(cfg = ios_sim_debug_transition, providers = [_EdgesInfo])},
 )
 
+_for_variant = rule(
+    implementation = _forward_impl,
+    attrs = {
+        "edges": attr.label(cfg = android_platform_transition, providers = [_EdgesInfo]),
+        "android_abi": attr.string(default = "arm64-v8a"),
+        "flutter_mode": attr.string(default = "debug"),
+    },
+)
+
 _BuildsInfo = provider(doc = "The branches of each build, by name.", fields = ["builds"])
 
 def _compare_impl(ctx):
@@ -177,13 +190,13 @@ def _branches_impl(ctx):
             sets: sorted([o.removeprefix(sets + "/") for o in differ if o.startswith(sets + "/")])
             for sets in TRANSITIONS
         }
-        phone = [] if name.partition("_opt_")[1] else _PHONE.get(name.rpartition("_")[2], [])  # none in "..._own"
+        phone = [] if name.partition("_opt_")[1] or name.startswith("_module_select_test_") else _PHONE.get(name.rpartition("_")[2], [])  # none in "..._own"
         asserts.equals(env, sorted(phone), sorted([o for o in differ if "/" not in o]), "%s: `deps` -> compiled modules %s" % (name, differ))
         asserts.equals(env, sorted(differ), sorted(edges.seen), "%s: what `check_module_branches` sees" % name)
 
         # Below a transition of the user: what it sets is the same on both edges, the rest is as above it.
         for sets, options in below.items():
-            asserts.equals(env, sorted([o for o in phone if sets != "platform" or o != "os"]), options, "%s: below a transition that sets the %s" % (name, sets))
+            asserts.equals(env, sorted([o for o in phone if (sets, o) not in [("platform", "os"), ("mode", "compilation_mode")]]), options, "%s: below a transition that sets the %s" % (name, sets))
         asserts.equals(env, "opt", edges.modules["mode/compilation_mode"], "%s: the user's mode" % name)
         asserts.equals(env, "android", edges.modules["platform/os"], "%s: the user's platform" % name)
         asserts.equals(env, ["default", "set"], [edges.modules[o] for o in ["own", "own/own"]], "%s: the user's own flag" % name)
@@ -194,7 +207,8 @@ def _branches_impl(ctx):
             asserts.equals(env, mode, builds["_module_select_%s_%s_host" % (edges, mode)].modules["compilation_mode"])
         asserts.equals(env, "release" if mode == "opt" else "debug", builds["_module_select_test_%s_host" % mode].modules["debug"])
     for edges in ["app", "test"]:
-        asserts.equals(env, "sim_arm64", builds["_module_select_%s_sim" % edges].modules["ios_multi_cpus"])
+        asserts.equals(env, "sim_arm64", builds["_module_select_%s_sim" % edges].deps["ios_multi_cpus"])
+    asserts.equals(env, "dbg", builds["_module_select_app_variant"].deps["compilation_mode"])
     return analysistest.end(env)
 
 _branches_test = analysistest.make(_branches_impl)
@@ -234,6 +248,11 @@ def module_select_test_suite(name):
                     builds.append(build + "_own")
         _for_simulator(name = "_module_select_%s_sim" % edges, edges = ":_module_select_" + edges, tags = ["manual"])
         builds.append("_module_select_%s_sim" % edges)
+    _for_variant(name = "_module_select_app_variant", edges = ":_module_select_app", tags = ["manual"])
+    _built(name = "_module_select_app_no_share", edges = ":_module_select_app", share_platform = False, tags = ["manual"])
+    _for_variant(name = "_module_select_app_variant_own", edges = ":_module_select_app_no_share", tags = ["manual"])
+    _for_simulator(name = "_module_select_app_sim_own", edges = ":_module_select_app_no_share", tags = ["manual"])
+    builds += ["_module_select_app_variant", "_module_select_app_variant_own", "_module_select_app_sim_own"]
     _compare(name = "_module_select_compare", builds = builds, tags = ["manual"])
     _branches_test(name = name + "_branches", size = "small", target_under_test = ":_module_select_compare")
     native.test_suite(name = name, tests = [":" + name + "_branches"])
