@@ -585,6 +585,32 @@ echo "\$PWD" > "$bazelLog"
       );
     });
 
+    test(
+      'a download is tried again, without what the failed try left',
+      () async {
+        final clone = Directory(p.join(tmp.path, 'clone'));
+        var tries = 0;
+        Future<void> download({required int failures}) => retried(
+          () async {
+            clone.createSync();
+            write(p.join(clone.path, '${tries++}'));
+            if (tries <= failures) throw const RealAppException('no answer');
+          },
+          undo: () => clone.deleteSync(recursive: true),
+          pause: Duration.zero,
+        );
+        await download(failures: 2);
+        expect(tries, 3);
+        expect(clone.listSync().map((f) => p.basename(f.path)), ['2']);
+        tries = 0;
+        await expectLater(
+          download(failures: 9),
+          throwsA(isA<RealAppException>()),
+        );
+        expect(tries, 4);
+      },
+    );
+
     test('takes one release tag of each module', () {
       expect(parseReleaseTags('rules_flutter-v0.51.0, rules_dart-v0.45.1'), [
         'rules_dart-v0.45.1',
