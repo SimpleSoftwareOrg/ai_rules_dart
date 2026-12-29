@@ -56,3 +56,17 @@ commands:
   - name: download_allowed
     os: [windows]
     run: bazel build //download:allowed
+  # A failure without Dart's words for a download names the way out as well: the
+  # hook may have used `curl`. Last, because it edits the staged workspace.
+  - name: other_failure_names_hook_network
+    os: [linux, windows]
+    replace_in_files:
+      native_add/hook/build.dart:
+        - find: "sources: ['src/native_add.c']"
+          replace: "sources: ['src/missing.c']"
+    run: bazel build //:hooks_test
+    expect:
+      non_zero: true
+      output_contains:
+        - "The build hook of package:native_add failed (log above)."
+        - 'If the hook downloads something, list "native_add" in `hook_network`'

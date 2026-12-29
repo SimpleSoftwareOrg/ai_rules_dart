@@ -809,12 +809,14 @@ String hookFailureMessage(
         'Bazel neither pins nor caches by content.',
       );
   } else {
-    out.writeln(
-      'The $hook hook of package:$package failed (log above). Hooks run in a '
-      'sandbox: no network${networkAllowed ? ' (allowed for this package)' : ''}, '
-      "no HOME, a PATH with no tools, only the package's own files, the C "
-      'toolchain Bazel resolved and the files listed in `hook_data`.',
-    );
+    out
+      ..writeln(
+        'The $hook hook of package:$package failed (log above). Hooks run in a '
+        'sandbox: no network${networkAllowed ? ' (allowed for this package)' : ''}, '
+        "no HOME, a PATH with no tools, only the package's own files, the C "
+        'toolchain Bazel resolved and the files listed in `hook_data`.',
+      )
+      ..write(hookDownloadHint(package, networkAllowed: networkAllowed));
   }
   return out.toString();
 }

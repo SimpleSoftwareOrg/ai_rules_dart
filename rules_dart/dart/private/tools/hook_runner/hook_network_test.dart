@@ -65,4 +65,12 @@ void main() {
       ),
     );
   });
+
+  test('a failure names `hook_network` for a hook that is not listed', () {
+    expect(
+      hookDownloadHint('native_add', networkAllowed: false),
+      allOf(contains('list "native_add" in `hook_network`'), endsWith('\n')),
+    );
+    expect(hookDownloadHint('native_add', networkAllowed: true), isEmpty);
+  });
 }

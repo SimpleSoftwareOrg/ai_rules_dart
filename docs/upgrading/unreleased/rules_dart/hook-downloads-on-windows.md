@@ -5,9 +5,11 @@
 build fails already.
 
 **Before / after:** the hook downloaded on Windows, and nothing said so. Now its download is refused, and the
-build fails with the same message as on the other systems: "The build hook of package:sqlite3 tried to download
-at build time". Bazel cannot keep an action offline on Windows, so this is a proxy that refuses connections, not
-a sandbox: a program that ignores proxy settings still gets through.
+build fails with the same message as on the other systems: "The build hook of package:sqlite3 tried to
+download at build time". A hook that downloads with another program (`curl`) fails with that program's error,
+and the last line names `hook_network`; the cure is the same. Bazel cannot keep an action offline on Windows,
+so this is a proxy that refuses connections, not a sandbox: a program that ignores proxy settings still gets
+through.
 
 **What to do:** give the package a user define that builds from source, if it has one, or list it:
 

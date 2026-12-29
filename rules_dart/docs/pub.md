@@ -325,9 +325,10 @@ dependencies and the C toolchain. Three things on the lock tag
 
   On Windows Bazel has no way to keep an action offline, so nothing is
   enforced there. A hook that is not listed gets a proxy that refuses every
-  connection: an ordinary download (Dart's `HttpClient`, `curl`) fails with
-  the same message, a server on the same machine still answers, and a program
-  that ignores the proxy variables still gets through.
+  connection: an ordinary download fails, one by Dart's `HttpClient` with
+  the same message, one by another program (`curl`) with that program's error.
+  A server on the same machine still answers, and a program that ignores the
+  proxy variables still gets through.
 
   A listed hook does not see the machine's own proxy settings on any system, so
   where only a proxy leads out its download fails too

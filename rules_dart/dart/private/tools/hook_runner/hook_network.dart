@@ -38,3 +38,12 @@ Map<String, String> withHookProxies(
 /// Port 1 of this machine: no service of Windows listens there, so the
 /// machine itself refuses the connection, and nothing waits for an answer.
 const _refusingProxy = 'http://127.0.0.1:1';
+
+/// The last line of a failure that shows no download in Dart's words. Another
+/// program's words for one (`curl`'s, Python's) are not looked for, so the
+/// line is there for every hook that `hook_network` does not list.
+String hookDownloadHint(String package, {required bool networkAllowed}) =>
+    networkAllowed
+    ? ''
+    : 'If the hook downloads something, list "$package" in `hook_network` of '
+          'your `pub.from_lock` (or `flutter.pub`) tag.\n';
