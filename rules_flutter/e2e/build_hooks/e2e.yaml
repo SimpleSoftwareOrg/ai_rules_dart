@@ -5,7 +5,6 @@ commands:
     os: [linux]
     run: bazel test //... --test_output=errors
     min_tests_executed: 4
-  # The Android app does not build there (#1805).
   - name: the tests run the hooks on Windows
     os: [windows]
     run: bazel test //:hooks_test //nested:nested_hooks_test --test_output=errors
@@ -13,6 +12,12 @@ commands:
   - name: an empty manifest still bundles the link hook's data asset (Flutter 3.50)
     os: [linux, windows]
     run: bazel test -c opt //:empty_manifest_bundle_test --test_output=errors
+    min_tests_executed: 1
+  # With the NDK's compiler: the APK holds the hook libraries. The test opens the APK in its runfiles, which
+  # Windows makes only when told to.
+  - name: an Android app carries the hook libraries on Windows
+    os: [windows]
+    run: bazel --windows_enable_symlinks test --enable_runfiles //:app_x64_apk_test --test_output=errors
     min_tests_executed: 1
   - name: a release Linux app builds with the hook libraries
     os: [linux]
