@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
+import 'lib/kernel_text.dart' show kernelTextsOf;
 import 'lib/worker_protocol.dart' show WorkerRequest, sha256Of;
 import 'module_prebuilt.dart';
 
@@ -91,6 +92,17 @@ final class _Request {
     }
     return r;
   }
+
+  /// This request as one for a module that tests and a debug application
+  /// share.
+  _Request shared() => copy()
+    ..arguments.addAll([
+      '--track-widget-creation',
+      '--output-texts',
+      '$_module.texts',
+      '--output-env-record',
+      '$_module.env',
+    ]);
 
   _Request copy() =>
       _Request([...start], [...arguments], [...closure], {...inputs})
@@ -212,99 +224,137 @@ void main(List<String> args) {
       expect(base, matches(RegExp(r'^[0-9a-f]{64}$')));
     });
 
-    test('any change gives another key or none', () {
-      final _Request recorded = counted();
-      final String base = recorded.key!;
-      final seen = <String, String>{base: '$recorded'};
-      var keys = 0;
-      void differs(String what, _Request changed) {
-        final text = '$changed';
-        if (text == '$recorded') return;
-        final String? key = changed.key;
-        if (key == null) return;
-        keys++;
-        expect(seen.putIfAbsent(key, () => text), text, reason: what);
+    test('a module that a debug application shares has a key of its own', () {
+      final _Request shared = recorded.shared();
+      expect(shared.key, isNotNull, reason: shared.reason);
+      expect(shared.key, isNot(base));
+      final PrebuiltRequest request = shared.prebuilt!;
+      expect(request.outputs, [
+        ...recorded.prebuilt!.outputs,
+        'bin/${_hub}flutter/flutter.flutter.texts',
+        'bin/${_hub}flutter/flutter.flutter.env',
+      ]);
+      expect(request.texts, request.outputs[3]);
+      expect(request.envRecord, request.outputs[4]);
+      expect(recorded.prebuilt!.texts, isNull);
+      expect(recorded.prebuilt!.envRecord, isNull);
+      // Without one of the three it is another module.
+      final Set<String?> keys = {base, shared.key};
+      for (final (option, length) in const [
+        ('--track-widget-creation', 1),
+        ('--output-texts', 2),
+        ('--output-env-record', 2),
+      ]) {
+        final _Request less = recorded.shared();
+        final int at = less.arguments.indexOf(option);
+        less.arguments.removeRange(at, at + length);
+        expect(less.key, isNotNull, reason: less.reason);
+        expect(keys.add(less.key), isTrue, reason: option);
+        final _Request twice = recorded.shared()
+          ..arguments.addAll(shared.arguments.sublist(at, at + length));
+        expect(twice.key, isNull, reason: option);
       }
+      final _Request elsewhere = shared.replaced('k8-fastbuild', 'cfg');
+      expect(elsewhere.key, shared.key);
+    });
 
-      final lists = <String, List<String> Function(_Request)>{
-        'start': (r) => r.start,
-        'argument': (r) => r.arguments,
-        'closure': (r) => r.closure,
-      };
-      lists.forEach((name, of) {
-        for (var i = 0; i < of(recorded).length; i++) {
-          final String value = of(recorded)[i];
-          void edit(String what, void Function(List<String>) change) {
-            final _Request r = recorded.copy();
-            change(of(r));
-            differs('$name $i ($value): $what', r);
+    for (final shared in [false, true]) {
+      test('any change gives another key or none'
+          '${shared ? ', of a shared module too' : ''}', () {
+        final _Request recorded = shared ? counted().shared() : counted();
+        final String base = recorded.key!;
+        final seen = <String, String>{base: '$recorded'};
+        var keys = 0;
+        void differs(String what, _Request changed) {
+          final text = '$changed';
+          if (text == '$recorded') return;
+          final String? key = changed.key;
+          if (key == null) return;
+          keys++;
+          expect(seen.putIfAbsent(key, () => text), text, reason: what);
+        }
+
+        final lists = <String, List<String> Function(_Request)>{
+          'start': (r) => r.start,
+          'argument': (r) => r.arguments,
+          'closure': (r) => r.closure,
+        };
+        lists.forEach((name, of) {
+          for (var i = 0; i < of(recorded).length; i++) {
+            final String value = of(recorded)[i];
+            void edit(String what, void Function(List<String>) change) {
+              final _Request r = recorded.copy();
+              change(of(r));
+              differs('$name $i ($value): $what', r);
+            }
+
+            edit('dropped', (l) => l.removeAt(i));
+            edit('twice', (l) => l.insert(i, value));
+            if (i > 0) edit('moved', (l) => l.insert(i - 1, l.removeAt(i)));
+            if (i > 1 && i + 1 < of(recorded).length) {
+              edit('two moved', (l) {
+                final List<String> two = l.sublist(i - 2, i);
+                l
+                  ..removeRange(i - 2, i)
+                  ..insertAll(i, two);
+              });
+            }
+            _edits.forEach((what, f) => edit(what, (l) => l[i] = f(value)));
           }
-
-          edit('dropped', (l) => l.removeAt(i));
-          edit('twice', (l) => l.insert(i, value));
-          if (i > 0) edit('moved', (l) => l.insert(i - 1, l.removeAt(i)));
-          if (i > 1 && i + 1 < of(recorded).length) {
-            edit('two moved', (l) {
-              final List<String> two = l.sublist(i - 2, i);
-              l
-                ..removeRange(i - 2, i)
-                ..insertAll(i, two);
+        });
+        for (final MapEntry(key: path, value: digest)
+            in recorded.inputs.entries) {
+          final String text = utf8.decode(digest);
+          final compiler = text == _hex(recorded.compiler);
+          final runtime = text == _hex(recorded.runtime);
+          final bool counted =
+              !compiler && !runtime && !path.endsWith('.params');
+          final _Request without = recorded.copy()..inputs.remove(path);
+          if (!counted) {
+            expect(without.key, base, reason: path);
+            if (compiler || runtime) {
+              // By content, wherever it is.
+              without.inputs['external/elsewhere/tool'] = digest;
+              expect(without.key, base, reason: path);
+            }
+          } else {
+            differs('$path dropped', without);
+          }
+          if (counted) {
+            _edits.forEach((what, f) {
+              final _Request r = recorded.copy()..inputs.remove(path);
+              differs('$path: $what', r..inputs[f(path)] = digest);
+              // The file has the other name wherever the request names it.
+              final _Request all = recorded.copy()..inputs.remove(path);
+              all.inputs[f(path)] = digest;
+              for (var i = 0; i < all.arguments.length; i++) {
+                if (all.arguments[i] == path) all.arguments[i] = f(path);
+              }
+              differs('$path everywhere: $what', all);
             });
           }
-          _edits.forEach((what, f) => edit(what, (l) => l[i] = f(value)));
-        }
-      });
-      for (final MapEntry(key: path, value: digest)
-          in recorded.inputs.entries) {
-        final String text = utf8.decode(digest);
-        final compiler = text == _hex(recorded.compiler);
-        final runtime = text == _hex(recorded.runtime);
-        final bool counted = !compiler && !runtime && !path.endsWith('.params');
-        final _Request without = recorded.copy()..inputs.remove(path);
-        if (!counted) {
-          expect(without.key, base, reason: path);
-          if (compiler || runtime) {
-            // By content, wherever it is.
-            without.inputs['external/elsewhere/tool'] = digest;
-            expect(without.key, base, reason: path);
-          }
-        } else {
-          differs('$path dropped', without);
-        }
-        if (counted) {
-          _edits.forEach((what, f) {
-            final _Request r = recorded.copy()..inputs.remove(path);
-            differs('$path: $what', r..inputs[f(path)] = digest);
-            // The file has the other name wherever the request names it.
-            final _Request all = recorded.copy()..inputs.remove(path);
-            all.inputs[f(path)] = digest;
-            for (var i = 0; i < all.arguments.length; i++) {
-              if (all.arguments[i] == path) all.arguments[i] = f(path);
+          if (path.endsWith('.kmod.closure')) continue;
+          for (final at in [0, 1, 31, 32, 62, 63]) {
+            final other = Uint8List.fromList(digest);
+            other[at] = other[at] == 0x30 ? 0x31 : 0x30;
+            final _Request r = recorded.copy()..inputs[path] = other;
+            if (compiler || runtime) {
+              final Uint8List tool = compiler ? r.compiler : r.runtime;
+              final changed = Uint8List.fromList(tool)..[at ~/ 2] ^= 1;
+              r.inputs[path] = _utf8(_hex(changed));
+              compiler ? r.compiler = changed : r.runtime = changed;
+            } else if (!counted) {
+              continue;
             }
-            differs('$path everywhere: $what', all);
-          });
-        }
-        if (path.endsWith('.kmod.closure')) continue;
-        for (final at in [0, 1, 31, 32, 62, 63]) {
-          final other = Uint8List.fromList(digest);
-          other[at] = other[at] == 0x30 ? 0x31 : 0x30;
-          final _Request r = recorded.copy()..inputs[path] = other;
-          if (compiler || runtime) {
-            final Uint8List tool = compiler ? r.compiler : r.runtime;
-            final changed = Uint8List.fromList(tool)..[at ~/ 2] ^= 1;
-            r.inputs[path] = _utf8(_hex(changed));
-            compiler ? r.compiler = changed : r.runtime = changed;
-          } else if (!counted) {
-            continue;
+            expect(r.key, isNot(base), reason: '$path: byte $at');
+            differs('$path: byte $at', r);
           }
-          expect(r.key, isNot(base), reason: '$path: byte $at');
-          differs('$path: byte $at', r);
         }
-      }
-      // Most changes leave the shape, and those have no key. The others show
-      // that a key sees every part.
-      expect(keys, greaterThan(400));
-    });
+        // Most changes leave the shape, and those have no key. The others show
+        // that a key sees every part.
+        expect(keys, greaterThan(400));
+      });
+    }
 
     test('the parts of the key do not run into each other', () {
       final _Request moved = recorded.copy();
@@ -610,7 +660,7 @@ void main(List<String> args) {
         ),
         for (final option in [
           '--no-drop',
-          '--track-widget-creation',
+          '--embed-sources',
           '--write-closure',
           '-DK=V',
           '--enable-experiment=x',
@@ -664,11 +714,15 @@ void main(List<String> args) {
       key: 'a' * 64,
       root: 'bazel-out/c',
       outputs: ['bin/m', 'bin/z.txt'],
+      envRecord: null,
+      texts: null,
     );
     final PrebuiltRequest other = (
       key: 'b' * 64,
       root: 'bazel-out/c',
       outputs: ['bin/n'],
+      envRecord: null,
+      texts: null,
     );
     final files = <String, Uint8List>{
       'bin/m/0.dill': _utf8('same'),
@@ -709,6 +763,93 @@ void main(List<String> args) {
       expect(there(), isEmpty);
       expect(extract(), isTrue);
       expect(there(), written);
+    });
+
+    test('has the record of the environment without the configuration', () {
+      PrebuiltRequest record(String root) => (
+        key: request.key,
+        root: root,
+        outputs: ['bin/m.env', 'bin/m.txt'],
+        envRecord: 'bin/m.env',
+        texts: null,
+      );
+      String text(String root) => jsonEncode({
+        'read': {'PATH': 'not $root/bin'},
+        'uses': {'$root/bin/dep.koutline': <String>[]},
+        'unused': ['$root/bin/dep.koutline/index.json', 'lib/a.dart'],
+      });
+      final PrebuiltRequest filled = record('bazel-out/one');
+      Uint8List? packed(String name, String content) =>
+          packedOutput(filled, name, _utf8(content));
+      final String own = text('bazel-out/one');
+      final Uint8List held = packed('bin/m.env', own)!;
+      expect(utf8.decode(held), contains('"bazel-out/CFG/bin/dep.koutline"'));
+      expect(utf8.decode(held), contains('not bazel-out/one/bin'));
+      // Any other output is held as it is, and a record that names the
+      // directory a pack puts there cannot be held.
+      expect(packed('bin/m.txt', own), _utf8(own));
+      expect(packed('bin/m.env', '["bazel-out/CFG/bin/x"]'), isNull);
+
+      write({'bin/m.env': held, 'bin/m.txt': _utf8('"bazel-out/CFG/"')});
+      expect(extract(record('bazel-out/other')), isTrue);
+      final String there = File('${tmp.path}/bazel-out/other/bin/m.env')
+          .readAsStringSync();
+      expect(jsonDecode(there), {
+        'read': {'PATH': 'not bazel-out/one/bin'},
+        'uses': {'bazel-out/other/bin/dep.koutline': <Object>[]},
+        'unused': ['bazel-out/other/bin/dep.koutline/index.json', 'lib/a.dart'],
+      });
+      expect(
+        File('${tmp.path}/bazel-out/other/bin/m.txt').readAsStringSync(),
+        '"bazel-out/CFG/"',
+      );
+    });
+
+    test('has the names of the source texts, and takes the text from the '
+        'sources', () {
+      final PrebuiltRequest texts = (
+        key: request.key,
+        root: request.root,
+        outputs: ['bin/m.texts'],
+        envRecord: null,
+        texts: 'bin/m.texts',
+      );
+      final Directory before = Directory.current;
+      Directory.current = tmp;
+      addTearDown(() => Directory.current = before);
+      // In the order of the compile, not of the names.
+      put('lib/b.dart', 'int b = 1; // ☃');
+      put('lib/a b.dart', 'int a = 1;');
+      Uint8List of(Map<String, String> content) => kernelTextsOf({
+        for (final MapEntry(:key, :value) in content.entries)
+          Uri.parse('org-dartlang-app:///$key'): _utf8(value),
+      });
+      final Uint8List whole = of({
+        'lib/b.dart': 'int b = 1; // ☃',
+        'lib/a%20b.dart': 'int a = 1;',
+      });
+      final Uint8List held = packedOutput(texts, 'bin/m.texts', whole)!;
+      expect(held, of({'lib/b.dart': '', 'lib/a%20b.dart': ''}));
+      write({'bin/m.texts': held});
+      expect(extract(texts), isTrue);
+      expect(
+        File('${tmp.path}/bazel-out/c/bin/m.texts').readAsBytesSync(),
+        whole,
+      );
+      // Not held: another text than the file has, and a file that is not there.
+      for (final other in [
+        {'lib/b.dart': 'int b = 2;'},
+        {'lib/c.dart': 'int c = 1;'},
+      ]) {
+        expect(packedOutput(texts, 'bin/m.texts', of(other)), isNull);
+      }
+      // A source that cannot be read fails the request: nothing is written.
+      File('lib/b.dart').deleteSync();
+      expect(() => extract(texts), throwsA(isA<FileSystemException>()));
+      expect(
+        File('${tmp.path}/bazel-out/c/bin/m.texts').readAsBytesSync(),
+        whole,
+      );
     });
 
     test('has the same bytes in any order, and equal files once', () {

@@ -209,6 +209,7 @@ dart_test(
 dart_binary(
     name = "module_pack_merge",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "module_env.dart",
         "module_prebuilt.dart",
@@ -222,6 +223,7 @@ dart_test(
     name = "module_pack_merge_test",
     size = "small",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "module_env.dart",
         "module_pack_merge.dart",
@@ -236,6 +238,7 @@ dart_test(
     name = "module_prebuilt_test",
     size = "small",
     srcs = [
+        "lib/kernel_text.dart",
         "lib/worker_protocol.dart",
         "module_env.dart",
         "module_prebuilt.dart",

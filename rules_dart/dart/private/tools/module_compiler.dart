@@ -1943,14 +1943,20 @@ class Compiler {
         '${prebuilt.root}/$output',
       );
       for (final MapEntry(key: name, value: bytes) in below.entries) {
-        final String content = latin1.decode(bytes);
+        final path = name.isEmpty ? output : '$output/$name';
+        final Uint8List? packed = packedOutput(prebuilt, path, bytes);
+        if (packed == null) {
+          log.writeln('$_tool: no pack: $output is not made of the inputs');
+          return 1;
+        }
+        final String content = latin1.decode(packed);
         if (here.any(content.contains)) {
           log.writeln(
             '$_tool: no pack: $output names its directory or configuration',
           );
           return 1;
         }
-        files[name.isEmpty ? output : '$output/$name'] = bytes;
+        files[path] = packed;
       }
     }
     writePrebuiltPack(request.packOutput!, {prebuilt.key: files});

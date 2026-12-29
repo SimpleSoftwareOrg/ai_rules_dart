@@ -14040,6 +14040,7 @@ class A {
       String name, {
       String config = 'k8-fastbuild',
       List<String> deps = const [],
+      bool shared = false,
     }) {
       final out = '${bin(config)}/$name';
       final List<String> records = [
@@ -14059,16 +14060,24 @@ class A {
           if (entity is File) _relative(entity, '$name/lib'),
       ]..sort();
       return [
-        '--target', 'vm',
-        '--dart-sdk-summary', 'platform.dill',
-        '--packages-file', '$out.package_config.json',
+        '--target',
+        'vm',
+        '--dart-sdk-summary',
+        'platform.dill',
+        '--packages-file',
+        '$out.package_config.json',
         for (final String record in records) ...['--record', record],
-        '--multi-root', '.',
-        '--multi-root-scheme', 'org-dartlang-root',
+        '--multi-root',
+        '.',
+        '--multi-root-scheme',
+        'org-dartlang-root',
         '--check-env-keys',
-        '--target-label', '//$name',
-        '--closure-file', '$out.closure',
-        '--closure-root', bin(config),
+        '--target-label',
+        '//$name',
+        '--closure-file',
+        '$out.closure',
+        '--closure-root',
+        bin(config),
         for (final String file in files)
           if (file != 'a_part.dart') ...['--source', 'package:$name/$file'],
         for (final String file in files) ...[
@@ -14077,10 +14086,19 @@ class A {
           '--own-source-file',
           '$name/lib/$file',
         ],
-        '--output', '$out.kmod',
-        '--output-outline', '$out.koutline',
-        '--excluded-output', '$out.excluded',
-        '--unused-inputs-list', '$out.unused', //
+        '--output',
+        '$out.kmod',
+        '--output-outline',
+        '$out.koutline',
+        '--excluded-output',
+        '$out.excluded',
+        '--unused-inputs-list',
+        '$out.unused',
+        if (shared) ...[
+          '--track-widget-creation',
+          '--output-texts', '$out.texts',
+          '--output-env-record', '$out.env', //
+        ],
       ];
     }
 
@@ -14142,6 +14160,9 @@ class A {
           for (final MapEntry(:key, :value) in _tree('$out.$dir').entries)
             '$dir/$key': value,
         'excluded': _read('$out.excluded'),
+        for (final file in ['texts', 'env'])
+          if (File('${_ws.path}/$out.$file').existsSync())
+            file: _read('$out.$file'),
       };
     }
 
@@ -14150,14 +14171,18 @@ class A {
 
     /// Compiles `dep`, fills `pk.pack` from `pk` and returns what a compile
     /// of `pk` without the pack writes.
-    Future<Map<String, List<int>>> fill([List<String> started = flags]) async {
+    /// With [shared], `pk` is a module that a debug application shares.
+    Future<Map<String, List<int>>> fill({
+      List<String> started = flags,
+      bool shared = false,
+    }) async {
       await compile(worker, args('dep'));
       final _Worker plain = await _Worker.start(flags: started);
-      await compile(plain, args('pk', deps: ['dep']));
+      await compile(plain, args('pk', deps: ['dep'], shared: shared));
       await plain.close();
       final Map<String, List<int>> compiled = outputs('pk');
       await compile(worker, [
-        ...args('pk', deps: ['dep']),
+        ...args('pk', deps: ['dep'], shared: shared),
         '--pack-output',
         'pk.pack',
       ]);
@@ -14165,11 +14190,12 @@ class A {
       return compiled;
     }
 
-    List<String> look({String config = 'k8-fastbuild'}) => [
-      ...args('pk', config: config, deps: ['dep']),
-      '--prebuilt-module',
-      'pk.pack',
-    ];
+    List<String> look({String config = 'k8-fastbuild', bool shared = false}) =>
+        [
+          ...args('pk', config: config, deps: ['dep'], shared: shared),
+          '--prebuilt-module',
+          'pk.pack',
+        ];
 
     /// Sends [request] and expects it to succeed, and to hit or to miss.
     Future<String> looks(List<String> request, {required bool hit}) async {
@@ -14196,43 +14222,82 @@ class A {
 
     tearDown(() => worker.close());
 
-    test('gives a hit the bytes of a compile, in another directory and '
-        'configuration', () async {
-      final Map<String, List<int>> compiled = await fill();
-      expect(
-        compiled.keys,
-        containsAll(['kmod/index.json', 'koutline/sources/pk/lib/web.dart']),
+    for (final shared in [false, true]) {
+      test(
+        'gives a hit the bytes of a compile, in another directory and '
+        'configuration${shared ? ', with what an application needs' : ''}',
+        () async {
+          final Map<String, List<int>> compiled = await fill(shared: shared);
+          expect(compiled.containsKey('texts'), shared);
+          expect(compiled.containsKey('env'), shared);
+          expect(
+            compiled.keys,
+            containsAll([
+              'kmod/index.json',
+              'koutline/sources/pk/lib/web.dart',
+            ]),
+          );
+          await worker.close();
+          final Directory filled = _ws;
+          final Directory other = Directory.systemTemp.createTempSync('other_');
+          addTearDown(() => filled.deleteSync(recursive: true));
+          writePackages(other);
+          _ws = other;
+          File('${filled.path}/pk.pack').copySync('${other.path}/pk.pack');
+          worker = await _Worker.start(flags: flags);
+          const config = 'k8-opt';
+          await compile(worker, args('dep', config: config));
+          // Nothing old stays.
+          _write('${bin(config)}/pk.kmod/k9.bin', 'old');
+          _write('${bin(config)}/pk.koutline/sources/old.dart', 'old');
+          await looks(look(config: config, shared: shared), hit: true);
+          final Map<String, List<int>> taken = outputs('pk', config: config);
+          if (shared) {
+            // The record names dependencies by their path.
+            final String own = utf8.decode(compiled['env']!);
+            expect(own, contains('"bazel-out/k8-fastbuild/bin/dep.koutline"'));
+            compiled['env'] = utf8.encode(
+              own.replaceAll('k8-fastbuild', config),
+            );
+            // The sources are no part of the pack.
+            final String pack = latin1.decode(_read('pk.pack'));
+            expect(pack, contains('org-dartlang-root:///pk/lib/a_part.dart'));
+            expect(pack, isNot(contains('int part() => 2;')));
+          }
+          expect(taken, compiled);
+          expect(_read('${bin(config)}/pk.unused'), isEmpty);
+          expect(
+            _text('${bin(config)}/pk.package_config.json'),
+            contains('"name": "dep"'),
+          );
+        },
       );
-      await worker.close();
-      final Directory filled = _ws;
-      final Directory other = Directory.systemTemp.createTempSync('other_');
-      addTearDown(() => filled.deleteSync(recursive: true));
-      writePackages(other);
-      _ws = other;
-      File('${filled.path}/pk.pack').copySync('${other.path}/pk.pack');
-      worker = await _Worker.start(flags: flags);
-      const config = 'k8-opt';
-      await compile(worker, args('dep', config: config));
-      // Nothing old stays.
-      _write('${bin(config)}/pk.kmod/k9.bin', 'old');
-      _write('${bin(config)}/pk.koutline/sources/old.dart', 'old');
-      await looks(look(config: config), hit: true);
-      expect(outputs('pk', config: config), compiled);
-      expect(_read('${bin(config)}/pk.unused'), isEmpty);
-      expect(
-        _text('${bin(config)}/pk.package_config.json'),
-        contains('"name": "dep"'),
-      );
-    });
+    }
 
     test('fills the pack with the bundles the worker writes', () async {
       const unbundled = [...flags, '--bundle-min-kernels=0'];
       await worker.close();
       worker = await _Worker.start(flags: unbundled);
-      final Map<String, List<int>> compiled = await fill(unbundled);
+      final Map<String, List<int>> compiled = await fill(started: unbundled);
       expect(compiled.keys, isNot(contains('kmod/k0.bin')));
       await looks(look(), hit: true);
       expect(outputs('pk'), compiled);
+    });
+
+    test('does not take a module for a test alone in place of a shared one, '
+        'nor the other way round', () async {
+      for (final shared in [true, false]) {
+        final Map<String, List<int>> compiled = await fill(shared: shared);
+        await looks(look(shared: !shared), hit: false);
+        await looks(look(shared: shared), hit: true);
+        expect(
+          {...outputs('pk')}..removeWhere((k, _) => !compiled.containsKey(k)),
+          compiled,
+        );
+        for (final file in ['texts', 'env']) {
+          File('${_ws.path}/${bin('k8-fastbuild')}/pk.$file').deleteSync();
+        }
+      }
     });
 
     test('leaves the worker able to compile what comes next', () async {

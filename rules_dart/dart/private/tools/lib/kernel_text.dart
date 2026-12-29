@@ -15,7 +15,11 @@ const _magic = 0x52445431; // "RDT1"
 const int _componentTag = 0x90ABCDEF;
 
 /// Writes [texts], the text of each file URI of a module, to [path].
-void writeKernelTexts(String path, Map<Uri, Uint8List> texts) {
+void writeKernelTexts(String path, Map<Uri, Uint8List> texts) =>
+    File(path).writeAsBytesSync(kernelTextsOf(texts));
+
+/// The bytes [writeKernelTexts] writes for [texts].
+Uint8List kernelTextsOf(Map<Uri, Uint8List> texts) {
   final out = BytesBuilder(copy: false);
   void u32(int v) => out.add(Uint8List(4)..buffer.asByteData().setUint32(0, v));
   u32(_magic);
@@ -27,7 +31,7 @@ void writeKernelTexts(String path, Map<Uri, Uint8List> texts) {
     u32(text.length);
     out.add(text);
   });
-  File(path).writeAsBytesSync(out.takeBytes());
+  return out.takeBytes();
 }
 
 /// The texts in the file [bytes] that [writeKernelTexts] wrote, by URI.
