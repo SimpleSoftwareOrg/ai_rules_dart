@@ -85,7 +85,7 @@ commands:
       non_zero: true
       output_contains:
         - "target '//hidden:hidden' is not visible from"
-        - "target '//says:_wrong_visibility_module_deps'"
+        - "target '//says:wrong_visibility.module_deps'"
   - name: an import of a package that the test does not depend on itself is still found
     run: bazel build //says:undeclared
     expect:

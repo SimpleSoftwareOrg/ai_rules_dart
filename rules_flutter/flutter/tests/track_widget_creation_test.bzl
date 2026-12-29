@@ -104,6 +104,22 @@ _group_plain_test = analysistest.make(_group_reads_inputs_impl)
 _group_dbg_test = analysistest.make(_group_reads_inputs_impl, config_settings = {"//command_line_option:compilation_mode": "dbg"})
 _group_opt_test = analysistest.make(_group_reads_inputs_impl, config_settings = {"//command_line_option:compilation_mode": "opt"})
 
+def _symbolic_impl(name, visibility, **kwargs):
+    # `None`: without it `flutter_test` looks for a dart_test.yaml with a glob, which Bazel refuses here.
+    flutter_test(name = name, visibility = visibility, dart_test_yaml_file = None, **kwargs)
+
+# A test in a symbolic macro: Bazel makes a `select()` of every list, and refuses a target whose name does not start
+# with the macro's.
+_symbolic = macro(
+    implementation = _symbolic_impl,
+    attrs = {
+        "deps": attr.label_list(),
+        "main": attr.label(configurable = False),
+        "package_name": attr.string(configurable = False),
+        "tags": attr.string_list(configurable = False),
+    },
+)
+
 def track_widget_creation_test_suite(name):
     """The tests of `flutter_test(track_widget_creation)`.
 
@@ -124,23 +140,26 @@ def track_widget_creation_test_suite(name):
     ]
     configured = deps[:1] + select({"//conditions:default": deps[1:]})
 
-    # What a test says, its `deps`, and the edge its modules compile on with the flag off and on.
-    for says, tracked, test_deps, off, on in [
-        ("module_deps", True, deps, "module_deps", "module_deps"),
-        ("untracked_module_deps", False, deps, "untracked_module_deps", "untracked_module_deps"),
-        ("nothing", None, deps, "untracked_module_deps", "module_deps"),
-        ("nothing_select", None, configured, "untracked_module_deps", "module_deps"),
-        ("true_select", True, configured, "module_deps", "module_deps"),
-        ("false_select", False, configured, "untracked_module_deps", "untracked_module_deps"),
+    silent = ("untracked_module_deps", "module_deps")
+
+    # What a test says, how it is declared, and the edge its modules compile on with the flag off and on.
+    for says, declare, attrs, (off, on) in [
+        ("module_deps", flutter_test, dict(deps = deps, track_widget_creation = True), ("module_deps", "module_deps")),
+        ("untracked_module_deps", flutter_test, dict(deps = deps, track_widget_creation = False), ("untracked_module_deps", "untracked_module_deps")),
+        ("nothing", flutter_test, dict(deps = deps), silent),
+        ("nothing_select", flutter_test, dict(deps = configured), silent),
+        ("nothing_not_testonly", flutter_test, dict(deps = configured, testonly = False), silent),
+        ("nothing_symbolic", _symbolic, dict(deps = deps), silent),
+        ("true_select", flutter_test, dict(deps = configured, track_widget_creation = True), ("module_deps", "module_deps")),
+        ("false_select", flutter_test, dict(deps = configured, track_widget_creation = False), ("untracked_module_deps", "untracked_module_deps")),
     ]:
         subject = "%s_%s_subject" % (name, says)
-        flutter_test(
+        declare(
             name = subject,
             main = main_file,
             package_name = "track_widget_creation_subject",
             tags = ["manual", "no-dart-analyze", "no-dart-format"],
-            track_widget_creation = tracked,
-            deps = test_deps,
+            **attrs
         )
         for flag, test, edge in [("off", _one_edge_off_test, off), ("on", _one_edge_on_test, on)]:
             test(

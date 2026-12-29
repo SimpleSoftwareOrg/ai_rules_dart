@@ -249,13 +249,14 @@ def flutter_test(name, **kwargs):
         if dart_test_yaml_file:
             rule_kwargs["dart_test_yaml_file"] = dart_test_yaml_file
 
-    # A test that follows the flag has its `deps` in a `select()` on it, and theirs may be one already.
+    # A test that follows the flag has its `deps` in a `select()` on it, and theirs may be one already: always so in a
+    # symbolic macro, where a target's name has to start with the name the macro was given.
     edge = None
     if type(kwargs.get("deps")) == "select" and kwargs.get("track_widget_creation") == None:
-        edge = [":_%s_module_deps" % name]
+        edge = [":%s.module_deps" % name]
         _flutter_test_deps(
-            name = "_%s_module_deps" % name,
-            testonly = True,
+            name = name + ".module_deps",
+            testonly = True if kwargs.get("testonly") == None else kwargs["testonly"],
             tags = ["manual"],
             target_compatible_with = kwargs.get("target_compatible_with"),
             visibility = ["//visibility:private"],
