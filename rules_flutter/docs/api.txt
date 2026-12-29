@@ -1216,6 +1216,7 @@ flag @rules_flutter//flutter:fastbuild_mode string_flag default=""
 flag @rules_flutter//flutter:flutter_test_part bool_flag default=True
 flag @rules_flutter//flutter:profile bool_flag default=False
 flag @rules_flutter//flutter:share_flavour_modules bool_flag default=True
+flag @rules_flutter//flutter:share_platform_modules bool_flag default=True
 flag @rules_flutter//flutter:swiftpm_swift_version_check string_flag default="warn"
 flag @rules_flutter//flutter:test_assets label_flag default="//flutter/private:no_test_assets"
 flag @rules_flutter//flutter:test_snapshot bool_flag default=True

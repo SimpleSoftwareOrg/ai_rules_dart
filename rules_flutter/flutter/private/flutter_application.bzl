@@ -30,6 +30,7 @@ load("//flutter/private:flutter_defines_files.bzl", "DART_DEFINES_DOC", "SHARE_F
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect", "flutter_infos_of")
 load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect")
 load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_check_for", "layering_toolchains")
+load("//flutter/private:module_branches.bzl", "check_module_branches", "module_branches_aspect")
 load("//flutter/private:validation.bzl", "resolve_deprecated_attr")
 
 visibility(["//flutter/..."])
@@ -586,6 +587,8 @@ def _flutter_application_impl(ctx):
 
     mode = flutter_build_mode(ctx)
     is_debug = mode == "debug"
+    if is_debug:
+        check_module_branches(ctx)
 
     # Profile strips like release, as `flutter build --profile` does: the
     # profiler names Dart code from the snapshot, not from native symbols.
@@ -822,7 +825,7 @@ _APPLICATION_COMMON_ATTRS = dicts.add(
         "deps": attr.label_list(
             doc = FLUTTER_DEPS_DOC,
             providers = [DartInfo],
-            aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
+            aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect, module_branches_aspect],
             cfg = app_deps_transition,
         ),
         # Configured like `module_deps`, so the app and its modules read one defines file.
@@ -888,7 +891,7 @@ _flutter_application_rule = rule(
                   "the modules up), and, for an Apple platform, with the host platform, so an app's iOS and " +
                   "macOS builds share modules.",
             providers = [DartInfo],
-            aspects = [flutter_app_kernel_module_aspect],
+            aspects = [flutter_app_kernel_module_aspect, module_branches_aspect],
             cfg = app_modules_transition,
         ),
         "aot_kernel": attr.label(
