@@ -184,7 +184,8 @@ selects.config_setting_group(
 )
 
 # What a build is, for `flutter_dev`, which builds this before the app and reads it. A build and not
-# `bazel cquery`, which takes the `test` lines of `.bazelrc` too.
+# `bazel cquery`, which takes the `test` lines of `.bazelrc` too. Not `manual`: with
+# `build --build_tag_filters=-manual` Bazel would leave it out.
 write_file(
     name = "session_mode",
     out = "session_mode.txt",
@@ -195,7 +196,6 @@ write_file(
         ":iphone": ["iphone"],
         "//conditions:default": [""],
     }),
-    tags = ["manual"],
 )
 
 # Profile mode: `-c opt` with `--@rules_flutter//flutter:profile`. Selects the

@@ -109,11 +109,12 @@ class Bazel {
     ];
     // A mode of the user's own: `--bazel-arg=--compilation_mode=dbg`, to debug native code.
     if (extraArgs.any(RegExp('^(-c|--compilation_mode)').hasMatch)) return abi;
-    // A release is remembered while the arguments, `.bazelrc` and this tool are the same: to ask
-    // without `-c` before each session would throw the analysis away twice. Stale, it only costs a
-    // `-c dbg` that is not needed.
-    final mark = File('$scratch/plain_build_is_release');
-    final String key = jsonEncode(<String>[
+    // An answer that asks for `-c dbg` is remembered while the arguments, the kind of device,
+    // `.bazelrc` and this tool are the same: to ask without `-c` before each session would throw the
+    // analysis away twice. Stale, it only costs a `-c dbg` that is not needed.
+    final mark = File('$scratch/needs_dbg');
+    final String key = jsonEncode(<Object>[
+      mayBeIphone,
       ...abi,
       ...extraArgs,
       for (final f in <File>[
@@ -122,18 +123,25 @@ class Bazel {
       ])
         if (f.existsSync()) '${f.lastModifiedSync()}',
     ]);
-    final bool known =
-        mark.existsSync() &&
-        utf8.decode(mark.readAsBytesSync(), allowMalformed: true) == key;
-    final List<String> words = known
-        ? const <String>['release']
-        : await _sessionMode(abi);
-    if (words.contains('release')) mark.writeAsStringSync(key);
-    final String? reason = !words.contains('debug')
-        ? 'here a build without -c is no debug build'
-        : mayBeIphone && words.contains('iphone')
-        ? '.bazelrc or a --bazel-arg asks for a real iPhone'
-        : null;
+    final List<String> known = mark.existsSync()
+        ? utf8.decode(mark.readAsBytesSync(), allowMalformed: true).split('\n')
+        : const <String>[];
+    final String? reason;
+    if (known.length == 2 && known.first == key) {
+      reason = known.last;
+    } else {
+      final List<String> words = await _sessionMode(abi);
+      reason = words.isEmpty
+          ? 'Bazel left out $modeTarget, which says what a build without -c is'
+          : !words.contains('debug')
+          ? 'here a build without -c is no debug build'
+          : mayBeIphone && words.contains('iphone')
+          ? '.bazelrc or a --bazel-arg asks for a real iPhone'
+          : null;
+      if (reason != null && words.isNotEmpty) {
+        mark.writeAsStringSync('$key\n$reason');
+      }
+    }
     if (reason == null) return abi;
     stderr.writeln('flutter_dev: builds with -c dbg: $reason.');
     return <String>['-c', 'dbg', ...abi];

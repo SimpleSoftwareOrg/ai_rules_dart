@@ -141,8 +141,8 @@ plain build does not do:
 - it is for a real iPhone (`--ios_multi_cpus=arm64`), and `-d` names no other kind of device.
 
 It comes after your `--bazel-arg`s, so a `--config` with `-c opt` in it still gives a debug session. A `-c` of your own
-in `--bazel-arg` wins. The tool remembers that a plain build is a release until your `--bazel-arg`s or `.bazelrc` change.
-After a change in a file that `.bazelrc` imports, delete `.dart_tool/flutter_dev/plain_build_is_release`.
+in `--bazel-arg` wins. The tool remembers that a session needs `-c dbg` until your `--bazel-arg`s, `.bazelrc` or
+the kind of device change. After a change in a file that `.bazelrc` imports, delete `.dart_tool/flutter_dev/needs_dbg`.
 
 When the app is no debug build after all, for example an Android app with `variant = "release"`, the tool warns that
 hot reload does not work.

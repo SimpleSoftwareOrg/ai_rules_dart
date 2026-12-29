@@ -1013,12 +1013,36 @@ esac
         everyElement(''),
       );
       expect((await session()).builds, <String>['-c dbg']);
-      // Only a release is remembered, not this and not an answer that says nothing.
-      expect((await session()).asked, hasLength(1));
-      mode('');
-      expect((await session()).builds, <String>['-c dbg']);
-      expect((await session()).asked, hasLength(1));
     });
+
+    test('remembers the iPhone, for its arguments and not for another '
+        'device', () async {
+      mode('debug\niphone\n');
+      expect((await session()).asked, hasLength(1));
+      final _Session same = await session();
+      expect(same.asked, isEmpty);
+      expect(same.builds, <String>['-c dbg']);
+      mode('debug\n\n');
+      const simulator = '--ios_multi_cpus=sim_arm64';
+      final _Session sim = await session(<String>['--bazel-arg=$simulator']);
+      expect(sim.asked, <String>[simulator]);
+      expect(sim.builds, everyElement(simulator));
+      final _Session desktop = await session(<String>['-d', 'linux']);
+      expect(desktop.asked, hasLength(1));
+      expect(desktop.builds, everyElement(''));
+    });
+
+    test(
+      'says -c dbg when Bazel leaves the question out, and asks again',
+      () async {
+        mode('');
+        for (var i = 0; i < 2; i++) {
+          final _Session s = await session();
+          expect(s.asked, hasLength(1));
+          expect(s.builds, everyElement('-c dbg'));
+        }
+      },
+    );
 
     test('takes the mode of --bazel-arg, and asks nothing for it or for a '
         'release', () async {
