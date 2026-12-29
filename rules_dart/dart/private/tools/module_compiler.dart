@@ -208,7 +208,10 @@ const _outlineDill = 'outline.dill';
 typedef _Undeclared = ({String reason, String file});
 
 class Request {
-  Request(List<String> args) : arguments = List.unmodifiable(args) {
+  /// The compile [args] describe. [declared] holds the inputs a worker's
+  /// request names, and is empty for one compile in its own process.
+  Request(List<String> args, {Map<String, Uint8List> declared = const {}})
+    : arguments = List.unmodifiable(args) {
     String value(int i) => i < args.length
         ? args[i]
         : throw FormatException('${args[i - 1]} needs a value.');
@@ -335,17 +338,25 @@ class Request {
           }
       }
     }
-    if (closureRoots.isNotEmpty || inputModules.any((m) => m.startsWith('='))) {
-      for (var j = 0; j < inputModules.length; j++) {
-        final String mod = inputModules[j];
-        if (!mod.startsWith('=')) continue;
-        inputModules[j] = _resolveClosureMod(
-          mod,
-          closureRoots,
-          output,
-          inputModulesFile,
-        );
-      }
+    if (inputModules.any((m) => m.startsWith('='))) {
+      final names = ClosureNames(
+        [
+          if (closureRoots.isNotEmpty)
+            ...closureRoots.map(posixPath)
+          else if (_binRootOf(output) ?? _binRootOf(inputModulesFile)
+              case final root?)
+            root,
+        ],
+        declared: declared,
+        file: inputModulesFile,
+      );
+      final dirs = <String>[
+        for (final mod in inputModules)
+          if (mod.startsWith('=')) ...names.directoriesOf(mod) else mod,
+      ];
+      inputModules
+        ..clear()
+        ..addAll(dirs);
     }
     if (platform == null || packages == null || output == null) {
       throw const FormatException(
@@ -423,66 +434,6 @@ class Request {
       }
     }
     defines = {...fromFiles, ...defines};
-  }
-
-  static String _resolveClosureMod(
-    String mod,
-    List<String> closureRoots,
-    String? output,
-    String? closureFile,
-  ) {
-    final String spec = mod.substring(1);
-    final List<String> roots;
-    if (closureRoots.isNotEmpty) {
-      roots = closureRoots;
-    } else {
-      final String? fallback = _binRootOf(output) ?? _binRootOf(closureFile);
-      if (fallback == null) {
-        throw FormatException(
-          'Relative --input-kmod "$mod" in --closure-file requires --closure-root.',
-        );
-      }
-      roots = [fallback];
-    }
-    final int firstBar = spec.indexOf('|');
-    if (firstBar >= 0) {
-      final int secondBar = spec.indexOf('|', firstBar + 1);
-      if (secondBar > firstBar) {
-        final String st = spec.substring(0, firstBar);
-        final String kind = spec.substring(firstBar + 1, secondBar);
-        final String rel = spec.substring(secondBar + 1);
-        var hasCfg = false;
-        String? firstBazelCfg;
-        for (final root in roots) {
-          final String normRoot = posixPath(root);
-          final List<String> parts = normRoot.split('/');
-          if (parts.length == 3 && parts[0] == 'bazel-out') {
-            final String outCfg = parts[1];
-            if (outCfg == 'cfg') {
-              hasCfg = true;
-              continue;
-            }
-            final int stIdx = outCfg.indexOf('-ST-');
-            final String rootBase = stIdx >= 0
-                ? outCfg.substring(0, stIdx)
-                : outCfg;
-            final String rootSt = stIdx >= 0 ? outCfg.substring(stIdx) : '';
-            if (rootSt == st && parts[2] == kind) {
-              return 'bazel-out/$outCfg/$kind/$rel';
-            }
-            firstBazelCfg ??= rootBase;
-          }
-        }
-        if (hasCfg) return 'bazel-out/cfg/$kind/$rel';
-        if (firstBazelCfg != null) {
-          return 'bazel-out/$firstBazelCfg$st/$kind/$rel';
-        }
-        final String root = roots.first;
-        return root.isEmpty ? rel : '$root/$rel';
-      }
-    }
-    final String root = roots.first;
-    return root.isEmpty ? spec : '$root/$spec';
   }
 
   static String? _binRootOf(String? path) {
@@ -1521,6 +1472,14 @@ class Compiler {
     final path = '$dir/index.json';
     final Uint8List? digest = digests[path];
     if (digest == null) {
+      // A mapped path exists in the sandbox of the request alone, and the
+      // request lists its inputs under the paths they have outside of it.
+      if (digests.isNotEmpty && !path.startsWith('bazel-out/cfg/')) {
+        // What lies there is of another build, if anything does.
+        throw FormatException(
+          '--input-kmod: $path is no input of the request.',
+        );
+      }
       final file = File(path);
       if (!file.existsSync()) return (index: null, key: '');
       final String text = file.readAsStringSync();
@@ -1755,7 +1714,7 @@ class Compiler {
       }
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
-      final request = Request(args);
+      final request = _requestOf(args, digests);
       if (_requests > 0 && request.checkDummyParentsForTest) {
         final String? leaked = _leakedDummyState();
         if (leaked != null) {
@@ -2225,7 +2184,7 @@ class Compiler {
     final int code = await Compiler(
       timing: false,
       keepModuleMinSources: keepModuleMinSources,
-    )._attempt(Request(args), digests, log);
+    )._attempt(_requestOf(args, digests), digests, log);
     if (code != 0) {
       return '$_tool: --verify-dep-edit: the compile from scratch of '
           '${request.output} failed (exit $code) where the seeded one '
@@ -2267,6 +2226,39 @@ class Compiler {
           in directory.listSync(recursive: true).whereType<File>())
         posixPath(file.path.substring(path.length + 1)): file.readAsBytesSync(),
     };
+  }
+
+  /// The request [args] describe, with a library that its closure holds in two
+  /// compilation modes once. Throws where the two differ: a program holds one.
+  Request _requestOf(List<String> args, Map<String, Uint8List> digests) {
+    final request = Request(args, declared: digests);
+    final Map<String, String> twins = twinModules(request.inputModules);
+    bool same(String a, String b) => switch ((digests[a], digests[b])) {
+      (final Uint8List x?, final Uint8List y?) => _sameObjects(x, y),
+      _ =>
+        File(a).existsSync() == File(b).existsSync() &&
+            (!File(a).existsSync() ||
+                _sameObjects(
+                  File(a).readAsBytesSync(),
+                  File(b).readAsBytesSync(),
+                )),
+    };
+    twins.forEach((dir, other) {
+      if (same('$dir/index.json', '$other/index.json') &&
+          same('$dir/$_outlineDill', '$other/$_outlineDill')) {
+        return;
+      }
+      throw FormatException(
+        '${request.label}: its dependencies hold two different builds of one '
+        'library:\n  $other\n  $dir\n'
+        'A transition builds it in another compilation mode, and what it '
+        'declares is not the same there. A program can hold only one: take the '
+        'transition off one of the two ways to it, or build everything in one '
+        'mode with `-c`.',
+      );
+    });
+    if (twins.isNotEmpty) request.inputModules.removeWhere(twins.containsKey);
+    return request;
   }
 
   List<int> _digest(String path, Map<String, Uint8List> digests) =>

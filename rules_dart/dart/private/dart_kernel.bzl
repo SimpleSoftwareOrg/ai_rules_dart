@@ -1021,6 +1021,39 @@ def publish_outline(ctx, raw, published):
         progress_message = "Publishing Dart outline %s" % published.short_path,
     )
 
+def _config_of(root):
+    """The first part of an output folder's configuration: `k8-opt` for `bazel-out/k8-opt-ST-1234/bin`."""
+    parts = root.split("/")
+    return parts[1].partition("-ST-")[0] if len(parts) == 3 and parts[0] == "bazel-out" else root
+
+def closure_config(dep_kernels, own = None):
+    """The first part of the configuration that a module and its closure's outlines lie in.
+
+    A closure file names an outline without it (`write_closure_file`), and the module compiler puts the module's own
+    back: with another one below, which a transition to another compilation mode makes, it would read another build's.
+
+    Args:
+      dep_kernels: The `DartKernelInfo` of each direct dependency.
+      own: The root path of the module's own outputs, or None for a facade, which has none.
+
+    Returns:
+      It, `""` when there are several, or None for a facade over nothing.
+    """
+    config = _config_of(own) if own != None else None
+    for k in dep_kernels:
+        below = getattr(k, "closure_config", None)
+        if below == None:
+            koutline = getattr(k, "koutline", None)
+            if koutline == None:
+                continue
+            below = _config_of(_root_path(koutline))
+        if config != None and below != config:
+            return ""
+
+        # The string of the dependency, so that a closure holds one.
+        config = below
+    return config
+
 def dep_library_digests(dep_kernels):
     """The `DartKernelInfo.library_digests` of each of `dep_kernels` that has them.
 
@@ -1362,7 +1395,7 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
     supports_closure_file = getattr(tools, "closure_file", True) and (
         exec_tc == None or getattr(exec_tc, "module_compiler_closure_file", True)
     )
-    supports_closure_relative = supports_closure_file and getattr(tools, "closure_relative", True) and (
+    supports_closure_relative = supports_closure_file and getattr(inputs, "short_names", True) and getattr(tools, "closure_relative", True) and (
         exec_tc == None or getattr(exec_tc, "module_compiler_closure_relative", True)
     )
     supports_closure_defines = supports_closure_file and getattr(tools, "closure_defines", True) and (
@@ -1458,7 +1491,8 @@ def kernel_module_action(ctx, tools, inputs, outputs, options, compile):
         mnemonic = mnemonic,
         progress_message = "Compiling Dart kernel module %s" % outputs.output.short_path,
         env = writable_home_env(tools.dartaotruntime, outputs.output),
-        execution_requirements = worker_requirements(mnemonic),
+        # Bazel maps no path inside a file, so none where the closure file holds whole paths.
+        execution_requirements = worker_requirements(mnemonic, path_mapping = closure_list == None or supports_closure_relative),
         # `tools` come from the exec tools toolchain (`kernel_tools_for`). A rule
         # that resolves none hands over tools of its own, from no toolchain.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_tc != None else None,
@@ -2068,6 +2102,7 @@ def modular_executable_kernel(
             extra_inputs = cross_pkg_srcs,
             dep_library_digests = dep_library_digests(dep_kernels),
             list_closure = list_closure,
+            short_names = closure_config(dep_kernels, ctx.bin_dir.path) != "",
         ),
         kernel_module_outputs(
             output = entry,
@@ -2447,7 +2482,8 @@ def library_kernel_info(ctx, library, compile, options):
     dep_part = _passed_on_part(ctx, deps, dep_kernels, own_packages(own_records, library.package_name))
     bases = lib_kernel_base(dep_kernels)
     if not library.own_srcs:
-        return lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = dep_part)
+        return lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = dep_part, closure_config = closure_config(dep_kernels))
+    config = closure_config(dep_kernels, ctx.bin_dir.path)
 
     kmod = ctx.actions.declare_directory(name + ".kmod")
     closed = library_closed_outlines(ctx)
@@ -2493,6 +2529,7 @@ def library_kernel_info(ctx, library, compile, options):
             extra_inputs = dep_cross_pkg_srcs,
             dep_library_digests = dep_library_digests(dep_kernels) if options.unused_inputs else (),
             list_closure = type(packages) == "tuple" and not dep_cross_pkg_srcs,
+            short_names = config != "",
         ),
         kernel_module_outputs(
             output = kmod,
@@ -2555,6 +2592,7 @@ def library_kernel_info(ctx, library, compile, options):
         base_keys = bases.base_keys,
         base_kmods = bases.base_kmods,
         unseeded_base_kmods = bases.unseeded_base_kmods,
+        closure_config = config,
         part = part,
         dep_part = dep_part,
     )

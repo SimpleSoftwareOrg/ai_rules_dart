@@ -14805,6 +14805,117 @@ String userGreeting() => coreGreeting();
       );
     });
 
+    test('reads only a declared module where two output folders have the same short name', () async {
+      // The same module of two builds: `k8-fastbuild` holds the older one.
+      for (final (config, text) in [
+        ('k8-fastbuild', 'old'),
+        ('k8-dbg', 'new'),
+      ]) {
+        _write('core/lib/core.dart', "const coreText = '$text';\n");
+        final out = 'bazel-out/$config/bin/pkg/core';
+        _compile([
+          ..._common('$out.package_config.json', ['core']),
+          '--source', 'package:core/core.dart',
+          '--input-source', 'core/lib/core.dart',
+          '--output', '$out.kmod',
+          '--output-outline', '$out.koutline',
+          '--excluded-output', '$out.excluded', //
+        ]);
+      }
+      _write(
+        'user/lib/user.dart',
+        "import 'package:core/core.dart';\n"
+            "const userText = 'is \$coreText';\n"
+            'String text() => userText;\n',
+      );
+      const out = 'bazel-out/k8-dbg/bin/pkg/user';
+      _write(
+        '$out.closure',
+        '--record\ncore|core|\n--input-kmod\n=|bin|pkg/core.koutline\n',
+      );
+      List<String> args(List<String> roots) => [
+        ..._common('$out.package_config.json', ['user']),
+        '--closure-file', '$out.closure',
+        for (final root in roots) ...['--closure-root', 'bazel-out/$root/bin'],
+        '--source', 'package:user/user.dart',
+        '--input-source', 'user/lib/user.dart',
+        '--own-source-file', 'user/lib/user.dart',
+        '--output', '$out.kmod',
+        '--output-outline', '$out.koutline',
+        '--excluded-output', '$out.excluded', //
+      ];
+      Uint8List digest(String path) => ascii.encode(
+        sha256Of(File('${_ws.path}/$path').readAsBytesSync())
+            .map((b) => b.toRadixString(16).padLeft(2, '0'))
+            .join(),
+      );
+      Map<String, Uint8List> declared(List<String> configs) => {
+        for (final path in [
+          'user/lib/user.dart',
+          '$out.closure',
+          for (final config in configs)
+            for (final file in ['index.json', 'outline.dill'])
+              'bazel-out/$config/bin/pkg/core.koutline/$file',
+        ])
+          path: digest(path),
+      };
+      const both = ['k8-fastbuild', 'k8-dbg'];
+      final _Worker worker = await _Worker.start();
+      Future<({int exitCode, String output})> ask(
+        List<String> roots,
+        List<String> configs,
+      ) => worker.request(args(roots), inputs: declared(configs));
+
+      final ({int exitCode, String output}) one = await ask(both, ['k8-dbg']);
+      expect(one.exitCode, 0, reason: one.output);
+      final kernel = String.fromCharCodes([
+        for (final List<int> bytes in _tree('$out.kmod').values) ...bytes,
+      ]);
+      expect(kernel, contains('is new'));
+      expect(kernel, isNot(contains('is old')));
+
+      final ({int exitCode, String output}) two = await ask(both, both);
+      expect(two.exitCode, isNot(0));
+      expect(two.output, contains('two different builds of one library'));
+      expect(two.output, contains('bazel-out/k8-fastbuild/bin/pkg/core'));
+
+      // The same outline in both modes: one of them.
+      final olds = Directory(
+        '${_ws.path}/bazel-out/k8-fastbuild/bin/pkg/core.koutline',
+      );
+      final Map<String, Uint8List> kept = {
+        for (final File file in olds.listSync().whereType<File>())
+          file.path: file.readAsBytesSync(),
+      };
+      for (final String path in kept.keys) {
+        File(path.replaceFirst('k8-fastbuild', 'k8-dbg')).copySync(path);
+      }
+      final ({int exitCode, String output}) same = await ask(both, both);
+      expect(same.exitCode, 0, reason: same.output);
+      kept.forEach((path, bytes) => File(path).writeAsBytesSync(bytes));
+
+      // A dependency that a transition builds in another mode: no root names
+      // its folder, and the request does.
+      final ({int exitCode, String output}) other = await ask(
+        ['k8-fastbuild'],
+        ['k8-dbg'],
+      );
+      expect(other.exitCode, 0, reason: other.output);
+
+      // The old module lies there, and nothing says it is this build's.
+      final ({int exitCode, String output}) none = await ask([
+        'k8-fastbuild',
+      ], const []);
+      expect(none.exitCode, isNot(0));
+      expect(none.output, contains('is no input of the request'));
+      await worker.close();
+
+      // One compile in its own process has no list of inputs to ask.
+      final ProcessResult alone = _run(args(both));
+      expect(alone.exitCode, isNot(0));
+      expect(alone.stderr, contains('names more than one module'));
+    });
+
     test('reads -D defines from --closure-file and marks it unused only when no env key is read', () {
       _compile(_moduleArgs('core'));
       _write('reader/lib/reader.dart', '''
@@ -15015,8 +15126,15 @@ String readMode() => mode;
         .where((l) => l.contains('module_compiler: timing '))
         .toList();
 
+    // The sources in [paths], and every outline compiled so far.
     Map<String, Uint8List> digestsOf(List<String> paths) => {
-      for (final String p in paths)
+      for (final String p in [
+        ...paths,
+        for (final String module in ['leaf', 'mid'])
+          if (Directory('${_ws.path}/out/$module.koutline').existsSync())
+            for (final String file in _tree('out/$module.koutline').keys)
+              'out/$module.koutline/$file',
+      ])
         p: sha256Of(File('${_ws.path}/$p').readAsBytesSync()),
     };
 

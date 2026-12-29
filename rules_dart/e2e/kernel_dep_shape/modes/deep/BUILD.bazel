@@ -1,0 +1,9 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "deep",
+    package_name = "modes_deep",
+    srcs = ["lib/deep.dart"],
+    visibility = ["//modes:__subpackages__"],
+    deps = ["//modes:other_opt"],
+)

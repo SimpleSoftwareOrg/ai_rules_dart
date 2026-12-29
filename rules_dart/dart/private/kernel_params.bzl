@@ -145,7 +145,8 @@ def kernel_module_inputs(
         dep_kmods,
         extra_inputs = None,
         dep_library_digests = (),
-        list_closure = False):
+        list_closure = False,
+        short_names = True):
     """What a module compile reads: its own sources and its closure.
 
     Args:
@@ -171,6 +172,9 @@ def kernel_module_inputs(
         place of arguments, so a package joining the closure below does not
         rerun it. Only where the action's arguments state everything else
         that decides the module's own sources.
+      short_names: Whether that file may name an outline without the first
+        part of its configuration: not where the closure has several
+        (`DartKernelInfo.closure_config`).
 
     Returns:
       A struct with those fields.
@@ -182,6 +186,7 @@ def kernel_module_inputs(
         extra_inputs = extra_inputs,
         dep_library_digests = dep_library_digests,
         list_closure = list_closure,
+        short_names = short_names,
     )
 
 def kernel_module_options(
