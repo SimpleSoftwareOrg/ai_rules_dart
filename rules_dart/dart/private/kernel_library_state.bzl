@@ -552,7 +552,7 @@ def lib_kernel_base(dep_kernels):
         unseeded_base_kmods = depset(unseeded_candidates.values() if unseeded_candidates != None else []),
     )
 
-def lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = None):
+def lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = None, closure_config = None):
     """The `DartKernelInfo` for a façade library with nothing to compile.
 
     Args:
@@ -560,6 +560,7 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = None):
       bases: The struct from `lib_kernel_base`.
       cross_pkg_srcs: The depset of cross-package sources.
       dep_part: The shared test part passed on from direct dependencies, or None.
+      closure_config: `DartKernelInfo.closure_config` of the dependencies.
 
     Returns:
       The `DartKernelInfo` a façade library provides.
@@ -583,6 +584,7 @@ def lib_kernel_facade(graph, bases, cross_pkg_srcs, dep_part = None):
         base_kmods = bases.base_kmods,
         unseeded_base_kmods = bases.unseeded_base_kmods,
         dep_part = dep_part,
+        closure_config = closure_config,
     )
 
 # The Bazel feature that turns strict layering off.

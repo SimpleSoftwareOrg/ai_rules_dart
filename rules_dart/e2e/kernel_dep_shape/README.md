@@ -49,6 +49,13 @@ as written, and the `package:` URI to use.
   entry, and one the entry imports, though it uses nothing of it, must
   fail the build when it is removed.
 
+- `//modes:print_deep` — must print the constant of its last edit. It reaches a
+  library that a transition builds with `-c opt`, while `//modes:print_near` left
+  an older outline of the same library in the folder of the build's mode.
+  `//modes:print_both` reaches one library in both modes and builds, as the two
+  are equal; `//modes:print_two` reaches two that differ, which is an error. Two
+  steps run with `--experimental_output_paths=strip`.
+
 ## Assertions (mirrored in `expected-failure` in `.github/workflows/ci.yaml`)
 
 ```sh
