@@ -349,23 +349,32 @@ final class LinkEdits implements Edits {
   }
 }
 
-/// The file with the text of the source of each kernel of the module [name].
+/// The file with the texts of the two sources of each kernel of the module
+/// [name].
 String _sources(Map<String, _Kernel> module, String name) => [
   'RDT1',
-  _u32(module.length),
+  _u32(module.length * 2),
   for (final MapEntry(key: kernel, value: _Kernel(:source)) in module.entries)
-    for (final text in ['$name/$kernel', source]) ...[_u32(text.length), text],
+    for (final text in [
+      '$name/$kernel',
+      source,
+      '$name/$kernel.part',
+      'part of $source',
+    ]) ...[_u32(text.length), text],
 ].join();
 
-/// A kernel that holds [text] and names the source [uri], without its text.
-/// See `lib/kernel_text.dart` of the linker.
+/// A kernel that holds [text] and names two sources, [uri] and a part of it,
+/// without their texts. See `lib/kernel_text.dart` of the linker.
 String _component(String text, String uri) {
   // The length of the name, the name, no text, and the start of its one line.
-  final source = '${String.fromCharCode(uri.length)}$uri\x00\x01\x00';
+  String source(String name) =>
+      '${String.fromCharCode(name.length)}$name\x00\x01\x00';
+  final String first = source(uri);
+  final String second = source('$uri.part');
   final int at = 4 + text.length;
-  final int table = at + source.length;
-  // The count of sources and where the one lies.
-  final int constants = table + 8;
+  final int table = at + first.length + second.length;
+  // The count of sources and where they lie.
+  final int constants = table + 12;
   final int payloads = (constants + 1 + 7) & ~7;
   const fields = 12;
   final int index = (payloads + fields * 4 + 7) & ~7;
@@ -373,9 +382,11 @@ String _component(String text, String uri) {
   return [
     _u32(0x90ABCDEF),
     text,
-    source,
-    _u32(1),
+    first,
+    second,
+    _u32(2),
     _u32(at),
+    _u32(at + first.length),
     '\x00' * (index - constants),
     for (final field in [
       table,
