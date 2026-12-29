@@ -33,7 +33,9 @@ _REFUSED = {
     "through_alias": ["%s:through_alias " % _FIXTURE, "%s/host:impl" % _FIXTURE],
     # The library that has the `select()`, not the one the app names.
     "far_below": ["%s:deps " % _FIXTURE],
-    "library": ["%s:deps " % _FIXTURE],
+    # The user's rule itself: it could hand on another library than the one it names.
+    "library": ["%s:library " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/android/lib/impl.dart"],
+    "named_twice": ["%s:folder " % _FIXTURE],
     "package_part": ["%s:part " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
     "two_below": ["%s:deps " % _FIXTURE],
     "package_name": ["%s:package_name " % _FIXTURE, "for_android", "for_others"],
@@ -45,6 +47,11 @@ _REFUSED = {
     "rebuilt_opt_deps": ["%s:rebuilt_opt_deps " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/android/lib/impl.dart"],
     "over_opt_language_version": ["%s:rebuilt_opt_language_version " % _FIXTURE, "3.10", "3.11"],
     "srcs_over_opt": ["%s:srcs_over_opt " % _FIXTURE, "platform: flutter/tests/module_branches_fixture/lib/extra.dart"],
+    # In the order of the names, and against it.
+    "reads_first": ["%s:srcs " % _FIXTURE],
+    "reads_last": ["%s:srcs " % _FIXTURE],
+    "linux_first": ["%s:rebuilt_opt_deps " % _FIXTURE],
+    "linux_last": ["%s:rebuilt_opt_deps " % _FIXTURE],
     "beside_opt": ["%s:deps " % _FIXTURE, "%s/android:impl" % _FIXTURE],
 }
 
@@ -60,6 +67,14 @@ _PASSES = {
     "over_release": "",
     "over_android": "",
     "over_opt_twice": "",
+    # Only a generator reads the library with the `select()`.
+    "reads_srcs": "%s:written_srcs generates Dart code" % _FIXTURE,
+    "reads_far_below": "%s:written_far_below generates Dart code" % _FIXTURE,
+    "reads_opt_deps": "%s:written_opt_deps generates Dart code" % _FIXTURE,
+    "reads_opt": "",
+    "read_only": "%s:read_only generates Dart code" % _FIXTURE,
+    "other_name": "",
+    "env_keys_order": "",
     "split": "",
     "generated_beside_opt": "%s:content generates Dart code" % _FIXTURE,
 }

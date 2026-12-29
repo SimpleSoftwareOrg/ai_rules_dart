@@ -2,7 +2,7 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_dart//dart:defs.bzl", "dart_library", "dart_package_member", "dart_source_set")
 load("//flutter:defs.bzl", "flutter_library")
 load(":rebuilt.bzl", "over_rebuilt", "split_library")
-load(":stands_for.bzl", "stands_for")
+load(":stands_for.bzl", "stands_for", "written_from")
 
 package(
     default_testonly = True,
@@ -382,4 +382,124 @@ dart_library(
         ":generated",
         ":over_opt",
     ],
+)
+
+# A generator reads the library with the `select()`. The app has that library only in the last two.
+[
+    (
+        written_from(
+            name = "written_%s" % name,
+            out = "lib/written_%s.dart" % name,
+            tags = ["manual"],
+            deps = [library],
+        ),
+        dart_library(
+            name = "reads_%s" % name,
+            package_name = "reads",
+            srcs = ["lib/written_%s.dart" % name],
+            tags = ["manual"],
+        ),
+    )
+    for name, library in {
+        "far_below": ":far_below",
+        "opt": ":over_opt",
+        "opt_deps": ":over_opt_deps",
+        "srcs": ":srcs",
+    }.items()
+]
+
+dart_library(
+    name = "reads_first",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":reads_srcs",
+        ":srcs",
+    ],
+)
+
+dart_library(
+    name = "reads_last",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":srcs"] + [":reads_srcs"],
+)
+
+# One library over `rebuilt_opt_deps`, for the app's platform and for another, with one mark on `deps`.
+over_rebuilt(
+    name = "linux",
+    library = ":over_opt_deps",
+    platform = "//flutter/platforms:linux_x64",
+)
+
+dart_library(
+    name = "linux_last",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":over_opt_deps",
+        ":rebuilt_linux",
+    ],
+)
+
+dart_library(
+    name = "linux_first",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":rebuilt_linux"] + [":over_opt_deps"],
+)
+
+# A rule of the user reads the library with the `select()`, and hands on another one.
+stands_for(
+    name = "read_only",
+    library = ":generated_alike",
+    tags = ["manual"],
+    deps = [":srcs"],
+)
+
+# Two names for one library.
+dart_library(
+    name = "other_name",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = select({
+        "@platforms//os:android": [":rebuilt_opt"],
+        "//conditions:default": [":generated_alike"],
+    }),
+)
+
+alias(
+    name = "source_set_again",
+    actual = ":source_set",
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "named_twice",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":source_set",
+        ":source_set_again",
+    ],
+)
+
+dart_library(
+    name = "env_keys_order",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    env_keys = select({
+        "@platforms//os:android": ["ONE"],
+        "//conditions:default": ["TWO"],
+    }) + select({
+        "@platforms//os:android": ["TWO"],
+        "//conditions:default": ["ONE"],
+    }),
+    tags = ["manual"],
 )
