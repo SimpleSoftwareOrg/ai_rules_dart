@@ -421,7 +421,7 @@ Future<int> _session(
     args.addAll(appWebDefineArgs(app.webDefines, stockArgs));
   }
   args.addAll(commandArgs);
-  return await (options.machine
+  final int code = await (options.machine
       ? runMachine(
           tool.executable,
           args,
@@ -439,6 +439,8 @@ Future<int> _session(
           restart: restart,
           environment: environment,
         ));
+  await removeDesktopLaunch(projectDir);
+  return code;
 }
 
 /// The environment [app] compiled with (`AppDefines.environment`), or null when it cannot be read.
@@ -1004,9 +1006,9 @@ int _ide(
 
 /// What the stock tool gets of [binary]: for an iOS app, the copy `stageIosApp` makes, whose file
 /// dates follow the content, so that an install over the app installed before takes every changed
-/// file (see `ios_app.dart`); for a debug desktop bundle when [seed] is available, a launch
-/// directory from `stageDesktopLaunch` whose `kernel_blob.bin` points at [seed] so breakpoints
-/// bind without a post-launch hot restart (see `desktop_launch.dart`).
+/// file (see `ios_app.dart`); for a debug desktop bundle when [seed] is available, and for each one
+/// on Windows, the app in a launch folder from `stageDesktopLaunch` (see `desktop_launch.dart`).
+/// With the [seed] breakpoints bind without a post-launch hot restart.
 ({String binary, bool seeded}) _handedOver(
   String binary,
   String projectDir, {
@@ -1021,17 +1023,16 @@ int _ide(
     );
     return (binary: app, seeded: false);
   }
-  if (seed != null) {
-    final String? launch = stageDesktopLaunch(binary, projectDir, seed: seed);
-    if (launch != null) {
-      stderr.writeln(
-        'flutter_dev: the desktop app launches from the seed at $launch, '
-        'without a post-launch hot restart (${watch.elapsedMilliseconds} ms)',
-      );
-      return (binary: launch, seeded: true);
-    }
+  final String? launch = stageDesktopLaunch(binary, projectDir, seed: seed);
+  if (launch != null) {
+    stderr.writeln(
+      'flutter_dev: the desktop app launches '
+      '${seed == null ? 'from its copy' : 'from the seed'} at $launch'
+      '${seed == null ? '' : ', without a post-launch hot restart'} '
+      '(${watch.elapsedMilliseconds} ms)',
+    );
   }
-  return (binary: binary, seeded: false);
+  return (binary: launch ?? binary, seeded: launch != null && seed != null);
 }
 
 /// The seed APK in `flutter_stock_dev_seed_apk` of [target], or null when absent.

@@ -283,10 +283,20 @@ def _generated_dart_files_impl(ctx):
         files += written
     return [DefaultInfo(files = depset(files))]
 
+def _dbg_impl(_settings, _attr):
+    return {"//command_line_option:compilation_mode": "dbg"}
+
+# Only a debug app writes `registrant_lookup.dart`.
+_dbg = transition(
+    implementation = _dbg_impl,
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode"],
+)
+
 generated_dart_files = rule(
     implementation = _generated_dart_files_impl,
     doc = "Every `.dart` file the actions of `targets` write, for `generated_dart_version_test`.",
-    attrs = {"targets": attr.label_list(aspects = [_generated_dart_aspect])},
+    attrs = {"targets": attr.label_list(aspects = [_generated_dart_aspect], cfg = _dbg)},
 )
 
 def language_version_test_suite(name):

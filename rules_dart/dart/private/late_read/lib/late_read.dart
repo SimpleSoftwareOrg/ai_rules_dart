@@ -176,9 +176,10 @@ final class Replay {
   String read(String path) => File('${root.path}/$path').readAsStringSync();
 
   /// Saves [text] at [path] in [root].
-  void write(String path, String text) => File('${root.path}/$path')
-    ..parent.createSync(recursive: true)
-    ..writeAsStringSync(text);
+  void write(String path, String text, {Encoding encoding = utf8}) =>
+      File('${root.path}/$path')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(text, encoding: encoding);
 
   /// The digest of each input file, as Bazel takes them before a request.
   Map<String, Uint8List> look() => {
@@ -238,6 +239,12 @@ final class Replay {
       }
     });
     final (int exitCode, String log) = await worker.request(arguments, seen);
+    outputs.forEach((path, isDirectory) {
+      if (!isDirectory && Directory('${root.path}/$path').existsSync()) {
+        // Nothing would empty it before the next request.
+        throw StateError('$path is a folder, not a file as the request says');
+      }
+    });
     return (
       exitCode: exitCode,
       log: log,

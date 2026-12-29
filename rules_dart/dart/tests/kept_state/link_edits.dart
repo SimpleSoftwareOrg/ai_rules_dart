@@ -1,10 +1,12 @@
 /// Random links for `DartKernelLink`: modules with their indexes and kernels,
-/// base keys and shared parts. The linker copies kernels and never looks into
-/// one, so any text will do.
+/// base keys, shared parts and source texts. The linker looks into a kernel only
+/// to put the text of its source in, so the kernels here are the least that has
+/// a place for one.
 library;
 
 import 'dart:convert' show json;
 import 'dart:math' show Random, max;
+import 'dart:typed_data';
 
 import 'package:late_read_driver/kept_state.dart';
 
@@ -17,12 +19,15 @@ final class _Kernel {
   final Set<String> defines;
   final Set<String> imports;
   String text;
+
+  /// The text of its source, which is not in the kernel.
+  String source = 's;';
 }
 
-/// What a link makes.
-enum _Kind { program, delta, split, part, base }
+/// What a link makes. An app is a program with the text of its sources.
+enum _Kind { program, app, delta, split, part, base }
 
-/// The last five ask for another link.
+/// The last six ask for another link.
 enum _Edit {
   text,
 
@@ -41,7 +46,12 @@ enum _Edit {
 
   /// The text of the platform, of the base or of the part.
   whole,
+
+  /// The text of a source, as an edit of a comment that moves no line: the
+  /// kernel stays as it is.
+  source,
   program,
+  app,
   delta,
   split,
   part,
@@ -100,6 +110,7 @@ final class LinkEdits implements Edits {
       _Edit.imports,
       _Edit.bundle,
       _Edit.own,
+      _Edit.source,
     ])
       kind.name,
   ];
@@ -163,7 +174,8 @@ final class LinkEdits implements Edits {
       final String text = m > 2 && m < 6
           ? kernel.text.padRight(kernel.text.length * large, '.')
           : kernel.text;
-      final int length = text.length;
+      final String bytes = _component(text, 'm$m/$name');
+      final int length = bytes.length;
       rows.add({
         'dill': name,
         'defines': [...kernel.defines],
@@ -176,7 +188,7 @@ final class LinkEdits implements Edits {
       });
       offset += length;
       final file = _bundled.contains(m) ? 'all.dill' : name;
-      files['$_bin/m$m/$file'] = (files['$_bin/m$m/$file'] ?? '') + text;
+      files['$_bin/m$m/$file'] = (files['$_bin/m$m/$file'] ?? '') + bytes;
     });
     return {
       ...files,
@@ -215,7 +227,7 @@ final class LinkEdits implements Edits {
         const <String, String>{},
       ),
       _Kind.base => ('--seed-module $entry', const <String, String>{}),
-      _Kind.program => (
+      _Kind.program || _Kind.app => (
         '--platform $_bin/platform',
         {'platform': _texts['platform']!},
       ),
@@ -224,6 +236,8 @@ final class LinkEdits implements Edits {
       arguments: [
         ...flags.split(' '),
         if (_kind != _Kind.part) ...['--write-keys', '$_bin/out.keys'],
+        if (_kind == _Kind.app)
+          for (var m = 0; m <= _target; m++) ...['--texts', '$_bin/m$m.texts'],
         '$_bin/out.dill',
         for (int m = _target; m >= 0; m--) '$_bin/m$m',
       ],
@@ -231,6 +245,9 @@ final class LinkEdits implements Edits {
         for (var m = 0; m <= _target; m++) ..._files(m),
         for (final MapEntry(key: name, value: text) in files.entries)
           '$_bin/$name': text,
+        if (_kind == _Kind.app)
+          for (var m = 0; m <= _target; m++)
+            '$_bin/m$m.texts': _sources(_modules[m], 'm$m'),
       },
       outputs: const {
         '$_bin/out.dill': false,
@@ -261,6 +278,7 @@ final class LinkEdits implements Edits {
         random.nextBool() ? _Edit.delta : _Edit.split,
       _Edit.whole when _kind == _Kind.part || _kind == _Kind.base =>
         _Edit.program,
+      _Edit.source when _kind != _Kind.app => _Edit.app,
       _ => wanted,
     };
     _owed = _last == wanted ? null : wanted;
@@ -300,8 +318,13 @@ final class LinkEdits implements Edits {
             : 'platform';
         _texts[file] = _text(random);
         what = '$file has a new text';
+      case _Edit.source:
+        kernel.source = _text(random);
+        what = 'the source of m$m/$name has a new text';
       case _Edit.program:
         _ask(_Kind.program, random);
+      case _Edit.app:
+        _ask(_Kind.app, random);
       case _Edit.delta:
         _toggle(_inBase, random.nextInt(4));
         _ask(_Kind.delta, random);
@@ -325,3 +348,52 @@ final class LinkEdits implements Edits {
     what = 'asks for the ${kind.name} of m$_target';
   }
 }
+
+/// The file with the text of the source of each kernel of the module [name].
+String _sources(Map<String, _Kernel> module, String name) => [
+  'RDT1',
+  _u32(module.length),
+  for (final MapEntry(key: kernel, value: _Kernel(:source)) in module.entries)
+    for (final text in ['$name/$kernel', source]) ...[_u32(text.length), text],
+].join();
+
+/// A kernel that holds [text] and names the source [uri], without its text.
+/// See `lib/kernel_text.dart` of the linker.
+String _component(String text, String uri) {
+  // The length of the name, the name, no text, and the start of its one line.
+  final source = '${String.fromCharCode(uri.length)}$uri\x00\x01\x00';
+  final int at = 4 + text.length;
+  final int table = at + source.length;
+  // The count of sources and where the one lies.
+  final int constants = table + 8;
+  final int payloads = (constants + 1 + 7) & ~7;
+  const fields = 12;
+  final int index = (payloads + fields * 4 + 7) & ~7;
+  final int size = index + fields * 4;
+  return [
+    _u32(0x90ABCDEF),
+    text,
+    source,
+    _u32(1),
+    _u32(at),
+    '\x00' * (index - constants),
+    for (final field in [
+      table,
+      constants,
+      constants,
+      constants,
+      payloads,
+      payloads,
+      payloads,
+      index,
+      0,
+      0,
+      0,
+      size,
+    ])
+      _u32(field),
+  ].join();
+}
+
+String _u32(int value) =>
+    String.fromCharCodes(Uint8List(4)..buffer.asByteData().setUint32(0, value));
