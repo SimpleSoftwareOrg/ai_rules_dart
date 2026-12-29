@@ -4,7 +4,7 @@ schema: mivr-e2e-spec/1
 # and NDK (`.bazelrc.user`), so it is left to hosts that have them.
 commands:
   - name: the Linux debug bundle builds
-    run: bazel build -c dbg //:app_linux //:app_flutter
+    run: bazel build //:app_linux //:app_flutter
   - name: the widget test passes
     run: bazel test //:widget_test --test_output=errors
     min_tests_executed: 1
@@ -15,11 +15,11 @@ commands:
     run: bazel test //packages/counter_lib:counter_lib_test --test_output=errors
     min_tests_executed: 1
   - name: a hub path package maps to its workspace source tree in flutter_dev
-    run: bazel test -c dbg //:hub_path_dev_test --test_output=errors
+    run: bazel test //:hub_path_dev_test --test_output=errors
     min_tests_executed: 1
   - name: a flavored application passes its flavor to the stock tool in flutter_dev
-    run: bazel test -c dbg //:flavored_dev_test --test_output=errors
+    run: bazel test //:flavored_dev_test --test_output=errors
     min_tests_executed: 1
   - name: a Linux desktop bundle launches from seed.dill without hot restart in flutter_dev
-    run: bazel test -c dbg //:desktop_seed_launch_test --test_output=errors
+    run: bazel test //:desktop_seed_launch_test --test_output=errors
     min_tests_executed: 1
