@@ -2499,6 +2499,7 @@ jobs:
             --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
             --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \
             --test_output=errors //:unit_test //:widget_test
+          # A debug build, the first command of the README. The nightly builds the release (flutter-full.yaml).
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build \
             --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
             --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \
@@ -2541,8 +2542,16 @@ jobs:
       # compile for it ("not recent enough to compile for the Java 27
       # runtime"). Pin the target to the tools' own JDK, as .bazelrc does for
       # the tools, so the job does not depend on the runner image's JDK.
+      #
+      # Two pins of this checkout go, because they hold a rule set below the
+      # version that the candidate itself needs, and nothing gets analyzed then.
+      # `//docs` stays out: its extracts load a file that rules_kotlin does not
+      # export, which Bazel 10 refuses. #1890 says what brings each of them back.
+      # `-k`: one fault does not hide the others.
       - name: bazel test --lockfile_mode=off //... --test_output=errors
-        run: bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+        run: |
+          perl -0pi -e 's/single_version_override\(\n    module_name = "(rules_cc|rules_java)",\n    version = "[^"]*",\n\)\n//g' MODULE.bazel
+          bazel test -k --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 --test_output=errors -- //... -//docs/...
   # Apple e2e examples on hosted macOS under Bazel `last_rc` (nightly/dispatch only,
   # skipped when no RC > newest release; never blocks).
   last_rc-macos:
@@ -2649,8 +2658,18 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      # Left out, until what #1890 names: `//docs`, whose extracts load a file that
+      # rules_kotlin does not export, and three tests that build an `ios_framework`,
+      # whose signing action names no toolchain in the pinned rules_apple 5.2.0.
+      # `-k`: one fault does not hide the others.
       - name: bazel test --config=strict //... --test_output=errors
-        run: bazel test --config=strict //... --test_output=errors
+        run: >-
+          bazel test -k --config=strict --test_output=errors --
+          //...
+          -//docs/...
+          -//flutter/tests:ios_test_app_dsyms
+          -//flutter/tests:ios_test_xcarchive_adhoc_signing
+          -//flutter/tests:ios_test_xcarchive_dsyms
   # Ends a merge group run as soon as any other job fails or times out, instead
   # of waiting for the slowest job. Not in `conclusion.needs` (and needs nothing
   # itself) so it starts immediately and cannot deadlock with `conclusion`.

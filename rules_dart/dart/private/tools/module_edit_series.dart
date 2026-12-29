@@ -84,6 +84,9 @@ class EditSeries {
 
   int get length => _libraries.length;
 
+  /// The kinds of the edits of the last [step].
+  final Set<String> kinds = {};
+
   void _add() {
     final int i = _libraries.length;
     _libraries.add(
@@ -149,9 +152,11 @@ class EditSeries {
 
   /// Makes one to three edits and returns their names.
   String step() {
+    kinds.clear();
     if (_broken case final _Library library) {
       _broken = null;
       library.broken = false;
+      kinds.add('corrected');
       return 'corrected';
     }
     _steps++;
@@ -168,6 +173,7 @@ class EditSeries {
   }
 
   String _edit(String name) {
+    kinds.add(name);
     final int at = _random.nextInt(_libraries.length);
     final _Library library = _libraries[at];
     switch (name) {

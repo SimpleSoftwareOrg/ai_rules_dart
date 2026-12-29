@@ -120,6 +120,7 @@ load(":macos_swiftpm_resources_test.bzl", "macos_swiftpm_resources_test_suite")
 load(":macos_test.bzl", "macos_apple_plugin_test_suite", "macos_test_suite")
 load(":maven_urls_test.bzl", "maven_urls_test_suite")
 load(":modular_api_test.bzl", "modular_api_test_suite")
+load(":module_branches_test.bzl", "module_branches_test_suite")
 load(":module_pack_test.bzl", "module_pack_test_suite")
 load(":native_assets_test.bzl", "native_assets_test_suite")
 load(":native_library_test.bzl", "native_library_test_suite")
@@ -444,6 +445,8 @@ kernel_manifest_test_suite(name = "kernel_manifest_test")
 kernel_target_modular_test_suite(name = "kernel_target_modular_test")
 
 debug_modular_app_test_suite(name = "debug_modular_app_test")
+
+module_branches_test_suite(name = "module_branches_test")
 
 # The pack `:module_pack_test` sets `//flutter/private:module_pack` to.
 exports_files(

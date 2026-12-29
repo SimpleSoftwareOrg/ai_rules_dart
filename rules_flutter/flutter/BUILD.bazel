@@ -159,6 +159,22 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether the modules of a debug Android, iOS or macOS application compile for the
+# platform that builds, so that tests and the apps of every platform share them.
+# A library below the app whose `srcs` or `deps` are a `select()` on the platform
+# then is the wrong one, which fails the build. False compiles the modules for the
+# app's own platform and compilation mode:
+#
+#   common --@rules_flutter//flutter:share_platform_modules=false
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+bool_flag(
+    name = "share_platform_modules",
+    build_setting_default = True,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # Whether a debug application embeds source text for its dependency libraries in
 # its kernel modules, so DevTools and IDE debuggers show `package:flutter` and
 # package sources. False omits non-entry source text for smaller, faster debug

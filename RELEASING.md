@@ -226,6 +226,12 @@ on a tag do not run the nightly sweep, since nothing there waits for it.
 For a release by hand the owner decides: the version; whether the registry pull request is opened; whether
 `dart/runfiles` goes to pub.dev. A tag is made on `main`, on a commit that is already on it.
 
+**Read the open issues of our own automation** (a red `main`, a flake sweep, `last_rc`, strict flags, a new SDK): close,
+repair, or name in the release notes what is about this release. The tag workflow lists them in the summary of its job
+`proof` and does not stop for them; those of the real-app gate do stop it ([below](#real-apps-before-a-minor-or-major-release)).
+To see them: `gh api 'repos/SimpleSoftwareOrg/ai_rules_dart/issues?state=open&creator=github-actions%5Bbot%5D' --jq '.[] | "\(.number) \(.title)"'`
+(`gh issue list --author` finds none of them).
+
 For the commit `S` to tag, the gate (`rules_<module>/.github/workflows/release_gate.sh`) wants a **cold run** of CI and
 one of Full that are green:
 
@@ -425,6 +431,18 @@ failure that no known failure of the app's `app.yaml` covers: fix it, or give it
 `known_failures`, before the tag. A green job with a notice failed as a known failure says; the release notes must not
 claim what its issue tracks. The weekly run (Mondays) builds `main` the same way, and opens or updates one issue per
 app (`real-app-gate`).
+
+**An open issue with that label stops the release.** The tag workflows look for one before they start a cold run or
+make a tag, for every version, and name it; no answer from GitHub stops them too. To go on:
+
+- **Repair it, then let the gate close it:** a full run from `main` (the command above) in which the app passes on
+  every host closes its issue. A run with `apps=`, or from another branch, writes no issue. Close an issue by hand only
+  when its app is no longer in `real_apps/`.
+- **Or release with it,** when the fault is not in the rules (the app's build got no answer from a server, say): give
+  its number, `-f accepted_issues=12,34` or the field of that name. The run's summary names what was accepted. An issue
+  that is not in the list still stops the run.
+
+The automatic releases accept none. A tag pushed by hand passes this by.
 
 ## Release `rules_dart`
 

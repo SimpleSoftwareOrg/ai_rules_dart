@@ -49,6 +49,34 @@ class MyHomePage {
 ''');
 }
 
+/// `/proc` with [entries], whose first [failures] listings throw, as when a process ends meanwhile.
+class _Proc implements Directory {
+  _Proc(this.entries, {required this.failures});
+
+  final List<FileSystemEntity> entries;
+  final int failures;
+  int listings = 0;
+
+  @override
+  bool existsSync() => true;
+
+  @override
+  List<FileSystemEntity> listSync({
+    bool recursive = false,
+    bool followLinks = true,
+  }) {
+    if (++listings > failures) return entries;
+    throw const PathNotFoundException(
+      '/proc/999999999',
+      OSError('No such file or directory', 2),
+      'Directory listing failed',
+    );
+  }
+
+  @override
+  Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// Where the stock fixture's `lib/main.dart` increments its counter.
 const _incrementLine = 4;
 
@@ -317,6 +345,7 @@ emit({"event": "app.start", "params": {"appId": "a1", "deviceId": device_id}})
 emit({"event": "app.debugPort", "params": {"appId": "a1", "wsUri": ws_uri}})
 emit({"event": "app.started", "params": {"appId": "a1"}})
 
+asked = 0
 count = 0
 greeting = ""
 active_lib = "lib0"
@@ -370,7 +399,11 @@ for raw in sys.stdin:
             ext = params.get("methodName", "")
             ep = params.get("params", {})
             if ext == "ext.rules_flutter.renderState":
-                emit({"id": rid, "result": {"firstFrameBuilt": True, "rendering": True, "lifecycleState": "resumed"}})
+                asked += 1
+                if mode == "never_starts" or (mode == "starts_late" and asked <= 2):
+                    emit({"id": rid, "result": {"started": False}})
+                else:
+                    emit({"id": rid, "result": {"firstFrameBuilt": True, "rendering": True, "lifecycleState": "resumed"}})
             elif ext == "ext.rules_flutter.waitFor":
                 want_text = ep.get("text")
                 if want_text is not None and want_text != active_title:
@@ -383,6 +416,9 @@ for raw in sys.stdin:
                 key = ep.get("key")
                 if key == "count":
                     emit({"id": rid, "result": {"text": f"count {count} ({active_lib})"}})
+                elif key == "env":
+                    lib_env = "dev/1.0.0/1" if mode == "version_lost" and active_lib == "lib1" else "dev/7.8.9/42"
+                    emit({"id": rid, "result": {"text": f"main=dev/7.8.9/42 app=dev/7.8.9/42 lib={lib_env}"}})
                 elif key == "greeting":
                     emit({"id": rid, "result": {"text": f"hello {greeting}"}})
                 else:
@@ -912,6 +948,18 @@ void main() {
           expectedFail: 'no orphan child processes',
         ),
         (
+          mode: 'never_starts',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'renderState',
+        ),
+        (
+          mode: 'version_lost',
+          scriptUri: 'file:///workspace/lib/main.dart',
+          bpResolved: true,
+          expectedFail: 'flavor and version',
+        ),
+        (
           mode: 'syntax_error_passes',
           scriptUri: _mainScript,
           bpResolved: true,
@@ -953,6 +1001,7 @@ void main() {
               '--flutter-dev=$fakeTool',
               '--bazel=true',
               '--poll-timeout=1',
+              '--expect-env=dev/7.8.9/42',
               '--rpc-timeout=5',
               _startTimeout,
             ],
@@ -976,9 +1025,73 @@ void main() {
           contains(caseSpec.expectedFail),
         );
         expect(err.toString(), contains('=== app log tail ==='));
+        if (caseSpec.mode == 'never_starts') {
+          expect(
+            err.toString(),
+            matches(
+              RegExp(
+                r'FAIL launch: renderState \{started: false, waited: [1-9]\d{3} ms\}',
+              ),
+            ),
+          );
+        }
       },
     );
   }
+
+  test('runAgentE2e waits for an app that starts late, and checks its flavor and version', () async {
+    final ws = '${tmp.path}/ws_late';
+    _populateStockFixture(ws);
+    final String fakeTool = _writeFakeFlutterDev(
+      '${tmp.path}/fake_flutter_dev.py',
+    );
+    final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+      workspace: ws,
+    );
+    addTearDown(() => vm.server.close(force: true));
+
+    final err = StringBuffer();
+    final AgentE2eReport report = await runAgentE2e(
+      AgentE2eOptions.parse(
+        <String>[
+          '--cwd=$ws',
+          '--device=linux',
+          '--target=//:app_linux',
+          '--flutter-dev=$fakeTool',
+          '--bazel=true',
+          '--poll-timeout=5',
+          '--rpc-timeout=5',
+          '--start-timeout=10',
+          '--expect-env=dev/7.8.9/42',
+        ],
+        environment: const <String, String>{},
+        currentDirectory: tmp.path,
+      ),
+      environment: <String, String>{
+        ...Platform.environment,
+        'FAKE_VM_WS_URI': vm.wsUri,
+        'FAKE_MODE': 'starts_late',
+      },
+      out: StringBuffer(),
+      err: err,
+    );
+
+    expect(report.failed, isFalse, reason: err.toString());
+    expect(
+      report.checks
+          .where(
+            (Map<String, Object?> c) => c['command'] == 'flavor and version',
+          )
+          .map((Map<String, Object?> c) => c['phase']),
+      <String>[
+        'launch',
+        'dart reload',
+        'arb reload',
+        'hot restart',
+        'syntax error',
+      ],
+    );
+  });
 
   test('AgentE2eOptions.parse adds sim_arm64 and boot flag for --device=ios-simulator', () {
     final iosOpts = AgentE2eOptions.parse(
@@ -1265,6 +1378,39 @@ void main() {
       <int>{202, 303},
     );
   });
+
+  test('collectDescendantPids finds a child although other processes end meanwhile', () async {
+    final Process parent = await Process.start('sh', <String>[
+      '-c',
+      r'sleep 30 & echo $!; wait',
+    ]);
+    addTearDown(() => parent.kill(ProcessSignal.sigkill));
+    final int child = int.parse(
+      await parent.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first,
+    );
+    addTearDown(() => Process.killPid(child, ProcessSignal.sigkill));
+    // The first one ended after the listing, before its `stat` was read.
+    final entries = <FileSystemEntity>[
+      for (final pid in <int>[999999999, child, parent.pid])
+        Directory('/proc/$pid'),
+    ];
+    Set<int> collect(_Proc proc) => IOOverrides.runZoned(
+      () => collectDescendantPids(parent.pid),
+      createDirectory: (_) => proc,
+    );
+
+    expect(collect(_Proc(entries, failures: 0)), <int>{child});
+    final twice = _Proc(entries, failures: 2);
+    expect(collect(twice), <int>{child});
+    expect(twice.listings, 3);
+
+    final always = _Proc(entries, failures: 1000);
+    expect(() => collect(always), throwsA(isA<PathNotFoundException>()));
+    expect(always.listings, 10);
+  }, testOn: 'linux');
 
   test(
     'runAgentE2e reads plain stdout log lines without duplicating JSON protocol lines',

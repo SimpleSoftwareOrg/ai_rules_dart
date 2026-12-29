@@ -32,6 +32,7 @@ class AgentE2eOptions {
     this.bootIosSimulator = false,
     this.iosSimulatorBoot,
     this.flutter,
+    this.expectEnv,
   });
 
   /// Parses CLI [argv].
@@ -60,6 +61,7 @@ class AgentE2eOptions {
     String? bazel;
     String? flutterVersion;
     String? iosSimulatorBoot;
+    String? expectEnv;
     var bootIosSimulator = false;
     var copyWorkspace = true;
     var startTimeout = const Duration(minutes: 10);
@@ -101,6 +103,8 @@ class AgentE2eOptions {
       } else if (a.startsWith('--flutter-version=') ||
           a == '--flutter-version') {
         flutterVersion = takeValue('--flutter-version');
+      } else if (a.startsWith('--expect-env=') || a == '--expect-env') {
+        expectEnv = takeValue('--expect-env');
       } else if (a == '--boot-ios-simulator') {
         bootIosSimulator = true;
       } else if (a.startsWith('--ios-simulator-boot=') ||
@@ -196,6 +200,7 @@ class AgentE2eOptions {
       bootIosSimulator: bootIosSimulator,
       iosSimulatorBoot: resolvedBoot,
       flutter: resolvedFlutter,
+      expectEnv: expectEnv,
     );
   }
 
@@ -231,6 +236,9 @@ class AgentE2eOptions {
 
   /// Optional override path to the `ios_simulator_boot` executable or `.dart` script.
   final String? iosSimulatorBoot;
+
+  /// `<flavor>/<build name>/<build number>` that the app must read at every step, or null.
+  final String? expectEnv;
 
   /// Optional stock `flutter` executable path (used to locate sibling `dart` when booting).
   final String? flutter;
@@ -1059,7 +1067,7 @@ Set<int> _collectDescendantPidsLinux(int rootPid) {
   final procDir = Directory('/proc');
   if (!procDir.existsSync()) return const <int>{};
   final childrenByParent = <int, List<int>>{};
-  for (final FileSystemEntity entry in procDir.listSync(followLinks: false)) {
+  for (final FileSystemEntity entry in _listProc(procDir)) {
     final String name = p.basename(entry.path);
     final int? pid = int.tryParse(name);
     if (pid == null || pid <= 0) continue;
@@ -1070,6 +1078,18 @@ Set<int> _collectDescendantPidsLinux(int rootPid) {
     }
   }
   return _bfsDescendants(rootPid, childrenByParent);
+}
+
+/// The entries of [procDir]. Any process of the machine that ends while they are read makes the
+/// whole listing throw, so it is read again; the tenth failure is not that, and is thrown.
+List<FileSystemEntity> _listProc(Directory procDir) {
+  for (var attempt = 1; ; attempt++) {
+    try {
+      return procDir.listSync(followLinks: false);
+    } on FileSystemException {
+      if (attempt == 10) rethrow;
+    }
+  }
 }
 
 int? _parseLinuxStatPpid(File statFile) {
@@ -1554,6 +1574,15 @@ class _AppSession {
       err: _err,
     );
 
+    if (Platform.isWindows) {
+      report.unsupported(
+        'shutdown',
+        'no orphan child processes',
+        'not looked for on Windows',
+        err: _err,
+      );
+      return;
+    }
     final orphanWatch = Stopwatch()..start();
     var alive = <int>{};
     while (true) {
@@ -1659,7 +1688,18 @@ Future<AgentE2eReport> runAgentE2e(
       );
 
       // 1. Launch round + baseline UI state.
-      await _runAgentRound(app, report, 'launch', options.screenshot, errSink);
+      final _AppSession session = app;
+      Future<void> checkEnv(String phase) =>
+          _verifyEnv(session, report, phase, options.expectEnv, errSink);
+      await _runAgentRound(
+        app,
+        report,
+        'launch',
+        options.pollTimeout,
+        options.screenshot,
+        errSink,
+      );
+      await checkEnv('launch');
 
       // Text and program are the built kernel's here; a reload brings the
       // stock compiler's own for the libraries it compiles.
@@ -1720,6 +1760,8 @@ Future<AgentE2eReport> runAgentE2e(
         err: errSink,
       );
 
+      await checkEnv('dart reload');
+
       // 3. .arb edit + hot reload visible.
       await _verifyArbReload(
         app: app,
@@ -1730,6 +1772,8 @@ Future<AgentE2eReport> runAgentE2e(
         logTimeout: logWait,
         err: errSink,
       );
+
+      await checkEnv('arb reload');
 
       // 4. Breakpoint bound to a line over VM service.
       await _verifyBreakpoint(
@@ -1751,6 +1795,8 @@ Future<AgentE2eReport> runAgentE2e(
         err: errSink,
       );
 
+      await checkEnv('hot restart');
+
       // 6. Syntax error fails reload loudly without ending the session; repair recovers.
       await _verifySyntaxErrorAndRepair(
         app: app,
@@ -1760,6 +1806,7 @@ Future<AgentE2eReport> runAgentE2e(
         logTimeout: logWait,
         err: errSink,
       );
+      await checkEnv('syntax error');
     }
   } on Object catch (e) {
     report.check('session', 'run', false, '$e', err: errSink);
@@ -1815,6 +1862,7 @@ Future<int> runAgentE2eCli(
       'usage: agent_e2e [--cwd=<dir>] [--device=<id> --target=<label>] '
       '[--screenshot=<out.png>] [--in-place] [--flutter-version=<ver>] '
       '[--boot-ios-simulator] [--ios-simulator-boot=<path>] '
+      '[--expect-env=<flavor>/<name>/<number>] '
       '[--start-timeout=<sec>] [--rpc-timeout=<sec>] '
       '[-- <flutter_dev run --machine ...>]',
     );
@@ -1844,6 +1892,31 @@ Future<bool> _pollUntil(
     if (watch.elapsed >= timeout) return false;
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
+}
+
+/// Checks what the app, its own library and the library of another package read of the flavor and the
+/// version (the text `env` of `e2e/stock_dev_loop`), when [expected] says what it must be.
+Future<void> _verifyEnv(
+  _AppSession app,
+  AgentE2eReport report,
+  String phase,
+  String? expected,
+  StringSink err,
+) async {
+  if (expected == null) return;
+  final Map<String, Object?> env = await app.ext(
+    'getText',
+    const <String, String>{'key': 'env'},
+    report,
+    phase,
+  );
+  report.check(
+    phase,
+    'flavor and version',
+    env['text'] == 'main=$expected app=$expected lib=$expected',
+    <String, Object?>{'expected': expected, ...env},
+    err: err,
+  );
 }
 
 Future<void> _verifyDartReload({
@@ -2263,7 +2336,14 @@ Future<void> _verifyHotRestart({
     err: err,
   );
 
-  await _runAgentRound(app, report, 'after restart', screenshot, err);
+  await _runAgentRound(
+    app,
+    report,
+    'after restart',
+    pollTimeout,
+    screenshot,
+    err,
+  );
 }
 
 List<String> _rewriteIosSimulatorDevice(List<String> command, String udid) {
@@ -2616,6 +2696,7 @@ Future<void> _runAgentRound(
   _AppSession app,
   AgentE2eReport report,
   String phase,
+  Duration pollTimeout,
   String? screenshot,
   StringSink err,
 ) async {
@@ -2625,8 +2706,18 @@ Future<void> _runAgentRound(
   void check(String name, bool ok, Object? detail) =>
       report.check(phase, name, ok, detail, err: err);
 
-  Map<String, Object?> r = await ext('renderState', const <String, String>{});
-  check('renderState', r['firstFrameBuilt'] == true, r);
+  // The debug agent answers before the app's main() has made its binding and built a frame.
+  var r = const <String, Object?>{};
+  final asked = Stopwatch()..start();
+  final bool rendered = await _pollUntil(pollTimeout, () async {
+    r = await ext('renderState', const <String, String>{});
+    return r['firstFrameBuilt'] == true;
+  });
+  check(
+    'renderState',
+    rendered,
+    <String, Object?>{...r, 'waited': '${asked.elapsedMilliseconds} ms'},
+  );
   r = await ext('waitFor', const <String, String>{'key': 'count'});
   check('waitFor', r['rpcError'] == null, r);
   r = await ext('getText', const <String, String>{'key': 'count'});

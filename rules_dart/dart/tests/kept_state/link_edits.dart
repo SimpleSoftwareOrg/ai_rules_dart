@@ -207,6 +207,8 @@ final class LinkEdits implements Edits {
   @override
   Request get now {
     final entry = '$_bin/m$_target';
+    // Of each link its own, as of each action.
+    final out = '$_bin/${_kind.name}$_target';
     final String part = _keys(_inPart, defines: false);
     final (String flags, Map<String, String> files) = switch (_kind) {
       _Kind.delta => (
@@ -215,14 +217,14 @@ final class LinkEdits implements Edits {
       ),
       _Kind.split => (
         '--part $_bin/part --part-keys $_bin/part.keys '
-            '--part-output $_bin/out.part',
+            '--part-output $out.part',
         {
           'part': _texts['part']!,
           'part.keys': part.isEmpty ? '' : '${part.split('\n').first}\n$part',
         },
       ),
       _Kind.part => (
-        '--part-of $entry --part-keys-out $_bin/out.keys '
+        '--part-of $entry --part-keys-out $out.keys '
             '--part-skip $_bin/m0 --seed-module $entry',
         const <String, String>{},
       ),
@@ -235,10 +237,10 @@ final class LinkEdits implements Edits {
     return (
       arguments: [
         ...flags.split(' '),
-        if (_kind != _Kind.part) ...['--write-keys', '$_bin/out.keys'],
+        if (_kind != _Kind.part) ...['--write-keys', '$out.keys'],
         if (_kind == _Kind.app)
           for (var m = 0; m <= _target; m++) ...['--texts', '$_bin/m$m.texts'],
-        '$_bin/out.dill',
+        '$out.dill',
         for (int m = _target; m >= 0; m--) '$_bin/m$m',
       ],
       files: {
@@ -249,10 +251,10 @@ final class LinkEdits implements Edits {
           for (var m = 0; m <= _target; m++)
             '$_bin/m$m.texts': _sources(_modules[m], 'm$m'),
       },
-      outputs: const {
-        '$_bin/out.dill': false,
-        '$_bin/out.keys': false,
-        '$_bin/out.part': false,
+      outputs: {
+        '$out.dill': false,
+        '$out.keys': false,
+        if (_kind == _Kind.split) '$out.part': false,
       },
       unusedInputs: null,
     );

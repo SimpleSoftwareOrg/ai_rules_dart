@@ -339,13 +339,23 @@ void main() {
       expect(resolve(near, cli: true), near);
     });
 
-    test('.git can be a link itself', () {
-      Directory('$root/linked').createSync();
+    test('a .git folder counts as typed and as followed', () {
+      Directory('$root/linked/app').createSync(recursive: true);
       Link('$root/linked/.git').createSync('$root/git');
-      expect(
-        () => resolve('.git/hooks', cli: true, workspace: 'linked'),
-        refuses('.git directory'),
-      );
+      Directory('$root/kept').createSync();
+      Link('$root/ws/.git/kept').createSync('$root/kept');
+      for (final (dest, workspace) in [
+        ('.git/hooks', 'linked'),
+        ('$root/linked/.git/hooks', 'linked/app'),
+        ('.git/kept/new', 'ws'),
+      ]) {
+        for (final cli in [true, false]) {
+          expect(
+            () => resolve(dest, cli: cli, workspace: workspace),
+            refuses('.git directory'),
+          );
+        }
+      }
     });
 
     test('compares folders, not texts', () {

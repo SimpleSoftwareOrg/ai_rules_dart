@@ -1992,15 +1992,16 @@ def _dsym_tests(name):
         expect_dsym = True,
         expected_dsyms = ["bar.framework.dSYM"],
     )
+
+    # Without the three tests that build an `ios_framework`: CI's `strict` job
+    # leaves them out (#1890), and a suite that names them would bring them back.
+    # `//flutter/tests/...` has them, so the unit tests in CI run them.
     return [
         name + "_framework_dsym_off",
         name + "_framework_dsym_on_stripped",
         name + "_framework_dsym_on_unstripped",
         name + "_native_frameworks_dsym_off",
         name + "_native_frameworks_dsym_on",
-        name + "_app_dsyms",
-        name + "_xcarchive_dsyms",
-        name + "_xcarchive_adhoc_signing",
         name + "_framework_dsym_allow_non_macho_skips_dsymutil",
         name + "_native_frameworks_dsym_allow_non_macho_skips_match",
     ]

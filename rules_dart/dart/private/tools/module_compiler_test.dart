@@ -7828,7 +7828,13 @@ base class User with Sized {}
     ];
 
     /// The request for `kedit` into [out], against `out`'s `kdep`.
-    List<String> request(String out, Iterable<String> files, {bool? flag}) {
+    /// [records] asks for what the compile read of the environment.
+    List<String> request(
+      String out,
+      Iterable<String> files, {
+      bool? flag,
+      bool records = false,
+    }) {
       final List<String> sorted = files.toList()..sort();
       return [
         ..._common('$out/kedit.package_config.json', ['kedit', 'kdep']),
@@ -7846,12 +7852,14 @@ base class User with Sized {}
           '--input-source',
           file,
         ],
-        for (final (String option, String suffix) in const [
+        for (final (String option, String suffix) in [
           ('--output', 'kmod'),
           ('--output-outline', 'koutline'),
           ('--excluded-output', 'excluded'),
           ('--unused-inputs-list', 'unused'),
           ('--output-library-digests', 'klib'),
+          ('--output-texts', 'texts'),
+          if (records) ('--output-env-record', 'env'),
         ]) ...[option, '$out/kedit.$suffix'],
         '--name-shards',
         // The rules double it: a number that a few files change.
@@ -8005,6 +8013,9 @@ base class User with Sized {}
       var dependency = '';
       var wasNew = false;
       final done = <String>[];
+      // The kinds of the edits before each request for `kedit`, or null for one
+      // that nothing is compared of.
+      final edits = <Set<String>?>[];
       for (var i = 0; i <= steps; i++) {
         done.add(i == 0 ? 'first' : series.step());
         final why = 'seed $seed, step $i of: ${done.join(', ')}';
@@ -8054,9 +8065,14 @@ base class User with Sized {}
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
         final List<String> listed = [...files.keys, ...series.shared];
-        Map<String, Uint8List> sent() => savesLate
-            ? _sent([...listed, 'out/kdep.koutline', 'out/kdep.klib'])
-            : const {};
+        // As Bazel sends them with each request.
+        Map<String, Uint8List> sent() =>
+            _sent([...listed, 'out/kdep.koutline', 'out/kdep.klib']);
+        // With a record the unused inputs are told of more modules.
+        List<String> into(String out) => versioned(
+          request(out, listed, flag: series.flag, records: inputsEvery > 0),
+          versions,
+        );
         if (savesLate && i > 0) {
           // The worker compiles the step first with some files saved after
           // Bazel looked, which are then put back or stay as they are.
@@ -8104,10 +8120,8 @@ base class User with Sized {}
               );
             }
           }
-          await worker.request(
-            versioned(request('kept', listed, flag: series.flag), versions),
-            inputs: before,
-          );
+          edits.add(null);
+          await worker.request(into('kept'), inputs: before);
           Directory('${_ws.path}/kept').deleteSync(recursive: true);
           late++;
           if (!stays) {
@@ -8117,23 +8131,32 @@ base class User with Sized {}
             );
           }
         }
-        final ProcessResult cold = _run(
-          versioned(request('cold', listed, flag: series.flag), versions),
-        );
+        final ProcessResult cold = _run(into('cold'));
         final ({int exitCode, String output}) kept = await worker.request(
-          versioned(request('kept', listed, flag: series.flag), versions),
+          into('kept'),
           inputs: sent(),
         );
+        edits.add({...series.kinds});
         expect(
           cold.exitCode,
           series.broken ? isNot(0) : 0,
           reason: '$why\n${cold.stderr}',
         );
         expect(kept.exitCode, cold.exitCode, reason: '$why\n${kept.output}');
+        expect(
+          const LineSplitter().convert(kept.output),
+          const LineSplitter().convert('${cold.stdout}${cold.stderr}'),
+          reason: '$why: what it says',
+        );
         if (cold.exitCode != 0) {
           expect(kept.output, contains('nope'), reason: why);
           continue;
         }
+        expect(
+          _sameBytes(_read('kept/kedit.texts'), _read('cold/kedit.texts')),
+          isTrue,
+          reason: '$why: kedit.texts',
+        );
         for (final tree in ['kedit.kmod', 'kedit.koutline', 'kedit.klib']) {
           expect(
             _sameTree('cold/$tree', 'kept/$tree'),
@@ -8141,7 +8164,11 @@ base class User with Sized {}
             reason: '$why: $tree',
           );
         }
-        for (final file in ['kedit.unused', 'kedit.excluded']) {
+        for (final file in [
+          'kedit.unused',
+          'kedit.excluded',
+          if (inputsEvery > 0) 'kedit.env',
+        ]) {
           expect(
             _text('kept/$file'),
             _text('cold/$file'),
@@ -8155,6 +8182,19 @@ base class User with Sized {}
       stderr.writeln(
         'edits seed=$seed steps=$steps compared, from a kept state: '
         '${all.where((state) => state == 'module-kept').length}',
+      );
+      expect(all, hasLength(edits.length));
+      final came = <String, int>{};
+      final met = <String, int>{};
+      for (final (int i, Set<String>? kinds) in edits.indexed) {
+        for (final String kind in kinds ?? const {}) {
+          came[kind] = (came[kind] ?? 0) + 1;
+          met[kind] = (met[kind] ?? 0) + (all[i] == 'module-kept' ? 1 : 0);
+        }
+      }
+      stderr.writeln(
+        'steps from a kept state, of each kind: '
+        '${[for (final String kind in came.keys.toList()..sort()) '$kind ${met[kind]}/${came[kind]}'].join(', ')}',
       );
       if (savesLate) {
         final int seen = RegExp(r' late=\d+ ').allMatches(worker.log).length;

@@ -3635,6 +3635,8 @@ jobs:
           cd "$work"
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel test --repo_env="ANDROID_HOME=$ANDROID_HOME" --test_output=errors //...
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web //:app_android
+          # The web app that a user ships.
+          "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build -c opt --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web
   # A release and a profile APK and an app bundle built on Windows: no other job compiles Dart ahead of time for Android
   # there, and up to rules_flutter 1.7.0 every such build failed (a gen_snapshot named without `.exe`). The app is
   # e2e/android_plugins, whose release build also shrinks the desugared core library.

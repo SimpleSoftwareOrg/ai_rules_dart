@@ -85,6 +85,7 @@ jobs:
       # The release gate reads a failed job's annotations (see the tag workflow's release job).
       checks: read
       # What dart-floor-pr.yaml asks for, which dart-release.yaml calls.
+      issues: read # the tag workflow looks for red real apps
       pull-requests: read
       statuses: write
   flutter:
@@ -100,6 +101,7 @@ jobs:
       attestations: write
       actions: write
       checks: read
+      issues: read # the tag workflow looks for red real apps
       pull-requests: read
       statuses: write
     secrets: inherit

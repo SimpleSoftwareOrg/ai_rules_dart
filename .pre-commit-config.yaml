@@ -163,6 +163,18 @@ repos:
         language: system
         files: ^\.github/workflows/release_check(_test|_fake_gh)?\.sh$
         pass_filenames: false
+      - id: release-check-apps-test
+        name: release check of the real apps tests
+        entry: bash .github/workflows/release_check_apps_test.sh
+        language: system
+        files: ^(\.github/workflows/(release_check_apps(_test)?\.sh|(dart|flutter)-tag\.yaml)|rules_flutter/tools/real_apps/lib/report\.dart)$
+        pass_filenames: false
+      - id: release-list-issues-test
+        name: release list of the automation's issues tests
+        entry: bash .github/workflows/release_list_issues_test.sh
+        language: system
+        files: ^\.github/workflows/(release_list_issues(_test)?\.sh|(dart|flutter)-tag\.yaml)$
+        pass_filenames: false
       # The release candidate's steps 2 and 3 (RELEASING.md): fake bazel, curl and gh, a real git
       # repository with a fake release_prep.sh, no network, seconds.
       - id: release-candidate-test
