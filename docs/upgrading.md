@@ -112,6 +112,16 @@ common --@rules_flutter//flutter:fastbuild_mode=release
 
 With `fastbuild_mode=debug` in its place you take the new meaning and the printed line goes away.
 
+**Take `-c dbg` out** of your commands, scripts, editor tasks and `.bazelrc`, except to debug native code (C++, Swift)
+or for a debug app on a real iPhone. The plain build is now the same debug app, and when `-c` changes between two
+commands, Bazel throws its analysis away: `bazel build -c dbg //:my_app_linux` makes the next `bazel test //...`
+configure everything again. `flutter_dev` builds without `-c` too. If you keep `fastbuild_mode=release`, keep
+`-c dbg` as well.
+
+```sh
+bazel build //:my_app_linux    # before: bazel build -c dbg //:my_app_linux
+```
+
 **What costs more:** a debug desktop app is about four times as large as a release, so a CI that uploads it or fills
 a remote cache with it moves more. And the app that you ship with `-c opt` takes little from a plain
 `bazel test //...` that ran before it.

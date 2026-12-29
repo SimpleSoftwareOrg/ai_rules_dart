@@ -156,6 +156,14 @@ Future<int> _session(
     environment: environment,
     scratch: '$projectDir/$toolDir',
     androidAbi: androidAbi,
+    mayBeIphone:
+        androidAbi == null &&
+        !options.web &&
+        !const <String>{
+          'linux',
+          'macos',
+          'windows',
+        }.contains(options.deviceId),
   );
 
   // 1. Build: the app (not on the web, where the stock tool compiles), the aspect's files, and the
@@ -213,6 +221,13 @@ Future<int> _session(
   if (app.isWeb && options.command == 'run' && !options.web) {
     throw UsageException(
       '${app.label} is a web app; pass a web device such as -d chrome or -d web-server.',
+    );
+  }
+  // On the web the stock tool compiles the app itself.
+  if (options.mode == Mode.debug && !options.web && !app.isDebug) {
+    err.writeln(
+      'flutter_dev: warning: ${app.label} is not a debug build, so hot reload, hot restart and the '
+      'debugger do not work. A -c in --bazel-arg or the `variant` of an Android app decides that.',
     );
   }
   final stockArgs = StockArgs.parse(options.commandArgs);
@@ -850,8 +865,8 @@ _writeProjectFiles({
   if (generators.isNotEmpty) {
     stderr.writeln(
       'flutter_dev: generated sources are linked from Bazel. After editing an input of '
-      '${generators.join(' ')}, run `${bazel.executable} build ${bazel.mode == Mode.debug ? '-c dbg ' : ''}'
-      '${generators.join(' ')}`, then hot reload.',
+      '${generators.join(' ')}, run `${<String>[bazel.executable, 'build', ...await bazel.modeArgs, ...generators].join(' ')}`, '
+      'then hot reload.',
     );
   }
   if (ownL10n && allStockGenerators.isNotEmpty) {

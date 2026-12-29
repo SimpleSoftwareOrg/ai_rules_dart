@@ -28,7 +28,7 @@ Every command below was run, on macOS with Xcode 27.2 and Flutter 3.47.7, on `e2
    source and one per plugin; `e2e/ios_spm_model/MODULE.bazel` is the example).
 4. Pin: `bazel run //:swiftpm_pin`. It needs a Swift toolchain (Xcode). It printed
    `swiftpm_pin: evaluated 15, from cache 0 (6.4s)` and wrote `swiftpm_model.json`.
-5. Build: `bazel build //:app -c dbg --ios_multi_cpus=sim_arm64`.
+5. Build: `bazel build //:app --ios_multi_cpus=sim_arm64`.
 
 ## What to commit
 

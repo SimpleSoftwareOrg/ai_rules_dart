@@ -84,7 +84,7 @@ class InitPlan {
   /// Pin target labels (`//:android_pin`, `//:swiftpm_pin`, ...) to run next.
   final List<String> pinCommands;
 
-  /// Debug build arguments (`//:<app>_android`, `-c dbg //:<app>_linux`, ...).
+  /// Debug build arguments (`//:<app>_android`, `//:<app>_linux`, ...).
   final List<String> buildCommands;
 
   /// Release build arguments (`//:<app>_android_release`, `//:<app>_linux`, ...).

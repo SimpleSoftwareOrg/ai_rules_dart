@@ -514,7 +514,7 @@ _SKIP_SIM_CODESIGN = "apple.skip_codesign_simulator_bundles"
 def _ios_rules_apple_features(kwargs):
     """Returns the `features` for the rules_apple bundle, with the debug default.
 
-    A `-c dbg` build enables rules_apple's `apple.skip_codesign_simulator_bundles`
+    A debug build enables rules_apple's `apple.skip_codesign_simulator_bundles`
     (rules_apple applies it to simulator bundles only, so device signing is
     untouched); other modes keep the caller's list. The caller's features follow
     the default, so `-apple.skip_codesign_simulator_bundles` wins, and a caller
