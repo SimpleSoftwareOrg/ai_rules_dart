@@ -98,7 +98,7 @@ FlutterKernelModuleInfo = provider(
         "recipes": "An application's debug modules only: a postorder depset of the closure's module recipes, " +
                    "from which the application fixes each module up for its flavour (`flavour_module_kernels`).",
         "recipe_id": "The id of this target's recipe in `recipes`, or None.",
-        "root_anchors": "list[File]: for a header-only module (`koutline == None`), at most one outline `File` per distinct `root.path` forwarded from its direct dependencies; empty for compiled modules (whose own `koutline` is their anchor).",
+        "root_anchors": "list[File]: one outline `File` for each output folder of the closure that is not the one of this module's own `koutline`; for a header-only module (`koutline == None`) for each folder. Empty for a compiled module whose closure lies in one folder.",
         "transitive_source_texts": "depset[File]: the source texts of the closure's modules (`kernel_link_action`'s `texts`); empty when they hold none or carry their own.",
         "dep_part": "struct or None: The shared part (`part` or `dep_part`) with the most sources among this library's direct dependencies built in the same configuration. None when both `//flutter:flutter_test_part` and `@rules_dart//dart:shared_test_part` are off, on Windows, for `package:test` or a `package:flutter_test` base package, or when no direct dependency has one in this configuration. Optional: read with `getattr(..., None)`.",
     },
@@ -750,7 +750,8 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     supports_closure_file = getattr(tools, "closure_file", True)
     supports_closure_defines = supports_closure_file and getattr(tools, "closure_defines", False)
     closure_file = None
-    closure_relative = supports_closure_file and getattr(tools, "closure_relative", False)
+    closure_root_files = getattr(module, "closure_root_files", ())
+    closure_relative = supports_closure_file and getattr(tools, "closure_relative", False) and _short_names_are_exact(closure_root_files)
     if supports_closure_file and records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
         if supports_closure_defines:
             closure_file = write_closure_file(
@@ -795,7 +796,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         unused_inputs_list = unused_inputs_list,
         options = options,
         closure_file = closure_file,
-        closure_root = _closure_root_files(closure_file, getattr(module, "closure_root_files", ())) if (closure_file != None and closure_relative) else None,
+        closure_root = _closure_root_files(closure_file, closure_root_files) if (closure_file != None and closure_relative) else None,
     )
     env_record = getattr(module, "env_record", None)
     if env_record != None:
@@ -855,8 +856,10 @@ def flutter_kernel_module_action(ctx, tools, module, options):
             # lint-allow: worker-table these are the workers of rules_dart
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+        } | ({} if closure_file != None and not closure_relative else {
+            # Not where the closure file holds whole paths: Bazel maps no path inside a file.
             "supports-path-mapping": "1",
-        },
+        }),
         toolchain = None,
     )
     return excluded
@@ -1724,7 +1727,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                 part = part,
             )),
             recipe_id = _recipe_id(ctx) if job.recipes != None else None,
-            root_anchors = [],
+            root_anchors = [f for f in getattr(job, "closure_root_files", ()) if _root_path(f) != _root_path(koutline)],
             dep_part = getattr(job, "dep_part", None),
             transitive_source_texts = texts,
         ),
@@ -2957,11 +2960,11 @@ def flutter_modular_app_kernel(ctx, *, main, package_name, srcs, deps, output, u
 def direct_dep_root_files(dep_infos):
     """Returns unique root anchor `File`s from direct deps' `FlutterKernelModuleInfo`s.
 
-    Uses a direct dependency's `koutline` when it compiled one, or its bounded
-    `root_anchors` when it is a header-only facade (`koutline == None`). At most
-    one `File` is kept per distinct `root.path`, so the list grows only with the
-    number of distinct configuration roots, never with the number of transitive
-    libraries.
+    Uses a direct dependency's `koutline` and its `root_anchors`, which name the
+    other folders its closure lies in, so every folder of the whole closure has
+    a `File` here. At most one is kept per distinct `root.path`, so the list
+    grows only with the number of distinct configuration roots, never with the
+    number of transitive libraries.
 
     Args:
         dep_infos: Sequence of `FlutterKernelModuleInfo` (or `None`).
@@ -2976,8 +2979,8 @@ def direct_dep_root_files(dep_infos):
             continue
         kernel = info.kernel_info
         koutline = getattr(kernel, "koutline", None)
-        candidates = [koutline] if koutline != None else getattr(info, "root_anchors", ())
-        for f in candidates:
+        anchors = getattr(info, "root_anchors", ())
+        for f in ([koutline] + anchors if anchors else [koutline]):
             if f == None:
                 continue
             root = _root_path(f)
@@ -2986,6 +2989,27 @@ def direct_dep_root_files(dep_infos):
             seen[root] = True
             out.append(f)
     return out
+
+def _short_names_are_exact(direct_files):
+    """Whether `=<st>|<kind>|<rel>` in a closure file names one folder for every outline.
+
+    The name leaves the first part of a configuration out (`k8-dbg`, `k8-fastbuild`), and the module compiler takes
+    a `--closure-root` with the same rest. Where a transition builds part of a closure in another mode, two folders
+    leave the same rest (`k8-dbg/bin` and `k8-fastbuild/bin`): the closure file then holds whole paths.
+
+    Args:
+        direct_files: The `closure_root_files` of the module: a File in each folder its closure lies in.
+    """
+    roots = {}
+    for f in direct_files:
+        root = _root_path(f) if f != None else ""
+        if not root:
+            continue
+        _, st, rest = root.partition("-ST-")
+        short = st + rest if st else root.rpartition("/")[2]
+        if roots.setdefault(short, root) != root:
+            return False
+    return True
 
 def _closure_root_files(closure_file, direct_files):
     """Returns unique root representative `File`s from `direct_files`, falling back to `[closure_file]`.
