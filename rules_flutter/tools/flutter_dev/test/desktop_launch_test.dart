@@ -435,6 +435,77 @@ void main() {
     expect(File((await staged)!).readAsStringSync(), 'exe');
   }, testOn: 'windows');
 
+  test(
+    'Windows: an app folder that a build has emptied is not the app',
+    () async {
+      final String project = tmp.path;
+      final String exe = p.join(project, 'win', 'app', 'app.exe');
+      // The function can have a file open at this moment.
+      Future<void> insist(void Function() step) async {
+        for (var i = 0; ; i++) {
+          try {
+            return step();
+          } on FileSystemException {
+            if (i == 200) rethrow;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        }
+      }
+
+      var started = 'old';
+      // With the old app the copy was ready before the folder was empty, which proves nothing.
+      for (var round = 0; round < 5 && started == 'old'; round++) {
+        writeFile(exe, 'old');
+        writeFile('win/app/data/flutter_assets/AssetManifest.bin', 'manifest');
+        final RandomAccessFile held = File(exe).openSync(mode: FileMode.append)
+          ..lockSync();
+        final Future<String?> staged = Isolate.run(
+          () => stageDesktopLaunch(exe, project),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 1250));
+        held.closeSync();
+        await insist(() {
+          final app = Directory(p.dirname(exe));
+          if (app.existsSync()) app.deleteSync(recursive: true);
+          app.createSync();
+        });
+        await Future<void>.delayed(const Duration(seconds: 1));
+        await insist(() => writeFile('win/new', 'new').renameSync(exe));
+        started = File((await staged)!).readAsStringSync();
+      }
+      expect(started, 'new');
+    },
+    testOn: 'windows',
+  );
+
+  test(
+    'Windows: an app that a build writes all the time does not start',
+    () async {
+      final String exe = writeFile('win/app/app.exe', 'exe').path;
+      final File changing = writeFile('win/app/data/flutter_assets/a', '');
+      // The copy takes a moment.
+      writeFile('win/app/data/filler', 'x' * (1 << 25));
+      final String project = tmp.path;
+      final Future<String?> staged = Isolate.run(
+        () => stageDesktopLaunch(exe, project),
+      );
+      var ended = false;
+      staged.whenComplete(() => ended = true).ignore();
+      for (var n = 1; !ended; n++) {
+        changing.setLastModifiedSync(DateTime(2000, 1, 1, 0, 0, n));
+        await Future<void>.delayed(Duration.zero);
+      }
+      final Matcher message = contains('when that build has ended');
+      await expectLater(
+        staged,
+        throwsA(
+          isA<FileSystemException>().having((e) => e.message, '', message),
+        ),
+      );
+    },
+    testOn: 'windows',
+  );
+
   test('Windows: a link in an old launch folder goes alone', () {
     final File seed = writeFile('project/seed.dill', 'seed');
     final File exe = writeFile('win/app/app.exe', 'exe');
