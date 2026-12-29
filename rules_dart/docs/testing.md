@@ -185,7 +185,9 @@ targets whose Dart sources are measured and which generated files count.
 `// coverage:ignore-line`, `// coverage:ignore-start` /
 `// coverage:ignore-end` and `// coverage:ignore-file` are honored by default.
 An unbalanced ignore directive fails the report, as does a collection that
-reports none of the files it was asked to measure.
+reports none of the files it was asked to measure. A test whose loaded libraries
+have no line that can run, only constants for example, passes with an empty
+coverage file, and its log says so.
 
 After an edit, `bazel coverage` runs the tests that `bazel test` would, and those
 that cover a file whose ignored lines changed. The build hands a test the ignored
