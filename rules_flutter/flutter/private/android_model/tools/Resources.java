@@ -221,30 +221,36 @@ final class Resources {
 
   private static final ConcurrentMap<String, SymbolTable> PLATFORM = new ConcurrentHashMap<>();
 
-  /** The platform's `attr` symbols, read from `android.R$attr` in android.jar as AGP does. */
-  private static SymbolTable platformAttrs(String androidJar) throws Exception {
-    SymbolTable cached = PLATFORM.get(androidJar);
-    if (cached != null) return cached;
-    SymbolTable loaded = loadPlatformAttrs(androidJar);
-    SymbolTable existing = PLATFORM.putIfAbsent(androidJar, loaded);
-    return existing != null ? existing : loaded;
-  }
-
-  private static SymbolTable loadPlatformAttrs(String androidJar) throws Exception {
-    StringBuilder rtxt = new StringBuilder();
+  /**
+   * The platform's `attr` symbols, read from `android.R$attr` in android.jar as AGP does. Kept for the
+   * worker's next request, by the content of that class: an SDK can be updated in place.
+   */
+  static SymbolTable platformAttrs(String androidJar) throws Exception {
+    byte[] attrs;
     try (ZipFile z = new ZipFile(androidJar)) {
       ZipEntry e = z.getEntry("android/R$attr.class");
       if (e == null) throw new IllegalArgumentException(androidJar + " has no android.R$attr");
       try (InputStream is = z.getInputStream(e)) {
-        new ClassReader(is.readAllBytes()).accept(new ClassVisitor(Opcodes.ASM9) {
-          @Override
-          public FieldVisitor visitField(int access, String name, String desc, String signature, Object value) {
-            if (value instanceof Integer) rtxt.append("int attr ").append(name).append(" 0x").append(Integer.toHexString((Integer) value)).append('\n');
-            return null;
-          }
-        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        attrs = is.readAllBytes();
       }
     }
+    String key = Apk.contentName(attrs);
+    SymbolTable cached = PLATFORM.get(key);
+    if (cached != null) return cached;
+    SymbolTable loaded = loadPlatformAttrs(attrs);
+    SymbolTable existing = PLATFORM.putIfAbsent(key, loaded);
+    return existing != null ? existing : loaded;
+  }
+
+  private static SymbolTable loadPlatformAttrs(byte[] attrs) throws Exception {
+    StringBuilder rtxt = new StringBuilder();
+    new ClassReader(attrs).accept(new ClassVisitor(Opcodes.ASM9) {
+      @Override
+      public FieldVisitor visitField(int access, String name, String desc, String signature, Object value) {
+        if (value instanceof Integer) rtxt.append("int attr ").append(name).append(" 0x").append(Integer.toHexString((Integer) value)).append('\n');
+        return null;
+      }
+    }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
     Path tmp = Files.createTempFile("android-attrs", ".txt");
     try {
       Files.writeString(tmp, rtxt);

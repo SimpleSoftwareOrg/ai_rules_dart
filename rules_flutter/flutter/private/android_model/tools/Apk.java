@@ -565,19 +565,34 @@ final class Apk {
 
   private static final ConcurrentMap<String, ApkSigner.SignerConfig> SIGNERS = new ConcurrentHashMap<>();
 
+  /** The SHA-256 of `content`, in hexadecimal: the name of what the worker keeps of it. */
+  static String contentName(byte[] content) throws Exception {
+    return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+  }
+
+  /** The key store in `content`, of the type its first bytes say, as `KeyStore.getInstance(File, char[])` finds it. */
+  private static KeyStore keyStore(byte[] content, String password) throws Exception {
+    int magic = content.length < 4 ? 0 : ByteBuffer.wrap(content).getInt();
+    String type = magic == 0xfeedfeed ? "JKS" : magic == 0xcececece ? "JCEKS" : magic >>> 24 == 0x30 ? "PKCS12" : null;
+    if (type == null) throw new IOException("it is no PKCS12, JKS or JCEKS file");
+    KeyStore ks = KeyStore.getInstance(type);
+    ks.load(new java.io.ByteArrayInputStream(content), password.toCharArray());
+    return ks;
+  }
+
   /**
-   * The signer of a key store's key, JKS or PKCS12. Kept for the worker's next request, by the key
-   * store's content: the user's key store can change between builds at the same path.
+   * The signer of a key store's key. Kept for the worker's next request, by the key store's content: the
+   * user's key store can change between builds at the same path. The key comes from the bytes that name
+   * it, as the file can change after they were read.
    */
   static ApkSigner.SignerConfig signer(String keystore, String storePass, String alias, String keyPass) throws Exception {
     byte[] content = Files.readAllBytes(Paths.get(keystore));
-    String key = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content))
-        + "\n" + alias + "\n" + storePass + "\n" + keyPass;
+    String key = contentName(content) + "\n" + alias + "\n" + storePass + "\n" + keyPass;
     ApkSigner.SignerConfig cached = SIGNERS.get(key);
     if (cached != null) return cached;
     KeyStore ks;
     try {
-      ks = KeyStore.getInstance(new File(keystore), storePass.toCharArray());
+      ks = keyStore(content, storePass);
     } catch (java.security.KeyStoreException | IOException e) {
       throw new IOException("cannot open the debug key store " + keystore + " with its password (keystore_password of the flutter_android_debug_key): " + e.getMessage(), e);
     }
