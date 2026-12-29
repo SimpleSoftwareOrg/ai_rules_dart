@@ -21,7 +21,6 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("//flutter:defs.bzl", "flutter_integration_test")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
-load("//flutter/private:flutter_defines_files.bzl", "IOS_MULTI_CPUS", "IOS_MULTI_CPUS_WAS")
 load(
     "//flutter/private:flutter_integration_test.bzl",
     "flutter_ios_integration_bootstrap",
@@ -154,12 +153,11 @@ def _bundle_id_default_test_impl(ctx):
 def _transition_settings_test_impl(ctx):
     env = unittest.begin(ctx)
     expected = dict(_DBG)
-    expected[IOS_MULTI_CPUS] = ["sim_arm64"]
-    expected[IOS_MULTI_CPUS_WAS] = ["was", "arm64"]
+    expected["//command_line_option:ios_multi_cpus"] = ["sim_arm64"]
     asserts.equals(
         env,
         expected,
-        ios_sim_debug_transition_impl({IOS_MULTI_CPUS: ["arm64"], IOS_MULTI_CPUS_WAS: []}, None),
+        ios_sim_debug_transition_impl({}, None),
     )
     return unittest.end(env)
 

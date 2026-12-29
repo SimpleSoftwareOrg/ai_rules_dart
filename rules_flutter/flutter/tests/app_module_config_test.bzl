@@ -23,12 +23,12 @@ and in an optimized build, where no module compiles, that `module_deps` is
 configured as `deps` is, so the app's closure is configured once.
 """
 
-load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 
 # buildifier: disable=bzl-visibility
 load("@rules_dart//dart/internal:utils.bzl", "DartDefinesInfo")
-load("//flutter/private:flutter_defines_files.bzl", "IOS_MULTI_CPUS", "IOS_MULTI_CPUS_WAS", "app_deps_transition", "app_modules_transition", "defines_transition", "ios_multi_cpus_restored", "ios_multi_cpus_set", "test_modules_transition")
+load("//flutter/private:flutter_defines_files.bzl", "app_deps_transition", "app_modules_transition", "defines_transition", "test_modules_transition")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
 load("//flutter/private:ios_sim_debug.bzl", "ios_sim_debug_transition")
 
@@ -396,98 +396,67 @@ _for_simulator = rule(
     attrs = {"probe": attr.label(cfg = ios_sim_debug_transition, providers = [_ProbeInfo])},
 )
 
-def _ios_cpus_impl(ctx):
-    """The modules' edge keeps `--ios_multi_cpus` of the command line and takes back what a rule set."""
-    env = unittest.begin(ctx)
-    for line in [[], ["sim_arm64"], ["arm64", "x86_64"]]:
-        plain = {IOS_MULTI_CPUS: line, IOS_MULTI_CPUS_WAS: []}
-        asserts.equals(env, plain, ios_multi_cpus_restored(plain), "the command line's value stays")
-        once = ios_multi_cpus_set(plain, ["sim_arm64"])
-        asserts.equals(env, ["sim_arm64"], once[IOS_MULTI_CPUS])
-        asserts.equals(env, plain, ios_multi_cpus_restored(once), "a rule's value goes")
-        asserts.equals(env, plain, ios_multi_cpus_restored(ios_multi_cpus_set(once, ["arm64"])), "the first rule's old value counts")
-    return unittest.end(env)
+def _mode_impl(_settings, attr):
+    return {"//command_line_option:compilation_mode": attr.mode}
 
-_ios_cpus_test = unittest.make(_ios_cpus_impl)
-
-def _dbg_mode_impl(_settings, _attr):
-    return {"//command_line_option:compilation_mode": "dbg"}
-
-_dbg_mode = transition(
-    implementation = _dbg_mode_impl,
+_mode = transition(
+    implementation = _mode_impl,
     inputs = [],
     outputs = ["//command_line_option:compilation_mode"],
 )
 
-_in_dbg = rule(
-    implementation = _on_platform_impl,
-    attrs = {"probe": attr.label(cfg = _dbg_mode, providers = [_ProbeInfo])},
-)
-
-def _android_dbg_platform_impl(_settings, attr):
-    return {
-        "//command_line_option:compilation_mode": "dbg",
-        "//command_line_option:platforms": [attr.platform],
-        "//command_line_option:dynamic_mode": "off",
-    }
-
-_android_dbg_platform = transition(
-    implementation = _android_dbg_platform_impl,
-    inputs = [],
-    outputs = [
-        "//command_line_option:compilation_mode",
-        "//command_line_option:platforms",
-        "//command_line_option:dynamic_mode",
-    ],
-)
-
-_on_android_dbg = rule(
+_in_mode = rule(
     implementation = _on_platform_impl,
     attrs = {
-        "probe": attr.label(cfg = _android_dbg_platform, providers = [_ProbeInfo]),
-        "platform": attr.label(),
+        "probe": attr.label(cfg = _mode, providers = [_ProbeInfo]),
+        "mode": attr.string(mandatory = True),
     },
 )
 
 def _test_shares_modules_impl(ctx):
-    """A tracked `flutter_test` (`test_modules_transition`) compiles the exact same modules as a debug `flutter_application` (host and Android)."""
+    """A tracked `flutter_test` compiles the modules of a debug `flutter_application` (host and Android) of the same command line, in each mode."""
     env = analysistest.begin(ctx)
     b = analysistest.target_under_test(env)[_CompareInfo].builds
-    host_app = b["_app_tracked_host_dbg"]
-    android_app = b["_app_tracked_android_arm64_dbg"]
     test_fast = b["_test_plain"]
     test_dbg = b["_test_plain_dbg"]
+    test_opt = b["_test_plain_opt"]
     test_defined = b["_test_defined"]
 
     asserts.true(env, len(test_fast.kmods) > 0, "the test probe must compile modules")
-    asserts.equals(env, [], b["_app_tracked_probe_dev"].kmods, "a fastbuild (release) app compiles no module")
-    asserts.equals(env, host_app.kmods, test_fast.kmods, "test (fastbuild) and debug app (host) share every module")
-    asserts.equals(env, android_app.kmods, test_fast.kmods, "test (fastbuild) and debug app (Android) share every module")
-    asserts.equals(env, test_fast.kmods, test_dbg.kmods, "test in -c dbg shares modules with test in fastbuild")
-    asserts.equals(env, test_fast.deps_dirs, test_fast.module_dirs, "a plain `bazel test` configures the closure once")
-    asserts.equals(env, test_fast.module_dirs, host_app.module_dirs, "the modules of a debug app lie in the configuration of a plain `bazel test`")
+    asserts.equals(env, [], b["_app_tracked_probe_dev_opt"].kmods, "a release app compiles no module")
+    for mode, test, apps in [
+        ("a plain build", test_fast, ["_app_tracked_probe_dev", "_app_tracked_android_arm64"]),
+        ("-c dbg", test_dbg, ["_app_tracked_host_dbg", "_app_tracked_android_arm64_dbg"]),
+        ("-c opt", test_opt, []),
+    ]:
+        asserts.equals(env, len(test_fast.kmods), len(test.kmods), "%s: a test compiles the closure once" % mode)
+        asserts.equals(env, test.deps_dirs, test.module_dirs, "%s: a test configures the closure once" % mode)
+        for app in apps:
+            asserts.equals(env, test.kmods, b[app].kmods, "%s: %s compiles the test's modules" % (mode, app))
+            asserts.equals(env, test.module_dirs, b[app].module_dirs, "%s: %s has its modules in the test's configuration" % (mode, app))
     asserts.equals(env, test_fast.module_dirs, b["_test_plain_unread"].module_dirs, "what no module reads splits no module")
-    asserts.equals(env, test_fast.module_dirs, b["_test_plain_simulator"].module_dirs, "a rule that builds an app for the simulator splits no module")
     asserts.equals(env, len(test_fast.kmods), len(test_defined.kmods), "test with defines compiles the closure once")
     asserts.equals(env, [], [k for k in test_defined.kmods if k in test_fast.kmods], "test with defines isolates module_deps")
     return analysistest.end(env)
 
-_test_shares_modules_test = analysistest.make(
-    _test_shares_modules_impl,
-    config_settings = {str(Label("//flutter:fastbuild_mode")): "release"},
-)
+_test_shares_modules_test = analysistest.make(_test_shares_modules_impl)
 
 def _simulator_command_line_impl(ctx):
-    """With `--ios_multi_cpus=sim_arm64` on the command line, the documented simulator build, the modules stay in the test's folder."""
+    """With `-c dbg --ios_multi_cpus=sim_arm64` an app that a rule builds for the simulator takes the modules of the tests."""
     env = analysistest.begin(ctx)
-    probe = analysistest.target_under_test(env)[_ProbeInfo]
-    asserts.true(env, len(probe.module_dirs) > 0, "the test probe must compile modules")
-    asserts.equals(env, probe.deps_dirs, probe.module_dirs, "one output folder")
+    b = analysistest.target_under_test(env)[_CompareInfo].builds
+    test = b["_test_plain"]
+    asserts.true(env, len(test.module_dirs) > 0, "the test probe must compile modules")
+    asserts.equals(env, test.deps_dirs, test.module_dirs, "one output folder")
+    asserts.equals(env, test.kmods, b["_test_plain_simulator"].kmods, "the simulator app compiles no module of its own")
     return analysistest.end(env)
 
 _simulator_command_line_test = analysistest.make(
     _simulator_command_line_impl,
-    config_settings = {IOS_MULTI_CPUS: ["sim_arm64"]},
+    config_settings = {
+        "//command_line_option:compilation_mode": "dbg",
+        "//command_line_option:ios_multi_cpus": ["sim_arm64"],
+    },
 )
 
 _APPLE_PLATFORMS = {
@@ -547,22 +516,27 @@ def app_module_config_test_suite(name):
     _exec_tool_config_test(name = name + "_share_exec_tool", target_under_test = ":_app_module_config_share_compare", size = "small")
 
     _app_tracked_probe(name = "_app_tracked_probe_dev", deps = [_PLUGIN], module_deps = [_PLUGIN], defines = ["A=1"], flavor = "dev", tags = ["manual"])
-    _in_dbg(name = "_app_tracked_host_dbg", probe = ":_app_tracked_probe_dev", tags = ["manual"])
-    _on_android_dbg(name = "_app_tracked_android_arm64_dbg", probe = ":_app_tracked_probe_dev", platform = _ANDROID_PLATFORMS["arm64"], tags = ["manual"])
+    _in_mode(name = "_app_tracked_host_dbg", mode = "dbg", probe = ":_app_tracked_probe_dev", tags = ["manual"])
+    _in_mode(name = "_app_tracked_probe_dev_opt", mode = "opt", probe = ":_app_tracked_probe_dev", tags = ["manual"])
+    _on_android(name = "_app_tracked_android_arm64", probe = ":_app_tracked_probe_dev", platform = _ANDROID_PLATFORMS["arm64"], tags = ["manual"])
+    _in_mode(name = "_app_tracked_android_arm64_dbg", mode = "dbg", probe = ":_app_tracked_android_arm64", tags = ["manual"])
     _test_probe(name = "_test_plain", deps = [_PLUGIN], module_deps = [_PLUGIN], tags = ["manual"])
     _with_unread(name = "_test_plain_unread", probe = ":_test_plain", tags = ["manual"])
     _for_simulator(name = "_test_plain_simulator", probe = ":_test_plain", tags = ["manual"])
-    _in_dbg(name = "_test_plain_dbg", probe = ":_test_plain", tags = ["manual"])
+    _in_mode(name = "_test_plain_dbg", mode = "dbg", probe = ":_test_plain", tags = ["manual"])
+    _in_mode(name = "_test_plain_opt", mode = "opt", probe = ":_test_plain", tags = ["manual"])
     _test_probe(name = "_test_defined", deps = [_PLUGIN], module_deps = [_PLUGIN], defines = ["A=1"], tags = ["manual"])
     _compare(
         name = "_test_module_config_compare",
         builds = [
             ":_app_tracked_probe_dev",
+            ":_app_tracked_probe_dev_opt",
+            ":_app_tracked_android_arm64",
             ":_app_tracked_host_dbg",
             ":_app_tracked_android_arm64_dbg",
             ":_test_plain",
             ":_test_plain_dbg",
-            ":_test_plain_simulator",
+            ":_test_plain_opt",
             ":_test_plain_unread",
             ":_test_defined",
         ],
@@ -570,11 +544,10 @@ def app_module_config_test_suite(name):
     )
     _test_shares_modules_test(name = name + "_test_shares_modules", target_under_test = ":_test_module_config_compare")
 
-    _ios_cpus_test(name = name + "_ios_cpus", size = "small")
-    _simulator_command_line_test(name = name + "_simulator_command_line", size = "small", target_under_test = ":_test_plain")
+    _compare(name = "_simulator_compare", builds = [":_test_plain", ":_test_plain_simulator"], tags = ["manual"])
+    _simulator_command_line_test(name = name + "_simulator_command_line", size = "small", target_under_test = ":_simulator_compare")
 
     native.test_suite(name = name, tests = [
-        ":" + name + "_ios_cpus",
         ":" + name + "_simulator_command_line",
         ":" + name + "_debug_shares_modules",
         ":" + name + "_debug_unshared",

@@ -17,7 +17,7 @@ Pins that:
   keep the whole-program `FlutterKernelCompile` + `FlutterAotElf` pipeline with
   no `DartKernel` or `DartKernelLink`;
 - `defines`, `flavor`, `defines_files`, and `dart_defines` propagate to both
-  dependency modules and the entry module under `debug_defines_transition` in
+  dependency modules and the entry module under `debug_modules_transition` in
   debug mode (and reset on `deps` in release mode), with secret values kept out
   of every argv, `testonly = True` `flutter_integration_test` targets with
   non-`testonly` `defines_files` and non-`testonly` `deps` building cleanly, and
@@ -291,7 +291,7 @@ def _defines_transition_impl(ctx):
     return analysistest.end(env)
 
 def _release_resets_deps_defines_impl(ctx):
-    """Outside debug mode, no Flutter module compiles and debug_defines_transition clears defines on deps."""
+    """Outside debug mode, no Flutter module compiles and debug_modules_transition clears defines on deps."""
     env = analysistest.begin(ctx)
     all_actions = analysistest.target_under_test(env)[_ActionsInfo].actions
     flutter_modules = [

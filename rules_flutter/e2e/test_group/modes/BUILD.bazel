@@ -1,0 +1,78 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test", "flutter_test_group")
+load(":opt.bzl", "opt_library")
+
+# The same tests in a plain build, with `-c dbg` and with `-c opt`: each compile reads the modules of its own build.
+_FLUTTER = [
+    "@deps//:flutter",
+    "@deps//:flutter_test",
+]
+
+flutter_library(
+    name = "version",
+    package_name = "test_group_modes",
+    srcs = ["lib/version.dart"],
+)
+
+flutter_library(
+    name = "other",
+    package_name = "test_group_modes",
+    srcs = ["lib/other.dart"],
+    deps = [":version"],
+)
+
+opt_library(
+    name = "other_opt",
+    library = ":other",
+)
+
+[
+    flutter_test(
+        name = "%s_%s" % (name, kind),
+        package_name = "test_group_modes",
+        size = "small",
+        data = [
+            "pubspec.yaml",
+            "version.txt",
+        ],
+        main = "test/%s_test.dart" % name,
+        tags = ["manual"],
+        track_widget_creation = kind == "tracked",
+        deps = [library] + _FLUTTER,
+    )
+    for kind in [
+        "tracked",
+        "untracked",
+    ]
+    for name, library in {
+        "a": ":version",
+        "b": ":version",
+        "mixed": ":other_opt",
+    }.items()
+]
+
+[
+    flutter_test_group(
+        name = "group_" + kind,
+        size = "small",
+        tags = ["manual"],
+        tests = [
+            ":a_" + kind,
+            ":b_" + kind,
+        ],
+    )
+    for kind in [
+        "tracked",
+        "untracked",
+    ]
+]
+
+test_suite(
+    name = "modes",
+    tags = ["manual"],
+    tests = [
+        ":group_tracked",
+        ":group_untracked",
+        ":mixed_tracked",
+        ":mixed_untracked",
+    ],
+)

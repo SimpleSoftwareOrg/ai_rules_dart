@@ -60,7 +60,6 @@ load(
     "package_lib_prefix",
     "synthesize_app_package",
 )
-load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "is_debug_build")
 load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load(
     "//flutter/private:flutter_defines_files.bzl",
@@ -748,7 +747,8 @@ def flutter_kernel_module_action(ctx, tools, module, options):
     supports_closure_file = getattr(tools, "closure_file", True)
     supports_closure_defines = supports_closure_file and getattr(tools, "closure_defines", False)
     closure_file = None
-    closure_relative = supports_closure_file and getattr(tools, "closure_relative", False)
+    closure_root_files = getattr(module, "closure_root_files", ())
+    closure_relative = supports_closure_file and getattr(tools, "closure_relative", False) and _short_names_are_exact(closure_root_files)
     if supports_closure_file and records != None and unused_inputs_list != None and not module.extra_inputs and getattr(module, "fixup", None) == None:
         if supports_closure_defines:
             closure_file = write_closure_file(
@@ -793,7 +793,7 @@ def flutter_kernel_module_action(ctx, tools, module, options):
         unused_inputs_list = unused_inputs_list,
         options = options,
         closure_file = closure_file,
-        closure_root = _closure_root_files(closure_file, getattr(module, "closure_root_files", ())) if (closure_file != None and closure_relative) else None,
+        closure_root = _closure_root_files(closure_file, closure_root_files) if (closure_file != None and closure_relative) else None,
     )
     env_record = getattr(module, "env_record", None)
     if env_record != None:
@@ -853,8 +853,10 @@ def flutter_kernel_module_action(ctx, tools, module, options):
             # lint-allow: worker-table these are the workers of rules_dart
             "supports-workers": "1",
             "requires-worker-protocol": "proto",
+        } | ({} if closure_file != None and not closure_relative else {
+            # Not where the closure file holds whole paths: Bazel maps no path inside a file.
             "supports-path-mapping": "1",
-        },
+        }),
         toolchain = None,
     )
     return excluded
@@ -1728,23 +1730,15 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
         ),
     ]
 
-def _compiles_debug_modules(ctx):
-    if is_debug_build(ctx):
-        return True
-
-    # lint-allow: flutter-build-mode the configuration of the modules, not the mode of a program
-    return ctx.var["COMPILATION_MODE"] == "fastbuild" and ctx.attr._debug_modules[BuildSettingInfo].value
-
 def _flutter_kernel_module_aspect_impl(target, ctx):
     # The aspect of an application, a tracked `flutter_test` and a Linux integration test (it takes
-    # `track_widget_creation`) compiles modules only in a debug build or in the configuration a debug application
-    # and a tracked `flutter_test` share (`fastbuild`): a profile or release application turns `debug_modules` off
-    # and compiles whole-program AOT. Its outputs carry an `.app_debug` stem so they never collide with the
+    # `track_widget_creation`) compiles modules where `debug_modules` is on: a profile or release application and
+    # integration test turn it off and compile whole-program AOT, a test compiles modules in every mode. Its outputs carry an `.app_debug` stem so they never collide with the
     # `flutter_kernel_module_aspect` outputs for a library both reach in one configuration.
     app = hasattr(ctx.attr, "track_widget_creation")
     tracked = getattr(ctx.attr, "track_widget_creation", False)
     embed_sources = app and ctx.attr._embed_sources[BuildSettingInfo].value
-    if DartInfo not in target or (app and not _compiles_debug_modules(ctx)):
+    if DartInfo not in target or (app and not ctx.attr._debug_modules[BuildSettingInfo].value):
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's
@@ -1865,7 +1859,7 @@ def _module_aspect(extra_attrs):
 
     Args:
         extra_attrs: Attrs added to the aspect's own: the `track_widget_creation` parameter makes it the
-            `flutter_application` / `flutter_test` aspect, which registers modules in `fastbuild`.
+            `flutter_application` / `flutter_test` aspect, which registers modules where `debug_modules` is on.
 
     Returns:
         The aspect compiling each `DartInfo` library into a modular `.flutter.kmod` directory.
@@ -1915,7 +1909,7 @@ def _module_aspect(extra_attrs):
     )
 
 flutter_kernel_module_aspect = _module_aspect({})
-flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR | BUILD_MODE_ATTR)
+flutter_app_kernel_module_aspect = _module_aspect(_TRACK_ATTR | _EMBED_SOURCES_ATTR | _DEBUG_MODULES_ATTR)
 
 def _entry_point_in_lib(sources, packages):
     """An entry module's sources, its entry point named as the front end names it.
@@ -2991,14 +2985,35 @@ def direct_dep_root_files(dep_infos):
             out.append(f)
     return out
 
+def _short_names_are_exact(direct_files):
+    """Whether `=<st>|<kind>|<rel>` in a closure file names one folder for every outline.
+
+    The name leaves the first part of a configuration out (`k8-dbg`, `k8-fastbuild`), and the module compiler takes
+    a `--closure-root` with the same rest. Where a transition builds part of a closure in another mode, two folders
+    leave the same rest (`k8-dbg/bin` and `k8-fastbuild/bin`): the closure file then holds whole paths.
+
+    Args:
+        direct_files: The `closure_root_files` of the module: a File in each folder its closure lies in.
+    """
+    roots = {}
+    for f in direct_files:
+        root = _root_path(f) if f != None else ""
+        if not root:
+            continue
+        _, st, rest = root.partition("-ST-")
+        short = st + rest if st else root.rpartition("/")[2]
+        if roots.setdefault(short, root) != root:
+            return False
+    return True
+
 def _closure_root_files(closure_file, direct_files):
     """Returns unique root representative `File`s from `direct_files`, falling back to `[closure_file]`.
 
     Direct dependencies' outlines are used without appending `closure_file` when
-    any exist: a debug `flutter_application` entry sits in `dbg` while its
-    `module_deps` sit in `fastbuild`, and appending the entry's `dbg` root after
-    a `-ST-` `fastbuild` root would let `_resolveClosureMod` match non-`-ST-`
-    transitive outlines against `dbg`. When `direct_files` has no file with a
+    any exist: the entry of a debug `flutter_application` for a phone sits in
+    the phone's configuration while its `module_deps` sit in the host's, and
+    appending the entry's root would let `_resolveClosureMod` match the
+    outlines of the closure against it. When `direct_files` has no file with a
     root (no deps, facade-only deps with `koutline = None`, or
     `fixes_up_flavour` structs without `koutline`), falls back to `[closure_file]`.
     """

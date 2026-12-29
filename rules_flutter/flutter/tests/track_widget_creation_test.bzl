@@ -1,7 +1,7 @@
 """`flutter_test(track_widget_creation)` takes a plain bool only (#1309)."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//flutter:defs.bzl", "flutter_test")
+load("//flutter:defs.bzl", "flutter_test", "flutter_test_group")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo")
 load("//flutter/private:flutter_test.bzl", "track_widget_creation_problem")
 
@@ -55,6 +55,41 @@ _one_edge_test = analysistest.make(
     extra_target_under_test_aspects = [_edges_aspect],
 )
 
+def _named_modules(action, content):
+    """The outlines a module compile reads by the lines of its closure file, as the module compiler resolves them."""
+    argv = action.argv
+    roots = [argv[i + 1].split("/") for i, a in enumerate(argv) if a == "--closure-root"]
+    lines = content[argv[argv.index("--closure-file") + 1]].split("\n")
+    named = []
+    for i, option in enumerate(lines):
+        if option != "--input-kmod":
+            continue
+        name = lines[i + 1]
+        if name.startswith("="):
+            st, kind, rel = name[1:].split("|")
+            found = [r for r in roots if r[2] == kind and "".join(r[1].partition("-ST-")[1:]) == st]
+            name = "/".join(found[0] + [rel]) if found else "no --closure-root for " + name
+        named.append(name)
+    return named
+
+def _group_reads_inputs_impl(ctx):
+    """Every module a group's compiles name is one of their inputs, also where two output folders differ in the mode only."""
+    env = analysistest.begin(ctx)
+    actions = analysistest.target_actions(env)
+    content = {f.path: a.content for a in actions if a.content != None for f in a.outputs.to_list()}
+    compiles = [a for a in actions if a.mnemonic.startswith("DartKernel") and "--closure-file" in a.argv]
+    asserts.true(env, len(compiles) > 1, "the entry and the members compile")
+    for action in compiles:
+        inputs = {f.path: None for f in action.inputs.to_list()}
+        named = _named_modules(action, content)
+        asserts.true(env, len(named) > 0, "%s names no module" % action.outputs.to_list()[0].path)
+        asserts.equals(env, [], [n for n in named if n not in inputs], "%s names what is no input" % action.outputs.to_list()[0].path)
+    return analysistest.end(env)
+
+_group_plain_test = analysistest.make(_group_reads_inputs_impl)
+_group_dbg_test = analysistest.make(_group_reads_inputs_impl, config_settings = {"//command_line_option:compilation_mode": "dbg"})
+_group_opt_test = analysistest.make(_group_reads_inputs_impl, config_settings = {"//command_line_option:compilation_mode": "opt"})
+
 def track_widget_creation_test_suite(name):
     """The tests of `flutter_test(track_widget_creation)`.
 
@@ -88,4 +123,38 @@ def track_widget_creation_test_suite(name):
             target_under_test = ":" + subject,
         )
         tests.append(":%s_%s" % (name, edge))
+    flutter_test(
+        name = name + "_member",
+        main = name + "_member.dart",
+        package_name = "track_widget_creation_subject",
+        tags = ["manual", "no-dart-analyze", "no-dart-format"],
+        track_widget_creation = True,
+        deps = [
+            "//flutter/tests/modular_api_sdk_fixture:fake_flutter_test_sdk",
+            "//flutter/tests/shared_test_part_fixture/small63",
+        ],
+    )
+    native.genrule(
+        name = name + "_member_gen",
+        outs = [name + "_member.dart"],
+        cmd = "echo 'void main() {}' > $@",
+    )
+    flutter_test_group(
+        name = name + "_group",
+        tags = ["manual"],
+        tests = [
+            ":" + name + "_module_deps_subject",
+            ":" + name + "_member",
+        ],
+    )
+    for mode, test in [("plain", _group_plain_test), ("dbg", _group_dbg_test), ("opt", _group_opt_test)]:
+        test(
+            name = "%s_group_%s" % (name, mode),
+            target_compatible_with = select({
+                "@platforms//os:windows": ["@platforms//:incompatible"],
+                "//conditions:default": [],
+            }),
+            target_under_test = ":" + name + "_group",
+        )
+        tests.append(":%s_group_%s" % (name, mode))
     native.test_suite(name = name, tests = tests)

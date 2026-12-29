@@ -135,19 +135,24 @@ different places are no longer identical): turning it on is opt-in. An untracked
 test compiles its modules as before, `<name>.flutter.kmod` on `deps`, and
 configures its closure once.
 
-- **One module configuration (`fastbuild`).** `app_modules_transition` (when
-  `compilation_mode` is `dbg`) and `test_modules_transition` both set
-  `compilation_mode = "fastbuild"`, normalize the module platform
+- **One module configuration.** `app_modules_transition` (in a debug build) and
+  `test_modules_transition` both normalize the module platform
   (`_module_platform`: host platform for Apple/Android, `dynamic_mode =
   "default"` for Android), and set back what no module reads and an edge above
-  may have set (`vm_product`, `plugins_from_model`, and `ios_multi_cpus` where a
-  rule and not the command line set it). The
-  result is the configuration of a plain `bazel test`, with every setting at its
-  default: a tracked test's `deps` and `module_deps` are configured once, and
-  the debug application takes the modules from there. The mark is on the other
-  side: a profile or release application turns the private `debug_modules`
-  setting off on both of its edges, and `flutter_app_kernel_module_aspect` then
+  may have set (`vm_product`, `plugins_from_model`). The result is the
+  configuration of `bazel test` with the same command line: a tracked test's
+  `deps` and `module_deps` are configured once, and the debug application takes
+  the modules from there. The mark is on the other side: a profile or release
+  application, and such a Linux `flutter_integration_test`, turns the private
+  `debug_modules` setting off, and `flutter_app_kernel_module_aspect` then
   registers no module.
+- **No option that a `select()` can name.** The edges set no `compilation_mode`
+  and no `ios_multi_cpus`: until 1.15.0 they set the first to `fastbuild`, and a
+  library with a `select()` on it compiled for another branch than its assets
+  and native code. A plain build and one with `-c dbg` therefore have modules of
+  their own, and so has a `flutter_ios_simulator_debug_app`, which sets both.
+  The options of a phone's platform are still set back; `module_select_test`
+  lists them.
 - **Native code of plugins.** In that configuration the module edge analyses the
   native libraries of plugins for the host, which it did not before, and builds
   none of them. On a Mac that includes every plugin's macOS side, so analysis of
@@ -162,8 +167,7 @@ configures its closure once.
   `flutter_kernel_module_aspect`. The other one stays empty: both aspects over
   one closure would analyse every module twice, on each build that configures
   the workspace again. `deps` has `defines_transition` and
-  `LAYERING_CHECK_ASPECT`. A tracked test configures its closure twice (once
-  per edge) only where the two edges differ: under `-c dbg`, for example.
+  `LAYERING_CHECK_ASPECT`, and both edges are one configuration in every mode.
 - **Sharing and isolation.** A tracked `flutter_test` without `defines` shares every
   dependency `.kmod` and `.koutline` action with a debug `flutter_application`
   (including flavored or define-bearing applications when
@@ -176,8 +180,7 @@ configures its closure once.
   `<name>.flutter.kmod` stem so their modules never collide with `.app_debug`
   modules in the same configuration. The Linux `flutter_integration_test` uses
   `flutter_app_kernel_module_aspect` on its `deps` in the command line's
-  configuration (`-c dbg`), so its modules are not shared with the
-  application's `fastbuild` modules.
+  configuration.
 
 Rejected: Bazel's experimental output-path mapping, because it is experimental
 and would leave `flutter_test` untracked.

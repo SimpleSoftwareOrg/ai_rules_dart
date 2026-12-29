@@ -376,3 +376,27 @@ commands:
       output_contains:
         - "test/lint_finding_test.dart:5:11"
         - "Changed test/lint_finding_test.dart"
+  - name: a group and a library of another mode compile in a plain build
+    run: bazel test --test_output=errors //modes
+    min_tests_executed: 4
+  # Without a sandbox a compile could read what an earlier mode left in another output folder.
+  - name: with -c dbg they read the modules of this build, not the ones that lie there
+    run: bazel test -c dbg --noworker_sandboxing --test_output=errors //modes
+    replace_in_files:
+      - path: modes/version.txt
+        from: "1"
+        to: "2"
+      - path: modes/lib/version.dart
+        from: "=> 1;"
+        to: "=> 2;"
+    min_tests_executed: 4
+  - name: with -c opt they do too
+    run: bazel test -c opt --noworker_sandboxing --test_output=errors //modes
+    replace_in_files:
+      - path: modes/version.txt
+        from: "2"
+        to: "3"
+      - path: modes/lib/version.dart
+        from: "=> 2;"
+        to: "=> 3;"
+    min_tests_executed: 4

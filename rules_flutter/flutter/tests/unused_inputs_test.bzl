@@ -1105,6 +1105,12 @@ def _closure_root_args_test_impl(ctx):
     asserts.false(env, dep_kmods in items_fallback, "fallback never passes module.dep_kmods depset to args.add_all")
     roots_fallback = [a.values for a in items_fallback if type(a) == "struct" and a.before_each == "--closure-root"]
     asserts.equals(env, [[dbg_root]], roots_fallback, "empty closure_root_files falls back to closure_file root")
+
+    # Two folders that differ in their first part only leave one short name: the closure file holds whole paths.
+    member = _fake_rooted_file("bazel-out/k8-dbg/bin", "pkg/member.koutline")
+    items_whole, writes_whole = _run_closure_root_case(dbg_root, dep_kmods, [dep_a, member])
+    asserts.equals(env, 1, len(writes_whole), "whole paths go to one .closure file")
+    asserts.equals(env, [], [a for a in items_whole if type(a) == "struct" and a.before_each == "--closure-root"], "whole paths need no root")
     return unittest.end(env)
 
 def _closure_root_facade_anchors_test_impl(ctx):
