@@ -1,6 +1,8 @@
-// The pack of prebuilt modules in a rules_flutter tools archive
-// (`release tools build` fills it, `release tools pack-check` proves that a
-// consumer hits it). The compiler that fills it is the archive's own: its
+// The packs of prebuilt modules of a rules_flutter release (`release tools
+// build` fills them, `release tools pack-check` proves that a consumer hits
+// them). One is in the tools archive, for tests that do not track widget
+// creation; the other is an archive of its own, for tests that do and debug
+// applications. The compiler that fills them is the tools archive's: its
 // digest is in the key.
 import 'dart:convert';
 import 'dart:io';
@@ -13,6 +15,29 @@ import 'tools.dart';
 
 /// The pack's path inside the tools archive.
 const String packFile = 'files/flutter.pack';
+
+/// Which module a pack holds: the setting it is filled and taken with, and how
+/// the module's files start.
+enum PackKind {
+  /// As tests without widget creation tracking compile it.
+  untracked([], 'flutter.flutter.'),
+
+  /// As tests with it and debug applications share it.
+  tracked([
+    '--@rules_flutter//flutter:test_track_widget_creation',
+  ], 'flutter.app_debug.tracked.flutter.');
+
+  const PackKind(this.setting, this.module);
+
+  /// The flags of a build that takes or writes the pack.
+  final List<String> setting;
+
+  /// How the names of the module's files start.
+  final String module;
+}
+
+const _trackedPackFile = 'flutter.pack';
+const _trackedPackManifest = 'pack.json';
 
 /// Where the locks of the filled keys are, below the repository root, in a
 /// directory per Flutter version. A pack holds one key per `<name>.lock` in
@@ -69,12 +94,14 @@ typedef PackJob = ({
 
 /// A consumer workspace of the archive [archive] of Flutter [version], in
 /// `work/name`: rules_flutter is a copy of the checkout whose table lists the
-/// archive, rules_dart the checkout, or the released [dartVersion].
+/// archive and [trackedPack], rules_dart the checkout, or the released
+/// [dartVersion].
 Directory _workspace(
   PackJob job,
   String name,
   List<int> archive, {
   required String version,
+  List<int>? trackedPack,
   String? dartVersion,
 }) {
   final dir = Directory(p.join(job.work, name));
@@ -82,14 +109,22 @@ Directory _workspace(
   final ws = Directory(p.join(dir.path, 'ws'))..createSync(recursive: true);
   final String rules = p.join(dir.path, 'rules_flutter');
   _copy(Directory(p.join(job.root, 'rules_flutter')), rules);
-  final tar = File(p.join(dir.path, 'tools.tar.gz'))..writeAsBytesSync(archive);
+  Map<String, Object?> entry(String name, List<int> archive) {
+    final tar = File(p.join(dir.path, name))..writeAsBytesSync(archive);
+    return {
+      'url': tar.absolute.uri.toString(),
+      'sha256': sha256.convert(archive).toString(),
+    };
+  }
+
   File(p.join(rules, toolSets['rules_flutter']!.table)).writeAsStringSync(
     jsonEncode({
       'tools': {
         version: {
           job.platform: {
-            'url': tar.absolute.uri.toString(),
-            'sha256': sha256.convert(archive).toString(),
+            ...entry('tools.tar.gz', archive),
+            if (trackedPack != null)
+              'tracked_pack': entry('tracked_pack.tar.gz', trackedPack),
           },
         },
       },
@@ -180,11 +215,11 @@ Future<Directory> _bazelOut(PackJob job, Directory ws) async => Directory(
   ),
 );
 
-/// The files below [out] that are `package:flutter`'s module or its pack, by
-/// their path below [out]; not Bazel's params files, which name the pack. Only
+/// The files below [out] that are `package:flutter`'s module of [kind] or its
+/// pack, by their path below [out]; not Bazel's params files, which name the pack. Only
 /// the module's own directories are walked: the runfiles trees beside them
 /// have paths Windows cannot list.
-Map<String, File> _moduleFiles(Directory out) {
+Map<String, File> _moduleFiles(Directory out, PackKind kind) {
   final String root = _long(out.path);
   final files = <String, File>{};
   void add(FileSystemEntity e) {
@@ -203,7 +238,7 @@ Map<String, File> _moduleFiles(Directory out) {
     for (final Directory repo in external.listSync().whereType<Directory>()) {
       repo
           .listSync(followLinks: false)
-          .where((e) => p.basename(e.path).startsWith('flutter.flutter.'))
+          .where((e) => p.basename(e.path).startsWith(kind.module))
           .forEach(add);
     }
   }
@@ -229,8 +264,9 @@ Future<void> _mergePacks(
   for (final File pack in packs) pack.absolute.path,
 ]);
 
-/// [files], a rules_flutter tool set, with the pack its own compiler makes of
-/// `package:flutter` for each lock, named in `tools.json`.
+/// [files], a rules_flutter tool set, with the packs its own compiler makes of
+/// `package:flutter` for each lock: one named in `tools.json`, and the one with
+/// widget creation tracking in [trackedPackDir].
 Future<SetFiles> addPack(PackJob job, SetFiles files) async {
   final manifest =
       jsonDecode(utf8.decode(files['tools.json']!)) as Map<String, Object?>;
@@ -241,6 +277,32 @@ Future<SetFiles> addPack(PackJob job, SetFiles files) async {
     tarGz(files),
     version: version,
   );
+  final Uint8List untracked = await _fill(job, ws, version, PackKind.untracked);
+  final Uint8List tracked = await _fill(job, ws, version, PackKind.tracked);
+  // For `checkPack`, whose released rules_dart may have no merge tool.
+  await _mergePacks(job, ws, File(p.join(job.work, _emptyPack)), const []);
+  await _bazel(job, ws, ['shutdown']);
+  List<int> json(Map<String, Object?> content) =>
+      utf8.encode('${const JsonEncoder.withIndent('  ').convert(content)}\n');
+  return {
+    ...files,
+    packFile: untracked,
+    'tools.json': json({...manifest, 'module_pack': packFile}),
+    '$trackedPackDir$_trackedPackFile': tracked,
+    '$trackedPackDir$_trackedPackManifest': json({
+      'flutter_version': version,
+      'module_pack': _trackedPackFile,
+    }),
+  };
+}
+
+/// The pack of [kind] with the module for each lock of Flutter [version].
+Future<Uint8List> _fill(
+  PackJob job,
+  Directory ws,
+  String version,
+  PackKind kind,
+) async {
   final packs = <File>[];
   for (final File lock in _locks(job.root, version)) {
     final watch = Stopwatch()..start();
@@ -249,40 +311,37 @@ Future<SetFiles> addPack(PackJob job, SetFiles files) async {
       'build',
       ..._noCache,
       _fillSetting,
+      ...kind.setting,
       '//:probe_test',
     ]);
     final List<File> made = [
       for (final MapEntry(:key, :value) in _moduleFiles(
         await _bazelOut(job, ws),
+        kind,
       ).entries)
         if (key.endsWith('.module_pack')) value,
     ];
     if (made.length != 1) {
       throw StateError('${lock.path} filled ${made.length} packs, not 1');
     }
-    packs.add(made.single.copySync(p.join(ws.parent.path, '${packs.length}')));
+    packs.add(
+      made.single.copySync(
+        p.join(ws.parent.path, '${kind.name}-${packs.length}'),
+      ),
+    );
     stdout.writeln(
-      'tools: pack of ${p.basename(lock.path)}: ${packs.last.lengthSync()} '
+      'tools: ${kind.name} pack of ${p.basename(lock.path)}: ${packs.last.lengthSync()} '
       'bytes, ${watch.elapsed.inSeconds} s',
     );
   }
-  final merged = File(p.join(ws.parent.path, 'flutter.pack'));
+  final merged = File(p.join(ws.parent.path, '${kind.name}.pack'));
   final watch = Stopwatch()..start();
   await _mergePacks(job, ws, merged, packs);
   stdout.writeln(
-    'tools: pack of all locks: ${merged.lengthSync()} bytes, '
+    'tools: ${kind.name} pack of all locks: ${merged.lengthSync()} bytes, '
     '${watch.elapsed.inSeconds} s',
   );
-  // For `checkPack`, whose released rules_dart may have no merge tool.
-  await _mergePacks(job, ws, File(p.join(job.work, _emptyPack)), const []);
-  await _bazel(job, ws, ['shutdown']);
-  return {
-    ...files,
-    packFile: merged.readAsBytesSync(),
-    'tools.json': utf8.encode(
-      '${const JsonEncoder.withIndent('  ').convert({...manifest, 'module_pack': packFile})}\n',
-    ),
-  };
+  return merged.readAsBytesSync();
 }
 
 /// The `prebuilt` facts in what was written to the worker logs [after] (path
@@ -307,12 +366,13 @@ Set<String> prebuiltFacts(
   return facts;
 }
 
-/// Runs the probe test of [ws] with an empty cache and [flags], requires
-/// every `prebuilt` fact of the compiler's timing lines to be [fact], and
-/// returns the SHA-256 of each file of the module.
+/// Runs the probe test of [ws] with an empty cache, the setting of [kind] and
+/// [flags], requires every `prebuilt` fact of the compiler's timing lines to be
+/// [fact], and returns the SHA-256 of each file of the module.
 Future<Map<String, String>> _probeRun(
   PackJob job,
   Directory ws,
+  PackKind kind,
   String fact, [
   List<String> flags = const [],
 ]) async {
@@ -335,32 +395,40 @@ Future<Map<String, String>> _probeRun(
     ..._noCache,
     '--test_output=errors',
     ..._timing,
+    ...kind.setting,
     ...flags,
     '//:probe_test',
   ]);
   final Set<String> facts = prebuiltFacts(before, contents());
   if (facts.length != 1 || facts.single != fact) {
     throw StateError(
-      'the compile of package:flutter says prebuilt=$facts, not $fact',
+      'the ${kind.name} compile of package:flutter says prebuilt=$facts, '
+      'not $fact',
     );
   }
   stdout.writeln(
-    'tools: pack check of ${job.platform}: prebuilt=$fact, '
+    'tools: ${kind.name} pack check of ${job.platform}: prebuilt=$fact, '
     '${watch.elapsed.inSeconds} s',
   );
   return {
     for (final MapEntry(:key, :value) in _moduleFiles(
       await _bazelOut(job, ws),
+      kind,
     ).entries)
       key: sha256.convert(value.readAsBytesSync()).toString(),
   };
 }
 
 /// Requires a hit of [lock] in [ws] with the module's bytes of a compile.
-Future<void> _compare(PackJob job, Directory ws, File lock) async {
+Future<void> _compare(
+  PackJob job,
+  Directory ws,
+  PackKind kind,
+  File lock,
+) async {
   lock.copySync(p.join(ws.path, 'pubspec.lock'));
-  final Map<String, String> taken = await _probeRun(job, ws, 'hit');
-  final Map<String, String> compiled = await _probeRun(job, ws, 'miss', [
+  final Map<String, String> taken = await _probeRun(job, ws, kind, 'hit');
+  final Map<String, String> compiled = await _probeRun(job, ws, kind, 'miss', [
     '--@rules_flutter//flutter/private:module_pack=//:$_emptyPack',
   ]);
   final List<String> differ = [
@@ -374,20 +442,50 @@ Future<void> _compare(PackJob job, Directory ws, File lock) async {
     );
   }
   stdout.writeln(
-    'tools: ${p.basename(lock.path)}: ${taken.length} module files as '
-    'compiled',
+    'tools: ${kind.name}, ${p.basename(lock.path)}: ${taken.length} module '
+    'files as compiled',
   );
 }
 
-/// Proves that a consumer of the archive [archive] takes `package:flutter`
-/// from its pack, with the bytes of a compile. Every host does so for
+/// Requires that the consumer output base of [job] has fetched the tracked
+/// pack's repository only if [fetched]: Bazel must not download the pack of a
+/// setting that is not in force.
+Future<void> _requireFetched(
+  PackJob job,
+  Directory ws, {
+  required bool fetched,
+}) async {
+  final String base = (await _bazel(job, ws, [
+    'info',
+    'output_base',
+  ], capture: true)).trim();
+  final bool found = Directory(p.join(base, 'external')).listSync().any(
+    (e) =>
+        !p.basename(e.path).startsWith('@') &&
+        p.basename(e.path).contains('rules_flutter_tracked_pack_'),
+  );
+  if (found != fetched) {
+    throw StateError(
+      'the archive of the tracked pack was ${found ? '' : 'not '}fetched',
+    );
+  }
+}
+
+/// Proves that a consumer of the archives [archive] and [trackedPack] (null:
+/// the platform ships none) takes `package:flutter` from the pack of its
+/// setting, with the bytes of a compile, and fetches the tracked pack with
+/// that setting only. Every host does so for
 /// the version's first lock with the released rules_dart rules_flutter names,
 /// as a consumer has it (for Flutter 3.47 the one most projects have: `meta`
 /// 1.18.3 with `vector_math` 2.4.0 is in 258 of the 508 public locks counted on
 /// 2026-12-22, the next pair in 110); [_fullCheck] instead compares every
 /// filled lock with the checkout's rules_dart, requires a hit for the locks in
 /// `check/`, and one with the released rules_dart.
-Future<void> checkPack(PackJob job, List<int> archive) async {
+Future<void> checkPack(
+  PackJob job,
+  List<int> archive,
+  List<int>? trackedPack,
+) async {
   final SetFiles files = untarGz(archive);
   final manifest =
       jsonDecode(utf8.decode(files['tools.json']!)) as Map<String, Object?>;
@@ -405,32 +503,44 @@ Future<void> checkPack(PackJob job, List<int> archive) async {
       name,
       archive,
       version: version,
+      trackedPack: trackedPack,
       dartVersion: released,
     );
     File(p.join(job.work, _emptyPack)).copySync(p.join(ws.path, _emptyPack));
     return ws;
   }
 
+  // The untracked one first: until then nothing may fetch the other.
+  final List<PackKind> kinds = [
+    PackKind.untracked,
+    if (trackedPack != null) PackKind.tracked,
+  ];
   final bool full = job.platform == _fullCheck;
   if (full) {
     final Directory ws = workspace('pack-check');
-    for (final File lock in _locks(job.root, version)) {
-      await _compare(job, ws, lock);
-    }
-    for (final File lock in _locks(job.root, version, 'check')) {
-      lock.copySync(p.join(ws.path, 'pubspec.lock'));
-      stdout.writeln('tools: ${p.basename(lock.path)} fills nothing:');
-      await _probeRun(job, ws, 'hit');
+    for (final kind in kinds) {
+      for (final File lock in _locks(job.root, version)) {
+        await _compare(job, ws, kind, lock);
+      }
+      for (final File lock in _locks(job.root, version, 'check')) {
+        lock.copySync(p.join(ws.path, 'pubspec.lock'));
+        stdout.writeln('tools: ${p.basename(lock.path)} fills nothing:');
+        await _probeRun(job, ws, kind, 'hit');
+      }
+      await _requireFetched(job, ws, fetched: kind == PackKind.tracked);
     }
     await _bazel(job, ws, ['shutdown']);
   }
   final Directory released = workspace('pack-check-released', dartVersion);
   final File common = _locks(job.root, version).first;
-  if (full) {
-    common.copySync(p.join(released.path, 'pubspec.lock'));
-    await _probeRun(job, released, 'hit');
-  } else {
-    await _compare(job, released, common);
+  for (final kind in kinds) {
+    if (full) {
+      common.copySync(p.join(released.path, 'pubspec.lock'));
+      await _probeRun(job, released, kind, 'hit');
+    } else {
+      await _compare(job, released, kind, common);
+      await _requireFetched(job, released, fetched: kind == PackKind.tracked);
+    }
   }
   await _bazel(job, released, ['shutdown']);
 }
