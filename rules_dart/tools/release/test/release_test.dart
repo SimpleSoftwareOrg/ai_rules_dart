@@ -985,6 +985,7 @@ archive_override(
         List<String> absent,
         List<String> differed,
         List<String> missing,
+        List<String> untrackedOnly,
       })
       table(List<Sidecar> sidecars) => toolsTable(
         set: flutter,
@@ -1121,6 +1122,93 @@ archive_override(
           archives: {sidecar('linux-x64', digest): archive},
         ).table.containsKey('pub_scanner'),
         isFalse,
+      );
+    });
+
+    test('the tracked pack ships as its own archive, or not at all', () {
+      final split = splitSet({
+        ...files,
+        'tracked_pack/flutter.pack': [7],
+        'tracked_pack/pack.json': [8],
+      });
+      expect(split.tools.keys, unorderedEquals(files.keys));
+      expect(split.trackedPack, {
+        'flutter.pack': [7],
+        'pack.json': [8],
+      });
+      expect(splitSet(files).trackedPack, isEmpty);
+      final List<int> archive = tarGz(split.tools);
+      final List<int> pack = tarGz(split.trackedPack);
+      final String packDigest = sha256.convert(pack).toString();
+      Sidecar of(
+        String platform, {
+        String? digest,
+        List<String> problems = const [],
+      }) => Sidecar(
+        module: 'rules_flutter',
+        platform: platform,
+        version: '3.47.9',
+        sha256: sha256.convert(archive).toString(),
+        problems: const [],
+        trackedPackSha256: digest,
+        trackedPackProblems: problems,
+      );
+      final Sidecar ships = of('linux-x64', digest: packDigest);
+      final Sidecar differs = of(
+        'macos-arm64',
+        problems: ['tracked_pack/flutter.pack: a != b'],
+      );
+      expect(Sidecar.parse(ships.encode()).trackedPackSha256, packDigest);
+      expect(
+        Sidecar.parse(differs.encode()).trackedPackProblems,
+        differs.trackedPackProblems,
+      );
+      final ToolSet flutter = toolSets['rules_flutter']!;
+      final result = toolsTable(
+        set: flutter,
+        tag: 't',
+        download: 'd',
+        archives: {ships: archive, differs: archive},
+        trackedPacks: {ships: pack},
+      );
+      final tools = result.table['tools']! as Map<String, Object?>;
+      final platforms = tools['3.47.9']! as Map<String, Object?>;
+      expect(
+        platforms['linux-x64'],
+        containsPair('tracked_pack', {
+          'url': 'd/t/t-tracked_pack-3.47.9-linux-x64.tar.gz',
+          'sha256': packDigest,
+        }),
+      );
+      // The tools of a platform ship also when its tracked pack does not, and
+      // the notes say so.
+      expect((platforms['macos-arm64']! as Map<String, Object?>).keys, [
+        'url',
+        'sha256',
+      ]);
+      expect(result.untrackedOnly, ['macos-arm64']);
+      expect(
+        toolsNote(
+          table: result.table,
+          differed: const [],
+          missing: const [],
+          untrackedOnly: result.untrackedOnly,
+        ),
+        'Prebuilt tools: linux-x64 (3.47.9), macos-arm64 (3.47.9). With '
+        '`test_track_widget_creation`, `package:flutter` is compiled in the '
+        'project on: macos-arm64 (two builds of it differed there).',
+      );
+      expect(
+        () => toolsTable(
+          set: flutter,
+          tag: 't',
+          download: 'd',
+          archives: {ships: archive},
+          trackedPacks: {
+            ships: [0],
+          },
+        ),
+        throwsFormatException,
       );
     });
 

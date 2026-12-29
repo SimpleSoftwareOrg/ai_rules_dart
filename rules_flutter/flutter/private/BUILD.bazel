@@ -76,7 +76,8 @@ filegroup(
 )
 
 # Writes such a pack instead of taking one: the compile of `package:flutter` adds
-# `flutter.flutter.module_pack` to its outputs.
+# `flutter.flutter.module_pack` to its outputs, or, with `//flutter:test_track_widget_creation`,
+# `flutter.app_debug.tracked.flutter.module_pack`.
 bool_flag(
     name = "module_pack_output",
     build_setting_default = False,

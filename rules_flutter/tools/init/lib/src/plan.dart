@@ -139,6 +139,10 @@ InitPlan buildInitPlan(ProjectLayout layout) {
         '# A build without -c is a debug build. To ship the app, add -c opt.\n'
         'common --@rules_flutter//flutter:fastbuild_mode=debug\n'
         '\n'
+        '# Tests track widget creation, as in `flutter test`, and share compiled\n'
+        '# modules with a debug build of the app.\n'
+        'common --@rules_flutter//flutter:test_track_widget_creation\n'
+        '\n'
         '# Optional local overrides (ignored if missing).\n'
         'try-import %workspace%/.bazelrc.user\n',
     requiredLines: const <String>['startup --windows_enable_symlinks'],

@@ -17,6 +17,10 @@
 #   rules_dart-v<version>-pub_scanner-<platform>.tar.gz
 #                                          the pub archive scanner of one
 #                                          platform, built by the same job
+#   rules_flutter-v<version>-tracked_pack-<flutter>-<platform>.tar.gz
+#                                          package:flutter compiled in advance
+#                                          with widget creation tracking, built
+#                                          by the same job
 #
 # Both are written to $RELEASE_OUT (default: the current directory). What
 # `export-ignore` in the module's .gitattributes removes is not in the
@@ -97,7 +101,7 @@ TOOLS_NOTE="$(cd "$TOOLS" && bazel run "${quiet[@]}" //release:release -- tools 
   --table="$TMP/prebuilt_tools.json" --download="$DOWNLOAD")" ||
   die "the prebuilt tools of ${TAG} do not match their sidecars"
 [[ -s "$TMP/prebuilt_tools.json" ]] || die "release tools table wrote no table"
-if [[ "$TOOLS_NOTE" == *"Built from source"* ]]; then
+if [[ "$TOOLS_NOTE" == *"Built from source"* || "$TOOLS_NOTE" == *"is compiled in the project on"* ]]; then
   echo "::warning title=${TAG} ships without some prebuilt tools::${TOOLS_NOTE}" >&2
   echo "$TOOLS_NOTE" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 fi

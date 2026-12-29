@@ -165,8 +165,8 @@ bool_flag(
 #
 #   common --@rules_flutter//flutter:test_track_widget_creation
 #
-# `package:flutter` is compiled once on each machine or cache then, as the compiled one that comes with these rules
-# does not track.
+# `package:flutter` compiled in advance is then the one of the release's second archive (`module_pack` of the
+# toolchain), which nobody else downloads.
 #
 # Not in the exec configuration (`scope`): a tool is the same tool for both values.
 bool_flag(

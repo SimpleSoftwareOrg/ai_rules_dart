@@ -146,12 +146,19 @@ jobs:
             tools=-; scanner=-
             sed -n '/"problems"/,$p' "$side"
           fi
-          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes"
+          pack=-
+          [[ -f "$out/tracked_pack-$PLATFORM.tar.gz" ]] &&
+            pack=$(wc -c <"$out/tracked_pack-$PLATFORM.tar.gz" | tr -d ' ')
+          if grep -qs '"tracked_pack_problems"' "$side"; then
+            pack="none, two builds differ"
+            echo "::warning title=$MODULE $PLATFORM ships no tracked pack::two builds of package:flutter with widget creation tracking differ"
+          fi
+          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes; tracked pack $pack"
           echo "$line"
           {
-            echo '| module | platform | builds | tools archive bytes | scanner archive bytes |'
-            echo '|---|---|---|---|---|'
-            echo "| $MODULE | $PLATFORM | $verdict | $tools | $scanner |"
+            echo '| module | platform | builds | tools archive bytes | scanner archive bytes | tracked pack bytes |'
+            echo '|---|---|---|---|---|---|'
+            echo "| $MODULE | $PLATFORM | $verdict | $tools | $scanner | $pack |"
           } >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

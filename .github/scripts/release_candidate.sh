@@ -387,7 +387,7 @@ step_apps() {
   for m in rules_dart rules_flutter; do
     cand="$out/archives/$m-v$version.tar.gz"
     gate="$(find "$out/gate/archives" -name "$m-v*.tar.gz" ! -name '*.docs.tar.gz' ! -name '*-tools-*' \
-      ! -name '*-pub_scanner-*' | head -n 1)"
+      ! -name '*-pub_scanner-*' ! -name '*-tracked_pack-*' | head -n 1)"
     if [ -z "$gate" ]; then
       [ -s "$problems" ] && grep -q "has no archives" "$problems" ||
         echo "$m: the gate run has no archive of it" >>"$problems"

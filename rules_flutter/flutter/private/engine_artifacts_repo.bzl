@@ -295,6 +295,27 @@ def _module_compiler_sources_attr(repository_ctx):
         return ""
     return '    module_compiler_sources = "@{}//:sources",\n'.format(repo)
 
+def module_pack_attr(prebuilt_repo, tracked_pack_repo):
+    """The `module_pack` of the generated `flutter_toolchain`.
+
+    `package:flutter` compiled in advance comes in two archives, and only the one of the setting in force is named, so
+    that Bazel fetches no other: the tools archive has the one for tests that do not track widget creation.
+
+    Args:
+        prebuilt_repo: The repository of the prebuilt tools, or empty.
+        tracked_pack_repo: The repository with widget creation tracking, or empty.
+
+    Returns:
+        The attribute's line, or nothing without prebuilt tools.
+    """
+    if not prebuilt_repo:
+        return ""
+    return """    module_pack = select({
+        "@rules_flutter//flutter/private/settings:tests_track_widget_creation": %s,
+        "//conditions:default": "@%s//:module_pack",
+    }),
+""" % (repr("@%s//:module_pack" % tracked_pack_repo if tracked_pack_repo else None), prebuilt_repo)
+
 def _prebuilt_snapshot_tools_attr(repository_ctx, prebuilt_repo):
     """The `prebuilt_snapshot_tools` line of the BUILD file.
 
@@ -700,7 +721,7 @@ def _write_engine_artifacts_build(
         prebuilt_tools = repr("@" + prebuilt_repo if prebuilt_repo else None),
         assets_tool_macho = repr(os_name == "macos"),
         prebuilt_assets_tool = repr("@%s//:assets_tool" % prebuilt_repo if prebuilt_repo else None),
-        module_pack_attr = '    module_pack = "@%s//:module_pack",\n' % prebuilt_repo if prebuilt_repo else "",
+        module_pack_attr = module_pack_attr(prebuilt_repo, getattr(repository_ctx.attr, "tracked_pack_repo", "")),
         const_finder_attr = '    const_finder = ":%s",\n' % CONST_FINDER_FILE if const_finder else "",
         module_compiler_sources_attr = _module_compiler_sources_attr(repository_ctx),
         prebuilt_snapshot_tools_attr = _prebuilt_snapshot_tools_attr(repository_ctx, prebuilt_repo),
@@ -974,6 +995,10 @@ flutter_engine_artifacts = repository_rule(
         ),
         "prebuilt_tools_repo": attr.string(
             doc = "Apparent name of the repository holding a release's prebuilt tools for this version and host (see `//flutter/private:prebuilt_tools.bzl`); empty builds them from source.",
+            default = "",
+        ),
+        "tracked_pack_repo": attr.string(
+            doc = "Apparent name of the repository with `package:flutter` compiled in advance with widget creation tracking for this version and host (the `tracked_pack` of `//flutter/private:prebuilt_tools.bzl`); empty compiles it.",
             default = "",
         ),
         "prebuilt_snapshot_tools": attr.string_list(
