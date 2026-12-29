@@ -877,6 +877,24 @@ void main() {
     expect(err.toString(), contains('No app icon files found'));
   });
 
+  test('a refusal is all it says, whatever the app is', () {
+    final config = File('${tmp.path}/config.json')
+      ..writeAsStringSync(
+        json.encode(<String, Object?>{
+          'bundle_paths': <String>['${tmp.path}/not_there.ipa'],
+          'refusal': '//:app_iphone is always a debug build.',
+        }),
+      );
+    final out = StringBuffer();
+    final err = StringBuffer();
+    expect(run(<String>['--config=${config.path}'], out: out, err: err), 1);
+    expect('$out', isEmpty);
+    expect(
+      '$err'.trim(),
+      'ios_store_check: //:app_iphone is always a debug build.',
+    );
+  });
+
   test('suppresses default 1.0 warning when explicit version is set', () {
     final String ipa = _writeIpa(
       tmp,

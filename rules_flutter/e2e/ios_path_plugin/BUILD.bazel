@@ -6,7 +6,7 @@ load("@apple_model//:defs.bzl", "PODS", "flutter_ios_app")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application")
-load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin")
+load("@rules_flutter//flutter:ios.bzl", "flutter_apple_pin", "flutter_ios_device_debug_app")
 
 exports_files([
     "apple_model.json",
@@ -76,6 +76,12 @@ flutter_ios_app(
     features = ["disable_legacy_signing"],
     provisioning_profile = ":placeholder.mobileprovision",
     resources = ["ios/Flutter/AppFrameworkInfo.plist"],
+)
+
+# The same app as `flutter_dev` runs it on an iPhone: in debug, for a device, without an option on the command line.
+flutter_ios_device_debug_app(
+    name = "app_iphone",
+    app = ":app_device",
 )
 
 # Every library the model describes, one target per pod, the path plugin's among them.

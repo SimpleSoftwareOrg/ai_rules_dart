@@ -1055,6 +1055,10 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `allow_non_macho` (parameter)
   - `backend` (parameter)
   - `**kwargs` (parameter)
+- `flutter_ios_device_debug_app` (macro or function) **experimental**
+  - `name` (parameter)
+  - `app` (parameter)
+  - `**kwargs`: the other attributes of rule `_ios_device_debug_app`
 - `flutter_ios_engine` (macro or function)
   - `name` (parameter)
   - `backend` (parameter)

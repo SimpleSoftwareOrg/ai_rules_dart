@@ -1,4 +1,4 @@
-"""Transition an iOS app dependency to a debug, simulator build.
+"""Transition an iOS app dependency to a debug build, for the simulator or for an iPhone.
 
 Flutter runs the JIT (debug) engine on the iOS simulator — the release/AOT
 engine is device-only — so a runtime simulator test must build the app with
@@ -11,7 +11,9 @@ analyse this app in debug mode instead of failing in `flutter_build_mode`,
 which rejects profile mode outside `-c opt`.
 """
 
-load("//flutter/private:build_mode.bzl", "IOS_MULTI_CPUS", "IOS_MULTI_CPUS_REPLACED", "simulator_ios_multi_cpus")
+load("//flutter/private:build_mode.bzl", "IOS_MULTI_CPUS", "IOS_MULTI_CPUS_REPLACED", "set_ios_multi_cpus")
+load("//flutter/private:debug_guard.bzl", "DEBUG_IOS_APP_SUFFIX", "IosDeviceDebugAppInfo")
+load("//flutter/private:desktop_beta.bzl", "shown_label")
 load(":flutter_drive_test.bzl", _flutter_drive_test = "flutter_drive_test")
 
 visibility(["//flutter/..."])
@@ -36,10 +38,21 @@ def ios_sim_debug_transition_impl(settings, _attr):
     return {
         "//command_line_option:compilation_mode": "dbg",
         _PROFILE_FLAG: False,
-    } | simulator_ios_multi_cpus(settings)
+    } | set_ios_multi_cpus(settings, "sim_arm64")
 
-ios_sim_debug_transition = transition(
-    implementation = ios_sim_debug_transition_impl,
+def ios_device_debug_transition_impl(settings, _attr):
+    """`ios_sim_debug_transition_impl` for an iPhone or iPad.
+
+    Args:
+      settings: The incoming `--ios_multi_cpus`, and whether a rule above replaced it.
+      _attr: The attributes of the transitioned rule; unused.
+
+    Returns:
+      The same settings, with `--ios_multi_cpus=arm64`.
+    """
+    return ios_sim_debug_transition_impl(settings, _attr) | set_ios_multi_cpus(settings, "arm64")
+
+_DEBUG_APP_SETTINGS = dict(
     inputs = [IOS_MULTI_CPUS, IOS_MULTI_CPUS_REPLACED],
     outputs = [
         "//command_line_option:compilation_mode",
@@ -48,6 +61,10 @@ ios_sim_debug_transition = transition(
         _PROFILE_FLAG,
     ],
 )
+
+ios_sim_debug_transition = transition(implementation = ios_sim_debug_transition_impl, **_DEBUG_APP_SETTINGS)
+
+ios_device_debug_transition = transition(implementation = ios_device_debug_transition_impl, **_DEBUG_APP_SETTINGS)
 
 def _flutter_ios_simulator_debug_app_impl(ctx):
     # A 1:1 transition makes `app` a single-element list.
@@ -88,3 +105,56 @@ ios_sim_debug_app = rule(
     attrs = _IOS_SIM_DEBUG_ATTRS,
     doc = "Deprecated. Use `flutter_ios_simulator_debug_app` instead; removed in 2.0.0.",
 )
+
+def _ios_device_debug_app_impl(ctx):
+    app = ctx.attr.app[0]
+    found = [f for f in ctx.files.app if f.extension in ("ipa", "app")]
+    if len(found) != 1:
+        fail("%s: `app` %s must build one .ipa or .app, and builds %s" % (
+            shown_label(ctx.label),
+            shown_label(app.label),
+            [f.basename for f in ctx.files.app],
+        ))
+    out = found[0]
+    if out.extension == "ipa":
+        # Apple's upload tools take an .ipa and no .zip.
+        out = ctx.actions.declare_file(ctx.label.name + DEBUG_IOS_APP_SUFFIX)
+        ctx.actions.symlink(output = out, target_file = found[0])
+    return [
+        DefaultInfo(files = depset([out])),
+        IosDeviceDebugAppInfo(app = app.label),
+    ]
+
+_ios_device_debug_app = rule(
+    implementation = _ios_device_debug_app_impl,
+    attrs = _IOS_SIM_DEBUG_ATTRS | {
+        "app": attr.label(
+            cfg = ios_device_debug_transition,
+            mandatory = True,
+            doc = "The ios_application to rebuild for an iPhone or iPad in debug.",
+        ),
+    },
+    doc = "The rule behind `flutter_ios_device_debug_app`.",
+)
+
+def flutter_ios_device_debug_app(name, app, **kwargs):
+    """Experimental. An iOS app built for an iPhone or iPad in debug (JIT) mode, for `flutter_dev`.
+
+    It sets `-c dbg` and `--ios_multi_cpus=arm64` for the app alone. The command line names neither, so Bazel keeps its
+    analysis when tests and the app on a phone are built in turn.
+
+    The output is no `.ipa` but `<name>.debug_ios_app.zip`, and what ships an app refuses this target: a debug app
+    starts only from a tool. Its name and its output may change in a minor release.
+
+    Args:
+        name: Name of the target.
+        app: The `flutter_ios_app` or `ios_application` to build, with its `provisioning_profile`.
+        **kwargs: Common attributes. `tags` defaults to `["manual"]`, as in `flutter_ios_app`: `bazel build //...` must
+            not need a provisioning profile.
+    """
+    _ios_device_debug_app(
+        name = name,
+        app = app,
+        tags = kwargs.pop("tags", ["manual"]),
+        **kwargs
+    )

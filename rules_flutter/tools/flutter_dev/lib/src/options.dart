@@ -236,7 +236,8 @@ Options of flutter_dev (all others go to the stock tool):
   --bazel=<path>                  The Bazel executable (default: $BAZEL, then `bazel`).
   --bazel-arg=<arg>               An extra `bazel build` argument; repeat for more. To debug native
                                   code: --bazel-arg=--compilation_mode=dbg. For an iPhone or iPad:
-                                  --bazel-arg=--ios_multi_cpus=arm64 (else the build is for the
+                                  --bazel-arg=--ios_multi_cpus=arm64, or a target of
+                                  flutter_ios_device_debug_app (else the build is for the
                                   simulator).
   --bazel-flutter=<path>          The stock `flutter`, or its SDK root (default: $FLUTTER_ROOT,
                                   then `flutter` on PATH). It must be the version the rules use.

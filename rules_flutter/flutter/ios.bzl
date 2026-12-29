@@ -95,6 +95,7 @@ load(
 load(
     "//flutter/private:ios_sim_debug.bzl",
     _flutter_drive_test = "flutter_drive_test",
+    _flutter_ios_device_debug_app = "flutter_ios_device_debug_app",
     _flutter_ios_simulator_debug_app = "flutter_ios_simulator_debug_app",
     _ios_sim_debug_app = "ios_sim_debug_app",
 )
@@ -215,6 +216,10 @@ def flutter_ios_xcframeworks(name, application = None, minimum_os_version = None
 # for the `-c dbg`-only variant.
 # rule_test_coverage: no-actions
 flutter_ios_simulator_debug_app = _flutter_ios_simulator_debug_app
+
+# The same for an iPhone or iPad (`--ios_multi_cpus=arm64`), for `flutter_dev`. Experimental.
+# rule_test_coverage: no-actions
+flutter_ios_device_debug_app = _flutter_ios_device_debug_app
 
 # rule_test_coverage: no-actions
 ios_sim_debug_app = _ios_sim_debug_app

@@ -111,6 +111,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | [`flutter_ide_files`](ide.md#flutter_ide_files) | aspect | `@rules_flutter//flutter:ide.bzl` | Extends `@rules_dart//dart:ide.bzl%dart_ide_files` to cover Flutter targets and apps. |
 | [`flutter_integration_test`](defs.md#flutter_integration_test) | macro | `@rules_flutter//flutter:defs.bzl` | Builds and runs an end-to-end Flutter integration test on a real platform. |
 | [`flutter_ios_app`](ios.md#flutter_ios_app) | macro | `@rules_flutter//flutter:ios.bzl` | Builds a Flutter iOS .app bundle from a flutter_application target. |
+| [`flutter_ios_device_debug_app`](ios.md#flutter_ios_device_debug_app) | macro (experimental) | `@rules_flutter//flutter:ios.bzl` | An iOS app built for an iPhone or iPad in debug (JIT) mode, for `flutter_dev`. |
 | [`flutter_ios_engine`](ios.md#flutter_ios_engine) | macro | `@rules_flutter//flutter:ios.bzl` | Imports the Flutter.xcframework engine, auto-selecting debug or release. |
 | [`flutter_ios_framework`](ios.md#flutter_ios_framework) | rule | `@rules_flutter//flutter:ios.bzl` | Assembles Flutter artifacts into App.framework for iOS (release: AOT binary + assets; debug: assets + kernel). |
 | [`flutter_ios_framework_gen`](ios.md#flutter_ios_framework_gen) | macro | `@rules_flutter//flutter:ios.bzl` | Generates App.framework and wraps it as apple_dynamic_framework_import. |

@@ -157,9 +157,9 @@ configures its closure once.
   dependencies twice, and a library with a `select()` on the mode compiles for
   another branch than its assets and native code, which the application warns of.
 - **`ios_multi_cpus` is the command line's.** `flutter_ios_simulator_debug_app`
-  sets it to `sim_arm64`, and says in the private `ios_multi_cpus_replaced`
-  setting whether that was another value; then `app_modules_transition` empties
-  it. Rejected: to empty it on both edges in every build. Bazel names a folder
+  sets it to `sim_arm64`, `flutter_ios_device_debug_app` to `arm64`, and each
+  says in the private `ios_multi_cpus_replaced` setting whether that was another
+  value; then `app_modules_transition` empties it. Rejected: to empty it on both edges in every build. Bazel names a folder
   by the options that differ from the command line's, so an app for a device,
   with `--ios_multi_cpus=arm64`, would have a folder for its modules that no
   plain `bazel test` has. Rejected as well: a setting that holds the replaced
@@ -167,7 +167,8 @@ configures its closure once.
   at a change between no option and `arm64`. The price: with
   `--ios_multi_cpus=arm64` the simulator app shares no module with the tests of
   that command, as before, and its own Dart code compiles again whenever that
-  option comes or goes. `module_select_test` lists every option that a
+  option comes or goes. The same holds for the phone's app with
+  `--ios_multi_cpus=sim_arm64`. `module_select_test` lists every option that a
   `select()` can name and that is set back.
 - **Native code of plugins.** In that configuration the module edge analyses the
   native libraries of plugins for the host, which it did not before, and builds

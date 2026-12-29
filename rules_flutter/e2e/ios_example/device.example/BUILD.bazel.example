@@ -19,7 +19,8 @@
 #      this repository's; see the README.
 #   4. Set profile_name below to that profile's own name — see the note.
 #   5. Build:  bazel build //:app_device -c opt --ios_multi_cpus=arm64
-#      Or run: bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app_device --bazel-arg=--ios_multi_cpus=arm64 -d <device id>
+#      Or run: bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:app_iphone -d <device id>
+#      (//:app_iphone is //:app_device in debug mode; both are `manual`, so `bazel build //...` needs no profile)
 #
 # Naming the profile: `profile_name` matches the profile's `Name` field, which
 # is *not* always "iOS Team Provisioning Profile: <bundle id>". Xcode mints a

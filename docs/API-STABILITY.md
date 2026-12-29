@@ -207,6 +207,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | `gradle_fallback` of `flutter_android_pin` | `@rules_flutter//flutter:android.bzl` | not planned: non-hermetic Gradle fallback for plugin projects the model cannot express |
 | `flutter_dev` on iOS and macOS | `@rules_flutter//tools/flutter_dev` | its tests run in CI (planned for 1.2.0) |
 | `flutter_dev` with Windows and Linux targets | `@rules_flutter//tools/flutter_dev` | the desktop platforms are stable |
+| `flutter_ios_device_debug_app`: its name and its output | `@rules_flutter//flutter:ios.bzl` | a signed app of it has run on a real iPhone, with hot reload |
 | Add-to-app: `flutter_ios_xcframeworks`, `flutter_android_aar` | `ios.bzl`, `android.bzl` | planned for 1.6.0 |
 | `FlutterBundleInfo` and the `flutter_bundle_info` rule (new in 1.2.0) | `@rules_flutter//flutter:providers.bzl`; `defs.bzl`, `ios.bzl`, `macos.bzl` | #551's distribution target reads it |
 | `embed_test_sources` | `@rules_flutter//flutter:embed_test_sources` | tests quote the conditions of asserts without loading the source of all they link |

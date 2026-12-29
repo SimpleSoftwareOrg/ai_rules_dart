@@ -3,7 +3,7 @@
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter/private:apple_symbols.bzl", "AppleSymbolsInfo", "dedup_apple_symbols", "symbols_aspect")
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
-load("//flutter/private:debug_guard.bzl", "ship_refusal")
+load("//flutter/private:debug_guard.bzl", "device_debug_refusal", "ship_refusal")
 load("//flutter/private:flutter_bundle_info.bzl", "apple_flutter_bundle_aspect", "flutter_app_mode")
 
 visibility(["//flutter/..."])
@@ -62,7 +62,7 @@ def _flutter_symbols_upload_impl(ctx):
             "service": ctx.attr.service,
             # lint-allow: flutter-build-mode the text of a message
             "compilation_mode": ctx.var.get("COMPILATION_MODE", ""),
-            "refusal": ship_refusal(
+            "refusal": device_debug_refusal(app_target) or ship_refusal(
                 ctx.label,
                 app_target.label,
                 flutter_app_mode(app_target),

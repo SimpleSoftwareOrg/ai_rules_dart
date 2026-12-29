@@ -96,6 +96,7 @@ load(":flutter_test_coverage_test.bzl", "flutter_test_coverage_test_suite")
 load(":flutter_test_group_test.bzl", "flutter_test_group_test_suite")
 load(":flutter_test_snapshot_test.bzl", "flutter_test_snapshot_test_suite")
 load(":ide_files_test.bzl", "ide_files_test_suite")
+load(":ios_device_debug_app_test.bzl", "ios_device_debug_app_test_suite")
 load(":ios_integration_test_test.bzl", "ios_integration_test_test_suite")
 load(":ios_model_diagnostics_test.bzl", "ios_model_diagnostics_test_suite")
 load(":ios_plugin_deps_test.bzl", "ios_plugin_deps_test_suite")
@@ -350,6 +351,8 @@ apple_runner_sources_test_suite(name = "apple_runner_sources_test")
 ios_plugin_deps_test_suite(name = "ios_plugin_deps_test")
 
 ios_integration_test_test_suite(name = "ios_integration_test_test")
+
+ios_device_debug_app_test_suite(name = "ios_device_debug_app_test")
 
 macos_test_suite(name = "macos_test")
 

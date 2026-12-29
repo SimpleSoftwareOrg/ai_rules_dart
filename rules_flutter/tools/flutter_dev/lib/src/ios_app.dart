@@ -23,6 +23,9 @@ import 'dart:typed_data';
 /// named by its process id, so that two sessions of one project do not delete each other's app.
 const String iosAppDir = '.dart_tool/flutter_dev/ios_app';
 
+/// How the file of a `flutter_ios_device_debug_app` ends: an `.ipa` under a name that no upload tool takes.
+const String debugIosAppSuffix = '.debug_ios_app.zip';
+
 /// Whether [path] is an iOS app bundle: an `.app` directory with its `Info.plist` at the top (a macOS
 /// app has it under `Contents/`).
 bool isIosAppBundle(String path) =>
@@ -42,7 +45,9 @@ String? stageIosApp(
   int? session,
   String? Function(String plist) programName = _programName,
 }) {
-  final bool ipa = binary.endsWith('.ipa') && File(binary).existsSync();
+  final bool ipa =
+      (binary.endsWith('.ipa') || binary.endsWith(debugIosAppSuffix)) &&
+      File(binary).existsSync();
   if (!ipa && !isIosAppBundle(binary)) return null;
   final int own = session ?? pid;
   _removeEndedStages(Directory('$projectDir/$iosAppDir'), own);
@@ -124,8 +129,8 @@ String? simulatorAppForPhone(
     return null;
   }
   return '$target was built for the simulator, and $deviceId is an iPhone or iPad. '
-      'Build it with --bazel-arg=--ios_multi_cpus=arm64, and take out any other --ios_multi_cpus '
-      '(.bazelrc, --bazel-arg): Bazel adds them up and the first one counts.';
+      'Name a flutter_ios_device_debug_app of it. Or build it with --bazel-arg=--ios_multi_cpus=arm64, and take out '
+      'any other --ios_multi_cpus (.bazelrc, --bazel-arg): Bazel adds them up and the first one counts.';
 }
 
 String? _programName(String plist) => _plistValue(plist, 'CFBundleExecutable');

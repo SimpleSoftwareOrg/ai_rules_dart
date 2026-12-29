@@ -3,6 +3,7 @@
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo", "AppleBundleVersionInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:debug_guard.bzl", "device_debug_refusal")
 
 visibility(["//flutter/..."])
 
@@ -172,6 +173,7 @@ def _flutter_ios_store_check_test_impl(ctx):
             "bundle_paths": [runfiles_path(f, ws) for f in bundles],
             "has_explicit_version": has_explicit_version,
             "launch_image_paths": [runfiles_path(f, ws) for f in launch_image_files],
+            "refusal": device_debug_refusal(app_target, bundles),
             "version_file_paths": [runfiles_path(f, ws) for f in version_files],
         }),
     )
