@@ -127,9 +127,9 @@ error: module 'Flutter' is defined in both '.../bin/_swift_module_cache/<hash>/F
 error: cannot load underlying module for '<plugin>'
 ```
 
-Swift compiles share a module cache too, `bazel-out/<cfg>/bin/_swift_module_cache`, with every strategy and without
-`--config=dev`. It can hold the Flutter module twice when Bazel fetched the engine again into an output base that was
-built before. That happens when:
+Swift compiles that run in Bazel's persistent worker, as they did in all our runs, share a module cache too,
+`bazel-out/<cfg>/bin/_swift_module_cache`, also without `--config=dev`. It can hold the Flutter module twice when Bazel
+fetched the engine again into an output base that was built before. That happens when:
 
 - nobody built the app for a while: Bazel removes entries of its repository contents cache that no build used for 14
   days (`--repo_contents_cache_gc_max_age`),
@@ -139,11 +139,13 @@ built before. That happens when:
 A Flutter upgrade, a change back to the older version, and an edit of the app or of a plugin did not cause it when we
 tried them (one run each, `e2e/ios_path_plugin`).
 
-Your sources are fine, and building again or a new Bazel server does not help. Run `bazel clean` and build. Removing the
-`_swift_module_cache` folder alone is enough too, and keeps the rest of the build output:
+Your sources are fine, and building again or a new Bazel server does not help. Run `bazel clean` and build. To keep the
+rest of the build output, remove only the `_swift_module_cache` folder:
 
 ```sh
 rm -rf "$(bazel info output_path)"/*/bin/_swift_module_cache
 ```
+
+If the next build then misses a header of Flutter's `integration_test`, run `bazel shutdown` and build once more.
 
 See also [swiftpm-user-guide.md](swiftpm-user-guide.md).
