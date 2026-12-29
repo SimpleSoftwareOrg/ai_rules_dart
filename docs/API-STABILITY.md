@@ -246,6 +246,10 @@ release may add a check for it. The check starts as a warning, or as a check tha
 example `--features=-flutter_registrant_check`, #445), and becomes an error in a later minor release, named in that
 release's notes.
 
+One check is an error from its first release on (#1653): a file that lists a library which the target cannot compile as
+its part. `dart` refuses such a file on every platform, and the names of the files decided whether the build failed
+already; a package of another repository, such as one from pub, never fails for it.
+
 ## Source discovery
 
 A macro that finds files by itself (the `srcs` of a project's targets, a test's data, assets, plugin sources) may find

@@ -8670,6 +8670,75 @@ String midWhere() => where();
         });
       }
 
+      test('is left out with $n.dart of another repository, which lists it as '
+          'its part, $x.dart', () {
+        for (final dir in ['hub', 'external/hub']) {
+          _write('$dir/lib/$n.dart', "part '$x.dart';\n\nint n() => 1;\n");
+          _write('$dir/lib/$x.dart', "import 'dart:js_interop';\n");
+          _write(
+            '$dir/lib/uses.dart',
+            "import '$n.dart';\n\nint u() => n();\n",
+          );
+          _write('$dir/lib/w.dart', 'int w() => 1;\n');
+        }
+        // The same files, once of the repository itself and once of another.
+        expect(_run(_moduleArgs('hub')).exitCode, 1);
+        String moved(String arg) {
+          if (arg == 'hub|hub|') return 'hub|external/hub|';
+          return arg.startsWith('hub/lib/') ? 'external/$arg' : arg;
+        }
+
+        List<String> external(List<String> args) => args.map(moved).toList();
+        _compile(external(_moduleArgs('hub')));
+        final String excluded = _text('out/hub.excluded');
+        expect(
+          excluded,
+          allOf(
+            contains(
+              'package:hub/$n.dart\tlists package:hub/$x.dart as its part, '
+              'which is left out\n',
+            ),
+            contains('package:hub/$x.dart\tcompile error: '),
+            contains('package:hub/uses.dart\timports package:hub/$n.dart, '),
+            isNot(contains('w.dart')),
+          ),
+        );
+        // A program that imports none of these builds, and one that does fails.
+        _write(
+          'app/good.dart',
+          "import 'package:hub/w.dart';\nvoid main() => w();\n",
+        );
+        _compile(external(_entryArgs('app/good.dart', deps: ['hub'])));
+        _write(
+          'app/bad.dart',
+          "import 'package:hub/$n.dart';\nvoid main() => n();\n",
+        );
+        final ProcessResult bad = _run(
+          external(_entryArgs('app/bad.dart', deps: ['hub'])),
+        );
+        expect(bad.exitCode, 1);
+        expect('${bad.stderr}', contains('as its part, which is left out'));
+      });
+
+      test('that only a web branch reaches is left out, $x.dart, and with it '
+          '$n.dart, which is web-only and lists it as its part', () {
+        _write('named/lib/api.dart', '''
+export 'stub.dart' if (dart.library.js_interop) '$n.dart';
+import 'stub.dart' if (dart.library.js_interop) '$x.dart';
+''');
+        _write('named/lib/stub.dart', 'int stub() => 1;\n');
+        _write(
+          'named/lib/$n.dart',
+          "import 'dart:js_interop';\npart '$x.dart';\n",
+        );
+        _write('named/lib/$x.dart', "import 'dart:js_interop';\n");
+        _compile(_moduleArgs('named'));
+        final String excluded = _text('out/named.excluded');
+        expect(excluded, contains('package:named/$n.dart\t'));
+        expect(excluded, contains('package:named/$x.dart\t'));
+        expect(excluded, isNot(contains('api.dart')));
+      });
+
       test('is left out for its own reason when one that is left out too, '
           '$n.dart, lists it as its part, $x.dart', () {
         _write('named/lib/$n.dart', "import 'dart:html';\npart '$x.dart';\n");

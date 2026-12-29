@@ -5503,6 +5503,11 @@ class Compiler {
   /// library is not in the module; and so does every library that imports
   /// one that cannot stay. Each other error is in a library the module
   /// keeps, and is added to [kept]: the module fails on it.
+  ///
+  /// A library that lists one that cannot stay as its part, by mistake, is kept,
+  /// so that its error is seen. In another repository, as in a package from pub,
+  /// it is left out too: nobody can correct it there, and a program that does not
+  /// import it is not to fail for it.
   Map<Library, String>? _unfit(
     Request r,
     List<Library> compiled,
@@ -5559,6 +5564,18 @@ class Compiler {
             break;
           }
         }
+        if (bad.containsKey(library) || !_ofOtherRepository(library, r)) {
+          continue;
+        }
+        for (final Uri file in _filesOf(library, fileOf).skip(1)) {
+          final Library? listed = owner[file];
+          if (listed != null && listed != library && bad.containsKey(listed)) {
+            bad[library] =
+                'lists ${listed.importUri} as its part, which is left out';
+            grew = true;
+            break;
+          }
+        }
       }
     }
     for (final fe.CfeDiagnosticMessage error in errors) {
@@ -5571,6 +5588,11 @@ class Compiler {
     }
     return bad;
   }
+
+  /// Whether [library] is of another repository than the one that is built.
+  static bool _ofOtherRepository(Library library, Request r) =>
+      RegExp(r'^(\.\./|(bazel-out/[^/]+/[^/]+/)?external/)')
+          .hasMatch(_canonicalKey(library.fileUri, r));
 
   /// The codes of the front end's errors that leave a library out rather
   /// than fail the module: an import of a `dart:` library the target does
