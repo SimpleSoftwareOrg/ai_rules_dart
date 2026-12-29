@@ -1212,6 +1212,13 @@ archive's file):
 import %workspace%/third_party/rules_dart/dart/consumer.bazelrc
 ```
 
+If you do not import it, copy at least the limits for the module compiler:
+
+```
+common --worker_max_instances=DartKernel=2
+common --worker_max_instances=DartKernelBig=1
+```
+
 Each setting, and what it saves:
 
 - `--nobuild_runfile_links` saves linking a runfiles tree for every binary and
