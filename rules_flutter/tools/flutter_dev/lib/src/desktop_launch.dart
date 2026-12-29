@@ -45,16 +45,31 @@ String? stageDesktopLaunch(
   final int own = session ?? pid;
   _removeEndedStages(Directory(p.join(projectDir, desktopLaunchDir)), own);
   final stage = Directory(p.join(projectDir, desktopLaunchDir, '$own'));
-  if (stage.existsSync()) _removeStage(stage);
 
   final String program = p.basename(binary);
-  // An asset folder can have the program's name, so the program is named by its path.
-  _stage(
-    bundle,
-    stage,
-    copied: Platform.isWindows ? null : p.join(bundle.path, program),
-    replaced: {if (seed != null) kernel: File(seed).absolute.path},
-  );
+  for (var tries = 1; ; tries++) {
+    try {
+      if (stage.existsSync()) _removeStage(stage);
+      // An asset folder can have the program's name, so the program is named by its path.
+      _stage(
+        bundle,
+        stage,
+        copied: Platform.isWindows ? null : p.join(bundle.path, program),
+        replaced: {if (seed != null) kernel: File(seed).absolute.path},
+      );
+      break;
+    } on FileSystemException catch (e) {
+      if (!Platform.isWindows) rethrow;
+      const advice =
+          'If another program, or an app left from an earlier session, uses one of these '
+          'files, close it and start again';
+      if (tries == 10) {
+        throw FileSystemException('${e.message}. $advice', e.path, e.osError);
+      }
+      // A virus scanner or an indexer can hold a new file for a moment.
+      sleep(const Duration(milliseconds: 500));
+    }
+  }
   final String result = p.join(stage.path, program);
   _makeExecutable(result);
   return result;
