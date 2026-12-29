@@ -115,6 +115,7 @@ bzl_library(
         ":names",
         "//flutter/private:download",
         "//flutter/private:flutter_pub_git",
+        "//flutter/private:flutter_sdk_package",
         "@rules_dart//dart/pub/internal:yaml",
     ],
 )

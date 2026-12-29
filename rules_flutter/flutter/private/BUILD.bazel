@@ -1935,6 +1935,7 @@ bzl_library(
         ":flutter_sky_engine_repo",
         ":local_sdk",
         ":repo_metadata",
+        ":versions",
         "@rules_dart//dart/pub/internal:pub_lock_package",
         "@rules_dart//dart/pub/internal:yaml",
     ],

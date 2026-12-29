@@ -86,6 +86,7 @@ bzl_library(
         ":store",
         "//flutter/private:download",
         "//flutter/private:flutter_pub_git",
+        "//flutter/private:flutter_sdk_package",
         "@bazel_tools//tools/build_defs/repo:git_worker.bzl",
     ],
 )
