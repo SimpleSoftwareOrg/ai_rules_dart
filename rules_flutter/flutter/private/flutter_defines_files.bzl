@@ -323,6 +323,7 @@ def _module_platform(settings):
     return neutral
 
 _SHARE = str(Label("//flutter:share_flavour_modules"))
+_SHARE_PLATFORM = str(Label("//flutter:share_platform_modules"))
 _PLUGINS_FROM_MODEL = str(Label("//flutter/private/settings:plugins_from_model"))
 _DEBUG_MODULES = str(Label("//flutter/private/settings:debug_modules"))
 
@@ -335,7 +336,8 @@ def _app_modules_impl(settings, attr):
     if not _is_debug(settings):
         return executable_defines_settings() | _platform_unchanged(settings) | {_MODE: settings[_MODE], _PLUGINS_FROM_MODEL: settings[_PLUGINS_FROM_MODEL], _DEBUG_MODULES: False, HOOK_LINKING_SETTING: True}
     base = executable_defines_settings() if settings[_SHARE] else _target_settings(attr)
-    return base | _module_platform(settings) | _MODULE_MODE | {_PLUGINS_FROM_MODEL: True, HOOK_LINKING_SETTING: False}
+    own = {} if settings[_SHARE_PLATFORM] else _platform_unchanged(settings) | {_MODE: settings[_MODE]}
+    return base | _module_platform(settings) | _MODULE_MODE | own | {_PLUGINS_FROM_MODEL: True, HOOK_LINKING_SETTING: False}
 
 # `flutter_application.module_deps`: the edge its debug modules compile on. In a debug build the modules compile in
 # `fastbuild` (shared with `flutter_test`) without the app's defines, flavor and `dart_defines`, so every flavour
@@ -346,10 +348,11 @@ def _app_modules_impl(settings, attr):
 # split APKs' three ABIs share modules with each other and with host desktop builds. Debug module compiles also force
 # `plugins_from_model = True` so pure Dart module graphs never analyze native host plugin libraries (e.g. macOS
 # unbuildable stand-ins on an iOS app). In profile and release no module compiles, and the edge keeps the
-# configuration of `deps`.
+# configuration of `deps`. With `//flutter:share_platform_modules` false an app's modules keep its own platform and
+# mode: what a `select()` on them needs, which `check_module_branches` warns of otherwise.
 app_modules_transition = transition(
     implementation = _app_modules_impl,
-    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
+    inputs = [_MODE, _FASTBUILD_MODE, _PLATFORMS, _DYNAMIC_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM, _PLUGINS_FROM_MODEL] + _APPLE_PLATFORM_OPTIONS.keys(),
     outputs = _SETTINGS + [_MODE, _PLATFORMS, _DYNAMIC_MODE, _PLUGINS_FROM_MODEL, _DEBUG_MODULES, HOOK_LINKING_SETTING] + _APPLE_PLATFORM_OPTIONS.keys(),
 )
 

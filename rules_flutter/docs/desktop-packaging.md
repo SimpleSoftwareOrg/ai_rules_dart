@@ -55,6 +55,8 @@ Useful CLI flags:
 - `--dry-run` — print source and destination without writing or deleting files.
 - `--dest <dir>` — override destination (allows exporting outside the workspace; relative paths still cannot target `/` or the workspace root itself).
 
+On Windows, `--dest` (and `--out` of `flutter_dist`) can be a folder of a drive (`D:\releases`), of a network share (`\\server\share\releases`), or a path from the root (`\releases`), which is on the drive where you type the command. The top of a drive or share, and `D:releases` without a separator after the colon, are refused.
+
 #### Default stock destinations
 
 Paths are relative to the package containing the `flutter_desktop_export` target (`BUILD_WORKSPACE_DIRECTORY` when the target sits in the root package):
@@ -238,7 +240,7 @@ Two paths exist for building an `.msix` package (**both unrun on Windows — pen
 
 ## Linux
 
-> **Validation status.** The `.deb` recipe below is built by `//:app_deb` and parsed by `//:verify_linux_deb_test` in `e2e/linux_example` with `rules_pkg` 1.4.0 (the test reads the `ar`/tar archives in Dart, without host `ar` or `dpkg-deb`). Installing that `.deb` in a Debian container and starting the app under `Xvfb`, `desktop-file-validate`, and live `pkg_rpm` / AppImage / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`rpmbuild`, `desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)).
+> **Validation status.** The `.deb` recipe below is built by `//:app_deb` and parsed by `//:verify_linux_deb_test` in `e2e/linux_example` with `rules_pkg` 1.4.0 (the test reads the `ar`/tar archives in Dart, without host `ar` or `dpkg-deb`). Installing that `.deb` in a Debian container and starting the app under `Xvfb`, `desktop-file-validate`, and live `appimagetool` / `snapcraft` / `flatpak-builder` builds have **not yet been executed** (`desktop-file-validate`, `appimagetool`, `snapcraft`, and `flatpak-builder` are absent from this environment — tracked as `Part of #546` along with [`#544`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/544)). An RPM and an AppImage were built once by the recipes below, but not installed or started.
 
 ### Tool ownership
 
@@ -306,7 +308,12 @@ pkg_files(
     attributes = pkg_attributes(mode = "0755"),
     prefix = "/opt/linux-example",
     strip_prefix = strip_prefix.from_pkg("app/app"),
-    target_compatible_with = ["@platforms//os:linux"],
+    # Not of a debug app, which a build without `-c` makes. What packages these
+    # files (`:app_tar`, `:app_deb`) follows.
+    target_compatible_with = ["@platforms//os:linux"] + select({
+        "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
 )
 
 pkg_mklink(
@@ -371,7 +378,16 @@ desktop-file-validate packaging/com.example.linuxexample.desktop
 
 ### RPM (`pkg_rpm`)
 
-`rules_pkg`'s `pkg_rpm` builds an `.rpm` from `pkg_files` / `pkg_mklink` mapping inputs, provided `rpmbuild` is installed on the host (**unrun — `rpmbuild` is not installed on this host**):
+`rules_pkg`'s `pkg_rpm` builds an `.rpm` from `pkg_files` / `pkg_mklink` mapping inputs. It needs `rpmbuild` on the host (on Debian and Ubuntu, `apt-get install rpm`) and these lines in `MODULE.bazel`; without them the build stops with "No matching toolchains found". The recipe was built this way with the files of `e2e/linux_example`; the package was not installed.
+
+```starlark
+rpmbuild = use_extension("@rules_pkg//toolchains/rpm:rpmbuild_configure.bzl", "find_system_rpmbuild_bzlmod")
+use_repo(rpmbuild, "rules_pkg_rpmbuild")
+
+register_toolchains("@rules_pkg_rpmbuild//:all")
+```
+
+In `BUILD.bazel`:
 
 ```starlark
 load("@rules_pkg//pkg:rpm.bzl", "pkg_rpm")
@@ -399,9 +415,15 @@ pkg_rpm(
 )
 ```
 
+Build it with `-c opt`. Like the `.deb`, it refuses a debug app, because `:app_bundle_files` does:
+
+```sh
+bazel build -c opt //:app_rpm
+```
+
 ### AppImage (`rules_appimage` or `appimagetool`)
 
-`flutter_linux_app` supports `bazel run` (launcher script added in [`#542`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/542)) and produces a bundle directory `bazel-bin/<pkg>/my_app_linux/my_app_linux/`. **Untested — neither `rules_appimage` nor `appimagetool` has yet been executed against `flutter_linux_app` on this host**; whichever recipe packs the bundle is the one to keep:
+`flutter_linux_app` supports `bazel run` (launcher script added in [`#542`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/542)) and produces a bundle directory `bazel-bin/<pkg>/my_app_linux/my_app_linux/`. Option A was built with `rules_appimage` 1.23.0 from the app of `e2e/linux_example`, and the AppImage holds the whole bundle; **it was not started**. Option B is **unrun**:
 
 - Option A (**`rules_appimage`**): [`rules_appimage`](https://registry.bazel.build/modules/rules_appimage) wraps an executable target with its runfiles (`binary = ":my_app_linux"`):
 
@@ -412,7 +434,16 @@ pkg_rpm(
   appimage(
       name = "app_appimage",
       binary = ":my_app_linux",
+      # Not of a debug app, which a build without `-c` makes.
+      target_compatible_with = ["@platforms//os:linux"] + select({
+          "@rules_flutter//flutter:debug": ["@platforms//:incompatible"],
+          "//conditions:default": [],
+      }),
   )
+  ```
+
+  ```sh
+  bazel build -c opt //:app_appimage
   ```
 
 - Option B (**pinned `appimagetool` over a staged `AppDir`**): If `rules_appimage` does not pack the bundle directory, pin an `appimagetool` release (version and SHA-256) in a repository rule / `http_file` and call it from a `genrule` over an `AppDir/` staged from the bundle (`bazel run -c opt //:export_linux` writes the writable copy to `build/linux/<cpu>/<mode>/bundle/`). The `AppDir/` needs `AppRun`, the `.desktop` file, and the icon beside the bundle files, then run `appimagetool AppDir/ MyApp-x86_64.AppImage`.

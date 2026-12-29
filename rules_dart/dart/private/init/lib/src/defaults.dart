@@ -8,10 +8,10 @@ const String defaultBazelVersion = '9.3.0';
 const String defaultFlutterVersion = '3.47.9';
 
 /// Default Dart SDK version suggested in `MODULE.bazel`.
-const String defaultDartVersion = '3.14.4';
+const String defaultDartVersion = '3.14.5';
 
 /// Default `ai_rules_dart` floor version suggested for new `MODULE.bazel` files.
-const String defaultRulesDartVersion = '1.13.1';
+const String defaultRulesDartVersion = '1.13.3';
 
 /// Default `gazelle` version matching `rules_dart/MODULE.bazel`.
 const String defaultGazelleVersion = '0.54.0';

@@ -1,7 +1,8 @@
 # This workspace always cross-compiles for Linux in debug mode.
 # gen_snapshot can't cross-compile AOT between desktop OSes, so debug only.
 build --platforms=@rules_flutter//flutter/platforms:linux_x64
-build -c dbg
+# A build without `-c` is a debug build; this line only says that we know.
+common --@rules_flutter//flutter:fastbuild_mode=debug
 
 try-import %workspace%/.bazelrc.user
 

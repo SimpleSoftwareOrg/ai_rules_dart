@@ -176,8 +176,9 @@ _attribute_overrides_test = unittest.make(_attribute_overrides_test_impl)
 _application_test = analysistest.make(_application_test_impl)
 _flutter_test_test = analysistest.make(_flutter_test_test_impl)
 _web_test = analysistest.make(_web_test_impl)
-_kernel_test = analysistest.make(_kernel_test_impl)
-_aot_test = analysistest.make(_aot_test_impl)
+_RELEASE = {str(Label("//flutter:fastbuild_mode")): "release"}
+_kernel_test = analysistest.make(_kernel_test_impl, config_settings = _RELEASE)
+_aot_test = analysistest.make(_aot_test_impl, config_settings = _RELEASE)
 
 def _setup_fixtures():
     """One fixture per rule that synthesizes an app package.
@@ -257,6 +258,46 @@ def _setup_fixtures():
         main = _MAIN,
         tags = ["manual"],
     )
+
+_GeneratedDartInfo = provider(
+    doc = "The Dart files a target's own actions write.",
+    fields = {"files": "list[File]"},
+)
+
+def _generated_dart_aspect_impl(target, _ctx):
+    return [_GeneratedDartInfo(files = [
+        f
+        for a in target.actions
+        for f in a.outputs.to_list()
+        if f.extension == "dart"
+    ])]
+
+_generated_dart_aspect = aspect(implementation = _generated_dart_aspect_impl)
+
+def _generated_dart_files_impl(ctx):
+    files = []
+    for target in ctx.attr.targets:
+        written = target[_GeneratedDartInfo].files
+        if not written:
+            fail("%s writes no Dart file" % target.label)
+        files += written
+    return [DefaultInfo(files = depset(files))]
+
+def _dbg_impl(_settings, _attr):
+    return {"//command_line_option:compilation_mode": "dbg"}
+
+# Only a debug app writes `registrant_lookup.dart`.
+_dbg = transition(
+    implementation = _dbg_impl,
+    inputs = [],
+    outputs = ["//command_line_option:compilation_mode"],
+)
+
+generated_dart_files = rule(
+    implementation = _generated_dart_files_impl,
+    doc = "Every `.dart` file the actions of `targets` write, for `generated_dart_version_test`.",
+    attrs = {"targets": attr.label_list(aspects = [_generated_dart_aspect], cfg = _dbg)},
+)
 
 def language_version_test_suite(name):
     """Instantiate the fixtures and the analysis tests over them.

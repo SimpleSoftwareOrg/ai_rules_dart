@@ -1,0 +1,34 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+config_setting(
+    name = "opt",
+    values = {"compilation_mode": "opt"},
+)
+
+genrule(
+    name = "mode_dart",
+    outs = ["lib/mode.dart"],
+    cmd = select({
+        ":opt": "echo \"const mode = 'opt';\" > $@",
+        "//conditions:default": "echo \"const mode = 'other';\" > $@",
+    }),
+)
+
+genrule(
+    name = "same_dart",
+    outs = ["lib/same.dart"],
+    cmd = "echo \"const same = 'same';\" > $@",
+)
+
+[
+    dart_library(
+        name = name,
+        package_name = "modes_" + name,
+        srcs = ["lib/%s.dart" % name],
+        visibility = ["//modes:__subpackages__"],
+    )
+    for name in [
+        "mode",
+        "same",
+    ]
+]

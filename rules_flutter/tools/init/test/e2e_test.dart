@@ -174,13 +174,13 @@ Next commands:
   bazel run //:android_pin
   bazel run //:gazelle
   bazel build //:init_e2e_android
-  bazel build -c dbg //:init_e2e_linux
-  bazel build -c dbg //:init_e2e_web
+  bazel build //:init_e2e_linux
+  bazel build //:init_e2e_web
   bazel test //...
   # Release builds, only when you want one: each compiles the whole app
   bazel build //:init_e2e_android_release
-  bazel build //:init_e2e_linux
-  bazel build //:init_e2e_web
+  bazel build -c opt //:init_e2e_linux
+  bazel build -c opt //:init_e2e_web
 ''';
     final InitOutput parsed = parseInitOutput(output);
     expect(parsed.additions.keys.toList(), <String>[
@@ -204,12 +204,12 @@ Next commands:
       'bazel run //:android_pin',
       'bazel run //:gazelle',
       'bazel build //:init_e2e_android',
-      'bazel build -c dbg //:init_e2e_linux',
-      'bazel build -c dbg //:init_e2e_web',
-      'bazel test //...',
-      'bazel build //:init_e2e_android_release',
       'bazel build //:init_e2e_linux',
       'bazel build //:init_e2e_web',
+      'bazel test //...',
+      'bazel build //:init_e2e_android_release',
+      'bazel build -c opt //:init_e2e_linux',
+      'bazel build -c opt //:init_e2e_web',
     ]);
     expect(parsed.commands.first.tokens, <String>['flutter', 'pub', 'get']);
     expect(parsed.commands.first.isFlutterCommand, isTrue);
@@ -234,11 +234,11 @@ Next commands:
       plan.builds.map((InitCommand c) => c.raw).toList(),
       <String>[
         'bazel build //:init_e2e_android',
-        'bazel build -c dbg //:init_e2e_linux',
-        'bazel build -c dbg //:init_e2e_web',
-        'bazel build //:init_e2e_android_release',
         'bazel build //:init_e2e_linux',
         'bazel build //:init_e2e_web',
+        'bazel build //:init_e2e_android_release',
+        'bazel build -c opt //:init_e2e_linux',
+        'bazel build -c opt //:init_e2e_web',
       ],
     );
     expect(missingInitBuildPlatforms(plan.builds), isEmpty);

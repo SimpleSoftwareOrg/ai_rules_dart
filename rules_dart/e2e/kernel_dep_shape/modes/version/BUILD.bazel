@@ -1,0 +1,8 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "version",
+    package_name = "modes_version",
+    srcs = ["lib/version.dart"],
+    visibility = ["//modes:__subpackages__"],
+)

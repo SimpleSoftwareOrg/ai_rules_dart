@@ -23,6 +23,21 @@ commands:
         - unused_element
         - lib/bad_flutter.dart
       output_not_contains: uri_does_not_exist
+  # Bazel prints a warning when it analyses the application, and not again
+  # while that analysis is cached.
+  - name: a debug app over a library with a select() on the mode builds with a warning
+    run: bazel build --nobuild -c dbg //:app_by_mode
+    expect:
+      exit_code: 0
+      output_contains:
+        - "//:app_by_mode: "
+        - "//:by_mode is another library"
+        - "common --@rules_flutter//flutter:share_platform_modules=false"
+  - name: the warning goes away with the modules in the app's own mode
+    run: bazel build --nobuild -c dbg --@rules_flutter//flutter:share_platform_modules=false //:app_by_mode
+    expect:
+      exit_code: 0
+      output_not_contains: is another library
   - name: sandboxed modular Flutter kernel build
     os: [linux, macos]
     run: bazel build -c dbg --disk_cache= --spawn_strategy=sandboxed //:consumer_modular_kernel

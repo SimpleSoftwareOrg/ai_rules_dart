@@ -1849,6 +1849,8 @@ jobs:
             build --experimental_disk_cache_gc_max_size=4G
             build --experimental_disk_cache_gc_max_age=7d
             build --experimental_disk_cache_gc_idle_delay=5m
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       # Job-local disk cache, shared by the folders of this shard (never saved
       # with actions/cache). The e2e runner keeps test actions out of it.
       # The leading newline: setup-bazel leaves ~/.bazelrc without a final one.
@@ -2145,6 +2147,8 @@ jobs:
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: analysis and the analysis_failure canary under every execution strategy
         env:
           RUNFILES_FLAGS: ${{ matrix.flags }}
@@ -2212,6 +2216,8 @@ jobs:
       # servers exit after a minute instead of holding the 16 GB until the job ends.
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: expected-failure / pub_lock_conflict — expect version conflict error
         if: ${{ !cancelled() }}
         run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/pub_lock_conflict
@@ -2643,6 +2649,8 @@ jobs:
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: expected-failure / analysis_failure — the whole e2e.yaml
         if: ${{ !cancelled() }}
         run: cd tools && bazel run //e2e_runner:e2e_runner -- --workspace=../e2e/analysis_failure --bazel=bazel
@@ -3004,6 +3012,8 @@ jobs:
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       # The hermeticity canary reads an undeclared host file: it builds with
       # the default sandbox (where `/` stays readable) and must fail under
       # the strict hermetic Linux sandbox with the minimal mount set. The
@@ -3066,6 +3076,8 @@ jobs:
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: coverage / e2e/coverage - coverage run, then the fixture report check
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/coverage
@@ -3131,6 +3143,8 @@ jobs:
       # servers exit after a minute instead of holding the 16 GB until the job ends.
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       # Default strategy selection in the root workspace must pick
       # `linux-sandbox`: an uncached sandboxed test run records no
       # `processwrapper-sandbox` spawn and at least one `linux-sandbox` spawn.
@@ -3404,6 +3418,8 @@ jobs:
         run: .github/scripts/enable_linux_sandbox.sh
       - name: Let idle Bazel servers exit after a minute
         run: printf '\n%s\n' "startup --max_idle_secs=60" >> ~/.bazelrc
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: dbg-mode / hello_world — build all compile modes under -c dbg
         if: ${{ !cancelled() }}
         working-directory: rules_dart/e2e/hello_world
@@ -3822,6 +3838,8 @@ jobs:
           bazelrc: |
             common --announce_rc
             common --color=yes
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       # mod-tidy is cold on purpose: it proves that every module and download still resolves from its URL. On a
       # pull request only, it restores the downloads that dart-linux-repo-cache.yaml saves on main (2 to 4 min of
       # fetching, 2026-12-15); the merge queue, which gates main, a push and the nightly stay cold and fetch every
@@ -3911,6 +3929,8 @@ jobs:
           bazelrc: |
             common --announce_rc
             common --color=yes
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Ban-list lint
         shell: bash
         working-directory: rules_dart/tools
@@ -3967,6 +3987,8 @@ jobs:
           bazelrc: |
             common --announce_rc
             common --color=yes
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Verify extracted Dart README quickstart workspace
         run: |
           # shellcheck source=/dev/null
@@ -4036,6 +4058,8 @@ jobs:
           bazelrc: |
             common --announce_rc
             common --color=yes
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Test and build standalone copy of examples/dart_server
         working-directory: examples/dart_server
         shell: bash

@@ -27,6 +27,9 @@ String get devPackagesAspect =>
 /// The profile-mode flag of the rules.
 String get profileFlag => '--$_rules//flutter:profile';
 
+/// The target whose file says what a build is: `debug` or `release`, and `iphone` for a real one.
+String get modeTarget => '$_rules//flutter/private:session_mode';
+
 /// The Android debug ABI narrowing flag of the rules.
 String get androidAbisFlag => '--$_rules//flutter:android_abis';
 
@@ -58,6 +61,7 @@ class Bazel {
     required this.environment,
     required this.scratch,
     this.androidAbi,
+    this.mayBeIphone = true,
   });
 
   /// The Bazel client.
@@ -81,42 +85,112 @@ class Bazel {
   /// Connected Android device ABI passed to debug builds, or null.
   final String? androidAbi;
 
+  /// False when the session is on another device than an iPhone.
+  final bool mayBeIphone;
+
   /// True when the user watches a terminal: Bazel then writes its progress there directly. In
   /// `--machine` mode stdout belongs to the protocol, so Bazel's output goes to stderr.
   final bool terminal;
 
-  List<String> get _modeArgs => switch (mode) {
-    Mode.debug => <String>[
-      '-c',
-      'dbg',
-      if (androidAbi != null) '$androidAbisFlag=$androidAbi',
-    ],
-    Mode.profile => <String>['-c', 'opt', profileFlag],
-    Mode.release => const <String>['-c', 'opt'],
+  /// The arguments that choose the mode, decided once.
+  ///
+  /// A debug session names no mode where a build without `-c` is a debug build. Bazel throws its
+  /// analysis away when the mode changes between two commands: with `-c dbg` here, the next
+  /// `bazel test` would configure everything again, and so would the next session.
+  late final Future<List<String>> modeArgs = switch (mode) {
+    Mode.debug => _debugArgs(),
+    Mode.profile => Future.value(<String>['-c', 'opt', profileFlag]),
+    Mode.release => Future.value(const <String>['-c', 'opt']),
   };
+
+  Future<List<String>> _debugArgs() async {
+    final abi = <String>[
+      if (androidAbi != null) '$androidAbisFlag=$androidAbi',
+    ];
+    // A mode of the user's own: `--bazel-arg=--compilation_mode=dbg`, to debug native code.
+    if (extraArgs.any(RegExp('^(-c|--compilation_mode)').hasMatch)) return abi;
+    // An answer that asks for `-c dbg` is remembered while the arguments, the kind of device,
+    // `.bazelrc` and this tool are the same: to ask without `-c` before each session would throw the
+    // analysis away twice. Stale, it only costs a `-c dbg` that is not needed.
+    final mark = File('$scratch/needs_dbg');
+    final String key = jsonEncode(<Object>[
+      mayBeIphone,
+      ...abi,
+      ...extraArgs,
+      for (final f in <File>[
+        File(Platform.resolvedExecutable),
+        File('$workspace/.bazelrc'),
+      ])
+        if (f.existsSync()) '${f.lastModifiedSync()}',
+    ]);
+    final List<String> known = mark.existsSync()
+        ? utf8.decode(mark.readAsBytesSync(), allowMalformed: true).split('\n')
+        : const <String>[];
+    final String? reason;
+    if (known.length == 2 && known.first == key) {
+      reason = known.last;
+    } else {
+      final List<String> words = await _sessionMode(abi);
+      reason = words.isEmpty
+          ? 'Bazel left out $modeTarget, which says what a build without -c is'
+          : !words.contains('debug')
+          ? 'here a build without -c is no debug build'
+          : mayBeIphone && words.contains('iphone')
+          ? '.bazelrc or a --bazel-arg asks for a real iPhone'
+          : null;
+      if (reason != null && words.isNotEmpty) {
+        mark.writeAsStringSync('$key\n$reason');
+      }
+    }
+    if (reason == null) return abi;
+    stderr.writeln('flutter_dev: builds with -c dbg: $reason.');
+    return <String>['-c', 'dbg', ...abi];
+  }
+
+  /// What a build with [args] is: `debug` or `release`, and `iphone` for a real one.
+  ///
+  /// A small `bazel build` with the arguments of the real one answers. `bazel cquery` would read the
+  /// `test` lines of `.bazelrc` too: it can answer for another build, and drop the analysis.
+  Future<List<String>> _sessionMode(List<String> args) async {
+    final BuildOutputs out = await build(
+      <String>[modeTarget],
+      groups: const <String>[],
+      withDefault: true,
+      mode: args,
+    );
+    return <String>[
+      for (final String f in out.allFiles('default'))
+        ...File(out.absolute(f)).readAsLinesSync(),
+    ];
+  }
 
   /// Builds [targets] with [aspect] (the `flutter_dev_files` aspect by default), asking for
   /// [groups] (with a `+`, on top of the default outputs, when [withDefault]; no aspect when
   /// [groups] is empty), and returns what the build event file says it produced. Throws a
-  /// [BuildFailure] when the build fails.
+  /// [BuildFailure] when the build fails. [mode] stands in for [modeArgs].
   Future<BuildOutputs> build(
     List<String> targets, {
     required List<String> groups,
     required bool withDefault,
     String? aspect,
+    List<String>? mode,
   }) async {
     Directory(scratch).createSync(recursive: true);
+    final List<String> chosen = mode ?? await modeArgs;
+    // In a debug session last: `-c dbg` wins over a `--config` that says otherwise.
+    final last = this.mode == Mode.debug;
     final events = File('$scratch/build_events.json');
     try {
       final args = <String>[
         'build',
-        ..._modeArgs,
+        if (!last) ...chosen,
         if (groups.isNotEmpty) ...<String>[
           '--aspects=${aspect ?? devFilesAspect}',
           '--output_groups=${groups.map((String g) => withDefault ? '+$g' : g).join(',')}',
         ],
         '--build_event_json_file=${events.path}',
         ...extraArgs,
+        if (last) ...chosen,
         '--',
         ...targets,
       ];
@@ -322,7 +396,9 @@ class AppInfo {
     this.pathPackages = const <String, String>{},
     this.kernel,
     this.defines,
+    this.versionFile,
     this.main,
+    this.isDebug = true,
     this.isWeb = false,
     this.webDefines = const <String, String>{},
     this.baseHref,
@@ -356,12 +432,14 @@ class AppInfo {
     final kernel = json['kernel'] as String?;
     final defines = json['defines'] as List<Object?>?;
     final definesFile = json['definesFile'] as String?;
+    final versionFile = json['versionFile'] as String?;
     final pubPackagesFile = json['pubPackagesFile'] as String?;
     final pathPackages = json['pathPackages'] as Map<String, Object?>?;
     final webDefines = json['webDefines'] as Map<String, Object?>?;
     return AppInfo(
       label: normalizeLabel(json['label']! as String),
       package: json['package'] as String?,
+      isDebug: json['debug'] != false,
       flutterVersion: json['flutterVersion'] as String?,
       packageConfig: outputs.absolute(json['packageConfig']! as String),
       pubPackagesFile: pubPackagesFile == null
@@ -382,6 +460,7 @@ class AppInfo {
                 e.key: e.value! as String,
             },
       baseHref: json['baseHref'] as String?,
+      versionFile: versionFile == null ? null : outputs.absolute(versionFile),
       kernel: kernel == null
           ? null
           : SeedKernel(
@@ -426,9 +505,16 @@ class AppInfo {
   /// The defines it compiled with; null from rules that do not name them.
   final AppDefines? defines;
 
+  /// The absolute path of the JSON of the version it compiled with; null when it had none.
+  final String? versionFile;
+
   /// Its entry file, relative to the workspace (`../<repo>/...` in another repository); null from
   /// rules that do not name it.
   final String? main;
+
+  /// Whether the application was built in debug mode. The build decides, or the application (the
+  /// `variant` of an Android app).
+  final bool isDebug;
 
   /// True when this record comes from a `flutter_web_bundle` (`flutter_web_app`).
   final bool isWeb;

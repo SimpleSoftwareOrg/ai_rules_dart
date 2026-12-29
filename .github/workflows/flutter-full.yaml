@@ -215,8 +215,8 @@ jobs:
           {"tier":"nightly","name":"ios_path_plugin, Flutter 3.44.8 (all stages)","flutter":"3.44.8","stages":"full","named":" ios_path_plugin ","generic":"","timeout":150},
           {"tier":"nightly","name":"drive_ios, ios_example","named":" drive_ios ","specs":"ios_example","generic":"drive_ios:all","timeout":150},
           {"tier":"nightly","name":"ffi_example","named":" ffi_example ","specs":"ffi_example","generic":"","timeout":150},
-          {"tier":"nightly","name":"ffi_plugin_example","named":"","generic":"ffi_plugin_example:all","timeout":150},
-          {"tier":"nightly","name":"macos_example, multi_window_example","named":"","specs":"macos_example","generic":"multi_window_example:all","timeout":150},
+          {"tier":"nightly","name":"ffi_plugin_example","named":" ffi_plugin_example ","generic":"ffi_plugin_example:all","timeout":150},
+          {"tier":"nightly","name":"macos_example, multi_window_example","named":" multi_window_example ","specs":"macos_example","generic":"multi_window_example:all","timeout":150},
           {"tier":"nightly","name":"specs (shared_test_part, version_all, test_group, cross_compile_example, custom_release, ios_plugin_matrix), Linux apps from a Mac","named":" linux_app_from_macos ","specs":"shared_test_part version_all test_group cross_compile_example custom_release ios_plugin_matrix","generic":"","timeout":150},
           {"tier":"nightly","name":"ios_lock_refusals (both lines)","named":" ios_lock_refusals ","generic":"","timeout":150},
           {"tier":"nightly","name":"integration_ios (simulator test lane)","named":" integration_ios ","generic":"","timeout":150},
@@ -550,14 +550,14 @@ jobs:
             echo "::error::bazel test failed in:$failed"
             exit 1
           fi
-      - name: bazel test //:widget_test //:web (e2e/other_line)
+      - name: bazel test //:widget_test //:web_release (e2e/other_line)
         if: ${{ !cancelled() && contains(matrix.named, ' other_line ') }}
         working-directory: rules_flutter/e2e/other_line
-        run: bazel test --test_output=errors //:widget_test //:web
-      - name: bazel test //:widget_test //:web (e2e/oldest_line)
+        run: bazel test --test_output=errors //:widget_test //:web_release
+      - name: bazel test //:widget_test //:web_release (e2e/oldest_line)
         if: ${{ !cancelled() && contains(matrix.named, ' oldest_line ') }}
         working-directory: rules_flutter/e2e/oldest_line
-        run: bazel test --test_output=errors //:widget_test //:web
+        run: bazel test --test_output=errors //:widget_test //:web_release
       # An Android build on a Mac host runs the darwin NDK, build-tools (aapt2,
       # d8, zipalign) and JDK, which no Linux job exercises. hello_world's
       # Android targets (the same query the legs exclude) build and test here.
@@ -606,11 +606,20 @@ jobs:
         run: bazel test //:verify_ios_simulator_test --test_output=errors
       # The macOS apps launched, behind `manual` too (they need the GUI session the
       # Mac logs in to, outside the test sandbox): ffi_example's calls into the
-      # library native_sub's own build hook built. macos_example's are in its spec.
+      # library native_sub's own build hook built, in release as a user
+      # gets them (`//...` builds the apps without `-c`). macos_example's are in its spec.
       - name: macOS runtime (e2e/ffi_example)
         if: ${{ !cancelled() && contains(matrix.named, ' ffi_example ') }}
         working-directory: rules_flutter/e2e/ffi_example
-        run: bazel test //:verify_macos_runtime_test --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+        run: bazel test -c opt //:verify_macos_bundle_test //:verify_macos_runtime_test --test_env=EXPECTED_MODE=release --test_tag_filters= --strategy=TestRunner=standalone --test_output=errors
+      - name: The release bundle (e2e/ffi_plugin_example)
+        if: ${{ !cancelled() && contains(matrix.named, ' ffi_plugin_example ') }}
+        working-directory: rules_flutter/e2e/ffi_plugin_example
+        run: bazel test -c opt //:verify_macos_bundle_test --test_env=EXPECTED_MODE=release --test_output=errors
+      - name: The release bundle (e2e/multi_window_example)
+        if: ${{ !cancelled() && contains(matrix.named, ' multi_window_example ') }}
+        working-directory: rules_flutter/e2e/multi_window_example
+        run: bazel test -c opt //:verify_macos_bundle_test --test_env=EXPECTED_MODE=release --test_output=errors
       # Commands for a Mac that no other step runs (ci_parts_test.py, `unrun`).
       - name: Run the e2e.yaml of ${{ matrix.specs }}
         if: ${{ !cancelled() && matrix.specs }}
@@ -643,7 +652,7 @@ jobs:
         if: ${{ !cancelled() && contains(matrix.named, ' drive_ios ') }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/drive_ios --bazel=bazel
       # The ios_lock_refusals spec's Mac commands, on 3.47.7 and 3.50.1: the tests pass, a wildcard
-      # build of the workspace succeeds (3.47.7 only), the three refusals fire where a build on a Mac
+      # build of the workspace succeeds (3.47.7 only), the refusals fire where a build on a Mac
       # reaches them (no `--config`, the Mac's own Xcode), and the apps build for the simulator. The
       # commands with `--config=linux_analysis` or `--config=mac_host` declare an Xcode a Mac does
       # not have; they run on Linux.
@@ -653,12 +662,17 @@ jobs:
           .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_lock_refusals --bazel=bazel
           "--command=the tests pass on this host"
           "--command=a wildcard build of the workspace with the README example succeeds on this host"
-          "--command=on a Mac, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=a build of firebase_core's macOS library is refused"
           "--command=on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=on a Mac, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
+          "--command=on a Mac, a macOS app with firebase_core is refused"
+          "--command=on a Mac, a macOS app with firebase_core is refused in release"
+          "--command=on a Mac, the same macOS app builds with firebase_core excluded"
+          "--command=on a Mac, an app that names firebase_core's library itself is refused when it links"
+          "--command=the plugin test passes where no Xcode is declared"
           "--command=the apps without plugins build for the simulator"
           "--command=Flutter 3.50.1, the tests pass on this host"
-          "--command=Flutter 3.50.1, on a Mac, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=Flutter 3.50.1, a build of firebase_core's macOS library is refused"
           "--command=Flutter 3.50.1, on a Mac, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, on a Mac, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, the apps without plugins build for the simulator"
@@ -2884,6 +2898,14 @@ jobs:
           # At most two persistent worker JVMs at a time (the default is four
           # of each mnemonic): see the bazelrc input of setup-bazel above.
           ../../.github/scripts/e2e_with_fetch_retry.sh bazel test //... --test_output=errors --worker_max_instances=2
+      # The release bundles of the two FFI examples. `-c opt` compiles their native libraries and the
+      # C++ runtime again, about 930 files each, which is too much for a pull request.
+      - name: The release bundles of ffi_example and ffi_plugin_example
+        if: ${{ !cancelled() }}
+        run: |
+          for ws in ffi_example ffi_plugin_example; do
+            (cd "e2e/$ws" && ../../.github/scripts/e2e_with_fetch_retry.sh bazel test -c opt //:verify_linux_bundle_test --test_env=EXPECTED_MODE=release --test_output=errors && bazel shutdown)
+          done
       # Cycle-break proof: e2e/pub_cycle_breaks holds one lock whose
       # `cycle_a` and `cycle_b` path packages each declare the other, plus an
       # app depending on both. `deps` breaks `cycle_a`'s edge to `cycle_b` via
@@ -3613,6 +3635,8 @@ jobs:
           cd "$work"
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel test --repo_env="ANDROID_HOME=$ANDROID_HOME" --test_output=errors //...
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web //:app_android
+          # The web app that a user ships.
+          "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build -c opt --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_web
   # A release and a profile APK and an app bundle built on Windows: no other job compiles Dart ahead of time for Android
   # there, and up to rules_flutter 1.7.0 every such build failed (a gen_snapshot named without `.exe`). The app is
   # e2e/android_plugins, whose release build also shrinks the desugared core library.

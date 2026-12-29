@@ -135,6 +135,28 @@ _group_kmods_test = analysistest.make(
     attrs = {"expected": attr.string_list(mandatory = True)},
 )
 
+def _group_texts_impl(ctx):
+    env = analysistest.begin(ctx)
+    links = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernelLink"]
+    asserts.equals(env, 1, len(links), "a group links one kernel")
+    asserts.equals(
+        env,
+        ctx.attr.embed_test_sources,
+        any([f.basename.endswith(".texts") for a in links for f in a.inputs.to_list()]),
+        "the group's link takes the text of its modules only with //flutter:embed_test_sources",
+    )
+    return analysistest.end(env)
+
+_group_texts_test = analysistest.make(
+    _group_texts_impl,
+    attrs = {"embed_test_sources": attr.bool(default = False)},
+)
+_group_embed_texts_test = analysistest.make(
+    _group_texts_impl,
+    attrs = {"embed_test_sources": attr.bool(default = True)},
+    config_settings = {str(Label("//flutter:embed_test_sources")): True},
+)
+
 def _group_data_runfiles_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -371,7 +393,7 @@ def flutter_test_group_test_suite(name):
             cmd = "echo 'int %s() => 1;' > $@" % helper,
             tags = ["manual"],
         )
-    for sname in ["ftg_s0", "ftg_s1", "ftg_s2", "ftg_m0", "ftg_m1", "ftg_t0", "ftg_t1", "ftg_t2", "ftg_t3", "ftg_assets_2", "ftg_build_name_a", "ftg_build_name_b"]:
+    for sname in ["ftg_s0", "ftg_s1", "ftg_s2", "ftg_m0", "ftg_m1", "ftg_t0", "ftg_t1", "ftg_t2", "ftg_t3", "ftg_assets_2", "ftg_build_name_a", "ftg_build_name_b", "ftg_language_a", "ftg_language_b", "ftg_language_by_lib"]:
         native.genrule(
             name = sname + "_main",
             outs = [sname + ".dart"],
@@ -391,6 +413,16 @@ def flutter_test_group_test_suite(name):
     member("ftg_assets_2", test_assets = ":ftg_shared_assets_2")
     member("ftg_build_name_a", build_name = "1.0.0")
     member("ftg_build_name_b", build_name = "2.0.0")
+    member("ftg_language_a", language_version = "3.0")
+    member("ftg_language_b", language_version = "3.6")
+    dart_library(
+        name = "ftg_language_lib",
+        package_name = "group_fixture",
+        srcs = [":ftg_code_asset_src"],
+        language_version = "3.0",
+        tags = ["manual"],
+    )
+    member("ftg_language_by_lib", deps = [_TEST_DEP, ":ftg_language_lib"])
     member("ftg_s0", srcs = [":ftg_h1_src"])
     member("ftg_s1", srcs = [":ftg_h1_src"])
     member("ftg_s2")
@@ -430,6 +462,10 @@ def flutter_test_group_test_suite(name):
     _group_defines_test(name = name + "_defines", target_under_test = ":ftg_defines_grp", target_compatible_with = _POSIX_ONLY)
     _single_test_unchanged_test(name = name + "_single_test_unchanged", target_under_test = ":ftg_a")
     _suite_info_clean_test(name = name + "_suite_info_clean", target_under_test = ":ftg_a")
+
+    grp("ftg_tracked_grp", [":ftg_tracked"])
+    _group_texts_test(name = name + "_no_texts", target_under_test = ":ftg_tracked_grp", target_compatible_with = _POSIX_ONLY)
+    _group_embed_texts_test(name = name + "_embed_test_sources", target_under_test = ":ftg_tracked_grp", target_compatible_with = _POSIX_ONLY)
 
     grp("ftg_shared_srcs", [":ftg_s0", ":ftg_s1", ":ftg_s2"])
     _group_kmods_test(
@@ -471,6 +507,9 @@ def flutter_test_group_test_suite(name):
         ("diff_assets", [":ftg_a", ":ftg_assets"], "set the same `test_assets` target"),
         ("diff_assets_two_shared", [":ftg_assets", ":ftg_assets_2"], "ftg_shared_assets_2"),
         ("diff_assets_build_name", [":ftg_build_name_a", ":ftg_build_name_b"], "`build_name`"),
+        ("diff_language_version", [":ftg_language_a", ":ftg_language_b"], "ftg_language_b has the language version 3.6"),
+        ("one_language_version", [":ftg_language_a", ":ftg_a"], "ftg_a states no language version"),
+        ("library_language_version", [":ftg_a", ":ftg_language_by_lib"], "ftg_language_by_lib has the language version 3.0"),
         ("diff_project", [":ftg_a", ":ftg_project"], "project directory"),
         ("diff_yaml_mode", [":ftg_a", ":ftg_yaml_mode"], "`dart_test.yaml`"),
         ("diff_yaml_file", [":ftg_a", ":ftg_yaml_file"], "`dart_test.yaml`"),
@@ -483,6 +522,8 @@ def flutter_test_group_test_suite(name):
     test_names = [
         ":" + name + "_accepts",
         ":" + name + "_defines",
+        ":" + name + "_no_texts",
+        ":" + name + "_embed_test_sources",
         ":" + name + "_single_test_unchanged",
         ":" + name + "_suite_info_clean",
         ":" + name + "_shared_srcs",

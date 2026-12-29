@@ -84,7 +84,7 @@ class InitPlan {
   /// Pin target labels (`//:android_pin`, `//:swiftpm_pin`, ...) to run next.
   final List<String> pinCommands;
 
-  /// Debug build arguments (`//:<app>_android`, `-c dbg //:<app>_linux`, ...).
+  /// Debug build arguments (`//:<app>_android`, `//:<app>_linux`, ...).
   final List<String> buildCommands;
 
   /// Release build arguments (`//:<app>_android_release`, `//:<app>_linux`, ...).
@@ -135,6 +135,9 @@ InitPlan buildInitPlan(ProjectLayout layout) {
     defaultContent:
         '# Windows only: lets Bazel create real symlinks instead of copies.\n'
         'startup --windows_enable_symlinks\n'
+        '\n'
+        '# A build without -c is a debug build. To ship the app, add -c opt.\n'
+        'common --@rules_flutter//flutter:fastbuild_mode=debug\n'
         '\n'
         '# Optional local overrides (ignored if missing).\n'
         'try-import %workspace%/.bazelrc.user\n',

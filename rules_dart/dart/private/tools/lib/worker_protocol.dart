@@ -1033,7 +1033,8 @@ final class Arrivals {
 /// that run them, but not those in a sandbox: there the request runs on, while
 /// the next build writes its inputs anew, and the worker is used again. If the
 /// program is held up, by a debugger or a busy machine, it sees such a request
-/// at any time after it was sent.
+/// at any time after it was sent. A process that several multiplexed workers
+/// share may run on too, but Bazel ends it before it sends another request.
 ///
 /// But Bazel makes the sandbox, starts the program and sends the first request
 /// in this order, and each other request after the answer to the one before.

@@ -415,6 +415,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -699,6 +701,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -855,6 +859,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1116,13 +1122,14 @@ jobs:
           "--command=the tests analyse with a macOS execution platform"
           "--command=the tests pass on this host"
           "--command=a wildcard build of the workspace with the README example succeeds on this host"
-          "--command=a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=a build of firebase_core's macOS library is refused"
           "--command=an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
+          "--command=the link of an app that names firebase_core's library itself takes the refusal"
           "--command=Flutter 3.50.1, the tests pass on this host"
           "--command=Flutter 3.50.1, the apps without plugins analyse with a macOS execution platform"
           "--command=Flutter 3.50.1, the tests analyse with a macOS execution platform"
-          "--command=Flutter 3.50.1, a macOS build of firebase_core is refused where it reaches the plugin's macOS side"
+          "--command=Flutter 3.50.1, a build of firebase_core's macOS library is refused"
           "--command=Flutter 3.50.1, an iOS app with firebase_core is refused where it reaches the plugin's iOS side"
           "--command=Flutter 3.50.1, an iOS app with refused_plugin is refused where it reaches the plugin's iOS side"
           "--command=a SwiftPM plugin binary target with a wrong checksum fails the fetch, naming the plugin"
@@ -1177,6 +1184,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1406,6 +1415,8 @@ jobs:
             # One emulator at a time (the workspace's .bazelrc allows two);
             # the user rc is read after it.
             test --local_test_jobs=1
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Restore the disk cache that main saved
         uses: ./rules_flutter/.github/actions/disk-cache-restore
         with:
@@ -1576,6 +1587,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -1648,6 +1661,9 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      # Without the retrying `bazel` on PATH: this job stops the Bazel commands that it starts.
+      - name: Make repository fetches resilient
+        run: GITHUB_PATH= ../.github/scripts/ci_fetch_resilience.sh
       - name: Install Xvfb and Linux desktop runtime dependencies
         run: |
           sudo apt-get update -qq
@@ -1687,6 +1703,8 @@ jobs:
           cache-save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !inputs.uncached }}
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: Point Bazel at the disk cache
         run: |
           dir="${{ env.DISK_CACHE_DIR }}"
@@ -2174,7 +2192,7 @@ jobs:
             "${run[@]}" analyze no_such_directory || rc=$?
             [ "$rc" = 64 ] || { echo "::error::analyze of a missing directory exits $rc with $tree, not 64"; exit 1; }
           done
-      # `bazel test //...` above builds the release app and starts none: a profile app did not compile from
+      # `bazel test //...` above builds one app and starts none: a profile app did not compile from
       # 1.0.0 to 1.7.0, and nothing said so. Each app must show a window (e2e/_windows_test).
       - name: The debug, release and profile apps start (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
@@ -2184,7 +2202,7 @@ jobs:
         run: |
           check="$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")"
           failed=""
-          for mode in "-c fastbuild" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
+          for mode in "-c opt" "-c dbg" "-c opt --@rules_flutter//flutter:profile"; do
             echo "::group::$mode"
             # shellcheck disable=SC2086 # $mode is one or two flags
             { ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build $mode //:app &&
@@ -2193,6 +2211,33 @@ jobs:
             echo "::endgroup::"
           done
           [ -z "$failed" ] || { echo "::error::the app does not build or start with:$failed"; exit 1; }
+      # `flutter_dev run` starts an app from a folder of its own. From 1.1.0 to 1.14.1 no app started there (#1829).
+      # Windows does not delete a file that a running program holds, so with links in that folder no build after an
+      # edit went through while the app ran (#1840).
+      - name: The app starts from the launch folder of flutter_dev, and again after an edit (e2e/windows_example)
+        if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
+        working-directory: rules_flutter/e2e/windows_example
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: |
+          start() {
+            ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b build //:app
+            bin="$(bazel --output_user_root=C:/b info bazel-bin)"
+            exe="$(bazel --output_user_root=C:/b run @rules_flutter//tools/flutter_dev:stage_desktop -- "${bin%$'\r'}/app/app/app.exe" "$(cygpath -m "$PWD")")"
+            exe="${exe%$'\r'}"
+            bazel --output_user_root=C:/b run @rules_flutter//dart -- "$(cygpath -m "$PWD/../_windows_test/verify_windows_app.dart")" "$exe" hello_world
+          }
+          start
+          first="$exe"
+          "$first" &
+          app=$!
+          trap 'kill "$app"; git checkout -- lib/main.dart' EXIT
+          sleep 10
+          sed -i 's/Hello from rules_flutter/Hello again from rules_flutter/' lib/main.dart
+          start
+          kill -0 "$app" || { echo "::error::the first app has ended, so this shows nothing"; exit 1; }
+          [ "$exe" != "$first" ] && [ -s "$(dirname "$first")/flutter_windows.dll" ] ||
+            { echo "::error::the folder of the running app is not whole: $first"; exit 1; }
       # Up to 1.13.0 the tool behind `bazel run` did not start on any system.
       - name: bazel run copies the app to the folder of flutter build (e2e/windows_example)
         if: ${{ !cancelled() && matrix.leg == 'windows_example' }}
@@ -2234,19 +2279,19 @@ jobs:
       # build run; its Android targets (a debug and a release APK) and the Linux
       # bundle build on Linux in `e2e-linux-android`, and the APK build's JVM
       # does not fit this runner (see the hello_world step above).
-      - name: bazel test //:widget_test //:web (e2e/other_line)
+      - name: bazel test //:widget_test //:web_release (e2e/other_line)
         if: ${{ !cancelled() && matrix.leg == 'other_line' }}
         working-directory: rules_flutter/e2e/other_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       # The oldest listed line (Flutter 3.44.8, Dart 3.12.2), the same two targets.
-      - name: bazel test //:widget_test //:web (e2e/oldest_line)
+      - name: bazel test //:widget_test //:web_release (e2e/oldest_line)
         if: ${{ !cancelled() && matrix.leg == 'oldest_line' }}
         working-directory: rules_flutter/e2e/oldest_line
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
-        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web --keep_going --test_output=errors
+        run: ../../.github/scripts/e2e_with_fetch_retry.sh bazel --output_user_root=C:/b test //:widget_test //:web_release --keep_going --test_output=errors
       - name: Report cache sizes
         if: always()
         shell: bash
@@ -2294,6 +2339,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: ../.github/scripts/ci_fetch_resilience.sh
       - name: bazel mod tidy --lockfile_mode=refresh
         if: ${{ !cancelled() }}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel mod tidy --lockfile_mode=refresh
@@ -2408,6 +2455,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Verify extracted Flutter README and migration guide workspaces
         run: rules_flutter/.github/scripts/e2e_with_fetch_retry.sh python3 -I docs/snippet_check.py --verify-ci flutter
   # Copy examples/flutter_app outside the repo and build/test it against the checked-out rules_flutter and rules_dart.
@@ -2435,6 +2484,8 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
       - name: Test and build standalone copy of examples/flutter_app
         working-directory: examples/flutter_app
         shell: bash
@@ -2448,6 +2499,7 @@ jobs:
             --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
             --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \
             --test_output=errors //:unit_test //:widget_test
+          # A debug build, the first command of the README. The nightly builds the release (flutter-full.yaml).
           "$GITHUB_WORKSPACE/rules_flutter/.github/scripts/e2e_with_fetch_retry.sh" bazel build \
             --override_module="ai_rules_dart=$GITHUB_WORKSPACE/rules_dart" \
             --override_module="ai_rules_flutter=$GITHUB_WORKSPACE/rules_flutter" \
@@ -2490,8 +2542,16 @@ jobs:
       # compile for it ("not recent enough to compile for the Java 27
       # runtime"). Pin the target to the tools' own JDK, as .bazelrc does for
       # the tools, so the job does not depend on the runner image's JDK.
+      #
+      # Two pins of this checkout go, because they hold a rule set below the
+      # version that the candidate itself needs, and nothing gets analyzed then.
+      # `//docs` stays out: its extracts load a file that rules_kotlin does not
+      # export, which Bazel 10 refuses. #1890 says what brings each of them back.
+      # `-k`: one fault does not hide the others.
       - name: bazel test --lockfile_mode=off //... --test_output=errors
-        run: bazel test --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 //... --test_output=errors
+        run: |
+          perl -0pi -e 's/single_version_override\(\n    module_name = "(rules_cc|rules_java)",\n    version = "[^"]*",\n\)\n//g' MODULE.bazel
+          bazel test -k --lockfile_mode=off --java_runtime_version=remotejdk_25 --java_language_version=25 --test_output=errors -- //... -//docs/...
   # Apple e2e examples on hosted macOS under Bazel `last_rc` (nightly/dispatch only,
   # skipped when no RC > newest release; never blocks).
   last_rc-macos:
@@ -2598,8 +2658,18 @@ jobs:
           cache-save: false
           bazelrc: |
             common --http_timeout_scaling=2
+      # Left out, until what #1890 names: `//docs`, whose extracts load a file that
+      # rules_kotlin does not export, and three tests that build an `ios_framework`,
+      # whose signing action names no toolchain in the pinned rules_apple 5.2.0.
+      # `-k`: one fault does not hide the others.
       - name: bazel test --config=strict //... --test_output=errors
-        run: bazel test --config=strict //... --test_output=errors
+        run: >-
+          bazel test -k --config=strict --test_output=errors --
+          //...
+          -//docs/...
+          -//flutter/tests:ios_test_app_dsyms
+          -//flutter/tests:ios_test_xcarchive_adhoc_signing
+          -//flutter/tests:ios_test_xcarchive_dsyms
   # Ends a merge group run as soon as any other job fails or times out, instead
   # of waiting for the slowest job. Not in `conclusion.needs` (and needs nothing
   # itself) so it starts immediately and cannot deadlock with `conclusion`.

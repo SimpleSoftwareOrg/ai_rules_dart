@@ -59,7 +59,7 @@ SPECS = (
                 "e2e",
                 "rules_flutter/e2e/hello_world/e2e.yaml",
             ),
-            "bazel build -c dbg //:app_linux": (
+            "bazel build //:app_linux": (
                 "e2e",
                 "rules_flutter/e2e/stock_dev_loop/e2e.yaml",
             ),

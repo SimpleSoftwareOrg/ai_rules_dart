@@ -12,6 +12,8 @@ import 'package:test/test.dart';
 
 import '../flutter_dist.dart';
 import '../sha256.dart';
+import '../user_path.dart';
+import 'one_folder_disk.dart';
 
 void main() {
   late Directory tempRoot;
@@ -85,57 +87,105 @@ void main() {
   });
 
   test('resolveOutDirectory refuses workspace escape, ws root, and /', () {
+    final outside = Directory('${tempRoot.path}/outside')..createSync();
+    Link('${workspace.path}/escape_link').createSync(outside.path);
+    Link('${outside.path}/up').createSync(tempRoot.path);
+    Directory('${workspace.path}/.git').createSync();
+    Link('${workspace.path}/.git/kept').createSync(outside.path);
+    Directory('${outside.path}/linked').createSync();
+    Link('${outside.path}/linked/.git').createSync(tempRoot.path);
+    Link('${outside.path}/top').createSync(
+      Platform.isWindows ? tempRoot.path.substring(0, 3) : '/',
+    );
+    String resolve(String out, {String? from}) => resolveOutDirectory(
+      out,
+      workspaceRoot: from ?? workspace.path,
+      workingDir: from ?? workspace.path,
+    );
+    for (final MapEntry(key: out, value: why) in {
+      '../outside': 'escapes workspace root',
+      '.': 'at or above workspace root',
+      '..': 'at or above workspace root',
+      workspace.path: 'at or above workspace root',
+      '/': 'at filesystem root',
+      'escape_link/new': 'resolving outside workspace root',
+      '${outside.path}/up': 'at or above workspace root',
+      '${outside.path}/top': 'at or above workspace root',
+      '.git/hooks': 'in a .git directory',
+      '${workspace.path}/.git': 'in a .git directory',
+      // Never writes into a .git folder.
+      '${outside.path}/.git/hooks': 'in a .git directory',
+      '${outside.path}/new/.git': 'in a .git directory',
+      '${outside.path}/linked/.git/new': 'in a .git directory',
+      '${workspace.path}/.git/kept/new': 'in a .git directory',
+    }.entries) {
+      expect(
+        () => resolve(out),
+        throwsA(
+          isA<DistException>().having((e) => e.message, out, contains(why)),
+        ),
+      );
+    }
+    // A worktree can lie in a .git folder itself.
+    final worktree = Directory('${outside.path}/.git/wt/app')
+      ..createSync(recursive: true);
     expect(
-      () => resolveOutDirectory(
-        '../outside',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
+      resolve('dist', from: worktree.path),
+      normalizePath('${worktree.path}/dist'),
     );
     expect(
-      () => resolveOutDirectory(
-        '.',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
+      () => resolve('${outside.path}/.git/hooks', from: worktree.path),
       throwsA(isA<DistException>()),
     );
-    expect(
-      () => resolveOutDirectory(
-        workspace.path,
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
+    final again = Directory('${tempRoot.path}/again/ws')
+      ..createSync(recursive: true);
+    // Compares folders, not texts.
+    IOOverrides.runWithIOOverrides(
+      () {
+        for (final Directory folder in [again, again.parent]) {
+          expect(
+            () => resolve(folder.path),
+            throwsA(
+              isA<DistException>().having(
+                (e) => e.message,
+                folder.path,
+                contains('at or above workspace root'),
+              ),
+            ),
+          );
+        }
+        Link('${workspace.path}/again_link').createSync(again.path);
+        expect(
+          resolve('again_link/new'),
+          normalizePath('${workspace.path}/again_link/new'),
+        );
+      },
+      OneFolderDisk(
+        normalizePath(tempRoot.resolveSymbolicLinksSync()),
+        normalizePath(again.parent.resolveSymbolicLinksSync()),
       ),
-      throwsA(isA<DistException>()),
+    );
+    // The top of a disk has the whole path of the workspace below it.
+    final String ws = normalizePath(workspace.resolveSymbolicLinksSync());
+    final String below = normalizePath(
+      '${outside.resolveSymbolicLinksSync()}/disk/'
+      '${ws.replaceFirst(RegExp('^[A-Za-z]:'), '')}',
+    );
+    Directory(below).createSync(recursive: true);
+    IOOverrides.runWithIOOverrides(
+      () => expect(
+        () => resolve('${outside.path}/disk'),
+        throwsA(isA<DistException>()),
+      ),
+      OneFolderDisk(ws, below),
     );
     expect(
-      () => resolveOutDirectory(
-        '/',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
+      resolve('dist/release'),
+      normalizePath('${workspace.path}/dist/release'),
     );
     expect(
-      resolveOutDirectory(
-        'dist/release',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      '${workspace.path}/dist/release',
-    );
-
-    final outsideDir = Directory('${tempRoot.path}/outside_target')
-      ..createSync();
-    Link('${workspace.path}/escape_link').createSync(outsideDir.path);
-    expect(
-      () => resolveOutDirectory(
-        'escape_link/new_subdir',
-        workspaceRoot: workspace.path,
-        workingDir: workspace.path,
-      ),
-      throwsA(isA<DistException>()),
+      resolve('${outside.path}/new'),
+      normalizePath('${outside.path}/new'),
     );
   });
 
@@ -400,6 +450,74 @@ void main() {
       expect(File('${userFolder.path}/item.txt').existsSync(), isTrue);
     },
   );
+
+  test('reads only its own manifest, and says where it wrote', () {
+    final bundle = File('${tempRoot.path}/app.aab')..writeAsBytesSync([1]);
+    final config = File('${tempRoot.path}/own_cfg.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'app_name': 'my_app',
+          'artifacts': [
+            {
+              'key': 'android',
+              'platform': 'android',
+              'mode': 'release',
+              'bundle': bundle.path,
+              'is_directory': false,
+            },
+          ],
+        }),
+      );
+    final distDir = Directory('${workspace.path}/dist')..createSync();
+    final old = Directory('${distDir.path}/old');
+    final odd = Directory('${distDir.path}/odd.');
+    String run(Map<String, Object?> manifest) {
+      for (final folder in [old, if (!Platform.isWindows) odd]) {
+        folder.createSync();
+        File('${folder.path}/file').writeAsStringSync('content');
+      }
+      File('${distDir.path}/manifest.json').writeAsStringSync(
+        jsonEncode({
+          ...manifest,
+          'artifacts': [
+            for (final name in ['old', 'odd.', '.. ', '...', 'a/b', '..'])
+              {'path': name},
+          ],
+        }),
+      );
+      final log = StringBuffer();
+      runDist(
+        parseDistArgs(['--out', 'dist', '--config', config.path]),
+        workspaceRoot: workspace.path,
+        workingDir: workspace.path,
+        outSink: log,
+      );
+      expect(
+        File('${distDir.path}/my_app-android-release.aab').existsSync(),
+        isTrue,
+      );
+      expect(odd.existsSync(), !Platform.isWindows);
+      return '$log';
+    }
+
+    for (final Map<String, Object?> other in [
+      {},
+      {'schema': 1},
+      {'app_name': 'my_app'},
+      {'schema': 1, 'app_name': 'other_app'},
+      {'schema': 2, 'app_name': 'my_app'},
+    ]) {
+      run(other);
+      expect(old.existsSync(), isTrue, reason: '$other');
+    }
+    expect(
+      run({'schema': 1, 'app_name': 'my_app'}),
+      endsWith(
+        'flutter_dist: written to ${normalizePath(distDir.path)}\n',
+      ),
+    );
+    expect(old.existsSync(), isFalse);
+  });
 
   test(
     'replaces an existing file with a directory output and protects manifest metadata',

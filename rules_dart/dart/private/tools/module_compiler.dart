@@ -208,7 +208,10 @@ const _outlineDill = 'outline.dill';
 typedef _Undeclared = ({String reason, String file});
 
 class Request {
-  Request(List<String> args) : arguments = List.unmodifiable(args) {
+  /// The compile [args] describe. [declared] holds the inputs a worker's
+  /// request names, and is empty for one compile in its own process.
+  Request(List<String> args, {Map<String, Uint8List> declared = const {}})
+    : arguments = List.unmodifiable(args) {
     String value(int i) => i < args.length
         ? args[i]
         : throw FormatException('${args[i - 1]} needs a value.');
@@ -335,17 +338,25 @@ class Request {
           }
       }
     }
-    if (closureRoots.isNotEmpty || inputModules.any((m) => m.startsWith('='))) {
-      for (var j = 0; j < inputModules.length; j++) {
-        final String mod = inputModules[j];
-        if (!mod.startsWith('=')) continue;
-        inputModules[j] = _resolveClosureMod(
-          mod,
-          closureRoots,
-          output,
-          inputModulesFile,
-        );
-      }
+    if (inputModules.any((m) => m.startsWith('='))) {
+      final names = ClosureNames(
+        [
+          if (closureRoots.isNotEmpty)
+            ...closureRoots.map(posixPath)
+          else if (_binRootOf(output) ?? _binRootOf(inputModulesFile)
+              case final root?)
+            root,
+        ],
+        declared: declared,
+        file: inputModulesFile,
+      );
+      final dirs = <String>[
+        for (final mod in inputModules)
+          if (mod.startsWith('=')) ...names.directoriesOf(mod) else mod,
+      ];
+      inputModules
+        ..clear()
+        ..addAll(dirs);
     }
     if (platform == null || packages == null || output == null) {
       throw const FormatException(
@@ -423,66 +434,6 @@ class Request {
       }
     }
     defines = {...fromFiles, ...defines};
-  }
-
-  static String _resolveClosureMod(
-    String mod,
-    List<String> closureRoots,
-    String? output,
-    String? closureFile,
-  ) {
-    final String spec = mod.substring(1);
-    final List<String> roots;
-    if (closureRoots.isNotEmpty) {
-      roots = closureRoots;
-    } else {
-      final String? fallback = _binRootOf(output) ?? _binRootOf(closureFile);
-      if (fallback == null) {
-        throw FormatException(
-          'Relative --input-kmod "$mod" in --closure-file requires --closure-root.',
-        );
-      }
-      roots = [fallback];
-    }
-    final int firstBar = spec.indexOf('|');
-    if (firstBar >= 0) {
-      final int secondBar = spec.indexOf('|', firstBar + 1);
-      if (secondBar > firstBar) {
-        final String st = spec.substring(0, firstBar);
-        final String kind = spec.substring(firstBar + 1, secondBar);
-        final String rel = spec.substring(secondBar + 1);
-        var hasCfg = false;
-        String? firstBazelCfg;
-        for (final root in roots) {
-          final String normRoot = posixPath(root);
-          final List<String> parts = normRoot.split('/');
-          if (parts.length == 3 && parts[0] == 'bazel-out') {
-            final String outCfg = parts[1];
-            if (outCfg == 'cfg') {
-              hasCfg = true;
-              continue;
-            }
-            final int stIdx = outCfg.indexOf('-ST-');
-            final String rootBase = stIdx >= 0
-                ? outCfg.substring(0, stIdx)
-                : outCfg;
-            final String rootSt = stIdx >= 0 ? outCfg.substring(stIdx) : '';
-            if (rootSt == st && parts[2] == kind) {
-              return 'bazel-out/$outCfg/$kind/$rel';
-            }
-            firstBazelCfg ??= rootBase;
-          }
-        }
-        if (hasCfg) return 'bazel-out/cfg/$kind/$rel';
-        if (firstBazelCfg != null) {
-          return 'bazel-out/$firstBazelCfg$st/$kind/$rel';
-        }
-        final String root = roots.first;
-        return root.isEmpty ? rel : '$root/$rel';
-      }
-    }
-    final String root = roots.first;
-    return root.isEmpty ? spec : '$root/$spec';
   }
 
   static String? _binRootOf(String? path) {
@@ -1521,6 +1472,14 @@ class Compiler {
     final path = '$dir/index.json';
     final Uint8List? digest = digests[path];
     if (digest == null) {
+      // A mapped path exists in the sandbox of the request alone, and the
+      // request lists its inputs under the paths they have outside of it.
+      if (digests.isNotEmpty && !path.startsWith('bazel-out/cfg/')) {
+        // What lies there is of another build, if anything does.
+        throw FormatException(
+          '--input-kmod: $path is no input of the request.',
+        );
+      }
       final file = File(path);
       if (!file.existsSync()) return (index: null, key: '');
       final String text = file.readAsStringSync();
@@ -1755,7 +1714,7 @@ class Compiler {
       }
       final List<String>? args = materializePackageConfig(rawArgs, log);
       if (args == null) return 64;
-      final request = Request(args);
+      final request = _requestOf(args, digests);
       if (_requests > 0 && request.checkDummyParentsForTest) {
         final String? leaked = _leakedDummyState();
         if (leaked != null) {
@@ -2225,7 +2184,7 @@ class Compiler {
     final int code = await Compiler(
       timing: false,
       keepModuleMinSources: keepModuleMinSources,
-    )._attempt(Request(args), digests, log);
+    )._attempt(_requestOf(args, digests), digests, log);
     if (code != 0) {
       return '$_tool: --verify-dep-edit: the compile from scratch of '
           '${request.output} failed (exit $code) where the seeded one '
@@ -2267,6 +2226,39 @@ class Compiler {
           in directory.listSync(recursive: true).whereType<File>())
         posixPath(file.path.substring(path.length + 1)): file.readAsBytesSync(),
     };
+  }
+
+  /// The request [args] describe, with a library that its closure holds in two
+  /// compilation modes once. Throws where the two differ: a program holds one.
+  Request _requestOf(List<String> args, Map<String, Uint8List> digests) {
+    final request = Request(args, declared: digests);
+    final Map<String, String> twins = twinModules(request.inputModules);
+    bool same(String a, String b) => switch ((digests[a], digests[b])) {
+      (final Uint8List x?, final Uint8List y?) => _sameObjects(x, y),
+      _ =>
+        File(a).existsSync() == File(b).existsSync() &&
+            (!File(a).existsSync() ||
+                _sameObjects(
+                  File(a).readAsBytesSync(),
+                  File(b).readAsBytesSync(),
+                )),
+    };
+    twins.forEach((dir, other) {
+      if (same('$dir/index.json', '$other/index.json') &&
+          same('$dir/$_outlineDill', '$other/$_outlineDill')) {
+        return;
+      }
+      throw FormatException(
+        '${request.label}: its dependencies hold two different builds of one '
+        'library:\n  $other\n  $dir\n'
+        'A transition builds it in another compilation mode, and what it '
+        'declares is not the same there. A program can hold only one: take the '
+        'transition off one of the two ways to it, or build everything in one '
+        'mode with `-c`.',
+      );
+    });
+    if (twins.isNotEmpty) request.inputModules.removeWhere(twins.containsKey);
+    return request;
   }
 
   List<int> _digest(String path, Map<String, Uint8List> digests) =>
@@ -2695,6 +2687,7 @@ class Compiler {
     }
     // Whether [module] is what [_compileGroups] made of most of the module.
     var grouped = false;
+    var checked = false;
     final bool unedited =
         keepLarge && module == null && seedFrom == null && !_lastModuleEdited;
     final bool stripAll = unedited && !keepCycleBodies;
@@ -2773,13 +2766,20 @@ class Compiler {
       if (module == null &&
           leftOut.isEmpty &&
           kept != null &&
-          _takesPartOfDependency(entryPoints, state, outlines)) {
-        const reason =
-            'dependency-part: a source is a part of a library that a '
-            'dependency defines';
-        if (moduleId != null) return await startOver(reason);
-        _drop(stateKey, reason);
-        return await _compile(r, digests, log, mode: mode);
+          _partsOfDependencies(
+            state,
+            outlines,
+          ).any({...entryPoints}.contains)) {
+        if (moduleId != null) return await startOver(_dependencyPartReason);
+        _drop(stateKey, _dependencyPartReason);
+        return await _compile(
+          r,
+          digests,
+          log,
+          mode: mode,
+          inGroups: inGroups,
+          keepCycleBodies: keepCycleBodies,
+        );
       }
       if (moduleId != null) {
         started = state;
@@ -2824,15 +2824,28 @@ class Compiler {
       final compiler = state.incrementalCompiler!;
       final target = state.options.target! as _ReusedAsWritten;
       target.keepsLibraries = moduleId != null || grouped;
-      if (module == null && leftOut.isEmpty && inGroups && !r.entry) {
-        final List<List<Uri>> groups = await _groupsOf(
+      // Compiled before the groups, only to know what the module leaves out.
+      var first = const <Uri>[];
+      Future<int> atOnce(String reason) {
+        grouped = true;
+        return startOver('groups: $reason');
+      }
+
+      if (module == null && !checked && inGroups && !r.entry) {
+        final List<List<Uri>> groups;
+        (:first, :groups) = await _groupsOf(
           r,
           state,
           entryPoints,
           platform,
+          outlines,
           fileSystem,
         );
-        if (groups.isNotEmpty) {
+        if (first.isNotEmpty) {
+          if (leftOut.isNotEmpty) return await atOnce(_dependencyPartReason);
+          if (kept != null) return await startOver(_dependencyPartReason);
+          timing?.fact('first', first.length);
+        } else if (groups.isNotEmpty) {
           grouped = true;
           _keptErrors = {};
           try {
@@ -2862,12 +2875,16 @@ class Compiler {
       if (module != null) _envReads.add(module.env);
       final IncrementalCompilerResult result;
       try {
-        result = await _computeDelta(state, entryPoints);
+        result = await _computeDelta(
+          state,
+          first.isEmpty ? entryPoints : first,
+        );
       } on Object {
         // The front end reports a part that its library cannot take, and throws
         // when that part is an entry point too, as each source is. A state that
         // threw never answers again.
         if (!errors.any((e) => _refusedPartCodes.contains(e.codeName))) rethrow;
+        if (first.isNotEmpty) return await atOnce('a part is refused');
         if (moduleId == null) {
           _drop(stateKey, 'refused-part: the front end threw at a part');
         }
@@ -2962,6 +2979,7 @@ class Compiler {
         fileSystem,
       );
       if (misspelled.isNotEmpty) {
+        if (first.isNotEmpty) return await atOnce('a URI is misspelled');
         misspelled.forEach(log.writeln);
         return 1;
       }
@@ -2981,7 +2999,7 @@ class Compiler {
         return 1;
       }
       // A module in groups was checked in its first pass, as one from scratch.
-      if (r.checkImports && (module != null && !grouped || leftOut.isEmpty)) {
+      if (r.checkImports && (module != null && !grouped || !checked)) {
         final List<String> violations = await _layering(
           r,
           own,
@@ -2991,10 +3009,12 @@ class Compiler {
           outCond: cachedCond,
         );
         if (violations.isNotEmpty) {
+          if (first.isNotEmpty) return await atOnce('an import is refused');
           violations.forEach(log.writeln);
           return 1;
         }
       }
+      checked = first.isEmpty;
       timing?.lap('check');
       if (r.entry) {
         if (errors.isNotEmpty) {
@@ -3018,6 +3038,10 @@ class Compiler {
           // The error is in a file that no library has, as when a file becomes a
           // part of a library that is left out.
           return await startOver(_leftOutReason);
+        }
+        if (first.isNotEmpty &&
+            (bad == null || bad.isEmpty || kept.isNotEmpty)) {
+          return await atOnce('an error');
         }
         if (bad == null) {
           log.write(out);
@@ -3077,11 +3101,17 @@ class Compiler {
               },
             );
           }
+          if (first.isNotEmpty) {
+            for (final _LeftOut library in leftOut.values) {
+              gone.addAll(library.files.map(_collapseSlashes));
+            }
+          }
           // Once more with exactly the libraries that are kept.
-          entryPoints = [
+          entryPoints = {
             for (final Library library in own)
               if (!leftOut.containsKey(library.importUri)) library.importUri,
-          ]..sort((a, b) => '$a'.compareTo('$b'));
+            if (first.isNotEmpty) ...entryPoints.toSet().difference({...first}),
+          }.toList()..sort((a, b) => '$a'.compareTo('$b'));
           if (entryPoints.isNotEmpty) {
             if (grouped) {
               for (final _LeftOut library in leftOut.values) {
@@ -3759,18 +3789,26 @@ class Compiler {
 
   /// The groups to compile the sources [entryPoints] of [r] in, but for the
   /// last: none for a module that is compiled whole.
-  Future<List<List<Uri>>> _groupsOf(
+  ///
+  /// Or the sources to compile `first`, with a new [state], as one of them names
+  /// a part of a library of a dependency (see [_partsOfDependencies]): the
+  /// module leaves something out, and the groups are of the rest.
+  Future<({List<Uri> first, List<List<Uri>> groups})> _groupsOf(
     Request r,
     fe.InitializedCompilerState state,
     List<Uri> entryPoints,
     Uri platform,
+    List<Uri> outlines,
     FileSystem fileSystem,
   ) async {
-    if (_asked != null || !_isLarge(r, groupFromBytes)) return const [];
+    if (_asked != null || !_isLarge(r, groupFromBytes)) {
+      return (first: const <Uri>[], groups: const <List<Uri>>[]);
+    }
     // The state may have compiled another package before, by whose packages file
     // it would still translate.
     await state.processedOpts.getUriTranslator(bypassCache: true);
     final Uri Function(Uri) fileOf = await _fileOf(state);
+    final Set<Uri> parts = _partsOfDependencies(state, outlines).toSet();
     final sources = <GroupSource>[];
     for (final Uri uri in entryPoints) {
       final FileSystemEntity file = fileSystem.entityForUri(fileOf(uri));
@@ -3779,7 +3817,8 @@ class Compiler {
       sources.add((
         uri: uri,
         bytes: text.length,
-        directives: directivesOf(text),
+        // A part of a dependency's library goes last, with what names it.
+        directives: parts.contains(uri) ? null : directivesOf(text),
       ));
     }
     final inPlatform = <String, Library>{
@@ -3788,12 +3827,17 @@ class Compiler {
         if (library.importUri.isScheme('dart')) library.importUri.path: library,
     };
     final Map<Uri, Uri> fromDill = state.libraryToInputDill!;
+    final Set<Uri> named = entryPoints.toSet();
     final (:List<List<Uri>> groups, :List<Uri> last) = groupSources(
       sources,
       groupBytes: groupBytes,
-      isThere: (Uri uri) => uri.isScheme('dart')
-          ? inPlatform[uri.path]?.importability == Importability.always
-          : fromDill.containsKey(uri),
+      isThere: (Uri uri) {
+        if (uri.isScheme('dart')) {
+          return inPlatform[uri.path]?.importability == Importability.always;
+        }
+        named.add(uri);
+        return fromDill.containsKey(uri);
+      },
       valueOf: (String key) => key.startsWith('dart.library.')
           ? (inPlatform[key.substring('dart.library.'.length)]
                         ?.conditionalImportSupported ??
@@ -3803,12 +3847,20 @@ class Compiler {
           // The front end reads no other key here, not even a define.
           : '',
     );
+    // All groups but the first are compiled against the dependencies again.
+    if (named.any(parts.contains)) {
+      return (
+        // In the order of a compile at once, which that of what is written is.
+        first: entryPoints.where(last.toSet().contains).toList(),
+        groups: const <List<Uri>>[],
+      );
+    }
     _timing
       ?..fact('groups', groups.length)
       ..fact('last', last.length);
     // The last group is compiled with the module.
     if (last.isEmpty && groups.isNotEmpty) groups.removeLast();
-    return groups;
+    return (first: const <Uri>[], groups: groups);
   }
 
   /// One compile of the front end that [state] holds, which notes what it reads
@@ -4812,28 +4864,30 @@ class Compiler {
     };
   }
 
-  /// Whether one of [entryPoints] is a part of a library that one of
-  /// [outlines] defines.
+  /// The parts of the libraries that [outlines] define.
   ///
-  /// The front end finds a part without its library there, which the module
-  /// leaves out. Once it has compiled against the dependency it takes the
-  /// library in its place, and says nothing.
-  static bool _takesPartOfDependency(
-    List<Uri> entryPoints,
+  /// The front end finds such a part without its library when it is a source or
+  /// is imported, and the module leaves it out. Once it has compiled against the
+  /// dependency it takes the library in its place, and says nothing, or loses
+  /// the library where another imports the part.
+  static Iterable<Uri> _partsOfDependencies(
     fe.InitializedCompilerState state,
     List<Uri> outlines,
-  ) {
-    final Set<Uri> entries = entryPoints.toSet();
-    return outlines.any(
-      (Uri dill) => state.workerInputCache![dill]!.component.libraries.any(
-        (Library library) => library.parts.any(
-          (LibraryPart part) =>
-              entries.contains(library.importUri.resolve(part.partUri)) ||
-              entries.contains(library.fileUri.resolve(part.partUri)),
-        ),
-      ),
-    );
+  ) sync* {
+    for (final Uri dill in outlines) {
+      for (final Library library
+          in state.workerInputCache![dill]!.component.libraries) {
+        for (final LibraryPart part in library.parts) {
+          yield library.importUri.resolve(part.partUri);
+          yield library.fileUri.resolve(part.partUri);
+        }
+      }
+    }
   }
+
+  static const _dependencyPartReason =
+      'dependency-part: a source is a part of a library that a dependency '
+      'defines';
 
   static const _leftOutReason =
       'left-out: what the module leaves out, or a file it lacks, changed';

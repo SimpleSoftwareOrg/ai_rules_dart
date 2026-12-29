@@ -1,0 +1,28 @@
+load("@rules_flutter//flutter:defs.bzl", "flutter_library", "flutter_test")
+
+flutter_library(
+    name = "assert_text",
+    package_name = "assert_text",
+    srcs = ["lib/checks.dart"],
+)
+
+# What a failed `assert` says in a test that shares the application's modules:
+# e2e.yaml runs it again with `//flutter:embed_test_sources`.
+flutter_test(
+    name = "assert_text_test",
+    package_name = "assert_text",
+    size = "medium",
+    main = "test/assert_text_test.dart",
+    target_compatible_with = select({
+        "@platforms//os:linux": [],
+        "@platforms//os:macos": [],
+        "@platforms//os:windows": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    track_widget_creation = True,
+    deps = [
+        ":assert_text",
+        "@deps//:flutter",
+        "@deps//:flutter_test",
+    ],
+)

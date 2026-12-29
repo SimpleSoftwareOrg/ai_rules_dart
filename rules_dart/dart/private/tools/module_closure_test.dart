@@ -1,5 +1,6 @@
 // Closed outlines: which modules a request reads, and which a compile carries.
 
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,6 +19,89 @@ void main() {
     File('$dir/outline.dill').writeAsStringSync('dill $dir');
     return dir;
   }
+
+  group('a short name of a closure file', () {
+    const st = '-ST-0123456789ab';
+    String dir(String config, int i) =>
+        'bazel-out/$config/bin/pkg/m$i.koutline';
+    _Inputs inputs(Iterable<String> dirs) => _Inputs({
+      for (final dir in dirs) ...['$dir/index.json', '$dir/outline.dill'],
+    });
+    List<String> resolve(
+      Iterable<String> names, {
+      required List<String> roots,
+      required _Inputs declared,
+    }) {
+      final closure = ClosureNames(roots, declared: declared);
+      return [for (final name in names) ...closure.directoriesOf(name)];
+    }
+
+    test('reads the inputs once for a closure that no root fits', () {
+      // An entry with defines: its root is its own folder, all that it depends
+      // on lies in another.
+      final List<String> dirs = [
+        for (var i = 0; i < 1000; i++) dir('k8-fastbuild$st', i),
+      ];
+      final _Inputs declared = inputs(dirs);
+      expect(
+        resolve(
+          [for (var i = 0; i < 1000; i++) '=$st|bin|pkg/m$i.koutline'],
+          roots: ['bazel-out/k8-fastbuild/bin'],
+          declared: declared,
+        ),
+        dirs,
+      );
+      expect(declared.reads, 1);
+    });
+
+    test('is what the request declares, wherever that lies', () {
+      final String old = dir('k8-fastbuild', 0);
+      final String now = dir('k8-opt', 0);
+      List<String> of(
+        List<String> configs,
+        List<String> declared, [
+        int times = 1,
+      ]) => resolve(
+        List.filled(times, '=|bin|pkg/m0.koutline'),
+        roots: [for (final c in configs) 'bazel-out/$c/bin'],
+        declared: inputs(declared),
+      );
+      expect(of(['k8-fastbuild', 'k8-opt'], [now]), [now]);
+      expect(of(['k8-fastbuild'], [now]), [now]);
+      expect(of(['k8-fastbuild', 'k8-fastbuild'], [old]), [old]);
+      // One library in two modes: both, once.
+      expect(of(['k8-dbg'], [old, now]), [old, now]);
+      expect(of(['k8-fastbuild', 'k8-opt'], [old, now], 2), [old, now]);
+      // No input has it: a path that the compiler then refuses to read.
+      expect(of(['k8-fastbuild'], [dir('k8-opt', 1)]), [old]);
+      // Mapped paths, which the request does not list.
+      expect(of(['cfg'], [old]), [dir('cfg', 0)]);
+      // A process of its own knows no inputs, and guesses nothing.
+      expect(of(['k8-fastbuild'], []), [old]);
+      final Matcher two = throwsA(
+        isA<FormatException>().having(
+          (e) => e.message,
+          'message',
+          contains('names more than one module'),
+        ),
+      );
+      expect(() => of(['k8-fastbuild', 'k8-opt'], []), two);
+      expect(() => of(['k8-fastbuild'], [], 2), two);
+    });
+
+    test('twins are one module in two modes', () {
+      final List<String> a = [
+        dir('k8-opt', 0),
+        dir('k8-opt', 1),
+        dir('k8-fastbuild', 1),
+      ];
+      expect(twinModules(a), {a[2]: a[1]});
+      expect(twinModules(a.take(2)), isEmpty);
+      // Another transition is another module, as before.
+      expect(twinModules([dir('k8-opt', 0), dir('k8-opt$st', 0)]), isEmpty);
+      expect(twinModules(['a/b', 'a/b']), isEmpty);
+    });
+  });
 
   test('a directory that carries nothing is read as it is', () {
     final String a = module('${tmp.path}/a', {'outline': 'outline.dill'});
@@ -188,4 +272,33 @@ void main() {
       );
     });
   });
+}
+
+/// The inputs of a request, which count how often all of them are read.
+class _Inputs extends MapBase<String, Object?> {
+  _Inputs(this._paths);
+
+  final Set<String> _paths;
+  int reads = 0;
+
+  @override
+  Iterable<String> get keys {
+    reads++;
+    return _paths;
+  }
+
+  @override
+  bool get isEmpty => _paths.isEmpty;
+  @override
+  bool get isNotEmpty => _paths.isNotEmpty;
+  @override
+  bool containsKey(Object? key) => _paths.contains(key);
+  @override
+  Object? operator [](Object? key) => null;
+  @override
+  void operator []=(String key, Object? value) => throw UnsupportedError('');
+  @override
+  Object? remove(Object? key) => throw UnsupportedError('');
+  @override
+  void clear() => throw UnsupportedError('');
 }

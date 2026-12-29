@@ -158,11 +158,11 @@ Zed's built-in Dart support talks directly to `dart language-server` and needs o
 
 ## Xcode
 
-Bazel builds iOS and macOS apps directly with `rules_apple` and `rules_swift` and ignores `.xcodeproj` files (`ios/Runner.xcodeproj`, `macos/Runner.xcodeproj`). Use Xcode only to attach the native LLDB debugger to Swift, Objective-C, or C/C++ code (**Debug -> Attach to Process** against an app built with `-c dbg` or launched via `flutter_dev run`) or to mint a provisioning profile for physical devices; Dart editing, breakpoints, and hot reload belong in VS Code, Android Studio, Neovim, or Zed via `flutter_dev`.
+Bazel builds iOS and macOS apps directly with `rules_apple` and `rules_swift` and ignores `.xcodeproj` files (`ios/Runner.xcodeproj`, `macos/Runner.xcodeproj`). Use Xcode only to attach the native LLDB debugger to Swift, Objective-C, or C/C++ code (**Debug -> Attach to Process** against an app built with `-c dbg`, or launched via `flutter_dev run --bazel-arg=--compilation_mode=dbg`) or to mint a provisioning profile for physical devices; Dart editing, breakpoints, and hot reload belong in VS Code, Android Studio, Neovim, or Zed via `flutter_dev`.
 
 ## Generated code in the dev loop
 
-When generated `.dart` files are linked from Bazel, `flutter_dev` prints the exact generator target labels (`bazel build -c dbg <generator>`). After editing a generator input, run `ibazel build -c dbg <generator>` (or `bazel build -c dbg <generator>`) in a second terminal, then trigger hot reload in the running app; automatic generator rebuilds during `flutter_dev run` are tracked in [`#641`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/641).
+When generated `.dart` files are linked from Bazel, `flutter_dev` prints the exact generator target labels (`bazel build <generator>`). After editing a generator input, run `ibazel build <generator>` (or `bazel build <generator>`) in a second terminal, then trigger hot reload in the running app; automatic generator rebuilds during `flutter_dev run` are tracked in [`#641`](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/641).
 
 ## The editor shows red lines
 

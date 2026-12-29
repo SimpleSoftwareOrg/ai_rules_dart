@@ -39,7 +39,8 @@ flutter_library(
     ],
 )
 
-# `manual`: a build of these two without `-c dbg` compiles the whole app for release, so `bazel test //...` skips them.
+# `manual`: `bazel test //...` does not build this one and the web app on their own. Without `-c` an app is a debug
+# build; add `-c opt` to what you ship.
 flutter_application(
     name = "app",
     package_name = "flutter_app",

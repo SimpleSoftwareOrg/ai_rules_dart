@@ -21,10 +21,10 @@ so we skip the frontend_server kernel compilation step used by desktop/mobile.
 """
 
 load("@rules_dart//dart:providers.bzl", "DartInfo")
-load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "derive_lib_root", "generate_package_config")
+load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "derive_lib_root")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "colocate_packages", "dart_analyzable_info_with_package", "dart_package_identity")
+load("@rules_dart//dart/internal:utils.bzl", "dart_analyzable_info_with_package", "dart_package_identity")
 load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", "FlutterWebInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",
@@ -180,20 +180,6 @@ def _web_inject_registrant(ctx, packages, all_srcs):
         packages = packages + [stub_pkg]
         all_srcs = all_srcs + [web_plugins_stub]
     return plugins, registrant, packages, all_srcs, registrant != None and not has_real_web_plugins
-
-def _web_build_package_config(ctx, packages, all_srcs, is_debug):
-    """Writes the BUILD package_config the debugger reads URIs through (debug only).
-
-    Returns:
-      A `(build_package_config, build_package_dirs)` tuple, both empty when
-      not debugging.
-    """
-    if not is_debug:
-        return None, []
-    dbg_packages, dbg_srcs = colocate_packages(ctx, packages, all_srcs + [ctx.file.main])
-    build_package_config = ctx.actions.declare_file(ctx.label.name + "_build_package_config.json")
-    ctx.actions.write(build_package_config, generate_package_config(dbg_packages, dbg_srcs, build_package_config))
-    return build_package_config, [f for f in dbg_srcs if f.is_directory]
 
 def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
     """Writes the engine-bootstrap wrapper main and returns the entrypoint.
@@ -390,7 +376,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
         flutter_sdk_info: The resolved Flutter SDK.
         program: The `_web_compile_program` struct (`compile_outputs`,
             `dart2js_dirs`).
-        build: `struct(mode, renderer, dev_bootstrap, icon_kernel, js_fallback)`.
+        build: `struct(mode, renderer, icon_kernel, js_fallback)`.
 
     Returns:
       An `(output_dir, output_groups)` tuple. The dump-info JSON is an
@@ -421,7 +407,6 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
         source_maps = ctx.attr.source_maps,
         web_defines = ctx.attr.web_defines,
         use_local_canvaskit = ctx.attr.use_local_canvaskit,
-        dev_bootstrap = build.dev_bootstrap,
     )
     dump_info_file = None
     if extra:
@@ -508,73 +493,6 @@ def _web_analyzable_info(ctx, lib_root):
         package_srcs = ctx.files.srcs + ([ctx.file.main] if main_in_package else []),
     )
 
-def _web_stage_ddc_files(ctx, dev_bootstrap_js):
-    """Stages the DDC dev-loop files as top-level debug outputs.
-
-    The dev tool discovers these in the build output list (same pattern as native).
-    """
-    ddc_files = []
-
-    # DDC outline dill (--platform flag for frontend_server).
-    ddc_outline_dill = ctx.actions.declare_file(ctx.label.name + "_ddc_outline.dill")
-    ctx.actions.symlink(output = ddc_outline_dill, target_file = ctx.file._ddc_outline_dill)
-    ddc_files.append(ddc_outline_dill)
-
-    # DDC libraries spec (--libraries-spec flag).
-    ddc_libraries_json = ctx.actions.declare_file(ctx.label.name + "_ddc_libraries.json")
-    ctx.actions.symlink(output = ddc_libraries_json, target_file = ctx.file._ddc_libraries_spec)
-    ddc_files.append(ddc_libraries_json)
-
-    # DDC-compiled Dart SDK JS.
-    ddc_dart_sdk_js = ctx.actions.declare_file(ctx.label.name + "_ddc_dart_sdk.js")
-    ctx.actions.symlink(output = ddc_dart_sdk_js, target_file = ctx.file._ddc_dart_sdk_js)
-    ddc_files.append(ddc_dart_sdk_js)
-
-    # DDC module loader JS.
-    ddc_module_loader_js = ctx.actions.declare_file(ctx.label.name + "_ddc_module_loader.js")
-    ctx.actions.symlink(output = ddc_module_loader_js, target_file = ctx.file._ddc_module_loader_js)
-    ddc_files.append(ddc_module_loader_js)
-
-    # DDC stack trace mapper JS.
-    ddc_stack_trace_mapper_js = ctx.actions.declare_file(ctx.label.name + "_ddc_stack_trace_mapper.js")
-    ctx.actions.symlink(output = ddc_stack_trace_mapper_js, target_file = ctx.file._ddc_stack_trace_mapper_js)
-    ddc_files.append(ddc_stack_trace_mapper_js)
-
-    # The dev loop's bootstrap, declared a top-level debug output so it is
-    # materialized locally for the dev server to read and serve.
-    ddc_files.append(dev_bootstrap_js)
-    return ddc_files
-
-def _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info, bundle_info):
-    """Assembles the debug-mode providers: the DDC files and the package configs.
-
-    Args:
-        ctx: The rule context of the rule implementation that calls this helper.
-        debug: The debug struct (`registrant`, `dev_bootstrap_js`,
-            `build_package_config`, `build_package_dirs`, `config_file`).
-        output_dir: The bundled web directory.
-        output_groups: The bundler's output groups.
-        analyzable_info: The Dart analysis closure.
-        web_info: The `FlutterWebInfo` provider for `flutter_dev`.
-        bundle_info: The `FlutterBundleInfo` provider for this web bundle.
-    """
-    ddc_files = _web_stage_ddc_files(ctx, debug.dev_bootstrap_js)
-    if debug.build_package_config:
-        ddc_files.append(debug.build_package_config)
-    ddc_files.extend(debug.build_package_dirs)
-
-    # Include package_config in debug outputs.
-    ddc_files.append(debug.config_file)
-
-    # The web plugin registrant is otherwise only an input to the
-    # dart2wasm/dart2js compile actions; declaring it a top-level debug
-    # output guarantees it is materialized locally for the dev tool to
-    # stage next to its synthetic entrypoint.
-    if debug.registrant:
-        ddc_files.append(debug.registrant)
-
-    return [DefaultInfo(files = depset([output_dir] + ddc_files)), output_groups, analyzable_info, web_info, bundle_info]
-
 def _flutter_web_bundle_impl(ctx):
     renderer = _web_validate_attrs(ctx)
 
@@ -608,8 +526,6 @@ def _flutter_web_bundle_impl(ctx):
 
     # Generate web wrapper main with ui_web.bootstrapEngine().
     _, registrant, packages, all_srcs, stubbed_web_plugins = _web_inject_registrant(ctx, packages, all_srcs)
-
-    build_package_config, build_package_dirs = _web_build_package_config(ctx, packages, all_srcs, is_debug)
 
     wrapped = _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant)
     config_file = wrapped.config_file
@@ -652,11 +568,9 @@ def _flutter_web_bundle_impl(ctx):
     # whose shaker reads the kernel, against a kernel of the program the web
     # compiler's front end writes, as the tool compiles one for dart2js.
     icon_kernel = _web_tree_shake_kernel(ctx, compile, compile.renderer) if shake_icons and shake_from_kernel else None
-    dev_bootstrap_js = ctx.actions.declare_file(ctx.label.name + "_dev_flutter_bootstrap.js") if is_debug else None
     output_dir, output_groups = _web_write_bundle(ctx, flutter_sdk_info, program, struct(
         mode = mode,
         renderer = renderer,
-        dev_bootstrap = dev_bootstrap_js,
         icon_kernel = icon_kernel,
         js_fallback = compile.js_fallback,
     ))
@@ -676,18 +590,8 @@ def _flutter_web_bundle_impl(ctx):
         version_file = version_out.json if ctx.file.pubspec else None,
     )
 
-    # In debug mode, output DDC dev files alongside the web directory.
-    # The dev tool discovers these in the build output list (same pattern as native).
-    if is_debug:
-        debug = struct(
-            registrant = registrant,
-            dev_bootstrap_js = dev_bootstrap_js,
-            build_package_config = build_package_config,
-            build_package_dirs = build_package_dirs,
-            config_file = config_file,
-        )
-        return _web_debug_result(ctx, debug, output_dir, output_groups, analyzable_info, web_info, bundle_info)
-
+    # One output in every mode, so that `$(rootpath)` and a rule that takes one folder work in a debug build too.
+    # `flutter_dev` asks for what it reads through the aspect of `//flutter/internal:dev_files.bzl`.
     return [DefaultInfo(files = depset([output_dir])), output_groups, analyzable_info, web_info, bundle_info]
 
 # The web-only additions to the shared compile bundle. Web builds don't use
@@ -747,7 +651,7 @@ flutter_web_bundle = rule(
             doc = "Whether a `compiler = \"dart2wasm\"` target also compiles the dart2js " +
                   "fallback that `flutter build web --wasm` ships for browsers without " +
                   "WasmGC. \"auto\" (default) compiles it in profile and release and skips " +
-                  "it in debug (`-c dbg`), as `flutter run -d chrome --wasm` does: the " +
+                  "it in a debug build, as `flutter run -d chrome --wasm` does: the " +
                   "fallback is a second whole-program compile, as slow and as large in " +
                   "memory as the WASM one, and a debug bundle runs in a current browser, " +
                   "where WasmGC is always there. \"true\" compiles it in every mode, for a " +
@@ -956,36 +860,6 @@ build knows which served file is a native module.
         "_dart2js_platform_dill": attr.label(
             doc = "Platform dill the dart2js compile builds against.",
             default = Label("@flutter_web_sdk//:web-sdk/kernel/dart2js_platform.dill"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_outline_dill": attr.label(
-            doc = "DDC outline dill staged as a debug output for the dev loop.",
-            default = Label("@flutter_web_sdk//:web-sdk/kernel/ddc_outline.dill"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_libraries_spec": attr.label(
-            doc = "Libraries spec symlinked next to the staged DDC outputs.",
-            default = Label("@flutter_web_sdk//:libraries_json"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_dart_sdk_js": attr.label(
-            doc = "Prebuilt `dart_sdk.js` staged as a debug output for the DDC dev loop.",
-            default = Label("@flutter_web_sdk//:ddc_dart_sdk_js"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_module_loader_js": attr.label(
-            doc = "Prebuilt DDC module loader staged for the dev loop; also anchors the Dart SDK root lookup.",
-            default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/ddc/ddc_module_loader.js"),
-            allow_single_file = True,
-            cfg = "exec",
-        ),
-        "_ddc_stack_trace_mapper_js": attr.label(
-            doc = "Prebuilt DDC stack-trace mapper staged as a debug output for the dev loop.",
-            default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/web/dart_stack_trace_mapper.js"),
             allow_single_file = True,
             cfg = "exec",
         ),

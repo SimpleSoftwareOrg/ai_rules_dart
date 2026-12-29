@@ -40,6 +40,7 @@ visibility(["//flutter/tests/..."])
 
 def _ios_device_transition_impl(_settings, _attr):
     return {
+        "//command_line_option:compilation_mode": "opt",
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_arm64")),
     }
 
@@ -47,6 +48,7 @@ _ios_device_transition = transition(
     implementation = _ios_device_transition_impl,
     inputs = [],
     outputs = [
+        "//command_line_option:compilation_mode",
         "//command_line_option:platforms",
     ],
 )
@@ -90,6 +92,7 @@ _simulator_fastbuild_refused_test = analysistest.make(
     config_settings = {
         "//command_line_option:compilation_mode": "fastbuild",
         "//command_line_option:platforms": str(Label("//flutter/platforms:ios_x64")),
+        str(Label("//flutter:fastbuild_mode")): "release",
         str(Label("//flutter:profile")): False,
     },
 )
@@ -1989,15 +1992,16 @@ def _dsym_tests(name):
         expect_dsym = True,
         expected_dsyms = ["bar.framework.dSYM"],
     )
+
+    # Without the three tests that build an `ios_framework`: CI's `strict` job
+    # leaves them out (#1890), and a suite that names them would bring them back.
+    # `//flutter/tests/...` has them, so the unit tests in CI run them.
     return [
         name + "_framework_dsym_off",
         name + "_framework_dsym_on_stripped",
         name + "_framework_dsym_on_unstripped",
         name + "_native_frameworks_dsym_off",
         name + "_native_frameworks_dsym_on",
-        name + "_app_dsyms",
-        name + "_xcarchive_dsyms",
-        name + "_xcarchive_adhoc_signing",
         name + "_framework_dsym_allow_non_macho_skips_dsymutil",
         name + "_native_frameworks_dsym_allow_non_macho_skips_match",
     ]

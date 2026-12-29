@@ -229,7 +229,7 @@ void main() {
   test(
     'the check of an app without tests names the app in debug mode',
     () async {
-      const check = 'bazel build -c dbg //:counter_app_application //...\n';
+      const check = 'bazel build //:counter_app_application //...\n';
       createFlutterProject(tempRoot, withTests: false);
 
       final dryOut = StringBuffer();
@@ -340,6 +340,7 @@ void main() {
         bazelRc.split('\n').where((l) => l.isNotEmpty && !l.startsWith('#')),
         <String>[
           'startup --windows_enable_symlinks',
+          'common --@rules_flutter//flutter:fastbuild_mode=debug',
           'try-import %workspace%/.bazelrc.user',
         ],
       );
@@ -1513,7 +1514,7 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         contains(
-          'bazel build -c dbg --ios_multi_cpus=sim_arm64 //:omni_app_ios',
+          'bazel build --ios_multi_cpus=sim_arm64 //:omni_app_ios',
         ),
       );
     },
@@ -1590,9 +1591,9 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_macos\n',
-          '# Release builds, only when you want one',
           'bazel build //:omni_app_macos\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_macos\n',
         ]),
       );
     },
@@ -1638,9 +1639,9 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_linux\n',
-          '# Release builds, only when you want one',
           'bazel build //:omni_app_linux\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_linux\n',
         ]),
       );
     },
@@ -1684,9 +1685,9 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_windows\n',
-          '# Release builds, only when you want one',
           'bazel build //:omni_app_windows\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_windows\n',
         ]),
       );
     },
@@ -1725,9 +1726,9 @@ register_toolchains("@flutter_toolchains//:all")
       expect(
         out.toString(),
         stringContainsInOrder(<String>[
-          'bazel build -c dbg //:omni_app_web\n',
-          '# Release builds, only when you want one',
           'bazel build //:omni_app_web\n',
+          '# Release builds, only when you want one',
+          'bazel build -c opt //:omni_app_web\n',
         ]),
       );
     },
@@ -1757,7 +1758,6 @@ register_toolchains("@flutter_toolchains//:all")
           '    name = "omni_app_application",\n'
           '    package_name = "omni_app",\n'
           '    main = "lib/main.dart",\n'
-          '    tags = ["manual"],\n'
           '    deps = [":omni_app"],\n'
           ')',
         ),
@@ -1777,7 +1777,8 @@ register_toolchains("@flutter_toolchains//:all")
           m.group(2)!: m.group(3)!.contains('    tags = ["manual"],\n'),
       };
       expect(targets, <String, bool>{
-        'omni_app_application': true,
+        // `//...` checks that it compiles, in debug.
+        'omni_app_application': false,
         // Debug: its build compiles no release code.
         'omni_app_android': false,
         'omni_app_android_release': true,

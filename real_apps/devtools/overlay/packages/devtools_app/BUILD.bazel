@@ -49,7 +49,8 @@ flutter_library(
     ],
 )
 
-# The release web app: dart2wasm with the dart2js fallback, as the default (release) build makes it.
+# The release web app with `-c opt`: dart2wasm with the dart2js fallback. A build without `-c` is a debug
+# one, which has no fallback.
 # The bundle is the directory `app_web`.
 flutter_web_app(
     name = "app",
@@ -68,8 +69,8 @@ flutter_web_app(
     deps = [":devtools_app"],
 )
 
-# The bundle: the page, the two programs, the version of pubspec.yaml, and an asset of the path
-# package perfetto_ui_compiled.
+# The release bundle: the page, the two programs, the version of pubspec.yaml, and an asset of the
+# path package perfetto_ui_compiled. `manual`: the tests run without `-c`, where the app has one program.
 genrule(
     name = "app_check",
     srcs = [":app"],
@@ -89,6 +90,7 @@ for want in '"app_name":"devtools_app"' '"version":"2.64.0-dev.0"'; do
 done
 (cd "$$dir" && find . -maxdepth 1 | sort) > $@
 """,
+    tags = ["manual"],
 )
 
 # Self-contained widget tests of devtools_app (no generated devtools_test mocks).

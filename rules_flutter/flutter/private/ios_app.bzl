@@ -14,6 +14,7 @@ load("@rules_apple//apple:resources.bzl", "apple_resource_group")
 load("@rules_swift//swift:swift.bzl", "swift_library")
 load("//flutter/private:apple_backend.bzl", "apple_backend_error", "apple_backend_message")
 load("//flutter/private:apple_bundle_version.bzl", "apple_app_version", "apple_info_plist_version")
+load("//flutter/private:apple_executable_name.bzl", "apple_executable_name")
 load("//flutter/private:apple_runner_sources.bzl", "discover_apple_runner_sources", "emit_apple_runner_objc")
 load("//flutter/private:apple_symbols.bzl", "declare_apple_app_symbols")
 load("//flutter/private:asset_catalog.bzl", "accent_color_plist", "discover_asset_catalog")
@@ -513,7 +514,7 @@ _SKIP_SIM_CODESIGN = "apple.skip_codesign_simulator_bundles"
 def _ios_rules_apple_features(kwargs):
     """Returns the `features` for the rules_apple bundle, with the debug default.
 
-    A `-c dbg` build enables rules_apple's `apple.skip_codesign_simulator_bundles`
+    A debug build enables rules_apple's `apple.skip_codesign_simulator_bundles`
     (rules_apple applies it to simulator bundles only, so device signing is
     untouched); other modes keep the caller's list. The caller's features follow
     the default, so `-apple.skip_codesign_simulator_bundles` wins, and a caller
@@ -831,7 +832,10 @@ def flutter_ios_app(
             the template's 76x76@1x iPad icon is left out of a copy of the
             icon set, as actool rejects it through rules_apple; see
             `ipad_app_icon.bzl`.
-        app_name: User-facing display name. Defaults to name.
+        app_name: User-facing display name. Defaults to name. The program inside
+            the app has this name too, or `Runner` when `codesign` would not
+            find it: with an accent, in Korean, and so on. `executable_name`
+            sets another one. A `select()` is not checked.
         minimum_os_version: Minimum iOS version. Defaults to `IOS_MINIMUM_OS_VERSION`.
         info_plist: Override conventional ios/Runner/Info.plist. The macro
             substitutes `$(PRODUCT_MODULE_NAME)` with the runner's module name
@@ -1144,6 +1148,7 @@ def flutter_ios_app_for_model(
     registrant = _ios_registrant_settings(generated_registrant, exclude_plugins)
     error = (
         meta.unsigned_error or
+        apple_executable_name("flutter_ios_app", name, meta.display_name, kwargs) or
         _ios_attribute_error(name, registrant) or
         _ios_model_error(name, apple_model, minimum_os_version, pod_linkage)
     )

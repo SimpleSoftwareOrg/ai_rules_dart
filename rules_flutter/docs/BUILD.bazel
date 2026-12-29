@@ -482,6 +482,7 @@ filegroup(
     name = "troubleshooting_sources",
     srcs = [
         "//flutter:extensions.bzl",
+        "//flutter/private:debug_guard.bzl",
         "//flutter/private:flutter_assets_tool.bzl",
         "//flutter/private:swiftpm_swift_version.bzl",
         "//flutter/private:versions.bzl",

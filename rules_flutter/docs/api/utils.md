@@ -139,7 +139,7 @@ Modular Flutter kernel info for a DartInfo target.
 | `registrant_twins` | Deprecated: always None; package:flutter now compiles once with the registrant define. |
 | `recipes` | An application's debug modules only: a postorder depset of the closure's module recipes, from which the application fixes each module up for its flavour (`flavour_module_kernels`). |
 | `recipe_id` | The id of this target's recipe in `recipes`, or None. |
-| `root_anchors` | list[File]: for a header-only module (`koutline == None`), at most one outline `File` per distinct `root.path` forwarded from its direct dependencies; empty for compiled modules (whose own `koutline` is their anchor). |
+| `root_anchors` | list[File]: one outline `File` for each output folder of the closure that is not the one of this module's own `koutline`; for a header-only module (`koutline == None`) for each folder. Empty for a compiled module whose closure lies in one folder. |
 | `transitive_source_texts` | depset[File]: the source texts of the closure's modules (`kernel_link_action`'s `texts`); empty when they hold none or carry their own. |
 | `dep_part` | struct or None: The shared part (`part` or `dep_part`) with the most sources among this library's direct dependencies built in the same configuration. None when both `//flutter:flutter_test_part` and `@rules_dart//dart:shared_test_part` are off, on Windows, for `package:test` or a `package:flutter_test` base package, or when no direct dependency has one in this configuration. Optional: read with `getattr(..., None)`. |
 

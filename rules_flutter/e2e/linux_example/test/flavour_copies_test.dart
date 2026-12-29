@@ -16,17 +16,18 @@ const _compiled = {
   'DEFINES': {'defined'},
   'FLAVOR': {
     'direct',
-    'flutter',
+    'direct_import',
+    'flutter_app_env',
     'left_out_stub',
     'locked',
     'locked_reader',
     'through_barrel',
   },
-  'VERSION': {'flutter', 'version'},
+  'VERSION': {'flutter_app_env', 'version'},
 };
 
 /// Modules each app must copy, so that an empty list of markers is no pass.
-const _uses = {'barrel', 'left_out', 'locked_user', 'plain'};
+const _uses = {'barrel', 'flutter', 'left_out', 'locked_user', 'plain'};
 
 File _file(String variable) {
   final env = Platform.environment;

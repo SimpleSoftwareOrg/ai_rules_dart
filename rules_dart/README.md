@@ -165,7 +165,7 @@ archive_override(
 )
 
 dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")
-dart.toolchain(dart_version = "3.14.4")
+dart.toolchain(dart_version = "3.14.5")
 use_repo(dart, "dart_toolchains")
 
 register_toolchains("@dart_toolchains//:all")
@@ -180,11 +180,11 @@ A `dart.toolchain(...)` request from the root module takes precedence over
 requests from dependencies (rules_dart's included), even when the root's version
 is older; with no root request, the highest requested version is selected.
 
-The SDKs this release lists are three stable lines: the current one, Dart 3.14.4 (the Dart of Flutter 3.50.4),
+The SDKs this release lists are three stable lines: the current one, Dart 3.14.5, 3.14.4 (the Dart of Flutter 3.50.4),
 3.14.3 (the Dart of Flutter 3.50.3), 3.14.2, 3.14.1 and 3.14.0 (the Dart of Flutter 3.50.1), the previous one, Dart
 3.13.7 (the Dart of Flutter 3.47.9) and 3.13.5 (the Dart of Flutter 3.47.7), selected with
 `dart.toolchain(dart_version = "3.13.7")`, and Dart 3.12.2 (the Dart of Flutter 3.44.8), selected with
-`dart.toolchain(dart_version = "3.12.2")`. A workspace that names no version gets 3.14.4: Dart 3.11.0 to 3.13.7
+`dart.toolchain(dart_version = "3.12.2")`. A workspace that names no version gets 3.14.5: Dart 3.11.0 to 3.13.7
 miscompile an AOT loop that reads through a null test (dart-lang/sdk#63413, fixed in 3.14.0). Every rule works on each of them. On 3.12 and 3.13
 `dart_format` runs the SDK's own `dart format`, since the formatter built into
 the rules is 3.14's; on 3.14 it formats in process, as 3.14's `dart format` does.
@@ -926,10 +926,11 @@ Add directives as comments in a `BUILD.bazel` file to control generation:
   `flutter: sdk: flutter` under `dependencies:`, excludes `l10n.yaml` generated
   outputs, and skips `integration_test/` with a notice naming
   `flutter_integration_test`. `off` or `false` switches it off again below.
-  A new `flutter_application` is tagged `manual`, because a build of it without
-  `-c dbg` compiles the whole app for release: `bazel test //...` passes over
-  it, so build the app by name where you want that check. The tags of a target
-  that is already there never change.
+  A new `flutter_application` is tagged `manual`, because a build of the app
+  takes time, and with `-c opt` compiles all of it for release:
+  `bazel test //...` passes over it, so build the app by name where you want
+  that check.
+  The tags of a target that is already there never change.
 
 - **`# gazelle:dart_test_kind dart_test`** — overrides the test rule kind in
   a directory and below (`flutter_test`, `dart_test`, or empty to restore the
@@ -1231,7 +1232,8 @@ Each setting, and what it saves:
   `DartAnalyzerSummary`, `DartAnalyzerSummaryBig`, `DartAnalyze`,
   `DartAnalyzeBig`, `DartFormat`, and `DartFix` so switching between
   `-c fastbuild`, `-c dbg` and `-c opt` with a disk or remote cache reuses
-  cached modules, links, import checks, summaries, and analyses; left opt-in
+  cached modules, links, import checks, summaries, and analyses (Bazel still
+  configures everything again when the mode changes); left opt-in
   because mapped workers run sandboxed and add ~5% on a clean single-mode
   build, and the flag is experimental in Bazel 9.
 - `--worker_max_instances=DartKernel=2` runs two module-compiler workers per
@@ -1745,6 +1747,10 @@ Both run as persistent workers that keep state between requests:
   than without groups. Files that import each other in a circle stay together,
   and the worker keeps their code for the next edit: the fewer files are in such
   circles, the less memory the library needs.
+  A file that names a `part` file of a dependency's library (by an import, say)
+  is compiled first, with all that it imports. Where that reaches a file that
+  exports the whole library, much less memory is saved: list the part instead,
+  or import it only from a file that reaches little.
   `--worker_extra_flag=DartKernel=--group-from-mb=N` sets another size and `0`
   turns it off; a library of 2,048 files or more needs the same flag for
   `DartKernelBig`.

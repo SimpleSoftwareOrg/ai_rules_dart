@@ -14,6 +14,9 @@ plain Dart libraries below an application, and below a `flutter_library`:
 - the `flutter_library` over the Dart libraries carries the plugin on its own
   `FlutterInfo`, and does not count it near.
 
+The application is tested as a plain build makes it, a debug one that compiles
+modules, and as a release, which compiles its whole program.
+
 And an application that depends on the plugin as a merged pub cycle's member
 names it: the member's target declares its member's plugin as its own.
 """
@@ -94,13 +97,20 @@ def _library_impl(ctx):
     )
     return analysistest.end(env)
 
-_app_test = analysistest.make(
-    _app_impl,
-    attrs = {"direct": attr.bool(doc = "Whether the application names the plugin.")},
-)
+_RELEASE = {str(Label("//flutter:fastbuild_mode")): "release"}
+_ANDROID = {"//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64"))}
+_APP_ATTRS = {"direct": attr.bool(doc = "Whether the application names the plugin.")}
+
+_app_test = analysistest.make(_app_impl, attrs = _APP_ATTRS)
+_app_release_test = analysistest.make(_app_impl, attrs = _APP_ATTRS, config_settings = _RELEASE)
 _android_registrant_test = analysistest.make(
     _android_registrant_impl,
-    config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:android_arm64"))},
+    config_settings = _ANDROID,
+    extra_target_under_test_aspects = [aot_kernel_inspect_aspect],
+)
+_android_registrant_release_test = analysistest.make(
+    _android_registrant_impl,
+    config_settings = _RELEASE | _ANDROID,
     extra_target_under_test_aspects = [aot_kernel_inspect_aspect],
 )
 _library_test = analysistest.make(_library_impl)
@@ -130,27 +140,29 @@ def plugin_hop_test_suite(name):
             deps = [dep],
         )
     tests = []
-    for case, (_, direct) in cases.items():
-        _app_test(
-            name = name + "_app_" + case,
-            target_under_test = ":_plugin_hop_app_" + case,
-            direct = direct,
+    for mode, app_test, android_registrant_test in [
+        ("", _app_test, _android_registrant_test),
+        ("_release", _app_release_test, _android_registrant_release_test),
+    ]:
+        for case, (_, direct) in cases.items():
+            app_test(
+                name = name + "_app_" + case + mode,
+                target_under_test = ":_plugin_hop_app_" + case,
+                direct = direct,
+                target_compatible_with = HOST_COMPATIBLE,
+            )
+            tests.append(":" + name + "_app_" + case + mode)
+        android_registrant_test(
+            name = name + "_android_registrant" + mode,
+            target_under_test = ":_plugin_hop_app_two",
             target_compatible_with = HOST_COMPATIBLE,
         )
-        tests.append(":" + name + "_app_" + case)
-    _android_registrant_test(
-        name = name + "_android_registrant",
-        target_under_test = ":_plugin_hop_app_two",
-        target_compatible_with = HOST_COMPATIBLE,
-    )
+        tests.append(":" + name + "_android_registrant" + mode)
     _library_test(
         name = name + "_library",
         target_under_test = "//flutter/tests/plugin_hop_fixture/library",
     )
     native.test_suite(
         name = name,
-        tests = tests + [
-            ":" + name + "_android_registrant",
-            ":" + name + "_library",
-        ],
+        tests = tests + [":" + name + "_library"],
     )

@@ -1,0 +1,564 @@
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_dart//dart:defs.bzl", "dart_library", "dart_package_member", "dart_source_set")
+load("//flutter:defs.bzl", "flutter_library")
+load(":rebuilt.bzl", "over_rebuilt", "split_library")
+load(":stands_for.bzl", "stands_for", "written_from")
+
+package(
+    default_testonly = True,
+    default_visibility = ["//flutter/tests:__pkg__"],
+)
+
+exports_files(["main.dart"])
+
+# Each library has one attribute that is a `select()` on the platform (`module_branches_test.bzl`).
+
+dart_library(
+    name = "srcs",
+    package_name = "branches",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "deps",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    tags = ["manual"],
+    deps = select({
+        "@platforms//os:android": ["//flutter/tests/module_branches_fixture/android:impl"],
+        "//conditions:default": ["//flutter/tests/module_branches_fixture/host:impl"],
+    }),
+)
+
+# The branch differs two libraries below, and the order of the two names with it.
+dart_library(
+    name = "two_below",
+    package_name = "two_below",
+    srcs = [],
+    tags = ["manual"],
+    deps = select({
+        "@platforms//os:android": [":far_below"],
+        "//conditions:default": [":generated_alike"],
+    }) + select({
+        "@platforms//os:android": [":generated_alike"],
+        "//conditions:default": [":far_below"],
+    }),
+)
+
+# The same names in another order: the same library.
+dart_library(
+    name = "order",
+    package_name = "order",
+    srcs = select({
+        "@platforms//os:android": ["lib/common.dart"],
+        "//conditions:default": ["lib/extra.dart"],
+    }) + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": ["lib/common.dart"],
+    }),
+    tags = ["manual"],
+    deps = select({
+        "@platforms//os:android": ["//flutter/tests/module_branches_fixture/android:impl"],
+        "//conditions:default": [":generated_alike"],
+    }) + select({
+        "@platforms//os:android": [":generated_alike"],
+        "//conditions:default": ["//flutter/tests/module_branches_fixture/android:impl"],
+    }),
+)
+
+alias(
+    name = "impl",
+    actual = select({
+        "@platforms//os:android": "//flutter/tests/module_branches_fixture/android:impl",
+        "//conditions:default": "//flutter/tests/module_branches_fixture/host:impl",
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "through_alias",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    tags = ["manual"],
+    deps = [":impl"],
+)
+
+stands_for(
+    name = "library",
+    library = ":deps",
+    tags = ["manual"],
+)
+
+# A part is always in `deps` too, and is followed there.
+flutter_library(
+    name = "part",
+    package_name = "part",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+flutter_library(
+    name = "package_part",
+    package_name = "part",
+    srcs = [],
+    package_part = ":part",
+    tags = ["manual"],
+    deps = [":part"],
+)
+
+dart_library(
+    name = "far_below",
+    package_name = "far_below",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":deps"],
+)
+
+dart_library(
+    name = "package_name",
+    package_name = select({
+        "@platforms//os:android": "for_android",
+        "//conditions:default": "for_others",
+    }),
+    srcs = ["lib/common.dart"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "language_version",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    language_version = select({
+        "@platforms//os:android": "3.10",
+        "//conditions:default": "3.11",
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "env_keys",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    env_keys = select({
+        "@platforms//os:android": ["ON_ANDROID"],
+        "//conditions:default": ["ELSEWHERE"],
+    }),
+    tags = ["manual"],
+)
+
+dart_package_member(
+    name = "member",
+    package_name = "branches",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "members",
+    members = [":member"],
+    tags = ["manual"],
+)
+
+dart_source_set(
+    name = "folder",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "source_set",
+    package_name = "branches",
+    srcs_dir = ":folder",
+    tags = ["manual"],
+)
+
+# No compile reads these two.
+dart_library(
+    name = "resources",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    data = select({
+        "@platforms//os:android": ["android.txt"],
+        "//conditions:default": [],
+    }),
+    resources = select({
+        "@platforms//os:android": ["lib/android.txt"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+# One name, another content.
+write_file(
+    name = "content",
+    out = "lib/content.dart",
+    content = select({
+        "@platforms//os:android": ["const content = 'android';"],
+        "//conditions:default": ["const content = 'host';"],
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "generated",
+    package_name = "branches",
+    srcs = [":content"],
+    tags = ["manual"],
+)
+
+genrule(
+    name = "cpu",
+    outs = ["lib/cpu.dart"],
+    cmd = "echo \"const cpu = '$(TARGET_CPU)';\" > $@",
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "make_variable",
+    package_name = "branches",
+    srcs = ["lib/cpu.dart"],
+    tags = ["manual"],
+)
+
+# Generated the same way for every platform.
+write_file(
+    name = "same_content",
+    out = "lib/same.dart",
+    content = ["const same = true;"],
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "generated_alike",
+    package_name = "branches",
+    srcs = ["lib/same.dart"],
+    tags = ["manual"],
+)
+
+config_setting(
+    name = "dbg",
+    values = {"compilation_mode": "dbg"},
+)
+
+dart_library(
+    name = "mode",
+    package_name = "branches",
+    srcs = ["lib/common.dart"] + select({
+        ":dbg": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+)
+
+# Without the setting these two fail the app of the shared modules with a message of Bazel's own.
+dart_library(
+    name = "no_default",
+    package_name = "branches",
+    srcs = [],
+    tags = ["manual"],
+    deps = select({
+        "@platforms//os:android": ["//flutter/tests/module_branches_fixture/android:impl"],
+    }),
+)
+
+dart_library(
+    name = "android_only",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:android"],
+)
+
+# `rebuilt_X` is a library that a user's transition builds otherwise, `over_X` one over it.
+over_rebuilt(
+    name = "opt",
+    library = ":generated_alike",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_deps",
+    library = ":far_below",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_language_version",
+    library = ":language_version",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "opt_twice",
+    library = ":twice",
+    mode = "opt",
+)
+
+over_rebuilt(
+    name = "fastbuild",
+    library = ":generated_alike",
+    mode = "fastbuild",
+)
+
+over_rebuilt(
+    name = "release",
+    fastbuild_mode = "release",
+    library = ":generated_alike",
+)
+
+over_rebuilt(
+    name = "android",
+    library = ":far_below",
+    platform = "//flutter/platforms:android_arm64",
+)
+
+over_rebuilt(
+    name = "android_alike",
+    library = ":generated_alike",
+    platform = "//flutter/platforms:android_arm64",
+)
+
+# One generated source of two platforms: with `opt` around it, two files on one edge and one on the other.
+dart_library(
+    name = "twice",
+    package_name = "twice",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":generated_alike",
+        ":over_android_alike",
+    ],
+)
+
+# One label for two platforms, each of which is the same library on both edges.
+split_library(
+    name = "split",
+    tags = ["manual"],
+    deps = [":far_below"],
+)
+
+# The `select()` is above the transition, or beside it.
+dart_library(
+    name = "srcs_over_opt",
+    package_name = "branches",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+    deps = [":over_opt"],
+)
+
+dart_library(
+    name = "beside_opt",
+    package_name = "beside",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":deps",
+        ":over_opt",
+    ],
+)
+
+dart_library(
+    name = "generated_beside_opt",
+    package_name = "beside",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":generated",
+        ":over_opt",
+    ],
+)
+
+# A generator reads the library with the `select()`. The app has that library only in `reads_first` and `reads_last`.
+[
+    (
+        written_from(
+            name = "written_%s" % name,
+            out = "lib/written_%s.dart" % name,
+            tags = ["manual"],
+            deps = [library],
+        ),
+        dart_library(
+            name = "reads_%s" % name,
+            package_name = "reads",
+            srcs = ["lib/written_%s.dart" % name],
+            tags = ["manual"],
+        ),
+    )
+    for name, library in {
+        "far_below": ":far_below",
+        "opt": ":over_opt",
+        "opt_deps": ":over_opt_deps",
+        "srcs": ":srcs",
+    }.items()
+]
+
+dart_library(
+    name = "reads_first",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":reads_srcs",
+        ":srcs",
+    ],
+)
+
+dart_library(
+    name = "reads_last",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":srcs"] + [":reads_srcs"],
+)
+
+# One library over `rebuilt_opt_deps`, for the app's platform and for another, with one mark on `deps`.
+over_rebuilt(
+    name = "linux",
+    library = ":over_opt_deps",
+    platform = "//flutter/platforms:linux_x64",
+)
+
+dart_library(
+    name = "linux_last",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":over_opt_deps",
+        ":rebuilt_linux",
+    ],
+)
+
+dart_library(
+    name = "linux_first",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":rebuilt_linux"] + [":over_opt_deps"],
+)
+
+# A rule of the user reads the library with the `select()`, and hands on another one.
+stands_for(
+    name = "read_only",
+    library = ":generated_alike",
+    tags = ["manual"],
+    deps = [":srcs"],
+)
+
+# Two names for one library.
+dart_library(
+    name = "other_name",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = select({
+        "@platforms//os:android": [":rebuilt_opt"],
+        "//conditions:default": [":generated_alike"],
+    }),
+)
+
+alias(
+    name = "source_set_again",
+    actual = ":source_set",
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "named_twice",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [
+        ":source_set",
+        ":source_set_again",
+    ],
+)
+
+dart_library(
+    name = "env_keys_order",
+    package_name = "branches",
+    srcs = ["lib/common.dart"],
+    env_keys = select({
+        "@platforms//os:android": ["ONE"],
+        "//conditions:default": ["TWO"],
+    }) + select({
+        "@platforms//os:android": ["TWO"],
+        "//conditions:default": ["ONE"],
+    }),
+    tags = ["manual"],
+)
+
+# The compile reads only the files of a library in `srcs`, not its `deps`. The walk comes there for the other source.
+dart_library(
+    name = "library_in_srcs",
+    package_name = "above",
+    srcs = [
+        ":content",
+        ":deps",
+    ],
+    tags = ["manual"],
+)
+
+# A `select()` decides which of two libraries has the file.
+dart_library(
+    name = "moved_from",
+    package_name = "branches",
+    srcs = ["lib/common.dart"] + select({
+        "@platforms//os:android": ["lib/extra.dart"],
+        "//conditions:default": [],
+    }),
+    tags = ["manual"],
+    deps = [":moved_to"],
+)
+
+dart_library(
+    name = "moved_to",
+    package_name = "branches",
+    srcs = select({
+        "@platforms//os:android": [],
+        "//conditions:default": ["lib/extra.dart"],
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "moved_file",
+    package_name = "above",
+    srcs = [],
+    tags = ["manual"],
+    deps = [":moved_from"],
+)
+
+# The same file on both platforms, in another place.
+dart_source_set(
+    name = "place",
+    srcs = ["lib/common.dart"],
+    replace_prefixes = select({
+        "@platforms//os:android": {"lib/common.dart": "lib/for_android.dart"},
+        "//conditions:default": {"lib/common.dart": "lib/for_others.dart"},
+    }),
+    tags = ["manual"],
+)
+
+dart_library(
+    name = "source_set_place",
+    package_name = "branches",
+    srcs_dir = ":place",
+    tags = ["manual"],
+)

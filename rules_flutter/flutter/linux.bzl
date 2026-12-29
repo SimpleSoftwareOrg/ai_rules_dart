@@ -58,7 +58,7 @@ Run the compiled app directly on a Linux host with:
 Use `args = [...]` on the target for default CLI arguments, or `flutter_dev` for hot reload.
 
 Cross-compilation (debug only): build from macOS for Linux x64 with:
-    bazel build //target -c dbg --platforms=@rules_flutter//flutter/platforms:linux_x64
+    bazel build //target --platforms=@rules_flutter//flutter/platforms:linux_x64
 """
 
 load("//flutter/private:desktop_beta.bzl", "desktop_analysis_error")

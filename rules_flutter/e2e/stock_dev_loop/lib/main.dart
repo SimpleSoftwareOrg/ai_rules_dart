@@ -96,6 +96,10 @@ class _MyHomePageState extends State<MyHomePage> {
                 key: const ValueKey<String>('count'),
                 style: Theme.of(context).textTheme.headlineMedium),
             Text('temp: $_tempDir'),
+            Text(
+              'main=$appFlavor/$appBuildName/$appBuildNumber app=${appEnv()} lib=${libEnv()}',
+              key: const ValueKey<String>('env'),
+            ),
             // What a script types into and reads back (ext.rules_flutter.enterText, getText).
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),

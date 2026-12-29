@@ -116,7 +116,8 @@ def _make(compilation_mode, fastbuild_mode = ""):
         },
     )
 
-_plain_test = _make("fastbuild", "debug")
+# No setting: what a user has who names nothing.
+_plain_test = _make("fastbuild")
 _dbg_test = _make("dbg")
 _opt_test = _make("opt", "debug")
 _plain_release_test = _make("fastbuild", "release")
@@ -131,7 +132,7 @@ _iphone_test = analysistest.make(
     expect_failure = True,
     config_settings = {
         _COMPILATION_MODE: "fastbuild",
-        _FASTBUILD_MODE: "debug",
+        _FASTBUILD_MODE: "",
         _PLATFORMS: str(Label("//flutter/platforms:ios_arm64")),
     },
 )
@@ -153,7 +154,7 @@ _simulator_plain_test = analysistest.make(
     _analyses_test_impl,
     config_settings = {
         _COMPILATION_MODE: "fastbuild",
-        _FASTBUILD_MODE: "debug",
+        _FASTBUILD_MODE: "",
         _PLATFORMS: str(Label("//flutter/platforms:ios_x64")),
     },
 )

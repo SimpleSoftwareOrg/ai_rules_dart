@@ -4515,13 +4515,15 @@ void uPrint() {
     /// returns the state of each of the worker's requests, and leaves in
     /// [passes] how often each compiled and in [facts] what it says of itself. [options]
     /// gives the request's other
-    /// options, for each compile anew.
+    /// options, for each compile anew, and [coldFlags] the flags of those from
+    /// scratch.
     Future<List<String>> compareEdits(
       List<void Function()> edits, {
       List<String> deps = const [],
       List<String> digestDeps = const [],
       List<String> Function() options = _noOptions,
       List<String> flags = const ['--keep-module-min-sources=1'],
+      List<String> coldFlags = const [],
       int Function() shards = _shards,
     }) async {
       final _Worker worker = await _Worker.start(
@@ -4551,7 +4553,7 @@ void uPrint() {
           final directory = Directory('${_ws.path}/$out');
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
-        final ProcessResult cold = _run(request('cold'));
+        final ProcessResult cold = _run([...coldFlags, ...request('cold')]);
         final ({int exitCode, String output}) kept = await worker.request(
           request('kept'),
         );
@@ -5157,6 +5159,180 @@ int pong(int n, [List<int>? seen]) {
           );
           expect([for (final e in grouped) e.groups], groups, reason: '$keep');
         }
+      });
+
+      group('and first what is a part of a library of a dependency, or '
+          'names one', () {
+        setUp(() {
+          _write('kpart/lib/whole.dart', '''
+part 'whole_p.dart';
+
+int whole() => piece();
+''');
+          _write('kpart/lib/whole_p.dart', '''
+part of 'whole.dart';
+
+int piece() => 7;
+''');
+          _compile(_digestArgs('kpart'));
+          _write('kseq/lib/whole_user.dart', '''
+import 'package:kpart/whole.dart';
+
+int user() => whole();
+''');
+        });
+
+        List<String> listsPart() => const [
+          '--source',
+          'package:kpart/whole_p.dart',
+          '--input-source',
+          'kpart/lib/whole_p.dart',
+        ];
+        const keepsNone = [fresh, '--keep-edited-min-sources=0'];
+        // The rest goes in groups, each compiled once.
+        void inGroups() {
+          expect(facts('first'), hasLength(1));
+          expect(facts('passes'), ['2']);
+          expect(grouped, hasLength(1));
+          expect(grouped.single.groups, greaterThan(1));
+          expect(grouped.single.whole, isNull);
+        }
+
+        test('which the module leaves out', () async {
+          await compareEdits(
+            const [],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...flags, ...keepsNone],
+          );
+          inGroups();
+          expect(
+            _text('kept/kseq.excluded'),
+            contains('kpart/lib/whole_p.dart\t'),
+          );
+        });
+
+        for (final (directive, lists) in const [
+          ('import', true),
+          ('import', false),
+          ('part', false),
+        ]) {
+          test('with each library that has it as $directive, '
+              '${lists ? 'a source' : 'no source'}', () async {
+            _write(
+              'kseq/lib/piece_user.dart',
+              "$directive 'package:kpart/whole_p.dart';\n"
+                  'int user() => piece();\n',
+            );
+            await compareEdits(
+              const [],
+              deps: ['kpart'],
+              options: lists ? listsPart : _noOptions,
+              flags: [...flags, ...keepsNone],
+            );
+            inGroups();
+            expect(
+              _text('kept/kseq.excluded'),
+              allOf(
+                contains('package:kseq/piece_user.dart\t'),
+                lists || directive == 'part'
+                    ? contains('kpart/lib/whole_p.dart\t')
+                    : isNot(contains('kpart/lib/whole_p.dart\t')),
+              ),
+            );
+          });
+        }
+
+        test(
+          'and writes the same when a library names a missing file too',
+          () async {
+            _write(
+              'kseq/lib/piece_user.dart',
+              "import 'package:kpart/whole_p.dart';\n"
+                  "import 'missing.dart';\nint user() => nothing();\n",
+            );
+            await compareEdits(
+              const [],
+              deps: ['kpart'],
+              options: listsPart,
+              flags: [...flags, ...keepsNone],
+            );
+          },
+        );
+
+        // Each fault is in a library that is compiled first, as one that names the
+        // part imports it, and in others. All are told, in the order of a compile
+        // at once.
+        for (final (what, directive, code) in const [
+          ('an error', '', 'nothing()'),
+          ('a refused import', "import 'package:kfar/far.dart';\n", 'far()'),
+        ]) {
+          test('and at once after $what', () async {
+            _write('kfar/lib/far.dart', 'int far() => 1;\n');
+            _compile(_digestArgs('kfar'));
+            _write(
+              'kseq/lib/b_user.dart',
+              "import 'package:kpart/whole_p.dart';\n"
+                  "import 'd_below.dart';\n$directive"
+                  'int user() => piece() + $code;\n',
+            );
+            for (final name in ['a_other', 'c_other', 'd_below']) {
+              _write(
+                'kseq/lib/$name.dart',
+                '${directive}int $name() => $code;\n',
+              );
+            }
+            await compareEdits(
+              const [],
+              deps: ['kpart', 'kfar'],
+              options: () => [
+                ...listsPart(),
+                '--check-imports',
+                ...['--own-package', 'kseq'],
+                ...['--direct-package', 'kpart'],
+              ],
+              flags: [...flags, ...keepsNone],
+            );
+          });
+        }
+
+        test('in the order of a compile at once', () async {
+          for (final (name, other) in [('a', 'b'), ('b', 'c'), ('c', 'a')]) {
+            _write(
+              'kseq/lib/${name}_user.dart',
+              "import 'package:kpart/whole_p.dart';\n"
+                  "import '${other}_user.dart' as other;\n"
+                  'int user(int n) => n > 0 ? other.user(n - 1) : piece();\n',
+            );
+          }
+          await compareEdits(
+            const [],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...flags, ...keepsNone],
+          );
+          inGroups();
+        });
+
+        test('so that a kept module over the limit or below it is what a '
+            'compile from scratch with the same flags writes', () async {
+          const limit = ['--group-from-mb=0.004', '--group-kb=0'];
+          final much = '// ${'much ' * 1000}\n';
+          final List<String> states = await compareEdits(
+            [
+              () => _edit('kseq/lib/base.dart', 'size * 2', 'size * 3'),
+              () => _edit('kseq/lib/mid.dart', '= 3', '= 3 $much'),
+              () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 4'),
+              () => _edit('kseq/lib/mid.dart', much, ''),
+              () => _edit('kseq/lib/base.dart', 'size * 4', 'size * 5'),
+            ],
+            deps: ['kpart'],
+            options: listsPart,
+            flags: [...limit, '--keep-module-min-sources=1'],
+            coldFlags: limit,
+          );
+          expect(states.skip(1), everyElement('module-kept'));
+        });
       });
 
       test('but not with --group-from-mb=0', () async {
@@ -7652,7 +7828,13 @@ base class User with Sized {}
     ];
 
     /// The request for `kedit` into [out], against `out`'s `kdep`.
-    List<String> request(String out, Iterable<String> files, {bool? flag}) {
+    /// [records] asks for what the compile read of the environment.
+    List<String> request(
+      String out,
+      Iterable<String> files, {
+      bool? flag,
+      bool records = false,
+    }) {
       final List<String> sorted = files.toList()..sort();
       return [
         ..._common('$out/kedit.package_config.json', ['kedit', 'kdep']),
@@ -7670,12 +7852,14 @@ base class User with Sized {}
           '--input-source',
           file,
         ],
-        for (final (String option, String suffix) in const [
+        for (final (String option, String suffix) in [
           ('--output', 'kmod'),
           ('--output-outline', 'koutline'),
           ('--excluded-output', 'excluded'),
           ('--unused-inputs-list', 'unused'),
           ('--output-library-digests', 'klib'),
+          ('--output-texts', 'texts'),
+          if (records) ('--output-env-record', 'env'),
         ]) ...[option, '$out/kedit.$suffix'],
         '--name-shards',
         // The rules double it: a number that a few files change.
@@ -7796,16 +7980,19 @@ base class User with Sized {}
     Future<void> compareSeries(
       int seed, {
       bool inGroups = false,
+      bool shares = true,
       int inputsEvery = 0,
       bool savesLate = false,
     }) async {
       final random = Random(seed);
       var late = 0;
+      var inLast = 0;
       final int steps = setting('RDF_EDIT_STEPS', 16);
       final series = EditSeries(
         seed,
         setting('RDF_EDIT_LIBS', 60),
         inputsEvery: inputsEvery,
+        shares: shares,
       );
       final _Worker worker = await _Worker.start(
         flags: [
@@ -7826,9 +8013,14 @@ base class User with Sized {}
       var dependency = '';
       var wasNew = false;
       final done = <String>[];
+      // The kinds of the edits before each request for `kedit`, or null for one
+      // that nothing is compared of.
+      final edits = <Set<String>?>[];
       for (var i = 0; i <= steps; i++) {
         done.add(i == 0 ? 'first' : series.step());
         final why = 'seed $seed, step $i of: ${done.join(', ')}';
+        // Such a file goes first or last, with all that import it.
+        if (series.shared.isNotEmpty || series.importsPart) inLast++;
         final released = series.newDependency != wasNew;
         wasNew = series.newDependency;
         if ('${series.dependency()}' != dependency) {
@@ -7873,9 +8065,14 @@ base class User with Sized {}
           if (directory.existsSync()) directory.deleteSync(recursive: true);
         }
         final List<String> listed = [...files.keys, ...series.shared];
-        Map<String, Uint8List> sent() => savesLate
-            ? _sent([...listed, 'out/kdep.koutline', 'out/kdep.klib'])
-            : const {};
+        // As Bazel sends them with each request.
+        Map<String, Uint8List> sent() =>
+            _sent([...listed, 'out/kdep.koutline', 'out/kdep.klib']);
+        // With a record the unused inputs are told of more modules.
+        List<String> into(String out) => versioned(
+          request(out, listed, flag: series.flag, records: inputsEvery > 0),
+          versions,
+        );
         if (savesLate && i > 0) {
           // The worker compiles the step first with some files saved after
           // Bazel looked, which are then put back or stay as they are.
@@ -7923,10 +8120,8 @@ base class User with Sized {}
               );
             }
           }
-          await worker.request(
-            versioned(request('kept', listed, flag: series.flag), versions),
-            inputs: before,
-          );
+          edits.add(null);
+          await worker.request(into('kept'), inputs: before);
           Directory('${_ws.path}/kept').deleteSync(recursive: true);
           late++;
           if (!stays) {
@@ -7936,23 +8131,32 @@ base class User with Sized {}
             );
           }
         }
-        final ProcessResult cold = _run(
-          versioned(request('cold', listed, flag: series.flag), versions),
-        );
+        final ProcessResult cold = _run(into('cold'));
         final ({int exitCode, String output}) kept = await worker.request(
-          versioned(request('kept', listed, flag: series.flag), versions),
+          into('kept'),
           inputs: sent(),
         );
+        edits.add({...series.kinds});
         expect(
           cold.exitCode,
           series.broken ? isNot(0) : 0,
           reason: '$why\n${cold.stderr}',
         );
         expect(kept.exitCode, cold.exitCode, reason: '$why\n${kept.output}');
+        expect(
+          const LineSplitter().convert(kept.output),
+          const LineSplitter().convert('${cold.stdout}${cold.stderr}'),
+          reason: '$why: what it says',
+        );
         if (cold.exitCode != 0) {
           expect(kept.output, contains('nope'), reason: why);
           continue;
         }
+        expect(
+          _sameBytes(_read('kept/kedit.texts'), _read('cold/kedit.texts')),
+          isTrue,
+          reason: '$why: kedit.texts',
+        );
         for (final tree in ['kedit.kmod', 'kedit.koutline', 'kedit.klib']) {
           expect(
             _sameTree('cold/$tree', 'kept/$tree'),
@@ -7960,7 +8164,11 @@ base class User with Sized {}
             reason: '$why: $tree',
           );
         }
-        for (final file in ['kedit.unused', 'kedit.excluded']) {
+        for (final file in [
+          'kedit.unused',
+          'kedit.excluded',
+          if (inputsEvery > 0) 'kedit.env',
+        ]) {
           expect(
             _text('kept/$file'),
             _text('cold/$file'),
@@ -7975,6 +8183,19 @@ base class User with Sized {}
         'edits seed=$seed steps=$steps compared, from a kept state: '
         '${all.where((state) => state == 'module-kept').length}',
       );
+      expect(all, hasLength(edits.length));
+      final came = <String, int>{};
+      final met = <String, int>{};
+      for (final (int i, Set<String>? kinds) in edits.indexed) {
+        for (final String kind in kinds ?? const {}) {
+          came[kind] = (came[kind] ?? 0) + 1;
+          met[kind] = (met[kind] ?? 0) + (all[i] == 'module-kept' ? 1 : 0);
+        }
+      }
+      stderr.writeln(
+        'steps from a kept state, of each kind: '
+        '${[for (final String kind in came.keys.toList()..sort()) '$kind ${met[kind]}/${came[kind]}'].join(', ')}',
+      );
       if (savesLate) {
         final int seen = RegExp(r' late=\d+ ').allMatches(worker.log).length;
         stderr.writeln('saved late: $late, noticed: $seen');
@@ -7988,7 +8209,8 @@ base class User with Sized {}
             .allMatches(worker.log)
             .length;
         stderr.writeln('in groups: $started, then whole: $whole');
-        expect(started - whole, greaterThan(steps ~/ 2));
+        expect(' groups='.allMatches(worker.log).length, steps + 1);
+        expect(started - whole, greaterThan((steps - inLast) ~/ 2));
       } else {
         expect(all, contains('module-kept'));
       }
@@ -8011,10 +8233,6 @@ base class User with Sized {}
         () => compareSeries(seed),
       );
       test(
-        'and one that compiles the package in groups each time, seed $seed',
-        () => compareSeries(seed, inGroups: true),
-      );
-      test(
         'and one whose other inputs change every third time, seed $seed',
         () => compareSeries(seed, inputsEvery: 3),
       );
@@ -8023,6 +8241,35 @@ base class User with Sized {}
         () => compareSeries(seed, inputsEvery: 3, savesLate: true),
       );
     }
+    for (final seed in only > 0 ? [only] : const [1, 4]) {
+      test(
+        'and one that compiles the package in groups each time, seed $seed',
+        () => compareSeries(seed, inGroups: true, shares: false),
+      );
+    }
+    // Lists a part of a library of its dependency, which a library imports.
+    const sharing = 571;
+    for (final seed in only > 0 ? [only] : const [sharing]) {
+      test(
+        'and one in groups that shares files with its dependency, seed $seed',
+        () => compareSeries(seed, inGroups: true),
+      );
+    }
+    test(
+      'and seed $sharing lists the part of a dependency, and imports it',
+      () {
+        final series = EditSeries(sharing, 60);
+        final reached = <String>{};
+        for (var i = 0; i < 16; i++) {
+          series.step();
+          if (series.broken) continue;
+          if (series.sharesPart) reached.add('listed');
+          if (series.importsPart) reached.add('imported');
+          if (series.sharesPart && series.importsPart) reached.add('both');
+        }
+        expect(reached, {'listed', 'imported', 'both'});
+      },
+    );
   });
 
   group('a module of many kernels', () {
@@ -14558,6 +14805,117 @@ String userGreeting() => coreGreeting();
       );
     });
 
+    test('reads only a declared module where two output folders have the same short name', () async {
+      // The same module of two builds: `k8-fastbuild` holds the older one.
+      for (final (config, text) in [
+        ('k8-fastbuild', 'old'),
+        ('k8-dbg', 'new'),
+      ]) {
+        _write('core/lib/core.dart', "const coreText = '$text';\n");
+        final out = 'bazel-out/$config/bin/pkg/core';
+        _compile([
+          ..._common('$out.package_config.json', ['core']),
+          '--source', 'package:core/core.dart',
+          '--input-source', 'core/lib/core.dart',
+          '--output', '$out.kmod',
+          '--output-outline', '$out.koutline',
+          '--excluded-output', '$out.excluded', //
+        ]);
+      }
+      _write(
+        'user/lib/user.dart',
+        "import 'package:core/core.dart';\n"
+            "const userText = 'is \$coreText';\n"
+            'String text() => userText;\n',
+      );
+      const out = 'bazel-out/k8-dbg/bin/pkg/user';
+      _write(
+        '$out.closure',
+        '--record\ncore|core|\n--input-kmod\n=|bin|pkg/core.koutline\n',
+      );
+      List<String> args(List<String> roots) => [
+        ..._common('$out.package_config.json', ['user']),
+        '--closure-file', '$out.closure',
+        for (final root in roots) ...['--closure-root', 'bazel-out/$root/bin'],
+        '--source', 'package:user/user.dart',
+        '--input-source', 'user/lib/user.dart',
+        '--own-source-file', 'user/lib/user.dart',
+        '--output', '$out.kmod',
+        '--output-outline', '$out.koutline',
+        '--excluded-output', '$out.excluded', //
+      ];
+      Uint8List digest(String path) => ascii.encode(
+        sha256Of(File('${_ws.path}/$path').readAsBytesSync())
+            .map((b) => b.toRadixString(16).padLeft(2, '0'))
+            .join(),
+      );
+      Map<String, Uint8List> declared(List<String> configs) => {
+        for (final path in [
+          'user/lib/user.dart',
+          '$out.closure',
+          for (final config in configs)
+            for (final file in ['index.json', 'outline.dill'])
+              'bazel-out/$config/bin/pkg/core.koutline/$file',
+        ])
+          path: digest(path),
+      };
+      const both = ['k8-fastbuild', 'k8-dbg'];
+      final _Worker worker = await _Worker.start();
+      Future<({int exitCode, String output})> ask(
+        List<String> roots,
+        List<String> configs,
+      ) => worker.request(args(roots), inputs: declared(configs));
+
+      final ({int exitCode, String output}) one = await ask(both, ['k8-dbg']);
+      expect(one.exitCode, 0, reason: one.output);
+      final kernel = String.fromCharCodes([
+        for (final List<int> bytes in _tree('$out.kmod').values) ...bytes,
+      ]);
+      expect(kernel, contains('is new'));
+      expect(kernel, isNot(contains('is old')));
+
+      final ({int exitCode, String output}) two = await ask(both, both);
+      expect(two.exitCode, isNot(0));
+      expect(two.output, contains('two different builds of one library'));
+      expect(two.output, contains('bazel-out/k8-fastbuild/bin/pkg/core'));
+
+      // The same outline in both modes: one of them.
+      final olds = Directory(
+        '${_ws.path}/bazel-out/k8-fastbuild/bin/pkg/core.koutline',
+      );
+      final Map<String, Uint8List> kept = {
+        for (final File file in olds.listSync().whereType<File>())
+          file.path: file.readAsBytesSync(),
+      };
+      for (final String path in kept.keys) {
+        File(path.replaceFirst('k8-fastbuild', 'k8-dbg')).copySync(path);
+      }
+      final ({int exitCode, String output}) same = await ask(both, both);
+      expect(same.exitCode, 0, reason: same.output);
+      kept.forEach((path, bytes) => File(path).writeAsBytesSync(bytes));
+
+      // A dependency that a transition builds in another mode: no root names
+      // its folder, and the request does.
+      final ({int exitCode, String output}) other = await ask(
+        ['k8-fastbuild'],
+        ['k8-dbg'],
+      );
+      expect(other.exitCode, 0, reason: other.output);
+
+      // The old module lies there, and nothing says it is this build's.
+      final ({int exitCode, String output}) none = await ask([
+        'k8-fastbuild',
+      ], const []);
+      expect(none.exitCode, isNot(0));
+      expect(none.output, contains('is no input of the request'));
+      await worker.close();
+
+      // One compile in its own process has no list of inputs to ask.
+      final ProcessResult alone = _run(args(both));
+      expect(alone.exitCode, isNot(0));
+      expect(alone.stderr, contains('names more than one module'));
+    });
+
     test('reads -D defines from --closure-file and marks it unused only when no env key is read', () {
       _compile(_moduleArgs('core'));
       _write('reader/lib/reader.dart', '''
@@ -14768,8 +15126,15 @@ String readMode() => mode;
         .where((l) => l.contains('module_compiler: timing '))
         .toList();
 
+    // The sources in [paths], and every outline compiled so far.
     Map<String, Uint8List> digestsOf(List<String> paths) => {
-      for (final String p in paths)
+      for (final String p in [
+        ...paths,
+        for (final String module in ['leaf', 'mid'])
+          if (Directory('${_ws.path}/out/$module.koutline').existsSync())
+            for (final String file in _tree('out/$module.koutline').keys)
+              'out/$module.koutline/$file',
+      ])
         p: sha256Of(File('${_ws.path}/$p').readAsBytesSync()),
     };
 

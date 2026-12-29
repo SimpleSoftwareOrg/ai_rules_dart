@@ -52,6 +52,7 @@ expect "dart: a new top-level directory" dart 1 "relevant newdir/file" "newdir/f
 expect "dart: the large-blob check" dart 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
 expect "dart: the upgrade-entry check" dart 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh" \
   ".github/upgrade_entries.py" ".github/upgrade_entries_test.py"
+expect "dart: the check before a push" dart 0 inert ".github/check.py" ".github/check_test.py"
 expect "dart: pre-commit config" dart 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 expect "dart: nested README is not a top-level note" dart 1 "relevant rules_dart/dart/README.md" "rules_dart/dart/README.md"
 
@@ -85,6 +86,7 @@ expect "flutter: a new top-level directory" flutter 1 "relevant newdir/file" "ne
 expect "flutter: the large-blob check" flutter 0 inert ".github/large_blobs.sh" ".github/large_blobs_test.sh"
 expect "flutter: the upgrade-entry check" flutter 0 inert ".github/upgrade_entry.sh" ".github/upgrade_entry_test.sh" \
   ".github/upgrade_entries.py" ".github/upgrade_entries_test.py"
+expect "flutter: the check before a push" flutter 0 inert ".github/check.py" ".github/check_test.py"
 expect "flutter: pre-commit config" flutter 1 "relevant .pre-commit-config.yaml" ".pre-commit-config.yaml"
 
 # --- flutter-others: what only Apple jobs can see is inert for the Android, example, web and Windows legs ---

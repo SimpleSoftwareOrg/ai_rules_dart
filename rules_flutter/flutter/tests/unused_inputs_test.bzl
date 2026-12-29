@@ -1105,6 +1105,12 @@ def _closure_root_args_test_impl(ctx):
     asserts.false(env, dep_kmods in items_fallback, "fallback never passes module.dep_kmods depset to args.add_all")
     roots_fallback = [a.values for a in items_fallback if type(a) == "struct" and a.before_each == "--closure-root"]
     asserts.equals(env, [[dbg_root]], roots_fallback, "empty closure_root_files falls back to closure_file root")
+
+    # Two folders that differ in their first part only leave one short name: the closure file holds whole paths.
+    member = _fake_rooted_file("bazel-out/k8-dbg/bin", "pkg/member.koutline")
+    items_whole, writes_whole = _run_closure_root_case(dbg_root, dep_kmods, [dep_a, member])
+    asserts.equals(env, 1, len(writes_whole), "whole paths go to one .closure file")
+    asserts.equals(env, [], [a for a in items_whole if type(a) == "struct" and a.before_each == "--closure-root"], "whole paths need no root")
     return unittest.end(env)
 
 def _closure_root_facade_anchors_test_impl(ctx):
@@ -1143,6 +1149,16 @@ def _closure_root_facade_anchors_test_impl(ctx):
     items_mixed_distinct, _writes_mixed_distinct = _run_closure_root_case(dbg_root, dep_kmods, direct_dep_root_files([facade_st_info, real_info]))
     roots_mixed_distinct = [a.values for a in items_mixed_distinct if type(a) == "struct" and a.before_each == "--closure-root"]
     asserts.equals(env, [[fast_st_root, fast_root]], roots_mixed_distinct, "mixed facade + real keeps distinct roots")
+
+    # A compiled module over one that a transition built in another mode: the two folders leave the same rest.
+    opt_root = "bazel-out/k8-opt/bin"
+    opt_info = struct(kernel_info = struct(koutline = _fake_rooted_file(opt_root, "pkg/opt.koutline")), root_anchors = [])
+    over_opt_info = struct(kernel_info = struct(koutline = real_fast), root_anchors = direct_dep_root_files([opt_info]))
+    over_opt = direct_dep_root_files([over_opt_info])
+    asserts.equals(env, [fast_root, opt_root], [f.root.path for f in over_opt], "a compiled module names the other folder below it")
+    items_deep, writes_deep = _run_closure_root_case(fast_root, dep_kmods, over_opt)
+    asserts.equals(env, 1, len(writes_deep), "a closure in two modes still goes to one .closure file")
+    asserts.equals(env, [], [a for a in items_deep if type(a) == "struct" and a.before_each == "--closure-root"], "whole paths need no root")
     return unittest.end(env)
 
 _outline_publish_execution_requirements_test = unittest.make(_outline_publish_execution_requirements_test_impl)
@@ -1158,6 +1174,7 @@ def _module_pack_use_test_impl(ctx):
     pack = _fake_file("external/tools/files/flutter.pack")
     takes_pack = struct(prebuilt_module = True)
     case = dict(
+        target_name = "flutter",
         package_name = "flutter",
         workspace_name = "deps__flutter",
         tracked = False,
@@ -1172,6 +1189,7 @@ def _module_pack_use_test_impl(ctx):
     asserts.equals(env, struct(pack = None, write = True), module_pack_use(**(case | {"pack_output": True, "pack": None})))
     asserts.equals(env, struct(pack = None, write = False), module_pack_use(**(case | {"pack": None})))
     for change in [
+        {"target_name": "flutter_app_env"},
         {"package_name": "flutter_test"},
         {"package_name": ""},
         {"workspace_name": ""},

@@ -9,6 +9,7 @@ import 'package:runfiles/runfiles.dart';
 
 import 'chmod.dart' as chmodlib;
 import 'sha256.dart' as sha256lib;
+import 'user_path.dart';
 
 /// Thrown when `flutter_dist` receives invalid arguments or paths.
 class DistException implements Exception {
@@ -132,121 +133,11 @@ void validateNameToken(String field, String value) {
   }
 }
 
-/// Normalizes a POSIX or Windows path lexically without requiring existence.
-String normalizePath(String rawPath) {
-  final bool usesBackslash = Platform.isWindows || rawPath.contains(r'\');
-  final String unified = rawPath.replaceAll(r'\', '/');
-  var prefix = '';
-  var rest = unified;
-  if (RegExp('^[a-zA-Z]:').hasMatch(unified)) {
-    prefix = unified.substring(0, 2);
-    rest = unified.substring(2);
-  }
-  final bool isAbs = rest.startsWith('/');
-  final parts = <String>[];
-  for (final String seg in rest.split('/')) {
-    if (seg.isEmpty || seg == '.') continue;
-    if (seg == '..') {
-      if (parts.isNotEmpty && parts.last != '..') {
-        parts.removeLast();
-      } else if (!isAbs) {
-        parts.add('..');
-      }
-    } else {
-      parts.add(seg);
-    }
-  }
-  final body = '${isAbs ? '/' : ''}${parts.join('/')}';
-  final joined = '$prefix${body.isEmpty ? (isAbs ? '/' : '.') : body}';
-  return usesBackslash && Platform.isWindows
-      ? joined.replaceAll('/', r'\')
-      : joined;
-}
-
-bool _isAbsolutePath(String p) =>
-    p.startsWith('/') ||
-    p.startsWith(r'\') ||
-    RegExp(r'^[a-zA-Z]:[/\\]').hasMatch(p);
-
-bool _isFilesystemRoot(String normalized) {
-  final String unified = normalized.replaceAll(r'\', '/');
-  return unified == '/' || RegExp(r'^[a-zA-Z]:/$').hasMatch(unified);
-}
-
-String _joinPaths(String base, String rel) {
-  if (_isAbsolutePath(rel)) return normalizePath(rel);
-  final sep = Platform.isWindows ? r'\' : '/';
-  return normalizePath('$base$sep$rel');
-}
-
-bool _isStrictlyInside(String parentNorm, String childNorm) {
-  final sep = Platform.isWindows ? r'\' : '/';
-  var p = parentNorm;
-  var c = childNorm;
-  if (Platform.isWindows) {
-    p = p.toLowerCase();
-    c = c.toLowerCase();
-  }
-  if (p == c) return false;
-  final prefix = p.endsWith(sep) ? p : '$p$sep';
-  return c.startsWith(prefix);
-}
-
-bool _sameOrContains(String candidateNorm, String workspaceNorm) {
-  var a = candidateNorm;
-  var b = workspaceNorm;
-  if (Platform.isWindows) {
-    a = a.toLowerCase();
-    b = b.toLowerCase();
-  }
-  if (a == b) return true;
-  return _isStrictlyInside(candidateNorm, workspaceNorm);
-}
-
-String _resolveWithExistingAncestor(String normalizedPath) {
-  final trailing = <String>[];
-  var cursor = normalizedPath;
-  while (true) {
-    final FileSystemEntityType type = FileSystemEntity.typeSync(
-      cursor,
-      followLinks: false,
-    );
-    if (type != FileSystemEntityType.notFound) {
-      late final String resolvedAncestor;
-      if (Directory(cursor).existsSync()) {
-        resolvedAncestor = normalizePath(
-          Directory(cursor).resolveSymbolicLinksSync(),
-        );
-      } else if (File(cursor).existsSync()) {
-        resolvedAncestor = normalizePath(
-          File(cursor).resolveSymbolicLinksSync(),
-        );
-      } else {
-        throw DistException(
-          'refusing --out under broken symlink: "$cursor"',
-        );
-      }
-      if (trailing.isEmpty) return resolvedAncestor;
-      return _joinPaths(
-        resolvedAncestor,
-        trailing.reversed.join(Platform.pathSeparator),
-      );
-    }
-    final String parent = Directory(cursor).parent.path;
-    if (parent == cursor) return normalizedPath;
-    final String base = cursor
-        .substring(parent.length)
-        .replaceAll(RegExp(r'^[/\\]+'), '');
-    if (base.isNotEmpty) trailing.add(base);
-    cursor = parent;
-  }
-}
-
 /// Resolves and validates `--out` against [workspaceRoot] and [workingDir].
 ///
 /// Relative `--out` paths that escape or equal [workspaceRoot] are refused, as
-/// are filesystem roots, [workspaceRoot] itself, and ancestors of
-/// [workspaceRoot].
+/// are filesystem roots, [workspaceRoot] itself, ancestors of [workspaceRoot],
+/// and every `.git`.
 String resolveOutDirectory(
   String rawOut, {
   required String workspaceRoot,
@@ -256,38 +147,52 @@ String resolveOutDirectory(
     throw DistException('--out path must not be empty');
   }
   final String normWs = normalizePath(workspaceRoot);
-  final bool isAbs = _isAbsolutePath(rawOut);
-  final String resolved = isAbs
-      ? normalizePath(rawOut)
-      : _joinPaths(workingDir, rawOut);
+  final bool isAbs = _typed('--out', rawOut, isRooted);
+  final String resolved = _typed(
+    '--out',
+    rawOut,
+    (path) => resolveTypedPath(path, from: workingDir),
+  );
 
-  if (_isFilesystemRoot(resolved)) {
+  if (isTopFolder(resolved)) {
     throw DistException('refusing --out at filesystem root: "$resolved"');
   }
-  if (_sameOrContains(resolved, normWs)) {
+  if (isInFolder(normWs, resolved)) {
     throw DistException(
       'refusing --out at or above workspace root "$normWs": "$resolved"',
     );
   }
-  if (!isAbs && !_isStrictlyInside(normWs, resolved)) {
+  if (!isAbs && !isInFolder(resolved, normWs)) {
     throw DistException(
       'refusing relative --out "$rawOut" that escapes workspace root '
       '"$normWs" (resolved: "$resolved")',
     );
   }
-  final String realWs = _resolveWithExistingAncestor(normWs);
-  final String real = _resolveWithExistingAncestor(resolved);
-  if (_isFilesystemRoot(real) || _sameOrContains(real, realWs)) {
+  final String realWs = followLinks(normWs);
+  final String real = _typed('--out', resolved, followLinks);
+  if (isTopOfDisk(real, workspace: realWs) || isInSameFolder(realWs, real)) {
     throw DistException(
-      'refusing --out symlink resolving to "$real"',
+      'refusing --out that is "$real": at or above workspace root "$realWs"',
     );
   }
-  if (!isAbs && !_isStrictlyInside(realWs, real)) {
+  if ([resolved, real].any((out) => isInGitFolder(out, workspace: realWs))) {
+    throw DistException('refusing --out in a .git directory: "$real"');
+  }
+  if (!isAbs && !isInSameFolder(real, realWs)) {
     throw DistException(
       'refusing relative --out resolving outside workspace root to "$real"',
     );
   }
   return resolved;
+}
+
+/// What [read] says about [path], with the name of its [option] in an error.
+T _typed<T>(String option, String path, T Function(String path) read) {
+  try {
+    return read(path);
+  } on FormatException catch (e) {
+    throw DistException('$option: ${e.message}');
+  }
 }
 
 /// Infers a platform name from an artifact key like `android-prod`.
@@ -400,16 +305,15 @@ String _resolveRunfile(
   Runfiles? runfiles,
   String workingDir,
 ) {
-  if (_isAbsolutePath(raw) || raw.startsWith('.')) {
-    return _joinPaths(workingDir, raw);
-  }
+  final String typed = resolveTypedPath(raw, from: workingDir);
+  if (isRooted(raw) || raw.startsWith('.')) return typed;
   if (runfiles != null) {
     final String candidate = runfiles.rlocation(raw);
     if (FileSystemEntity.typeSync(candidate) != FileSystemEntityType.notFound) {
       return candidate;
     }
   }
-  return _joinPaths(workingDir, raw);
+  return typed;
 }
 
 List<_ResolvedSource> _collectSources(
@@ -479,9 +383,11 @@ List<_ResolvedSource> _collectSources(
       _commonValue(byKey.values.map((s) => s.buildNumber)) ?? '';
 
   for (final MapEntry(key: addKey, value: addRawPath) in options.adds.entries) {
-    final String resolvedPath = _isAbsolutePath(addRawPath)
-        ? normalizePath(addRawPath)
-        : _joinPaths(workingDir, addRawPath);
+    final String resolvedPath = _typed(
+      '--add $addKey',
+      addRawPath,
+      (path) => resolveTypedPath(path, from: workingDir),
+    );
     final FileSystemEntityType entityType = FileSystemEntity.typeSync(
       resolvedPath,
     );
@@ -648,12 +554,17 @@ bool _isReservedMetadataName(String name) {
   return name == 'manifest.json' || name == 'SHA256SUMS';
 }
 
-Set<String> _readPreviousManagedPaths(String outDirPath) {
+/// The names that the run before wrote for [appName], from its own manifest.
+Set<String> _readPreviousManagedPaths(String outDirPath, String appName) {
   final manifestFile = File('$outDirPath/manifest.json');
   if (!manifestFile.existsSync()) return const {};
   try {
     final Object? decoded = jsonDecode(manifestFile.readAsStringSync());
-    if (decoded is! Map<String, Object?>) return const {};
+    if (decoded is! Map<String, Object?> ||
+        decoded['schema'] != 1 ||
+        decoded['app_name'] != appName) {
+      return const {};
+    }
     final Object? artifacts = decoded['artifacts'];
     if (artifacts is! List<Object?>) return const {};
     final result = <String>{};
@@ -674,9 +585,8 @@ Set<String> _readPreviousManagedPaths(String outDirPath) {
 }
 
 bool _isSafeRelativeChild(String rel) {
-  if (rel.isEmpty || _isAbsolutePath(rel)) return false;
-  final List<String> segs = rel.replaceAll(r'\', '/').split('/');
-  return segs.length == 1 && segs.single != '.' && segs.single != '..';
+  if (rel.isEmpty) return false;
+  return !rel.contains(RegExp(r'[/\\]|[. ]$'));
 }
 
 ({int size, String sha256, List<({String relPath, String sha256})> fileHashes})
@@ -810,7 +720,10 @@ List<Map<String, Object?>> runDist(
   }
 
   Directory(outDirPath).createSync(recursive: true);
-  final Set<String> previousManaged = _readPreviousManagedPaths(outDirPath);
+  final Set<String> previousManaged = _readPreviousManagedPaths(
+    outDirPath,
+    appName,
+  );
 
   final manifestArtifacts = <Map<String, Object?>>[];
   final checksumEntries = <({String relPath, String sha256})>[];
@@ -938,6 +851,7 @@ List<Map<String, Object?>> runDist(
     if (newPaths.contains(stale)) continue;
     _removeExistingNoFollow('$outDirPath/$stale');
   }
+  log.writeln('flutter_dist: written to $outDirPath');
 
   return manifestArtifacts;
 }

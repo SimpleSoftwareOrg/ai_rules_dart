@@ -11,7 +11,7 @@ const String _iosMinimumOsVersion = '15.0';
 /// Minimum macOS deployment target accepted by `flutter_macos_app`.
 const String _macosMinimumOsVersion = '12.0';
 
-/// Keeps a target that compiles the whole app for release out of `//...`.
+/// Keeps a target that compiles or links the whole app out of `//...`.
 const String _manualTag = '    tags = ["manual"],\n';
 
 /// Planned platform targets, loads, diagnostics, and follow-up commands.
@@ -212,7 +212,7 @@ PlatformTargetsPlan planPlatformTargets(
         ),
       );
     }
-    buildCommands.add('-c dbg --ios_multi_cpus=sim_arm64 ${labelFor(appName)}');
+    buildCommands.add('--ios_multi_cpus=sim_arm64 ${labelFor(appName)}');
   }
 
   if (cfg.macos != null) {
@@ -252,8 +252,8 @@ PlatformTargetsPlan planPlatformTargets(
         ),
       );
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
-    releaseBuildCommands.add(labelFor(appName));
+    buildCommands.add(labelFor(appName));
+    releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 
   if (cfg.linux != null) {
@@ -292,8 +292,8 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
-    releaseBuildCommands.add(labelFor(appName));
+    buildCommands.add(labelFor(appName));
+    releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 
   if (cfg.windows != null) {
@@ -323,8 +323,8 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
-    releaseBuildCommands.add(labelFor(appName));
+    buildCommands.add(labelFor(appName));
+    releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 
   if (cfg.webPresent) {
@@ -342,13 +342,14 @@ PlatformTargetsPlan planPlatformTargets(
       buf.writeln(')');
       blocks.add(buf.toString());
     }
-    buildCommands.add('-c dbg ${labelFor(appName)}');
-    releaseBuildCommands.add(labelFor(appName));
+    buildCommands.add(labelFor(appName));
+    releaseBuildCommands.add('-c opt ${labelFor(appName)}');
   }
 
-  // Gazelle keeps the tags of this target and fills in the rest. It tags a new
-  // one itself, but the Gazelle of an older rules_dart (up to 1.12) does not.
-  // An existing file that needs no target of ours is left alone.
+  // Gazelle keeps this target and fills in the rest. It would tag a new one of
+  // its own `manual`; this one has no tag, so `bazel test //...` compiles the
+  // app in debug, one package at a time. An existing file that needs no target
+  // of ours is left alone.
   final bool addsApplication =
       !_hasRuleCall(existing, 'flutter_application') &&
       (existingBuildStripped == null || blocks.isNotEmpty);
@@ -360,7 +361,6 @@ PlatformTargetsPlan planPlatformTargets(
       '    name = "$appTarget",\n'
       '    package_name = "${_escapeStarlark(layout.packageName)}",\n'
       '    main = "lib/main.dart",\n'
-      '$_manualTag'
       '    deps = [":$libTarget"],\n'
       ')',
     );

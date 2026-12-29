@@ -240,6 +240,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_dill` (field)
   - `base_keys` (field)
   - `base_kmods` (field)
+  - `closure_config` (field) **experimental**
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
   - `dep_part` (field)
@@ -446,6 +447,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `base_dill` (field)
   - `base_keys` (field)
   - `base_kmods` (field)
+  - `closure_config` (field) **experimental**
   - `closure_excluded` (field)
   - `cross_pkg_srcs` (field)
   - `dep_part` (field)
@@ -786,6 +788,7 @@ until it updates this file, so the diff of this file is the API change of the pu
     - `language_version` (attribute)
     - `link_hook` (attribute)
     - `package_name` (attribute)
+    - `package_part` (attribute) **experimental**
     - `resources` (attribute)
     - `srcs` (attribute)
     - `version` (attribute)
@@ -1849,7 +1852,9 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `@rules_flutter//flutter:debug` (alias)
 - `@rules_flutter//flutter:release` (config_setting)
 - `@rules_flutter//flutter:share_flavour_modules` (bool_flag)
+- `@rules_flutter//flutter:share_platform_modules` (bool_flag)
 - `@rules_flutter//flutter:embed_sources` (bool_flag)
+- `@rules_flutter//flutter:embed_test_sources` (bool_flag) **experimental**
 - `@rules_flutter//flutter:test_snapshot` (bool_flag)
 - `@rules_flutter//flutter:flutter_test_part` (bool_flag)
 - `@rules_flutter//flutter:test_snapshot_kind` (string_flag)

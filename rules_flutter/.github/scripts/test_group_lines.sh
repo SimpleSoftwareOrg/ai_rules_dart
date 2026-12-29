@@ -20,8 +20,10 @@ for line in "$@"; do
   awk -v toolchain="$toolchain" '$0 == "flutter.pub(" { print toolchain } { print }' \
     e2e/test_group/MODULE.bazel >"$copy/MODULE.bazel"
   grep -qxF "$toolchain" "$copy/MODULE.bazel"
+  # The folder's own pubspec allows every line and gives the tests their language version, so it stays as it is.
+  # Those of the folders below ask for a newer Dart than the oldest line has.
   sdk="$(grep '^  sdk: ' "e2e/$line/pubspec.yaml")"
-  for pubspec in "$copy"/pubspec.yaml "$copy"/*/pubspec.yaml; do
+  for pubspec in "$copy"/*/pubspec.yaml; do
     awk -v sdk="$sdk" '/^  sdk: / { $0 = sdk } { print }' "$pubspec" >"$copy/pubspec.new"
     mv "$copy/pubspec.new" "$pubspec"
   done

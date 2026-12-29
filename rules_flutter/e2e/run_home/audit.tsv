@@ -31,6 +31,7 @@
 @rules_flutter//flutter/private/tools:macho_edit	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_fat_archive_test	unit test of the fat-archive writer; runs on the host, spawns no CLI
 @rules_flutter//flutter/private/tools:macos_notarize_test	Dart unit test of macos_notarize over stubbed codesign/ditto/xcrun commands and temp dirs; no real CLI spawn or network
+@rules_flutter//flutter/private/tools:user_path_test	Dart unit test over temp directories; no CLI spawn
 @rules_flutter//flutter/private/tools:manifest_workspace_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:merge_android_manifests	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:merge_plists	exec build tool (AOT); outputs only, no CLI spawn
@@ -75,6 +76,7 @@
 @rules_flutter//flutter/private/tools:copy_local_file_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:dart_test_yaml_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:defines_files_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:desktop_launcher_bat_test	Dart unit test that starts the Windows launcher with a copy of cmd.exe; no CLI spawn
 @rules_flutter//flutter/private/tools:desktop_export_test	Dart unit test over temp dirs; no CLI spawn
 @rules_flutter//flutter/private/tools:app_archive_test	Dart unit test over temp dirs; no CLI spawn
 @rules_flutter//flutter/private/tools:zip_unpack_test	Dart unit test over temp dirs; no CLI spawn

@@ -400,7 +400,7 @@ machine with a logged-in desktop.)
 Reload and restart are the stock tool's; what the rules decide is what it runs on (the APK or
 bundle, the package config, the links to generated sources). After a change to those, run the
 app with `flutter_dev run` and check by eye that an edit in the app, in another workspace package
-and in a generated source (an `.arb` file, then `bazel build -c dbg <generator>`) shows after
+and in a generated source (an `.arb` file, then `bazel build <generator>`) shows after
 `r`, and that `R` shows an edit inside `main()`. `agent_e2e` (§ 2) checks the agent commands
 after a restart.
 
@@ -423,11 +423,10 @@ is not one.
 
 Neither responds to `touch` (bazel invalidates on content digest, not mtime, so
 rewriting identical bytes is a no-op) or to `bazel shutdown` (the action cache is on
-disk, not in the server). Only the configurations you actually built are affected — a
-`-c dbg` session leaves the `fastbuild` tree clean. But a package is staged once per
+disk, not in the server). Only the configurations you actually built are affected. But a package is staged once per
 configuration, and the macOS runner adds min-OS-transitioned `*-ST-*` configs, so a
 single session can leave several copies behind: check every one rather than assuming
-plain `-c dbg`.
+plain `fastbuild`.
 
 **Diagnose — diff the staged copy against its source.** For the loud variant the
 error names the staged path; for the quiet variant, diff the file you just edited.
@@ -439,7 +438,7 @@ cd e2e/codegen
 
 # Loud variant — the error names the exact staged path; diff that one file.
 diff dep_part/lib/settings.dart \
-  bazel-out/darwin_arm64-dbg/bin/app.dep_part.pkgsrcs/lib/settings.dart
+  bazel-out/darwin_arm64-fastbuild/bin/app.dep_part.pkgsrcs/lib/settings.dart
 
 # Quiet variant — nothing names a configuration, so check every staged copy.
 for t in bazel-out/*/bin/app.dep_part.pkgsrcs; do
@@ -453,16 +452,16 @@ is an action-cache hit — only the downstream compile re-runs, and fails identi
 every time.
 
 ```sh
-bazel build :app -c dbg --explain=/tmp/explain.log --verbose_explanations
+bazel build :app --explain=/tmp/explain.log --verbose_explanations
 grep pkgsrcs /tmp/explain.log   # poisoned: no output
 ```
 
 **Fix — delete that one tree and rebuild.**
 
 ```sh
-TREE=bazel-out/darwin_arm64-dbg/bin/app.dep_part.pkgsrcs   # the one the diff flagged
+TREE=bazel-out/darwin_arm64-fastbuild/bin/app.dep_part.pkgsrcs   # the one the diff flagged
 chmod -R u+w "$TREE" && rm -rf "$TREE"
-bazel build :app -c dbg
+bazel build :app
 ```
 
 `--explain` then reports `Executing action 'Copying files to directory

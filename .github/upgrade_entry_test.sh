@@ -46,6 +46,9 @@ git merge -q --no-ff -m "Merge branch 'side'!: x" side; merged="$(git rev-parse 
 echo "old" > docs/upgrading.md && echo 10 > src.txt; page="$(commit "fix!: an entry on the page")"
 expect "an entry on the page itself" 0 "every breaking commit" "$merged" "$page"
 expect "a merge of a breaking commit with its entry" 0 "every breaking commit" "$bang" "$merged"
+# `git log` dies: the script does not know the commits, and must not say that all is well.
+mkdir bin && printf '#!/bin/sh\n[ "$1" != log ] || kill -9 $$\nPATH="${PATH#*:}" exec git "$@"\n' > bin/git && chmod +x bin/git
+PATH="$PWD/bin:$PATH" expect "a git that is killed" 137 "" "$good" "$noscope"
 expect "no commit" 2 "not a commit" "$base" nope
 expect "one argument" 2 "usage" "$base"
 [ "$fails" = 0 ] && echo "upgrade_entry_test: ok"

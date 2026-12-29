@@ -157,6 +157,19 @@ configures its closure once.
   `//flutter:share_flavour_modules` is enabled). A `flutter_test` with
   `defines` of its own still isolates its `module_deps` configuration via
   `test_modules_transition` and compiles its closure with those defines.
+- **A `select()` on the platform.** The shared modules of an Android, iOS or macOS
+  application compile for the machine that builds, so a library whose `srcs`
+  or `deps` are a `select()` on the platform would be the wrong one (#1875).
+  `module_branches_aspect` marks each library on `deps` and on `module_deps`,
+  and where the marks differ the application looks for the reason: a library
+  whose sources or packages differ, or a rule that generates Dart code and is
+  given other attributes. A library that a user's transition builds in another
+  mode has a mark on `module_deps` only: a missing mark is no reason. What it
+  finds is a warning, never an error: analysis sees names and not imports, so
+  a file that one branch has and nobody imports differs too, and a build that
+  is right must not stop.
+  `//flutter:share_platform_modules` set to false keeps the application's own
+  platform and mode on `module_deps`.
 - **Custom and non-app modular rules.** `flutter_kernel_target`,
   `flutter_aot_target`, `flutter_web_bundle`, and the public
   `FLUTTER_MODULAR_KERNEL_ATTRS` (`flutter_kernel_module_aspect`) keep their

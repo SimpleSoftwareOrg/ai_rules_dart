@@ -156,6 +156,14 @@ Future<int> _session(
     environment: environment,
     scratch: '$projectDir/$toolDir',
     androidAbi: androidAbi,
+    mayBeIphone:
+        androidAbi == null &&
+        !options.web &&
+        !const <String>{
+          'linux',
+          'macos',
+          'windows',
+        }.contains(options.deviceId),
   );
 
   // 1. Build: the app (not on the web, where the stock tool compiles), the aspect's files, and the
@@ -213,6 +221,13 @@ Future<int> _session(
   if (app.isWeb && options.command == 'run' && !options.web) {
     throw UsageException(
       '${app.label} is a web app; pass a web device such as -d chrome or -d web-server.',
+    );
+  }
+  // On the web the stock tool compiles the app itself.
+  if (options.mode == Mode.debug && !options.web && !app.isDebug) {
+    err.writeln(
+      'flutter_dev: warning: ${app.label} is not a debug build, so hot reload, hot restart and the '
+      'debugger do not work. A -c in --bazel-arg or the `variant` of an Android app decides that.',
     );
   }
   final stockArgs = StockArgs.parse(options.commandArgs);
@@ -402,11 +417,15 @@ Future<int> _session(
     if (f.existsSync()) f.deleteSync();
   }
   args.addAll(defines);
+  final String? versionFile = app.versionFile;
+  if (options.command == 'run' && !options.web && versionFile != null) {
+    args.addAll(appVersionArgs(versionFile, stderr));
+  }
   if (options.command == 'run' && options.web && app.isWeb) {
     args.addAll(appWebDefineArgs(app.webDefines, stockArgs));
   }
   args.addAll(commandArgs);
-  return await (options.machine
+  final int code = await (options.machine
       ? runMachine(
           tool.executable,
           args,
@@ -424,6 +443,8 @@ Future<int> _session(
           restart: restart,
           environment: environment,
         ));
+  await removeDesktopLaunch(projectDir);
+  return code;
 }
 
 /// The environment [app] compiled with (`AppDefines.environment`), or null when it cannot be read.
@@ -848,8 +869,8 @@ _writeProjectFiles({
   if (generators.isNotEmpty) {
     stderr.writeln(
       'flutter_dev: generated sources are linked from Bazel. After editing an input of '
-      '${generators.join(' ')}, run `${bazel.executable} build ${bazel.mode == Mode.debug ? '-c dbg ' : ''}'
-      '${generators.join(' ')}`, then hot reload.',
+      '${generators.join(' ')}, run `${<String>[bazel.executable, 'build', ...await bazel.modeArgs, ...generators].join(' ')}`, '
+      'then hot reload.',
     );
   }
   if (ownL10n && allStockGenerators.isNotEmpty) {
@@ -989,9 +1010,9 @@ int _ide(
 
 /// What the stock tool gets of [binary]: for an iOS app, the copy `stageIosApp` makes, whose file
 /// dates follow the content, so that an install over the app installed before takes every changed
-/// file (see `ios_app.dart`); for a debug desktop bundle when [seed] is available, a launch
-/// directory from `stageDesktopLaunch` whose `kernel_blob.bin` points at [seed] so breakpoints
-/// bind without a post-launch hot restart (see `desktop_launch.dart`).
+/// file (see `ios_app.dart`); for a debug desktop bundle when [seed] is available, and for each one
+/// on Windows, the app in a launch folder from `stageDesktopLaunch` (see `desktop_launch.dart`).
+/// With the [seed] breakpoints bind without a post-launch hot restart.
 ({String binary, bool seeded}) _handedOver(
   String binary,
   String projectDir, {
@@ -1006,17 +1027,16 @@ int _ide(
     );
     return (binary: app, seeded: false);
   }
-  if (seed != null) {
-    final String? launch = stageDesktopLaunch(binary, projectDir, seed: seed);
-    if (launch != null) {
-      stderr.writeln(
-        'flutter_dev: the desktop app launches from the seed at $launch, '
-        'without a post-launch hot restart (${watch.elapsedMilliseconds} ms)',
-      );
-      return (binary: launch, seeded: true);
-    }
+  final String? launch = stageDesktopLaunch(binary, projectDir, seed: seed);
+  if (launch != null) {
+    stderr.writeln(
+      'flutter_dev: the desktop app launches '
+      '${seed == null ? 'from its copy' : 'from the seed'} at $launch'
+      '${seed == null ? '' : ', without a post-launch hot restart'} '
+      '(${watch.elapsedMilliseconds} ms)',
+    );
   }
-  return (binary: binary, seeded: false);
+  return (binary: launch ?? binary, seeded: launch != null && seed != null);
 }
 
 /// The seed APK in `flutter_stock_dev_seed_apk` of [target], or null when absent.

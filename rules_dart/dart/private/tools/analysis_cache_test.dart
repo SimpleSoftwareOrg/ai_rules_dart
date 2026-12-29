@@ -801,6 +801,15 @@ void main() {
       expect(await both('api', files, cache), contains('replay=hit'));
     });
 
+    test('and so does one beside a body edit in an earlier file', () async {
+      final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
+      final Map<String, String> files = chain('m', 10);
+      await both('mixed', files, cache);
+      files['f3.dart'] = files['f3.dart']!.replaceFirst('+ 1;', '+ 2;');
+      files['f4.dart'] = '${files['f4.dart']!}\nint added() => 1;\n';
+      expect(await both('mixed', files, cache), contains('replay=miss'));
+    });
+
     test('a language version comment summarizes again', () async {
       final cache = AnalysisCache(maxBytes: 256 << 20, storeMinInputs: 0);
       final Map<String, String> files = chain('v', 3);
@@ -2571,6 +2580,11 @@ Set<String> _openLockFds(String baseDir) {
   return found;
 }
 
+/// Windows does not delete a file that is open, and a racing clean-up opens the
+/// lock of each slot it looks at. `close` tries for some milliseconds there and
+/// leaves the slot to the clean-up of a later process.
+final bool _leavesNoSlotBehind = !Platform.isWindows;
+
 Future<void> _runSlotStress(String tempDir, String project, int rounds) async {
   for (var i = 0; i < rounds; i++) {
     final sessions = AnalysisSessions(
@@ -2590,7 +2604,7 @@ Future<void> _runSlotStress(String tempDir, String project, int rounds) async {
       throw StateError('slot contents deleted while held: $slot');
     }
     await sessions.close();
-    if (Directory(slot).existsSync()) {
+    if (_leavesNoSlotBehind && Directory(slot).existsSync()) {
       throw StateError('slot left behind after close: $slot');
     }
   }
@@ -2609,7 +2623,7 @@ Future<void> _runShortSlotStress(String tempDir, int rounds) async {
       throw StateError('short slot contents deleted while held: $dir');
     }
     await shortDir.close();
-    if (Directory(dir).existsSync()) {
+    if (_leavesNoSlotBehind && Directory(dir).existsSync()) {
       throw StateError('short slot left behind after close: $dir');
     }
   }

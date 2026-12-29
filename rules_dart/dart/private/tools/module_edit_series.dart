@@ -10,22 +10,31 @@ import 'dart:math' show Random;
 /// constant and calls the functions of one of them, and every tenth is in an
 /// import cycle with the next. Some have a part, one of every eight is
 /// generated: it is below [generatedRoot], where the build writes files. Every
-/// fifth uses a library of `kdep` that `kedit` may list too ([shared]). Some
-/// are not for the target, or lack a file, and are left out ([_webSources]).
+/// fifth uses a library of `kdep` that `kedit` may list too ([shared]), and one
+/// may import that library's part, which only a library left out can. Some are
+/// not for the target, or lack a file, and are left out ([_webSources]).
 ///
 /// No class extends one and implements another that disagree about the
 /// parameters of a member: a second such class over the first loses a default
 /// value in a compile from scratch, and not after an edit
 /// (https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1789).
 class EditSeries {
-  EditSeries(int seed, int libraries, {this.inputsEvery = 0})
-    : _random = Random(seed) {
+  EditSeries(
+    int seed,
+    int libraries, {
+    this.inputsEvery = 0,
+    this.shares = true,
+  }) : _random = Random(seed) {
     for (var i = 0; i < libraries; i++) {
       _add();
     }
   }
 
   static const generatedRoot = 'gen';
+
+  /// Whether `kedit` ever lists a file of `kdep`, or imports a part of it: most
+  /// of the package does not compile in groups then.
+  final bool shares;
 
   /// Every how many steps the first edit is one of an input other than the
   /// module's own sources, and no other edit is; with 0 one edit in eight is.
@@ -39,6 +48,7 @@ class EditSeries {
   int _depBody = 0;
   int _sharedBody = 0;
   int _sharedPart = 0;
+  bool _importsPart = false;
   int _renamed = 0;
   int _webBody = 0;
   bool _webFits = false;
@@ -60,6 +70,12 @@ class EditSeries {
   /// The files of `kdep` that are sources of `kedit` too.
   final Set<String> shared = {};
 
+  /// Whether [shared] has a part of a library of `kdep`.
+  bool get sharesPart => shared.contains(_sharedPartFile);
+
+  /// Whether a library imports that part.
+  bool get importsPart => _importsPart;
+
   /// The language version of `kedit`.
   String version = '3.8';
 
@@ -67,6 +83,9 @@ class EditSeries {
   bool newDependency = false;
 
   int get length => _libraries.length;
+
+  /// The kinds of the edits of the last [step].
+  final Set<String> kinds = {};
 
   void _add() {
     final int i = _libraries.length;
@@ -111,6 +130,7 @@ class EditSeries {
     'share',
     'sharedBody',
     'sharedPart',
+    'importsPart',
     'web',
     'webBody',
     'webUsed',
@@ -132,9 +152,11 @@ class EditSeries {
 
   /// Makes one to three edits and returns their names.
   String step() {
+    kinds.clear();
     if (_broken case final _Library library) {
       _broken = null;
       library.broken = false;
+      kinds.add('corrected');
       return 'corrected';
     }
     _steps++;
@@ -151,6 +173,7 @@ class EditSeries {
   }
 
   String _edit(String name) {
+    kinds.add(name);
     final int at = _random.nextInt(_libraries.length);
     final _Library library = _libraries[at];
     switch (name) {
@@ -208,7 +231,7 @@ class EditSeries {
             library.imports.add(other);
           }
         }
-      case 'share':
+      case 'share' when shares:
         final String file = const [
           _sharedFile,
           _sharedPartFile,
@@ -218,6 +241,8 @@ class EditSeries {
         _sharedBody++;
       case 'sharedPart':
         _sharedPart++;
+      case 'importsPart' when shares:
+        _importsPart = !_importsPart;
       case 'web':
         _webFits = !_webFits;
       case 'webBody':
@@ -351,6 +376,11 @@ int webUser() => webStub()${_webUsed ? ' + web()' : ''};
     'kedit/lib/src/split.dart': _split
         ? "part of 'splits.dart';\n"
         : 'int split = $_webBody;\n',
+    'kedit/lib/src/part_user.dart':
+        '''
+${_importsPart ? "import 'package:kdep/src/shared_p.dart';\n" : ''}
+int partUser() => ${_importsPart ? 'sharedPart()' : '0'};
+''',
     // A part that becomes a library, and back.
     'kedit/lib/src/gained.dart': _gained
         ? "part of 'gains.dart';\n"

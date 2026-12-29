@@ -133,7 +133,8 @@ void main() {
     test('verifyKvmAvailable fails clearly when KVM device is missing', () {
       expect(
         () => android.verifyKvmAvailable(
-          '/tmp/non_existent_kvm_device_${DateTime.now().microsecondsSinceEpoch}',
+          '${Directory.systemTemp.path}/non_existent_kvm_device',
+          system: 'linux',
         ),
         throwsA(
           isA<StateError>().having(
@@ -146,6 +147,28 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('verifyKvmAvailable names no Linux setting on another system', () {
+      for (final (system, name) in [
+        ('windows', 'Windows'),
+        ('macos', 'macOS'),
+      ]) {
+        expect(
+          () => android.verifyKvmAvailable('/no/kvm/device', system: system),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                startsWith('$name cannot run Android emulator tests'),
+                contains('on a Linux machine'),
+                isNot(contains('/etc/udev')),
+              ),
+            ),
+          ),
+        );
+      }
     });
 
     test('verifyKvmAvailable succeeds on a readable and writable file', () {

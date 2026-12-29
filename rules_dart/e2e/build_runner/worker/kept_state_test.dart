@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:rules_dart_build_runner/worker_protocol.dart' show blake3Of;
 import 'package:test/test.dart';
@@ -206,6 +207,75 @@ class Extra { var shade = Color().shade; }
       }
     }
   });
+
+  test('an SDK summary saved while a build runs is read again', () async {
+    workspace.write('extra/lib/extra.dart', '''
+import 'dart:ui';
+
+class Extra { var shade = Color().shade; }
+''');
+    for (final target in ['model', 'other']) {
+      workspace.write('$target/lib/item.dart', _item('extra'));
+    }
+    final summary = File('${workspace.root.path}/sdk.sum');
+    Uint8List summaryWith(String type) {
+      workspace.writeSdkSummary(
+        summary,
+        'library dart.ui;\n\nclass Color { $type? shade; }\n',
+      );
+      return summary.readAsBytesSync();
+    }
+
+    final late = summaryWith('bool');
+    final seen = summaryWith('String');
+    workspace.sdkSummary = summary;
+    final worker = await workspace.startWorker();
+    addTearDown(worker.close);
+
+    final sent = worker.digests();
+    summary.writeAsBytesSync(late);
+    final during = await worker.build('model', sent);
+    expect(during.generated, contains("json['shade'] as bool?"));
+    expect(during.log, isNot(contains('state kept')));
+    summary.writeAsBytesSync(seen);
+
+    for (final target in ['model', 'other', 'model']) {
+      final fresh = workspace.buildWithoutWorker(target);
+      expect(fresh.exitCode, 0, reason: fresh.log);
+      expect(fresh.generated, contains("json['shade'] as String?"));
+      await check(worker, target, fresh, target);
+    }
+  });
+
+  // Outside of one Bazel ends the worker with its request. To hash the summary
+  // costs as much as half of a small target.
+  for (final (folder, compares) in [
+    ('execroot/_main', false),
+    ('sandbox/_main', true),
+  ]) {
+    test('in $folder the SDK summary is ${compares ? '' : 'not '}compared '
+        'with its digest', () async {
+      workspace
+        ..write('model/lib/item.dart', _item('extra'))
+        ..write('other/lib/item.dart', _item('extra'))
+        ..write('extra/lib/extra.dart', _extra('e1'));
+      final worker = await workspace.startWorker(
+        at: Directory('${workspace.root.path}/$folder')
+          ..createSync(recursive: true),
+      );
+      addTearDown(worker.close);
+      final sent = worker.digests();
+      final right = await worker.build('model', sent);
+      expect(right.log, contains('state kept'));
+
+      final other = await worker.build('other', {
+        ...worker.digests('other'),
+        workspace.sdkSummaryPath: sent.values.first,
+      });
+      expect(other.exitCode, 0, reason: other.log);
+      expect(other.log.contains('state kept'), !compares, reason: other.log);
+    });
+  }
 
   test(
     'an edit in a body that moves the members counts for every target',

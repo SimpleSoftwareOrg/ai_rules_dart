@@ -28,13 +28,13 @@ If you already have a Flutter project, paste the release notes' `MODULE.bazel` b
 ```starlark
 # MODULE.bazel
 bazel_dep(name = "ai_rules_flutter", version = "1.3.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.3", repo_name = "rules_dart")
 archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-1.3.0",
     integrity = "sha256-Kpz05aZR+EY26oAX3zIcU53inGPwcPlivq8tk+WyoqQ=",
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.3.0/rules_flutter-v1.3.0.tar.gz"])
-archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.13.1",
-    integrity = "sha256-mI5rsgupyriMKavN03vWKqoH9sk5ya5d8FE4jXNUVBQ=",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.13.1/rules_dart-v1.13.1.tar.gz"])
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.13.3",
+    integrity = "sha256-YB50VSKlO8EXMcmk6vnTP0MfzPXZqpxgQcHXe2gjGxs=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.13.3/rules_dart-v1.13.3.tar.gz"])
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.9")
 use_repo(flutter, "flutter_toolchains")
@@ -85,7 +85,7 @@ flutter_test(name = "widget_test", package_name = "my_app", main = "test/widget_
 ```sh
 bazel test //...
 ```
-A build of an app without `-c dbg` is a release build: it compiles the whole app ahead of time, which takes much more time and memory than a debug build ([how to build an app on purpose](#building-an-app-on-purpose)).
+A build of an app without `-c` is a debug build. The app that you ship needs `-c opt`, which compiles it whole and takes much more time and memory ([how to build an app on purpose](#building-an-app-on-purpose)).
 
 On Linux, widget tests start from a framework that is compiled already. That takes 252 MB of disk and 100 to 175 MB of memory for each running test; to save it, add `build --@rules_flutter//flutter:test_snapshot_kind=core` to `.bazelrc` ([when to do that](#compiled-framework-snapshot)).
 
@@ -111,7 +111,7 @@ bazel test //...
 | FFI plugin | A `flutter_plugin` with a `TODO` naming its `src/` folder for the native library, and a `flutter_test` target for each test file. The example app is ignored in `.bazelignore` until [#1501](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1501). |
 | Module (add-to-app) | Nothing: refused with links to [Add-to-app iOS xcframeworks](docs/ios-add-to-app.md) and the [Android AAR section](#android-library-aar-for-a-native-host-app). |
 
-`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...`, or, for an app without tests, a debug build that names the app. In a new project neither compiles the app for release: `init` tags those targets `manual` and prints their build commands apart. In a project that had its app targets before, `bazel test //...` still does, until you [add the tag to them](#building-an-app-on-purpose). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
+`init` writes missing workspace files, prints snippets for existing files without overwriting them, runs `pub get` and Gazelle when configured, and changes nothing on a second run. Run the check `init` prints: `bazel test //...`, or, for an app without tests, a debug build that names the app. In a new project neither compiles the whole app: `init` tags the targets that do `manual` and prints their build commands apart. In a project that had its app targets before, `bazel test //...` still compiles a web app and the release apps whole, until you [add the tag to them](#building-an-app-on-purpose). For plain Dart projects use `bazel run @rules_dart//dart:init` instead.
 
 ## Next step
 
@@ -197,7 +197,7 @@ stays supported, and which platforms are stable, beta or experimental:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.3", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
@@ -255,12 +255,12 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.13.1, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.13.3, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "ai_rules_dart", version = "1.13.1", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.3", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
@@ -351,10 +351,10 @@ bazel run @rules_flutter//flutter:pub -- get
 
 Until then the `flutter.pub` hub has no packages, and a build that uses one stops with that command.
 
-Build it in debug mode, or run it with hot reload:
+Build it (a build without `-c` is a debug build), or run it with hot reload:
 
 ```sh
-bazel build -c dbg //:my_app_macos
+bazel build //:my_app_macos
 bazel run @rules_flutter//tools/flutter_dev -- run --bazel-target=//:my_app_macos -d macos
 ```
 
@@ -427,16 +427,16 @@ Bazel's compilation mode flag selects how the Dart is compiled:
 
 | Flag | Mode | Dart compilation | Use it for |
 |---|---|---|---|
-| `-c dbg` | Debug | Kernel `.dill`, run by the JIT | Development, hot reload |
-| none (fastbuild) | Release, or what [`fastbuild_mode`](#a-build-without--c) says | AOT native code in a release | Checking that the release compiles |
+| none (fastbuild) | Debug, or what [`fastbuild_mode`](#a-build-without--c) says | Kernel `.dill`, run by the JIT | Development, hot reload, tests |
+| `-c dbg` | Debug | Kernel `.dill`, run by the JIT | Debugging native code (C++, Swift), and an app on a real iPhone |
 | `-c opt` | Release | AOT native code, stripped | Production |
 | `-c opt --@rules_flutter//flutter:profile` | Profile | AOT native code, stripped, with the Dart VM service | Measuring performance with DevTools |
 
-Note that a plain `bazel build` is a release build, not a debug one. That matters for [permissions](#release-builds-and-permissions), and for [time and memory](#building-an-app-on-purpose).
+Before rules_flutter 1.15.0 a plain `bazel build` was a release build. To ship an app, add `-c opt`. An Android app follows its `variant`, not `-c`.
 
-In debug mode (`-c dbg`), a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. A `flutter_test` with `track_widget_creation = True` embeds it too, so that it shares the application's modules; other tests, profile, and release builds are unaffected.
+In debug mode, a `flutter_application` embeds source text for `package:flutter` and its dependency packages by default so DevTools and IDE debuggers show source when stepping into framework or package code. Pass `--@rules_flutter//flutter:embed_sources=false` to omit non-entry source text for smaller, faster debug builds. `flutter_test`, profile, and release builds are unaffected; a Linux `flutter_integration_test` in a debug build is built as an application and follows the setting. The kernel of a `flutter_test` holds no source text of the packages it depends on, since each test process would load it: a failed `assert` in one of them names file, line and column, and `'<optimized out>'` in place of its condition. In a test with `track_widget_creation = True`, `--@rules_flutter//flutter:embed_test_sources` puts the text in, for one run or in `.bazelrc` (experimental); each test then loads the source text of everything it links. The asserts of `package:flutter` do not quote their condition either way where tests start from a snapshot (Linux and macOS, unless `test_snapshot=false`). A debugger lacks the same text: see [Debugging a test](#debugging-a-test).
 
-A debug `flutter_application` (`-c dbg`) compiles its kernel modules in the `fastbuild` configuration, the one `bazel test` uses. A `flutter_test` with `track_widget_creation = True` compiles the same modules (tracked, as stock `flutter test` does), so `bazel test` and `bazel build -c dbg` share one set of compiled modules, unless the test sets `defines` of its own (see ADR 0003). By default a `flutter_test` is untracked and compiles its own modules, as in 1.1, which the application does not share; a tracked test configures its dependencies once more for the shared modules.
+A debug `flutter_application` compiles its kernel modules in the `fastbuild` configuration, the one `bazel test` uses. A `flutter_test` with `track_widget_creation = True` compiles the same modules (tracked, as stock `flutter test` does), so `bazel test` and a debug build of the app share one set of compiled modules, unless the test sets `defines` of its own (see ADR 0003). By default a `flutter_test` is untracked and compiles its own modules, as in 1.1, which the application does not share; a tracked test configures its dependencies once more for the shared modules.
 
 Profile mode is `flutter run --profile`: release-speed code that still serves the Dart VM service, so DevTools can record timelines and CPU profiles. It has no hot reload. Profile uses its own engine and gen_snapshot on every platform, downloaded the first time a profile build needs them, because the engine refuses a snapshot compiled for a different mode. The flag needs `-c opt`, and the build fails if it is set with any other `-c`. Like upstream Flutter, there is no profile mode for the iOS simulator: build profile for a physical device. A `.bazelrc` config saves typing:
 
@@ -450,26 +450,41 @@ build:profile -c opt --@rules_flutter//flutter:profile
 
 | Value | A build without `-c` |
 |---|---|
-| `debug` | A debug build, the same app as with `-c dbg` |
-| `release` | A release build |
-| empty (the default) | A release build |
+| empty (the default) | A debug build, the same app as with `-c dbg`. One line for each app says so |
+| `debug` | The same, without that line |
+| `release` | A release build, as before rules_flutter 1.15.0 |
 
-To get debug builds without typing `-c dbg`, add this line to `.bazelrc`:
+Put your choice in `.bazelrc`. `init` writes this line for a new project:
 
 ```
 common --@rules_flutter//flutter:fastbuild_mode=debug
 ```
 
-`bazel test //...` then builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting.
+In a debug build `bazel test //...` builds apps in debug too, and an app for a store or a tester needs `-c opt`. `-c dbg`, `-c opt` and the `variant` of an Android app do not read the setting.
 
 The setting is about Flutter apps only. A `dart_binary` and native code (C++, Swift) follow Bazel's `-c`: in a plain build a `dart_binary` runs without asserts, and native code has less debug information than with `-c dbg`.
 
+#### Leave out `-c dbg`
+
+Build, run and test without `-c`. When the compilation mode changes between two commands, Bazel throws its analysis away and configures everything again. After `bazel build -c dbg //:my_app` the next `bazel test //...` pays for that, and so does the next build with `-c dbg`: after a small edit that is most of what Bazel itself does. `flutter_dev` builds without `-c` too, for the same reason.
+
+So take `-c dbg` out of commands, scripts, editor tasks and `.bazelrc`. It is still right in three cases:
+
+- to debug native code (C++, Swift) with its full debug information; with `flutter_dev`, `--bazel-arg=--compilation_mode=dbg`;
+- for a debug app on a real iPhone;
+- in a workspace with `fastbuild_mode=release`. `flutter_dev` then adds it by itself.
+
+Any other flag that only one of two commands has does the same, `--@rules_flutter//flutter:android_abis` for example. Put such a flag in `.bazelrc`. `flutter_dev run` adds that one for a connected Android device: with the same value in `.bazelrc` nothing changes between the commands.
+
+#### Rules of your own
+
 In a `select()`, `@rules_flutter//flutter:debug` matches a debug build, whichever way it was asked for. `@rules_flutter//flutter:release` matches `-c opt` only, so a plain build that is a release matches neither: give the `select()` a `//conditions:default`.
 
-Two things are different in a debug build:
+#### What a debug build does not have
 
-- `$(rootpath :web)` of a `flutter_web_app` fails, as it does with `-c dbg`: a debug web app is several files, a release one is one folder. Write `$(rootpaths :web)`. A script that needs the folder needs a release: `-c opt`.
-- The size file of an app with `analyze_size = True` does not exist. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
+The size file of an app with `analyze_size = True` does not exist in a debug build. The app builds, and asking for the output group `analyze_size` fails and says to add `-c opt`. A `flutter_android_bundle` with `analyze_size = True` is a release build whatever `-c` says.
+
+#### Shipping
 
 So that no debug app goes out by accident:
 
@@ -498,16 +513,24 @@ target_compatible_with = select({
 A release build compiles the whole app at once, again after every edit of any of its files. A debug build compiles only the packages that changed (a web app is compiled whole there too, but once instead of twice). So ask for the one you need:
 
 ```sh
-bazel build -c dbg //:my_app_linux       # debug; the same for macOS, Windows and web
+bazel build //:my_app_linux              # debug; the same for macOS, Windows and web
+bazel build -c opt //:my_app_linux       # release
 bazel build //:my_app_android            # debug: an Android app's `variant` decides, not `-c`
-bazel build //:my_app_linux              # release
 bazel build //:my_app_android_release    # release, with `variant = "release"`
 ```
 
-`bazel test //...` builds every target that the pattern matches, not only the tests, and in release mode. Tag what compiles the app for release `manual`, and patterns pass over it:
+`bazel-bin` points to the output of the last command. After `bazel build -c opt //:my_app_linux`, a `bazel test //...` can point the same path to the debug app. Copy a release from `bazel-bin` directly after its `-c opt` build, or ask for the path, which stays the same:
+
+```sh
+bazel cquery -c opt --output=files //:my_app_linux
+```
+
+Give `cquery` the same flags as the build: for an Android release that you build without `-c`, leave `-c opt` out. If your `.bazelrc` turns on the lint checks, their files are listed too.
+
+`bazel test //...` builds every target that the pattern matches, not only the tests. Some of them compile the whole app even without `-c opt`: a web app, an Android app whose `variant` is a release, an AAR and an XCFramework. Tag these `manual`, and patterns pass over them. A desktop app needs the tag only if you do not want to link it in every run:
 
 ```starlark
-flutter_application(name = "my_app", main = "lib/main.dart", tags = ["manual"], deps = [":lib"])
+flutter_application(name = "my_app", main = "lib/main.dart", deps = [":lib"])
 
 flutter_android_app(name = "my_app_android_release", application = ":my_app", tags = ["manual"], variant = "release")
 
@@ -520,7 +543,7 @@ flutter_web_app(name = "my_app_web", package_name = "my_app", tags = ["manual"],
 
 The iOS and macOS apps are `manual` unless you set `tags`. A target that depends on a `manual` one still builds it.
 
-`init` writes the tags for a new project, and Gazelle tags a new `flutter_application`. **Neither changes the tags of a target that is already there.** In an existing project add this line to each target of the kinds above (Gazelle keeps it):
+`init` writes the tags for a new project. Gazelle tags a new `flutter_application`, which since rules_flutter 1.15.0 needs none: take the tag away, and `bazel test //...` checks that the app compiles. **Neither changes the tags of a target that is already there.** In an existing project add this line to each target of the kinds above (Gazelle keeps it):
 
 ```starlark
     tags = ["manual"],
@@ -548,7 +571,7 @@ The lines with `Target:` name the apps. An empty answer means none, an error mea
 
 **If `bazel test //...` was your only check that the app builds**, name the app in CI from now on:
 
-- On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build -c dbg //:my_app_linux`. It finds an app that no longer compiles or bundles.
+- On every pull request, `bazel test //...` and one debug build per code base, such as `bazel build //:my_app_linux`. It finds an app that no longer compiles or bundles.
 - In the merge queue or once a night, the release builds you ship. Only they find what goes wrong in AOT compilation, R8 or signing.
 
 **Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, unless it is a member of a test group that the command builds, so keep the app's code in a `flutter_library`.
@@ -898,7 +921,7 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 
 | Feature | Modules | Notes |
 |---|---|---|
-| Every app | `ai_rules_dart` 1.13.1 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
+| Every app | `ai_rules_dart` 1.13.3 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
 | Repository tools | Resolved inside `rules_flutter` | `rules_flutter_tool_deps` is the ruleset's own isolated `pub.from_lock` hub in rules_dart's `pub` extension, shipped with its plan, so a consumer makes no pub request for it and never names it. |
@@ -970,7 +993,7 @@ On Windows, Dart AOT code (`data/app.so`) is an ELF library whose split debug in
 
 | Target | What `bazel build` gives | Output groups |
 |---|---|---|
-| `:app` | The directory `app_web/` to serve: `index.html`, `flutter_bootstrap.js`, the dart2wasm module and its dart2js fallback. Debug also gives the SDK's DDC files, without compiled app code. | `dump_info` (dart2js's `--dump-info` JSON when `dump_info = True`, else empty) |
+| `:app` | The directory `app_web/` to serve: `index.html`, `flutter_bootstrap.js`, the dart2wasm module and its dart2js fallback (none in a debug build, see `js_fallback`) | `dump_info` (dart2js's `--dump-info` JSON when `dump_info = True`, else empty) |
 
 ### macOS
 
@@ -1023,7 +1046,7 @@ build:apple_dev --@rules_apple//apple/build_settings:use_tree_artifacts_outputs=
 ```
 
 ```sh
-bazel build --config=apple_dev -c dbg //:my_app_macos
+bazel build --config=apple_dev //:my_app_macos
 ```
 
 On `e2e/hello_world` (a 107 MB debug app, a hosted `macos-26` runner with 3 CPUs), the build after one Dart edit took 2.91 s instead of 5.10 s (median of 10 alternating pairs, faster in all 10); the two apps hold the same files and links, and `codesign --verify --deep --strict` accepts both. A release build (`-c opt`) saves about the same 1.5 to 2 s of packaging, a smaller share of its time.
@@ -1177,7 +1200,7 @@ flutter_ios_app(
 | `entitlements` | Replaces the entitlements wiring. By default the macro uses `ios/Runner/Runner.entitlements` if it exists. An app with no entitlements file is fine. |
 | `additional_entitlements` | Entitlement plist files merged into the base in every compilation mode. Works even when the app has no entitlements file. See [Release builds and permissions](#release-builds-and-permissions). |
 | `provisioning_profile` | A `.mobileprovision` file, usually a `local_provisioning_profile` target. Required for device builds, unused by simulator builds. See [Running on an iOS device](#running-on-an-ios-device). |
-| `signing` | Whether to code sign the bundle. Defaults to `True`. A device build always needs a `provisioning_profile`, so `False` is refused at analysis. See [Unsigned device builds](#unsigned-device-builds). Separately, on `rules_apple` a `-c dbg` simulator bundle skips code signing by default (`apple.skip_codesign_simulator_bundles`); `features = ["-apple.skip_codesign_simulator_bundles"]` signs it as before, and device and `-c opt` builds are unaffected. |
+| `signing` | Whether to code sign the bundle. Defaults to `True`. A device build always needs a `provisioning_profile`, so `False` is refused at analysis. See [Unsigned device builds](#unsigned-device-builds). Separately, on `rules_apple` a debug simulator bundle skips code signing by default (`apple.skip_codesign_simulator_bundles`); `features = ["-apple.skip_codesign_simulator_bundles"]` signs it as before, and device and `-c opt` builds are unaffected. |
 | `app_icons` | Defaults to the `AppIcon.appiconset` in `ios/Runner/Assets.xcassets`. The other sets of the catalog (the launch image, images, colours) are compiled whatever it says. See [App icons](#app-icons). |
 | `accent_color` | The name of a colour set in the catalog to use as the accent colour (`NSAccentColorName`). See [App icons](#app-icons). |
 | `runner_resources` | The Runner files Xcode copies besides code and the catalog. Default: discover translated texts, `PrivacyInfo.xcprivacy` and `GoogleService-Info.plist` in `ios/Runner`. A list takes exactly those files; `[]` takes none. See [Runner files](#runner-files). |
@@ -1317,7 +1340,7 @@ attribute reference, the slice layout and the e2e proof.
 
 #### Running on an iOS device
 
-Simulator builds need no code signing, and a `-c dbg` simulator bundle is not code signed by default: `flutter_ios_app` enables rules_apple's `apple.skip_codesign_simulator_bundles` there, which saves about 3 s of `ProcessAndSign` per edit. Device builds and `-c opt` builds are signed as before. To sign a debug simulator bundle, pass `features = ["-apple.skip_codesign_simulator_bundles"]`. Device builds need a provisioning profile, which is per-developer and should stay out of version control. `flutter_ios_app` takes it directly:
+Simulator builds need no code signing, and a debug simulator bundle is not code signed by default: `flutter_ios_app` enables rules_apple's `apple.skip_codesign_simulator_bundles` there, which saves about 3 s of `ProcessAndSign` per edit. Device builds and `-c opt` builds are signed as before. To sign a debug simulator bundle, pass `features = ["-apple.skip_codesign_simulator_bundles"]`. Device builds need a provisioning profile, which is per-developer and should stay out of version control. `flutter_ios_app` takes it directly:
 
 ```starlark
 # In a git-ignored //device package, so the credential stays local.
@@ -1411,9 +1434,9 @@ For headless macOS CI signing (temporary keychains, `.p12` certificates, `fastla
 There is no way to run a release iOS build without a signing credential. That matters because release-only problems, such as [missing permissions](#release-builds-and-permissions), show up when you run the app, not when you read the code.
 
 - **Device, `-c opt`.** The real thing. Needs a provisioning profile.
-- **Simulator, `-c opt`.** Refused at analysis: "The iOS simulator runs debug builds only". So is the default `fastbuild`. The simulator engine runs kernel under the JIT and cannot load an AOT snapshot, so such a bundle would install, launch, and show a blank white screen with only `Engine run configuration was invalid` in the system log. `flutter build ios --simulator --release` refuses it too.
+- **Simulator, `-c opt`.** Refused at analysis: "The iOS simulator runs debug builds only". The simulator engine runs kernel under the JIT and cannot load an AOT snapshot, so such a bundle would install, launch, and show a blank white screen with only `Engine run configuration was invalid` in the system log. `flutter build ios --simulator --release` refuses it too.
 
-Use `-c dbg` on the simulator and a device for release. A test that needs a simulator bundle under a plain `bazel test //...` gets one from `flutter_ios_simulator_build`, which builds its `targets` with `-c dbg` whatever the command line says. Name it in a test's `data`, or use `flutter_ios_simulator_build_test` in place of a `build_test`:
+Use a debug build on the simulator and a device for release. A build for a device without `-c` is refused too: say `-c dbg` or `-c opt`. A test that needs a simulator bundle whatever `-c` says gets one from `flutter_ios_simulator_build`, which builds its `targets` with `-c dbg` whatever the command line says. Name it in a test's `data`, or use `flutter_ios_simulator_build_test` in place of a `build_test`:
 
 ```starlark
 load("@rules_flutter//flutter:ios.bzl", "flutter_ios_simulator_build_test")
@@ -1939,7 +1962,7 @@ The rule's `args` attribute works automatically. For hot reload, use `flutter_de
 **Cross-compiling from macOS** works in debug mode only, because Flutter publishes no cross-compiling `gen_snapshot` for desktop targets. See [Cross-compiling](#cross-compiling). For creating Linux packages (`.deb`, `.rpm`, AppImage, Snap, and Flatpak), see [Desktop packaging: Linux](docs/desktop-packaging.md#linux).
 
 ```sh
-bazel build //:my_app_linux -c dbg --platforms=@rules_flutter//flutter/platforms:linux_x64
+bazel build //:my_app_linux --platforms=@rules_flutter//flutter/platforms:linux_x64
 ```
 
 <details>
@@ -2142,7 +2165,7 @@ flutter_web_app(
 )
 ```
 
-Unlike the other platforms, the web macro takes `main` and `deps` directly rather than a `flutter_application`. Web compilation goes through dart2wasm or dart2js, which is a different pipeline from the AOT one. `bazel build -c dbg` of a web app compiles the whole program with its `compiler` (dart2wasm by default) after every edit; `flutter_dev run -d chrome` (see [The dev loop](#the-dev-loop)) is the fast way during development.
+Unlike the other platforms, the web macro takes `main` and `deps` directly rather than a `flutter_application`. Web compilation goes through dart2wasm or dart2js, which is a different pipeline from the AOT one. A debug build of a web app (`bazel build`, or with `-c dbg`) compiles the whole program with its `compiler` (dart2wasm by default) after every edit; `flutter_dev run -d chrome` (see [The dev loop](#the-dev-loop)) is the fast way during development.
 
 | Attribute | Description |
 |---|---|
@@ -2152,7 +2175,7 @@ Unlike the other platforms, the web macro takes `main` and `deps` directly rathe
 | `pubspec`, `pubspec_srcs`, `pub_packages` | As on `flutter_application`. `pubspec` defaults to the package's `pubspec.yaml`, and the macro adds the files under `web/` to `pubspec_srcs`. See [Assets](docs/assets.md). |
 | `base_href` | Substituted for `$FLUTTER_BASE_HREF` in `web/index.html`. Defaults to `"/"`. |
 | `web_defines` | Values for `{{NAME}}` placeholders in `web/index.html` and `web/flutter_bootstrap.js`, as `flutter build web --web-define` takes them. |
-| `js_fallback` | Whether the dart2js fallback for browsers without WasmGC is compiled beside the WASM build. `"auto"` (default) compiles it in profile and release and skips it under `-c dbg`, as `flutter run -d chrome --wasm` does; `"true"` and `"false"` hold in every mode. The fallback is a second whole-program compile, as costly in time and memory as the WASM one. |
+| `js_fallback` | Whether the dart2js fallback for browsers without WasmGC is compiled beside the WASM build. `"auto"` (default) compiles it in profile and release and skips it in a debug build, `-c dbg` or no `-c`, as `flutter run -d chrome --wasm` does; `"true"` and `"false"` hold in every mode. The fallback is a second whole-program compile, as costly in time and memory as the WASM one. Without it the app starts in current versions of Chrome, Edge, Firefox and Safari; where it cannot start, the page of a debug build says why. Both need the `flutter.js` of the bundle: in a debug build, a page that loads another one, from a CDN for example, stays blank in Firefox and Safari. |
 | `pwa` | Ship `flutter_service_worker.js` and register it. Defaults to `True`. The worker adds no offline caching. Like `flutter build web`, which [deprecated its caching worker](https://github.com/flutter/flutter/issues/156910), it unregisters itself and reloads its clients, which frees visitors still holding a caching worker from an older deployment. |
 
 The macro always compiles with dart2wasm and renders with skwasm. Compiler settings such as `optimization_level_wasm` and `minify_wasm` pass through to `flutter_web_bundle`. For dart2js or CanvasKit, use `flutter_web_bundle` directly.
@@ -2228,16 +2251,16 @@ So a policy strict enough to be useful cannot live in the dev loop's `web/index.
 | Windows | Web | Yes | n/a | |
 
 The gap is desktop-to-desktop and non-macOS-to-Apple AOT:
-- **Apple release and profile AOT (`ios_*`, `macos_*`) requires a macOS host (or a Darwin-target `gen_snapshot`).** Each `gen_snapshot` binary has its target OS and ABI compiled in at build time (`DART_TARGET_OS_*` in the Dart VM); `--snapshot_kind=app-aot-macho-dylib` only selects the Mach-O container format and does not change the generated machine code's target ABI. In particular, Apple arm64 reserves register `x18` for the platform and uses a different FFI argument ABI from Linux/Android arm64, and `dart:ui` calls the Flutter engine through `@Native` FFI. Because Flutter only publishes Darwin-targeted `gen_snapshot` binaries for macOS hosts, release and profile AOT builds for iOS and macOS are only registered on macOS hosts and fail at analysis on Linux and Windows. Debug/JIT (`-c dbg`) compiles platform-independent kernel `.dill` with `frontend_server` and works from Linux and Windows.
+- **Apple release and profile AOT (`ios_*`, `macos_*`) requires a macOS host (or a Darwin-target `gen_snapshot`).** Each `gen_snapshot` binary has its target OS and ABI compiled in at build time (`DART_TARGET_OS_*` in the Dart VM); `--snapshot_kind=app-aot-macho-dylib` only selects the Mach-O container format and does not change the generated machine code's target ABI. In particular, Apple arm64 reserves register `x18` for the platform and uses a different FFI argument ABI from Linux/Android arm64, and `dart:ui` calls the Flutter engine through `@Native` FFI. Because Flutter only publishes Darwin-targeted `gen_snapshot` binaries for macOS hosts, release and profile AOT builds for iOS and macOS are only registered on macOS hosts and fail at analysis on Linux and Windows. Debug/JIT compiles platform-independent kernel `.dill` with `frontend_server` and works from Linux and Windows.
 - **Desktop to desktop:** there is no release or profile AOT cross-compile between desktop OSes (macOS, Linux, Windows), because Flutter does not publish cross-OS desktop `gen_snapshot` binaries. Build release and profile on the target OS.
-- **Debug bundles across desktops:** macOS to Linux x64 works, with the toolchains of the `llvm` module as in `e2e/cross_compile_example`. There is no toolchain for Linux arm64 from another host. For the other pairs the `flutter_application` builds with `-c dbg`, but the app's C++ runner does not: the runner of a Windows app gets MSVC flags (`/D_WIN32_WINNT=0x0A00`), which `clang++` takes for file names, and the Linux toolchain of `llvm` 0.8.19 does not build on Windows (`unistd.h` is missing).
+- **Debug bundles across desktops:** macOS to Linux x64 works, with the toolchains of the `llvm` module as in `e2e/cross_compile_example`. There is no toolchain for Linux arm64 from another host. For the other pairs the `flutter_application` builds in debug, but the app's C++ runner does not: the runner of a Windows app gets MSVC flags (`/D_WIN32_WINNT=0x0A00`), which `clang++` takes for file names, and the Linux toolchain of `llvm` 0.8.19 does not build on Windows (`unistd.h` is missing).
 - **C build hooks:** a macOS debug kernel on a Linux or Windows host needs an Apple C++ toolchain as soon as a package of the app compiles C in a build hook. Without one the build stops with `No matching toolchains found` for `@bazel_tools//tools/cpp:toolchain_type`.
 - **Linux arm64 and macOS x64 hosts:** debug apps, web apps and tests work. Release and profile apps do not; see [Hosts](../docs/SUPPORT.md#hosts).
-- **iOS and macOS apps build on a Mac only.** `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (`-c dbg` kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
+- **iOS and macOS apps build on a Mac only.** `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (debug kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
 
 ### Release builds and permissions
 
-`flutter create`'s scaffold grants network access in debug and profile builds only, and these rules reproduce that. An app that reaches the network under `-c dbg` can be offline under `-c opt` with no build error, no exception, and nothing in its log. The same shape exists on every platform, because in every case the debug-only grant is for the Dart VM service, not for the app:
+`flutter create`'s scaffold grants network access in debug and profile builds only, and these rules reproduce that. An app that reaches the network in a debug build can be offline under `-c opt` with no build error, no exception, and nothing in its log. The same shape exists on every platform, because in every case the debug-only grant is for the Dart VM service, not for the app:
 
 | Platform | What debug has that release does not | Why |
 |---|---|---|
@@ -2325,7 +2348,7 @@ unzip -oq bazel-bin/my_app_ios.ipa -d /tmp/ipa && \
   plutil -p "/tmp/ipa/Payload/my_app_ios.app/Info.plist"
 ```
 
-Remember that a plain `bazel build` is a release build, so it already takes the release side of each of these choices. `e2e/macos_example`, `e2e/android_example`, and `e2e/ios_example` each have a test that reads the built artifact this way.
+Build with `-c opt` first: a plain `bazel build` is a debug build and takes the debug side of each of these choices. `e2e/macos_example`, `e2e/android_example`, and `e2e/ios_example` each have a test that reads the built artifact this way.
 
 For distribution profiles, `.xcarchive` packaging with dSYMs, and TestFlight / App Store Connect uploads on iOS, see [Releasing an iOS app to TestFlight and the App Store](docs/ios-release.md).
 
@@ -2357,7 +2380,7 @@ flutter_library(
 
 ### flutter_application
 
-Compiles a Flutter app. In debug mode (`-c dbg`) it produces a kernel `.dill` for the JIT. Otherwise it produces AOT native code. Either way it also builds the `flutter_assets/` bundle. The platform macros consume its `FlutterApplicationInfo`.
+Compiles a Flutter app. In debug mode it produces a kernel `.dill` for the JIT. Otherwise it produces AOT native code. Either way it also builds the `flutter_assets/` bundle. The platform macros consume its `FlutterApplicationInfo`.
 
 ```starlark
 flutter_application(
@@ -2459,7 +2482,9 @@ On Android the variant of `flutter_android_app` must be one of the application's
 
 **The SDK's version.** As `flutter build`, `flutter run` and `flutter test` do, every compile (native kernel and its debug modules, `flutter_test`, the integration tests, dart2wasm and dart2js) carries `FLUTTER_VERSION`, `FLUTTER_CHANNEL`, `FLUTTER_GIT_URL`, `FLUTTER_FRAMEWORK_REVISION`, `FLUTTER_ENGINE_REVISION` and `FLUTTER_DART_VERSION` from the toolchain, so `FlutterVersion` from `package:flutter/services.dart` reports the SDK the app was built with. A listed release reports channel `stable`, `https://github.com/flutter/flutter.git` and its tag's commit; a `local_path` SDK reports what its `bin/cache/flutter.version.json` says; a custom `flutter.version` release reports its version, engine and Dart version only. Like the stock tool, `defines`, `dart_defines` values and `extra_dart_defines` refuse these keys and `FLUTTER_ENABLED_FEATURE_FLAGS`. On Flutter 3.47 and later, the native kernel and its debug modules, `flutter_test`, dart2wasm and dart2js also carry `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` (`appBuildName`, `appBuildNumber`), from the `build_name` and `build_number` of the application or test; the integration tests carry the SDK's defines only. In the dev loop, pass `--dart-define` to `flutter_dev run` as to `flutter run`; for the build Bazel makes, add `--bazel-arg=--@rules_flutter//flutter:extra_dart_defines=KEY=VALUE` too.
 
-**Defines in a debug build.** A debug build compiles Dart as kernel modules, one per library, so an edit recompiles one module. A library's constants read the environment (`package:flutter`'s `appFlavor` reads the flavor), and the compiler evaluates a constant in the library's own module, so a module compiles to other bytes under other defines. An application's dependency modules compile once without its `defines`, its flavor and its `dart_defines`, and every flavour of every application over them shares them; each compile records the keys it read. Each application then fixes the modules up for its own environment: a module whose compile read a key the application sets otherwise, or that uses a constant of such a module, compiles again with the application's environment, and every other module is copied. The app's own entry module compiles with the environment too. The linked kernel is byte for byte the one every module compiling with the environment gives: a second flavour compiles `package:flutter` (which reads the flavor) and what reads a define, not the whole closure. `--@rules_flutter//flutter:share_flavour_modules=false` makes the environment the configuration of the dependency modules again, so each flavour compiles every module. An application with a version (Flutter 3.47 and later) is fixed up for it in the same way: `package:flutter` and what reads the version compile again, the rest is copied. Everything else below an application's `deps` is shared by every flavour: native code, plugins, assets and the layering check do not read the defines. The iOS, iOS simulator and macOS builds of one application share every module: on an Apple platform the modules compile for the host platform, since their kernel is the same on each. A `flutter_test` and a `flutter_kernel_target` with `defines` compile their modules with them, as their configuration. Native code (a plugin's `native_deps`, its platform libraries, code and native assets) keeps one configuration whatever the defines. The build tools (the module compiler, the kernel linker, the asset tool, any `dart_binary` built as a tool) are built once whatever the defines. Other rule sets' tools in the closure, such as a `genrule`'s, are built once per set of defines unless your `.bazelrc` has `common --incompatible_exclude_starlark_flags_from_exec_config` (rules_dart's `dart/consumer.bazelrc` carries it). A define value may hold a comma: a module takes it whole.
+**Defines in a debug build.** A debug build compiles Dart as kernel modules, one per library, so an edit recompiles one module. A library's constants read the environment (`package:flutter`'s `appFlavor` reads the flavor), and the compiler evaluates a constant in the library's own module, so a module compiles to other bytes under other defines. An application's dependency modules compile once without its `defines`, its flavor and its `dart_defines`, and every flavour of every application over them shares them; each compile records the keys it read. Each application then fixes the modules up for its own environment: a module whose compile read a key the application sets otherwise, or that uses a constant of such a module, compiles again with the application's environment, and every other module is copied. The app's own entry module compiles with the environment too. The linked kernel is byte for byte the one every module compiling with the environment gives: a second flavour compiles the few libraries of `package:flutter` that read the flavor (a target of their own in the generated repository, so `@deps//:flutter` used as a group of files does not hold them) and what reads a define, not the whole closure. `--@rules_flutter//flutter:share_flavour_modules=false` makes the environment the configuration of the dependency modules again, so each flavour compiles every module. An application with a version (Flutter 3.47 and later) is fixed up for it in the same way: what reads the version compiles again, the rest is copied. With a local Flutter SDK, or a version registered with `flutter.version`, whose `package:flutter` cannot be divided so, all of it compiles again for every flavor and version, and a warning says so. Everything else below an application's `deps` is shared by every flavour: native code, plugins, assets and the layering check do not read the defines. The iOS, iOS simulator and macOS builds of one application share every module: on an Apple platform the modules compile for the host platform, since their kernel is the same on each. A `flutter_test` and a `flutter_kernel_target` with `defines` compile their modules with them, as their configuration. Native code (a plugin's `native_deps`, its platform libraries, code and native assets) keeps one configuration whatever the defines. The build tools (the module compiler, the kernel linker, the asset tool, any `dart_binary` built as a tool) are built once whatever the defines. Other rule sets' tools in the closure, such as a `genrule`'s, are built once per set of defines unless your `.bazelrc` has `common --incompatible_exclude_starlark_flags_from_exec_config` (rules_dart's `dart/consumer.bazelrc` carries it). A define value may hold a comma: a module takes it whole.
+
+**A `select()` on the platform in a debug build.** The modules of a debug Android, iOS or macOS application compile for the machine that builds, so tests and the applications of every platform share them. A Dart library below the application whose `srcs`, `deps`, package name, `language_version` or `env_keys` are a `select()` on the platform (or on the compilation mode) would then be another library than in the release, so the first build prints a warning that names the application, the library and what differs: the application holds the code for the machine that builds, and may be wrong if it uses it. The build goes on, because Bazel sees names and not imports: with a file that only one branch has and nobody imports, the application is right. To compile the modules for the application's own platform, put `common --@rules_flutter//flutter:share_platform_modules=false` into `.bazelrc`. Each platform and ABI then compiles its own modules, apart from the tests' too; tests do not change with the setting. A library with a `select()` that has no branch for the machine that builds, or with a `target_compatible_with` of the phone alone, fails a debug build of the application with an error of Bazel's own ("incompatible", "doesn't match"), and needs the same setting. For an application for the machine that builds (Linux, Windows) the warning comes only for a `select()` on the compilation mode, with `-c dbg`: the modules always compile in `fastbuild`. Generated code is checked in part: a rule that generates Dart code and is given other attributes for the application's platform, by a `select()` or by `$(TARGET_CPU)` or `$(COMPILATION_MODE)`, gives the same warning, although the code can still be the same. Bazel prints one warning for each application, when it analyses it, and not again in the builds after it. A rule that reads the platform itself, in its implementation or its toolchain, and writes other code into a file of the same name is not found: use the setting. The same holds below a library that a rule of your own builds in another compilation mode, for a generator, for `env_keys` and for the files of a `dart_source_set`. The sources of the application itself, native code, plugins and assets always are those of its own platform, and a profile or release build has one platform for everything.
 
 **Defines files and `dart_defines`.** A `dart_defines` target holds Dart environment defines from `.json` and `.env` files (`srcs`), files of already-spelled `-Dname=value` lines (`flagfiles`) and `KEY=VALUE` strings (`values`, which win over the files). It parses them once per configuration, and the compile reads its output, so the values never appear on the command line or in `bazel aquery`. Applications that name the same `dart_defines` target share their debug modules:
 
@@ -2519,7 +2544,7 @@ It takes the compile attributes of `flutter_application` (`main`, `srcs`, `deps`
 
 See [Testing your Flutter app](docs/testing-your-app.md) for the `flutter test` option mapping and tested recipes for alchemist, mocktail, leak tracking, accessibility guidelines, and headless-Chrome widget tests in `e2e/test_libs`.
 
-**The app's version (a known difference from `flutter test`).** On Flutter 3.47 and later, a `flutter_test` defines `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` from its `build_name` and `build_number`, else its pubspec's `version`, as `flutter test` does (the flags `--@rules_flutter//flutter:build_name` and `build_number` do not reach a test, and `flutter test` takes no `--build-name` either). Only the test's own code sees them: `String.fromEnvironment('FLUTTER_BUILD_NAME')` in the test works, but `appBuildName` and `appBuildNumber` from `package:flutter/services.dart` are `null` in a `flutter_test`, unlike under `flutter test`. They are constants of the `package:flutter` module every test shares, which is compiled once, without them, so a version change does not recompile it for every test.
+**The app's version (a known difference from `flutter test`).** On Flutter 3.47 and later, a `flutter_test` defines `FLUTTER_BUILD_NAME` and `FLUTTER_BUILD_NUMBER` from its `build_name` and `build_number`, else its pubspec's `version`, as `flutter test` does (the flags `--@rules_flutter//flutter:build_name` and `build_number` do not reach a test, and `flutter test` takes no `--build-name` either). Only the test's own code sees them: `String.fromEnvironment('FLUTTER_BUILD_NAME')` in the test works, but `appBuildName` and `appBuildNumber` from `package:flutter/services.dart` are `null` in a `flutter_test`, unlike under `flutter test`. They are constants of the few libraries of `package:flutter` that read the version. Those have a module of their own, which every test shares and which is compiled once, without them, so a version change does not recompile it for every test.
 
 `enable_impeller = True` renders with Impeller in `flutter_tester`, as `flutter test --enable-impeller` does, instead of software Skia. A test that draws a shader SkSL cannot compile needs it, and so does a golden meant to match an Impeller device. Shaders are compiled for `flutter_tester` either way, as `flutter test` compiles them.
 
@@ -2708,6 +2733,14 @@ In VS Code, add an attach configuration to `.vscode/launch.json` and paste the p
 
 Set breakpoints in `lib/` or the test file, start the configuration, and resume when the debugger attaches. In IntelliJ and Android Studio, choose **Run -> Attach to Process** (or **Attach to Dart VM**) and enter the same URI in the Dart VM Service field, set breakpoints, then resume the isolate.
 
+The debugger reads the source of a package from the test's kernel, which holds only the test's own files: a frame in one of your packages or one from pub shows an empty document, with the right file and line in the stack. In a test with `track_widget_creation = True`, this puts the source in (experimental):
+
+```sh
+bazel run //:widget_test --@rules_flutter//flutter:embed_test_sources -- --debug
+```
+
+A frame in `package:flutter` stays empty on Linux and macOS with it too, as the test starts from a snapshot.
+
 Do not set `DART_VM_OPTIONS`: the Flutter test VM reads it and fails with `Unrecognized flags: ...` instead of starting the test. Use `--debug` instead.
 
 The Dart CPU profiler is on only with `--debug` and in `bazel coverage`. On Flutter before 3.50, a test that calls `NativeRuntime.streamTimelineTo` with the Perfetto recorder can therefore crash `flutter_tester` when an isolate ends while it streams. Pass `enableProfiler: true` to that call.
@@ -2798,13 +2831,14 @@ On Linux and macOS, the shared `flutter_test` framework base (`platform_strong.d
     - A file that creates a widget binding in a test, `setUp` or `setUpAll`, when no `main()` and no `flutter_test_config.dart` creates one. Make `TestWidgetsFlutterBinding.ensureInitialized();` the first line of its `main()`.
     - A file whose `main()` creates a binding of another class than `AutomatedTestWidgetsFlutterBinding`, most often with `WidgetsFlutterBinding.ensureInitialized()`. Make `TestWidgetsFlutterBinding.ensureInitialized();` the first line of `main()` in every such file. If it needs a class of its own, create that in `flutter_test_config.dart`.
     - A file that sets `HttpOverrides.global` in `main()`. Set it in `setUpAll`.
+    - A file whose `main()` waits (`await`) before its first `test()`: the group fails with `Can't call test() once tests have begun running`. Wait in `setUpAll`.
   - Not noticed, so a test can pass in the group and fail alone:
     - That a file never creates the widget binding it needs. All `main()` functions run before the first test, so a binding that one of them creates is there for every file, and `HttpClient` answers 400 everywhere. Keep plain tests and widget tests in separate groups. In a group of widget files, one that uses services before its first `testWidgets` fails only if it is the first file.
     - Mock handlers of `TestDefaultBinaryMessenger`.
     - `PlatformDispatcher.onError`, and a handle of `ensureSemantics()` that a test does not dispose.
     - Static fields, singletons, service locators, `dart:developer` extensions, and caches of the framework.
     - Timers, streams and ports that a test leaves open, and a zone's own `HttpOverrides`.
-- **Compatibility and reporting:** members must agree on project directory (`pubspec`), `test_assets` / `flutter_assets` (refusal says what differs and how to align or split them), `defines`, `track_widget_creation`, `enable_impeller`, `env`, `env_inherit`, `include_tags`, `exclude_tags`, `dart_test.yaml`, `flutter_test_config.dart`, and `package:flutter_test` dependency. Members compiled together because they share source files see each other's `srcs`, so a file missing from one member's `srcs` shows only when that member is built alone. Members with `code_assets`, `args`, or `shard_count > 1` are refused by name. Members with `target_compatible_with` in the same package (`:name`, `name`, `//pkg:name`, `@//pkg:name`, `@@//pkg:name`, `//:name`, `@//:name`, `@@//:name`) are refused by name while loading; members from other packages cannot be seen while loading and instead mark the whole group incompatible. Like a single `flutter_test`, only file-level `@Tags` is extracted at build time; file-level `@Skip`, `@Timeout`, `@Retry`, `@TestOn`, and `@OnPlatform` are ignored in both single and grouped tests. `test.xml` emits one `<testsuite>` per file (with skipped tests, skipped groups, and all-skipped files counted as skipped, and late errors filed under the file whose test caused them; a late error of the last file after its last test is printed and not counted, as with a single `flutter_test`), `--test_filter` matches test names without the file-path group prefix (as in `dart_test_group`), a normal failure or failing `setUpAll` does not stop later files (and a failing `setUpAll` counts the file as run), and `exit(0)`, `exit(1)`, crashes, hangs, and files without tests fail the group while naming every member without a result.
+- **Compatibility and reporting:** members must agree on project directory (`pubspec`), `test_assets` / `flutter_assets` (refusal says what differs and how to align or split them), `defines`, `track_widget_creation`, `enable_impeller`, `env`, `env_inherit`, `include_tags`, `exclude_tags`, `dart_test.yaml`, `flutter_test_config.dart`, `package:flutter_test` dependency, and the language version (`language_version`, or that of a library of the same package): all state the same one, or none does. Members compiled together because they share source files see each other's `srcs`, so a file missing from one member's `srcs` shows only when that member is built alone. Members with `code_assets`, `args`, or `shard_count > 1` are refused by name. Members with `target_compatible_with` in the same package (`:name`, `name`, `//pkg:name`, `@//pkg:name`, `@@//pkg:name`, `//:name`, `@//:name`, `@@//:name`) are refused by name while loading; members from other packages cannot be seen while loading and instead mark the whole group incompatible. Like a single `flutter_test`, only file-level `@Tags` is extracted at build time; file-level `@Skip`, `@Timeout`, `@Retry`, `@TestOn`, and `@OnPlatform` are ignored in both single and grouped tests. `test.xml` emits one `<testsuite>` per file (with skipped tests, skipped groups, and all-skipped files counted as skipped, and late errors filed under the file whose test caused them; a late error of the last file after its last test is printed and not counted, as with a single `flutter_test`), `--test_filter` matches test names without the file-path group prefix (as in `dart_test_group`), a normal failure or failing `setUpAll` does not stop later files (and a failing `setUpAll` counts the file as run), and `exit(0)`, `exit(1)`, crashes, hangs, and files without tests fail the group while naming every member without a result.
 
 A test action re-runs only when its cache key changes. The key is the test kernel plus the `flutter_base_snapshot` directory (or base `.dill` fallback) plus the `flutter_assets/` tree plus the runner binary plus the test env: editing a library that no test links, touching an asset no test bundles, or changing an unrelated target leaves a passing test cached.
 
@@ -3035,7 +3069,7 @@ flutter_drive_test(
 )
 ```
 
-Build the app in debug mode (`bazel test -c dbg :drive_test`; `flutter_ios_simulator_debug_app` transitions the iOS app to debug simulator automatically): a release app hosts no Dart VM service for the driver to connect to.
+Build the app in debug mode (`bazel test :drive_test`; `flutter_ios_simulator_debug_app` transitions the iOS app to debug simulator automatically): a release app hosts no Dart VM service for the driver to connect to.
 
 | Attribute | Description |
 | --- | --- |

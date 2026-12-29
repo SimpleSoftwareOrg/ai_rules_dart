@@ -1,5 +1,6 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load(":xcode_installed.bzl", "xcode_installed")
 
 # True in the configuration of an iOS app that takes its CocoaPods plugins from a pinned model
 # (`apple_model.json`). `flutter_ios_app` sets it, by a transition, for the Dart graph of such an
@@ -26,7 +27,7 @@ bool_flag(
 # True in the configuration debug kernel modules compile in: the `module_deps` edge of a debug
 # `flutter_application` and of a tracked `flutter_test` (`app_modules_transition`,
 # `test_modules_transition`), both in `fastbuild`. `flutter_app_kernel_module_aspect` compiles modules
-# under it or in `-c dbg`, so a `fastbuild` (release) application registers none. Nobody sets it on a
+# under it or in `-c dbg`, so a release application in `fastbuild` registers none. Nobody sets it on a
 # command line.
 bool_flag(
     name = "debug_modules",
@@ -46,6 +47,25 @@ config_setting(
     constraint_values = ["@platforms//os:ios"],
     flag_values = {":plugins_from_model": "true"},
     visibility = ["//visibility:public"],
+)
+
+# A Mac without Xcode builds for Android, the web and Linux, and runs tests, but no Swift: rules_swift's
+# toolchain fails the analysis of every target that needs it. There a plugin package of a `flutter.pub` hub
+# contributes no macOS library, so that what only analyses the plugin does not fail. A macOS application
+# needs Xcode itself.
+config_setting(
+    name = "macos_without_xcode",
+    constraint_values = ["@platforms//os:macos"],
+    flag_values = {":xcode_installed": "false"},
+    visibility = ["//visibility:public"],
+)
+
+xcode_installed(name = "xcode_installed")
+
+bzl_library(
+    name = "xcode_installed_bzl",
+    srcs = ["xcode_installed.bzl"],
+    visibility = ["//flutter:__subpackages__"],
 )
 
 bzl_library(

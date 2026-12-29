@@ -757,6 +757,12 @@ def _test_tracking_impl(ctx):
         asserts.equals(env, tracked, ".app_debug.tracked." in module, "tracking=%s module stem: %s" % (tracked, module))
         if not tracked:
             asserts.false(env, ".app_debug." in module, "an untracked test keeps its own module stem: " + module)
+    asserts.equals(
+        env,
+        sorted([m.rpartition("/")[2][:-len(".kmod")] + ".texts" for m in modules]) if ctx.attr.embed_test_sources else [],
+        sorted([f.basename for f in _mnemonics(env, "DartKernelLink")[0].inputs.to_list() if f.basename.endswith(".texts")]),
+        "the test's link takes the text of its modules only with //flutter:embed_test_sources",
+    )
     all_actions = analysistest.target_actions(env)
     for want in ctx.attr.expected_defines:
         for action in entry:
@@ -764,14 +770,17 @@ def _test_tracking_impl(ctx):
             asserts.true(env, want in haystack, "expected %s in entry request: %s" % (want, haystack))
     return analysistest.end(env)
 
-_test_tracked_fastbuild_test = analysistest.make(
+_TEST_TRACKING_ATTRS = {
+    "tracked": attr.bool(default = True),
+    "expected_defines": attr.string_list(),
+    "embed_test_sources": attr.bool(default = False),
+}
+_test_tracked_fastbuild_test = analysistest.make(_test_tracking_impl, attrs = _TEST_TRACKING_ATTRS)
+_test_tracked_dbg_test = analysistest.make(_test_tracking_impl, attrs = _TEST_TRACKING_ATTRS, config_settings = _DBG)
+_test_tracked_sources_test = analysistest.make(
     _test_tracking_impl,
-    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
-)
-_test_tracked_dbg_test = analysistest.make(
-    _test_tracking_impl,
-    attrs = {"tracked": attr.bool(default = True), "expected_defines": attr.string_list()},
-    config_settings = _DBG,
+    attrs = _TEST_TRACKING_ATTRS,
+    config_settings = {str(Label("//flutter:embed_test_sources")): True},
 )
 
 def _test_app_sharing_impl(ctx):
@@ -878,6 +887,11 @@ def _flutter_test_sharing_cases(name):
         target_under_test = ":_sharing_flutter_test_tracked",
         tracked = True,
     )
+    _test_tracked_sources_test(
+        name = name + "_flutter_test_embed_test_sources",
+        target_under_test = ":_sharing_flutter_test_tracked",
+        embed_test_sources = True,
+    )
     _test_tracked_fastbuild_test(
         name = name + "_flutter_test_defines_tracks",
         target_under_test = ":_sharing_flutter_test_defined",
@@ -892,6 +906,7 @@ def _flutter_test_sharing_cases(name):
         name + "_flutter_test_default_untracked",
         name + "_flutter_test_tracked",
         name + "_flutter_test_dbg_tracks",
+        name + "_flutter_test_embed_test_sources",
         name + "_flutter_test_defines_tracks",
         name + "_flutter_test_shares_app_modules",
     ]

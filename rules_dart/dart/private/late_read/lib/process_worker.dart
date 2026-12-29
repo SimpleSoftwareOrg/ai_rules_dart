@@ -2,7 +2,7 @@
 /// that is asked over Bazel's protocol.
 library;
 
-import 'dart:convert' show utf8;
+import 'dart:convert' show latin1;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -99,15 +99,10 @@ final class ProcessWorker implements KeptWorker {
     Request request,
     Request seen,
   ) => _replay
-      .answer(
-        process,
-        request.arguments,
-        {
-          for (final MapEntry(key: path, value: text) in seen.files.entries)
-            path: _digestOf(path, text),
-        },
-        {for (final path in request.outputs) path: false},
-      )
+      .answer(process, request.arguments, {
+        for (final MapEntry(key: path, value: text) in seen.files.entries)
+          path: _digestOf(path, text),
+      }, request.outputs)
       .timeout(
         const Duration(minutes: 1),
         onTimeout: () =>
@@ -117,7 +112,7 @@ final class ProcessWorker implements KeptWorker {
   Uint8List _digestOf(String path, String text) {
     final (String, Uint8List)? last = _digests[path];
     if (last != null && last.$1 == text) return last.$2;
-    final Uint8List digest = Replay.digestOf(utf8.encode(text));
+    final Uint8List digest = Replay.digestOf(latin1.encode(text));
     _digests[path] = (text, digest);
     return digest;
   }
@@ -142,7 +137,7 @@ final class ProcessWorker implements KeptWorker {
     files.forEach((path, text) {
       // Also one that is again as it was: Bazel saw another text in between.
       if (_saved[path] != text || seen[path] != text) {
-        _replay.write(path, text);
+        _replay.write(path, text, encoding: latin1);
       }
       if (seen[path] != text && !looksOld) {
         // A file's time, not an output's.

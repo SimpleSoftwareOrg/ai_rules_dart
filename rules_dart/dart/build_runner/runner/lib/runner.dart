@@ -101,7 +101,7 @@ import 'analysis.dart';
 import 'compat.dart';
 import 'declared_paths.dart';
 import 'primary_const.dart';
-import 'worker_protocol.dart' show blake3Of, sentDigest;
+import 'worker_protocol.dart' show WorkerSandbox, blake3Of, sentDigest;
 
 /// Entry point called by the generated `entry.dart`.
 ///
@@ -289,10 +289,14 @@ bool _missesEdit(String path, List<int> Function() read) =>
 /// digests: a state built from another text would be taken for one of the text
 /// Bazel saw. So a target keeps its state only if [asSent].
 class _SentInputs {
-  _SentInputs(this._digests);
+  _SentInputs(this._digests, {required this.inSandbox});
 
   /// The digests by input path, or null without a worker, which keeps nothing.
   final Map<String, String>? _digests;
+
+  /// Whether the worker runs in a sandbox: only there Bazel lets it go on with a
+  /// request that it gave up, while another build writes the inputs anew.
+  final bool inSandbox;
 
   /// The length and hashes of each input whose first read had its digest.
   final _seen = <String, (int, int, int)>{};
@@ -322,6 +326,16 @@ class _SentInputs {
   }
 
   String readText(String path) => utf8.decode(read(path));
+
+  /// The bytes of [path], which an action wrote, and whether what is made of
+  /// them may be kept under its digest: not once any input was read that is not
+  /// [asSent]. Nobody edits such a file, so one with a digest is compared
+  /// [inSandbox] only.
+  ({Uint8List bytes, bool asSent}) readOutput(String path) {
+    final bool compare = inSandbox || (_digests?[path] ?? '').isEmpty;
+    final Uint8List bytes = compare ? read(path) : File(path).readAsBytesSync();
+    return (bytes: bytes, asSent: asSent);
+  }
 }
 
 /// What `isAsSent` of the other workers says, with the SHA-256 of `crypto`. The
@@ -368,6 +382,10 @@ class _Runner {
   /// target's staged root package directory.
   final String _execRoot = Directory.current.path;
   late final Directory _scratch = _makeScratch();
+
+  /// Any folder but Bazel's own is taken for a sandbox.
+  late final bool _inSandbox =
+      WorkerSandbox.at(Directory(_execRoot)).sentAfter != null;
 
   /// What the targets know of each other's packages.
   final _analysis = TargetAnalysis();
@@ -514,7 +532,7 @@ class _Runner {
     Map<String, String>? digests,
     StringBuffer log,
   ) async {
-    final sent = _SentInputs(digests);
+    final sent = _SentInputs(digests, inSandbox: _inSandbox);
     final model = _PackageModel.load(request, buildYamls, sent);
     final root = model.root;
 
@@ -580,6 +598,7 @@ class _Runner {
             packages,
             sdkSummary: request.sdkSummary!,
             sdkSummaryDigest: digests?[request.sdkSummary],
+            readSummary: sent.readOutput,
           ),
           // Set Directory.current to the staged root package directory before
           // `BuildSpec.load`, because builder factories may inspect files on
@@ -593,7 +612,7 @@ class _Runner {
       // Also for a kept state: its first build may not have read the summary,
       // and a previous build may have deleted or replaced it.
       if (!TargetAnalysis.isShared) {
-        await _seedSdkSummary(state, request, digests);
+        await _seedSdkSummary(state, request, digests, sent);
       }
       allPlanned = isNew
           ? state.allOutputsPlannedInitial(root, request.outputs.keys)
@@ -779,6 +798,7 @@ class _Runner {
     _TargetState state,
     _Request request,
     Map<String, String>? digests,
+    _SentInputs sent,
   ) async {
     final summary = request.sdkSummary!;
     final seed = '$summary ${digests?[summary]}';
@@ -796,7 +816,7 @@ class _Runner {
     // replaces the first. The bytes are written rather than copied: a copy
     // keeps the Bazel output's read-only mode, which Windows then refuses
     // to delete or overwrite.
-    _writeWritableBytesSync(target, File(summary).readAsBytesSync());
+    _writeWritableBytesSync(target, sent.readOutput(summary).bytes);
     final config = await loadPackageConfigUri(
       Uri.parse(buildProcessState.packageConfigUri),
     );

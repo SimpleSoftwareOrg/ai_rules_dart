@@ -14,6 +14,7 @@ import 'package:runfiles/runfiles.dart';
 import 'app_archive.dart';
 import 'chmod.dart' as chmodlib;
 import 'sha256.dart' as sha256lib;
+import 'user_path.dart';
 import 'zip_unpack.dart';
 
 const Set<String> _supportedPlatforms = {'linux', 'windows', 'macos'};
@@ -130,109 +131,8 @@ String _normalizeForwardSlashes(String path) {
   return path.replaceAll(r'\', '/');
 }
 
-/// Resolves symlinks on the nearest existing ancestor so containment checks
-/// handle symlinked roots (e.g., macOS `/tmp` -> `/private/tmp`).
-String _canonicalizeWithExistingAncestor(String rawPath) {
-  final String abs = File(rawPath).absolute.path;
-  final List<String> trailing = [];
-  var cursor = abs;
-  while (true) {
-    final FileSystemEntityType t = FileSystemEntity.typeSync(
-      cursor,
-      followLinks: false,
-    );
-    if (t != FileSystemEntityType.notFound) {
-      final String resolved = t == FileSystemEntityType.directory
-          ? Directory(cursor).resolveSymbolicLinksSync()
-          : File(cursor).resolveSymbolicLinksSync();
-      if (trailing.isEmpty) return _normalizePathLexical(resolved);
-      final String joined = _joinPaths(
-        resolved,
-        trailing.reversed.join(Platform.pathSeparator),
-      );
-      return _normalizePathLexical(joined);
-    }
-    final String parent = Directory(cursor).parent.path;
-    if (parent == cursor) {
-      return _normalizePathLexical(abs);
-    }
-    final String base = cursor
-        .substring(parent.length)
-        .replaceAll(
-          RegExp(r'^[/\\]+'),
-          '',
-        );
-    if (base.isNotEmpty) trailing.add(base);
-    cursor = parent;
-  }
-}
-
-String _normalizePathLexical(String path) {
-  final bool isWindows = Platform.isWindows;
-  String normalized = path.replaceAll(r'\', '/');
-  var prefix = '';
-  if (isWindows && RegExp('^[A-Za-z]:').hasMatch(normalized)) {
-    prefix = normalized.substring(0, 2);
-    normalized = normalized.substring(2);
-    if (normalized.startsWith('/')) {
-      prefix += '/';
-      normalized = normalized.substring(1);
-    }
-  } else if (normalized.startsWith('//')) {
-    prefix = '//';
-    normalized = normalized.substring(2);
-  } else if (normalized.startsWith('/')) {
-    prefix = '/';
-    normalized = normalized.substring(1);
-  }
-
-  final List<String> stack = [];
-  for (final String seg in normalized.split('/')) {
-    if (seg.isEmpty || seg == '.') continue;
-    if (seg == '..') {
-      if (stack.isNotEmpty && stack.last != '..') {
-        stack.removeLast();
-      } else if (prefix.isEmpty) {
-        stack.add('..');
-      }
-      continue;
-    }
-    stack.add(seg);
-  }
-  final joined = '$prefix${stack.join('/')}';
-  if (joined.isEmpty) return prefix.isEmpty ? '.' : prefix;
-  return isWindows ? joined.replaceAll('/', r'\') : joined;
-}
-
-/// Normalizes path separators and case-folds on Windows for path comparisons.
-String canonicalPathKey(String path, {bool? isWindows}) {
-  final String normalized = _normalizeForwardSlashes(path);
-  return (isWindows ?? Platform.isWindows)
-      ? normalized.toLowerCase()
-      : normalized;
-}
-
-/// Returns whether [a] and [b] refer to the same path, case-folding on Windows.
-bool isSamePath(String a, String b, {bool? isWindows}) {
-  return canonicalPathKey(a, isWindows: isWindows) ==
-      canonicalPathKey(b, isWindows: isWindows);
-}
-
-/// Returns whether [p] is a rooted POSIX, UNC, or Windows drive-absolute path.
-bool isAbsolutePath(String p) {
-  if (p.startsWith('/') || p.startsWith(r'\')) return true;
-  return RegExp(r'^[A-Za-z]:[/\\]').hasMatch(p);
-}
-
-/// Windows takes `/a` for a folder of the current drive, here the one of [base].
-/// `File.absolute` would put it below the current folder.
-String _withDrive(String path, String base) {
-  if (!Platform.isWindows || path.startsWith(RegExp(r'[/\\]{2}|[A-Za-z]:'))) {
-    return path;
-  }
-  return '${RegExp('^[A-Za-z]:').stringMatch(base) ?? ''}$path';
-}
-
+/// Joins paths that are known to be good: the parts of a bundle, and [a] from
+/// `followLinks`.
 String _joinPaths(String a, String b) {
   if (a.isEmpty) return b;
   if (b.isEmpty) return a;
@@ -243,33 +143,18 @@ String _joinPaths(String a, String b) {
   return '$trimmedA$sep$trimmedB';
 }
 
-bool _isFilesystemRoot(String normalized) {
-  if (normalized == '/' || normalized == r'\') return true;
-  return RegExp(r'^[A-Za-z]:[/\\]?$').hasMatch(normalized);
-}
-
-bool _isWithinDirectory(String candidate, String parent) {
-  final String c = canonicalPathKey(candidate);
-  final String p = canonicalPathKey(parent);
-  if (c == p) return true;
-  final prefix = p.endsWith('/') ? p : '$p/';
-  return c.startsWith(prefix);
-}
-
 /// Resolves and validates the export destination directory.
 ///
 /// Unless [cliDest] is provided on the command line, the resolved path must sit
 /// strictly inside [workspaceDir] (refusing filesystem roots, the workspace
-/// root itself, `.git`, and `..` escapes).
+/// root itself, and `..` escapes). A `.git` is refused either way.
 String resolveExportDest({
   required ExportConfig config,
   required String workspaceDir,
   String? workingDir,
   String? cliDest,
 }) {
-  final String canonicalWorkspace = _canonicalizeWithExistingAncestor(
-    workspaceDir,
-  );
+  final String canonicalWorkspace = followLinks(workspaceDir);
   final String projectDir = config.packageDir.isEmpty
       ? canonicalWorkspace
       : _joinPaths(
@@ -285,31 +170,31 @@ String resolveExportDest({
             ? config.destAttr
             : defaultExportRelativePath(config));
 
-  final String unresolved = isAbsolutePath(rawDest)
-      ? _withDrive(rawDest, workingDir ?? canonicalWorkspace)
-      : _joinPaths(
-          hasCliDest ? (workingDir ?? canonicalWorkspace) : projectDir,
-          rawDest.replaceAll('/', Platform.pathSeparator),
-        );
-  final String resolved = _canonicalizeWithExistingAncestor(unresolved);
+  final String typed = resolveTypedPath(
+    rawDest,
+    from: hasCliDest ? (workingDir ?? canonicalWorkspace) : projectDir,
+  );
+  final String resolved = followLinks(typed);
 
-  if (_isFilesystemRoot(resolved)) {
+  if (isTopOfDisk(resolved, workspace: canonicalWorkspace)) {
     throw FormatException(
       'Refusing to export into filesystem root "$resolved".',
     );
   }
-  if (isSamePath(resolved, canonicalWorkspace)) {
+  if (isSameFolder(resolved, canonicalWorkspace)) {
     throw FormatException(
       'Refusing to export directly into workspace root "$canonicalWorkspace".',
     );
   }
-  final String gitDir = _joinPaths(canonicalWorkspace, '.git');
-  if (_isWithinDirectory(resolved, gitDir)) {
+  if ([
+    typed,
+    resolved,
+  ].any((dest) => isInGitFolder(dest, workspace: canonicalWorkspace))) {
     throw FormatException(
       'Refusing to export into .git directory "$resolved".',
     );
   }
-  if (!hasCliDest && !_isWithinDirectory(resolved, canonicalWorkspace)) {
+  if (!hasCliDest && !isInSameFolder(resolved, canonicalWorkspace)) {
     throw FormatException(
       'Refusing destination "$resolved" outside workspace "$canonicalWorkspace". '
       'Pass --dest on the command line to export outside the workspace.',
@@ -320,7 +205,7 @@ String resolveExportDest({
 
 File _manifestFileFor(String manifestDir, String destDir) {
   final String key = sha256lib.sha256Hex(
-    utf8.encode(canonicalPathKey(destDir)),
+    utf8.encode(pathKey(destDir)),
   );
   return File(_joinPaths(manifestDir, '$key.json'));
 }
@@ -639,7 +524,7 @@ String executeExport({
   final String resolvedManifestDir =
       manifestDir ??
       _joinPaths(
-        _canonicalizeWithExistingAncestor(workspaceDir),
+        followLinks(workspaceDir),
         '.dart_tool${Platform.pathSeparator}rules_flutter_desktop_export',
       );
   final File manifestFile = _manifestFileFor(resolvedManifestDir, destDir);
@@ -713,9 +598,9 @@ List<String> _exportZipArchive({
 }) {
   final Uint8List bytes = zipFile.readAsBytesSync();
   final Directory staging = _createStaging(Directory(destDir).parent);
+  final unpacked = <String>{};
   try {
     // The app that was exported before stays until the new one is complete.
-    final unpacked = <String>{};
     final Directory app = unpackApp(
       bytes,
       staging,
@@ -729,7 +614,47 @@ List<String> _exportZipArchive({
   } on FormatException catch (e) {
     throw FormatException('refusing to unpack ${zipFile.path}: ${e.message}');
   } finally {
+    _deleteStaging(staging, unpacked, out);
+  }
+}
+
+/// Deletes [staging] with the entries [unpacked] in it. What stays is a note on
+/// [out]: the export is done, or has failed with an error of its own.
+void _deleteStaging(Directory staging, Set<String> unpacked, StringSink? out) {
+  try {
+    // By their own names first, the inner ones before the outer ones. On an
+    // ExFAT disk macOS lists `Café` in another form, and does not find it by
+    // that one to delete it.
+    final folders = <String>{};
+    for (final name in unpacked) {
+      _deleteFileOrLink('${staging.path}/$name');
+      var above = name;
+      while (above.isNotEmpty) {
+        folders.add(above);
+        above = _parentRelativeDir(above);
+      }
+    }
+    int depth(String path) => path.split('/').length;
+    for (final String name
+        in folders.toList()..sort((a, b) => depth(b).compareTo(depth(a)))) {
+      final folder = Directory('${staging.path}/$name');
+      if (folder.existsSync()) folder.deleteSync(recursive: true);
+    }
     staging.deleteSync(recursive: true);
+  } on FileSystemException catch (e) {
+    out?.writeln(
+      'flutter_desktop_export: could not delete the working folder '
+      '"${staging.path}" (${e.osError?.message ?? e.message}). '
+      'Nothing needs it any more.',
+    );
+  }
+}
+
+void _deleteFileOrLink(String path) {
+  if (FileSystemEntity.isLinkSync(path)) {
+    Link(path).deleteSync();
+  } else if (FileSystemEntity.isFileSync(path)) {
+    File(path).deleteSync();
   }
 }
 
