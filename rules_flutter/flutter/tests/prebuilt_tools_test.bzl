@@ -34,6 +34,7 @@ load("@rules_dart//dart/internal:prebuilt_tools.bzl", "MODULE_COMPILER_ABI", "PR
 load("//flutter:defs.bzl", "dart_defines", "flutter_application", "flutter_prebuilt_test", "flutter_test")
 load("//flutter:web.bzl", "flutter_web_bundle")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
+load("//flutter/private:engine_artifacts_repo.bzl", "module_pack_attr")
 load(
     "//flutter/private:prebuilt_tools.bzl",
     "DART_SNAPSHOT_TOOLS",
@@ -41,6 +42,7 @@ load(
     "flutter_prebuilt_tools",
     "flutter_tools_archive_repo_impl",
     "flutter_tools_hub_repo_impl",
+    "flutter_tracked_pack_repo_impl",
 )
 load("//flutter/private:toolchains_repo.bzl", "HOST_PLATFORMS")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
@@ -172,6 +174,40 @@ def _archive_repo_manifest_test_impl(ctx):
 
 _archive_repo_manifest_test = unittest.make(_archive_repo_manifest_test_impl)
 
+def _tracked_pack_repo_test_impl(ctx):
+    """The repository of the pack with widget creation tracking has the group that the toolchain names."""
+    env = unittest.begin(ctx)
+    downloads = []
+    files = {}
+    metadata = flutter_tracked_pack_repo_impl(struct(
+        name = "rules_flutter_tracked_pack_3_47_7_linux-x64",
+        attr = struct(url = "https://example.com/pack.tar.gz", sha256 = _SHA256, flutter_version = "3.47.7"),
+        download_and_extract = lambda **kwargs: downloads.append(kwargs),
+        read = lambda path: json.encode({"flutter_version": "3.47.7", "module_pack": "flutter.pack"}) if path == "pack.json" else fail("unexpected read: " + path),
+        file = lambda path, content: files.update({path: content}),
+        repo_metadata = lambda reproducible: struct(reproducible = reproducible),
+    ))
+    asserts.true(env, metadata.reproducible)
+    asserts.equals(env, [{"url": "https://example.com/pack.tar.gz", "sha256": _SHA256}], downloads)
+    asserts.true(env, 'filegroup(name = "module_pack", srcs = ["flutter.pack"],' in files["BUILD.bazel"], files["BUILD.bazel"])
+    return unittest.end(env)
+
+_tracked_pack_repo_test = unittest.make(_tracked_pack_repo_test_impl)
+
+def _module_pack_attr_test_impl(ctx):
+    """The toolchain names the pack of the setting in force only, so Bazel fetches no other (#1306)."""
+    env = unittest.begin(ctx)
+    asserts.equals(env, "", module_pack_attr("", ""))
+    for tracked_pack_repo, on in [("tracked", '"@tracked//:module_pack"'), ("", "None")]:
+        asserts.equals(env, """    module_pack = select({
+        "@rules_flutter//flutter/private/settings:tests_track_widget_creation": %s,
+        "//conditions:default": "@tools//:module_pack",
+    }),
+""" % on, module_pack_attr("tools", tracked_pack_repo))
+    return unittest.end(env)
+
+_module_pack_attr_test = unittest.make(_module_pack_attr_test_impl)
+
 def _hub_repo_fallback_and_select_test_impl(ctx):
     """Hub emits source fallback when unpinned and exec-platform selects when pinned."""
     env = unittest.begin(ctx)
@@ -242,7 +278,7 @@ def _module_extension_wiring_test_impl(ctx):
         archive_rule = lambda **kwargs: archives_empty.append(kwargs),
         hub_rule = lambda **kwargs: hubs_empty.append(kwargs),
     )
-    asserts.equals(env, {}, repos_empty)
+    asserts.equals(env, struct(tools = {}, tracked_packs = {}), repos_empty)
     asserts.equals(env, [], archives_empty)
     asserts.equals(env, 1, len(hubs_empty))
     asserts.equals(env, [], hubs_empty[0]["platforms"])
@@ -252,7 +288,11 @@ def _module_extension_wiring_test_impl(ctx):
     synthetic_table = {
         "tools": {
             "3.47.7": {
-                "linux-x64": {"url": "https://example.com/3477-linux.tar.gz", "sha256": _SHA256},
+                "linux-x64": {
+                    "url": "https://example.com/3477-linux.tar.gz",
+                    "sha256": _SHA256,
+                    "tracked_pack": {"url": "https://example.com/3477-linux-pack.tar.gz", "sha256": _SHA256_B},
+                },
                 "macos-arm64": {"url": "https://example.com/3477-macos.tar.gz", "sha256": _SHA256_B},
             },
             "3.50.1": {
@@ -262,11 +302,13 @@ def _module_extension_wiring_test_impl(ctx):
     }
     archives_pinned = []
     hubs_pinned = []
+    packs_pinned = []
     repos_pinned = flutter_prebuilt_tools(
         _fake_module_ctx(synthetic_table),
         "3.47.7",
         archive_rule = lambda **kwargs: archives_pinned.append(kwargs),
         hub_rule = lambda **kwargs: hubs_pinned.append(kwargs),
+        tracked_pack_rule = lambda **kwargs: packs_pinned.append(kwargs),
     )
     asserts.equals(
         env,
@@ -279,8 +321,17 @@ def _module_extension_wiring_test_impl(ctx):
                 "linux-x64": "rules_flutter_tools_3_50_1_linux-x64",
             },
         },
-        repos_pinned,
+        repos_pinned.tools,
     )
+
+    # Only the platform whose entry has a second archive gets its repository.
+    asserts.equals(env, {"3.47.7": {"linux-x64": "rules_flutter_tracked_pack_3_47_7_linux-x64"}}, repos_pinned.tracked_packs)
+    asserts.equals(env, [{
+        "name": "rules_flutter_tracked_pack_3_47_7_linux-x64",
+        "url": "https://example.com/3477-linux-pack.tar.gz",
+        "sha256": _SHA256_B,
+        "flutter_version": "3.47.7",
+    }], packs_pinned)
     asserts.equals(env, 3, len(archives_pinned))
     asserts.equals(env, 1, len(hubs_pinned))
     asserts.equals(env, ["darwin-arm64", "linux-x64"], hubs_pinned[0]["platforms"])
@@ -295,7 +346,7 @@ def _module_extension_wiring_test_impl(ctx):
         archive_rule = lambda **kwargs: archives_source.append(kwargs),
         hub_rule = lambda **kwargs: hubs_source.append(kwargs),
     )
-    asserts.equals(env, {}, repos_source)
+    asserts.equals(env, struct(tools = {}, tracked_packs = {}), repos_source)
     asserts.equals(env, [], archives_source)
     asserts.equals(env, [], hubs_source[0]["platforms"])
     asserts.equals(env, expected_sources, hubs_source[0]["sources"])
@@ -408,6 +459,8 @@ def prebuilt_tools_test_suite(name):
         name + "_unit",
         _registered_tools_test,
         _archive_repo_manifest_test,
+        _tracked_pack_repo_test,
+        _module_pack_attr_test,
         _hub_repo_fallback_and_select_test,
         _module_extension_wiring_test,
     )

@@ -1183,8 +1183,12 @@ def _module_pack_use_test_impl(ctx):
         tools = takes_pack,
         pack = pack,
         pack_output = False,
+        pack_tracks = False,
     )
     asserts.equals(env, struct(pack = pack, write = False), module_pack_use(**case))
+    tracking = {"pack_tracks": True, "record_env": True, "tracked": True}
+    asserts.equals(env, struct(pack = pack, write = False), module_pack_use(**(case | tracking)))
+    asserts.equals(env, struct(pack = None, write = True), module_pack_use(**(case | tracking | {"pack_output": True})))
     asserts.equals(env, struct(pack = None, write = True), module_pack_use(**(case | {"pack_output": True})))
     asserts.equals(env, struct(pack = None, write = True), module_pack_use(**(case | {"pack_output": True, "pack": None})))
     asserts.equals(env, struct(pack = None, write = False), module_pack_use(**(case | {"pack": None})))
@@ -1195,6 +1199,10 @@ def _module_pack_use_test_impl(ctx):
         {"workspace_name": ""},
         {"tracked": True},
         {"record_env": True},
+        {"record_env": True, "tracked": True},
+        {"pack_tracks": True},
+        {"pack_tracks": True, "tracked": True},
+        {"pack_tracks": True, "record_env": True},
         {"worker": False},
         {"tools": struct(prebuilt_module = False)},
         {"tools": struct()},

@@ -341,6 +341,7 @@ void main() {
         <String>[
           'startup --windows_enable_symlinks',
           'common --@rules_flutter//flutter:fastbuild_mode=debug',
+          'common --@rules_flutter//flutter:test_track_widget_creation',
           'try-import %workspace%/.bazelrc.user',
         ],
       );

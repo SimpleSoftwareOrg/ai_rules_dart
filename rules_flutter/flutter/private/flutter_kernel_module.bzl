@@ -1204,13 +1204,14 @@ def _flutter_module_options(env, platform_dill, droppable, frontend_flags, extra
         target_label = target_label,
     )
 
-def module_pack_use(target_name, package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output):
+def module_pack_use(target_name, package_name, workspace_name, tracked, record_env, worker, tools, pack, pack_output, pack_tracks):
     """Whether a module compile takes a pack of prebuilt modules, or writes one.
 
-    A pack holds the target `flutter` of `package:flutter` without widget creation tracking, as a lock of an
-    external repository gives it. It does not hold `flutter_app_env`, the few libraries that read an app's flavor or
-    version, so that one does not ask. The module compiler finds no match without a worker, or for an application's
-    module, which records its environment.
+    A pack holds the target `flutter` of `package:flutter`, as a lock of an external repository gives it: as tests
+    without widget creation tracking compile it, or, with `//flutter:test_track_widget_creation`, as tests with it and
+    debug applications do, which record its environment. Only a compile of the pack's kind asks. A pack does not hold
+    `flutter_app_env`, the few libraries that read an app's flavor or version, so that one does not ask. The module
+    compiler finds no match without a worker.
 
     Args:
         target_name: The name of the module's target.
@@ -1222,12 +1223,13 @@ def module_pack_use(target_name, package_name, workspace_name, tracked, record_e
         tools: The kernel tools struct.
         pack: The pack File, or None.
         pack_output: Whether `//flutter/private:module_pack_output` is set.
+        pack_tracks: Whether the pack is the one with widget creation tracking.
 
     Returns:
         struct(pack, write): the pack to name (File or None), and whether to write one.
     """
-    eligible = (target_name == "flutter" and package_name == "flutter" and bool(workspace_name) and not tracked and
-                not record_env and worker and getattr(tools, "prebuilt_module", False))
+    eligible = (target_name == "flutter" and package_name == "flutter" and bool(workspace_name) and
+                tracked == pack_tracks and record_env == pack_tracks and worker and getattr(tools, "prebuilt_module", False))
     write = eligible and pack_output
     return struct(pack = pack if eligible and not write else None, write = write)
 
@@ -1282,7 +1284,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
     unused = ctx.actions.declare_file(kmod.basename + ".unused_inputs", sibling = kmod) if spec.record_env else None
     toolchain = ctx.toolchains["@rules_flutter//flutter:toolchain_type"]
     pack_use = module_pack_use(
-        spec.target_name,
+        ctx.label.name,
         spec.package_name,
         ctx.label.workspace_name,
         bool(spec.frontend_flags),
@@ -1291,6 +1293,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         tools,
         getattr(toolchain, "module_pack", None),
         getattr(toolchain, "module_pack_output", False),
+        getattr(toolchain, "module_pack_tracks", False),
     )
     text_use = module_text_use(spec.embed_sources, tools)
     texts = ctx.actions.declare_file(stem + ".texts", sibling = kmod) if text_use.apart else None

@@ -111,6 +111,7 @@ def _flutter_toolchain_impl(ctx):
         dart_module_compiler_texts = getattr(dart_tc, "module_compiler_texts", False) if dart_tc else False,
         module_pack = (ctx.files._module_pack or ctx.files.module_pack or [None])[0],
         module_pack_output = ctx.attr._module_pack_output[BuildSettingInfo].value,
+        module_pack_tracks = ctx.attr._module_pack_tracks[BuildSettingInfo].value,
         template_variables = template_variables,
         default = default,
         _is_builtin_default = is_builtin_default,
@@ -165,6 +166,11 @@ flutter_toolchain = rule(
         "_module_pack": attr.label(
             default = Label("//flutter/private:module_pack"),
             allow_files = True,
+        ),
+        # The setting that `module_pack` is chosen by, in the generated repositories.
+        "_module_pack_tracks": attr.label(
+            default = Label("//flutter:test_track_widget_creation"),
+            providers = [BuildSettingInfo],
         ),
         "_module_pack_output": attr.label(
             default = Label("//flutter/private:module_pack_output"),
