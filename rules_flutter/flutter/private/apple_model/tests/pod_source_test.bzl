@@ -2,7 +2,7 @@
 
 load("@bazel_skylib//lib:partial.bzl", "partial")
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "outside_directories", "outside_search_paths", "pod_source_reproducible", "system_tar")
+load("//flutter/private/apple_model:pod_source.bzl", "appledouble_names", "fetch_pod_source", "flattened_root", "included_sources", "outside_directories", "outside_search_paths", "pod_source_build", "pod_source_reproducible", "system_tar")
 
 visibility(["//flutter/private/apple_model/..."])
 
@@ -153,6 +153,21 @@ def _pub_git_fetch_test_impl(ctx):
 
 _pub_git_fetch_test = unittest.make(_pub_git_fetch_test_impl)
 
+def _sdk_source_is_fetched_first_test_impl(ctx):
+    """A pod of the Flutter SDK is a link into the SDK's source: a load has Bazel fetch it before the globs run."""
+    env = unittest.begin(ctx)
+    load_line = 'load("%s", "FETCHED")' % Label("@flutter_sdk_source//:fetched.bzl")
+    build = pod_source_build("//:apple_model.json", {"kind": "flutter_sdk"})
+    asserts.true(env, load_line in build.split("\n"), build)
+    asserts.true(env, build.find(load_line) < build.find("pod_targets(name"), build)
+
+    # Any other source holds its own files, and must not make a build fetch the SDK's.
+    for kind in ["http", "git", "pub_git"]:
+        asserts.false(env, "flutter_sdk_source" in pod_source_build("//:apple_model.json", {"kind": kind}), kind)
+    return unittest.end(env)
+
+_sdk_source_is_fetched_first_test = unittest.make(_sdk_source_is_fetched_first_test_impl)
+
 def _reproducible_test_impl(ctx):
     env = unittest.begin(ctx)
 
@@ -269,6 +284,7 @@ def pod_source_test_suite(name):
             _system_tar_test,
             _pub_git_fetch_test,
             _reproducible_test,
+            _sdk_source_is_fetched_first_test,
             _included_sources_test,
             _outside_directories_test,
         ]]

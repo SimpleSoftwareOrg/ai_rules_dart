@@ -15,6 +15,7 @@ holds the plugin sources (the pub archives, by the hash pub recorded) and the ge
 load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git", "git_package_subdir", "materialize_git")
+load("//flutter/private:flutter_sdk_package.bzl", "sdk_source_load")
 load(":maven.bzl", "maven_urls", "workspace_urls")
 load(":maven_artifact.bzl", "maven_artifact")
 load(":names.bzl", "SCHEMA", "agp_tested", "agp_tested_text", "artifact_repo")
@@ -506,6 +507,7 @@ def _hub_impl(ctx):
 
     # Plugin projects of the Flutter SDK itself (integration_test): linked from the SDK's packages,
     # which the Flutter toolchain of the build already has. Only an app with such a plugin reads them.
+    sdk_load = ""
     for p in model["projects"].values():
         root, _, rel = p["dir"].partition(":")
         parts = rel.split("/")
@@ -517,6 +519,7 @@ def _hub_impl(ctx):
             if not source.exists:
                 fail("android_model: the Flutter SDK of this build has no packages/%s, which the pin names as a plugin project. Pin again with the Flutter version the build uses: `%s`." % (parts[1], pin))
             ctx.symlink(source, link)
+            sdk_load = sdk_source_load()
         if _has_build_files(ctx, "flutter/" + rel):
             fail("android_model: %s of the Flutter SDK holds BUILD files; its sources cannot be read as one package" % rel)
 
@@ -534,7 +537,7 @@ def _hub_impl(ctx):
         "sdk": sdk,
     }
     ctx.file("model.bzl", "MODEL = " + repr(model) + "\nINFO = " + repr(info) + "\n")
-    ctx.file("BUILD.bazel", """load("@rules_flutter//flutter/private/android_model:targets.bzl", "android_model_hub_targets")
+    ctx.file("BUILD.bazel", sdk_load + """load("@rules_flutter//flutter/private/android_model:targets.bzl", "android_model_hub_targets")
 load(":model.bzl", "INFO", "MODEL")
 
 package(default_visibility = ["//visibility:public"])
