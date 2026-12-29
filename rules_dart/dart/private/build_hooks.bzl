@@ -288,6 +288,22 @@ def _wrapper(ctx, name, body):
 # environment: the hook runner gives each hook its own temp directory.
 _MSVC_PROMPT_SKIP = ("TEMP", "TMP")
 
+def ndk_tools(cc):
+    """The NDK's own tools, by the path of its compiler.
+
+    Args:
+      cc: The path of the C compiler of an Android toolchain.
+
+    Returns:
+      `struct(cc, ar, ld)`, with `.exe` names on Windows; None when `cc` is
+      not a `clang`, as an NDK's compiler is on every host.
+    """
+    base, _, name = cc.rpartition("/")
+    exe = ".exe" if name.endswith(".exe") else ""
+    if not base or name != "clang" + exe:
+        return None
+    return struct(cc = cc, ar = base + "/llvm-ar" + exe, ld = base + "/ld.lld" + exe)
+
 def is_msvc_toolchain(compiler, cc):
     """Whether a C toolchain is MSVC's or clang-cl, which need MSVC's environment.
 
@@ -383,7 +399,7 @@ def _toolchain_tools(ctx, cc_toolchain, target):
     compiler must end in `clang` or contain `-gcc`, an archiver end in `ar`, a
     linker in `ld`; on Windows `cl.exe`, `lib.exe` and `link.exe`), and
     computes an Android sysroot from the compiler's own directory. So the
-    NDK's `clang` is passed as it is, MSVC's tools (and clang-cl's) are passed
+    NDK's `clang` (`clang.exe`) is passed as it is, MSVC's tools (and clang-cl's) are passed
     as they are with a Developer Command Prompt script holding the
     toolchain's environment, and any other toolchain gets three generated
     tools with those names that run the toolchain's own tools with its flags.
@@ -408,9 +424,9 @@ def _toolchain_tools(ctx, cc_toolchain, target):
     cc = cc_common.get_tool_for_action(feature_configuration = features, action_name = "c-compile")
     ar = cc_common.get_tool_for_action(feature_configuration = features, action_name = "c++-link-static-library")
     ld = cc_common.get_tool_for_action(feature_configuration = features, action_name = "c++-link-dynamic-library")
-    if target.os == "android" and cc.endswith("/clang"):
-        base = cc.rpartition("/")[0]
-        return struct(cc = cc, ar = base + "/llvm-ar", ld = base + "/ld.lld", files = [], developer_prompt = None, env = {})
+    ndk = ndk_tools(cc) if target.os == "android" else None
+    if ndk:
+        return struct(cc = ndk.cc, ar = ndk.ar, ld = ndk.ld, files = [], developer_prompt = None, env = {})
     compile_variables = cc_common.create_compile_variables(
         feature_configuration = features,
         cc_toolchain = cc_toolchain,
