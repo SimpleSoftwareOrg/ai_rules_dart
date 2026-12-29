@@ -101,6 +101,8 @@ Set up VS Code, Android Studio / IntelliJ IDEA, Neovim, Zed, and Xcode for a `ru
 
    Each entry carries the app's `main` entry as `program`, and the `run` entries include `args: ["--flavor", <flavor>]` when the target has a flavor. If `.vscode/launch.json` already exists, `flutter_dev ide` merges it as JSONC: only entries whose `name` starts with `flutter_dev` are updated or pruned when targets are removed, leaving user configurations, comments, and formatting byte-for-byte intact. If the file cannot be parsed as JSONC, `flutter_dev ide` prints those configurations and exits non-zero.
 
+   For an iPhone or iPad pass the CPU here, too: `flutter_dev ide --bazel-target=//:app_device --bazel-arg=--ios_multi_cpus=arm64`. The configurations keep it; without it they build for the simulator.
+
 2. `flutter_dev ide` creates or updates `.vscode/settings.json` non-destructively so VS Code does not overwrite `.dart_tool/package_config.json` on `pubspec.yaml` saves or watch `bazel-*` symlinks:
 
    <!-- block: flutter-dev-vscode-settings -->

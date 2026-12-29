@@ -182,6 +182,39 @@ void main() {
     expect(Directory('$project/$iosAppDir/${ended.pid}').existsSync(), isFalse);
   });
 
+  test('an app for the simulator does not go to a real iPhone, when the id says it is one', () {
+    String? why(String? device, {String? platform = 'iphonesimulator'}) =>
+        simulatorAppForPhone(
+          'app.app',
+          '//:app',
+          device,
+          platformName: (_) => platform,
+        );
+    const phones = <String>[
+      '00008110-0123456789ABCDEF',
+      '0123456789abcdef0123456789abcdef01234567',
+    ];
+    for (final phone in phones) {
+      expect(
+        why(phone),
+        '//:app was built for the simulator, and $phone is an iPhone or iPad. '
+        'Build it with --bazel-arg=--ios_multi_cpus=arm64, and take out any other --ios_multi_cpus '
+        '(.bazelrc, --bazel-arg): Bazel adds them up and the first one counts.',
+      );
+      expect(why(phone, platform: 'iphoneos'), isNull);
+      expect(why(phone, platform: null), isNull);
+    }
+    // A name, a part of an id, a simulator, no device.
+    for (final device in <String?>[
+      "Ann's iPhone",
+      '00008110',
+      '01234567-89AB-CDEF-0123-456789ABCDEF',
+      null,
+    ]) {
+      expect(why(device), isNull, reason: '$device');
+    }
+  });
+
   test('anything else goes to the stock tool as it is', () {
     write('mac/app.app/Contents/Info.plist', '<plist/>');
     expect(

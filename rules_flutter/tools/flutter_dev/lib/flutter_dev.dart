@@ -379,6 +379,8 @@ Future<int> _session(
         final ({String binary, bool seeded}) handed = _handedOver(
           _appBinary(out, target),
           projectDir,
+          target,
+          options.deviceId,
           seed: seed,
         );
         seededLaunch = handed.seeded;
@@ -1012,15 +1014,20 @@ int _ide(
 /// dates follow the content, so that an install over the app installed before takes every changed
 /// file (see `ios_app.dart`); for a debug desktop bundle when [seed] is available, and for each one
 /// on Windows, the app in a launch folder from `stageDesktopLaunch` (see `desktop_launch.dart`).
-/// With the [seed] breakpoints bind without a post-launch hot restart.
+/// With the [seed] breakpoints bind without a post-launch hot restart. An app of [target] for the
+/// simulator is not handed over when [deviceId] is an iPhone's.
 ({String binary, bool seeded}) _handedOver(
   String binary,
-  String projectDir, {
+  String projectDir,
+  String target,
+  String? deviceId, {
   String? seed,
 }) {
   final watch = Stopwatch()..start();
   final String? app = stageIosApp(binary, projectDir);
   if (app != null) {
+    final String? wrong = simulatorAppForPhone(app, target, deviceId);
+    if (wrong != null) throw UsageException(wrong);
     stderr.writeln(
       'flutter_dev: the iOS app, with file dates that follow the content, is $app '
       '(${watch.elapsedMilliseconds} ms)',

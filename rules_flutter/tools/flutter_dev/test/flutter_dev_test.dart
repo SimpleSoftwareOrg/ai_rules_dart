@@ -804,6 +804,36 @@ esac
       });
     });
 
+    // `plutil` reads the plist, so only a Mac knows; only a Mac runs iOS apps.
+    test(
+      'an app for the simulator is not handed over for a real iPhone',
+      () async {
+        _writeZip('$execRoot/$top/app.ipa', <String, List<int>>{
+          'Payload/app.app/Info.plist': utf8.encode(
+            '''
+<?xml version="1.0"?>
+<plist version="1.0"><dict><key>DTPlatformName</key><string>iphonesimulator</string></dict></plist>''',
+          ),
+        });
+        builds(<String>['$top/app.ipa']);
+        final (int phone, String? line) = await stock(<String>[
+          'run',
+          '-d',
+          '00008110-0123456789ABCDEF',
+        ]);
+        expect(phone, 64);
+        expect(line, isNull);
+        final (int named, String? handed) = await stock(<String>[
+          'run',
+          '-d',
+          'iPhone',
+        ]);
+        expect(named, 0);
+        expect(handed, isNotNull);
+      },
+      testOn: 'mac-os',
+    );
+
     test(
       'the run in a terminal, which restarts the app, gets it too',
       () async {
