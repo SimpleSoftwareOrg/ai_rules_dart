@@ -147,16 +147,16 @@ jobs:
             sed -n '/"problems"/,$p' "$side"
           fi
           pack=-
-          [[ -f "$out/tracked_pack-$PLATFORM.tar.gz" ]] &&
-            pack=$(wc -c <"$out/tracked_pack-$PLATFORM.tar.gz" | tr -d ' ')
-          if grep -qs '"tracked_pack_problems"' "$side"; then
+          [[ -f "$out/untracked_pack-$PLATFORM.tar.gz" ]] &&
+            pack=$(wc -c <"$out/untracked_pack-$PLATFORM.tar.gz" | tr -d ' ')
+          if grep -qs '"untracked_pack_problems"' "$side"; then
             pack="none, two builds differ"
-            echo "::warning title=$MODULE $PLATFORM ships no tracked pack::two builds of package:flutter with widget creation tracking differ"
+            echo "::warning title=$MODULE $PLATFORM ships no untracked pack::two builds of package:flutter without widget creation tracking differ"
           fi
-          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes; tracked pack $pack"
+          line="prebuilt tools: $MODULE $PLATFORM: $verdict; tools archive $tools bytes; scanner archive $scanner bytes; untracked pack $pack"
           echo "$line"
           {
-            echo '| module | platform | builds | tools archive bytes | scanner archive bytes | tracked pack bytes |'
+            echo '| module | platform | builds | tools archive bytes | scanner archive bytes | untracked pack bytes |'
             echo '|---|---|---|---|---|---|'
             echo "| $MODULE | $PLATFORM | $verdict | $tools | $scanner | $pack |"
           } >>"$GITHUB_STEP_SUMMARY"

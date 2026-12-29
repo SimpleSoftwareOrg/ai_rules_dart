@@ -985,7 +985,7 @@ archive_override(
         List<String> absent,
         List<String> differed,
         List<String> missing,
-        List<String> untrackedOnly,
+        List<String> trackedOnly,
       })
       table(List<Sidecar> sidecars) => toolsTable(
         set: flutter,
@@ -1125,20 +1125,20 @@ archive_override(
       );
     });
 
-    test('the tracked pack ships as its own archive, or not at all', () {
+    test('the untracked pack ships as its own archive, or not at all', () {
       final split = splitSet({
         ...files,
-        'tracked_pack/flutter.pack': [7],
-        'tracked_pack/pack.json': [8],
+        'untracked_pack/flutter.pack': [7],
+        'untracked_pack/pack.json': [8],
       });
       expect(split.tools.keys, unorderedEquals(files.keys));
-      expect(split.trackedPack, {
+      expect(split.untrackedPack, {
         'flutter.pack': [7],
         'pack.json': [8],
       });
-      expect(splitSet(files).trackedPack, isEmpty);
+      expect(splitSet(files).untrackedPack, isEmpty);
       final List<int> archive = tarGz(split.tools);
-      final List<int> pack = tarGz(split.trackedPack);
+      final List<int> pack = tarGz(split.untrackedPack);
       final String packDigest = sha256.convert(pack).toString();
       Sidecar of(
         String platform, {
@@ -1150,18 +1150,18 @@ archive_override(
         version: '3.47.9',
         sha256: sha256.convert(archive).toString(),
         problems: const [],
-        trackedPackSha256: digest,
-        trackedPackProblems: problems,
+        untrackedPackSha256: digest,
+        untrackedPackProblems: problems,
       );
       final Sidecar ships = of('linux-x64', digest: packDigest);
       final Sidecar differs = of(
         'macos-arm64',
-        problems: ['tracked_pack/flutter.pack: a != b'],
+        problems: ['untracked_pack/flutter.pack: a != b'],
       );
-      expect(Sidecar.parse(ships.encode()).trackedPackSha256, packDigest);
+      expect(Sidecar.parse(ships.encode()).untrackedPackSha256, packDigest);
       expect(
-        Sidecar.parse(differs.encode()).trackedPackProblems,
-        differs.trackedPackProblems,
+        Sidecar.parse(differs.encode()).untrackedPackProblems,
+        differs.untrackedPackProblems,
       );
       final ToolSet flutter = toolSets['rules_flutter']!;
       final result = toolsTable(
@@ -1169,33 +1169,33 @@ archive_override(
         tag: 't',
         download: 'd',
         archives: {ships: archive, differs: archive},
-        trackedPacks: {ships: pack},
+        untrackedPacks: {ships: pack},
       );
       final tools = result.table['tools']! as Map<String, Object?>;
       final platforms = tools['3.47.9']! as Map<String, Object?>;
       expect(
         platforms['linux-x64'],
-        containsPair('tracked_pack', {
-          'url': 'd/t/t-tracked_pack-3.47.9-linux-x64.tar.gz',
+        containsPair('untracked_pack', {
+          'url': 'd/t/t-untracked_pack-3.47.9-linux-x64.tar.gz',
           'sha256': packDigest,
         }),
       );
-      // The tools of a platform ship also when its tracked pack does not, and
+      // The tools of a platform ship also when its untracked pack does not, and
       // the notes say so.
       expect((platforms['macos-arm64']! as Map<String, Object?>).keys, [
         'url',
         'sha256',
       ]);
-      expect(result.untrackedOnly, ['macos-arm64']);
+      expect(result.trackedOnly, ['macos-arm64']);
       expect(
         toolsNote(
           table: result.table,
           differed: const [],
           missing: const [],
-          untrackedOnly: result.untrackedOnly,
+          trackedOnly: result.trackedOnly,
         ),
         'Prebuilt tools: linux-x64 (3.47.9), macos-arm64 (3.47.9). With '
-        '`test_track_widget_creation`, `package:flutter` is compiled in the '
+        '`test_track_widget_creation` off, `package:flutter` is compiled in the '
         'project on: macos-arm64 (two builds of it differed there).',
       );
       expect(
@@ -1204,7 +1204,7 @@ archive_override(
           tag: 't',
           download: 'd',
           archives: {ships: archive},
-          trackedPacks: {
+          untrackedPacks: {
             ships: [0],
           },
         ),

@@ -17,10 +17,10 @@
 #   rules_dart-v<version>-pub_scanner-<platform>.tar.gz
 #                                          the pub archive scanner of one
 #                                          platform, built by the same job
-#   rules_flutter-v<version>-tracked_pack-<flutter>-<platform>.tar.gz
+#   rules_flutter-v<version>-untracked_pack-<flutter>-<platform>.tar.gz
 #                                          package:flutter compiled in advance
-#                                          with widget creation tracking, built
-#                                          by the same job
+#                                          without widget creation tracking,
+#                                          built by the same job
 #
 # Both are written to $RELEASE_OUT (default: the current directory). What
 # `export-ignore` in the module's .gitattributes removes is not in the

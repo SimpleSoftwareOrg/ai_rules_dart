@@ -1,9 +1,9 @@
 // The packs of prebuilt modules of a rules_flutter release (`release tools
 // build` fills them, `release tools pack-check` proves that a consumer hits
-// them). One is in the tools archive, for tests that do not track widget
-// creation; the other is an archive of its own, for tests that do and debug
-// applications. The compiler that fills them is the tools archive's: its
-// digest is in the key.
+// them). One is in the tools archive, for tests and debug applications, which
+// track widget creation; the other is an archive of its own, for tests that do
+// not. The compiler that fills them is the tools archive's: its digest is in
+// the key.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -19,13 +19,13 @@ const String packFile = 'files/flutter.pack';
 /// Which module a pack holds: the setting it is filled and taken with, and how
 /// the module's files start.
 enum PackKind {
-  /// As tests without widget creation tracking compile it.
-  untracked([], 'flutter.flutter.'),
+  /// As tests and debug applications share it, with widget creation tracking.
+  tracked([], 'flutter.app_debug.tracked.flutter.'),
 
-  /// As tests with it and debug applications share it.
-  tracked([
-    '--@rules_flutter//flutter:test_track_widget_creation',
-  ], 'flutter.app_debug.tracked.flutter.');
+  /// As tests without it compile it.
+  untracked([
+    '--no@rules_flutter//flutter:test_track_widget_creation',
+  ], 'flutter.flutter.');
 
   const PackKind(this.setting, this.module);
 
@@ -36,8 +36,8 @@ enum PackKind {
   final String module;
 }
 
-const _trackedPackFile = 'flutter.pack';
-const _trackedPackManifest = 'pack.json';
+const _untrackedPackFile = 'flutter.pack';
+const _untrackedPackManifest = 'pack.json';
 
 /// Where the locks of the filled keys are, below the repository root, in a
 /// directory per Flutter version. A pack holds one key per `<name>.lock` in
@@ -94,14 +94,14 @@ typedef PackJob = ({
 
 /// A consumer workspace of the archive [archive] of Flutter [version], in
 /// `work/name`: rules_flutter is a copy of the checkout whose table lists the
-/// archive and [trackedPack], rules_dart the checkout, or the released
+/// archive and [untrackedPack], rules_dart the checkout, or the released
 /// [dartVersion].
 Directory _workspace(
   PackJob job,
   String name,
   List<int> archive, {
   required String version,
-  List<int>? trackedPack,
+  List<int>? untrackedPack,
   String? dartVersion,
 }) {
   final dir = Directory(p.join(job.work, name));
@@ -123,8 +123,8 @@ Directory _workspace(
         version: {
           job.platform: {
             ...entry('tools.tar.gz', archive),
-            if (trackedPack != null)
-              'tracked_pack': entry('tracked_pack.tar.gz', trackedPack),
+            if (untrackedPack != null)
+              'untracked_pack': entry('untracked_pack.tar.gz', untrackedPack),
           },
         },
       },
@@ -265,8 +265,8 @@ Future<void> _mergePacks(
 ]);
 
 /// [files], a rules_flutter tool set, with the packs its own compiler makes of
-/// `package:flutter` for each lock: one named in `tools.json`, and the one with
-/// widget creation tracking in [trackedPackDir].
+/// `package:flutter` for each lock: one named in `tools.json`, and the one
+/// without widget creation tracking in [untrackedPackDir].
 Future<SetFiles> addPack(PackJob job, SetFiles files) async {
   final manifest =
       jsonDecode(utf8.decode(files['tools.json']!)) as Map<String, Object?>;
@@ -277,8 +277,8 @@ Future<SetFiles> addPack(PackJob job, SetFiles files) async {
     tarGz(files),
     version: version,
   );
-  final Uint8List untracked = await _fill(job, ws, version, PackKind.untracked);
   final Uint8List tracked = await _fill(job, ws, version, PackKind.tracked);
+  final Uint8List untracked = await _fill(job, ws, version, PackKind.untracked);
   // For `checkPack`, whose released rules_dart may have no merge tool.
   await _mergePacks(job, ws, File(p.join(job.work, _emptyPack)), const []);
   await _bazel(job, ws, ['shutdown']);
@@ -286,12 +286,12 @@ Future<SetFiles> addPack(PackJob job, SetFiles files) async {
       utf8.encode('${const JsonEncoder.withIndent('  ').convert(content)}\n');
   return {
     ...files,
-    packFile: untracked,
+    packFile: tracked,
     'tools.json': json({...manifest, 'module_pack': packFile}),
-    '$trackedPackDir$_trackedPackFile': tracked,
-    '$trackedPackDir$_trackedPackManifest': json({
+    '$untrackedPackDir$_untrackedPackFile': untracked,
+    '$untrackedPackDir$_untrackedPackManifest': json({
       'flutter_version': version,
-      'module_pack': _trackedPackFile,
+      'module_pack': _untrackedPackFile,
     }),
   };
 }
@@ -447,7 +447,7 @@ Future<void> _compare(
   );
 }
 
-/// Requires that the consumer output base of [job] has fetched the tracked
+/// Requires that the consumer output base of [job] has fetched the untracked
 /// pack's repository only if [fetched]: Bazel must not download the pack of a
 /// setting that is not in force.
 Future<void> _requireFetched(
@@ -462,18 +462,18 @@ Future<void> _requireFetched(
   final bool found = Directory(p.join(base, 'external')).listSync().any(
     (e) =>
         !p.basename(e.path).startsWith('@') &&
-        p.basename(e.path).contains('rules_flutter_tracked_pack_'),
+        p.basename(e.path).contains('rules_flutter_untracked_pack_'),
   );
   if (found != fetched) {
     throw StateError(
-      'the archive of the tracked pack was ${found ? '' : 'not '}fetched',
+      'the archive of the untracked pack was ${found ? '' : 'not '}fetched',
     );
   }
 }
 
-/// Proves that a consumer of the archives [archive] and [trackedPack] (null:
+/// Proves that a consumer of the archives [archive] and [untrackedPack] (null:
 /// the platform ships none) takes `package:flutter` from the pack of its
-/// setting, with the bytes of a compile, and fetches the tracked pack with
+/// setting, with the bytes of a compile, and fetches the untracked pack with
 /// that setting only. Every host does so for
 /// the version's first lock with the released rules_dart rules_flutter names,
 /// as a consumer has it (for Flutter 3.47 the one most projects have: `meta`
@@ -484,7 +484,7 @@ Future<void> _requireFetched(
 Future<void> checkPack(
   PackJob job,
   List<int> archive,
-  List<int>? trackedPack,
+  List<int>? untrackedPack,
 ) async {
   final SetFiles files = untarGz(archive);
   final manifest =
@@ -503,17 +503,17 @@ Future<void> checkPack(
       name,
       archive,
       version: version,
-      trackedPack: trackedPack,
+      untrackedPack: untrackedPack,
       dartVersion: released,
     );
     File(p.join(job.work, _emptyPack)).copySync(p.join(ws.path, _emptyPack));
     return ws;
   }
 
-  // The untracked one first: until then nothing may fetch the other.
+  // The tracked one first: until then nothing may fetch the other.
   final List<PackKind> kinds = [
-    PackKind.untracked,
-    if (trackedPack != null) PackKind.tracked,
+    PackKind.tracked,
+    if (untrackedPack != null) PackKind.untracked,
   ];
   final bool full = job.platform == _fullCheck;
   if (full) {
@@ -527,7 +527,7 @@ Future<void> checkPack(
         stdout.writeln('tools: ${p.basename(lock.path)} fills nothing:');
         await _probeRun(job, ws, kind, 'hit');
       }
-      await _requireFetched(job, ws, fetched: kind == PackKind.tracked);
+      await _requireFetched(job, ws, fetched: kind == PackKind.untracked);
     }
     await _bazel(job, ws, ['shutdown']);
   }
@@ -539,7 +539,7 @@ Future<void> checkPack(
       await _probeRun(job, released, kind, 'hit');
     } else {
       await _compare(job, released, kind, common);
-      await _requireFetched(job, released, fetched: kind == PackKind.tracked);
+      await _requireFetched(job, released, fetched: kind == PackKind.untracked);
     }
   }
   await _bazel(job, released, ['shutdown']);
