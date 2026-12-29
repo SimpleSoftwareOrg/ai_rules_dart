@@ -1,0 +1,9 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "other",
+    package_name = "modes_other",
+    srcs = ["lib/other.dart"],
+    visibility = ["//modes:__subpackages__"],
+    deps = ["//modes/version"],
+)

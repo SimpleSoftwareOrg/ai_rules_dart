@@ -150,6 +150,90 @@ commands:
     expect:
       output_contains:
         - "dep"
+  # Below `//modes:print_deep` lies a library that a transition builds with `-c opt`.
+  # Each command finds the outline that the one before wrote for the other mode.
+  - name: a library in the mode of the build
+    run: bazel run //modes:print_near
+    expect:
+      output_contains:
+        - "near 10"
+  - name: the same library in another mode below another one, compiled without a sandbox
+    run: bazel run --strategy=DartKernel=local //modes:print_deep
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 5;"
+          replace: "= 6;"
+    expect:
+      output_contains:
+        - "deep 12 24"
+  - name: in a worker without a sandbox
+    run: bazel run --noworker_sandboxing //modes:print_deep
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 6;"
+          replace: "= 7;"
+    expect:
+      output_contains:
+        - "deep 14 28"
+  - name: in a sandboxed worker
+    run: bazel run //modes:print_deep
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 7;"
+          replace: "= 8;"
+    expect:
+      output_contains:
+        - "deep 16 32"
+  - name: one library in both modes, whose outlines are equal
+    run: bazel run //modes:print_both
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 8;"
+          replace: "= 9;"
+    expect:
+      output_contains:
+        - "both 18 36 same"
+  - name: the same in a test
+    run: bazel test --test_output=all //modes:both_test
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 9;"
+          replace: "= 10;"
+    expect:
+      output_contains:
+        - "both 20 40 same"
+  - name: two builds of one library that differ are an error
+    run: bazel build //modes:print_two
+    expect:
+      non_zero: true
+      output_contains:
+        - "two different builds of one library"
+        - "-opt/bin/modes/mode/mode.koutline"
+  # Bazel lists the inputs of a worker's request under other paths than its
+  # arguments name here.
+  - name: with mapped paths
+    run: bazel run --experimental_output_paths=strip //modes:print_near
+    expect:
+      output_contains:
+        - "near 20"
+  - name: with mapped paths after an edit
+    run: bazel run --experimental_output_paths=strip //modes:print_near
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 10;"
+          replace: "= 11;"
+    expect:
+      output_contains:
+        - "near 22"
+  - name: with mapped paths and another mode
+    run: bazel run --experimental_output_paths=strip //modes:print_deep
+    replace_in_files:
+      modes/version/lib/version.dart:
+        - find: "= 11;"
+          replace: "= 12;"
+    expect:
+      output_contains:
+        - "deep 24 48"
   # A syntax error in a dependency's own source fails that dependency's
   # module, naming the error, before any module or entry that imports it
   # compiles. Last: the edit stays for the commands after it.

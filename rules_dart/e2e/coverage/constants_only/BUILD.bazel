@@ -1,0 +1,9 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+# A library that the VM reports no lines for. Give it no function.
+dart_library(
+    name = "constants_only",
+    package_name = "constants_only",
+    srcs = ["lib/sizes.dart"],
+    visibility = ["//:__pkg__"],
+)

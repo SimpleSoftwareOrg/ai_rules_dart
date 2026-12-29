@@ -261,6 +261,25 @@ Future<void> rehearseArchives({
   }
 }
 
+/// Runs [download] until it passes, at most four times, as `curl --retry 3`
+/// does. [undo] removes what a failed try left; the last failure is thrown.
+Future<void> retried(
+  Future<void> Function() download, {
+  void Function()? undo,
+  Duration pause = const Duration(seconds: 10),
+}) async {
+  for (var left = 3; ; left--) {
+    try {
+      return await download();
+    } on RealAppException catch (error) {
+      if (left == 0) rethrow;
+      stderr.writeln('real_apps: $error; trying again');
+    }
+    undo?.call();
+    await Future<void>.delayed(pause);
+  }
+}
+
 /// Runs [executable] and fails with its exit code when it is not 0. Its
 /// standard error goes to this process's; its standard output to [stdoutSink],
 /// or to this process's standard error.

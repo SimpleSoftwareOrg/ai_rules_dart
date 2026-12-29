@@ -8,6 +8,12 @@ commands:
   - name: coverage
     run: bazel coverage --combined_report=lcov --instrumentation_filter=^// --instrument_test_targets=false //...
     min_tests_executed: 1
+  - name: a_library_of_constants_leaves_the_coverage_file_empty_and_says_so
+    run: bazel coverage --instrumentation_filter=^// --instrument_test_targets=false --nocache_test_results --test_output=all //:constants_only_test
+    expect:
+      exit_code: 0
+      output_contains:
+        - "dart_test: the loaded libraries that coverage counts have no functions, so the coverage file is empty."
   - name: test
     run: bazel test --test_output=errors //...
     min_tests_executed: 1

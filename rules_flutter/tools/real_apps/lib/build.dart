@@ -366,7 +366,9 @@ Future<void> _fetch(RealApp app, String appDir) async {
   Future<void> git(List<String> args) =>
       runChecked('git', ['-C', appDir, ...args]);
   await git(['init', '--quiet']);
-  await git(['fetch', '--quiet', '--depth', '1', app.repository, app.commit]);
+  await retried(
+    () => git(['fetch', '--quiet', '--depth', '1', app.repository, app.commit]),
+  );
   await git(['checkout', '--quiet', '--detach', 'FETCH_HEAD']);
   final ProcessResult head = await Process.run(
     'git',
@@ -387,17 +389,23 @@ Future<String> _stockFlutter(BuildOptions options) async {
   final String root =
       options.flutterRoot ??
       p.join(options.workDir, 'flutter-${options.app.flutter}');
-  if (!Directory(root).existsSync()) {
-    await runChecked('git', [
-      'clone',
-      '--quiet',
-      '--depth',
-      '1',
-      '--branch',
-      options.app.flutter,
-      'https://github.com/flutter/flutter.git',
-      root,
-    ]);
+  final clone = Directory(root);
+  if (!clone.existsSync()) {
+    await retried(
+      () => runChecked('git', [
+        'clone',
+        '--quiet',
+        '--depth',
+        '1',
+        '--branch',
+        options.app.flutter,
+        'https://github.com/flutter/flutter.git',
+        root,
+      ]),
+      undo: () {
+        if (clone.existsSync()) clone.deleteSync(recursive: true);
+      },
+    );
   }
   return p.join(root, 'bin', Platform.isWindows ? 'flutter.bat' : 'flutter');
 }
