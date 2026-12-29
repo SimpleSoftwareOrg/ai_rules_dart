@@ -1,5 +1,5 @@
-# Files what a red `last_rc` job in Dart CI or Flutter CI found: one open issue per workflow with the
-# `last_rc` label (last_rc_issue.sh), commenting on repeat failures and closing when all `last_rc` jobs pass.
+# Files what a red early-warning job in Dart CI or Flutter CI found (last_rc_issue.sh): one open issue per workflow
+# with the label `last_rc` and one with `strict-flags`, commenting on repeat failures and closing when all its jobs pass.
 #
 # Runs in a separate `workflow_run` workflow so `issues: write` never lives in a job that runs tests.
 name: Bazel last_rc report
@@ -34,6 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
-          WORKFLOW: ${{ github.event.workflow_run.name }}
+          # Not the name of the run, which is "Flutter CI (cold)" at night: each name had an issue of its own.
+          WORKFLOW: ${{ github.event.workflow.name }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: bash .github/workflows/last_rc_issue.sh --run "$RUN_ID"

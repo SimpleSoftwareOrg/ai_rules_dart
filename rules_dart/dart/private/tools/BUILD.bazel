@@ -1555,6 +1555,8 @@ dart_test(
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analyzer_summary_test.dart",
+    # One shard took up to 118 s in the nightly sweep, which allows 120 s (#1199).
+    shard_count = 2,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",

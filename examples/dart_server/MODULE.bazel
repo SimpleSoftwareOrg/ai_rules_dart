@@ -2,15 +2,15 @@
 
 module(name = "dart_server_example")
 
-bazel_dep(name = "ai_rules_dart", version = "1.13.2", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.13.3", repo_name = "rules_dart")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_img", version = "0.3.28")
 
 archive_override(
     module_name = "ai_rules_dart",
-    integrity = "sha256-s+DN7g9hCloaeC3LhIzZnmhzoAN3hRRDY3G7mUfgpdY=",
-    strip_prefix = "rules_dart-1.13.2",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.13.2/rules_dart-v1.13.2.tar.gz"],
+    integrity = "sha256-YB50VSKlO8EXMcmk6vnTP0MfzPXZqpxgQcHXe2gjGxs=",
+    strip_prefix = "rules_dart-1.13.3",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.13.3/rules_dart-v1.13.3.tar.gz"],
 )
 
 dart = use_extension("@rules_dart//dart:extensions.bzl", "dart")

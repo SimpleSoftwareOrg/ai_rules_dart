@@ -124,5 +124,20 @@ check "multi-page opens one issue" test "$(calls "issue create")" -eq 1
 check "multi-page counts both failed jobs" grep -Fq -- "(2 failed)" "$work/out"
 check "multi-page reports page 1 and page 2 jobs" bash -c 'grep -Fq "https://x/jobs/1" "'"$work/bodies"'" && grep -Fq "https://x/jobs/2" "'"$work/bodies"'"'
 
+# 9. The jobs with strict flags have an issue of their own, in both workflows, and leave that of last_rc alone.
+red_strict='{"name": "Bazel strict flags (burn-in)", "conclusion": "failure", "html_url": "https://x/jobs/6"}'
+red_dart='{"name": "strict (part 2)", "conclusion": "timed_out", "html_url": "https://x/jobs/7"}'
+green_strict='{"name": "strict (part 1)", "conclusion": "success", "html_url": "https://x/jobs/8"}'
+quick='{"name": "quick-b (hermetic-strict)", "conclusion": "failure", "html_url": "https://x/jobs/9"}'
+strict_mine='{"number": 44, "title": "Bazel strict flags failed (Flutter CI)", "author": {"login": "app/github-actions"}}'
+run_case "[$mine]" "[$red_strict, $red_dart, $green_strict, $quick, $skip_job]"
+check "red strict opens one issue" test "$(calls "issue create .*--title Bazel strict flags failed (Flutter CI) --label strict-flags")" -eq 1
+check "red strict names both jobs and no other" test "$(grep -c "https://x/jobs/" "$work/bodies")" -eq 2
+check "red strict leaves the issue of last_rc" test "$(calls "issue comment")$(calls "issue close")" = "00"
+run_case "[$mine, $strict_mine]" "[$green_job, $red_strict]"
+check "one red, one green: each its own issue" test "$(calls "issue close 42 ")$(calls "issue comment 44 ")$(calls "issue create")" = "110"
+run_case "[$strict_mine]" "[$green_strict]"
+check "green strict closes its issue" test "$(calls "issue close 44 ")" -eq 1
+
 echo "last_rc_issue_test: $PASS passed, $FAILS failed"
 [ "$FAILS" -eq 0 ]

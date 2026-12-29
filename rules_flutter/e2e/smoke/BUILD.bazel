@@ -1,6 +1,6 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@rules_dart//dart:defs.bzl", "dart_analysis_config", "dart_library")
-load("@rules_flutter//flutter:defs.bzl", "flutter_kernel_target", "flutter_library")
+load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_kernel_target", "flutter_library")
 load(":consumer_compile.bzl", "consumer_caller")
 load(":consumer_extra_roots_test.bzl", "consumer_extra_roots_test_suite")
 load(":consumer_hermetic_test.bzl", "consumer_hermetic_test_suite")
@@ -340,3 +340,35 @@ flutter_kernel_target(
         "//modular_dep",
     ],
 )
+
+# Debug applications over a library that is another one for a phone, and over one that is another one with `-c dbg`.
+# Manual: e2e.yaml analyses them, the first for its warning, the second for none.
+config_setting(
+    name = "dbg",
+    values = {"compilation_mode": "dbg"},
+)
+
+[
+    (
+        dart_library(
+            name = "by_" + what,
+            package_name = "consumer_dep",
+            srcs = select({
+                setting: ["lib/consumer_dep.dart"],
+                "//conditions:default": [],
+            }),
+            tags = ["manual"],
+        ),
+        flutter_application(
+            name = "app_by_" + what,
+            package_name = "consumer_dep",
+            main = "consumer_main.dart",
+            tags = ["manual"],
+            deps = [":by_" + what],
+        ),
+    )
+    for what, setting in {
+        "mode": ":dbg",
+        "platform": "@platforms//os:android",
+    }.items()
+]

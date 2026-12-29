@@ -178,9 +178,12 @@ configures its closure once.
   application compile for the machine that builds, so a library whose `srcs`
   or `deps` are a `select()` on the platform would be the wrong one (#1875).
   `module_branches_aspect` marks each library on `deps` and on `module_deps`,
-  and the application fails where the marks differ. A rule that generates Dart
-  code and is given other attributes is a warning only: its attributes differ,
-  the code need not, and a build that is right must not stop.
+  and where the marks differ the application looks for the reason: a library
+  whose sources or packages differ, or a rule that generates Dart code and is
+  given other attributes. Both edges have `debug_modules`, so a library that a
+  user's transition builds in another mode is marked on both. What it finds is a warning, never an error: analysis sees names and not imports, so
+  a file that one branch has and nobody imports differs too, and a build that
+  is right must not stop.
   `//flutter:share_platform_modules` set to false keeps the application's own
   platform on `module_deps`.
 - **Custom and non-app modular rules.** `flutter_kernel_target`,
