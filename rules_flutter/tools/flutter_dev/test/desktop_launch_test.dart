@@ -1,5 +1,6 @@
 // The folder from which `flutter_dev` starts a desktop app.
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_dev/src/desktop_launch.dart';
 import 'package:path/path.dart' as p;
@@ -411,6 +412,28 @@ void main() {
     },
     testOn: 'windows',
   );
+
+  test('Windows: a file that another program holds is tried again', () async {
+    final String exe = writeFile('win/app/app.exe', 'exe').path;
+    writeFile('win/app/data/flutter_assets/AssetManifest.bin', 'manifest');
+    final String project = tmp.path;
+    final RandomAccessFile held = File(exe).openSync(mode: FileMode.append)
+      ..lockSync();
+    expect(
+      () => stageDesktopLaunch(exe, project),
+      throwsA(
+        isA<FileSystemException>()
+            .having((e) => e.path, 'path', p.normalize(exe))
+            .having((e) => e.message, 'message', contains('close it and')),
+      ),
+    );
+    final Future<String?> staged = Isolate.run(
+      () => stageDesktopLaunch(exe, project),
+    );
+    await Future<void>.delayed(const Duration(seconds: 2));
+    held.closeSync();
+    expect(File((await staged)!).readAsStringSync(), 'exe');
+  }, testOn: 'windows');
 
   test('Windows: a link in an old launch folder goes alone', () {
     final File seed = writeFile('project/seed.dill', 'seed');
