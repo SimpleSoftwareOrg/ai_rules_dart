@@ -2579,6 +2579,19 @@ def warn_of_whole_flutter(ctx, nodes, version_defines, warn = print):
               "version compiles all of it again. An application without them loses nothing. The BUILD.bazel file " +
               "of %s says why.") % (ctx.label, label))
 
+def _refuse_two_builds(ctx, nodes, one, other):
+    """Fails for a library that the application reaches in two configurations: a program holds one of the two builds."""
+    over = sorted({str(n.label): True for n in nodes if one.id in n.dep_ids})
+    fail(("%s: this debug app has two builds of %s, and a program can hold one:\n  %s\n  %s\n" +
+          "A rule below the app builds it with other options, by a transition. Take the transition off, put it on every " +
+          "way to the library, or give the whole build these options.%s") % (
+        ctx.label,
+        one.label,
+        one.part.shared.kmod.root.path,
+        other.part.shared.kmod.root.path,
+        " These name the library: %s." % ", ".join(over) if over else "",
+    ))
+
 def flavour_module_kernels(ctx, infos, version_defines = None):
     """An application's debug modules for its flavour, fixed up from the shared ones.
 
@@ -2608,7 +2621,12 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
     nodes = depset(order = "postorder", transitive = [i.recipes for i in infos]).to_list()
     warn_of_whole_flutter(ctx, nodes, version_defines)
     done = {}
+    built = {}
     for node in nodes:
+        if node.part != None:
+            if node.id in built:
+                _refuse_two_builds(ctx, nodes, built[node.id], node)
+            built[node.id] = node
         deps = [done[d] for d in node.dep_ids]
         dep_outlines = depset(order = "postorder", transitive = [d.transitive_koutlines for d in deps])
         dep_kmods = depset(order = "postorder", transitive = [d.transitive_kmods for d in deps])

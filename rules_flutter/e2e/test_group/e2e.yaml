@@ -379,6 +379,9 @@ commands:
   - name: a group and a library of another mode compile in a plain build
     run: bazel test --test_output=errors //modes
     min_tests_executed: 8
+  - name: a debug app above a library of another mode
+    os: [linux]
+    run: bazel build //modes:app //modes:app_with_define
   # Without a sandbox a compile can read what an earlier build left in another output folder.
   - name: a compile in its own process reads no outline of the build before
     os: [linux, macos]
@@ -410,4 +413,31 @@ commands:
       - path: modes/lib/version.dart
         from: "= 3;"
         to: "= 4;"
+    min_tests_executed: 8
+  - name: the debug app reads the modules of this build too
+    os: [linux]
+    run: bazel build --noworker_sandboxing //modes:app //modes:app_with_define
+    replace_in_files:
+      - path: modes/version.txt
+        from: "4"
+        to: "5"
+      - path: modes/lib/version.dart
+        from: "= 4;"
+        to: "= 5;"
+      - path: modes/lib/app.dart
+        from: "= 1;"
+        to: "= 5;"
+  - name: with mapped output paths each compile reads the modules of this build
+    os: [linux]
+    run: bazel test --experimental_output_paths=strip --test_output=errors //modes //modes:app //modes:app_with_define
+    replace_in_files:
+      - path: modes/version.txt
+        from: "5"
+        to: "6"
+      - path: modes/lib/version.dart
+        from: "= 5;"
+        to: "= 6;"
+      - path: modes/lib/app.dart
+        from: "= 5;"
+        to: "= 6;"
     min_tests_executed: 8
