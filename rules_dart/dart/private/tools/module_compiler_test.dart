@@ -15012,6 +15012,7 @@ String userGreeting() => coreGreeting();
       final ({int exitCode, String output}) two = await ask(both, both);
       expect(two.exitCode, isNot(0));
       expect(two.output, contains('two different builds of one library'));
+      expect(two.output, contains('$out.kmod: its dependencies hold'));
       expect(two.output, contains('bazel-out/k8-fastbuild/bin/pkg/core'));
 
       // The same outline in both modes: one of them.

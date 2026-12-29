@@ -580,6 +580,10 @@ class Request {
   bool entry = false;
   bool checkImports = false;
   String label = '';
+
+  /// What a message calls this module: a program's request has no label.
+  String get shownName => label.isEmpty ? '$output' : label;
+
   final Set<String> allowedPackages = {};
 
   /// The `dart:` libraries `//dart:refused_dart_libraries` refuses.
@@ -2152,7 +2156,7 @@ class Compiler {
     if (code == 0 && _named.late.isEmpty) {
       final List<String> sorted = codes.toList()..sort();
       stderr.writeln(
-        '$_tool: ${request.label.isEmpty ? request.output : request.label}: '
+        '$_tool: ${request.shownName}: '
         'the compile from the kept state failed '
         '(${sorted.isEmpty ? 'no code' : sorted.join(', ')}), and a compile of '
         'the whole module did not. Please report it.',
@@ -2265,7 +2269,7 @@ class Compiler {
         return;
       }
       throw FormatException(
-        '${request.label}: its dependencies hold two different builds of one '
+        '${request.shownName}: its dependencies hold two different builds of one '
         'library:\n  $other\n  $dir\n'
         'A transition builds it in another compilation mode, and what it '
         'declares is not the same there. A program can hold only one: take the '
