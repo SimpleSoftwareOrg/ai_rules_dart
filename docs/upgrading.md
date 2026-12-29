@@ -65,7 +65,8 @@ app's own mode, so the warning for it is gone, except in an app that a rule buil
 
 **What to do:** use one mode for both. If `-c dbg` is in your `.bazelrc` but your CI runs its tests without that
 file or with another `-c`, take it out of the `.bazelrc`: a build without `-c` is a debug build since 1.15.0. If you
-keep the two modes, nothing breaks, but every Dart module is compiled and stored twice. If
+keep the two modes, nothing breaks, but every Dart module is compiled and stored twice. A debug app for a real iPhone
+still needs `-c dbg`; it shares its modules with `bazel test -c dbg` and not with a plain `bazel test`. If
 `share_platform_modules=false` is in your `.bazelrc` only for a `select()` on the compilation mode, take it out too.
 The first debug build after the upgrade compiles the modules once more.
 
