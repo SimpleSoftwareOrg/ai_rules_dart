@@ -183,21 +183,20 @@ class Options {
   /// Whether hot mode is off (`--no-hot`).
   bool get noHot => commandArgs.contains('--no-hot');
 
-  /// The device id given with `-d` or `--device-id`, if any.
+  /// The device id given with `-d` or `--device-id`, if any: the last one, as the stock tool's parser takes.
   String? get deviceId {
+    String? last;
     for (var i = 0; i < commandArgs.length; i++) {
       final String a = commandArgs[i];
       if ((a == '-d' || a == '--device-id') && i + 1 < commandArgs.length) {
-        return commandArgs[i + 1];
-      }
-      if (a.startsWith('--device-id=')) {
-        return a.substring('--device-id='.length);
-      }
-      if (a.startsWith('-d') && a.length > 2 && !a.startsWith('--')) {
-        return a.substring(a[2] == '=' ? 3 : 2);
+        last = commandArgs[++i];
+      } else if (a.startsWith('--device-id=')) {
+        last = a.substring('--device-id='.length);
+      } else if (a.startsWith('-d') && a.length > 2 && !a.startsWith('--')) {
+        last = a.substring(a[2] == '=' ? 3 : 2);
       }
     }
-    return null;
+    return last;
   }
 
   /// Whether the device is a browser: the stock tool then compiles and serves the app itself.

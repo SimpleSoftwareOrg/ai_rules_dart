@@ -730,5 +730,6 @@ makes the test VM fail with `Unrecognized flags`. Press Ctrl+C to stop and kill
 
 `flutter_dev` hands an `ios_application`'s `.ipa` or `.app` to the stock tool, which finds the
 device and its VM service itself. Untested so far: run `flutter_dev run` against
-`e2e/ios_example` on a simulator and on a device, wired and wireless, and confirm that the app
+`e2e/ios_example` on a simulator and on a device (with
+`--bazel-arg=--ios_multi_cpus=arm64`), wired and wireless, and confirm that the app
 renders and that `r` and `R` show an edit.

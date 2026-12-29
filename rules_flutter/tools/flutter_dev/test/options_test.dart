@@ -61,6 +61,12 @@ void main() {
     }
     expect(Options.parse(<String>['run', '-d', 'linux']).web, isFalse);
     expect(Options.parse(<String>['run']).deviceId, isNull);
+    // As the stock tool's parser (package:args), whatever the spelling.
+    expect(
+      Options.parse(<String>['run', '-dA', '-d', 'B', '--device-id=C'])
+          .deviceId,
+      'C',
+    );
   });
 
   test('build mode and switches', () {

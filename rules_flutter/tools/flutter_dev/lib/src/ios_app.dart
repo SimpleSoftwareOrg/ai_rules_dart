@@ -103,18 +103,47 @@ String? stageIosApp(
   return app == named ? app : Directory(app).renameSync(named).path;
 }
 
-/// `CFBundleExecutable` of [plist], or null when there is none or no `plutil` (not a Mac).
-String? _programName(String plist) {
+/// The ids of real iPhones and iPads: 8 and 16 hexadecimal digits, or 40 up to the iPhone X. A
+/// simulator's id is a UUID.
+final RegExp _phoneId = RegExp(
+  r'^([0-9A-F]{8}-[0-9A-F]{16}|[0-9A-F]{40})$',
+  caseSensitive: false,
+);
+
+/// Why [app], an iOS app of [target], cannot run on [deviceId], or null when it can or nobody knows:
+/// a device given by its name or by a part of its id may be of either kind.
+String? simulatorAppForPhone(
+  String app,
+  String target,
+  String? deviceId, {
+  String? Function(String plist) platformName = _platformName,
+}) {
+  if (deviceId == null ||
+      !_phoneId.hasMatch(deviceId) ||
+      platformName('$app/Info.plist') != 'iphonesimulator') {
+    return null;
+  }
+  return '$target was built for the simulator, and $deviceId is an iPhone or iPad. '
+      'Build it with --bazel-arg=--ios_multi_cpus=arm64, and take out any other --ios_multi_cpus '
+      '(.bazelrc, --bazel-arg): Bazel adds them up and the first one counts.';
+}
+
+String? _programName(String plist) => _plistValue(plist, 'CFBundleExecutable');
+
+String? _platformName(String plist) => _plistValue(plist, 'DTPlatformName');
+
+/// The text at [key] of [plist], or null when there is none or no `plutil` (not a Mac).
+String? _plistValue(String plist, String key) {
   try {
     final ProcessResult r = Process.runSync(
       '/usr/bin/plutil',
-      <String>['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plist],
+      <String>['-extract', key, 'raw', '-o', '-', plist],
       environment: Platform.environment,
       includeParentEnvironment: false,
       stdoutEncoding: utf8,
     );
-    final String name = (r.stdout as String).trim();
-    return r.exitCode != 0 || name.isEmpty ? null : name;
+    final String value = (r.stdout as String).trim();
+    return r.exitCode != 0 || value.isEmpty ? null : value;
   } on ProcessException {
     return null;
   }
