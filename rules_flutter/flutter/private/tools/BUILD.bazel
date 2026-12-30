@@ -110,6 +110,15 @@ dart_library(
     visibility = ["//visibility:public"],
 )
 
+# How an Android test starts its adb server. Public for the e2e workspaces that boot an
+# emulator themselves.
+dart_library(
+    name = "adb_server",
+    package_name = "rules_flutter_adb_server",
+    srcs = ["lib/adb_server.dart"],
+    visibility = ["//visibility:public"],
+)
+
 # Shared stock Flutter SDK lookup and `flutter pub get` runner for
 # `flutter_dev`, `apple_pin`, `swiftpm_pin`, `android_pin`, and `//flutter:flutter`.
 # Its own package: `flutter_dev` also imports `:kernel_seed`, and two Dart
@@ -228,7 +237,10 @@ dart_binary(
     main = "android_emulator_snapshot.dart",
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
-    deps = ["@rules_dart//dart/runfiles"],
+    deps = [
+        ":adb_server",
+        "@rules_dart//dart/runfiles",
+    ],
 )
 
 dart_binary(
@@ -254,6 +266,7 @@ dart_binary(
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
     deps = [
+        ":adb_server",
         "@rules_dart//dart/runfiles",
         "@tool_deps//:boolean_selector",
     ],
@@ -282,6 +295,7 @@ dart_binary(
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
     deps = [
+        ":adb_server",
         "@rules_dart//dart/runfiles",
         "@tool_deps//:boolean_selector",
     ],
@@ -923,7 +937,7 @@ _USER_PATH_TESTS = [
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }) if name in _NOT_WINDOWS else HOST_COMPATIBLE,
-    deps = ["@tool_deps//:test"] + extra_deps,
+    deps = ["@tool_deps//:test"] + extra_deps + ([":adb_server"] if "android_emulator_boot.dart" in [tool] + _TOOL_SRCS.get(tool, []) else []),
 ) for name, (tool, extra_deps) in _UNIT_TESTS.items()]
 
 dart_test(
@@ -958,6 +972,21 @@ dart_test(
     main = "test/native_exe_output_test.dart",
     target_compatible_with = HOST_COMPATIBLE,
     deps = ["@tool_deps//:test"],
+)
+
+dart_test(
+    name = "adb_server_test",
+    size = "small",
+    main = "test/adb_server_test.dart",
+    # As android_emulator_boot_test: no Android emulator on Windows.
+    target_compatible_with = HOST_COMPATIBLE + select({
+        "@platforms//os:windows": ["@platforms//:incompatible"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":adb_server",
+        "@tool_deps//:test",
+    ],
 )
 
 dart_test(

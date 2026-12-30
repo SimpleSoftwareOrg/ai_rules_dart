@@ -7,6 +7,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:rules_flutter_adb_server/adb_server.dart' as adb_server;
+
 import 'test_support.dart';
 
 /// Snapshot name saved into the reusable AVD directory and restored on boot.
@@ -444,7 +446,6 @@ class AndroidEmulatorSession {
 
   static const int _maxHeadLogLines = 150;
   static const int _maxTailLogLines = 60;
-  static const int _maxAdbStartAttempts = 3;
 
   /// First up to 150 lines printed by the active emulator attempt.
   final List<String> emulatorLogs = <String>[];
@@ -578,57 +579,17 @@ class AndroidEmulatorSession {
     );
   }
 
-  /// Starts the hermetic `adb` server on the allocated server port.
-  ///
-  /// Retries with freshly allocated ports and a rebuilt runtime environment
-  /// when another process listens on the port or `adb` reports a port conflict
-  /// (protocol fault or address already in use).
-  Future<void> startAdbServer() async {
+  /// Starts the hermetic `adb` server on the allocated server port, or on newly
+  /// allocated ports when another process has it (`lib/adb_server.dart`).
+  Future<void> startAdbServer() {
     if (_runtimeEnv == null || _ports == null) {
       throw StateError('AndroidEmulatorSession.prepare() must run first.');
     }
-    final triedPorts = <int>[];
-    for (var attempt = 1; attempt <= _maxAdbStartAttempts; attempt++) {
-      final Map<String, String> env = _runtimeEnv!;
-      final ({int adbPort, int adbServerPort, int consolePort}) allocated =
-          _ports!;
-      triedPorts.add(allocated.adbServerPort);
-      final ProcessResult startResult = await Process.run(
-        adbBinary,
-        const <String>['start-server'],
-        environment: env,
-        includeParentEnvironment: false,
-      );
-      if (startResult.exitCode == 0) {
-        return;
-      }
-      final output = '${startResult.stdout}\n${startResult.stderr}';
-      final String? reason =
-          _adbPortConflictReason(output) ??
-          (await _isPortInUse(allocated.adbServerPort)
-              ? 'port already in use'
-              : null);
-      if (reason == null) {
-        throw StateError(
-          'Failed to start hermetic adb server on port '
-          '${allocated.adbServerPort}:\n'
-          '${startResult.stdout}\n${startResult.stderr}',
-        );
-      }
-      if (attempt == _maxAdbStartAttempts) {
-        throw StateError(
-          'Failed to start hermetic adb server after $_maxAdbStartAttempts '
-          'attempts (ports tried: ${triedPorts.join(', ')}):\n'
-          '${startResult.stdout}\n${startResult.stderr}',
-        );
-      }
-      stderr.writeln(
-        'android_emulator: adb server port ${allocated.adbServerPort} failed '
-        '($reason); retrying with new ports '
-        '(attempt ${attempt + 1}/$_maxAdbStartAttempts).',
-      );
-      await _allocatePortsAndEnv();
-    }
+    return adb_server.startAdbServer(
+      adbBinary,
+      env: () => _runtimeEnv!,
+      otherPort: _allocatePortsAndEnv,
+    );
   }
 
   /// Runs an `adb` command (without `-s`) using the session's hermetic env.
@@ -1012,28 +973,5 @@ class AndroidEmulatorSession {
     if (dir != null && dir.existsSync()) {
       cleanupQuietly(() => dir.deleteSync(recursive: true));
     }
-  }
-}
-
-String? _adbPortConflictReason(String output) {
-  final String lower = output.toLowerCase();
-  if (lower.contains('protocol fault')) return 'protocol fault';
-  if (lower.contains('address already in use') ||
-      lower.contains('eaddrinuse') ||
-      lower.contains('only one usage of each socket address') ||
-      lower.contains('could not install *smartsocket* listener')) {
-    return 'address already in use';
-  }
-  return null;
-}
-
-Future<bool> _isPortInUse(int port) async {
-  ServerSocket? probe;
-  try {
-    probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
-    await probe.close();
-    return false;
-  } on SocketException {
-    return true;
   }
 }
