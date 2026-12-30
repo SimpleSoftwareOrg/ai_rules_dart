@@ -45,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -61,13 +62,43 @@ def digest(*values):
     return hashlib.sha256("\0".join(values).encode()).hexdigest()
 
 
+class GitError(subprocess.CalledProcessError):
+    """git failed; says why in git's own words, which CalledProcessError leaves out."""
+
+    def __str__(self):
+        return f"{self.stderr.decode(errors='replace').strip() or 'git said nothing'} (exit {self.returncode} of {' '.join(self.cmd)})"
+
+
 class Git:
+    PAUSES = (5, 20)  # seconds before the second and the third try of a download
+
     def __init__(self, root=ROOT):
         self.root = root
 
-    def __call__(self, *args, text=None):
-        done = subprocess.run(["git", "-C", self.root, "-c", "core.quotePath=false", *args], input=text, check=True, capture_output=True, text=True)
+    def run(self, *args, text=None, **env):
+        command = ["git", "-C", self.root, "-c", "core.quotePath=false", *args]
+        done = subprocess.run(command, input=None if text is None else text.encode(), capture_output=True, env={**os.environ, **env})
+        if done.returncode:
+            raise GitError(done.returncode, command, done.stdout, done.stderr)
         return done.stdout
+
+    def __call__(self, *args, text=None):
+        return self.run(*args, text=text).decode()
+
+    def load(self, blobs):
+        """Downloads those of these blobs that a clone without blobs lacks, in one go. git itself opens a connection for each
+        blob that it reads, and one of them without an answer ends the check. Raises when a blob stays missing."""
+        known = self.run("cat-file", "--batch-check", text="".join(f"{blob}\n" for blob in sorted(set(blobs))), GIT_NO_LAZY_FETCH="1").decode()
+        lacks = "".join(f"{line.split()[0]}\n" for line in known.splitlines() if line.endswith(" missing"))
+        for pause in (*self.PAUSES, None) if lacks else ():
+            try:
+                self.run("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin", text=lacks)
+                return
+            except GitError as error:
+                if pause is None:
+                    raise
+                print(f"ci-select: {error}; trying again in {pause} s", file=sys.stderr)
+                time.sleep(pause)
 
     @functools.lru_cache(300)
     def files(self, tree):
@@ -82,8 +113,7 @@ class Git:
 
     @functools.lru_cache(None)
     def text(self, blob):
-        done = subprocess.run(["git", "-C", self.root, "cat-file", "blob", blob], check=True, capture_output=True)
-        return done.stdout.decode(errors="replace")
+        return self.run("cat-file", "blob", blob).decode(errors="replace")
 
 
 class Inputs:
@@ -136,7 +166,9 @@ class Inputs:
 
     def ci_files(self, tree):
         """The files of .github in a tree that a job can name: {path: blob}. The workflow files are read block by block."""
-        return {p: b for p, b in self.git.files(tree).items() if re.match(r"(rules_dart/|rules_flutter/)?\.github/", p) and not p.startswith(".github/workflows/dart-ci.") and not p.startswith(".github/workflows/flutter-ci.")}
+        files = {p: b for p, b in self.git.files(tree).items() if re.match(r"(rules_dart/|rules_flutter/)?\.github/", p)}
+        self.git.load(blob.split()[1] for blob in files.values())
+        return {p: b for p, b in files.items() if not p.startswith(".github/workflows/dart-ci.") and not p.startswith(".github/workflows/flutter-ci.")}
 
     def named(self, tree, text, deep=True):
         """The files of .github that a text names by their file name or by the folder of their action and, with `deep`, those
@@ -159,6 +191,7 @@ class Inputs:
 
     def job_inputs(self, tree, workflow, job):
         """The hash of what a job takes from .github."""
+        self.ci_files(tree)  # downloads what is read below
         files = self.git.files(tree)
         head, jobs = blocks(self.git.text(files[f".github/workflows/{workflow}"].split()[1]))
         # `changes` and `conclusion` run every time: what they run themselves has no effect on this job, how they decide has.
