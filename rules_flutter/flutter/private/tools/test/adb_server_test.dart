@@ -1,4 +1,7 @@
 /// Unit tests for the one start of adb that every Android test uses.
+///
+/// Tagged `runfiles`: only Bazel knows the package of `lib/adb_server.dart`.
+@Tags(['runfiles'])
 library;
 
 import 'dart:io';
@@ -32,16 +35,6 @@ void main() {
   setUp(() => root = Directory.systemTemp.createTempSync('adb_server_test_'));
   tearDown(() => root.deleteSync(recursive: true));
 
-  Future<int> freePort() async {
-    final ServerSocket socket = await ServerSocket.bind(
-      InternetAddress.loopbackIPv4,
-      0,
-    );
-    final int port = socket.port;
-    await socket.close();
-    return port;
-  }
-
   /// Starts a made-up adb that fails [failures] times with [says]. Returns
   /// the ports it was started on, and what was thrown.
   Future<_Outcome> start(
@@ -58,7 +51,7 @@ echo "$says" >&2
 exit 1
 ''');
     await Process.run('chmod', ['+x', adb.path]);
-    final named = <String>['${await freePort()}'];
+    final named = <String>['${await freeAdbServerPort()}'];
     final logged = <String>[];
     var error = '';
     try {
@@ -69,7 +62,7 @@ exit 1
             'ANDROID_ADB_SERVER_PORT': named.last,
             'PATH': '/usr/bin:/bin',
           },
-          otherPort: () async => named.add('${await freePort()}'),
+          otherPort: () async => named.add('${await freeAdbServerPort()}'),
         ),
         stderr: () => _Log(logged),
       );
@@ -83,6 +76,37 @@ exit 1
       error: error,
     );
   }
+
+  Future<Set<int>> ports(String handedOut) async {
+    final file = File('${root.path}/range')..writeAsStringSync(handedOut);
+    return {
+      for (var i = 0; i < 200; i++)
+        await freeAdbServerPort(handedOut: file.path),
+    };
+  }
+
+  test('a port from below those that the system hands out', () async {
+    final Set<int> found = await ports('12000\t60999\n');
+    expect(found, everyElement(inInclusiveRange(10000, 11999)));
+    expect(found.length, greaterThan(100));
+  });
+
+  test('never a port in use', () async {
+    try {
+      final ServerSocket taken = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        10000,
+      );
+      addTearDown(taken.close);
+    } on SocketException {
+      // In use already, by another process.
+    }
+    expect(await ports('10001 60999'), isNot(contains(10000)));
+  });
+
+  test('without a port below: one that the system hands out', () async {
+    expect(await ports('1024 65535'), everyElement(greaterThan(1023)));
+  });
 
   for (final says in const [
     // adb connected to itself (main, 30 December 2026).

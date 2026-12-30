@@ -7,8 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:rules_flutter_adb_server/adb_server.dart' as adb_server;
-
+import 'lib/adb_server.dart' as adb_server;
 import 'test_support.dart';
 
 /// Snapshot name saved into the reusable AVD directory and restored on boot.

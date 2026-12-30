@@ -68,6 +68,7 @@ exports_files(
         "symbols_archive.dart",
         "symbols_upload.dart",
         "test_support.dart",
+        "lib/adb_server.dart",
         "lib/macho_reader.dart",
         "lib/kernel_seed.dart",
     ],
@@ -111,7 +112,7 @@ dart_library(
 )
 
 # How an Android test starts its adb server. Public for the e2e workspaces that boot an
-# emulator themselves.
+# emulator themselves; the tools here import the file by its path.
 dart_library(
     name = "adb_server",
     package_name = "rules_flutter_adb_server",
@@ -231,16 +232,14 @@ dart_binary(
         "android_emulator_boot.dart",
         "flutter_integration_test_android.dart",
         "flutter_integration_test_launcher.dart",
+        "lib/adb_server.dart",
         "test_support.dart",
     ],
     compile_mode = "exe",
     main = "android_emulator_snapshot.dart",
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
-    deps = [
-        ":adb_server",
-        "@rules_dart//dart/runfiles",
-    ],
+    deps = ["@rules_dart//dart/runfiles"],
 )
 
 dart_binary(
@@ -255,6 +254,7 @@ dart_binary(
         "flutter_integration_test_launcher.dart",
         "flutter_integration_test_web_serve.dart",
         "ios_simulator_boot.dart",
+        "lib/adb_server.dart",
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
@@ -266,7 +266,6 @@ dart_binary(
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
     deps = [
-        ":adb_server",
         "@rules_dart//dart/runfiles",
         "@tool_deps//:boolean_selector",
     ],
@@ -284,6 +283,7 @@ dart_binary(
         "flutter_integration_test_ios.dart",
         "flutter_integration_test_launcher.dart",
         "ios_simulator_boot.dart",
+        "lib/adb_server.dart",
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
@@ -295,7 +295,6 @@ dart_binary(
     target_compatible_with = HOST_COMPATIBLE,
     visibility = ["//flutter:__subpackages__"],
     deps = [
-        ":adb_server",
         "@rules_dart//dart/runfiles",
         "@tool_deps//:boolean_selector",
     ],
@@ -722,6 +721,7 @@ _TOOL_SRCS = {
         "flutter_integration_test_launcher.dart",
         "flutter_integration_test_web_serve.dart",
         "ios_simulator_boot.dart",
+        "lib/adb_server.dart",
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
@@ -738,6 +738,7 @@ _TOOL_SRCS = {
         "flutter_integration_test_runner.dart",
         "flutter_integration_test_web_serve.dart",
         "ios_simulator_boot.dart",
+        "lib/adb_server.dart",
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
@@ -754,6 +755,7 @@ _TOOL_SRCS = {
         "flutter_integration_test_ios.dart",
         "flutter_integration_test_launcher.dart",
         "ios_simulator_boot.dart",
+        "lib/adb_server.dart",
         "run_home.dart",
         "test_support.dart",
         "zip_reader.dart",
@@ -763,15 +765,18 @@ _TOOL_SRCS = {
     "flutter_integration_test_android.dart": [
         "android_emulator_boot.dart",
         "flutter_integration_test_launcher.dart",
+        "lib/adb_server.dart",
         "test_support.dart",
     ],
     "android_emulator_boot.dart": [
+        "lib/adb_server.dart",
         "test_support.dart",
     ],
     "android_emulator_snapshot.dart": [
         "android_emulator_boot.dart",
         "flutter_integration_test_android.dart",
         "flutter_integration_test_launcher.dart",
+        "lib/adb_server.dart",
         "test_support.dart",
     ],
     "kernel_filter.dart": ["directive_guard.dart"],
@@ -937,7 +942,7 @@ _USER_PATH_TESTS = [
         "@platforms//os:windows": ["@platforms//:incompatible"],
         "//conditions:default": [],
     }) if name in _NOT_WINDOWS else HOST_COMPATIBLE,
-    deps = ["@tool_deps//:test"] + extra_deps + ([":adb_server"] if "android_emulator_boot.dart" in [tool] + _TOOL_SRCS.get(tool, []) else []),
+    deps = ["@tool_deps//:test"] + extra_deps,
 ) for name, (tool, extra_deps) in _UNIT_TESTS.items()]
 
 dart_test(

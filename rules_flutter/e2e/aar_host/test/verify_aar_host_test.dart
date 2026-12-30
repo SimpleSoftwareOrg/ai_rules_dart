@@ -486,9 +486,11 @@ Future<void> main() async {
 
   late Map<String, String> env;
   Future<void> takeServerPort() async {
-    final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    env = buildEmulatorEnv(paths, scratch.scratchDir.path, socket.port);
-    await socket.close();
+    env = buildEmulatorEnv(
+      paths,
+      scratch.scratchDir.path,
+      await freeAdbServerPort(),
+    );
   }
 
   await takeServerPort();

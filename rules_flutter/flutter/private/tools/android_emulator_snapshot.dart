@@ -11,10 +11,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:rules_flutter_adb_server/adb_server.dart';
-
 import 'android_emulator_boot.dart';
 import 'flutter_integration_test_android.dart';
+import 'lib/adb_server.dart';
 import 'test_support.dart';
 
 /// CLI entry point for the `android_emulator_snapshot` Bazel action.
