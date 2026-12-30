@@ -1432,6 +1432,8 @@ void main() {
           AgentE2eOptions.parse(
             <String>[
               '--cwd=$ws',
+              '--device=linux',
+              '--target=//:app',
               '--flutter-dev=$fakeTool',
               '--bazel=true',
               '--poll-timeout=2',

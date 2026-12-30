@@ -1051,7 +1051,7 @@ int? findLineNumber(File file, String needle) {
   return null;
 }
 
-/// Result of listing processes: [pids] found, or an [error] when listing failed.
+/// Result of listing processes: `pids` found, or an `error` when listing failed.
 typedef PidList = ({Set<int> pids, String? error});
 
 /// Returns all current descendant PIDs of [rootPid], or an error if listing failed.
@@ -1655,7 +1655,7 @@ class _AppSession {
       alive.isEmpty && listError == null,
       <String, Object?>{
         'remainingPids': alive.toList()..sort(),
-        if (listError != null) 'error': listError,
+        'error': ?listError,
       },
       err: _err,
     );
