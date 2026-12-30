@@ -15,6 +15,9 @@ EOF
 cat >"$tmp/fx_wrapper.txt" <<'EOF'
 Exception in thread "main" java.io.IOException: Downloading from https://services.gradle.org/distributions/gradle-8.14-all.zip failed: timeout (10000ms)
 EOF
+cat >"$tmp/fx_plugin.txt" <<'EOF'
+- Plugin Repositories (could not resolve plugin artifact 'com.android.application:com.android.application.gradle.plugin:8.11.1')
+EOF
 cat >"$tmp/fx_missing.txt" <<'EOF'
   - Could not find com.example:gone:1.0.
 android_pin: Gradle failed (exit 1); the pin file was not changed
@@ -37,6 +40,7 @@ run() { # name fixture failing-attempts expected-status expected-calls expected-
 run "success"                              fx_missing.txt 0 0 1 0
 run "one failed download runs again"       fx_gradle.txt  1 0 2 0
 run "the wrapper's download runs again"    fx_wrapper.txt 2 0 3 0
+run "a plugin's download runs again"       fx_plugin.txt  1 0 2 0
 run "downloads that keep failing say so"   fx_gradle.txt  9 3 3 1
 run "a missing artifact fails at once"     fx_missing.txt 9 3 1 0
 PIN=other run "a wrong pin fails at once"  fx_gradle.txt  0 1 1 0

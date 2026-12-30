@@ -2930,6 +2930,15 @@ jobs:
       # e2e/ios_plugin_matrix/e2e.yaml.
       - name: Run e2e/ios_plugin_matrix
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_plugin_matrix --bazel=bazel
+      # Real Gradle writes the pin again, and it must be the one that is checked in: a fault of the pin's Gradle
+      # script fails here, and in no job before the merge.
+      - name: Pin e2e/android_agp8 again with Gradle
+        if: ${{ !cancelled() }}
+        working-directory: rules_flutter/e2e/android_agp8
+        run: |
+          # Gradle 8.14 does not run on JDK 25, the hosted image's default; the Xeon image's default is JDK 21.
+          export JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}"
+          ../../.github/scripts/android_pin_check.sh bash -c 'bazel run @rules_flutter//flutter:flutter -- --version && bazel run //:android_pin'
       - name: Report cache sizes
         if: always()
         run: du -sh ~/.cache/bazel-disk ~/.cache/bazel-repo 2>/dev/null || true
