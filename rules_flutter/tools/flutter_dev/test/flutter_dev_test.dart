@@ -34,6 +34,9 @@ esac''';
 /// every session has.
 typedef _Session = ({List<String> builds, List<String> asked, String err});
 
+/// How `flutter_dev ide` ended, and the apps of its configurations.
+typedef _Ide = ({int code, String err, List<String> apps});
+
 /// The `--dart-define`s that give the stock tool the fixture app's defines.
 const String _appDefines =
     '--dart-define=API_URL=https://dev.example.com --dart-define=APP_ENV=dev';
@@ -166,6 +169,7 @@ String _events(Map<(String, String), List<String>> groups) {
         },
       },
       'completed': <String, Object?>{
+        'success': true,
         'outputGroup': <Object?>[
           <String, Object?>{
             'name': key.$2,
@@ -1443,6 +1447,223 @@ cp ${tmp.path}/bep_multi.json "\$out"
       File('$ws/.vscode/settings.json').readAsStringSync(),
       brokenSettings,
     );
+  });
+
+  group('ide with an app that Bazel cannot analyse', () {
+    const st = 'bazel-out/k8-dbg-ST-1/bin';
+    late String self;
+
+    /// The configurations of the IDE, after a build whose events are [events].
+    Future<_Ide> ide(
+      List<String> arguments,
+      List<String> events,
+    ) async {
+      _write('${tmp.path}/bep_all.json', events.join('\n'));
+      final err = StringBuffer();
+      final int code = await flutterDev(
+        <String>['ide', ...arguments],
+        self: self,
+        environment: env(),
+        error: err,
+      );
+      final launch = File('$ws/.vscode/launch.json');
+      return (
+        code: code,
+        err: err.toString(),
+        apps: <String>[
+          if (launch.existsSync())
+            for (final RegExpMatch m in RegExp(
+              r'"flutter_dev run (\S+)"',
+            ).allMatches(launch.readAsStringSync()))
+              m[1]!,
+        ],
+      );
+    }
+
+    /// The events of a build that makes [app].
+    List<String> built(String app) => <String>[
+      _events(<(String, String), List<String>>{
+        (app, 'flutter_stock_dev'): <String>[
+          '$st/app.flutter_stock_dev.json',
+          '$st/app_flutter.package_config.json',
+        ],
+      }),
+    ];
+
+    /// What Bazel 9 writes for a target that it leaves out because of [cause], a target below it.
+    List<String> leftOut(String target, String cause, String description) =>
+        <String>[
+          for (final event in <Map<String, Object?>>[
+            {
+              'id': {
+                'configuredLabel': {
+                  'label': cause,
+                  'configuration': {'id': '4f73'},
+                },
+              },
+              'aborted': {
+                'reason': 'ANALYSIS_FAILURE',
+                'description': description,
+              },
+            },
+            {
+              'id': {
+                'targetConfigured': {'label': target},
+              },
+              'aborted': {'reason': 'ANALYSIS_FAILURE'},
+            },
+            {
+              'id': {
+                'targetConfigured': {'label': target},
+              },
+              'children': [
+                {
+                  'configuredLabel': {
+                    'label': cause,
+                    'configuration': {'id': '4f73'},
+                  },
+                },
+              ],
+              'aborted': {'reason': 'ANALYSIS_FAILURE'},
+            },
+          ])
+            jsonEncode(event),
+        ];
+
+    List<String> noProfile() => leftOut(
+      '//:phone',
+      '//device:profile',
+      "no such package 'device': BUILD file not found in any of the following directories. "
+          'Add a BUILD file to a directory to mark it as a package.\n - device',
+    );
+
+    setUp(() {
+      self = '${tmp.path}/flutter_dev';
+      _write(self, '#!/bin/sh\n', executable: true);
+      _write(
+        '$execRoot/$st/app.flutter_stock_dev.json',
+        jsonEncode(<String, Object?>{
+          'flutterVersion': '3.47.7',
+          'label': '@@//:app',
+          'main': 'lib/main.dart',
+          'package': 'counter',
+          'packageConfig': '$st/app_flutter.package_config.json',
+        }),
+      );
+      _write('${tmp.path}/bazel', '''
+#!/bin/sh
+$_answersMode
+echo "bazel \$*" >> $_log
+if [ "\$1" = "query" ]; then
+  echo "flutter_web_bundle rule //:app"
+  echo "flutter_web_bundle rule //:phone"
+  exit 0
+fi
+for a in "\$@"; do case "\$a" in --build_event_json_file=*) out="\${a#*=}";; esac; done
+cp ${tmp.path}/bep_all.json "\$out"
+grep -q '"aborted"' "\$out" && exit 1
+exit 0
+''', executable: true);
+    });
+
+    List<String> builds() => <String>[
+      for (final String line in log())
+        if (line.startsWith('bazel build')) line,
+    ];
+
+    test('--all writes the others, from one build', () async {
+      final _Ide result = await ide(
+        <String>['--all'],
+        <String>[
+          ...built('//:app'),
+          ...noProfile(),
+        ],
+      );
+      expect(result.code, 0, reason: result.err);
+      expect(result.apps, <String>['//:app']);
+      expect(
+        const LineSplitter().convert(result.err),
+        contains(
+          "flutter_dev: left out //:phone: no such package 'device': BUILD file not found in any "
+          'of the following directories. Add a BUILD file to a directory to mark it as a package. '
+          'To see it alone: flutter_dev ide --bazel-target=//:phone',
+        ),
+      );
+      expect(builds(), hasLength(1));
+    });
+
+    test('--all names what a rule says', () async {
+      final _Ide result = await ide(
+        <String>['--all'],
+        <String>[
+          ...built('//:app'),
+          ...leftOut(
+            '//:phone',
+            '//:phone_app',
+            'in ios_application rule //:phone_app: \nTraceback (most recent call last):\n'
+                '\tFile "/x/ios_rules.bzl", line 2, column 26, in _impl\n\t\tfail("...")\n'
+                'Error in fail: The provisioning_profile attribute must be set',
+          ),
+        ],
+      );
+      expect(result.code, 0, reason: result.err);
+      expect(
+        result.err,
+        contains(
+          'left out //:phone: The provisioning_profile attribute must be set. To see',
+        ),
+      );
+    });
+
+    test('--all fails when no app is left', () async {
+      final _Ide result = await ide(
+        <String>['--all'],
+        <String>[
+          jsonEncode(<String, Object?>{
+            'id': {'workspace': <String, Object?>{}},
+            'workspaceInfo': {'localExecRoot': execRoot},
+          }),
+          ...noProfile(),
+          ...leftOut('//:app', '//:app', 'no'),
+        ],
+      );
+      expect(result.code, 1, reason: result.err);
+      expect(result.err, contains('left out //:app: no. '));
+      expect(result.apps, isEmpty);
+    });
+
+    test('--all fails when an app does not build', () async {
+      final _Ide result = await ide(
+        <String>['--all'],
+        <String>[
+          ...built('//:app'),
+          ...noProfile(),
+          jsonEncode(<String, Object?>{
+            'id': {
+              'targetCompleted': {'label': '//:web'},
+            },
+            'completed': {
+              'failureDetail': {'message': 'bash failed'},
+            },
+          }),
+        ],
+      );
+      expect(result.code, 1, reason: result.err);
+      expect(result.apps, isEmpty);
+    });
+
+    test('--bazel-target fails', () async {
+      final _Ide result = await ide(
+        <String>[
+          '--bazel-target=//:app',
+          '--bazel-target=//:phone',
+        ],
+        <String>[...built('//:app'), ...noProfile()],
+      );
+      expect(result.code, 1, reason: result.err);
+      expect(result.apps, isEmpty);
+      expect(builds().single, isNot(contains('--keep_going')));
+    });
   });
 
   test(
