@@ -65,6 +65,17 @@ public final class RepositoriesTest {
         failures++;
       }
     }
+    // Why a download failed is named, without the login that an address in it can hold.
+    String reason = RdfRepositories.reason(new RuntimeException("Could not resolve a:b:1.",
+        new java.io.IOException("Could not GET 'https://rdf-user:made-up-word@maven.example.com/a.pom?token=made-up-word'. Received status code 503")));
+    if (!reason.equals(" (Could not GET 'maven.example.com'. Received status code 503)")) {
+      System.err.println("FAIL: the reason of a failed download reads:" + reason);
+      failures++;
+    }
+    if (!RdfRepositories.reason(new RuntimeException("Could not find a:b:1.")).isEmpty()) {
+      System.err.println("FAIL: a failure without a cause has a reason");
+      failures++;
+    }
     if (failures > 0) System.exit(1);
     System.out.println("repositories_test ok");
   }

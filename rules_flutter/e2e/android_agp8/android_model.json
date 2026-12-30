@@ -2112,7 +2112,7 @@
     "inputs": {
         "android/app/build.gradle.kts": "83bd53f85f62d0d0df0b27730584d44271c51b81f556e275e4782d0528ea8577",
         "android/build.gradle.kts": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba",
-        "android/colors/build.gradle.kts": "4e60d504372d70bc498c129f142293ce239064f79c32e0ca9cef7700f1474b94",
+        "android/colors/build.gradle.kts": "8e8122d038378fc0d1146100c4e2801c91c1ef0cf29099e335b71a5f6c9ac80d",
         "android/gradle.properties": "0f82b18017fba6bb5ce3aa4b2d1a00c9382fc8aae7b1d9326e44b18abd66d80b",
         "android/gradle/wrapper/gradle-wrapper.properties": "297c9e63b6fa6e7e8b221900fa1787c1a0e38869d8957da66389fd0f6b00f78e",
         "android/notes/build.gradle.kts": "26fcaf2d89d7ab894ddf06d2926e4d74a54db4d7ca64e98451f074900be12cb3",
@@ -4663,7 +4663,8 @@
         "https://dl.google.com/dl/android/maven2/",
         "https://repo.maven.apache.org/maven2/",
         "https://storage.googleapis.com/download.flutter.io/",
-        "ws:android/repo/"
+        "ws:android/repo/",
+        "ws:android/colors/repo/"
     ],
     "schema": 4,
     "tool_classpaths": {
