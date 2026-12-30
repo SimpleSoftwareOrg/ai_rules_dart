@@ -66,9 +66,17 @@ ios_sim_debug_transition = transition(implementation = ios_sim_debug_transition_
 
 ios_device_debug_transition = transition(implementation = ios_device_debug_transition_impl, **_DEBUG_APP_SETTINGS)
 
+_IosSimulatorDebugAppInfo = provider(
+    doc = "Says that a target is a `flutter_ios_simulator_debug_app`: a simulator app, whatever is around it.",
+    fields = {},
+)
+
 def _flutter_ios_simulator_debug_app_impl(ctx):
     # A 1:1 transition makes `app` a single-element list.
-    return [DefaultInfo(files = ctx.attr.app[0][DefaultInfo].files)]
+    return [
+        DefaultInfo(files = ctx.attr.app[0][DefaultInfo].files),
+        _IosSimulatorDebugAppInfo(),
+    ]
 
 def _legacy_ios_sim_debug_app_impl(ctx):
     # buildifier: disable=print
@@ -108,6 +116,11 @@ ios_sim_debug_app = rule(
 
 def _ios_device_debug_app_impl(ctx):
     app = ctx.attr.app[0]
+    if _IosSimulatorDebugAppInfo in app:
+        fail("%s: `app` %s is an app for the simulator. Name the `flutter_ios_app` or `ios_application` that it builds." % (
+            shown_label(ctx.label),
+            shown_label(app.label),
+        ))
     found = [f for f in ctx.files.app if f.extension in ("ipa", "app")]
     if len(found) != 1:
         fail("%s: `app` %s must build one .ipa or .app, and builds %s" % (
