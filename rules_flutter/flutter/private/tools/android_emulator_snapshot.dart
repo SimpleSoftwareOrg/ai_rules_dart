@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'android_emulator_boot.dart';
 import 'flutter_integration_test_android.dart';
+import 'lib/adb_server.dart';
 import 'test_support.dart';
 
 /// CLI entry point for the `android_emulator_snapshot` Bazel action.
@@ -168,30 +169,27 @@ Future<void> buildAndroidEmulatorSnapshot({
       buildAndroidSnapshotAvdConfigContent(buildAndroidAvdConfigContent()),
     );
 
-    final ({int adbPort, int adbServerPort, int consolePort}) ports =
-        await allocateAndroidEmulatorPorts();
-    final Map<String, String> env = buildAndroidRuntimeEnvironment(
-      sdkRoot: resolvedSdkRoot,
-      sysrootDir: sysrootDir,
-      scratchDir: workDir.path,
-      avdHomeDir: avdHomeDir.path,
-      adbServerPort: ports.adbServerPort,
-    );
-    runtimeEnv = env;
-    final serial = 'emulator-${ports.consolePort}';
-
-    final ProcessResult startServer = await Process.run(
-      adbFile.path,
-      const <String>['start-server'],
-      environment: env,
-      includeParentEnvironment: false,
-    );
-    if (startServer.exitCode != 0) {
-      throw StateError(
-        'Failed to start adb server for snapshot build:\n'
-        '${startServer.stdout}\n${startServer.stderr}',
+    late ({int adbPort, int adbServerPort, int consolePort}) ports;
+    late Map<String, String> env;
+    Future<void> allocatePorts() async {
+      ports = await allocateAndroidEmulatorPorts();
+      env = buildAndroidRuntimeEnvironment(
+        sdkRoot: resolvedSdkRoot,
+        sysrootDir: sysrootDir,
+        scratchDir: workDir.path,
+        avdHomeDir: avdHomeDir.path,
+        adbServerPort: ports.adbServerPort,
       );
+      runtimeEnv = env;
     }
+
+    await allocatePorts();
+    await startAdbServer(
+      adbFile.path,
+      env: () => env,
+      otherPort: allocatePorts,
+    );
+    final serial = 'emulator-${ports.consolePort}';
 
     final List<String> emuArgs = buildAndroidEmulatorBootArguments(
       avdName: 'test',

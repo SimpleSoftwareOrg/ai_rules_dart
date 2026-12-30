@@ -8,7 +8,8 @@ commands:
     min_tests_executed: 8
   - name: tests in reach of the part link to it and leaf tests keep their whole program
     os: [linux, macos]
-    run: bazel run --modify_execution_info=TestRunner=+no-cache //:check_part
+    # A cache may hold a copy of the part in place of the link (#1955), so the links are made here.
+    run: bazel run --modify_execution_info=TestRunner=+no-cache,DartKernelLink=+no-cache //:check_part
   # Path mapping needs a sandbox, which Windows does not have.
   - name: defines side by side under path mapping pass
     os: [linux, macos]
