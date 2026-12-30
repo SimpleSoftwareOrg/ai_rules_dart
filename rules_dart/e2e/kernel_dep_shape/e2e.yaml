@@ -209,7 +209,11 @@ commands:
       non_zero: true
       output_contains:
         - "two different builds of one library"
+        - "  //modes/mode:mode"
         - "-opt/bin/modes/mode/mode.koutline"
+        - "allpaths(//modes:print_two, filter('//:?modes.mode.mode$', deps(//modes:print_two)))"
+      output_not_contains:
+        - "Asked to load several summaries"
   - name: two builds that differ only in their code are a warning
     run: bazel run //modes:print_body
     expect:
@@ -226,6 +230,51 @@ commands:
       output_contains:
         - "//modes:body_opt ("
         - "//modes/body:body ("
+  # A build setting changed on one path produces `-ST-<hash>` beside the plain
+  # output folder: equal builds are silent, differing bodies warn at link, and
+  # differing outlines stop with the same cquery line.
+  - name: one library under a build setting on one path whose builds are equal
+    run: bazel run //modes:print_setting_same
+    expect:
+      output_contains:
+        - "setting same"
+      output_not_contains:
+        - "in two builds that are not the same"
+        - "Asked to load several summaries"
+  - name: one library under a build setting on one path whose code differs warns
+    run: bazel run //modes:print_setting_body
+    expect:
+      output_contains:
+        - "setting body main"
+        - "WARNING: //modes:print_setting_body uses a library in two builds that are not the same."
+        - "  //modes/setting_body:setting_body"
+        - "-ST-"
+        - "allpaths(//modes:print_setting_body, filter('//:?modes.setting_body.setting_body$', deps(//modes:print_setting_body)))"
+      output_not_contains:
+        - "Asked to load several summaries"
+  - name: the command of the build setting warning names the target that changes the options
+    run: bazel cquery --noimplicit_deps "allpaths(//modes:print_setting_body, filter('//:?modes.setting_body.setting_body$', deps(//modes:print_setting_body)))"
+    expect:
+      output_contains:
+        - "//modes:setting_body_alt ("
+        - "//modes/setting_body:setting_body ("
+  - name: one library under a build setting on one path whose outlines differ stops cleanly
+    run: bazel build //modes:print_setting_two
+    expect:
+      non_zero: true
+      output_contains:
+        - "two different builds of one library"
+        - "  //modes/setting_two:setting_two"
+        - "-ST-"
+        - "allpaths(//modes:print_setting_two, filter('//:?modes.setting_two.setting_two$', deps(//modes:print_setting_two)))"
+      output_not_contains:
+        - "Asked to load several summaries"
+  - name: the command of the build setting error names the target that changes the options
+    run: bazel cquery --noimplicit_deps "allpaths(//modes:print_setting_two, filter('//:?modes.setting_two.setting_two$', deps(//modes:print_setting_two)))"
+    expect:
+      output_contains:
+        - "//modes:setting_two_alt ("
+        - "//modes/setting_two:setting_two ("
   # Bazel lists the inputs of a worker's request under other paths than its
   # arguments name here.
   - name: with mapped paths
@@ -251,6 +300,32 @@ commands:
     expect:
       output_contains:
         - "deep 24 48"
+  - name: with mapped paths and a build setting on one path
+    run: bazel run --experimental_output_paths=strip //modes:print_setting_same
+    expect:
+      output_contains:
+        - "setting same"
+      output_not_contains:
+        - "in two builds that are not the same"
+        - "Asked to load several summaries"
+  - name: with mapped paths and a build setting whose code differs
+    run: bazel run --experimental_output_paths=strip //modes:print_setting_body
+    expect:
+      output_contains:
+        - "setting body main"
+        - "WARNING: //modes:print_setting_body uses a library in two builds that are not the same."
+        - "  //modes/setting_body:setting_body"
+        - "-ST-"
+  - name: with mapped paths and a build setting whose outlines differ
+    run: bazel build --experimental_output_paths=strip //modes:print_setting_two
+    expect:
+      non_zero: true
+      output_contains:
+        - "two different builds of one library"
+        - "  //modes/setting_two:setting_two"
+        - "-ST-"
+      output_not_contains:
+        - "Asked to load several summaries"
   # A syntax error in a dependency's own source fails that dependency's
   # module, naming the error, before any module or entry that imports it
   # compiles. Last: the edit stays for the commands after it.

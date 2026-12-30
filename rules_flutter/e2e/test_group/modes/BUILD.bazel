@@ -1,5 +1,13 @@
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
 load("@rules_flutter//flutter:defs.bzl", "flutter_application", "flutter_library", "flutter_test", "flutter_test_group")
+load(":flavor.bzl", "flavor_library")
 load(":opt.bzl", "opt_library")
+
+string_flag(
+    name = "flavor",
+    build_setting_default = "main",
+    visibility = ["//modes:__subpackages__"],
+)
 
 # The same tests in a plain build, with `-c dbg` and with `-c opt`: each compile reads the modules of its own build.
 _FLUTTER = [
@@ -209,6 +217,30 @@ flutter_test(
     deps = [
         ":body",
         ":body_opt",
+    ] + _FLUTTER,
+)
+
+flutter_library(
+    name = "flavor_same",
+    package_name = "test_group_modes",
+    srcs = ["lib/flavor_same.dart"],
+)
+
+flavor_library(
+    name = "flavor_same_alt",
+    flavor = "alt",
+    library = ":flavor_same",
+)
+
+flutter_test(
+    name = "flavor_same_test",
+    package_name = "test_group_modes",
+    size = "small",
+    main = "test/flavor_same_test.dart",
+    tags = ["manual"],
+    deps = [
+        ":flavor_same",
+        ":flavor_same_alt",
     ] + _FLUTTER,
 )
 
