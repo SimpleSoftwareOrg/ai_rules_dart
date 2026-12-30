@@ -1,12 +1,9 @@
 """The login a `.netrc` has for the server of a Maven artifact.
 
 Bazel reads the user's `.netrc` for a download of a rule only when a downloader config rewrote the
-address. A credential helper (`--credential_helper`) works without the rule's help. The functions of
-`@bazel_tools//tools/build_defs/repo:utils.bzl` read the file as well, but they stop at a word they do
-not know, and their error prints that word: a piece of the password when it holds a blank. They also
-give the login of `default` to every server, and any login over plain http. Here a file of any content is
-read, nothing of it is ever printed, and a server gets a login only when the file names it, over https
-(on this machine also over http).
+address. A credential helper (`--credential_helper`) works without the rule's help. Here a file of
+any content is read without printing anything from it, and a server gets a login only when the file
+names it (never from `default`), over https (on this machine also over http).
 """
 
 load("@bazel_tools//tools/build_defs/repo:utils.bzl", "use_netrc")

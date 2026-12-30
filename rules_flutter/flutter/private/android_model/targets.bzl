@@ -287,7 +287,7 @@ def used_model_artifacts(model):
     """
     used = {}
     for p in model["projects"].values():
-        configs = ("runtime",) if p.get("gradle_fallback") else ("runtime", "compile", "annotation_processors", "kapt_processors", "ksp_processors", "core_library_desugaring")
+        configs = ("runtime",) if p.get("gradle_fallback") and p.get("type") != "application" else ("runtime", "compile", "annotation_processors", "kapt_processors", "ksp_processors", "core_library_desugaring")
         for v in p["variants"].values():
             for which in configs:
                 for a in _artifacts(model, v, which):

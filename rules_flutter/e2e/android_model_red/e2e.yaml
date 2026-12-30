@@ -156,7 +156,7 @@ commands:
     run: bazel run //private_maven:check
     expect:
       exit_code: 0
-      output_contains: 'private_maven: 10 downloads ok'
+      output_contains: 'private_maven: 11 downloads ok'
   - name: a jar of the workspace that Gradle took as a file is the one the pin was written with
     run: bazel build --repository_cache= @am_file_182590ef9d476abe_ok//:jar @am_file_182590ef9d476abe_z__hler__1___//:jar
   - name: a jar of the workspace that changed without a new pin is named with the command that pins again

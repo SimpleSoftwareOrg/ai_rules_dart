@@ -124,7 +124,7 @@ default login anonymous password everyone
     )
 
     # A word the format does not know (a password with a blank, a comment behind it) never stops the
-    # fetch: Bazel's own reader prints such a word in its error.
+    # fetch or gets printed.
     asserts.equals(
         env,
         {"a.example.com": {"login": "ann", "password": "one"}},

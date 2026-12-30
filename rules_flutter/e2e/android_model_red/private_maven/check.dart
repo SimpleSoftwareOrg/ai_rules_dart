@@ -49,6 +49,12 @@ Future<void> _serve(HttpServer server, List<int> jar) async {
     final known = login == 'password' || login == 'token';
     if (other) {
       request.response.add(jar);
+    } else if (known && request.uri.path.contains('redirect_port')) {
+      request.response.statusCode = HttpStatus.found;
+      request.response.headers.set(
+        'location',
+        'http://127.0.0.1:$_otherPort/open.jar',
+      );
     } else if (known && request.uri.path.contains('redirect')) {
       request.response.statusCode = HttpStatus.found;
       request.response.headers.set(
@@ -198,7 +204,7 @@ Future<void> main() async {
       fetched: true,
       requests: ['password'],
     );
-    // A comment behind the password: Bazel's own reader stops at such a word.
+    // A comment behind the password is ignored.
     await fetch(
       'odd',
       netrc: '$login $_password # of the team\n',
@@ -239,6 +245,13 @@ Future<void> main() async {
       fetched: true,
       requests: ['token', 'no login at the other server'],
     );
+    // Same host, different port: the other port gets no login.
+    await fetch(
+      'redirect_port',
+      netrc: '$login $_password\n',
+      fetched: true,
+      requests: ['password', 'no login at the other server'],
+    );
     _expect(
       'the repository contents cache was in use',
       contents.listSync(recursive: true).whereType<File>().isNotEmpty,
@@ -249,5 +262,5 @@ Future<void> main() async {
     tmp.deleteSync(recursive: true);
   }
   if (_failures > 0) exit(1);
-  print('private_maven: 10 downloads ok');
+  print('private_maven: 11 downloads ok');
 }
