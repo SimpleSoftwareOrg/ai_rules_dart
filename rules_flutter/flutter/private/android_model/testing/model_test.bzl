@@ -62,6 +62,22 @@ def _v1_0_fixture_and_extra_keys_impl(ctx):
 
 _v1_0_fixture_and_extra_keys_test = unittest.make(_v1_0_fixture_and_extra_keys_impl)
 
+def _two_pins_impl(ctx):
+    """Two versions of a plugin bring the same jar: its entry and the hub it is read from are of one pin."""
+    env = unittest.begin(ctx)
+    key = "file/182590ef9d476abe/pay.jar"
+    first, second = [
+        {"schema": 4, "artifacts": dict({key: {"sha256": "182590ef", "urls": ["pub:hosted/pub.dev/pay-%s/libs/pay.jar" % v]}}, **{v: {"sha256": v}})}
+        for v in ("1.0.0", "2.0.0")
+    ]
+    artifacts = {}
+    asserts.equals(env, [key, "1.0.0"], merge_android_model_artifacts(artifacts, first))
+    asserts.equals(env, ["2.0.0"], merge_android_model_artifacts(artifacts, second))
+    asserts.equals(env, ["pub:hosted/pub.dev/pay-1.0.0/libs/pay.jar"], artifacts[key]["urls"])
+    return unittest.end(env)
+
+_two_pins_test = unittest.make(_two_pins_impl)
+
 def _schema_error_impl(ctx):
     env = unittest.begin(ctx)
     no_pin = android_model_schema_error({}, "//:android_model.json", "bazel run //:android_pin")
@@ -273,6 +289,7 @@ def android_model_compat_test_suite(name):
         name,
         *[partial.make(test, size = "small") for test in [
             _v1_0_fixture_and_extra_keys_test,
+            _two_pins_test,
             _schema_error_test,
             _dsl_blocks_and_warnings_test,
             _pub_git_plan_test,

@@ -47,7 +47,7 @@ android_model = use_extension("@rules_flutter//flutter:android.bzl", "android_mo
     ]
 ]
 
-use_repo(android_model, "am_file_182590ef9d476abe_changed", "am_file_182590ef9d476abe_gone", "am_file_182590ef9d476abe_ok", "am_file_182590ef9d476abe_pointer", "am_fixture_ok_1.0_ok-1.0", "red_above", "red_cmake_build", "red_cmake_dl_ext", "red_cmake_dl_fetch", "red_cmake_dl_file", "red_cmake_missing", "red_cmake_prefab", "red_firebase_perf", "red_firebase_perf_disabled", "red_firebase_perf_ignored", "red_localrepo", "red_nomanifest", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant", "red_warnings")
+use_repo(android_model, "am_file_182590ef9d476abe_changed", "am_file_182590ef9d476abe_gone", "am_file_182590ef9d476abe_ok", "am_file_182590ef9d476abe_pointer", "am_file_182590ef9d476abe_z__hler__1___", "am_fixture_ok_1.0_ok-1.0", "red_above", "red_cmake_build", "red_cmake_dl_ext", "red_cmake_dl_fetch", "red_cmake_dl_file", "red_cmake_missing", "red_cmake_prefab", "red_firebase_perf", "red_firebase_perf_disabled", "red_firebase_perf_ignored", "red_localrepo", "red_nomanifest", "red_nopin", "red_schema", "red_stale", "red_unsupported", "red_variant", "red_warnings")
 
 # Maven artifacts whose first address refuses: mirror_cases.bzl.
 mirror = use_extension("//:mirror_cases.bzl", "mirror")

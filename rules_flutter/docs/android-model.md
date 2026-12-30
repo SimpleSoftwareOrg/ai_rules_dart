@@ -54,8 +54,8 @@ The files the pin records (`inputs`, each with its sha256; paths relative to the
   both leave out hidden files and folders (`.gradle/`, `.idea/`, `.kotlin/`) and folders named `build`,
   `bin` or `out` at any depth, which Gradle and IDEs write and a checkout does not have;
 - each script that a settings or build file applies (`apply from:`), as Gradle reports it;
-- each `.jar` and `.aar` that a project takes as a file, and the list of the files of each folder it takes
-  them from with `fileTree` ([Local .jar and .aar files](#local-jar-and-aar-files)).
+- each `.jar` and `.aar` that a project takes as a file, and the list of the `.jar` and `.aar` files of
+  each folder it takes them from with `fileTree` (`jar_dirs`; [Local .jar and .aar files](#local-jar-and-aar-files)).
 
 The same files of the build that lie in the Bazel workspace but above the app's folder (a shared
 `buildSrc` or included build, a script or version catalog of the repository) are recorded by their path
@@ -377,8 +377,8 @@ fails whenever any of these tracked inputs differ from what the pin recorded:
   skipping `.gradle/`, `.idea/`, `.kotlin/`, `build/`, `bin/`, and `out/`.
 - **Applied scripts:** every local Gradle script applied with `apply from:`.
 - **Local `.jar` and `.aar` files:** every file taken with `files(...)` or
-  `fileTree(...)`, and the listing of each `fileTree` folder (added or removed
-  files, any type).
+  `fileTree(...)`, and the listing of the `.jar` and `.aar` files of each
+  `fileTree` folder (`jar_dirs`, `workspace_jar_dirs`).
 - **Shared workspace build logic:** any of the build-logic files, `buildSrc/` /
   included builds, catalogs, or applied scripts above located above the app
   folder inside the Bazel workspace (`workspace_inputs` and
@@ -551,8 +551,11 @@ classes, resources, manifest, assets, native libraries and shrinker rules. The f
 checked in.
 
 A changed file needs a new pin, since Gradle has to read it again: until then the build stops and names
-the file. The same happens when a file is added to or removed from a folder that `fileTree` names. A file
-that Git LFS did not fetch is reported as such, at the pin and in the build.
+the file. The same happens when a `.jar` or `.aar` is added to or removed from a folder that `fileTree`
+names, at any depth and also when its pattern does not take that file. Hidden folders and folders named
+`build`, which Gradle writes, are not watched for new files; the pin warns when a `fileTree` takes a
+library from one. A file that Git LFS did not fetch is reported as such, at the
+pin and in the build.
 
 Not built, and said by name when the app is built: a file that a Gradle task makes (check the file in, or
 list the project in `gradle_fallback`), a file outside the Bazel workspace, and a file that is neither a

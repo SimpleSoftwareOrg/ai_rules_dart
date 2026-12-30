@@ -49,6 +49,17 @@ commands:
       output_contains:
         - '//above:android_model.json is stale'
         - '//shared/build-logic/ (files added or removed)'
+  - name: a jar added below a folder that a fileTree names fails the build and names the folder, above the app beside BUILD files too
+    write_files:
+      shared/libs/bin/added.jar: "not a jar\n"
+      above/android/app/libs/added.aar: "not an aar\n"
+    run: bazel build //above:app_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '//above:android_model.json is stale'
+        - '  //shared/ (.jar or .aar files added or removed)'
+        - '  android/app/libs/ (.jar or .aar files added or removed)'
   - name: what the rules do not build is named, project by project
     run: bazel build --nobuild //unsupported:app
     expect:
@@ -139,7 +150,7 @@ commands:
         - 'file:///'
         - '/localrepo/repo/fixture/ok/1.0/missing-1.0.jar'
   - name: a jar of the workspace that Gradle took as a file is the one the pin was written with
-    run: bazel build --repository_cache= @am_file_182590ef9d476abe_ok//:jar
+    run: bazel build --repository_cache= @am_file_182590ef9d476abe_ok//:jar @am_file_182590ef9d476abe_z__hler__1___//:jar
   - name: a jar of the workspace that changed without a new pin is named with the command that pins again
     run: bazel build --repository_cache= @am_file_182590ef9d476abe_changed//:jar
     expect:

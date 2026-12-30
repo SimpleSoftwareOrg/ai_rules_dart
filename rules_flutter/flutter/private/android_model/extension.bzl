@@ -205,14 +205,22 @@ def merge_android_model_artifacts(existing, model):
     Args:
       existing: Dict of artifact key to artifact metadata, updated in place.
       model: The decoded `android_model.json` dict.
+
+    Returns:
+      The keys that `existing` did not have. The entry of any other key stays the one of the pin that
+      brought it: an address `pub:<path>` is good in the hub of that pin only.
     """
     if model.get("schema") != SCHEMA:
-        return
+        return []
+    added = []
     for key, a in model["artifacts"].items():
         known = existing.get(key)
         if known and known["sha256"] != a["sha256"]:
             fail("android_model: %s has the sha256 %s in one pin and %s in another" % (key, known["sha256"], a["sha256"]))
-        existing[key] = a
+        if not known:
+            existing[key] = a
+            added.append(key)
+    return added
 
 def _drop_build_files(ctx, root):
     """Removes BUILD files under `root`, so that the hub's globs see the whole directory."""
@@ -506,6 +514,26 @@ def _hub_impl(ctx):
         ctx.symlink(source, "ws/" + rel)
         linked.append(rel)
 
+    # A folder above the app that a `fileTree` takes libraries from: only its .jar and .aar files are
+    # linked, since it can hold anything else (projects, BUILD files). One that is added is seen.
+    folders = ["%s" % d for d in model.get("workspace_jar_dirs", {})]
+    for _ in range(100000):
+        if not folders:
+            break
+        rel = folders.pop()
+        folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
+        if [d for d in linked if rel == d or rel.startswith(d + "/")] or not folder.exists:
+            continue
+        for child in folder.readdir():
+            path = rel + "/" + child.basename
+            if child.basename.startswith("."):
+                continue
+            elif child.is_dir:
+                if child.basename != "build":
+                    folders.append(path)
+            elif child.basename.endswith((".jar", ".aar")) and not ctx.path("ws/" + path).exists:
+                ctx.symlink(child, "ws/" + path)
+
     # The debug key store the pin recorded, when it is in the workspace but not in the app's package:
     # linked like a project, so that the app's build reads it by a label of the hub.
     for p in model["projects"].values():
@@ -584,7 +612,7 @@ android_model_hub = repository_rule(
 
 def _android_model_impl(mctx):
     artifacts = {}
-    origins = {}  # the first pin that names an artifact
+    origins = {}  # the pin that an artifact's entry is from
 
     # The pin writes an address inside the workspace that pinned as `ws:<path>`; the workspace that
     # builds is the root module's. A module with no pin tag needs no root path.
@@ -597,10 +625,7 @@ def _android_model_impl(mctx):
             mctx.watch(path)
             text = mctx.read(path) if path.exists else ""
             model = json.decode(text) if text.strip() else {}
-            for key in model.get("artifacts", {}):
-                if key not in artifacts:
-                    origins[key] = pin
-            merge_android_model_artifacts(artifacts, model)
+            origins.update({key: pin for key in merge_android_model_artifacts(artifacts, model)})
             android_model_hub(
                 name = pin.name,
                 model = pin.model,
@@ -615,11 +640,12 @@ def _android_model_impl(mctx):
         # A .jar or .aar of the workspace or of a pub package, not of a Maven repository.
         local = {}
         if key.startswith("file/"):
+            pin = origins[key]
             root, _, path = a["urls"][0].partition(":")
             local = {
-                "hub": origins[key].name if root == "pub" else "",
+                "hub": pin.name if root == "pub" else "",
                 "local_file": "pub/" + path if root == "pub" else "%s/%s" % (workspace_root, path),
-                "pin_command": pin_command(origins[key].model, origins[key].pin_target),
+                "pin_command": pin_command(pin.model, pin.pin_target),
             }
         maven_artifact(
             name = artifact_repo(key),

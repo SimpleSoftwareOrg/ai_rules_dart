@@ -22,7 +22,8 @@ final class PinCheck {
   /**
    * `pincheck --out stamp --pin "<command>" --model <label> --input <path>=<sha256>=<file or empty> ...
    * [--optional-input <path>=<sha256 or absent>=<file or empty> ...] [--input-dir <dir>=<sha256 of
-   * its sorted file list> --input-dir-file <path of a file there now> ...] [--plugin-list <file> --plugin "<name> <version>" ...]`: `--plugin-list` is the build's own list
+   * its sorted file list> --jar-dir <dir>=<sha256 of the sorted list of its .jar and .aar files>
+   * --input-dir-file <path of a file there now> ...] [--plugin-list <file> --plugin "<name> <version>" ...]`: `--plugin-list` is the build's own list
    * (`complete` or `partial`, then the plugins that have an Android side, a line each, `=<name>
    * <version>` for each package of the lock the list covers, and `~<name>` for each it does not),
    * `--plugin` the pin's. `--pin-records-packages` says the pin records every package of the lock it
@@ -36,16 +37,22 @@ final class PinCheck {
     List<String> changed = new ArrayList<>();
     for (String spec : a.all("--input")) changed(spec, changed);
     for (String spec : a.all("--optional-input")) changed(spec, changed);
-    // A directory of build logic: the sha256 of the sorted paths of its files, one a line.
-    for (String spec : a.all("--input-dir")) {
+    // A directory of build logic, or one a `fileTree` takes libraries from (`--jar-dir`): the sha256 of
+    // the sorted paths of its files, one a line. One directory can lie in another.
+    List<String> dirs = new ArrayList<>(a.all("--input-dir"));
+    int jarDirs = dirs.size();
+    dirs.addAll(a.all("--jar-dir"));
+    for (int i = 0; i < dirs.size(); i++) {
+      String spec = dirs.get(i);
       String dir = spec.substring(0, spec.lastIndexOf('='));
-      List<String> files = new ArrayList<>();
-      for (String f : a.all("--input-dir-file")) if (f.startsWith(dir + "/")) files.add(f.substring(dir.length() + 1));
-      java.util.Collections.sort(files);
+      java.util.SortedSet<String> files = new java.util.TreeSet<>();
+      for (String f : a.all("--input-dir-file")) {
+        if (f.startsWith(dir + "/") && listed(f.substring(dir.length() + 1), i >= jarDirs)) files.add(f.substring(dir.length() + 1));
+      }
       MessageDigest md = MessageDigest.getInstance("SHA-256");
       for (String f : files) md.update((f + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
       if (!HexFormat.of().formatHex(md.digest()).equals(spec.substring(spec.lastIndexOf('=') + 1))) {
-        changed.add(dir + "/ (files added or removed)");
+        changed.add(dir + "/ (" + (i >= jarDirs ? ".jar or .aar " : "") + "files added or removed)");
       }
     }
     List<String> plugins = new ArrayList<>();
@@ -140,6 +147,20 @@ final class PinCheck {
     Path out = Paths.get(a.one("--out"));
     Files.writeString(out, "ok\n");
     return 0;
+  }
+
+  /**
+   * Whether the list of a directory has the file, a path in it, as model.init.gradle writes the list:
+   * nothing hidden and nothing of `build` folders; of build logic nothing of `bin` and `out` folders
+   * either, and of a directory of libraries only .jar and .aar files.
+   */
+  private static boolean listed(String path, boolean jars) {
+    String[] parts = path.split("/");
+    for (int i = 0; i < parts.length; i++) {
+      if (parts[i].startsWith(".")) return false;
+      if (i < parts.length - 1 && (parts[i].equals("build") || !jars && (parts[i].equals("bin") || parts[i].equals("out")))) return false;
+    }
+    return !jars || path.endsWith(".jar") || path.endsWith(".aar");
   }
 
   /** Whether two `<version>[ <commit>]` specs agree (absent version or absent commit on either side stays compatible). */

@@ -603,11 +603,12 @@ def rdfFileEntry(File f, Map ctx) {
   }
   def sha = rdfSha256(f)
   def key = "file/${sha.substring(0, 16)}/${f.name}".toString()
+  // Two files of one name and content (a debug and a release copy) are one artifact, and both are watched.
+  ctx.localFiles.computeIfAbsent(key, { [] as Set }) << f
   if (!ctx.artifacts.containsKey(key)) {
     def rec = new TreeMap([coordinate: r.replaceFirst('^(ws|pub):', ''), sha256: sha, size: f.length(), urls: [r]])
     rdfDescribeArchive(f, rec)
     ctx.artifacts[key] = rec
-    ctx.localFiles[key] = f
   }
   return key
 }
@@ -1547,11 +1548,11 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def dirs = new TreeMap()
   def wsDirs = new TreeMap()
   def addTree
-  addTree = { File dir, String rel, List found, boolean listOnly = false ->
+  addTree = { File dir, String rel, List found ->
     rdfTry({ dir.listFiles() }, []).sort { it.name }.each { f ->
       if (f.name.startsWith('.') || (f.isDirectory() && f.name in ['build', 'bin', 'out'])) return
-      if (f.isDirectory()) addTree(f, rel + f.name + '/', found, listOnly)
-      else if (f.isFile()) { if (!listOnly) addInput(f); found << rel + f.name }
+      if (f.isDirectory()) addTree(f, rel + f.name + '/', found)
+      else if (f.isFile()) { addInput(f); found << rel + f.name }
     }
   }
   def listHash = { List found ->
@@ -1606,14 +1607,28 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   }
   // The app's own .jar and .aar files, and the list of each folder a `fileTree` takes them from, also of
   // one that is empty now. A folder in a library project is read where the hub links that project.
-  usedFiles.values().each { addInput(it) }
+  // The list is of the .jar and .aar files alone (`jar_dirs`): a pattern of a `fileTree` can take any of them.
+  usedFiles.values().flatten().each { addInput(it) }
+  def jarDirs = new TreeMap()
+  def wsJarDirs = new TreeMap()
+  def addJars
+  addJars = { File dir, String rel, List found ->
+    rdfTry({ dir.listFiles() }, []).each { f ->
+      if (f.name.startsWith('.')) return
+      if (f.isDirectory()) { if (f.name != 'build') addJars(f, rel + f.name + '/', found) }
+      else if (f.name.endsWith('.jar') || f.name.endsWith('.aar')) found << rel + f.name
+    }
+  }
   ctx.fileDependencies.folders.each { path ->
     def r = rdfRel(path, roots)
     def found = []
-    addTree(new File(path), '', found, true)
-    def inLibrary = projects.values().any { it.type != 'application' && r.startsWith(it.dir + '/') }
-    if (r.startsWith('app:') && r.length() > 4 && !inLibrary) dirs[r.substring(4)] = listHash(found)
-    else if (!skipped(r) && roots.ws != null && path.startsWith(roots.ws + '/')) wsDirs[path.substring(roots.ws.length() + 1)] = listHash(found)
+    addJars(new File(path), '', found)
+    def unlisted = usedFiles.values().flatten().collect { it.absolutePath }.findAll { it.startsWith(path + '/') && !found.contains(it.substring(path.length() + 1)) }
+    if (unlisted) println("rdf: warning: a `fileTree` of ${r.replaceFirst('^(app|ws):', '')} takes ${unlisted.collect { it.substring(path.length() + 1) }.sort().join(', ')} from a hidden folder or one named `build`. " +
+        "A change of such a file makes the pin stale; a file added there does not: pin again then")
+    def inLibrary = projects.values().any { it.type != 'application' && (r + '/').startsWith(it.dir + '/') }
+    if (r.startsWith('app:') && r.length() > 4 && !inLibrary) jarDirs[r.substring(4)] = listHash(found)
+    else if (!skipped(r) && roots.ws != null && path.startsWith(roots.ws + '/')) wsJarDirs[path.substring(roots.ws.length() + 1)] = listHash(found)
   }
   // The Gradle home's gradle.properties is the machine's: named, not recorded.
   def homeProperties = new File(g.gradleUserHomeDir, 'gradle.properties')
@@ -1654,6 +1669,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // Their files are recorded in workspace_inputs as well.
   if (wsInputs) model.workspace_inputs = wsInputs
   if (wsDirs) model.workspace_input_dirs = wsDirs
+  if (jarDirs) model.jar_dirs = jarDirs
+  if (wsJarDirs) model.workspace_jar_dirs = wsJarDirs
 
   // Of the pub lock, what the Android side depends on: the plugins that have an Android side (the
   // Flutter tool lists them in .flutter-plugins-dependencies, which Flutter's settings plugin reads)
