@@ -516,23 +516,9 @@ def _hub_impl(ctx):
 
     # A folder above the app that a `fileTree` takes libraries from: only its .jar and .aar files are
     # linked, since it can hold anything else (projects, BUILD files). One that is added is seen.
-    folders = ["%s" % d for d in model.get("workspace_jar_dirs", {})]
-    for _ in range(100000):
-        if not folders:
-            break
-        rel = folders.pop()
-        folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
-        if [d for d in linked if rel == d or rel.startswith(d + "/")] or not folder.exists:
-            continue
-        for child in folder.readdir():
-            path = rel + "/" + child.basename
-            if child.basename.startswith("."):
-                continue
-            elif child.is_dir:
-                if child.basename != "build":
-                    folders.append(path)
-            elif child.basename.endswith((".jar", ".aar")) and not ctx.path("ws/" + path).exists:
-                ctx.symlink(child, "ws/" + path)
+    jar_err = link_workspace_jar_dirs(ctx, model.get("workspace_jar_dirs", {}), linked, pin)
+    if jar_err:
+        fail(jar_err)
 
     # The debug key store the pin recorded, when it is in the workspace but not in the app's package:
     # linked like a project, so that the app's build reads it by a label of the hub.
@@ -609,6 +595,50 @@ android_model_hub = repository_rule(
     },
     environ = ["ANDROID_HOME", "ANDROID_SDK_ROOT"],
 )
+
+_MAX_WORKSPACE_JAR_DIRS = 100000
+
+def link_workspace_jar_dirs(ctx, dirs, linked, pin, limit = _MAX_WORKSPACE_JAR_DIRS):
+    """Links `.jar` and `.aar` files under `workspace_jar_dirs` into `ws/`.
+
+    Args:
+      ctx: a `repository_ctx` (or fake with `workspace_root`, `path`, `symlink`).
+      dirs: mapping of workspace-relative directory paths from the pin.
+      linked: workspace-relative directory paths already linked whole.
+      pin: pin command string for error messages.
+      limit: maximum number of directories to visit before returning an error.
+
+    Returns:
+      An error string when `limit` is exceeded, else `None`.
+    """
+    folders = ["%s" % d for d in dirs]
+    seen_dirs = {}
+    for _ in range(limit):
+        if not folders:
+            return None
+        rel = folders.pop()
+        folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
+        if [d for d in linked if rel == d or rel.startswith(d + "/")] or not folder.exists or not folder.is_dir:
+            continue
+        real = str(folder.realpath)
+        if real in seen_dirs:
+            continue
+        seen_dirs[real] = True
+        for child in folder.readdir():
+            path = rel + "/" + child.basename
+            if child.basename.startswith("."):
+                continue
+            elif child.is_dir:
+                if child.basename != "build":
+                    folders.append(path)
+            elif child.basename.endswith((".jar", ".aar")) and not ctx.path("ws/" + path).exists:
+                ctx.symlink(child, "ws/" + path)
+    if folders:
+        return (
+            "android_model: workspace_jar_dirs stopped after scanning %d directories (%d remaining, e.g. %s); " +
+            "narrow the `fileTree` in Gradle to a dedicated folder such as `libs/` and pin again: `%s`"
+        ) % (limit, len(folders), sorted(folders)[0], pin)
+    return None
 
 def _android_model_impl(mctx):
     artifacts = {}

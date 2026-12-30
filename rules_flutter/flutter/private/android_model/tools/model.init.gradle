@@ -553,37 +553,91 @@ def rdfFailOnUnresolved(Object conf, Object result, Collection keep) {
   }
 }
 
+def rdfNormPath(Object f) {
+  return (f instanceof File ? f : new File(f.toString())).toPath().toAbsolutePath().normalize().toString().replace('\\', '/')
+}
+
+def rdfBuildFileLocation(File buildFile, Map roots, String pattern) {
+  def rel = rdfRel(buildFile, roots).replaceFirst('^(app|ws):', '')
+  def hits = []
+  if (pattern != null && buildFile != null && buildFile.isFile()) {
+    def compiled = java.util.regex.Pattern.compile(pattern)
+    rdfTry({
+      buildFile.readLines('UTF-8').eachWithIndex { line, idx ->
+        if (compiled.matcher(line).find()) hits << (idx + 1)
+      }
+    })
+  }
+  return hits ? "${rel}:${hits.join(', ')}" : rel
+}
+
 // What Gradle knows of the file dependencies (`files`, `fileTree`) of every project and an artifact
 // view does not say: the projects that name a file, the task that makes it, the folders whose files
-// are taken by a pattern (a file added there is a new dependency), and for a file that is no library the
-// `fileTree` that would leave it out.
+// are taken by a pattern (a file added there is a new dependency), the forms the pin cannot follow to
+// a folder (warned about, never dropped silently), and for a file that is no library the `fileTree`
+// that would leave it out (keyed by owning project).
 def rdfFileDependencies(Object root) {
   def madeBy = [:]
   def owners = [:]
   def patterns = [:]
   def folders = [] as TreeSet
+  def folderFiles = [:]
+  def unwatched = [] as LinkedHashSet
   def trees
-  trees = { c ->
-    if (c instanceof org.gradle.api.file.ConfigurableFileTree) folders << c.dir.absolutePath
-    else if (c instanceof org.gradle.api.file.ConfigurableFileCollection) c.from.each { trees(it) }
-    else if (c instanceof org.gradle.api.file.FileTree) c.files.each { folders << it.parentFile.absolutePath }
+  trees = { c, Object p, String confName, Collection tasks ->
+    if (c == null) return
+    if (c instanceof org.gradle.api.file.ConfigurableFileTree) {
+      def dirPath = rdfNormPath(c.dir)
+      folders << dirPath
+      folderFiles.computeIfAbsent(dirPath, { [] as LinkedHashSet }) << p.buildFile
+    } else if (c instanceof org.gradle.api.file.ConfigurableFileCollection) {
+      c.from.each { trees(it, p, confName, tasks) }
+    } else if (c instanceof Collection || c.getClass().isArray()) {
+      c.each { trees(it, p, confName, tasks) }
+    } else if (c instanceof org.gradle.api.tasks.TaskProvider || c instanceof org.gradle.api.Task) {
+      // Built by a Gradle task: refused by `madeBy`.
+    } else if (c instanceof org.gradle.api.provider.Provider) {
+      try {
+        def val = c.getOrNull()
+        if (val != null) trees(val, p, confName, tasks)
+      } catch (Throwable e) {
+        if (!tasks) {
+          def msg = (e.message ?: e.class.name).readLines().find { it.trim() } ?: e.class.name
+          unwatched << [project: p.path, buildFile: p.buildFile, conf: confName, what: "a Provider that failed to evaluate (${msg})", kind: 'tree']
+        }
+      }
+    } else if (c instanceof File || c instanceof CharSequence || c instanceof java.nio.file.Path ||
+        c instanceof org.gradle.api.file.RegularFile || c instanceof org.gradle.api.file.Directory) {
+      // Single file or explicit directory path: watched in `inputs` or refused as a folder.
+    } else if (!tasks) {
+      unwatched << [project: p.path, buildFile: p.buildFile, conf: confName, what: c.class.simpleName ?: c.class.name, kind: 'tree']
+    }
   }
   root.allprojects.each { p -> p.configurations.each { c ->
     c.dependencies.findAll { it instanceof org.gradle.api.artifacts.FileCollectionDependency }.each { d ->
-      rdfTry({ trees(d.files) })
-      def tasks = rdfTry({ d.buildDependencies.getDependencies(null) }, [])
+      def tasks = []
+      try {
+        tasks = d.buildDependencies.getDependencies(null) ?: []
+      } catch (Throwable e) {
+        def msg = (e.message ?: e.class.name).readLines().find { it.trim() } ?: e.class.name
+        unwatched << [project: p.path, buildFile: p.buildFile, conf: c.name, what: "a dependency whose build tasks Gradle could not list (${msg})", kind: 'tasks']
+      }
+      rdfTry({ trees(d.files, p, c.name, tasks) })
       rdfTry({ d.files.files }, []).each {
-        owners.computeIfAbsent(it.absolutePath, { [] as Set }) << p.path
-        if (tasks) madeBy[it.absolutePath] = tasks.collect { it.path }.sort().join(', ')
-        def tree = folders.findAll { dir -> it.absolutePath.startsWith(dir + File.separator) }.max { dir -> dir.length() }
+        def fPath = rdfNormPath(it)
+        owners.computeIfAbsent(fPath, { [] as Set }) << p.path
+        if (tasks) madeBy[fPath] = tasks.collect { it.path }.sort().join(', ')
+        def tree = folders.findAll { dir -> fPath.startsWith(dir + '/') }.max { dir -> dir.length() }
         if (tree == null || it.name.endsWith('.jar') || it.name.endsWith('.aar')) return
-        def dir = p.projectDir.toPath().relativize(new File(tree).toPath()).toString().replace('\\', '/') ?: '.'
-        patterns[it.absolutePath] = p.buildFile.name.endsWith('.kts') ? "fileTree(\"${dir}\") { include(\"**/*.jar\", \"**/*.aar\") }" :
+        def relDir = rdfTry({ p.projectDir.toPath().toAbsolutePath().normalize().relativize(new File(tree).toPath().toAbsolutePath().normalize()).toString().replace('\\', '/') })
+        if (relDir == null) return
+        def dir = relDir ?: '.'
+        patterns.computeIfAbsent(fPath, { [:] })[p.path] = p.buildFile.name.endsWith('.kts') ? "fileTree(\"${dir}\") { include(\"**/*.jar\", \"**/*.aar\") }" :
             "fileTree(dir: '${dir}', include: ['**/*.jar', '**/*.aar'])"
       }
     }
   } }
-  return [madeBy: madeBy, owners: owners, patterns: patterns, folders: folders]
+  return [madeBy: madeBy, owners: owners, patterns: patterns, folders: folders, folderFiles: folderFiles, unwatched: unwatched]
 }
 
 // A file dependency as an entry of a classpath: a .jar or .aar of the workspace or of a pub package is
@@ -593,20 +647,21 @@ def rdfFileDependencies(Object root) {
 // `gradle_fallback` name (their jars are in the AAR Gradle makes of them; an .aar is not), and the engine's flutter.jar of the Flutter
 // SDK, which a plugin can name to compile without Flutter's Gradle plugin, is there as a Maven artifact.
 def rdfFileEntry(File f, Map ctx) {
-  def owners = ctx.fileDependencies.owners[f.absolutePath]
+  def fPath = rdfNormPath(f)
+  def owners = ctx.fileDependencies.owners[fPath]
   if (owners && f.isFile() && !f.name.endsWith('.aar') && ctx.fallback.containsAll(owners)) return null
   def r = rdfRel(f, ctx.roots)
   if (r.startsWith('flutter:bin/cache/artifacts/engine/') && f.name == 'flutter.jar') return null
-  def ws = ctx.roots.ws
-  if (r.startsWith('app:') && ws != null && f.absolutePath.startsWith(ws + '/')) r = 'ws:' + f.absolutePath.substring(ws.length() + 1)
+  def ws = ctx.roots.ws ? rdfNormPath(ctx.roots.ws) : null
+  if (r.startsWith('app:') && ws != null && fPath.startsWith(ws + '/')) r = 'ws:' + fPath.substring(ws.length() + 1)
   def refused = { String why -> "file:${r.startsWith('abs:') ? f.name : r.replaceFirst('^ws:', '')} (${why})".toString() }
-  def task = ctx.fileDependencies.madeBy[f.absolutePath]
+  def task = ctx.fileDependencies.madeBy[fPath]
   if (task != null) return refused("made by the Gradle task ${task}")
   if (!r.startsWith('ws:') && !r.startsWith('pub:')) return refused('outside the Bazel workspace')
   if (!f.isFile()) return refused(f.exists() ? 'a folder' : 'no such file')
   if (!f.name.endsWith('.jar') && !f.name.endsWith('.aar')) {
     // The Gradle file of a pub package is not the user's to change.
-    def pattern = ctx.fileDependencies.patterns[f.absolutePath]
+    def pattern = ctx.fileDependencies.patterns[fPath]?.get(ctx.projectPath)
     def cure = r.startsWith('pub:') && owners ? "list ${owners.sort().join(', ')} in `gradle_fallback` of the pin target" : pattern ? "write ${pattern}" : null
     return refused('neither a .jar nor an .aar' + (cure ? "; ${cure}" : ''))
   }
@@ -921,6 +976,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def androidPaths = root.allprojects.findAll { it.extensions.findByName('android') != null }.collect { it.path } as Set
   root.allprojects.findAll { it.extensions.findByName('android') != null }.sort { it.path }.each { p ->
     ctx.repositories = reposOf[p.path]
+    ctx.projectPath = p.path
     def a = p.extensions.getByName('android')
     def pj = new TreeMap()
     pj.dir = rdfRel(p.projectDir, roots)
@@ -1652,26 +1708,51 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // one that is empty now. A folder in a library project is read where the hub links that project.
   // The list is of the .jar and .aar files alone (`jar_dirs`): a pattern of a `fileTree` can take any of them.
   usedFiles.values().flatten().each { addInput(it) }
-  def jarDirs = new TreeMap()
-  def wsJarDirs = new TreeMap()
-  def addJars
-  addJars = { File dir, String rel, List found ->
-    rdfTry({ dir.listFiles() }, []).each { f ->
-      if (f.name.startsWith('.')) return
-      if (f.isDirectory()) { if (f.name != 'build') addJars(f, rel + f.name + '/', found) }
-      else if (f.name.endsWith('.jar') || f.name.endsWith('.aar')) found << rel + f.name
+  ctx.fileDependencies.unwatched.each { w ->
+    if (!projects.containsKey(w.project) || fallback.contains(w.project)) return
+    def loc = rdfBuildFileLocation(w.buildFile, roots, w.kind == 'tree' ? '\\b(fileTree|matching|plus|providers?)\\b' : null)
+    if (w.kind == 'tasks') {
+      println("rdf: warning: project ${w.project} (${loc}): configuration `${w.conf}` has ${w.what}; a generated .jar or .aar there may be pinned as static")
+    } else {
+      println("rdf: warning: project ${w.project} (${loc}): configuration `${w.conf}` uses ${w.what}, whose folder the pin cannot follow; a .jar or .aar added there will not make the pin stale. Replace it with `fileTree(\"dir\") { include(\"**/*.jar\", \"**/*.aar\") }` or pin again after adding one")
     }
   }
+  def wsNorm = roots.ws ? rdfNormPath(roots.ws) : null
+  def jarDirs = new TreeMap()
+  def wsJarDirs = new TreeMap()
+  def usedPaths = usedFiles.values().flatten().collect { rdfNormPath(it) }
   ctx.fileDependencies.folders.each { path ->
     def r = rdfRel(path, roots)
+    if (r == 'app:' || r == 'ws:' || (wsNorm != null && path == wsNorm)) {
+      def files = (ctx.fileDependencies.folderFiles[path] ?: []).collect { rdfBuildFileLocation(it, roots, '\\bfileTree\\b') }.sort().join(', ')
+      println("rdf: warning: a `fileTree` (${files ?: path}) names the root folder (${path}); the pin does not watch the whole root. Put .jar and .aar files in a subfolder such as `libs/` and use `fileTree(\"libs\")`")
+      return
+    }
+    def seenDirs = [] as Set
+    def dirCount = [0]
     def found = []
-    addJars(new File(path), '', found)
-    def unlisted = usedFiles.values().flatten().collect { it.absolutePath }.findAll { it.startsWith(path + '/') && !found.contains(it.substring(path.length() + 1)) }
-    if (unlisted) println("rdf: warning: a `fileTree` of ${r.replaceFirst('^(app|ws):', '')} takes ${unlisted.collect { it.substring(path.length() + 1) }.sort().join(', ')} from a hidden folder or one named `build`. " +
+    def addJars
+    addJars = { File dir, String rel ->
+      def real = rdfTry({ dir.toPath().toRealPath().toString() }, dir.absolutePath)
+      if (!seenDirs.add(real)) return
+      dirCount[0]++
+      rdfTry({ dir.listFiles() }, []).each { f ->
+        if (f.name.startsWith('.')) return
+        if (f.isDirectory()) { if (f.name != 'build') addJars(f, rel + f.name + '/') }
+        else if (f.name.endsWith('.jar') || f.name.endsWith('.aar')) found << rel + f.name
+      }
+    }
+    addJars(new File(path), '')
+    if (dirCount[0] > 500) {
+      def label = r.replaceFirst('^(app|ws):', '')
+      println("rdf: warning: a `fileTree` of ${label} scans ${dirCount[0]} directories; Bazel walks all of them when evaluating the pin. Narrow the `fileTree` to a dedicated folder such as `libs/`")
+    }
+    def unlisted = usedPaths.findAll { it.startsWith(path + '/') && !found.contains(it.substring(path.length() + 1)) }
+    if (unlisted) println("rdf: warning: a `fileTree` of ${r.replaceFirst('^(app|ws):', '')} takes ${unlisted.collect { it.substring(path.length() + 1) }.sort().join(', ')} from a hidden entry or a folder named `build`. " +
         "A change of such a file makes the pin stale; a file added there does not: pin again then")
     def inLibrary = projects.values().any { it.type != 'application' && (r + '/').startsWith(it.dir + '/') }
     if (r.startsWith('app:') && r.length() > 4 && !inLibrary) jarDirs[r.substring(4)] = listHash(found)
-    else if (!skipped(r) && roots.ws != null && path.startsWith(roots.ws + '/')) wsJarDirs[path.substring(roots.ws.length() + 1)] = listHash(found)
+    else if (!skipped(r) && wsNorm != null && path.startsWith(wsNorm + '/')) wsJarDirs[path.substring(wsNorm.length() + 1)] = listHash(found)
   }
   // The Gradle home's gradle.properties is the machine's: named, not recorded.
   def homeProperties = new File(g.gradleUserHomeDir, 'gradle.properties')

@@ -37,6 +37,15 @@ final class PinCheck {
     List<String> changed = new ArrayList<>();
     for (String spec : a.all("--input")) changed(spec, changed);
     for (String spec : a.all("--optional-input")) changed(spec, changed);
+    List<String> inPaths = a.all("--input-path");
+    List<String> inShas = a.all("--input-sha");
+    List<String> inFiles = a.all("--input-file");
+    if (inPaths.size() != inShas.size() || inPaths.size() != inFiles.size()) {
+      throw new IllegalArgumentException("--input-path, --input-sha and --input-file must occur the same number of times");
+    }
+    for (int i = 0; i < inPaths.size(); i++) {
+      changed(inPaths.get(i), inShas.get(i), inFiles.get(i), changed);
+    }
     // A directory of build logic, or one a `fileTree` takes libraries from (`--jar-dir`): the sha256 of
     // the sorted paths of its files, one a line. One directory can lie in another.
     List<String> dirs = new ArrayList<>(a.all("--input-dir"));
@@ -179,17 +188,21 @@ final class PinCheck {
   /** Adds the input's path to `changed` when the file differs from what the pin recorded. */
   private static void changed(String spec, List<String> changed) throws Exception {
     String[] p = spec.split("=", 3);
-    boolean present = !p[2].isEmpty() && Files.isRegularFile(Paths.get(p[2]));
-    if (p[1].equals("absent")) {
-      if (present) changed.add(p[0] + " (added)");
+    changed(p[0], p[1], p[2], changed);
+  }
+
+  private static void changed(String name, String expected, String file, List<String> changed) throws Exception {
+    boolean present = !file.isEmpty() && Files.isRegularFile(Paths.get(file));
+    if (expected.equals("absent")) {
+      if (present) changed.add(name + " (added)");
       return;
     }
     if (!present) {
-      changed.add(p[0] + " (removed)");
+      changed.add(name + " (removed)");
       return;
     }
     MessageDigest md = MessageDigest.getInstance("SHA-256");
-    String sha = HexFormat.of().formatHex(md.digest(Files.readAllBytes(Paths.get(p[2]))));
-    if (!sha.equals(p[1])) changed.add(p[0]);
+    String sha = HexFormat.of().formatHex(md.digest(Files.readAllBytes(Paths.get(file))));
+    if (!sha.equals(expected)) changed.add(name);
   }
 }

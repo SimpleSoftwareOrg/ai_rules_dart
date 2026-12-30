@@ -38,8 +38,45 @@ def workspace_urls(urls, workspace_root):
     root = workspace_root.replace("\\", "/")  # `C:/ws` is `file:///C:/ws`
     return [file_url("%s/%s" % (root.rstrip("/"), u[len("ws:"):])) if u.startswith("ws:") else u for u in urls]
 
+_HEX = "0123456789ABCDEF"
+_SAFE_PATH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~/:@!$&'()*+,;="
+_UNSAFE_ASCII = {
+    " ": "%20",
+    "\"": "%22",
+    "#": "%23",
+    "%": "%25",
+    "<": "%3C",
+    ">": "%3E",
+    "?": "%3F",
+    "[": "%5B",
+    "\\": "%5C",
+    "]": "%5D",
+    "^": "%5E",
+    "`": "%60",
+    "{": "%7B",
+    "|": "%7C",
+    "}": "%7D",
+}
+
+def _pct(b):
+    return "%" + _HEX[(b >> 4) & 0xF] + _HEX[b & 0xF]
+
+def _pct_codepoint(cp):
+    if cp < 0x80:
+        return _pct(cp)
+    if cp < 0x800:
+        return _pct(0xC0 | (cp >> 6)) + _pct(0x80 | (cp & 0x3F))
+    if cp < 0x10000:
+        return _pct(0xE0 | (cp >> 12)) + _pct(0x80 | ((cp >> 6) & 0x3F)) + _pct(0x80 | (cp & 0x3F))
+    return (
+        _pct(0xF0 | (cp >> 18)) +
+        _pct(0x80 | ((cp >> 12) & 0x3F)) +
+        _pct(0x80 | ((cp >> 6) & 0x3F)) +
+        _pct(0x80 | (cp & 0x3F))
+    )
+
 def file_url(path):
-    """The `file:` address of an absolute path, with what an address cannot hold as it is escaped.
+    """The `file:` address of an absolute path, percent-encoding reserved and non-ASCII UTF-8 bytes.
 
     Args:
       path: the path, also with a Windows drive.
@@ -48,9 +85,61 @@ def file_url(path):
       The address.
     """
     path = path.replace("\\", "/")
-    for char, escaped in [("%", "%25"), (" ", "%20"), ("#", "%23"), ("?", "%3F")]:
-        path = path.replace(char, escaped)
-    return "file://" + ("" if path.startswith("/") else "/") + path
+    out = []
+    # Walk `json.encode(path)` so non-ASCII characters (and control chars) appear as `\uXXXX`
+    # UTF-16 code units, which we convert to UTF-8 percent escapes without needing `ord()`.
+    encoded = json.encode(path)[1:-1]
+    i = 0
+    n = len(encoded)
+    for _ in range(n):
+        if i >= n:
+            break
+        ch = encoded[i]
+        if ch == "\\":
+            nxt = encoded[i + 1] if i + 1 < n else ""
+            if nxt == "u" and i + 6 <= n:
+                hi = int(encoded[i + 2:i + 6], 16)
+                if 0xD800 <= hi and hi <= 0xDBFF and i + 12 <= n and encoded[i + 6:i + 8] == "\\u":
+                    lo = int(encoded[i + 8:i + 12], 16)
+                    cp = 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
+                    out.append(_pct_codepoint(cp))
+                    i += 12
+                else:
+                    out.append(_pct_codepoint(hi))
+                    i += 6
+            elif nxt == "\"":
+                out.append("%22")
+                i += 2
+            elif nxt == "\\":
+                out.append("%5C")
+                i += 2
+            elif nxt == "b":
+                out.append("%08")
+                i += 2
+            elif nxt == "f":
+                out.append("%0C")
+                i += 2
+            elif nxt == "n":
+                out.append("%0A")
+                i += 2
+            elif nxt == "r":
+                out.append("%0D")
+                i += 2
+            elif nxt == "t":
+                out.append("%09")
+                i += 2
+            else:
+                out.append("%5C")
+                i += 1
+        elif ch in _SAFE_PATH:
+            out.append(ch)
+            i += 1
+        elif ch in _UNSAFE_ASCII:
+            out.append(_UNSAFE_ASCII[ch])
+            i += 1
+        else:
+            fail("file_url: cannot percent-encode character %r in %r" % (ch, path))
+    return "file://" + ("" if path.startswith("/") else "/") + "".join(out)
 
 def maven_urls(urls):
     """The addresses to fetch an artifact from, in the order to try them.

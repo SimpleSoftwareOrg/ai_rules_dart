@@ -1648,10 +1648,14 @@ def _rdf_pin_check_impl(ctx):
         by_path[path.removeprefix(ctx.attr.hub_prefix) if ctx.attr.hub_prefix else path] = f
     for path, sha in ctx.attr.inputs.items():
         f = by_path.get(path)
-        args.add("--input=%s=%s=%s" % (path, sha, f.path if f else ""))
+        args.add("--input-path=" + path)
+        args.add("--input-sha=" + sha)
+        args.add("--input-file=" + (f.path if f else ""))
     for path, sha in ctx.attr.optional_inputs.items():
         f = by_path.get(path)
-        args.add("--optional-input=%s=%s=%s" % (path, sha, f.path if f else ""))
+        args.add("--input-path=" + path)
+        args.add("--input-sha=" + sha)
+        args.add("--input-file=" + (f.path if f else ""))
 
     # A directory's list of files, against the pin's hash of it. The tool sorts out which file is in
     # which directory: one can lie in another.
@@ -1664,7 +1668,9 @@ def _rdf_pin_check_impl(ctx):
     by_ws = {_package_relative(f).removeprefix("ws/"): f for f in ctx.files.workspace_srcs}
     for path, sha in ctx.attr.workspace_inputs.items():
         f = by_ws.get(path)
-        args.add("--input=//%s=%s=%s" % (path, sha, f.path if f else ""))
+        args.add("--input-path=//" + path)
+        args.add("--input-sha=" + sha)
+        args.add("--input-file=" + (f.path if f else ""))
     args.add_all(["%s=%s" % d for d in ctx.attr.workspace_input_dirs.items()], format_each = "--input-dir=//%s")
     args.add_all(["%s=%s" % d for d in ctx.attr.workspace_jar_dirs.items()], format_each = "--jar-dir=//%s")
     if ctx.attr.workspace_input_dirs or ctx.attr.workspace_jar_dirs:

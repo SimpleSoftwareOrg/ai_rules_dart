@@ -192,6 +192,37 @@ public final class PinCheckTest {
         check(pin, lock, List.of("android/app/debug/a.jar=" + sum + "=" + gradle, "android/app/release/a.jar=" + sum + "=")),
         "  android/app/release/a.jar (removed)");
 
+    // Separate --input-path / --input-sha / --input-file flags preserve `=` inside file paths.
+    {
+      Path eqJar = dir.resolve("a=b.jar");
+      Files.writeString(eqJar, "jar");
+      String eqSum = sha256(Files.readAllBytes(eqJar));
+      Path eqOut = Files.createDirectories(dir.resolve("run" + runs++)).resolve("stamp");
+      ByteArrayOutputStream eqBuf = new ByteArrayOutputStream();
+      int eqOk = PinCheck.run(
+          List.of(
+              "--out", eqOut.toString(), "--pin", PIN, "--model", "//:android_model.json",
+              "--input-path=" + "android/app/eqdir/a=b.jar",
+              "--input-sha=" + eqSum,
+              "--input-file=" + eqJar),
+          new PrintStream(eqBuf, true, StandardCharsets.UTF_8));
+      passes("an unchanged input path containing '='", new Result(eqOk, eqBuf.toString(StandardCharsets.UTF_8), Files.isRegularFile(eqOut)));
+
+      Path eqOut2 = Files.createDirectories(dir.resolve("run" + runs++)).resolve("stamp");
+      ByteArrayOutputStream eqBuf2 = new ByteArrayOutputStream();
+      int eqGone = PinCheck.run(
+          List.of(
+              "--out", eqOut2.toString(), "--pin", PIN, "--model", "//:android_model.json",
+              "--input-path=" + "android/app/eqdir/a=b.jar",
+              "--input-sha=" + eqSum,
+              "--input-file="),
+          new PrintStream(eqBuf2, true, StandardCharsets.UTF_8));
+      fails(
+          "a removed input path containing '='",
+          new Result(eqGone, eqBuf2.toString(StandardCharsets.UTF_8), Files.isRegularFile(eqOut2)),
+          "  android/app/eqdir/a=b.jar (removed)");
+    }
+
     // A pin written before the rules recorded optional inputs has none: nothing to compare.
     passes("no optional inputs", check(pin, lock, List.of("android/app/build.gradle.kts=" + sum + "=" + gradle)));
 
