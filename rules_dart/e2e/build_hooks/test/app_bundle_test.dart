@@ -4,12 +4,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-String _rlocation(String path) {
-  final dir = Platform.environment['RUNFILES_DIR'];
-  return dir == null ? path : '$dir/$path';
-}
+final _runfiles = Runfiles.create();
+
+String _rlocation(String path) => _runfiles.rlocation(path);
 
 String _copyOutOfRunfiles(String src, Directory tmpRoot, String name) {
   final dst = '${tmpRoot.path}/$name';

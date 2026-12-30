@@ -3,12 +3,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-String _rlocation(String path) {
-  final dir = Platform.environment['RUNFILES_DIR'];
-  return dir == null ? path : '$dir/$path';
-}
+final _runfiles = Runfiles.create();
+
+String _rlocation(String path) => _runfiles.rlocation(path);
 
 void main(List<String> args) {
   test('the app runs with every library its hooks built', () {
