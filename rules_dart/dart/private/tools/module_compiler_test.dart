@@ -7672,6 +7672,31 @@ int where() => api();
           });
         }
 
+        // By its name one comes before `web.dart`, the other after it.
+        for (final name in ['names', 'xnames']) {
+          test('and fails while $name.dart lists one as its part', () async {
+            for (final flags in const [
+              ['--keep-module-min-sources=1'],
+              ['--group-from-mb=0.000001', '--group-kb=0'],
+            ]) {
+              final compiled = <bool>[];
+              void write(String text) {
+                compiled.add(File('${_ws.path}/cold/kseq.env').existsSync());
+                _write('kseq/lib/$name.dart', text);
+              }
+
+              await compareEdits([
+                () => write('int names() => 0;\n'),
+                () => write("part 'web.dart';\n\nint names() => 0;\n"),
+                () => write('int names() => 1;\n'),
+                () => write('int names() => 2;\n'),
+              ], flags: flags);
+              expect(compiled, [true, true, false, true]);
+              File('${_ws.path}/kseq/lib/$name.dart').deleteSync();
+            }
+          });
+        }
+
         test('and compiles a part that becomes a library', () async {
           _write('kseq/lib/split.dart', "part of 'owner.dart';\n");
           _write('kseq/lib/owner.dart', "part 'split.dart';\n");
@@ -8599,6 +8624,147 @@ String midWhere() => where();
         expect(await stderr, contains('as a part, because it has no'));
         expect(await stderr, contains('cannot be compiled for the target'));
       }, timeout: limit);
+    }
+
+    // `n` lists `x` as its part. The files are read in the order of their names.
+    for (final (String n, String x) in const [('a', 'b'), ('b', 'a')]) {
+      for (final (String what, String text, String reason) in const [
+        (
+          'imports what the target lacks',
+          "import 'dart:js_interop';\n\nint x() => 1;\n",
+          "Dart library 'dart:js_interop' is not available",
+        ),
+        (
+          'imports a library that does',
+          "import 'web.dart';\n",
+          'imports package:named/web.dart, which is left out',
+        ),
+        (
+          'imports a file that is not there',
+          "import 'absent.dart';\n",
+          'named/lib/absent.dart, which is not an input',
+        ),
+      ]) {
+        test('fails when a library that compiles, $n.dart, lists it as its '
+            'part, $x.dart, which $what', () {
+          _write('named/lib/$n.dart', "part '$x.dart';\n\nint n() => 1;\n");
+          _write('named/lib/$x.dart', text);
+          _write('named/lib/web.dart', "import 'dart:js_interop';\n");
+          _write('named/lib/w.dart', 'int w() => 1;\n');
+          final ProcessResult result = _run(_moduleArgs('named'));
+          final stderr = '${result.stderr}';
+          expect(result.exitCode, 1, reason: stderr);
+          expect(stderr, contains("named/lib/$n.dart:1:6: Error: Can't use "));
+          expect(
+            stderr,
+            contains(
+              "named/lib/$x.dart' as a part, because it has no 'part of' "
+              'declaration.',
+            ),
+          );
+          final String why = stderr
+              .split('\n')
+              .singleWhere((l) => l.contains('cannot be compiled'));
+          expect(why, contains('named/lib/$x.dart cannot be compiled for '));
+          expect(why, contains(reason));
+        });
+      }
+
+      test('is left out with $n.dart of another repository, which lists it as '
+          'its part, $x.dart', () {
+        for (final dir in ['hub', 'external/hub']) {
+          _write('$dir/lib/$n.dart', "part '$x.dart';\n\nint n() => 1;\n");
+          _write('$dir/lib/$x.dart', "import 'dart:js_interop';\n");
+          _write(
+            '$dir/lib/uses.dart',
+            "import '$n.dart';\n\nint u() => n();\n",
+          );
+          _write('$dir/lib/w.dart', 'int w() => 1;\n');
+        }
+        // The same files, once of the repository itself and once of another.
+        expect(_run(_moduleArgs('hub')).exitCode, 1);
+        String moved(String arg) {
+          if (arg == 'hub|hub|') return 'hub|external/hub|';
+          return arg.startsWith('hub/lib/') ? 'external/$arg' : arg;
+        }
+
+        List<String> external(List<String> args) => args.map(moved).toList();
+        _compile(external(_moduleArgs('hub')));
+        final String excluded = _text('out/hub.excluded');
+        expect(
+          excluded,
+          allOf(
+            contains(
+              'package:hub/$n.dart\tlists package:hub/$x.dart as its part, '
+              'which is left out\n',
+            ),
+            contains('package:hub/$x.dart\tcompile error: '),
+            contains('package:hub/uses.dart\timports package:hub/$n.dart, '),
+            isNot(contains('w.dart')),
+          ),
+        );
+        // A program that imports none of these builds, and one that does fails.
+        _write(
+          'app/good.dart',
+          "import 'package:hub/w.dart';\nvoid main() => w();\n",
+        );
+        _compile(external(_entryArgs('app/good.dart', deps: ['hub'])));
+        _write(
+          'app/bad.dart',
+          "import 'package:hub/$n.dart';\nvoid main() => n();\n",
+        );
+        final ProcessResult bad = _run(
+          external(_entryArgs('app/bad.dart', deps: ['hub'])),
+        );
+        expect(bad.exitCode, 1);
+        expect('${bad.stderr}', contains('as its part, which is left out'));
+      });
+
+      test('that only a web branch reaches is left out, $x.dart, and with it '
+          '$n.dart, which is web-only and lists it as its part', () {
+        _write('named/lib/api.dart', '''
+export 'stub.dart' if (dart.library.js_interop) '$n.dart';
+import 'stub.dart' if (dart.library.js_interop) '$x.dart';
+''');
+        _write('named/lib/stub.dart', 'int stub() => 1;\n');
+        _write(
+          'named/lib/$n.dart',
+          "import 'dart:js_interop';\npart '$x.dart';\n",
+        );
+        _write('named/lib/$x.dart', "import 'dart:js_interop';\n");
+        _compile(_moduleArgs('named'));
+        final String excluded = _text('out/named.excluded');
+        expect(excluded, contains('package:named/$n.dart\t'));
+        expect(excluded, contains('package:named/$x.dart\t'));
+        expect(excluded, isNot(contains('api.dart')));
+      });
+
+      test('is left out for its own reason when one that is left out too, '
+          '$n.dart, lists it as its part, $x.dart', () {
+        _write('named/lib/$n.dart', "import 'dart:html';\npart '$x.dart';\n");
+        _write('named/lib/$x.dart', "import 'dart:js_interop';\n");
+        _write('named/lib/w.dart', 'int w() => 1;\n');
+        _compile(_digestArgs('named'));
+        final Map<String, List<String>> lines = {
+          for (final name in [n, x])
+            name: [
+              for (final String line in _text('out/named.excluded').split('\n'))
+                if (line.startsWith('package:named/$name.dart\t')) line,
+            ],
+        };
+        final index = jsonDecode(
+          _text('out/named.koutline/index.json'),
+        ) as Map<String, dynamic>;
+        final reasons = index['reasons'] as Map<String, dynamic>;
+        for (final (String name, String lacks) in [
+          (n, "'dart:html'"),
+          (x, "'dart:js_interop'"),
+        ]) {
+          expect(lines[name]!.single, contains(lacks));
+          expect(reasons['named/lib/$name.dart'], contains(lacks));
+          expect(_text('out/named.klib/named/lib/$name.dart'), contains(lacks));
+        }
+      });
     }
 
     test('is left out with its importers, and the rest is as if it were '

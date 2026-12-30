@@ -3067,12 +3067,24 @@ class Compiler {
           log.write(out);
           return 1;
         }
+        void explain(Library library, String reason) => log.writeln(
+          '${library.fileUri} cannot be compiled for the target, and a '
+          'library that compiles names it: $reason',
+        );
         // An error of a library the module would keep is the module's own
         // mistake: it fails here, where it is, rather than in every module
         // and executable that reaches the library.
         if (kept.isNotEmpty) {
           for (final fe.CfeDiagnosticMessage error in kept) {
             fe.printDiagnosticMessage(error, log.writeln);
+          }
+          final listed = <Uri>{
+            for (final Library library in own)
+              if (!bad.containsKey(library))
+                ..._filesOf(library, fileOf).skip(1),
+          };
+          for (final MapEntry(key: library, value: reason) in bad.entries) {
+            if (listed.contains(library.fileUri)) explain(library, reason);
           }
           return 1;
         }
@@ -3092,11 +3104,7 @@ class Compiler {
             bad.keys.every((e) => leftOut.containsKey(e.importUri))) {
           log.write(out);
           for (final Library library in back) {
-            log.writeln(
-              '${library.fileUri} cannot be compiled for the target, and a '
-              'library that compiles names it: '
-              '${leftOut[library.importUri]!.reason}',
-            );
+            explain(library, leftOut[library.importUri]!.reason);
           }
           return 1;
         }
@@ -5503,6 +5511,11 @@ class Compiler {
   /// library is not in the module; and so does every library that imports
   /// one that cannot stay. Each other error is in a library the module
   /// keeps, and is added to [kept]: the module fails on it.
+  ///
+  /// A library that lists one that cannot stay as its part, by mistake, is kept,
+  /// so that its error is seen. In another repository, as in a package from pub,
+  /// it is left out too: nobody can correct it there, and a program that does not
+  /// import it is not to fail for it.
   Map<Library, String>? _unfit(
     Request r,
     List<Library> compiled,
@@ -5513,9 +5526,12 @@ class Compiler {
     List<fe.CfeDiagnosticMessage> kept,
     Uri Function(Uri) fileOf,
   ) {
+    // A library may list the file of another as its part, by mistake: the file
+    // is the other's.
     final owner = <Uri, Library>{
       for (final Library library in compiled)
         for (final Uri file in _filesOf(library, fileOf)) file: library,
+      for (final Library library in compiled) library.fileUri: library,
     };
     final fromSource = compiled.toSet();
     final bad = <Library, String>{...undeclared};
@@ -5556,6 +5572,18 @@ class Compiler {
             break;
           }
         }
+        if (bad.containsKey(library) || !_ofOtherRepository(library, r)) {
+          continue;
+        }
+        for (final Uri file in _filesOf(library, fileOf).skip(1)) {
+          final Library? listed = owner[file];
+          if (listed != null && listed != library && bad.containsKey(listed)) {
+            bad[library] =
+                'lists ${listed.importUri} as its part, which is left out';
+            grew = true;
+            break;
+          }
+        }
       }
     }
     for (final fe.CfeDiagnosticMessage error in errors) {
@@ -5568,6 +5596,11 @@ class Compiler {
     }
     return bad;
   }
+
+  /// Whether [library] is of another repository than the one that is built.
+  static bool _ofOtherRepository(Library library, Request r) =>
+      RegExp(r'^(\.\./|(bazel-out/[^/]+/[^/]+/)?external/)')
+          .hasMatch(_canonicalKey(library.fileUri, r));
 
   /// The codes of the front end's errors that leave a library out rather
   /// than fail the module: an import of a `dart:` library the target does
@@ -5789,6 +5822,23 @@ class Compiler {
     for (final LibraryPart part in library.parts)
       fileOf(library.fileUri.resolve(part.partUri)),
   ];
+
+  /// The files of [leftOut], each once. One that is a library has that library's
+  /// reason, though another may list it as its part, by mistake.
+  static List<({Uri file, Uri source, String reason})> _filesLeftOut(
+    Map<Uri, _LeftOut> leftOut,
+  ) {
+    final seen = <Uri>{
+      for (final _LeftOut library in leftOut.values)
+        _collapseSlashes(library.files.first),
+    };
+    return [
+      for (final _LeftOut library in leftOut.values)
+        for (final (int i, Uri file) in library.files.indexed)
+          if (i == 0 || seen.add(_collapseSlashes(file)))
+            (file: file, source: library.sources[i], reason: library.reason),
+    ];
+  }
 
   /// The library [uri] names in the compile's result or in a dependency
   /// outline, or null.
@@ -6019,6 +6069,8 @@ class Compiler {
       '${json.convert({'version': bundled ? 2 : 1, 'sccs': kernels})}\n',
     );
 
+    final List<({Uri file, String reason, Uri source})> filesLeftOut =
+        _filesLeftOut(leftOut);
     // The sidecar: a count for the build log, then each source left out.
     if (r.excluded != null) {
       final lines = StringBuffer();
@@ -6029,14 +6081,10 @@ class Compiler {
           'out for the target.',
         );
         final prefix = '${r.scheme}:///';
-        for (final _LeftOut library in leftOut.values) {
-          for (final (int i, Uri source) in library.sources.indexed) {
-            lines.writeln('$source\t${library.reason}');
-            if (!'$source'.startsWith(prefix)) {
-              lines.writeln(
-                '$prefix${_key(library.files[i], r)}\t${library.reason}',
-              );
-            }
+        for (final (:file, :source, :reason) in filesLeftOut) {
+          lines.writeln('$source\t$reason');
+          if (!'$source'.startsWith(prefix)) {
+            lines.writeln('$prefix${_key(file, r)}\t$reason');
           }
         }
       }
@@ -6048,18 +6096,16 @@ class Compiler {
     Directory(outline).createSync(recursive: true);
     final staged = <String>[];
     final reasons = <String, String>{};
-    for (final _LeftOut library in leftOut.values) {
-      for (final Uri file in library.files) {
-        final FileSystemEntity entity = fileSystem.entityForUri(file);
-        if (!await entity.exists()) continue;
-        final String key = _canonicalKey(file, r);
-        if (reasons.containsKey(key)) continue;
-        File('$outline/sources/$key')
-          ..parent.createSync(recursive: true)
-          ..writeAsBytesSync(await entity.readAsBytes());
-        staged.add(key);
-        reasons[key] = library.reason;
-      }
+    for (final (:file, source: _, :reason) in filesLeftOut) {
+      final FileSystemEntity entity = fileSystem.entityForUri(file);
+      if (!await entity.exists()) continue;
+      final String key = _canonicalKey(file, r);
+      if (reasons.containsKey(key)) continue;
+      File('$outline/sources/$key')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync(await entity.readAsBytes());
+      staged.add(key);
+      reasons[key] = reason;
     }
     // A library that declares a class that can be mixed in keeps its offsets
     // and line starts, so a copy of the mixin's members reports the right
@@ -6285,12 +6331,10 @@ Future<void> _writeLibraryDigests(
       kind[partKey] = 'part';
     }
   }
-  for (final _LeftOut library in leftOut.values) {
-    for (final Uri file in library.files) {
-      final String key = _canonicalKey(file, r);
-      content.putIfAbsent(key, () => 'left out: ${library.reason}\n');
-      kind.putIfAbsent(key, () => 'left out');
-    }
+  for (final (:file, source: _, :reason) in Compiler._filesLeftOut(leftOut)) {
+    final String key = _canonicalKey(file, r);
+    content.putIfAbsent(key, () => 'left out: $reason\n');
+    kind.putIfAbsent(key, () => 'left out');
   }
   final keys = r.libraryDigestKeys.toSet().toList()..sort();
   final count = '$_shardsLine\t${r.nameShards}\n';
