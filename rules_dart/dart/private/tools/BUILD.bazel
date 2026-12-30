@@ -306,6 +306,7 @@ dart_test(
 dart_test(
     name = "worker_protocol_test",
     size = "small",
+    srcs = ["worker_test_encode.dart"],
     main = "worker_protocol_test.dart",
     deps = [
         ":worker_protocol",
