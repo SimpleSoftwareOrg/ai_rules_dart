@@ -8,7 +8,7 @@ they run, `xcarchive` and `flutter_dist` with Bazel's own error, as it is no app
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@rules_apple//apple:xcarchive.bzl", "xcarchive")
 load("//flutter:defs.bzl", "flutter_dist")
-load("//flutter:ios.bzl", "flutter_ios_device_debug_app", "flutter_ios_simulator_debug_app", "flutter_ios_store_check_test", "flutter_symbols_upload")
+load("//flutter:ios.bzl", "flutter_ios_device_debug_app", "flutter_ios_simulator_build", "flutter_ios_simulator_debug_app", "flutter_ios_store_check_test", "flutter_symbols_upload")
 
 visibility(["//flutter/tests/..."])
 
@@ -101,6 +101,7 @@ def ios_device_debug_app_test_suite(name):
     native.filegroup(name = name + "_hidden", srcs = [phone], tags = ["manual"])
     native.filegroup(name = name + "_bundle_hidden_once", srcs = [":%s_bundle" % name], tags = ["manual"])
     native.filegroup(name = name + "_bundle_hidden", srcs = [":%s_bundle_hidden_once" % name], tags = ["manual"])
+    flutter_ios_simulator_build(name = name + "_bundle_in_sim_build", targets = [":%s_bundle" % name], tags = ["manual"])
     named = ("//flutter/tests:{0}_ipa is always a debug build, for flutter_dev. Name its app, //flutter/tests:{0}_ipa_app, " +
              "and run this with `-c opt --ios_multi_cpus=arm64`.").format(name)
 
@@ -118,12 +119,14 @@ def ios_device_debug_app_test_suite(name):
     flutter_ios_store_check_test(name = name + "_store_bundle", app = ":%s_bundle" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_hidden", app = ":%s_hidden" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_bundle_hidden", app = ":%s_bundle_hidden" % name, tags = ["manual"])
+    flutter_ios_store_check_test(name = name + "_store_bundle_targets", app = ":%s_bundle_in_sim_build" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_file", app = ":%s_file" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_own", app = ":%s_ipa_app" % name, tags = ["manual"])
     for subject, refusal in {
         "store": named,
         "store_bundle": named.replace("_ipa", "_bundle"),
         "store_bundle_hidden": named.replace("_ipa", "_bundle"),
+        "store_bundle_targets": named.replace("_ipa", "_bundle"),
         "store_file": unnamed,
         "store_hidden": named,
         "store_own": "",
