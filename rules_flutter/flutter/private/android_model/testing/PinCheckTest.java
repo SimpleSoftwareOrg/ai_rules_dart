@@ -186,6 +186,12 @@ public final class PinCheckTest {
         "  android/app/ (.jar or .aar files added or removed)",
         "  android/app/libs/ (.jar or .aar files added or removed)");
 
+    // Two files of the same content, one for debug and one for release: each is compared.
+    fails(
+        "one of two equal files removed",
+        check(pin, lock, List.of("android/app/debug/a.jar=" + sum + "=" + gradle, "android/app/release/a.jar=" + sum + "=")),
+        "  android/app/release/a.jar (removed)");
+
     // A pin written before the rules recorded optional inputs has none: nothing to compare.
     passes("no optional inputs", check(pin, lock, List.of("android/app/build.gradle.kts=" + sum + "=" + gradle)));
 
