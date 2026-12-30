@@ -315,6 +315,28 @@ void main() {
       },
     );
 
+    test('takes the app of a flutter_ios_device_debug_app, on a Mac', () {
+      const kind = '_ios_device_debug_app';
+      final String kinds = appTargetsQuery('//...').split('"')[1];
+      expect('$kind rule //:app_iphone', matches(RegExp(kinds)));
+      for (final (String system, List<String> found)
+          in <(String, List<String>)>[
+            ('macos', <String>['//:app_device', '//:app_iphone']),
+            ('linux', <String>[]),
+          ]) {
+        expect(
+          filterQueriedAppTargets(
+            const <({String kind, String label})>[
+              (kind: 'ios_application', label: '//:app_device'),
+              (kind: kind, label: '//:app_iphone'),
+            ],
+            operatingSystem: system,
+          ),
+          found,
+        );
+      }
+    });
+
     test('drops the apps that flutter_integration_test makes', () {
       expect(
         filterQueriedAppTargets(

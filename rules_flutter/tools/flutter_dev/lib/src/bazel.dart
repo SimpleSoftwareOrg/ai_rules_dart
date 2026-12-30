@@ -168,12 +168,16 @@ class Bazel {
   /// [groups] (with a `+`, on top of the default outputs, when [withDefault]; no aspect when
   /// [groups] is empty), and returns what the build event file says it produced. Throws a
   /// [BuildFailure] when the build fails. [mode] stands in for [modeArgs].
+  ///
+  /// With [leftOut], targets that Bazel cannot analyse are no failure: they go there, as
+  /// [unanalyzedTargets] gives them, and the same build makes the others.
   Future<BuildOutputs> build(
     List<String> targets, {
     required List<String> groups,
     required bool withDefault,
     String? aspect,
     List<String>? mode,
+    Map<String, String>? leftOut,
   }) async {
     Directory(scratch).createSync(recursive: true);
     final List<String> chosen = mode ?? await modeArgs;
@@ -189,6 +193,7 @@ class Bazel {
           '--output_groups=${groups.map((String g) => withDefault ? '+$g' : g).join(',')}',
         ],
         '--build_event_json_file=${events.path}',
+        if (leftOut != null) '--keep_going',
         ...extraArgs,
         if (last) ...chosen,
         '--',
@@ -226,8 +231,16 @@ class Bazel {
           'cannot start Bazel (`$executable`): ${e.message}. Pass --bazel=<path> or set BAZEL.',
         );
       }
-      if (code != 0) throw BuildFailure(code, targets);
-      return BuildOutputs.read(events);
+      if (code == 0) return BuildOutputs.read(events);
+      // 1: a target failed. Any other code is about the whole command.
+      if (code == 1 && leftOut != null && events.existsSync()) {
+        leftOut.addAll(unanalyzedTargets(events.readAsLinesSync()));
+        if (leftOut.isNotEmpty) {
+          final outputs = BuildOutputs.read(events);
+          if (outputs.failedTargets.isEmpty) return outputs;
+        }
+      }
+      throw BuildFailure(code, targets);
     } finally {
       if (events.existsSync()) events.deleteSync();
     }
@@ -309,7 +322,7 @@ class Bazel {
 /// not compile them for release. [filterQueriedAppTargets] drops the targets that a macro makes
 /// for itself.
 String appTargetsQuery(String scope) =>
-    'kind("^(rdf_apk|ios_application|macos_application|'
+    'kind("^(rdf_apk|ios_application|_ios_device_debug_app|macos_application|'
     'flutter_linux_bundle_rule|flutter_windows_bundle_rule|'
     'flutter_web_bundle) ", $scope)';
 
@@ -352,7 +365,9 @@ List<String> filterQueriedAppTargets(
       if (isAbiSplit) continue;
     }
     String? requiredOs;
-    if (kind == 'ios_application' || kind == 'macos_application') {
+    if (kind == 'ios_application' ||
+        kind == '_ios_device_debug_app' ||
+        kind == 'macos_application') {
       requiredOs = 'macos';
     } else if (kind == 'flutter_linux_bundle_rule') {
       requiredOs = 'linux';
@@ -366,6 +381,54 @@ List<String> filterQueriedAppTargets(
     if (!selected.contains(label)) selected.add(label);
   }
   return selected;
+}
+
+/// The top-level targets that Bazel did not analyse, each with the reason in one line of Bazel's
+/// words, from the [lines] of a build event file.
+///
+/// Empty when Bazel did not even know one of the targets.
+Map<String, String> unanalyzedTargets(Iterable<String> lines) {
+  final reasons = <String, String>{};
+  final causes = <String, String?>{};
+  for (final line in lines) {
+    if (!line.contains('"aborted"')) continue;
+    final event = jsonDecode(line) as Map<String, Object?>;
+    final aborted = event['aborted'] as Map<String, Object?>?;
+    final id = event['id'] as Map<String, Object?>?;
+    if (aborted == null || id == null) continue;
+    if (id.containsKey('pattern')) return const <String, String>{};
+    if (id case {'configuredLabel': {'label': final String label}}) {
+      if (aborted['description'] case final String text) {
+        reasons[normalizeLabel(label)] = _reasonLine(text);
+      }
+    }
+    // Bazel writes this one twice, and only once with the target that is the cause.
+    if (id case {'targetConfigured': {'label': final String label}}) {
+      final String target = normalizeLabel(label);
+      causes.putIfAbsent(target, () => null);
+      for (final Object? child
+          in event['children'] as List<Object?>? ?? const <Object?>[]) {
+        if (child case {'configuredLabel': {'label': final String cause}}) {
+          causes[target] ??= normalizeLabel(cause);
+        }
+      }
+    }
+  }
+  return <String, String>{
+    for (final MapEntry(key: target, value: cause) in causes.entries)
+      target: reasons[cause ?? target] ?? "Bazel's message above says why",
+  };
+}
+
+/// [text] on one line: of a Starlark failure only the message, which follows the traceback.
+String _reasonLine(String text) {
+  final int message = text.indexOf(RegExp(r'^Error\b', multiLine: true));
+  return text
+      .substring(message < 0 ? 0 : message)
+      .replaceFirst('Error in fail: ', '')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceFirst(RegExp(r'\.$'), '');
 }
 
 /// A failed `bazel build`.

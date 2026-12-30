@@ -20,7 +20,7 @@ there. Its own options:
 | Option | What it does |
 |---|---|
 | `--bazel-target=<label>` | The app to build: an `.apk`, a desktop bundle, an `.app`/`.ipa`/`.zip`. For the web, a `flutter_web_app` / `flutter_web_bundle`, or a target with a `flutter_application` below it. Required for `run` and `attach`; repeatable for `ide`. |
-| `--all` | Query all host-compatible Flutter app targets under the project (`ide` only). |
+| `--all` | Query all host-compatible Flutter app targets under the project (`ide` only). Leaves out what Bazel cannot analyse, and says so. |
 | `--bazel=<path>` | The Bazel executable. Default: `$BAZEL`, then `bazel`. |
 | `--bazel-arg=<arg>` | An extra `bazel build` argument (`--bazel-arg=--config=android`). Repeatable. `--bazel-arg=--compilation_mode=dbg` builds native code with full debug information. An iPhone or iPad needs a `flutter_ios_device_debug_app` as the target, or `--bazel-arg=--ios_multi_cpus=arm64`: without either the build is for the simulator. |
 | `--bazel-flutter=<path>` | The stock `flutter` executable or its SDK root. Default: `$FLUTTER_ROOT`, then `flutter` on `PATH`. |
