@@ -303,6 +303,15 @@ want_exit 0
 want_stdout "$note"
 want_stderr "::warning title=rules_dart-v0.29.0 ships without some prebuilt tools::$note"
 [ "$(cat "$D/summary")" = "$note" ] || fail "the step summary does not name it"
+# So is one whose second archive is missing (`_trackedOnly` in tools.dart; release_test.dart has the same sentence).
+note='Prebuilt tools: linux-x64 (1.0.0). With `test_track_widget_creation` off, `package:flutter` is compiled in the project on: linux-x64 (1.0.0) (two builds of it differed there).'
+echo "$note" >"$D/tools.note"
+rm "$D/summary"
+rm -rf "$D/out" && mkdir "$D/out"
+run_prep rules_dart-v0.29.0 GITHUB_STEP_SUMMARY="$D/summary"
+want_exit 0
+want_stderr "::warning title=rules_dart-v0.29.0 ships without some prebuilt tools::$note"
+[ "$(cat "$D/summary")" = "$note" ] || fail "the step summary does not name the missing archive"
 rm "$D/tools.note" "$D/summary"
 rm -rf "$D/out" && mkdir "$D/out"
 run_prep rules_dart-v0.29.0 GITHUB_STEP_SUMMARY="$D/summary"
