@@ -67,7 +67,13 @@ flutter {
     source = "../.."
 }
 
+repositories {
+    maven { url = uri("../repo") }
+}
+
 dependencies {
+    // A jar that holds only files, no classes: they are Java resources of the app.
+    implementation("dev.rdf:pictures:1.0")
     implementation(project(":notes"))
     implementation(project(":colors"))
 }
