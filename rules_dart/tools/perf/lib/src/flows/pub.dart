@@ -9,7 +9,6 @@ import 'package:yaml/yaml.dart';
 
 import '../bazel.dart';
 import '../flow.dart';
-import '../workspace.dart';
 import 'common.dart';
 
 /// The hub's name in the generated workspace.

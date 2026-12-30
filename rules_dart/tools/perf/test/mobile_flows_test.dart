@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:perf/bench.dart';
-import 'package:perf/src/flow.dart';
 import 'package:perf/src/flows/catalogue.dart';
 import 'package:perf/src/flows/common.dart';
 import 'package:perf/src/flows/mobile.dart';

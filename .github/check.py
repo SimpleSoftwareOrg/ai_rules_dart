@@ -31,8 +31,6 @@ import tool_tests  # noqa: E402
 # its own or somebody else's code.
 WORKSPACES = {"rules_dart/tools": "rules_dart", "rules_dart": "rules_dart", "rules_flutter": "rules_flutter"}
 APART = re.compile(r"^rules_\w+/(e2e|dev|third_party)/|^rules_dart/tools/conformance/overlays/")
-# The one workspace whose Dart code the analyzer does not see, in CI either: its .bazelrc asks for the format alone.
-UNLINTED = "rules_dart/tools"
 COLOUR = re.compile(r"\x1b\[[0-9;]*[mK]")
 # What the analyzer writes for a finding; one that the baseline allows ends with `baselined (1/1)`.
 FINDING = re.compile(r"^\w+ - \S+\.dart:\d+:\d+ - (?!.* - baselined \()")
@@ -44,7 +42,7 @@ LOADED = re.compile(r"(\.bzl|(^|/)(BUILD|MODULE)\.bazel|MODULE\.bazel\.lock|/\.b
 # Such a step runs when the gate starts its job. Every other job is named as not run here.
 JOBS = {
     "dart-ci.yaml": {
-        "test": (["ban-list lint", "every target of rules_dart/tools", "docs of rules_dart", "format and small tests in rules_dart/tools",
+        "test": (["ban-list lint", "every target of rules_dart/tools", "docs of rules_dart", "format, lint and small tests in rules_dart/tools",
                   "format, lint and small tests in rules_dart"],
                  "the unit tests of the rules (`cd rules_dart && bazel test //dart/tests/...`), the end-to-end tests"),
         "mod-tidy": (["every target of rules_dart", "every branch of every select in rules_dart"], "`bazel mod tidy`"),
@@ -337,8 +335,6 @@ def linted(check, workspace):
             check.fault(f"{path} is gone, but still named by {by[0]}{f' and {len(by) - 1} more' if len(by) > 1 else ''} in {workspace}", "take it out of the BUILD file, or bring it back")
     found = {path: {name for name, kind in users.get(of, ()) if kind.startswith(("dart_", "flutter_"))} for path, of in dart_files.items()}
     check.left += [f"format and lint of {path}: no Dart target of {workspace} names it" for path, by in found.items() if not by]
-    if workspace == UNLINTED and dart_files:
-        check.left.append(f"lint does not run for {workspace}, in CI either: {len(dart_files)} changed Dart files")
     check.seen.update(found)
     documentation, alone = tool_tests.tests_of(workspace, tool_tests.Graph(lines, ["//docs/..."]), [p[len(workspace) + 1:] for p in dart_files])
     check.documented.update(p for p in dart_files if p[len(workspace) + 1:] not in alone)
@@ -388,7 +384,7 @@ def dart(check, workspace):
     targets = linted(check, workspace) | reaching(check, workspace)
     if not targets:
         return
-    name = f"format{'' if workspace == UNLINTED else ', lint'} and small tests in {workspace}"
+    name = f"format, lint and small tests in {workspace}"
     names, events = check.log(f"{name} targets"), check.log(f"{name} events")
     with open(names, "w", encoding="utf-8") as out:
         out.write("\n".join(sorted(targets)))
