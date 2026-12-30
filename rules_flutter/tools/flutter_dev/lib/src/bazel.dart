@@ -420,14 +420,14 @@ Map<String, String> unanalyzedTargets(Iterable<String> lines) {
   };
 }
 
-/// The line of [text] that says what is wrong: of a Starlark failure the one below the traceback.
+/// [text] on one line: of a Starlark failure only the message, which follows the traceback.
 String _reasonLine(String text) {
-  final List<String> lines = const LineSplitter().convert(text.trim());
-  final int error = lines.lastIndexWhere(
-    (String line) => line.startsWith(RegExp(r'Error\b')),
-  );
-  return lines[error < 0 ? 0 : error]
-      .replaceFirst(RegExp('^Error in fail: '), '')
+  final int message = text.indexOf(RegExp(r'^Error\b', multiLine: true));
+  return text
+      .substring(message < 0 ? 0 : message)
+      .replaceFirst('Error in fail: ', '')
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ')
       .replaceFirst(RegExp(r'\.$'), '');
 }
 

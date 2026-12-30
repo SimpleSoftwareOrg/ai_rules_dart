@@ -1585,7 +1585,7 @@ exit 0
         const LineSplitter().convert(result.err),
         contains(
           "flutter_dev: left out //:phone: no such package 'device': BUILD file not found in any "
-          'of the following directories. Add a BUILD file to a directory to mark it as a package. '
+          'of the following directories. Add a BUILD file to a directory to mark it as a package. - device. '
           'To see it alone: flutter_dev ide --bazel-target=//:phone',
         ),
       );
@@ -1602,7 +1602,7 @@ exit 0
             '//:phone_app',
             'in ios_application rule //:phone_app: \nTraceback (most recent call last):\n'
                 '\tFile "/x/ios_rules.bzl", line 2, column 26, in _impl\n\t\tfail("...")\n'
-                'Error in fail: The provisioning_profile attribute must be set',
+                'Error in fail: ERROR: In @@//:phone_app:\nBuilding for device, but no provisioning_profile attribute was set.',
           ),
         ],
       );
@@ -1610,7 +1610,7 @@ exit 0
       expect(
         result.err,
         contains(
-          'left out //:phone: The provisioning_profile attribute must be set. To see',
+          'left out //:phone: ERROR: In @@//:phone_app: Building for device, but no provisioning_profile attribute was set. To see',
         ),
       );
     });
