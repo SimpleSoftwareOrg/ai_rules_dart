@@ -248,7 +248,8 @@ release's notes.
 
 One check is an error from its first release on (#1653): a file that lists a library which the target cannot compile as
 its part. `dart` refuses such a file on every platform, and the names of the files decided whether the build failed
-already; a package of another repository, such as one from pub, never fails for it.
+already. In a package of another repository, such as one from pub, the file is left out, and only a program that imports
+it fails.
 
 ## Source discovery
 

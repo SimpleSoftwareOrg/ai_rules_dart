@@ -2,8 +2,11 @@
 
 **Who is affected:** a workspace with a Dart file that has a `part 'x.dart';` line by mistake, where `x.dart` has no
 `part of` line and cannot be compiled for the target, for example because it imports `dart:js_interop` and the build is
-for the VM. No package from pub fails for this, and nothing changes when the listed file compiles for the target: that
-was an error already.
+for the VM. Nothing changes when the listed file compiles for the target: that was an error already.
+
+In a package of another repository, such as one from pub, the file with the mistake is left out, and only a program that
+imports it fails. A module of your own under `local_path_override` counts as another repository too, so its mistake is
+not reported until a program imports the file.
 
 **Before / after:** the build failed or passed by the order of the two file names. When it passed, the file with the
 mistake was left out without a word, as if it were web-only. Now it fails in both orders, with the error that `dart`
