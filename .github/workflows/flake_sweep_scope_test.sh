@@ -61,16 +61,70 @@ for f in "$ci" "$full"; do
 done
 # Each sweep's findings reach the report: the check runs after a red sweep and keeps its findings as an artifact
 # whose name flake_sweep_issue.sh downloads.
-for pair in "$ci:flake-sweep:flake-sweep-push-report-part-" "$full:flake-sweep-nightly:flake-sweep-nightly-report"; do
+for pair in "$ci:flake-sweep:flake-sweep-push-report-part-" "$full:flake-sweep-nightly:flake-sweep-nightly-report-part-"; do
   IFS=: read -r f j art <<<"$pair"
   block="$(job "$f" "$j")"
   grep -q 'flake_sweep_check.py .*--report "$RUNNER_TEMP/flake-report"' <<<"$block" || bad "$j: no flake_sweep_check.py --report"
-  grep -B3 'flake_sweep_check.py' <<<"$block" | grep -q 'if: ${{ !cancelled() }}' || bad "$j: the check does not run after a red sweep"
+  grep -B15 'flake_sweep_check.py' <<<"$block" | grep -q 'if: ${{ !cancelled() }}' || bad "$j: the check does not run after a red sweep"
   grep -q -- '--keep_going' <<<"$block" || bad "$j: missing --keep_going"
   grep -q "name: $art" <<<"$block" || bad "$j: no artifact $art"
   grep -q "test(\"^flake-sweep-\[a-z\]+-report(-part-\[0-9\]+)?\$\")" "$here/flake_sweep_issue.sh" || bad "flake_sweep_issue.sh downloads other artifacts"
 done
-grep -q -- '--timing' <<<"$(job "$full" flake-sweep-nightly)" || bad "flake-sweep-nightly lost its timing rules"
+grep -q -- '--timing' <<<"$nightly" || bad "flake-sweep-nightly lost its timing rules"
+python3 - "$full" "$here/../../rules_dart/dart/private/tools/BUILD.bazel" <<'PY' || bad "flake-sweep-nightly YAML structure check failed"
+import re
+import sys
+import yaml
+
+full_path, tools_build_path = sys.argv[1], sys.argv[2]
+with open(full_path, encoding="utf-8") as f:
+    job = yaml.safe_load(f)["jobs"]["flake-sweep-nightly"]
+
+errors = []
+if job.get("name") != "flake-sweep-nightly (part ${{ matrix.part }})":
+    errors.append(f"unexpected name: {job.get('name')!r}")
+if job.get("strategy", {}).get("fail-fast") is not False:
+    errors.append("strategy.fail-fast must be false")
+timeout = job.get("timeout-minutes")
+if not isinstance(timeout, int) or timeout > 240:
+    errors.append(f"timeout-minutes ({timeout!r}) must be <= 240")
+
+include = job.get("strategy", {}).get("matrix", {}).get("include", [])
+if not include:
+    errors.append("matrix.include is empty")
+if sum(1 for e in include if e.get("kept_state") is True) != 1:
+    errors.append("expected exactly one matrix entry with kept_state: true")
+other_parts = [e.get("part") for e in include if e.get("other") is True]
+if other_parts != [1]:
+    errors.append(f"expected other: true on part 1 only, got {other_parts!r}")
+
+check_steps = [s for s in job.get("steps", []) if "flake_sweep_check.py" in (s.get("run") or "")]
+if len(check_steps) != 1 or check_steps[0].get("if") != "${{ !cancelled() }}":
+    errors.append("flake_sweep_check.py step must have if: ${{ !cancelled() }}")
+
+# Every target excluded from part 1 must be a dart_test rule, so part 1's `sweep other` covers all non-Dart tests.
+with open(tools_build_path, encoding="utf-8") as f:
+    build_text = f.read()
+rule_by_name = {}
+for m in re.finditer(r'^([a-z_]+)\(\s*\n(?:[^)]*?\n)?\s*name\s*=\s*"([^"]+)"', build_text, re.M):
+    rule_by_name[m.group(2)] = m.group(1)
+part1 = next((e for e in include if e.get("part") == 1), None)
+for tok in (part1 or {}).get("targets", "").split():
+    if not tok.startswith("-"):
+        continue
+    if not tok.startswith("-//dart/private/tools:"):
+        errors.append(f"part 1 exclusion outside //dart/private/tools: {tok}")
+        continue
+    name = tok.split(":", 1)[1]
+    kind = rule_by_name.get(name)
+    if kind != "dart_test":
+        errors.append(f"part 1 exclusion {tok} is {kind!r}, expected 'dart_test'")
+
+if errors:
+    for err in errors:
+        print("FAIL flake-sweep-nightly:", err)
+    sys.exit(1)
+PY
 # The report: runs of main that ended, with the token that writes issues, and nothing that runs tests.
 report="$here/flake-sweep-report.yaml"
 grep -q 'workflows: \["Dart CI", "Dart Full matrix", "Flutter CI"\]' "$report" || bad "flake-sweep-report.yaml does not follow the three workflows"

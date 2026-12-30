@@ -172,22 +172,40 @@ def main(argv):
     parser.add_argument("events", nargs="+")
     args = parser.parse_args(argv)
     sweep = Sweep()
+    missing = []
     for path in args.events:
-        if os.path.isfile(path):
-            sweep.read(path)
-        else:
+        name = os.path.basename(path)
+        if not os.path.isfile(path):
             print("ERROR: no build events at %s: the sweep ended before it wrote them" % path)
+            missing.append((name, "missing"))
+            continue
+        before = os.path.getsize(path)
+        with open(path, encoding="utf-8") as handle:
+            has_event = any(line.strip() for line in handle)
+        if before == 0 or not has_event:
+            print("ERROR: no build events at %s: the file is empty" % path)
+            missing.append((name, "empty"))
+            continue
+        sweep.read(path)
     if not sweep.shards:
         print("ERROR: no test summaries in the build events")
-        if not sweep.analysis_failures and not without_result(sweep):
+        if not sweep.analysis_failures and not without_result(sweep) and not missing:
             return 1
-    found = problems(sweep, args.timing)
+    missing_problems = [
+        ("//flake_sweep:%s" % re.sub(r"[^A-Za-z0-9_/.+=,~@-]", "_", name),
+         "no build events: %s is %s" % (name, why),
+         "the build events",
+         "(no build events written to %s)" % name)
+        for name, why in missing
+    ]
+    found = [(label, rule) for label, rule, _, _ in missing_problems] + problems(sweep, args.timing)
     for label, rule in found:
         print("ERROR: %s: %s" % (label, rule))
     if args.report and found:
+        missing_info = {label: (where, log) for label, _, where, log in missing_problems}
         report = []
         for label in dict.fromkeys(label for label, _ in found):
-            where, log = log_of(sweep, label)
+            where, log = missing_info[label] if label in missing_info else log_of(sweep, label)
             report.append({"label": label, "rules": [r for l, r in found if l == label], "run": where, "log": log})
         os.makedirs(args.report, exist_ok=True)
         with open(os.path.join(args.report, "problems.json"), "w", encoding="utf-8") as handle:

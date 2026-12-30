@@ -67,6 +67,46 @@ class Check(unittest.TestCase):
             self.assertEqual(flake_sweep_check.main([os.path.join(self.dir.name, "none.json")]), 1)
         self.assertIn("no build events at", out.getvalue())
 
+    def test_missing_bep_file_beside_green_file_fails_and_reports(self):
+        self.summary("//a:ok")
+        good = os.path.join(self.dir.name, "dart.json")
+        with open(good, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(json.dumps(e) for e in self.events) + "\n")
+        missing = os.path.join(self.dir.name, "kept_state.json")
+        report_dir = os.path.join(self.dir.name, "report")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = flake_sweep_check.main(["--report", report_dir, good, missing])
+        self.assertEqual(code, 1)
+        with open(os.path.join(report_dir, "problems.json"), encoding="utf-8") as handle:
+            problems = json.load(handle)
+        self.assertEqual(problems, [{
+            "label": "//flake_sweep:kept_state.json",
+            "rules": ["no build events: kept_state.json is missing"],
+            "run": "the build events",
+            "log": "(no build events written to kept_state.json)",
+        }])
+
+    def test_empty_bep_file_beside_flaky_file_reports_both(self):
+        self.summary("//a:flaky", "FLAKY")
+        bad = os.path.join(self.dir.name, "dart.json")
+        with open(bad, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(json.dumps(e) for e in self.events) + "\n")
+        empty = os.path.join(self.dir.name, "other.json")
+        with open(empty, "w", encoding="utf-8") as handle:
+            handle.write("   \n")
+        report_dir = os.path.join(self.dir.name, "report")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = flake_sweep_check.main(["--report", report_dir, bad, empty])
+        self.assertEqual(code, 1)
+        with open(os.path.join(report_dir, "problems.json"), encoding="utf-8") as handle:
+            problems = json.load(handle)
+        self.assertEqual({p["label"]: p["rules"] for p in problems}, {
+            "//flake_sweep:other.json": ["no build events: other.json is empty"],
+            "//a:flaky": ["FLAKY"],
+        })
+
     def test_flaky_with_the_log_of_the_run_that_failed(self):
         self.summary("//a:t", "FLAKY")
         self.timeout("//a:t", 60)

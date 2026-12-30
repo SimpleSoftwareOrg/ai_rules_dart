@@ -609,10 +609,58 @@ jobs:
 #u|      # anything that anyone can start takes (runner_slots.py, outside_problems). Pushes take the one slot of background work.
 #u|      group: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'rb-release-full' || 'rb-full' }}${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
 #u|      queue: max
-    # A cold build of the root workspace plus ten runs of every test (150 to 214 min
-    # at the end of December 2026), with headroom: at the limit the night's report is
-    # lost. GitHub caps jobs at 6 h.
-    timeout-minutes: 350
+    name: flake-sweep-nightly (part ${{ matrix.part }})
+    # Split by target patterns like dart-ci.yaml's `flake-sweep` (ci_parts_test.py verifies
+    # that every target stays covered). One job hit the 350-min limit in run 52577940731
+    # (1,239 test-min, 336.7 wall min at 3.68x on 4 vCPUs, plus 11.8 min kept_state; GitHub
+    # caps jobs at 360 min). Expected wall time before setup/build: part 1 ~92 min (133 Dart +
+    # 1,206 other), part 2 ~97 min (2 Dart), part 3 ~76 min (4 Dart) + ~12 min kept_state,
+    # part 4 ~72 min (7 Dart).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: 1
+            other: true
+            targets: >-
+              //...
+              -//dart/private/tools:analysis_session_test
+              -//dart/private/tools:supertype_edits_test
+              -//dart/private/tools:module_compiler_test
+              -//dart/private/tools:app_jit_snapshot_test
+              -//dart/private/tools:analyzer_summary_test
+              -//dart/private/tools:analyzer_summary_excludes_test
+              -//dart/private/tools:saved_during_build_test
+              -//dart/private/tools:declaration_edits_test
+              -//dart/private/tools:late_summary_test
+              -//dart/private/tools:format_runner_test
+              -//dart/private/tools:test_runner_test
+              -//dart/private/tools:analysis_engine_parity_test
+              -//dart/private/tools:analysis_plugins_test
+          - part: 2
+            targets: >-
+              //dart/private/tools:analysis_session_test
+              //dart/private/tools:supertype_edits_test
+          - part: 3
+            kept_state: true
+            targets: >-
+              //dart/private/tools:module_compiler_test
+              //dart/private/tools:app_jit_snapshot_test
+              //dart/private/tools:analyzer_summary_test
+              //dart/private/tools:analyzer_summary_excludes_test
+          - part: 4
+            targets: >-
+              //dart/private/tools:saved_during_build_test
+              //dart/private/tools:declaration_edits_test
+              //dart/private/tools:late_summary_test
+              //dart/private/tools:format_runner_test
+              //dart/private/tools:test_runner_test
+              //dart/private/tools:analysis_engine_parity_test
+              //dart/private/tools:analysis_plugins_test
+    # Each part expects ~72 to 97 min of tests plus cold build; 180 min leaves wide headroom
+    # well under GitHub's 6 h cap, and fail-fast: false keeps one late part from losing the
+    # others' reports.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Enable and verify Linux user namespaces
@@ -632,15 +680,19 @@ jobs:
             common --enable_bzlmod=true
       - name: Sweep every test ten times
         shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+          RUN_OTHER: ${{ matrix.other || false }}
         run: |
           failed=0
-          # One sweep over the root workspace's non-`manual` tests; its build
+          # One sweep over this part's non-`manual` tests; its build
           # events go to flake_nightly_<name>.json for the check below.
           sweep() {
             name="$1"
             shift
             set +e
-            bazel test //... \
+            # shellcheck disable=SC2086 # TARGETS is a list of patterns
+            bazel test \
               --keep_going \
               --flaky_test_attempts=1 \
               --runs_per_test=10 \
@@ -650,7 +702,8 @@ jobs:
               --test_tag_filters=-manual \
               --test_output=errors \
               --build_event_json_file="$RUNNER_TEMP/flake_nightly_$name.json" \
-              "$@"
+              "$@" \
+              -- $TARGETS
             status=$?
             set -e
             if [ "$status" -eq 4 ]; then
@@ -662,11 +715,15 @@ jobs:
             fi
           }
           sweep dart --test_lang_filters=dart --test_arg=--test-randomize-ordering-seed=random
-          sweep other --test_lang_filters=-dart
+          # Every target excluded from part 1 is an explicit Dart test, so part 1 covers all non-Dart tests.
+          if [ "$RUN_OTHER" = true ]; then
+            sweep other --test_lang_filters=-dart
+          fi
           exit "$failed"
       # A new seed each night, which the log names (//dart/private/late_read, kept_state.dart).
+      # Runs on part 3, which already built module_compiler and kernel_link.
       - name: Compare workers that keep state with new processes, over long random series
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.kept_state }}
         shell: bash
         run: |
           bazel test //dart/tests/kept_state:link_kept_state_night_test --flaky_test_attempts=1 --test_tag_filters= \
@@ -675,15 +732,23 @@ jobs:
       - name: Fail on any FLAKY or failed test, or a p95 over its size or shard_count
         if: ${{ !cancelled() }}
         shell: bash
+        env:
+          RUN_OTHER: ${{ matrix.other || false }}
+          RUN_KEPT_STATE: ${{ matrix.kept_state || false }}
         run: |
-          python3 -I ../.github/workflows/flake_sweep_check.py --timing --report "$RUNNER_TEMP/flake-report" \
-            "$RUNNER_TEMP/flake_nightly_dart.json" "$RUNNER_TEMP/flake_nightly_other.json" \
-            "$RUNNER_TEMP/flake_nightly_kept_state.json"
+          events=("$RUNNER_TEMP/flake_nightly_dart.json")
+          if [ "$RUN_OTHER" = true ]; then
+            events+=("$RUNNER_TEMP/flake_nightly_other.json")
+          fi
+          if [ "$RUN_KEPT_STATE" = true ]; then
+            events+=("$RUNNER_TEMP/flake_nightly_kept_state.json")
+          fi
+          python3 -I ../.github/workflows/flake_sweep_check.py --timing --report "$RUNNER_TEMP/flake-report" "${events[@]}"
       - name: Keep what the sweep found for the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: flake-sweep-nightly-report
+          name: flake-sweep-nightly-report-part-${{ matrix.part }}
           path: ${{ runner.temp }}/flake-report
           if-no-files-found: ignore
           retention-days: 7

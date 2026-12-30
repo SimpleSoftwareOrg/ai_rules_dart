@@ -102,6 +102,8 @@ check "an analysis failure opens an issue for the target" grep -Fq -- "--title F
 check "an analysis failure records its rule" grep -Fq -- '- `failed: ANALYSIS_FAILURE`' "$work/bodies"
 check "an analysis failure records its place" grep -Fq -- "The end of the log of analysis:" "$work/bodies"
 check "an analysis failure records its traceback" grep -Fxq -- "Error in fail: boom" "$work/bodies"
+report '[]' '[{"label": "//flake_sweep:kept_state.json", "rules": ["no build events: kept_state.json is missing"], "run": "the build events", "log": "(no build events written to kept_state.json)"}]'
+check "a missing BEP file opens an issue" grep -Fq -- "--title Flake sweep: //flake_sweep:kept_state.json --label flake-sweep" "$work/calls"
 
 # --run: the run's sweep artifacts, and nothing else of it.
 echo '{"head_sha": "1111111111111111111111111111111111111111", "conclusion": "success"}' >"$work/run"
@@ -163,6 +165,29 @@ for event in schedule push workflow_dispatch; do
   RUN=42 report '[]'
   [ "$event" = schedule ] && want=1 || want=0
   check "a cancelled run by $event" test "$(calls "issue create .*--title Flake sweep: the job flake-sweep-nightly left no report")" -eq "$want"
+done
+# Sharded nightly: part 1 leaves its report, part 3 is cut off without one, part 4 passes,
+# and a nested `full / flake-sweep-nightly (part 2)` fails without one.
+echo "[$t]" >"$work/artifact.flake-sweep-nightly-report-part-1"
+echo '{"artifacts": [{"name": "flake-sweep-nightly-report-part-1", "expired": false}]}' >"$work/artifacts"
+echo '{"jobs": [
+  {"name": "flake-sweep-nightly (part 1)", "conclusion": "failure", "html_url": "https://x/job/11"},
+  {"name": "full / flake-sweep-nightly (part 2)", "conclusion": "failure", "html_url": "https://x/job/12"},
+  {"name": "flake-sweep-nightly (part 3)", "conclusion": "cancelled", "html_url": "https://x/job/13"},
+  {"name": "flake-sweep-nightly (part 4)", "conclusion": "success", "html_url": "https://x/job/14"}]}' >"$work/jobs"
+for event in schedule push workflow_dispatch; do
+  echo "{\"head_sha\": \"1111111111111111111111111111111111111111\", \"conclusion\": \"cancelled\", \"event\": \"$event\"}" >"$work/run"
+  RUN=42 report '[]'
+  if [ "$event" = schedule ]; then
+    check "nightly shards: part 1 finding reported" grep -Fq -- "--title Flake sweep: //a:t " "$work/calls"
+    check "nightly shards: part 1 has no missing-report issue" test "$(calls "flake-sweep-nightly (part 1) left no report")" -eq 0
+    check "nightly shards: nested part 2 named" grep -Fq -- "--title Flake sweep: the job full / flake-sweep-nightly (part 2) left no report" "$work/calls"
+    check "nightly shards: cancelled part 3 named" grep -Fq -- "--title Flake sweep: the job flake-sweep-nightly (part 3) left no report" "$work/calls"
+    check "nightly shards: passing part 4 omitted" test "$(calls "flake-sweep-nightly (part 4)")" -eq 0
+    check "nightly shards: exact issue count" test "$(calls "issue create")" -eq 3
+  else
+    check "nightly shards cancelled by $event: nothing" test "$(calls "issue create")" -eq 0
+  fi
 done
 RUN='1;x' report '[]'
 check "--run: not a run id" test "$(calls .)" -eq 0
