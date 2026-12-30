@@ -92,15 +92,15 @@ exit 1
   });
 
   test('never a port in use', () async {
+    final ServerSocket taken;
     try {
-      final ServerSocket taken = await ServerSocket.bind(
-        InternetAddress.loopbackIPv4,
-        10000,
-      );
-      addTearDown(taken.close);
-    } on SocketException {
-      // In use already, by another process.
+      taken = await ServerSocket.bind(InternetAddress.loopbackIPv4, 10000);
+    } on SocketException catch (e) {
+      // Its owner may leave it during the test.
+      markTestSkipped('port 10000 is not free here: $e');
+      return;
     }
+    addTearDown(taken.close);
     expect(await ports('10001 60999'), isNot(contains(10000)));
   });
 
