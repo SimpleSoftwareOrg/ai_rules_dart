@@ -307,10 +307,10 @@ void main() {
       // A Unix domain socket passes `File.existsSync` (Dart counts anything
       // but a directory or link as a file), yet `open()` on it fails for
       // every uid. A `chmod 000` file would not do: root reads it anyway.
-      // The socket lives under a short /tmp directory because socket paths
-      // are capped near 104 bytes and the test temp dir can be longer; the
-      // bundle entry is a symlink to it.
-      final Directory socketDir = Directory('/tmp').createTempSync('wb_');
+      // The socket lives in a folder of its own with a short name because
+      // socket paths are capped near 104 bytes; the bundle entry is a symlink
+      // to it.
+      final Directory socketDir = Directory.systemTemp.createTempSync('wb_');
       final RawServerSocket socket = await RawServerSocket.bind(
         InternetAddress(
           '${socketDir.path}/s',
