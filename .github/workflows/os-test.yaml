@@ -1,0 +1,15 @@
+name: perf-lab trial
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+permissions: {contents: read}
+jobs:
+  count:
+    name: ${{ matrix.n }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    strategy: {fail-fast: false, max-parallel: 3, matrix: {include: [{n: j1, env: "ROUNDS=2", args: "1:4:10:1400:50:all 1:4:10:1400:50:little 1:4:50:7000:50:all 1:4:50:7000:50:little 2:4:50:7000:50:all"}, {n: j2, env: "ROUNDS=2", args: "1:8:200:28000:50:little 1:8:200:28000:50:all"}, {n: j3, env: "ROUNDS=2", args: "4:4:10:1400:50:all 1:4:50:7000:10:all 1:4:50:7000:90:all 1:4:50:360:50:all"}, ]}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: {persist-credentials: false}
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: env RULES=$PWD LAB=$RUNNER_TEMP/lab ${{ matrix.env }} python3 -u .perf-lab/compmem.py ${{ matrix.args }}
