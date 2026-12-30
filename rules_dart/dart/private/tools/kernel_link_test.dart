@@ -501,6 +501,56 @@ void main(List<String> args) {
         expect(File(missOut).readAsStringSync(), 'E2LEAF');
       }, skip: Platform.isWindows ? 'no part is linked there' : null);
 
+      for (final folder in ['k8-opt', 'cfg']) {
+        test('takes no part whose keys name the folder $folder', () async {
+          final root = '${_tmp.path}/other_folder_$folder';
+          final lib = '$root/k8-fastbuild/lib.kmod';
+          final entry = '$root/k8-fastbuild/entry.kmod';
+          writeModule(lib, [
+            (
+              dill: 'a.dill',
+              defines: ['pkg/a.dart'],
+              imports: <String>[],
+              bytes: 'FAST',
+            ),
+          ]);
+          writeModule(entry, [
+            (
+              dill: 'e.dill',
+              defines: <String>[],
+              imports: ['pkg/a.dart'],
+              bytes: 'E',
+            ),
+          ]);
+          // The same module at the same place of another folder, with other bytes.
+          final part = '$root/lib.part.dill';
+          File(part).writeAsStringSync('OTHER');
+          final key = '$root/$folder/lib.kmod:a.dill';
+          final keys = '$root/lib.part.keys';
+          File(keys).writeAsStringSync('$key\n$key');
+          final out = '$root/out.dill';
+          final outPart = '$root/out.part';
+          final ProcessResult linked = await runLink([
+            '--part',
+            part,
+            '--part-keys',
+            keys,
+            '--part-output',
+            outPart,
+            out,
+            entry,
+            lib,
+          ]);
+          expect(linked.exitCode, 0, reason: '${linked.stderr}');
+          expect(File(out).readAsStringSync(), 'EFAST');
+          expect(
+            FileSystemEntity.typeSync(outPart, followLinks: false),
+            FileSystemEntityType.file,
+          );
+          expect(File(outPart).readAsBytesSync(), isEmpty);
+        });
+      }
+
       test('fails clearly for missing or malformed part keys file', () async {
         final root = '${_tmp.path}/bad_keys';
         final lib = '$root/lib.kmod';

@@ -1644,8 +1644,9 @@ def kernel_link_action(
         mnemonic = "DartKernelLink",
         progress_message = "Linking Dart kernel %s" % ctx.label,
         env = writable_home_env(exec_sdk.dart if exec_sdk != None else executable, output),
-        # The link to a part in another output folder would dangle where path mapping gives both folders one name.
-        execution_requirements = worker_requirements("DartKernelLink", path_mapping = part == None or part.dill.root == output.root),
+        # The keys of a part name its modules by path, and the output is a relative link to it. A mapped path names
+        # no output folder: the link could dangle, and a module of another configuration could pass for one of the part.
+        execution_requirements = worker_requirements("DartKernelLink", path_mapping = part == None and part_of == None),
         # Without the exec SDK the executable is the implicit `_kernel_link`.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_sdk != None else None,
     )

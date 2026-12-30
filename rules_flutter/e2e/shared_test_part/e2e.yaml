@@ -37,6 +37,9 @@ commands:
     os: [linux, macos]
     run: bazel test -c opt --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
     min_tests_executed: 2
+  - name: both linked to the part of their modules, in another output folder
+    os: [linux, macos]
+    run: bazel run //:check_part_modes
   - name: a test under -c dbg passes without path mapping
     os: [linux, macos]
     run: bazel test -c dbg --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
@@ -45,8 +48,7 @@ commands:
     os: [linux, macos]
     run: bazel test -c opt --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
     min_tests_executed: 2
-  # Under path mapping these tests link their whole program, so only the two steps above are checked.
-  - name: both linked to the part of their modules, in another output folder
+  - name: these link to that part too
     os: [linux, macos]
     run: bazel run //:check_part_modes
   - name: a tracked test and a group of tracked tests quote a failed assert of the shared part on request
