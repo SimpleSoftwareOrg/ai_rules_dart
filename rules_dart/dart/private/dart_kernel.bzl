@@ -1593,6 +1593,11 @@ def kernel_link_action(
         args.add("--platform", platform_dill)
     if texts != None:
         args.add_all(texts, before_each = "--texts")
+    if entry != None:
+        # What a message calls the program: `//pkg:name` in the main repository.
+        # One argument so a label starting with `@` is not read as a params file.
+        label = str(ctx.label)
+        args.add("--label=" + (label[2:] if label.startswith("@@//") else label))
     args.add(output)
     if entry != None:
         args.add_all([entry], expand_directories = False)

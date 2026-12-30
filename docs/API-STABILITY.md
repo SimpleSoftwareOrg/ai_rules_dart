@@ -262,8 +262,8 @@ example `--features=-flutter_registrant_check`, #445), and becomes an error in a
 release's notes.
 
 A program that reaches one library in two builds whose code differs holds one of the two (#1884). The link of the
-program names them in a warning. It becomes an error in a later minor release, after a release with the warning that
-nobody reported a false one for.
+program names them in a warning. It becomes an error in a later minor release, once a release with the warning is out
+and nobody has reported a false one.
 
 One check is an error from its first release on (#1653): a file that lists a library which the target cannot compile as
 its part. `dart` refuses such a file on every platform, and the names of the files decided whether the build failed

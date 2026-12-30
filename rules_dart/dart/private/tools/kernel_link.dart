@@ -2,8 +2,8 @@
 // base kernel from `--seed-module` directories. Run by `kernel_link_action` in
 // `dart/private/dart_kernel.bzl`.
 //
-// The arguments are a params file holding optional flags (`--write-keys <path>`,
-// `--base-keys <path>`, `--append-base <path>`, repeatable `--seed-module <dir>`),
+// The arguments are a params file holding optional flags (`--label=<label>`, the
+// program's name in messages, `--write-keys <path>`, `--base-keys <path>`, `--append-base <path>`, repeatable `--seed-module <dir>`),
 // `<output>`, the entry module's directory (when `--seed-module` is not used), and
 // then each dependency module's directory, one per line. Each directory holds an `index.json` that
 // lists its kernels: the file of each, the keys of the libraries it defines, and
@@ -106,7 +106,7 @@ class _Kernel {
 /// The kernel an index entry of [dir] lists. An entry with `bundle` must
 /// give `offset` and `length` as whole numbers: one that does not fails the
 /// link naming the kernel and its bundle.
-_Kernel _kernelOf(String dir, Map<String, dynamic> scc) {
+_Kernel _kernelOf(String dir, Map<String, dynamic> scc, {String? lastPath}) {
   final key = '$dir:${scc['dill']}';
   final Object? bundle = scc['bundle'];
   int? offset;
@@ -124,8 +124,9 @@ _Kernel _kernelOf(String dir, Map<String, dynamic> scc) {
     offset = at;
     length = size;
   }
+  final rawPath = '$dir/${bundle ?? scc['dill']}';
   return _Kernel(
-    '$dir/${bundle ?? scc['dill']}',
+    rawPath == lastPath ? lastPath! : rawPath,
     key,
     (scc['defines'] as List).cast<String>(),
     (scc['imports'] as List).cast<String>()..sort(),
@@ -401,10 +402,14 @@ class KernelLinkCache {
     if (cached != null) _stale++;
 
     final json = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    final List<_Kernel> kernels = [
-      for (final scc in (json['sccs'] as List).cast<Map<String, dynamic>>())
-        _kernelOf(dir, scc),
-    ];
+    final List<_Kernel> kernels = [];
+    String? lastPath;
+    final Iterable<Map<String, dynamic>> sccs = (json['sccs'] as List).cast();
+    for (final scc in sccs) {
+      final _Kernel kernel = _kernelOf(dir, scc, lastPath: lastPath);
+      lastPath = kernel.path;
+      kernels.add(kernel);
+    }
     if (entryBytes > maxIndexCacheBytes || entryBytes > maxCacheBytes) {
       _uncacheable++;
     }
@@ -738,8 +743,17 @@ int linkOne(
 
   final List<_Kernel> linked = [if (entry != null) entry, ...walker.order];
   if (!_checkDuplicateDefines(linked, errSink)) return 1;
-  if (entry != null && indexed.leftOut.isNotEmpty) {
-    _warnOfTwoBuilds(parsed.paths[1], linked, indexed.leftOut, inputs, errSink);
+  final List<_Kernel>? leftOut = indexed.leftOut;
+  if (entry != null && leftOut != null) {
+    _warnOfTwoBuilds(
+      parsed.label ?? 'PROGRAM',
+      parsed.paths[1],
+      entry,
+      walker.visited,
+      leftOut,
+      _KernelComparison(cache, inputs),
+      errSink,
+    );
   }
   timing?.lap('walk');
 
@@ -768,6 +782,7 @@ int linkOne(
 
 /// Parsed `linkOne` command line.
 typedef _LinkArgs = ({
+  String? label,
   String? writeKeysPath,
   String? baseKeysPath,
   String? appendBasePath,
@@ -1043,6 +1058,7 @@ Set<String>? _placePart(
 
 /// Splits the runner flags from the output, entry, and dependency paths.
 _LinkArgs _parseLinkArgs(List<String> rawArgs) {
+  String? label;
   String? writeKeysPath;
   String? baseKeysPath;
   String? appendBasePath;
@@ -1066,7 +1082,9 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
   for (var i = 0; i < rawArgs.length; i++) {
     final String arg = rawArgs[i];
     if (arg.isEmpty) continue;
-    if (arg == '--write-keys') {
+    if (arg.startsWith('--label=')) {
+      label = arg.substring('--label='.length);
+    } else if (arg == '--write-keys') {
       writeKeysPath = nextValue(++i, arg);
     } else if (arg == '--base-keys') {
       baseKeysPath = nextValue(++i, arg);
@@ -1099,6 +1117,7 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
     }
   }
   return (
+    label: label,
     writeKeysPath: writeKeysPath,
     baseKeysPath: baseKeysPath,
     appendBasePath: appendBasePath,
@@ -1116,12 +1135,12 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
 }
 
 /// The kernels each seed and dependency directory provides, which kernel owns
-/// each defined library, and of each kernel that defines a library an earlier
-/// one owns: that owner.
+/// each defined library, and alternating `(left, owner)` pairs for each kernel
+/// that defines a library an earlier one owns (null when none do).
 typedef _Indexed = ({
   Map<String, _Kernel> owner,
   Map<String, List<_Kernel>> kernelsByDir,
-  Map<_Kernel, _Kernel> leftOut,
+  List<_Kernel>? leftOut,
 });
 
 _Indexed _indexKernels(
@@ -1132,18 +1151,38 @@ _Indexed _indexKernels(
 }) {
   final owner = <String, _Kernel>{};
   final kernelsByDir = <String, List<_Kernel>>{};
-  final leftOut = <_Kernel, _Kernel>{};
+  List<_Kernel>? leftOut;
   for (final dir in <String>{...seedModules, ...depDirs}) {
     final List<_Kernel> kernels = cache.kernelsOf(dir, inputs);
     kernelsByDir[dir] = kernels;
-    for (final kernel in kernels) {
-      for (final String key in kernel.defines) {
+    for (var k = 0; k < kernels.length; k++) {
+      final _Kernel kernel = kernels[k];
+      final List<String> defines = kernel.defines;
+      for (var d = 0; d < defines.length; d++) {
+        final String key = defines[d];
         final _Kernel first = owner.putIfAbsent(key, () => kernel);
-        if (!identical(first, kernel)) leftOut[kernel] = first;
+        if (!identical(first, kernel)) {
+          leftOut = _recordLeftOut(leftOut, kernel, first);
+        }
       }
     }
   }
   return (owner: owner, kernelsByDir: kernelsByDir, leftOut: leftOut);
+}
+
+List<_Kernel> _recordLeftOut(
+  List<_Kernel>? leftOut,
+  _Kernel kernel,
+  _Kernel first,
+) {
+  if (leftOut == null) return [kernel, first];
+  if (!identical(leftOut.last, first) ||
+      !identical(leftOut[leftOut.length - 2], kernel)) {
+    leftOut
+      ..add(kernel)
+      ..add(first);
+  }
+  return leftOut;
 }
 
 /// Walks kernel imports in dependency order, reporting missing modules.
@@ -1232,35 +1271,42 @@ bool _checkDuplicateDefines(List<_Kernel> linked, StringSink errSink) {
 /// How many libraries a warning of two builds names.
 const _namedTwoBuilds = 5;
 
-/// Warns when the program of the entry module [entryDir] holds one of two
-/// builds of a library and the other, which [leftOut] has, is not the same.
+/// Warns when [program], of the entry module [entryDir], holds one of two
+/// builds of a library and the other, which [leftOut] holds as alternating
+/// `(left, owner)` pairs, is not the same.
 ///
 /// Two builds of one library are one path in two output folders, which Bazel
 /// makes when a transition changes the options on one way to the library.
 /// Mostly the library does not depend on them and the two are equal: that is
 /// no fault, and says nothing. Neither do two modules at other paths.
 void _warnOfTwoBuilds(
+  String program,
   String entryDir,
-  List<_Kernel> linked,
-  Map<_Kernel, _Kernel> leftOut,
-  Map<String, Uint8List>? inputs,
+  _Kernel entry,
+  Set<_Kernel> visited,
+  List<_Kernel> leftOut,
+  _KernelComparison comparison,
   StringSink errSink,
 ) {
-  final Set<_Kernel> inProgram = linked.toSet();
-  final differ = <String, ({String taken, String left})>{};
-  leftOut.forEach((left, taken) {
-    if (!inProgram.contains(taken)) return;
-    if (_sameKernel(left, taken, inputs)) return;
-    final _Module? leftModule = _moduleOf(left);
-    final _Module? takenModule = _moduleOf(taken);
-    if (leftModule == null || leftModule.path != takenModule?.path) return;
+  final bool flutter = entryDir.endsWith('.flutter_entry.kmod');
+  final differ = <String, ({String taken, String left, String pattern})>{};
+  for (var i = 0; i < leftOut.length; i += 2) {
+    final _Kernel left = leftOut[i];
+    final _Kernel taken = leftOut[i + 1];
+    final bool? byDigest = comparison.compareDigests(left, taken);
+    if (byDigest == true) continue;
+    if (!identical(taken, entry) && !visited.contains(taken)) continue;
+    if (byDigest == null && comparison.sameBytes(left, taken)) continue;
+    final _Module? leftModule = _moduleOf(left, flutter: flutter);
+    final _Module? takenModule = _moduleOf(taken, flutter: flutter);
+    if (leftModule == null || leftModule.path != takenModule?.path) continue;
     differ[leftModule.label] ??= (
       taken: takenModule!.folder,
       left: leftModule.folder,
+      pattern: leftModule.pattern,
     );
-  });
+  }
   if (differ.isEmpty) return;
-  final String program = _moduleAt(entryDir)?.label ?? 'PROGRAM';
   final bool several = differ.length > 1;
   errSink.writeln(
     'WARNING: $program uses ${several ? '${differ.length} libraries' : 'a library'} '
@@ -1292,10 +1338,12 @@ void _warnOfTwoBuilds(
     )
     ..writeln(
       '  bazel cquery --noimplicit_deps '
-      '"allpaths($program, ${differ.keys.first})"',
+      '"allpaths($program, '
+      "filter('${differ.values.first.pattern}', deps($program)))\"",
     )
     ..writeln(
-      'It lists every target on the ways to the library. The code in brackets '
+      'It lists every target on the ways to the library, by its exact name '
+      '(above it is read from the folder of the build). The code in brackets '
       'is the build, and the library is there once for each. The targets that '
       'share a code with it are one way. The topmost of them changes the '
       'options, or the target that has it in its `deps` does.',
@@ -1308,51 +1356,115 @@ void _warnOfTwoBuilds(
 }
 
 /// Where a module lies: the output folder of its build
-/// (`bazel-out/k8-opt/bin`), its path in there, and the label of its target.
-/// A target with a slash in its name is taken for one of a deeper package.
-typedef _Module = ({String folder, String path, String label});
-
-_Module? _moduleOf(_Kernel kernel) =>
-    _moduleAt(kernel.path.substring(0, kernel.path.lastIndexOf('/')));
+/// (`bazel-out/k8-opt/bin`), its path in there, and its target. No module says
+/// which target made it, so `label` is a reading of the path, wrong for a target
+/// with a slash in its name; `pattern` fits the true label too.
+typedef _Module = ({String folder, String path, String label, String pattern});
 
 final _modulePath = RegExp(
-  '^(bazel-out/[^/]+/[^/]+)/((?:external/([^/]+)/)?(?:(.*)/)?'
-  r'([^/]+?)(?:\.app_debug)?(?:\.tracked)?'
-  r'(?:\.flutter|\.entry|\.flutter_entry)?\.kmod)$',
+  r'^(bazel-out/[^/]+/[^/]+)/((?:external/([^/]+)/)?(?:(.*)/)?([^/]+)\.kmod)$',
 );
 
-/// The module in the directory [dir], null for a directory of another form.
-_Module? _moduleAt(String dir) {
-  final Match? match = _modulePath.firstMatch(normalizePath(dir));
+/// What a Flutter program's rules add to the name of a library's target. A Dart
+/// program's add nothing.
+final _flutterVariant = RegExp(r'((?:\.app_debug)?(?:\.tracked)?)\.flutter$');
+
+/// The module of [kernel], null where its directory has another form.
+/// [flutter] says that a Flutter program links it.
+_Module? _moduleOf(_Kernel kernel, {required bool flutter}) {
+  final Match? match = _modulePath.firstMatch(
+    normalizePath(kernel.path.substring(0, kernel.path.lastIndexOf('/'))),
+  );
   if (match == null) return null;
   final repo = match[3] == null ? '' : '@@${match[3]}';
+  final String package = match[4] ?? '';
+  final Match? variant = flutter ? _flutterVariant.firstMatch(match[5]!) : null;
+  final String name = match[5]!.substring(0, variant?.start);
+  // The name of a target can end like a variant.
+  final maybe = (variant?[1] ?? '').isEmpty ? '' : r'(\.app_debug|\.tracked)*';
+  final path = package.isEmpty ? name : '$package/$name';
   return (
     folder: match[1]!,
     path: match[2]!,
-    label: '$repo//${match[4] ?? ''}:${match[5]}',
+    label: '$repo//$package:$name',
+    pattern: '//:?${path.replaceAll(RegExp(r'[^\w-]'), '.')}$maybe\$',
   );
 }
 
-/// Whether [a] and [b] are the same bytes: by the digests of [inputs] where
-/// each is a file of its own that has one, else by their lengths and bytes.
-bool _sameKernel(_Kernel a, _Kernel b, Map<String, Uint8List>? inputs) {
-  if (a.offset == null && b.offset == null) {
-    final Uint8List? digestOfA = KernelLinkCache._lookupDigest(a.path, inputs);
-    final Uint8List? digestOfB = KernelLinkCache._lookupDigest(b.path, inputs);
-    if (digestOfA != null && digestOfB != null) {
-      return KernelLinkCache._sameBytes(digestOfA, digestOfB);
+/// Compares kernels of two builds with the least reading. What it reads lives
+/// as long as one link: a left-out module is in no program, so the worker's
+/// cache does not hold it.
+class _KernelComparison {
+  _KernelComparison(this.cache, this.inputs);
+
+  final KernelLinkCache cache;
+  final Map<String, Uint8List>? inputs;
+
+  String? _lastDigestLeft;
+  String? _lastDigestTaken;
+  bool? _lastDigestEqual;
+  ({String path, Uint8List bytes})? _lastLeft;
+  ({String path, Uint8List bytes})? _lastTaken;
+
+  /// Compares [left] and [taken] using only the request's digests and their
+  /// slices in the file, without reading either file. Returns null where
+  /// lengths and bytes must settle it. The kernels of a bundle share a file,
+  /// whose digests are looked up once for them.
+  bool? compareDigests(_Kernel left, _Kernel taken) {
+    final bool? digestEqual;
+    if (identical(left.path, _lastDigestLeft) &&
+        identical(taken.path, _lastDigestTaken)) {
+      digestEqual = _lastDigestEqual;
+    } else {
+      _lastDigestLeft = left.path;
+      _lastDigestTaken = taken.path;
+      final Uint8List? leftDigest = KernelLinkCache._lookupDigest(
+        left.path,
+        inputs,
+      );
+      final Uint8List? takenDigest = KernelLinkCache._lookupDigest(
+        taken.path,
+        inputs,
+      );
+      digestEqual = _lastDigestEqual = leftDigest != null && takenDigest != null
+          ? KernelLinkCache._sameBytes(leftDigest, takenDigest)
+          : null;
     }
+    if (digestEqual == null) return null;
+    if (digestEqual) {
+      if (left.offset == taken.offset && left.length == taken.length) {
+        return true;
+      }
+      return null;
+    }
+    return left.offset == null && taken.offset == null ? false : null;
   }
-  final fileOfA = File(a.path);
-  final fileOfB = File(b.path);
-  if ((a.length ?? fileOfA.lengthSync()) !=
-      (b.length ?? fileOfB.lengthSync())) {
-    return false;
+
+  /// Whether [left] and [taken] have the same length and bytes, reading each
+  /// bundle once at most.
+  bool sameBytes(_Kernel left, _Kernel taken) {
+    if (_lengthOf(left) != _lengthOf(taken)) return false;
+    final ({String path, Uint8List bytes}) a = _lastLeft?.path == left.path
+        ? _lastLeft!
+        : _lastLeft = (
+            path: left.path,
+            bytes: File(left.path).readAsBytesSync(),
+          );
+    // The link reads this one too, by the same cache.
+    final ({String path, Uint8List bytes}) b = _lastTaken?.path == taken.path
+        ? _lastTaken!
+        : _lastTaken = (
+            path: taken.path,
+            bytes: cache.dillBytesOf(taken.path, inputs),
+          );
+    return KernelLinkCache._sameBytes(
+      left.bytesIn(a.bytes),
+      taken.bytesIn(b.bytes),
+    );
   }
-  return KernelLinkCache._sameBytes(
-    a.bytesIn(fileOfA.readAsBytesSync()),
-    b.bytesIn(fileOfB.readAsBytesSync()),
-  );
+
+  static int _lengthOf(_Kernel kernel) =>
+      kernel.length ?? File(kernel.path).lengthSync();
 }
 
 /// Concatenates the platform and linked kernels into [output], and records

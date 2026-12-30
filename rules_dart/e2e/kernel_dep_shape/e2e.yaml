@@ -219,9 +219,9 @@ commands:
         - "  //modes/body:body"
         - "    in the program: the build in bazel-out/"
         - "-opt/bin"
-        - 'bazel cquery --noimplicit_deps "allpaths(//modes:print_body, //modes/body:body)"'
+        - "allpaths(//modes:print_body, filter('//:?modes.body.body$', deps(//modes:print_body)))"
   - name: the command of the warning names the target that changes the options
-    run: bazel cquery --noimplicit_deps "allpaths(//modes:print_body, //modes/body:body)"
+    run: bazel cquery --noimplicit_deps "allpaths(//modes:print_body, filter('//:?modes.body.body$', deps(//modes:print_body)))"
     expect:
       output_contains:
         - "//modes:body_opt ("
