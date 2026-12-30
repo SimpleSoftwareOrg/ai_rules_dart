@@ -2623,6 +2623,18 @@ def warn_of_whole_flutter(ctx, nodes, version_defines, warn = print):
               "version compiles all of it again. An application without them loses nothing. The BUILD.bazel file " +
               "of %s says why.") % (ctx.label, label))
 
+def _escape_query(text):
+    return "".join([c if (c.isalnum() or c == "_" or c == "-") else "." for c in text.elems()])
+
+def _query_pattern(label):
+    pkg = label.package
+    if pkg == "_test_vm" or pkg.startswith("_test_vm/") or pkg.endswith("/_test_vm") or "/_test_vm/" in pkg:
+        return None
+    target = _escape_query(pkg + ":" + label.name)
+    if label.repo_name:
+        return "^@@?%s//%s$" % (_escape_query(label.repo_name), target)
+    return "^(@@)?//%s$" % target
+
 def _refuse_two_builds(ctx, infos, nodes):
     """Fails for the uppermost library that the application reaches in two configurations.
 
@@ -2640,14 +2652,25 @@ def _refuse_two_builds(ctx, infos, nodes):
         seen[node.id] = node
     ways = [str(ctx.label)] if one.id in [i.recipe_id for i in infos] else []
     ways += sorted({str(n.label): True for n in nodes if one.id in n.dep_ids})
+    pattern = _query_pattern(one.label)
+    app = str(ctx.label)
+    if app.startswith("@@//"):
+        app = app[2:]
+    if pattern:
+        # `bazel query`, not `cquery`: this fail() stops analysis of `app`, so `cquery` returns no paths.
+        query = "\n  bazel query --noimplicit_deps \"allpaths(%s, filter('%s', deps(%s)))\"" % (app, pattern, app)
+    else:
+        query = ""
     fail(("%s: this debug app has two builds of %s, and a program can hold one:\n  %s\n  %s\n" +
-          "A rule below the app builds it with other options, by a transition. Take the transition off, or put it on " +
-          "every way to the library. These lead to it, directly or through a rule that hands it on: %s.") % (
+          "Set the option for the whole program (its flag on the command line or in .bazelrc) instead of on one way; " +
+          "otherwise take the transition off, or put it on every way to the library. These lead to it, directly or " +
+          "through a rule that hands it on: %s.%s") % (
         ctx.label,
         one.label,
         one.part.shared.kmod.root.path,
         other.part.shared.kmod.root.path,
         ", ".join(ways),
+        query,
     ))
 
 def flavour_module_kernels(ctx, infos, version_defines = None):

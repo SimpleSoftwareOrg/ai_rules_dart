@@ -434,7 +434,7 @@ def _one_path_twice_test_impl(ctx):
     env = analysistest.begin(ctx)
     asserts.expect_failure(env, "conflicting generated inputs at ")
     asserts.expect_failure(env, "flutter/tests/two_main.g.dart: ")
-    asserts.expect_failure(env, "one file built in two configurations, list it once, in the `srcs` of one target")
+    asserts.expect_failure(env, "one file built in two configurations, list it once, in the `srcs` of one target, or set the option for the whole program.")
     return analysistest.end(env)
 
 _one_path_twice_test = analysistest.make(_one_path_twice_test_impl, expect_failure = True, config_settings = _RELEASE)
