@@ -1,5 +1,7 @@
-// Shared protobuf encoders for persistent-worker request framing in unit tests.
+// Shared by unit tests: protobuf encoders for persistent-worker request framing,
+// and file times that the worker protocol believes.
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 /// Encodes a non-negative integer as a protobuf varint.
@@ -48,4 +50,22 @@ Uint8List encodeWorkRequestForTest({
     out.add(inputBytes);
   }
   return out.toBytes();
+}
+
+/// Writes [file] again until its times have a fraction of a second, as the
+/// rule for whole seconds is a case of its own.
+void leaveWholeSecond(File file, {bool change = true}) {
+  while (true) {
+    final FileStat stat = file.statSync();
+    if (stat.modified.millisecond != 0 &&
+        (Platform.isWindows || stat.changed.millisecond != 0)) {
+      return;
+    }
+    sleep(const Duration(milliseconds: 3));
+    if (change) {
+      file.writeAsBytesSync(file.readAsBytesSync());
+    } else {
+      file.setLastModifiedSync(stat.modified);
+    }
+  }
 }

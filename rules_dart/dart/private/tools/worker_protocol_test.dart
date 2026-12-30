@@ -16,6 +16,8 @@ import 'package:rules_dart_worker/worker_protocol.dart';
 import 'package:rules_dart_worker/worker_tool_fs.dart';
 import 'package:test/test.dart';
 
+import 'worker_test_encode.dart';
+
 late Directory _tmp;
 
 void main() {
@@ -301,7 +303,7 @@ void main() {
       file = File(path)
         ..createSync(recursive: true)
         ..writeAsBytesSync(old);
-      _leaveWholeSecond(file);
+      leaveWholeSecond(file);
     });
     tearDown(() => Directory.current = before);
 
@@ -344,7 +346,7 @@ void main() {
       final arrival = DateTime(3000);
       expect(isOutputAsSent(path, wrongDigest, old, arrival), isFalse);
       file.setLastModifiedSync(whole.add(const Duration(milliseconds: 500)));
-      _leaveWholeSecond(file, change: false);
+      leaveWholeSecond(file, change: false);
       expect(isOutputAsSent(path, wrongDigest, old, arrival), isTrue);
     });
 
@@ -789,24 +791,6 @@ Map<int, List<List<int>>> _decodeFields(Uint8List payload) {
     }
   }
   return fields;
-}
-
-/// Writes [file] again until its times have a fraction of a second, as the
-/// rule for whole seconds is a case of its own.
-void _leaveWholeSecond(File file, {bool change = true}) {
-  while (true) {
-    final FileStat stat = file.statSync();
-    if (stat.modified.millisecond != 0 &&
-        (Platform.isWindows || stat.changed.millisecond != 0)) {
-      return;
-    }
-    sleep(const Duration(milliseconds: 3));
-    if (change) {
-      file.writeAsBytesSync(file.readAsBytesSync());
-    } else {
-      file.setLastModifiedSync(stat.modified);
-    }
-  }
 }
 
 /// How an old file can come to its place late.

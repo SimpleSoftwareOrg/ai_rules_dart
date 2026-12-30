@@ -478,7 +478,7 @@ void main() {
       ..writeAsBytesSync(bytes);
 
     test('takes an output written before the request without a hash', () {
-      write('bazel-out/k8/bin/a.sum', [1]);
+      leaveWholeSecond(write('bazel-out/k8/bin/a.sum', [1]));
       final cache = SummaryByteCache();
       const later = Duration(seconds: 9);
       expect(read(cache, 'bazel-out/k8/bin/a.sum', [2], after: later), [1]);
