@@ -8,7 +8,6 @@ import 'dart:io';
 
 import '../flow.dart';
 import '../generate.dart';
-import '../workspace.dart';
 import 'analysis.dart';
 import 'common.dart';
 
