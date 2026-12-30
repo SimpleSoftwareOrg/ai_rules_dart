@@ -86,6 +86,7 @@ def _workspace_addresses_become_file_addresses_test_impl(ctx):
     )
     asserts.equals(env, ["file:///home/u/ws/" + jar], workspace_urls(["ws:" + jar], "/home/u/ws/"))
     asserts.equals(env, ["file:///C:/ws/" + jar], workspace_urls(["ws:" + jar], "C:\\ws"))
+    asserts.equals(env, ["file:///src/a%20b/ws/50%25%23.jar"], workspace_urls(["ws:50%#.jar"], "/src/a b/ws"))
     asserts.equals(env, ["file:///other/m2/a.jar"], workspace_urls(["file:///other/m2/a.jar"], "/home/u/ws"))
     return unittest.end(env)
 

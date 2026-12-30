@@ -1,0 +1,36 @@
+name: perf-lab trial
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+permissions: {contents: read}
+jobs:
+  pin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults: {run: {working-directory: rules_flutter/e2e/android_agp8}}
+    steps:
+      - uses: actions/checkout@v7
+        with: {persist-credentials: false}
+      - uses: ./rules_flutter/.github/actions/android-ndk
+        with: {packages: "platforms;android-36 build-tools;36.0.0"}
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with: {module-root: rules_flutter, repository-cache: false, cache-save: false}
+      - run: $GITHUB_WORKSPACE/rules_flutter/.github/scripts/enable_linux_sandbox.sh
+      - run: bazel run @rules_flutter//flutter:flutter -- --version
+      - name: a README in a plugin of the pub cache
+        run: |
+          set +e
+          export JAVA_HOME=$JAVA_HOME_21_X64
+          d=$(dirname "$(dirname "$(find -L ~/.cache $RUNNER_TEMP /home/runner/.bazel -path '*/bin/flutter' -type f 2>/dev/null | head -1)")")
+          pin() { bazel run //:android_pin > /tmp/out 2>&1; echo "pin exit $?"; grep -E "^rdf:|^> rdf:|android_pin: wrote" /tmp/out | cut -c1-500; }
+          b() { echo "=== $1"; shift; bazel build "$@" > /tmp/out 2>&1; echo "exit $?"; grep -E "stale|^  - |ERROR|Error in|files added|\(removed" /tmp/out | sort -u | cut -c1-500 | head -12; }
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts
+          $d/bin/flutter pub add imin_printer:0.7.5 2>&1 | tail -1; sed -i '0,/"@deps\/\/:cupertino_icons",/s//"@deps\/\/:cupertino_icons", "@deps\/\/:imin_printer",/' BUILD.bazel
+          echo "=== the plugin as published"; pin
+          sed -i 's/^flutter_android_pin(name = "android_pin")/flutter_android_pin(name = "android_pin", gradle_fallback = [":imin_printer"])/' BUILD.bazel; grep -n "gradle_fallback" BUILD.bazel
+          show() { bazel build //:android_apk > /tmp/out 2>&1; echo "exit $?"; grep -vE "^INFO|^Analyzing|^Loading|^\[|Inherited|currently" /tmp/out | cut -c1-700 | head -${1:-60}; }
+          echo "=== control: fallback, the plugin as published"; pin; show
+          P=$(find ~/.pub-cache -maxdepth 4 -name "imin_printer-0.7.5" -type d | head -1); echo "plugin found: $([ -n "$P" ] && echo yes)"; chmod -R u+w $P; grep -n "files(" $P/android/build.gradle
+          sed -i "s/files(.*\.jar['\"])/fileTree(dir: 'libs')/" $P/android/build.gradle; grep -n "fileTree" $P/android/build.gradle; echo text > $P/android/libs/README.md
+          echo "=== fallback, the plugin with a README"; pin; show
+          f=$(bazel cquery --output=files //:android_apk 2>/dev/null | grep "\.apk$" | head -1); unzip -o -q $f 'classes*.dex' -d /tmp/dex; grep -lc "Lcom/imin/" /tmp/dex/*.dex | wc -l
+          true

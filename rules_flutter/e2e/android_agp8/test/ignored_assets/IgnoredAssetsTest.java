@@ -9,12 +9,13 @@ import java.util.zip.ZipFile;
  * `flutter build` (Gradle) puts into them from the same project.
  */
 public final class IgnoredAssetsTest {
-  // `.DS_Store`, `.env`, `notes.txt~` and `_drafts/a.txt` are in the app and in its library `notes`.
+  // `.DS_Store`, `.env`, `notes.txt~` and `_drafts/a.txt` are in the app and in its library `notes`;
+  // `scanner/sizes.txt` is from `scanner.aar`.
   private static final List<String> DEBUG =
-      List.of("native.model", "native.plain", "native.supermodel", "native.weights", "notes/kept.txt");
+      List.of("native.model", "native.plain", "native.supermodel", "native.weights", "notes/kept.txt", "scanner/sizes.txt");
   // The app's own patterns let two of them in. The library's files met the default patterns before.
   private static final List<String> RELEASE =
-      List.of(".env", "_drafts/a.txt", "native.model", "native.plain", "native.supermodel", "notes/kept.txt");
+      List.of(".env", "_drafts/a.txt", "native.model", "native.plain", "native.supermodel", "notes/kept.txt", "scanner/sizes.txt");
   // Flutter's assets are never filtered: apps read a `.env` of the pubspec at run time.
   private static final List<String> FLUTTER = List.of(".env", "_x/a.txt");
 
