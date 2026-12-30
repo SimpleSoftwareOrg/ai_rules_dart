@@ -15330,6 +15330,15 @@ String userGreeting() => coreGreeting();
       );
       // Identical excluded source passes silently.
       _write(srcFiles.last, "const coreText = 'main';\n");
+      // Missing excluded source digest must still be treated as different even
+      // when both files on disk match (no disk fallback in worker mode).
+      final ({int exitCode, String output}) stSrcMissingEqualDisk = await worker
+          .request(stArgs, inputs: stExtraDeclared([srcFiles.first]));
+      expect(stSrcMissingEqualDisk.exitCode, isNot(0));
+      expect(
+        stSrcMissingEqualDisk.output,
+        contains('two different builds of one library'),
+      );
       final ({int exitCode, String output}) stSrcSame = await worker.request(
         stArgs,
         inputs: stExtraDeclared(srcFiles),
