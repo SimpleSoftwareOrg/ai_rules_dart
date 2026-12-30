@@ -301,6 +301,11 @@ public final class ToolsTest {
       jos.putNextEntry(new ZipEntry("META-INF/data.txt"));
       jos.write("deflated-java-resource-payload-0123456789".repeat(4).getBytes(StandardCharsets.UTF_8));
       jos.closeEntry();
+      for (String name : List.of("res/x.png", "res/x.supermodel")) {
+        jos.putNextEntry(new ZipEntry(name));
+        jos.write("deflated-java-resource-payload-0123456789".repeat(4).getBytes(StandardCharsets.UTF_8));
+        jos.closeEntry();
+      }
     }
     Path packedModel = tmp.resolve("packed_model.apk");
     Apk.pack(List.of("--unsigned", "--release", "--no-compress=model", "--out", packedModel.toString(),
@@ -312,6 +317,10 @@ public final class ToolsTest {
           "Apk.pack --no-compress=model keeps assets/x.bin DEFLATED");
       check(z.getEntry("META-INF/data.txt").getMethod() == ZipEntry.DEFLATED,
           "Apk.pack --no-compress=model keeps deflated java resource DEFLATED");
+      check(z.getEntry("res/x.png").getMethod() == ZipEntry.STORED,
+          "Apk.pack stores a java resource that AGP never compresses");
+      check(z.getEntry("res/x.supermodel").getMethod() == ZipEntry.STORED,
+          "Apk.pack --no-compress=model stores java resource res/x.supermodel");
     }
     Path packedAll = tmp.resolve("packed_all.apk");
     Apk.pack(List.of("--unsigned", "--release", "--no-compress=", "--out", packedAll.toString(),

@@ -21,6 +21,13 @@ public final class PackagingTest {
     stored.put("assets/native.weights", true);
     stored.put("res/raw/raw_model.model", true);
     stored.put("res/raw/raw_plain.plain", false);
+    // Files of a jar: the same endings and those Gradle never compresses, whatever they are in the jar.
+    for (String how : new String[] {"deflated", "stored"}) {
+      for (String ending : new String[] {"png", "supermodel", "tflite", "webp", "weights"}) {
+        stored.put("pictures/" + how + "." + ending, true);
+      }
+      stored.put("pictures/" + how + ".plain", false);
+    }
     // `packaging.jniLibs.keepDebugSymbols` names the arm64 library alone; the others are stripped.
     TreeMap<String, Boolean> symbols = new TreeMap<>();
     symbols.put("lib/arm64-v8a/libflutter.so", true);

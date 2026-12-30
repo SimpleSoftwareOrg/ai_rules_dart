@@ -141,7 +141,7 @@ final class Bundle {
           z.add("root/" + spec.substring(0, eq), Files.readAllBytes(Paths.get(spec.substring(eq + 1))), Apk.DEFLATE_DEFAULT, 1);
         }
         Apk.writeJavaResources(z, open, a.all("--java-res"), new Apk.Patterns(a.all("--exclude")), new Apk.Patterns(a.all("--pick-first")),
-            new Apk.Patterns(a.all("--merge")), Apk.DEFLATE_DEFAULT, "root/");
+            new Apk.Patterns(a.all("--merge")), Apk.DEFLATE_DEFAULT, name -> false, "root/");
       }
 
       // AGP's PackageBundleTask: a split dimension is named only to switch it off; native libraries

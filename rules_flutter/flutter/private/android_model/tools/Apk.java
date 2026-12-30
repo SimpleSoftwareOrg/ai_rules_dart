@@ -42,6 +42,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
 
@@ -487,9 +488,10 @@ final class Apk {
 
   /**
    * Java resources: everything in the runtime jars that is not a class, under the app's
-   * `packaging { resources { excludes, pickFirsts, merges } }`, in classpath order.
+   * `packaging { resources { excludes, pickFirsts, merges } }`, in classpath order. An entry whose
+   * name `stored` accepts is not compressed, whatever it is in its jar.
    */
-  static void writeJavaResources(ZipWriter z, List<ZipArchive.ZipIn> open, List<String> jars, Patterns excludes, Patterns pickFirsts, Patterns merges, int level, String prefix) throws IOException {
+  static void writeJavaResources(ZipWriter z, List<ZipArchive.ZipIn> open, List<String> jars, Patterns excludes, Patterns pickFirsts, Patterns merges, int level, Predicate<String> stored, String prefix) throws IOException {
     Map<String, JavaResource> resources = new LinkedHashMap<>();
     for (String jar : jars) {
       ZipArchive.ZipIn in = new ZipArchive.ZipIn(Paths.get(jar));
@@ -523,15 +525,16 @@ final class Apk {
       JavaResource v = r.getValue();
       String name = prefix + r.getKey();
       if (z.has(name)) continue;
+      int how = stored.test(name) ? STORE : level;
       if (v.merged != null) {
         ByteArrayOutputStream all = new ByteArrayOutputStream();
         for (byte[] part : v.merged) {
           if (all.size() > 0 && all.toByteArray()[all.size() - 1] != '\n') all.write('\n');
           all.write(part);
         }
-        z.add(name, all.toByteArray(), level, 4);
-      } else if ((v.entry.method == 0 && v.entry.usize > 0) || (v.entry.method != 0 && level == STORE)) {
-        z.add(name, v.zip.content(v.entry), level, 4);
+        z.add(name, all.toByteArray(), how, 4);
+      } else if ((v.entry.method == 0 && v.entry.usize > 0) || (v.entry.method != 0 && how == STORE)) {
+        z.add(name, v.zip.content(v.entry), how, 4);
       } else {
         z.copy(v.zip, v.entry, name, 4);
       }
@@ -557,7 +560,7 @@ final class Apk {
   static void mergeJavaResources(Path out, List<String> jars, List<String> excludes, List<String> pickFirsts, List<String> merges, int level) throws IOException {
     List<ZipArchive.ZipIn> open = new ArrayList<>();
     try (ZipWriter z = new ZipWriter(out)) {
-      writeJavaResources(z, open, jars, new Patterns(excludes), new Patterns(pickFirsts), new Patterns(merges), level, "");
+      writeJavaResources(z, open, jars, new Patterns(excludes), new Patterns(pickFirsts), new Patterns(merges), level, name -> false, "");
     } finally {
       for (ZipArchive.ZipIn in : open) in.close();
     }
@@ -741,7 +744,7 @@ final class Apk {
             if (!e.name.endsWith("/") && !z.has(e.name)) z.copy(in, e, e.name, 4);
           }
         }
-        writeJavaResources(z, open, a.all("--java-res"), excludes, pickFirsts, merges, storeAll ? STORE : level, "");
+        writeJavaResources(z, open, a.all("--java-res"), excludes, pickFirsts, merges, level, name -> storeAll || NoCompress.stored(name, noCompress), "");
       }
     } finally {
       for (ZipArchive.ZipIn in : open) in.close();
