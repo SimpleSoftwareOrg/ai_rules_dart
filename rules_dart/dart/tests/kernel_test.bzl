@@ -1022,6 +1022,19 @@ def _worker_execution_requirements_test_impl(ctx):
     )
     _assert_remote_executable_reqs(env, runs[0], "DartKernel")
     _assert_remote_executable_reqs(env, runs[1], "DartKernelLink")
+
+    # The part's output is a relative link: between two output folders it dangles where path mapping names both alike.
+    rooted = lambda name, root: struct(basename = name, path = root + "/" + name, short_path = name, root = struct(path = root), is_directory = False)
+    for part_root, mapped in [("bazel-out/k8-fastbuild/bin", True), ("bazel-out/k8-opt/bin", False)]:
+        kernel_link_action(
+            ctx = fake_ctx,
+            dep_kmods = depset(),
+            entry = kmod,
+            output = rooted("t.dill", "bazel-out/k8-fastbuild/bin"),
+            part = struct(dill = rooted("lib.part.dill", part_root), keys = rooted("lib.part.keys", part_root), src_count = 64),
+            part_output = rooted("t.part", "bazel-out/k8-fastbuild/bin"),
+        )
+        asserts.equals(env, mapped, "supports-path-mapping" in runs[-1]["execution_requirements"], "path mapping with a part in " + part_root)
     return unittest.end(env)
 
 def _outline_publish_execution_requirements_test_impl(ctx):
