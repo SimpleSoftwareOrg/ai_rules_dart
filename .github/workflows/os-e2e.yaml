@@ -1,0 +1,214 @@
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+name: perf-lab e2e of some folders
+permissions: {contents: read}
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    defaults: {run: {working-directory: rules_flutter, shell: bash}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: {persist-credentials: false}
+      - {if: "runner.os == 'Linux'", run: .github/scripts/enable_linux_sandbox.sh}
+      - {if: "runner.os != 'Windows'", uses: ./rules_flutter/.github/actions/android-ndk}
+      - run: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          
+          export JAVA_HOME="${JAVA_HOME_21_X64:-${JAVA_HOME:-}}"
+          if [ -n "$JAVA_HOME" ]; then
+            export PATH="$JAVA_HOME/bin:$PATH"
+          fi
+          
+          echo "=== env check ==="
+          echo "pwd: $(pwd)"
+          which bazel || echo "NO BAZEL"
+          which java || echo "NO JAVA"
+          echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          echo "JAVA_HOME=${JAVA_HOME:-}"
+          
+          ROOT="$(pwd)"
+          if [ -d "$ROOT/e2e/android_agp8" ]; then
+            RF_DIR="$ROOT"
+            E2E_REL="e2e/android_agp8"
+          elif [ -d "$ROOT/rules_flutter/e2e/android_agp8" ]; then
+            RF_DIR="$ROOT/rules_flutter"
+            E2E_REL="rules_flutter/e2e/android_agp8"
+          else
+            echo "cannot find e2e/android_agp8 under $ROOT"
+            exit 1
+          fi
+          APP="$RF_DIR/e2e/android_agp8"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" 2>&1 || true
+          cd "$APP"
+          
+          bazel run @rules_flutter//flutter:flutter -- --version
+          
+          FLUTTER_BIN="$(find -L "$HOME/.cache" "${RUNNER_TEMP:-/tmp}" "$HOME/.bazel" -path '*/bin/flutter' -type f 2>/dev/null | head -1 || true)"
+          if [ -z "$FLUTTER_BIN" ]; then
+            FLUTTER_BIN="$(which flutter || true)"
+          fi
+          echo "FLUTTER_BIN=$FLUTTER_BIN"
+          [ -n "$FLUTTER_BIN" ] || { echo "flutter binary not found"; exit 1; }
+          FLUTTER_DIR="$(dirname "$(dirname "$FLUTTER_BIN")")"
+          
+          TMPD="$(mktemp -d)"
+          trap 'rm -rf "$TMPD"' EXIT
+          
+          cat > "$TMPD/jar.py" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1], 'w') as z:
+              z.writestr(zipfile.ZipInfo('made/' + sys.argv[2] + '.txt'), sys.argv[3])
+          PY
+          mkjar() { mkdir -p "$(dirname "$1")"; python3 "$TMPD/jar.py" "$1" "$2" "$3"; }
+          
+          pin() {
+            local rc=0
+            bazel run //:android_pin > "$TMPD/out" 2>&1 || rc=$?
+            echo "pin exit $rc"
+            grep -E "^rdf:|^> rdf:|android_pin: wrote|android_pin: unchanged" "$TMPD/out" || true
+            if [ "$rc" -ne 0 ]; then
+              grep -E "GradleException|neither a \.jar|rdf:" "$TMPD/out" | head -10 || true
+            fi
+            return "$rc"
+          }
+          
+          echo
+          echo "=== PART 1: warnings under -q and README in fileTree (kts & groovy) ==="
+          set +e
+          A=android/app
+          cp "$A/build.gradle.kts" "$TMPD/app.gradle.kts"
+          cp android/notes/build.gradle.kts "$TMPD/notes.gradle.kts"
+          cp android_model.json "$TMPD/android_model.json"
+          cp BUILD.bazel "$TMPD/BUILD.bazel"
+          
+          # 1a: jar in a build/ folder inside fileTree + README in kts & groovy fileTree
+          mkjar "$A/more/a.jar" a one
+          mkjar "$A/more/deep/b.jar" b one
+          mkjar "$A/more/build/c.jar" c one
+          echo text > "$A/more/README.md"
+          mkjar android/notes/more/n.jar n one
+          echo text > android/notes/more/README.md
+          printf '\ndependencies { implementation(fileTree("more")) }\n' >> "$A/build.gradle.kts"
+          rm android/notes/build.gradle.kts
+          cat > android/notes/build.gradle <<'GR'
+          plugins { id "com.android.library" }
+          android { namespace "dev.rdf.notes"; compileSdk 36; defaultConfig { minSdk 24 } }
+          dependencies {
+            implementation fileTree(dir: "libs", include: ["*.jar"])
+            implementation fileTree(dir: "more")
+          }
+          GR
+          
+          echo "--- pin with README and build/c.jar ---"
+          pin
+          PIN_RC=$?
+          bazel build //:android_apk > "$TMPD/build_refused" 2>&1
+          BUILD_RC=$?
+          echo "refused build exit $BUILD_RC"
+          grep -E "ERROR|neither a \.jar|fileTree|rdf:" "$TMPD/build_refused" | sort -u | cut -c1-500 | head -20
+          
+          KTS_LINE="$(grep -o 'fileTree("more") {[^}]*}' "$TMPD/build_refused" | head -1 || true)"
+          GRV_LINE="$(grep -o "fileTree(dir: 'more'[^]]*\])" "$TMPD/build_refused" | head -1 || true)"
+          echo "extracted kts: $KTS_LINE"
+          echo "extracted groovy: $GRV_LINE"
+          
+          if [ -n "$KTS_LINE" ] && [ -n "$GRV_LINE" ]; then
+            sed -i '$d' "$A/build.gradle.kts"
+            echo "dependencies { implementation($KTS_LINE) }" >> "$A/build.gradle.kts"
+            python3 - "$GRV_LINE" <<'PY'
+          import sys
+          p = 'android/notes/build.gradle'
+          s = open(p).read()
+          a = 'fileTree(dir: "more")'
+          assert a in s
+          open(p, 'w').write(s.replace(a, sys.argv[1]))
+          PY
+            echo "--- pin after applying suggested lines ---"
+            pin
+            echo "--- build after applying suggested lines ---"
+            bazel build //:android_apk > "$TMPD/build_ok" 2>&1
+            echo "ok build exit $?"
+            APK="$(bazel cquery --output=files //:android_apk 2>/dev/null | grep '\.apk$' | head -1 || true)"
+            if [ -n "$APK" ]; then
+              echo "made entries in APK: $(unzip -l "$APK" | grep -o 'made/[^ ]*' | sort | tr '\n' ' ')"
+            fi
+          fi
+          
+          # 1b: non-http repository warning under -q
+          REPO_OUTSIDE="$TMPD/outside_repo"
+          mkdir -p "$REPO_OUTSIDE"
+          printf '\nrepositories { maven { url = uri("%s") } }\n' "$REPO_OUTSIDE" >> "$A/build.gradle.kts"
+          echo "--- pin with non-http repository ---"
+          pin
+          set -e
+          
+          echo
+          echo "=== PART 2: README in a pub plugin (imin_printer:0.7.5) with gradle_fallback ==="
+          cd "$ROOT"
+          git checkout -q -- "$E2E_REL"
+          git clean -fdq "$E2E_REL"
+          cd "$APP"
+          
+          set +e
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts
+          "$FLUTTER_DIR/bin/flutter" pub add imin_printer:0.7.5 > "$TMPD/pubadd" 2>&1
+          echo "flutter pub add exit $?"
+          tail -5 "$TMPD/pubadd"
+          sed -i '0,/"@deps\/\/:cupertino_icons",/s//"@deps\/\/:cupertino_icons", "@deps\/\/:imin_printer",/' BUILD.bazel
+          
+          echo "--- 2a: plugin as published, no fallback ---"
+          pin
+          
+          PUB_CACHE_DIR="${PUB_CACHE:-$HOME/.pub-cache}"
+          P="$(find "$PUB_CACHE_DIR" -maxdepth 4 -name 'imin_printer-0.7.5' -type d | head -1 || true)"
+          echo "plugin dir found: $([ -n "$P" ] && echo yes || echo no)"
+          if [ -n "$P" ]; then
+            chmod -R u+w "$P"
+            grep -n "files(" "$P/android/build.gradle" || true
+            sed -i "s/files(.*\.jar['\"])/fileTree(dir: 'libs')/" "$P/android/build.gradle"
+            grep -n "fileTree" "$P/android/build.gradle" || true
+            echo text > "$P/android/libs/README.md"
+          fi
+          
+          echo "--- 2b: plugin with README, no fallback (pin and build error) ---"
+          pin
+          bazel build //:android_apk > "$TMPD/pub_refused" 2>&1
+          echo "pub refused build exit $?"
+          grep -E "ERROR|neither a \.jar|gradle_fallback|rdf:" "$TMPD/pub_refused" | sort -u | cut -c1-500 | head -20
+          
+          echo "--- 2c: add gradle_fallback = [\":imin_printer\"] and pin ---"
+          sed -i 's/^flutter_android_pin(name = "android_pin")/flutter_android_pin(name = "android_pin", gradle_fallback = [":imin_printer"])/' BUILD.bazel
+          grep -n "gradle_fallback" BUILD.bazel
+          pin
+          
+          echo "--- 2d: stock Gradle online build first to populate Gradle cache ---"
+          (cd android && ./gradlew --no-daemon :app:assembleDebug > "$TMPD/stock_gradle" 2>&1)
+          STOCK_RC=$?
+          echo "stock Gradle exit $STOCK_RC"
+          if [ "$STOCK_RC" -ne 0 ]; then
+            tail -40 "$TMPD/stock_gradle"
+          fi
+          
+          echo "--- 2e: fallback build via Bazel (offline Gradle) ---"
+          bazel build --action_env=JAVA_HOME --action_env=ANDROID_HOME --action_env=HOME --action_env=PATH //:android_apk > "$TMPD/fb_build" 2>&1
+          FB_RC=$?
+          echo "fallback build exit $FB_RC"
+          grep -vE "^INFO|^Analyzing|^Loading|^\[|Inherited|currently" "$TMPD/fb_build" | cut -c1-700 | head -60
+          
+          if [ "$FB_RC" -eq 0 ]; then
+            APK="$(bazel cquery --action_env=JAVA_HOME --action_env=ANDROID_HOME --action_env=HOME --action_env=PATH --output=files //:android_apk 2>/dev/null | grep '\.apk$' | head -1 || true)"
+            if [ -n "$APK" ]; then
+              mkdir -p "$TMPD/dex"
+              unzip -o -q "$APK" 'classes*.dex' -d "$TMPD/dex"
+              echo "dex files with Lcom/imin/: $(grep -l 'Lcom/imin/' "$TMPD/dex"/*.dex 2>/dev/null | wc -l || true)"
+              echo "total matches of Lcom/imin/: $(grep -c 'Lcom/imin/' "$TMPD/dex"/*.dex 2>/dev/null | paste -sd+ | bc || true)"
+            fi
+          fi
+          
+          # Clean up working tree changes made during the script
+          cd "$ROOT"
+          git checkout -q -- "$E2E_REL"
+          git clean -fdq "$E2E_REL"
+          echo "=== DONE ==="
