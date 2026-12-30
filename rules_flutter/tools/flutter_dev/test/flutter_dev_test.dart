@@ -513,7 +513,7 @@ esac
   });
 
   group("the app's defines", () {
-    Future<String> flutterLine(List<String> args) async {
+    Future<String> flutterLine(List<String> args, {StringSink? err}) async {
       if (File(_log).existsSync()) File(_log).deleteSync();
       await flutterDev(
         <String>[...args, '--bazel-target=//:app', '--bazel-no-restart'],
@@ -521,6 +521,7 @@ esac
         environment: env(),
         input: Stream<List<int>>.value(utf8.encode('{}\n')),
         output: File('${tmp.path}/stdout').openWrite(),
+        error: err,
       );
       return log().firstWhere((String l) => l.startsWith('flutter '));
     }
@@ -663,9 +664,16 @@ esac
           ),
         ),
       );
+      final err = StringBuffer();
       expect(
-        await flutterLine(<String>['attach', '--machine']),
+        await flutterLine(<String>['attach', '--machine'], err: err),
         endsWith('$_appDefines --machine'),
+      );
+      expect(
+        "and not the target's, 7.8.9+42: stock `flutter attach`".allMatches(
+          err.toString(),
+        ),
+        hasLength(1),
       );
     });
 
@@ -2335,6 +2343,10 @@ esac
     }) {
       _write('$ws/lib/web_main.dart', 'void main() {}\n');
       _write(
+        '$execRoot/$top/web.version.json',
+        '{"build_name":"7.8.9","build_number":"42"}',
+      );
+      _write(
         '$execRoot/$top/web.flutter_stock_dev.json',
         jsonEncode(<String, Object?>{
           'debug': true,
@@ -2348,6 +2360,7 @@ esac
           'trackWidgetCreation': null,
           'defines': <String>['WEB_ENV=dev'],
           'definesFile': null,
+          'versionFile': '$top/web.version.json',
           'web': true,
           'webDefines': webDefines,
           'baseHref': baseHref,
@@ -2428,6 +2441,8 @@ esac
           'flutter run --no-pub --target lib/web_main.dart '
           '--base-href=/myapp/ '
           '--dart-define=WEB_ENV=dev '
+          '--extra-front-end-options=-DFLUTTER_BUILD_NAME=7.8.9 '
+          '--extra-front-end-options=-DFLUTTER_BUILD_NUMBER=42 '
           '--web-define=API_URL=https://web.api '
           '--web-define=TITLE=Web App '
           '--machine -d $device',
@@ -2443,6 +2458,37 @@ esac
         expect(names, contains('cupertino_icons'));
       }
     });
+
+    test(
+      "in release mode a line says that the pubspec's version stays",
+      () async {
+        writeWebTarget();
+        final err = StringBuffer();
+        await flutterDev(
+          <String>[
+            'run',
+            '--machine',
+            '--release',
+            '--bazel-target=//:web',
+            '-d',
+            'chrome',
+          ],
+          self: '${tmp.path}/flutter_dev',
+          environment: env(),
+          input: Stream<List<int>>.value(utf8.encode('{}\n')),
+          output: File('${tmp.path}/stdout').openWrite(),
+          error: err,
+        );
+        expect(
+          err.toString(),
+          contains("and not the target's, 7.8.9+42: the stock tool has no"),
+        );
+        expect(
+          log().firstWhere((String l) => l.startsWith('flutter ')),
+          isNot(contains('--extra-front-end-options')),
+        );
+      },
+    );
 
     test('omits --base-href when unset and lets user --web-define and --base-href win', () async {
       writeWebTarget(baseHref: null);
@@ -2466,6 +2512,8 @@ esac
         log().firstWhere((String l) => l.startsWith('flutter ')),
         'flutter run --no-pub --target lib/web_main.dart '
         '--dart-define=WEB_ENV=dev '
+        '--extra-front-end-options=-DFLUTTER_BUILD_NAME=7.8.9 '
+        '--extra-front-end-options=-DFLUTTER_BUILD_NUMBER=42 '
         '--web-define=API_URL=https://web.api '
         '--machine -d chrome --web-define=TITLE=Custom --base-href=/override/',
       );

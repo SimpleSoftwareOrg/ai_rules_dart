@@ -906,6 +906,7 @@
 @rules_flutter//flutter:providers.bzl FlutterSdkInfo provider
 @rules_flutter//flutter:providers.bzl FlutterWebInfo field is_debug
 @rules_flutter//flutter:providers.bzl FlutterWebInfo field package_config
+@rules_flutter//flutter:providers.bzl FlutterWebInfo field version_file
 @rules_flutter//flutter:providers.bzl FlutterWebInfo provider
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field hdrs
 @rules_flutter//flutter:providers.bzl FlutterWindowsPluginInfo field include_dirs

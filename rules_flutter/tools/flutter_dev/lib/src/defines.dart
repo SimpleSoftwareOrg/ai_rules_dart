@@ -193,6 +193,35 @@ List<String> appVersionArgs(String versionFile, StringSink err) {
   return args;
 }
 
+/// Tells [err] when the version in [versionFile] is not the [pubspec]'s and the stock tool cannot get
+/// it: `flutter attach` has no option for it, and dart2js and dart2wasm (a web app in profile or
+/// release mode) get the pubspec's after every option that `appVersionArgs` could give.
+void warnPubspecVersion(
+  String versionFile,
+  String pubspec,
+  StringSink err, {
+  required bool attach,
+}) {
+  final version =
+      jsonDecode(File(versionFile).readAsStringSync()) as Map<String, Object?>;
+  final Object number = version['build_number'] ?? '';
+  final app = '${version['build_name'] ?? ''}${number == '' ? '' : '+$number'}';
+  final String stock =
+      RegExp(
+        r'''^version:[ \t]*["']?([^\s"'#]+)''',
+        multiLine: true,
+      ).firstMatch(pubspec)?.group(1) ??
+      'none';
+  if (app.isEmpty || app == stock) return;
+  err.writeln(
+    attach
+        ? "flutter_dev: after a hot reload or restart the app can show the pubspec's version, "
+              "$stock, and not the target's, $app: stock `flutter attach` has no option for it."
+        : "flutter_dev: the web app shows the pubspec's version, $stock, and not the target's, $app: "
+              'the stock tool has no option for it in profile and release mode.',
+  );
+}
+
 /// The `--web-define`s that give the stock tool, run with [given], the web bundle's [webDefines]:
 /// one per key, sorted, except the keys [given] already defines, which win.
 List<String> appWebDefineArgs(

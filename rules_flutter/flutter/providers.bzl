@@ -443,6 +443,7 @@ FlutterWebInfo = provider(
     fields = {
         "is_debug": "bool: True if built in debug mode.",
         "package_config": "File: The package_config.json for the web bundle's own and dependency packages.",
+        "version_file": "File: The app's version, as `FlutterApplicationInfo.version_file` has it. `flutter_dev` reads it, to pass the version to the stock tool.",
     },
 )
 

@@ -173,6 +173,7 @@ def _web_bundle_impl(ctx):
             "_stock_dev_web.flutter_stock_dev.json",
             "_stock_dev_web.flutter_stock_dev_pub_packages.jsonl",
             "_stock_dev_web.package_config.json",
+            "_stock_dev_web.version.json",
         ],
         _basenames(target, "flutter_stock_dev"),
     )
@@ -184,7 +185,6 @@ def _web_bundle_impl(ctx):
     )
     record = target[FlutterStockDevInfo].record
     asserts.true(env, record["web"])
-    asserts.equals(env, None, record["versionFile"])
     asserts.true(env, record["debug"])
     asserts.equals(env, None, record["kernel"])
     asserts.equals(env, None, record["trackWidgetCreation"])
@@ -208,6 +208,7 @@ def _web_bundle_impl(ctx):
         files["_stock_dev_web.package_config.json"],
         record["packageConfig"],
     )
+    asserts.equals(env, files["_stock_dev_web.version.json"], record["versionFile"])
     return analysistest.end(env)
 
 _web_bundle_test = analysistest.make(_web_bundle_impl, config_settings = _DBG)
