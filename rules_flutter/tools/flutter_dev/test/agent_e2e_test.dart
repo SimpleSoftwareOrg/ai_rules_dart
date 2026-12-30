@@ -49,7 +49,7 @@ class MyHomePage {
 ''');
 }
 
-class _DefaultOverrides extends IOOverrides {}
+final class _DefaultOverrides extends IOOverrides {}
 
 /// `/proc` with [entries], whose first [failures] listings throw, as when a process ends meanwhile.
 class _Proc implements Directory {
