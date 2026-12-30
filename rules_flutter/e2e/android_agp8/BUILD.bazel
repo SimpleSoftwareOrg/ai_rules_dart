@@ -38,6 +38,8 @@ flutter_application(
     name = "app",
     package_name = "android_agp8",
     main = "lib/main.dart",
+    pubspec = "pubspec.yaml",
+    pubspec_srcs = glob(["assets/**"]),
     deps = [":lib"],
 )
 
@@ -72,6 +74,8 @@ flutter_android_app(
 flutter_android_apk_test(
     name = "android_test",
     app = "android",
+    # `localeFilters` is `en` and `de`: the texts in French, Brazilian and British are left out.
+    badging = ["locales: '--_--' 'de'"],
     # The plugin of a dev dependency is in the debug app, as in a stock one.
     classes = [
         "Ldev/flutter/plugins/integration_test/IntegrationTestPlugin;",
@@ -84,6 +88,17 @@ flutter_android_apk_test(
     ],
     version_code = 1,
     version_name = "1.0.0",
+)
+
+# The packaging settings of `android/app/build.gradle.kts` give the APK stock Gradle makes.
+java_test(
+    name = "packaging_test",
+    size = "small",
+    srcs = ["test/packaging/PackagingTest.java"],
+    args = ["$(rootpath :android_apk)"],
+    data = [":android_apk"],
+    main_class = "PackagingTest",
+    use_testrunner = False,
 )
 
 # R8 ran: the entry point keeps its name and the rest of the embedding is renamed or removed. The

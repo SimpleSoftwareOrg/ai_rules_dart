@@ -26,6 +26,7 @@ public final class NoCompressTest {
     expect("kernel_blob.bin", true);
     expect("assets/flutter_assets/assets/photo.PNG", true);
     expect("assets/flutter_assets/assets/model.tflite", true);
+    expect("assets/flutter_assets/assets/photo.webp", true);
     expect("assets/flutter_assets/assets/weights.bin", false);
     expect("assets/flutter_assets/AssetManifest.bin", false);
     expect("assets/flutter_assets/NOTICES.Z", false);
@@ -33,11 +34,13 @@ public final class NoCompressTest {
     expect("assets/flutter_assets/fonts/MaterialIcons-Regular.otf", false);
     expect("assets/dir.png/readme", false);
 
-    // User's `androidResources.noCompress`: with and without leading dot, case-insensitive, multi-dot.
+    // User's `androidResources.noCompress`: the plain ending of the name, in any case.
     List<String> noDot = List.of("model");
     expectExtra("assets/x.model", noDot, true);
     expectExtra("assets/flutter_assets/X.MODEL", noDot, true);
-    expectExtra("assets/xmodel", noDot, false);
+    expectExtra("assets/x.supermodel", noDot, true);
+    expectExtra("assets/xmodel", noDot, true);
+    expectExtra("assets/model.x", noDot, false);
     expectExtra("assets/dir.model/readme", noDot, false);
     expectExtra("assets/x.bin", noDot, false);
 
@@ -45,6 +48,7 @@ public final class NoCompressTest {
     expectExtra("assets/x.model", withDot, true);
     expectExtra("assets/bundle.TAR.GZ", withDot, true);
     expectExtra("assets/model", withDot, false);
+    expectExtra("assets/x.supermodel", withDot, false);
     expectExtra("assets/dir.model/readme", withDot, false);
 
     // Path pattern inside assets.

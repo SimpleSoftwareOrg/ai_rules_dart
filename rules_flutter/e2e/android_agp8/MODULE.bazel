@@ -4,9 +4,11 @@ The lowest versions stock Flutter 3.47 accepts (`DependencyVersionChecker.kt` of
 the app many existing projects still are, since `flutter upgrade` changes none of these versions. The
 project is what stock 3.47.7 made (`flutter create --org dev.rdf --platforms=android` and the
 `integration_test` dev dependency), locked by its `pub get`, with three version strings changed: the
-plugin and Kotlin in `android/settings.gradle.kts`, Gradle in the wrapper. No other file changes for
-plugin 8: the Flutter Gradle plugin applies Kotlin itself below plugin 9. `android_model.json` is the
-pin `bazel run //:android_pin` wrote with stock 3.47.7.
+plugin and Kotlin in `android/settings.gradle.kts`, Gradle in the wrapper. `android/app/build.gradle.kts`
+got packaging settings (`noCompress`, `localeFilters`, `keepDebugSymbols`) and the app the files they
+act on; `//:packaging_test` compares the APK with stock's. No other file changes for plugin 8: the
+Flutter Gradle plugin applies Kotlin itself below plugin 9. `android_model.json` is the pin
+`bazel run //:android_pin` wrote with stock 3.47.7.
 
 The build tools are compiled, in the pin's repository, against plugin 8.11.1's libraries (R8 8.11.18,
 manifest merger 31.11.1, bundletool 1.18.1), which lack what plugin 9's have; `//:tools_test` runs the

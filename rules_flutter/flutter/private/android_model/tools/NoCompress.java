@@ -12,7 +12,8 @@ final class NoCompress {
   // Extensions the Android packager never compresses (aapt's list), used for assets.
   static final Set<String> EXTENSIONS = Set.of(
       "jpg", "jpeg", "png", "gif", "opus", "wav", "mp2", "mp3", "ogg", "aac", "mpg", "mpeg", "mid", "midi", "smf", "jet",
-      "rtttl", "imy", "xmf", "mp4", "m4a", "m4v", "3gp", "3gpp", "3g2", "3gpp2", "amr", "awb", "wma", "wmv", "webm", "mkv", "tflite");
+      "rtttl", "imy", "xmf", "mp4", "m4a", "m4v", "3gp", "3gpp", "3g2", "3gpp2", "amr", "awb", "wma", "wmv", "webm", "webp",
+      "mkv", "tflite");
 
   // The kernel of a debug build, `flutter_assets/kernel_blob.bin`: the whole program, hundreds of
   // megabytes in a large app. AGP deflates it like any asset (its list has no `bin`), but it is only
@@ -42,21 +43,11 @@ final class NoCompress {
     if (base.equals(KERNEL)) return true;
     int dot = base.lastIndexOf('.');
     if (dot >= 0 && EXTENSIONS.contains(base.substring(dot + 1).toLowerCase(Locale.ROOT))) return true;
-    if (extra == null || extra.isEmpty()) return false;
+    if (extra == null) return false;
+    // AGP matches the plain ending of the name: `model` stores `x.supermodel` too, `.model` does not.
     String lowerName = name.toLowerCase(Locale.ROOT);
-    String lowerBase = base.toLowerCase(Locale.ROOT);
-    for (String raw : extra) {
-      if (raw == null) continue;
-      if (raw.isEmpty()) return true;
-      String pat = raw.toLowerCase(Locale.ROOT);
-      if (pat.indexOf('/') >= 0) {
-        String rel = pat.startsWith("/") ? pat.substring(1) : pat;
-        if (lowerName.equals(rel) || lowerName.endsWith("/" + rel)) return true;
-      } else if (pat.startsWith(".")) {
-        if (lowerBase.endsWith(pat)) return true;
-      } else if (lowerBase.endsWith("." + pat) || lowerBase.equals(pat)) {
-        return true;
-      }
+    for (String ending : extra) {
+      if (ending != null && lowerName.endsWith(ending.toLowerCase(Locale.ROOT))) return true;
     }
     return false;
   }
