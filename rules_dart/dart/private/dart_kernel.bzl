@@ -1239,9 +1239,12 @@ def kernel_worker_vm_flags():
 
     The VM has no old-generation heap cap here, so it grows the old generation
     as the work needs, as plain `dart` does. The young-generation cap of
-    `AOT_WORKER_VM_FLAGS` stays on analyzer workers only: on DevTools clean
-    compiles, dropping it saved 4.1 % of `DartKernel` instructions for
-    +4.8 % cgroup peak (+5.8 % worker peak).
+    `AOT_WORKER_VM_FLAGS` stays on analyzer workers only: dropping it lets
+    `DartKernel` and `DartKernelBig` use the VM's 32 MB default (at most 48 MB
+    more per worker at peak). On two `DartKernel` workers on DevTools (not
+    `DartKernelBig`, not next to analyzers), clean `DartKernel` instructions
+    dropped 4.1 % for +4.8 % cgroup peak (+5.8 % two-worker sum, +5.5 % single
+    worker).
 
     Returns:
       A list of VM flags: `AOT_WORKER_VM_FLAGS` without `--new_gen_semi_max_size=`.
