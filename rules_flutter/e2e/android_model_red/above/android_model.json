@@ -605,6 +605,9 @@
         "cp_empty": []
     },
     "generated_sources": {},
+    "jar_dirs": {
+        "android/app/libs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
     "inputs": {
         "android/app/build.gradle.kts": "e0429c5b3f1e815bfa1e2aff079df532e2a14bc3c29a552a83dda5a2e0131aeb"
     },
@@ -920,6 +923,9 @@
         "gradle": "9.3.1",
         "kotlin": "2.4.0",
         "r8": "9.1.31"
+    },
+    "workspace_jar_dirs": {
+        "shared": "06990a5f100c1c89201078da07a6af73ab04751df3f14d0bb9954bb505835e22"
     },
     "workspace_input_dirs": {
         "shared/build-logic": "bf93479188a5c54f4091772be4490dc7afd546d33810492b466728a2c7819e68"

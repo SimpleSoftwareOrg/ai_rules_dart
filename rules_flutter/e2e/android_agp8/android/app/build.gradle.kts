@@ -74,6 +74,13 @@ repositories {
 dependencies {
     // A jar that holds only files, no classes: they are Java resources of the app.
     implementation("dev.rdf:pictures:1.0")
+    // Files of the checkout: every jar of `libs/` (`payment.jar`), and an AAR with resources, a
+    // manifest, shrinker rules and a jar of its own.
+    implementation(fileTree("libs") { include("*.jar") })
+    implementation(files("libs/scanner.aar"))
+    // Two files that are the same when the pin is written: a change of either makes it stale.
+    debugImplementation(files("sdk/debug/vendor.jar"))
+    releaseImplementation(files("sdk/release/vendor.jar"))
     implementation(project(":notes"))
     implementation(project(":colors"))
 }
