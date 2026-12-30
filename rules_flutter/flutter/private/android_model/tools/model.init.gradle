@@ -554,11 +554,13 @@ def rdfFailOnUnresolved(Object conf, Object result, Collection keep) {
 }
 
 // What Gradle knows of the file dependencies (`files`, `fileTree`) of every project and an artifact
-// view does not say: the projects that name a file, the task that makes it, and the folders whose files
-// are taken by a pattern (a file added there is a new dependency).
+// view does not say: the projects that name a file, the task that makes it, the folders whose files
+// are taken by a pattern (a file added there is a new dependency), and for a file that is no library the
+// `fileTree` that would leave it out.
 def rdfFileDependencies(Object root) {
   def madeBy = [:]
   def owners = [:]
+  def patterns = [:]
   def folders = [] as TreeSet
   def trees
   trees = { c ->
@@ -573,21 +575,26 @@ def rdfFileDependencies(Object root) {
       rdfTry({ d.files.files }, []).each {
         owners.computeIfAbsent(it.absolutePath, { [] as Set }) << p.path
         if (tasks) madeBy[it.absolutePath] = tasks.collect { it.path }.sort().join(', ')
+        def tree = folders.findAll { dir -> it.absolutePath.startsWith(dir + File.separator) }.max { dir -> dir.length() }
+        if (tree == null || it.name.endsWith('.jar') || it.name.endsWith('.aar')) return
+        def dir = p.projectDir.toPath().relativize(new File(tree).toPath()).toString().replace('\\', '/') ?: '.'
+        patterns[it.absolutePath] = p.buildFile.name.endsWith('.kts') ? "fileTree(\"${dir}\") { include(\"**/*.jar\", \"**/*.aar\") }" :
+            "fileTree(dir: '${dir}', include: ['**/*.jar', '**/*.aar'])"
       }
     }
   } }
-  return [madeBy: madeBy, owners: owners, folders: folders]
+  return [madeBy: madeBy, owners: owners, patterns: patterns, folders: folders]
 }
 
 // A file dependency as an entry of a classpath: a .jar or .aar of the workspace or of a pub package is
 // recorded like a Maven artifact, with the address `ws:<path>` or `pub:<path>` and a key that names it
 // by its content. What Bazel cannot take from the checkout is written as `file:<path> (<reason>)`, which
-// the build refuses. Null for what the build has another way: a jar that only projects of
-// `gradle_fallback` name is in the AAR Gradle makes of them, and the engine's flutter.jar of the Flutter
+// the build refuses. Null for what the build has another way: a file that only projects of
+// `gradle_fallback` name (their jars are in the AAR Gradle makes of them; an .aar is not), and the engine's flutter.jar of the Flutter
 // SDK, which a plugin can name to compile without Flutter's Gradle plugin, is there as a Maven artifact.
 def rdfFileEntry(File f, Map ctx) {
   def owners = ctx.fileDependencies.owners[f.absolutePath]
-  if (owners && f.name.endsWith('.jar') && ctx.fallback.containsAll(owners)) return null
+  if (owners && f.isFile() && !f.name.endsWith('.aar') && ctx.fallback.containsAll(owners)) return null
   def r = rdfRel(f, ctx.roots)
   if (r.startsWith('flutter:bin/cache/artifacts/engine/') && f.name == 'flutter.jar') return null
   def ws = ctx.roots.ws
@@ -597,7 +604,12 @@ def rdfFileEntry(File f, Map ctx) {
   if (task != null) return refused("made by the Gradle task ${task}")
   if (!r.startsWith('ws:') && !r.startsWith('pub:')) return refused('outside the Bazel workspace')
   if (!f.isFile()) return refused(f.exists() ? 'a folder' : 'no such file')
-  if (!f.name.endsWith('.jar') && !f.name.endsWith('.aar')) return refused('neither a .jar nor an .aar')
+  if (!f.name.endsWith('.jar') && !f.name.endsWith('.aar')) {
+    // The Gradle file of a pub package is not the user's to change.
+    def pattern = ctx.fileDependencies.patterns[f.absolutePath]
+    def cure = r.startsWith('pub:') && owners ? "list ${owners.sort().join(', ')} in `gradle_fallback` of the pin target" : pattern ? "write ${pattern}" : null
+    return refused('neither a .jar nor an .aar' + (cure ? "; ${cure}" : ''))
+  }
   if (f.length() < 1024 && f.getText('UTF-8').startsWith('version https://git-lfs')) {
     throw new GradleException("rdf: ${r.replaceFirst('^ws:', '')} is a Git LFS pointer, not the file itself: run `git lfs pull` and pin again")
   }
@@ -899,7 +911,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   model.repositories = allRepositories.collect { rdfWsUrl(it[1], roots) }.unique()
   allRepositories.each { n, u ->
     if (!u.startsWith('https://') && !u.startsWith('http://') && rdfWsUrl(u, roots) == u)
-      logger.warn("rdf: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
+      println("rdf: warning: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
   }
 
   def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repositories: reposOf[app.path], variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:],

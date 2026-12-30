@@ -587,7 +587,8 @@ pin and in the build.
 
 Not built, and said by name when the app is built: a file that a Gradle task makes (check the file in, or
 list the project in `gradle_fallback`), a file outside the Bazel workspace, and a file that is neither a
-`.jar` nor an `.aar`. An artifact of a `flatDir` repository (`implementation(":scanner@aar")`) fails the pin:
+`.jar` nor an `.aar`. The last comes from a `fileTree("libs")` without a pattern beside a `README`; the
+error has the line with the pattern to write. An artifact of a `flatDir` repository (`implementation(":scanner@aar")`) fails the pin:
 write `implementation(files("libs/scanner.aar"))` instead.
 
 ## Variants and flavors
