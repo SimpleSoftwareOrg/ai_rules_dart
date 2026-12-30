@@ -2029,7 +2029,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line, build_hooks, version_all]
+        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line, build_hooks, version_all, test_libs]
     env:
       DISK_CACHE_DIR: D:/_bazel-disk
     steps:
@@ -2134,6 +2134,12 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
+      # `flutter_test` with goldens, filters and coverage, which the apps of the other legs do not use.
+      - name: Run e2e/test_libs
+        if: ${{ !cancelled() && matrix.leg == 'test_libs' }}
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/test_libs --bazel=bazel
       - name: Run e2e/version_all, e2e/windows_example
         if: ${{ !cancelled() && matrix.leg == 'version_all' }}
         shell: bash
