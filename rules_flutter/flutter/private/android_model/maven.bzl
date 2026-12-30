@@ -84,7 +84,7 @@ def maven_urls(urls):
                     out.append(mirror + url[len(central):])
     return [u for i, u in enumerate(out) if u not in out[:i]]
 
-def unavailable(coordinate, file, sha256, urls):
+def unavailable(coordinate, file, sha256, urls, netrc_note = ""):
     """The error for an artifact that no address gave, naming it, the addresses and what to do.
 
     Args:
@@ -92,10 +92,12 @@ def unavailable(coordinate, file, sha256, urls):
       file: the file name.
       sha256: the sha256 of the pin.
       urls: the addresses that were tried, in order.
+      netrc_note: optional reason the user's `.netrc` could not be read.
 
     Returns:
       The message to fail with.
     """
+    note = ("The .netrc file could not be read (%s).\n" % netrc_note) if netrc_note else ""
     return (
         "android_model: cannot fetch the Maven artifact {coordinate} ({file}, sha256 {sha256}): " +
         "none of its {n} addresses gave a file with that sha256. Bazel printed each address's " +
@@ -103,8 +105,10 @@ def unavailable(coordinate, file, sha256, urls):
         "other bytes mean a mirror that is out of date or not a mirror, and 401, 403 or on some " +
         "servers 404 mean that the server wants a login).\n" +
         "Addresses tried, in order:\n{urls}\n" +
+        note +
         "For a server that wants a login, give Bazel a credential helper or put the login into your " +
-        "~/.netrc; Bazel does not see the login Gradle has. See " +
+        ".netrc (~/.netrc, or %USERPROFILE%\\.netrc on Windows; non-localhost http needs a helper); " +
+        "Bazel does not see the login Gradle has. See " +
         "https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#private-repositories\n" +
         "Otherwise try again later, or give Bazel another address for it: a downloader config " +
         "(`--downloader_config=<file>`) with a line `rewrite repo.maven.apache.org/maven2/(.*) " +

@@ -8,7 +8,7 @@ change this rule's load closure, and no Maven artifact is fetched again for it
 
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
 load(":maven.bzl", "file_url", "local_file_differs", "unavailable")
-load(":netrc.bzl", "netrc_auth")
+load(":netrc.bzl", "netrc_auth_with_note")
 
 def _local_file(ctx):
     """The file of the checkout (or of a pub package, unpacked in the hub) the pin records."""
@@ -20,9 +20,9 @@ def _local_file(ctx):
         path = ctx.path(ctx.attr.local_file)
     return path
 
-def _unavailable(ctx):
+def _unavailable(ctx, netrc_note = ""):
     if not ctx.attr.local_file:
-        return unavailable(ctx.attr.coordinate, ctx.attr.file, ctx.attr.sha256, ctx.attr.urls)
+        return unavailable(ctx.attr.coordinate, ctx.attr.file, ctx.attr.sha256, ctx.attr.urls, netrc_note = netrc_note)
     path = _local_file(ctx)
     if not path.exists:
         problem = "does not exist"
@@ -38,6 +38,7 @@ def _maven_artifact_impl(ctx):
     f = ctx.attr.file
     urls = ctx.attr.urls
     auth = {}
+    netrc_note = ""
     if ctx.attr.local_file:
         path = _local_file(ctx)
         ctx.watch(path)
@@ -47,11 +48,11 @@ def _maven_artifact_impl(ctx):
             ctx.symlink(path, "local_file")
         urls = [file_url(str(ctx.path(".")) + "/local_file")]
     else:
-        auth = netrc_auth(ctx, urls)
+        auth, netrc_note = netrc_auth_with_note(ctx, urls)
     if f.endswith(".aar"):
         got = pinned_download_and_extract(ctx, url = urls, sha256 = ctx.attr.sha256, auth = auth, output = "aar", type = "zip", allow_fail = True)
         if not got.success:
-            fail(_unavailable(ctx))
+            fail(_unavailable(ctx, netrc_note))
         jars = (["aar/classes.jar"] if ctx.attr.aar_classes else []) + ["aar/" + j for j in ctx.attr.aar_libs]
 
         # The symbol list is optional in an AAR; the rules read it by label, so it always exists here.
@@ -67,7 +68,7 @@ exports_files(glob(["aar/*"], exclude_directories = 1))
     else:
         got = pinned_download(ctx, url = urls, sha256 = ctx.attr.sha256, auth = auth, output = "file/" + f, executable = False, allow_fail = True)
         if not got.success:
-            fail(_unavailable(ctx))
+            fail(_unavailable(ctx, netrc_note))
         extra = ""
         if ctx.attr.extract:
             ctx.extract("file/" + f, output = "x", type = "zip")

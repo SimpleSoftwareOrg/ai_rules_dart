@@ -381,6 +381,8 @@ def _used_model_artifacts_impl(ctx):
                 },
             },
             ":app": {
+                "type": "application",
+                "gradle_fallback": True,
                 "variants": {
                     "debug": {
                         "runtime": "app_rt",
