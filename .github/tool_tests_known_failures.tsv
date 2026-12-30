@@ -7,7 +7,6 @@ windows	rules_flutter//flutter/private/android_model/testing:crashlytics_upload_
 windows	rules_flutter//flutter/private/android_model/testing:pin_check_test	1/1	expects a line to end in \n where Windows ends it in \r\n
 windows	rules_flutter//flutter/private/tools:bazel_test_protocol_test	3/66	expects /r/... for a path without a drive
 windows	rules_flutter//flutter/private/tools:flutter_cli_test	1/11	its made-up SDK has no flutter.bat
-windows	rules_flutter//flutter/private/tools:flutter_integration_test_runner_test	1/32	makes its folder in /tmp
 windows	rules_flutter//flutter/private/tools:flutter_test_coverage_test	3/29	expects / and \ in other places of a path
 windows	rules_flutter//flutter/private/tools:flutter_test_runner_test	4/105	expects SF:/pkg/a.dart for a path without a drive
 windows	rules_flutter//flutter/private/tools:kernel_define_flagfiles_test	1/11	its stand-in compiler writes file:// before a path with \

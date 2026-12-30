@@ -53,8 +53,9 @@ as written, and the `package:` URI to use.
   library that a transition builds with `-c opt`, while `//modes:print_near` left
   an older outline of the same library in the folder of the build's mode.
   `//modes:print_both` reaches one library in both modes and builds, as the two
-  are equal; `//modes:print_two` reaches two that differ, which is an error. Two
-  steps run with `--experimental_output_paths=strip`.
+  are equal; `//modes:print_two` reaches two that differ, which is an error.
+  `//modes:print_body` reaches two that differ only in their code, which is a
+  warning. Two steps run with `--experimental_output_paths=strip`.
 
 ## Assertions (mirrored in `expected-failure` in `.github/workflows/ci.yaml`)
 

@@ -17,6 +17,7 @@ target, as Xcode does with Flutter's generated build settings.
 
 load("@rules_apple//apple:providers.bzl", "AppleBundleVersionInfo", "apple_provider")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
+load("//flutter/private:macos_one_cpu.bzl", "MACOS_ONE_CPU_ATTR")
 
 visibility(["//flutter/..."])
 
@@ -105,6 +106,7 @@ missing number is the name, and an app that says no version is `1.0`.""",
         "_allowlist_function_transition": attr.label(
             default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
         ),
+        "_macos_one_cpu": MACOS_ONE_CPU_ATTR,
         "_tool": attr.label(
             default = _TOOL,
             executable = True,

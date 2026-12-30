@@ -75,7 +75,8 @@
 #   e2e-windows:         (main and dispatches only, never on pull requests) hello_world (including its Android
 #     targets without `no-windows-ci` and its lockfile check), windows_example, and plugin_example's
 #     windows_bundle_build_test (Windows), codegen's l10n_test and flutter_codegen_test, and other_line's and oldest_line's widget tests and web builds
-#     (their Android targets stay on Linux in e2e-linux-android)
+#     (their Android targets stay on Linux in e2e-linux-android), and test_libs (goldens, filters, coverage; its web test
+#     stays on Linux)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
 # plugin_example's Apple targets run in full.yaml only: on Linux every target it
@@ -1351,6 +1352,8 @@ jobs:
             shard: android-models-5
             folders: e2e/android_modules e2e/android_sharedprefs
             timeout: 35
+          # That real Gradle still writes the pin of e2e/android_agp8 is checked after the merge (flutter-full.yaml,
+          # e2e-linux-nightly): the step took 3 min 13 s here, most of it downloads of Flutter's SDK and Gradle.
           - leg: gradle models 6
             shard: android-models-6
             folders: e2e/stock_dev_loop e2e/android_model_red e2e/android_agp8
@@ -2029,7 +2032,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line, build_hooks, version_all]
+        leg: [hello_world, hello_world android, hello_world lockfile, windows_example, other_line, oldest_line, build_hooks, version_all, test_libs]
     env:
       DISK_CACHE_DIR: D:/_bazel-disk
     steps:
@@ -2134,6 +2137,12 @@ jobs:
         shell: bash
         env: {MSYS2_ARG_CONV_EXCL: "*"}
         run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/build_hooks --bazel=bazel
+      # `flutter_test` with goldens, filters and coverage, which the apps of the other legs do not use.
+      - name: Run e2e/test_libs
+        if: ${{ !cancelled() && matrix.leg == 'test_libs' }}
+        shell: bash
+        env: {MSYS2_ARG_CONV_EXCL: "*"}
+        run: .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/test_libs --bazel=bazel
       - name: Run e2e/version_all, e2e/windows_example
         if: ${{ !cancelled() && matrix.leg == 'version_all' }}
         shell: bash

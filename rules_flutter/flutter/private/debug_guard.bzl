@@ -25,15 +25,19 @@ DEBUG_IOS_APP_SUFFIX = ".debug_ios_app.zip"
 
 IosDeviceDebugAppInfo = provider(
     doc = "Says that a target is a `flutter_ios_device_debug_app`.",
-    fields = {"app": "Label: The app it builds."},
+    fields = {
+        "app": "Label: The app it builds.",
+        "target": "Label: The target itself.",
+    },
 )
 
-def device_debug_refusal(target, files = []):
+def device_debug_refusal(target, files = [], behind = []):
     """Why a command that ships `target` must not run, when that is a debug app for an iPhone.
 
     Args:
         target: The target to ship.
-        files: Its files, which name such an app when a target in between hides it.
+        files: Its files, whose names tell when nothing else does.
+        behind: `IosDeviceDebugAppInfo` of each such app that `target` hides.
 
     Returns:
         The text, or `""` when it is no such app.
@@ -41,8 +45,10 @@ def device_debug_refusal(target, files = []):
     found = None
     app = "its app"
     if IosDeviceDebugAppInfo in target:
-        found = shown_label(target.label)
-        app += ", %s," % shown_label(target[IosDeviceDebugAppInfo].app)
+        behind = [target[IosDeviceDebugAppInfo]]
+    if behind:
+        found = shown_label(behind[0].target)
+        app += ", %s," % shown_label(behind[0].app)
     for f in files:
         if not found and f.basename.endswith(DEBUG_IOS_APP_SUFFIX):
             found = f.basename

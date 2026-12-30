@@ -9,3 +9,14 @@ commands:
   - name: test
     run: bazel test //... --test_output=errors
     min_tests_executed: 7
+  - name: the release copy of a library changed, which was the same as the debug copy when the pin was written
+    write_files:
+      android/app/sdk/release/vendor.jar: "another library\n"
+    run: bazel build //:android_pin_check
+    expect:
+      non_zero: true
+      output_contains:
+        - '//:android_model.json is stale'
+        - '  android/app/sdk/release/vendor.jar'
+      output_not_contains:
+        - 'android/app/sdk/debug/vendor.jar'

@@ -10,6 +10,7 @@ load(
     "@rules_flutter//flutter:ios.bzl",
     "IOS_DEFAULT_LAUNCH_STORYBOARD",
     "IOS_MINIMUM_OS_VERSION",
+    "flutter_ios_device_debug_app",
     "flutter_ios_engine",
     "flutter_ios_framework_gen",
     "flutter_ios_info_plist_gen",
@@ -218,6 +219,12 @@ ios_application(
     tags = ["manual"],
     version = ":plugin_ios_version",
     deps = _IOS_DEPS,
+)
+
+# The same app for `flutter_dev` on an iPhone, always in debug mode. `manual` by default, too, as it needs the profile.
+flutter_ios_device_debug_app(
+    name = "plugin_iphone",
+    app = ":plugin_ios_device",
 )
 
 # =============================================================================

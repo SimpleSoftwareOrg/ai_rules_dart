@@ -151,6 +151,7 @@
       "E2E (version_all, windows-latest)": {"minutes": 15.0, "only": "main", "job": "e2e-windows", "value": "version_all"},
       "E2E (other_line, windows-latest)": {"minutes": 6.7, "only": "main", "job": "e2e-windows", "value": "other_line"},
       "E2E (oldest_line, windows-latest)": {"minutes": 5.3, "only": "main", "job": "e2e-windows", "value": "oldest_line"},
+      "E2E (test_libs, windows-latest)": {"minutes": 10.0, "only": "main", "job": "e2e-windows", "value": "test_libs"},
       "Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)": {"minutes": 3.7, "job": "quick", "value": ""},
       "Snippet tests (README and migration guide)": {"minutes": 3.0, "job": "snippet-tests", "value": ""},
       "example (flutter_app)": {"minutes": 4.0, "job": "examples", "value": ""},

@@ -101,6 +101,12 @@ def _prebuilt_tools_table_test_impl(ctx):
         PREBUILT_TOOL_ABI.get("analyzer_summary"),
         "PREBUILT_TOOL_ABI must track analyzer_summary ABI version 3",
     )
+    asserts.equals(
+        env,
+        1,
+        PREBUILT_TOOL_ABI.get("kernel_link"),
+        "PREBUILT_TOOL_ABI must track kernel_link ABI version 1",
+    )
     return unittest.end(env)
 
 _prebuilt_tools_table_test = unittest.make(_prebuilt_tools_table_test_impl)

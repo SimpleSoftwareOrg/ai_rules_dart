@@ -487,10 +487,10 @@ repos:
         files: ^\.github/(scripts/prek_run\.sh|workflows/(prek_run_test\.sh|dart-ci\.yaml))$
         pass_filenames: false
       - id: android-stall-watchdog-test
-        name: android stall watchdog and e2e fetch retry tests
-        entry: bash -c 'bash rules_flutter/.github/scripts/android_stall_watchdog_test.sh && bash rules_flutter/.github/scripts/e2e_with_fetch_retry_test.sh'
+        name: android stall watchdog, e2e fetch retry and pin check tests
+        entry: bash -c 'bash rules_flutter/.github/scripts/android_stall_watchdog_test.sh && bash rules_flutter/.github/scripts/e2e_with_fetch_retry_test.sh && bash rules_flutter/.github/scripts/android_pin_check_test.sh'
         language: system
-        files: ^(rules_flutter/\.github/scripts/(android_stall_watchdog|e2e_with_fetch_retry)(_test)?\.sh|\.github/scripts/ci_retry_on_fetch_failure\.sh)$
+        files: ^(rules_flutter/\.github/scripts/(android_stall_watchdog|e2e_with_fetch_retry|android_pin_check)(_test)?\.sh|\.github/scripts/ci_retry_on_fetch_failure\.sh)$
         pass_filenames: false
       - id: sdk-watch-test
         name: sdk watch unit tests

@@ -25,6 +25,8 @@ def _unavailable(ctx):
     path = _local_file(ctx)
     if not path.exists:
         problem = "does not exist"
+    elif path.is_dir:
+        problem = "is a directory, not a file"
     elif ctx.read(path, watch = "no").startswith("version https://git-lfs"):
         problem = "is a Git LFS pointer, not the file itself (run `git lfs pull`)"
     else:
@@ -37,7 +39,11 @@ def _maven_artifact_impl(ctx):
     if ctx.attr.local_file:
         path = _local_file(ctx)
         ctx.watch(path)
-        urls = [file_url(str(path))]
+
+        # By a link with a plain name: an address cannot hold every file name.
+        if path.exists and not path.is_dir:
+            ctx.symlink(path, "local_file")
+        urls = [file_url(str(ctx.path(".")) + "/local_file")]
     if f.endswith(".aar"):
         got = pinned_download_and_extract(ctx, url = urls, sha256 = ctx.attr.sha256, output = "aar", type = "zip", allow_fail = True)
         if not got.success:
@@ -68,8 +74,10 @@ exports_files({exe})
                 for e in ctx.attr.executables:
                     ctx.execute(["chmod", "+x", "x/" + e])
         ctx.file("BUILD.bazel", """package(default_visibility = ["//visibility:public"])
-filegroup(name = "jar", srcs = ["file/{f}"])
-{extra}""".format(f = f, extra = extra))
+filegroup(name = "jar", srcs = [{f}])
+{extra}""".format(f = repr("file/" + f), extra = extra))
+    if ctx.attr.local_file:
+        ctx.delete("local_file")
     return ctx.repo_metadata(reproducible = True)
 
 maven_artifact_impl = _maven_artifact_impl

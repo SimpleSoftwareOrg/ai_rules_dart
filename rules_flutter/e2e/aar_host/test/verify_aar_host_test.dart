@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:rules_flutter_adb_server/adb_server.dart';
 import 'package:runfiles/runfiles.dart';
 
 /// Paths to dependencies resolved via runfiles.
@@ -478,29 +479,26 @@ Future<void> main() async {
       Platform.environment['TEST_TMPDIR'] ?? Directory.systemTemp.path;
   final scratch = createAvdScratch(baseTmp);
 
-  final adbServerSock = await ServerSocket.bind(
-    InternetAddress.loopbackIPv4,
-    0,
-  );
-  final adbServerPort = adbServerSock.port;
-  await adbServerSock.close();
-
   final ports = await freeEmulatorPorts();
   final consolePort = ports.consolePort;
   final adbPort = ports.adbPort;
   final serial = 'emulator-$consolePort';
 
-  final env = buildEmulatorEnv(paths, scratch.scratchDir.path, adbServerPort);
-
-  final startAdb = await Process.run(
-    paths.adbBinary,
-    const ['start-server'],
-    environment: env,
-    includeParentEnvironment: false,
-  );
-  if (startAdb.exitCode != 0) {
-    throw StateError('Failed to start adb server: ${startAdb.stderr}');
+  late Map<String, String> env;
+  Future<void> takeServerPort() async {
+    env = buildEmulatorEnv(
+      paths,
+      scratch.scratchDir.path,
+      await freeAdbServerPort(),
+    );
   }
+
+  await takeServerPort();
+  await startAdbServer(
+    paths.adbBinary,
+    env: () => env,
+    otherPort: takeServerPort,
+  );
 
   Process? emuProc;
   try {

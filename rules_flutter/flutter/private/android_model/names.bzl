@@ -61,7 +61,7 @@ def agp_tested_text():
 def _san(s):
     out = []
     for c in s.elems():
-        out.append(c if (c.isalnum() or c in "_.-") else "_")
+        out.append(c if (c.isalnum() and c < "{") or c in "_.-" else "_")
     return "".join(out)
 
 def artifact_repo(path):

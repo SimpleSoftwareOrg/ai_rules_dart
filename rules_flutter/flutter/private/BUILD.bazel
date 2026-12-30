@@ -1417,6 +1417,7 @@ bzl_library(
     srcs = ["apple_bundle_version.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":macos_one_cpu",
         "//flutter:providers",
         "@rules_apple//apple:providers",
     ],

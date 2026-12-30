@@ -38,8 +38,14 @@ def workspace_urls(urls, workspace_root):
     root = workspace_root.replace("\\", "/")  # `C:/ws` is `file:///C:/ws`
     return [file_url("%s/%s" % (root.rstrip("/"), u[len("ws:"):])) if u.startswith("ws:") else u for u in urls]
 
+_HEX = "0123456789ABCDEF"
+_SAFE_PATH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~/:@!$&'()*+,;="
+
 def file_url(path):
-    """The `file:` address of an absolute path, with what an address cannot hold as it is escaped.
+    """The `file:` address of an absolute path, percent-encoding unsafe and non-ASCII bytes.
+
+    Bazel stores Starlark strings as one character per UTF-8 byte, and `hash(c)` of a single
+    character is its byte value (Java's `String.hashCode`).
 
     Args:
       path: the path, also with a Windows drive.
@@ -48,9 +54,16 @@ def file_url(path):
       The address.
     """
     path = path.replace("\\", "/")
-    for char, escaped in [("%", "%25"), (" ", "%20"), ("#", "%23"), ("?", "%3F")]:
-        path = path.replace(char, escaped)
-    return "file://" + ("" if path.startswith("/") else "/") + path
+    out = []
+    for ch in path.elems():
+        if ch in _SAFE_PATH:
+            out.append(ch)
+        else:
+            code = hash(ch)
+            if code < 0 or code > 255:
+                fail("file_url: cannot percent-encode character %r (code %d) in %r" % (ch, code, path))
+            out.append("%" + _HEX[(code >> 4) & 0xF] + _HEX[code & 0xF])
+    return "file://" + ("" if path.startswith("/") else "/") + "".join(out)
 
 def maven_urls(urls):
     """The addresses to fetch an artifact from, in the order to try them.

@@ -88,5 +88,6 @@ dart_test(
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         "@rules_dart//dart/runfiles",
+        "@rules_flutter//flutter/private/tools:adb_server",
     ],
 )
