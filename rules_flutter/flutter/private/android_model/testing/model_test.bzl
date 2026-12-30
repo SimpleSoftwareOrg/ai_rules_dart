@@ -361,6 +361,10 @@ def _used_model_artifacts_impl(ctx):
             "fb_cld": ["fb/cld/1.0/cld-1.0.jar"],
             "app_rt": ["app/rt/1.0/rt-1.0.jar"],
             "app_compile": ["app/compile/1.0/compile-1.0.aar"],
+            "app_ap": ["app/ap/1.0/ap-1.0.jar"],
+            "app_kapt": ["app/kapt/1.0/kapt-1.0.jar"],
+            "app_ksp": ["app/ksp/1.0/ksp-1.0.jar"],
+            "app_cld": ["app/cld/1.0/cld-1.0.jar"],
         },
         "projects": {
             ":fallback": {
@@ -377,10 +381,16 @@ def _used_model_artifacts_impl(ctx):
                 },
             },
             ":app": {
+                "type": "application",
+                "gradle_fallback": True,
                 "variants": {
                     "debug": {
                         "runtime": "app_rt",
                         "compile": "app_compile",
+                        "annotation_processors": "app_ap",
+                        "kapt_processors": "app_kapt",
+                        "ksp_processors": "app_ksp",
+                        "core_library_desugaring": "app_cld",
                     },
                 },
             },
@@ -389,7 +399,15 @@ def _used_model_artifacts_impl(ctx):
     got = sorted(used_model_artifacts(model).keys())
     asserts.equals(
         env,
-        ["app/compile/1.0/compile-1.0.aar", "app/rt/1.0/rt-1.0.jar", "fb/rt/1.0/rt-1.0.aar"],
+        [
+            "app/ap/1.0/ap-1.0.jar",
+            "app/cld/1.0/cld-1.0.jar",
+            "app/compile/1.0/compile-1.0.aar",
+            "app/kapt/1.0/kapt-1.0.jar",
+            "app/ksp/1.0/ksp-1.0.jar",
+            "app/rt/1.0/rt-1.0.jar",
+            "fb/rt/1.0/rt-1.0.aar",
+        ],
         got,
         "gradle_fallback keeps only runtime artifacts; normal projects keep all configs",
     )
