@@ -1134,7 +1134,10 @@ A plugin project the model cannot express can be built by Gradle itself, as one 
 `flutter_android_pin(gradle_fallback = [":the_plugin"])`, then pin again. The build prints which
 projects take this path. That one action is not hermetic: it runs the app's Gradle wrapper where the
 app's Android project is, offline, with the JDK, Android SDK, Gradle home and pub cache of the machine
-(pass them with `--action_env`), and needs `flutter pub get` done. It runs again when the project's
+(pass them with `--action_env`), and needs `flutter pub get` done. Because it builds the library's AAR
+(`bundle<Variant>Aar`), run `./gradlew :the_plugin:bundle<Variant>Aar` once online if the offline
+build reports a missing cached `com.android.tools.lint:lint-gradle` artifact (an app build such as
+`:app:assembleDebug` does not fetch it). It runs again when the project's
 sources, the app's Gradle files or the pin change. Since the machine's toolchain decides its result
 too, the result is never stored in a disk or remote cache (`no-cache`), where another machine or a
 later JDK could be served it. What the project's AAR holds is packaged as AGP would: `libs/*.jar` are
