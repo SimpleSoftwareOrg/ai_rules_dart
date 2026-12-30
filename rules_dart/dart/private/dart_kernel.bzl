@@ -1238,12 +1238,15 @@ def kernel_worker_vm_flags():
     """VM flags passed before `module_compiler` to `dartaotruntime`.
 
     The VM has no old-generation heap cap here, so it grows the old generation
-    as the work needs, as plain `dart` does.
+    as the work needs, as plain `dart` does. The young-generation cap of
+    `AOT_WORKER_VM_FLAGS` stays on analyzer workers only: on DevTools clean
+    compiles, dropping it saved 4.1 % of `DartKernel` instructions for
+    +4.8 % cgroup peak (+5.8 % worker peak).
 
     Returns:
-      A list of VM flags: `AOT_WORKER_VM_FLAGS`.
+      A list of VM flags: `AOT_WORKER_VM_FLAGS` without `--new_gen_semi_max_size=`.
     """
-    return list(AOT_WORKER_VM_FLAGS)
+    return [f for f in AOT_WORKER_VM_FLAGS if not f.startswith("--new_gen_semi_max_size=")]
 
 def kernel_worker_flags(mnemonic):
     """Default worker flags passed after `module_compiler`.

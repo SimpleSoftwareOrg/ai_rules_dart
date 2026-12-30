@@ -1372,8 +1372,11 @@ out-of-memory error (`Exhausted heap space`) on large modules in 1.2.0. The
 memory the rules save comes from two flags and the worker's own eviction
 (`--evict-others-above-mb` and `--max-rss-mb` for the module compiler,
 described below, and `RULES_DART_ANALYSIS_MAX_RSS_MB` for the analyzer).
-`--new_gen_semi_max_size=8` caps the young generation at 8 MB per
-semispace instead of the VM's 32 MB. `--dontneed_on_sweep` has the VM's sweeper
+`--new_gen_semi_max_size=8` caps the analyzer workers' young generation at
+8 MB per semispace instead of the VM's 32 MB (`DartKernel` and `DartKernelBig`
+use the VM's 32 MB default: dropping the cap on DevTools saved 4.1 % of
+`DartKernel` clean instructions for +4.8 % cgroup peak memory and +5.8 % worker
+peak). `--dontneed_on_sweep` has the VM's sweeper
 hand the free space inside partly used heap pages back to the system
 (`madvise`; Windows ignores it). On a 12,810-file Dart and Flutter workspace
 on Linux, the young generation cap lowered the body-edit peak by 9 % and the
