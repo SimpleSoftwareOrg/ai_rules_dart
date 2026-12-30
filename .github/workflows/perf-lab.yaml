@@ -1,0 +1,16 @@
+name: perf-lab real groups
+# Throwaway: counts the tests of an open-source app single and in groups. Publishes nothing.
+on: {push: {branches: ["perf-lab/real-groups"]}}
+permissions: {contents: read}
+concurrency: {group: lab-real-groups, cancel-in-progress: true}
+jobs:
+  count:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: {persist-credentials: false}
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 kernel.perf_event_paranoid=1
+      - run: |
+          mkdir -p "$RUNNER_TEMP/lab"; df -h / | tail -1; nproc; free -g | head -2
+          env RULES=$PWD LAB=$RUNNER_TEMP/lab python3 -u .perf-lab/real_groups.py
