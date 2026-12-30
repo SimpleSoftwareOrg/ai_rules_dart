@@ -1,4 +1,3 @@
-import 'package:perf/src/flow.dart';
 import 'package:perf/src/flows/catalogue.dart';
 import 'package:perf/src/flows/common.dart';
 import 'package:perf/src/flows/dart_analyze_api.dart';

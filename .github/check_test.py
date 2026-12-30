@@ -185,7 +185,7 @@ class CheckTest(unittest.TestCase):
         # A step of the job that did not run is named too.
         check = change("rules_dart/dart/extensions.bzl")
         check.ran = {"ban-list lint": True, "docs of rules_dart": False}
-        self.assertIn(" test (not every target of rules_dart/tools, format and small tests in rules_dart/tools, format, lint and small tests in rules_dart, "
+        self.assertIn(" test (not every target of rules_dart/tools, format, lint and small tests in rules_dart/tools, format, lint and small tests in rules_dart, "
                       "the unit tests of the rules (`cd rules_dart && bazel test //dart/tests/...`), the end-to-end tests)", c.queue_lines(check)[0][0])
         check = change("rules_flutter/MODULE.bazel")
         self.run_without_bazel(check, lambda check: c.analysis(check, "rules_flutter"))
@@ -252,10 +252,7 @@ ERROR: command succeeded, but not all targets were analyzed""".splitlines()), (
     def test_lint_is_claimed_only_where_the_analyzer_runs(self):
         for workspace in c.WORKSPACES:
             with open(os.path.join(c.ROOT, workspace, ".bazelrc"), encoding="utf-8") as text:
-                self.assertEqual("--output_groups=+dart_analyze" in text.read(), workspace != c.UNLINTED, workspace)
-        check = change("rules_dart/tools/inventory/lib/lint.dart")
-        self.run_without_bazel(check, lambda check: c.linted(check, c.UNLINTED))
-        self.assertIn("lint does not run for rules_dart/tools, in CI either: 1 changed Dart files", check.left)
+                self.assertIn("--output_groups=+dart_analyze", text.read(), workspace)
 
     def test_a_git_that_dies_ends_the_check(self):
         with tempfile.TemporaryDirectory() as scratch:
