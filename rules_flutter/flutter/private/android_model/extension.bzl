@@ -623,6 +623,7 @@ def link_workspace_jar_dirs(ctx, dirs, linked, pin, limit = _MAX_WORKSPACE_JAR_D
         rel, ancestors = folders.pop()
         if [d for d in linked if rel == d or rel.startswith(d + "/")]:
             continue
+        folder = None
         if _fs != None:
             entry = _fs.entries.get(rel)
             if entry == None or entry == "file":
