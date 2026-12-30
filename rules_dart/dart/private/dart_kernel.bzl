@@ -1171,7 +1171,7 @@ def _kmod_args(args, request):
         args.add_all(request.own_packages, before_each = "--own-package")
         args.add_all(request.direct_packages, before_each = "--direct-package")
         args.add_all(request.refused_libraries, before_each = "--refused-library")
-    elif env_keys != None and request.target_label:
+    elif request.target_label and (env_keys != None or not request.droppable):
         args.add("--target-label", request.target_label)
     if env_keys != None:
         args.add("--check-env-keys")
@@ -2121,6 +2121,7 @@ def modular_executable_kernel(
             defines = canonical_dart_defines(own_defines) + global_dart_defines(ctx),
             droppable = False,
             native_assets = native_assets,
+            target_label = ("//%s:%s" % (ctx.label.package, ctx.label.name)) if not ctx.label.workspace_name else str(ctx.label),
         ),
         compile,
     )

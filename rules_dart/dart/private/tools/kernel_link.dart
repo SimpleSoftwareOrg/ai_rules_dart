@@ -1289,7 +1289,7 @@ void _warnOfTwoBuilds(
   StringSink errSink,
 ) {
   final bool flutter = entryDir.endsWith('.flutter_entry.kmod');
-  final differ = <String, ({String taken, String left, String pattern})>{};
+  final differ = <String, ({String taken, String left, String? pattern})>{};
   for (var i = 0; i < leftOut.length; i += 2) {
     final _Kernel left = leftOut[i];
     final _Kernel taken = leftOut[i + 1];
@@ -1300,7 +1300,7 @@ void _warnOfTwoBuilds(
     final _Module? leftModule = _moduleOf(left, flutter: flutter);
     final _Module? takenModule = _moduleOf(taken, flutter: flutter);
     if (leftModule == null || leftModule.path != takenModule?.path) continue;
-    differ[leftModule.label] ??= (
+    differ[leftModule.label ?? leftModule.path] ??= (
       taken: takenModule!.folder,
       left: leftModule.folder,
       pattern: leftModule.pattern,
@@ -1324,42 +1324,49 @@ void _warnOfTwoBuilds(
   if (differ.length > _namedTwoBuilds) {
     errSink.writeln('  and ${differ.length - _namedTwoBuilds} more');
   }
-  errSink
-    ..writeln(
-      'Why there are two: on one way from the program to the library, a '
-      'target changes the build options for everything below it, for example '
-      'the mode (`-c`), a define, a flavor or the platform. Bazel calls this a '
-      'transition. It builds the library once more with those options, and '
-      'here the result is not the same.',
-    )
-    ..writeln(
-      'How to find it${several ? ' (start with the first library, the others may follow from it)' : ''}: '
-      'run this with the flags of your build, such as `-c opt`:',
-    )
-    ..writeln(
-      '  bazel cquery --noimplicit_deps '
-      '"allpaths($program, '
-      "filter('${differ.values.first.pattern}', deps($program)))\"",
-    )
-    ..writeln(
-      'It lists every target on the ways to the library, by its exact name '
-      '(above it is read from the folder of the build). The code in brackets '
-      'is the build, and the library is there once for each. The targets that '
-      'share a code with it are one way. The topmost of them changes the '
-      'options, or the target that has it in its `deps` does.',
-    )
-    ..writeln(
-      'How to repair it: take the change away, or make it for the whole '
-      'program with a flag, or make the library the same either way (no '
-      '`select()`, define or generated file in it that follows the option).',
-    );
+  final String? firstPattern = differ.values.first.pattern;
+  errSink.writeln(
+    'Why there are two: on one way from the program to the library, a '
+    'target changes the build options for everything below it, for example '
+    'the mode (`-c`), a define, a flavor or the platform. Bazel calls this a '
+    'transition. It builds the library once more with those options, and '
+    'here the result is not the same.',
+  );
+  if (firstPattern != null) {
+    errSink
+      ..writeln(
+        'How to find it${several ? ' (start with the first library, the others may follow from it)' : ''}: '
+        'run this with the flags of your build, such as `-c opt`:',
+      )
+      ..writeln(
+        '  bazel cquery --noimplicit_deps '
+        '"allpaths($program, '
+        "filter('$firstPattern', deps($program)))\"",
+      )
+      ..writeln(
+        'It lists every target on the ways to the library, by its exact name '
+        '(above it is read from the folder of the build). The code in brackets '
+        'is the build, and the library is there once for each. The targets that '
+        'share a code with it are one way. The topmost of them changes the '
+        'options, or the target that has it in its `deps` does.',
+      );
+  }
+  errSink.writeln(
+    'How to repair it: take the change away, or make it for the whole '
+    'program with a flag, or make the library the same either way (no '
+    '`select()`, define or generated file in it that follows the option).',
+  );
 }
 
 /// Where a module lies: the output folder of its build
-/// (`bazel-out/k8-opt/bin`), its path in there, and its target. No module says
-/// which target made it, so `label` is a reading of the path, wrong for a target
-/// with a slash in its name; `pattern` fits the true label too.
-typedef _Module = ({String folder, String path, String label, String pattern});
+/// (`bazel-out/k8-opt/bin`), its path in there, and its target when it can be
+/// read without ambiguity (`label` and `pattern` are null under `_test_vm`).
+typedef _Module = ({
+  String folder,
+  String path,
+  String? label,
+  String? pattern,
+});
 
 final _modulePath = RegExp(
   r'^(bazel-out/[^/]+/[^/]+)/((?:external/([^/]+)/)?(?:(.*)/)?([^/]+)\.kmod)$',
@@ -1369,6 +1376,14 @@ final _modulePath = RegExp(
 /// program's add nothing.
 final _flutterVariant = RegExp(r'((?:\.app_debug)?(?:\.tracked)?)\.flutter$');
 
+/// Whether [package] contains a `_test_vm` segment, which cannot be told apart
+/// from a module emitted by `dart_test_module_aspect`.
+bool _hasTestVmSegment(String package) =>
+    package == '_test_vm' ||
+    package.startsWith('_test_vm/') ||
+    package.endsWith('/_test_vm') ||
+    package.contains('/_test_vm/');
+
 /// The module of [kernel], null where its directory has another form.
 /// [flutter] says that a Flutter program links it.
 _Module? _moduleOf(_Kernel kernel, {required bool flutter}) {
@@ -1377,11 +1392,9 @@ _Module? _moduleOf(_Kernel kernel, {required bool flutter}) {
   );
   if (match == null) return null;
   final repo = match[3] == null ? '' : '@@${match[3]}';
-  String package = match[4] ?? '';
-  if (package == '_test_vm') {
-    package = '';
-  } else if (package.endsWith('/_test_vm')) {
-    package = package.substring(0, package.length - '/_test_vm'.length);
+  final String package = match[4] ?? '';
+  if (_hasTestVmSegment(package)) {
+    return (folder: match[1]!, path: match[2]!, label: null, pattern: null);
   }
   final Match? variant = flutter ? _flutterVariant.firstMatch(match[5]!) : null;
   final String name = match[5]!.substring(0, variant?.start);

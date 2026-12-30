@@ -2248,26 +2248,82 @@ class Compiler {
     };
   }
 
+  /// Whether everything a later step can read from twin modules [dir] and
+  /// [other] is equal. Anything that cannot be read or compared returns false.
+  bool _sameTwin(String dir, String other, Map<String, Uint8List> digests) {
+    bool sameRequired(String a, String b) {
+      if (digests.isNotEmpty) {
+        final Uint8List? x = digests[a];
+        final Uint8List? y = digests[b];
+        return x != null && y != null && _sameObjects(x, y);
+      }
+      final fileA = File(a);
+      final fileB = File(b);
+      return fileA.existsSync() &&
+          fileB.existsSync() &&
+          _sameObjects(fileA.readAsBytesSync(), fileB.readAsBytesSync());
+    }
+
+    try {
+      if (!sameRequired('$dir/index.json', '$other/index.json')) return false;
+      final Object? decoded = jsonDecode(
+        File('$other/index.json').readAsStringSync(),
+      );
+      if (decoded is! Map<String, dynamic>) return false;
+      final Object? outlineName = decoded['outline'];
+      if (outlineName is String) {
+        if (!sameRequired('$dir/$outlineName', '$other/$outlineName')) {
+          return false;
+        }
+      } else if (outlineName != null) {
+        return false;
+      }
+      final Object? excluded = decoded['excluded'];
+      if (excluded != null) {
+        if (excluded is! List) return false;
+        for (final Object? key in excluded) {
+          if (key is! String) return false;
+          if (!sameRequired('$dir/sources/$key', '$other/sources/$key')) {
+            return false;
+          }
+        }
+      }
+      final Object? closure = decoded['closure'];
+      if (closure != null) {
+        if (closure is! List) return false;
+        for (final Object? id in closure) {
+          if (id is! String) return false;
+          final aIdx = '$dir/$closureDir/$id/index.json';
+          final bIdx = '$other/$closureDir/$id/index.json';
+          if (!sameRequired(aIdx, bIdx)) return false;
+          final Object? carried = jsonDecode(File(bIdx).readAsStringSync());
+          if (carried is! Map<String, dynamic>) return false;
+          final Object? carriedOutline = carried['outline'];
+          if (carriedOutline is String) {
+            if (!sameRequired(
+              '$dir/$closureDir/$id/$carriedOutline',
+              '$other/$closureDir/$id/$carriedOutline',
+            )) {
+              return false;
+            }
+          } else if (carriedOutline != null) {
+            return false;
+          }
+        }
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
   /// The request [args] describe, with a library that its closure holds in two
   /// output roots once. Throws where the two differ: a program holds one.
   Request _requestOf(List<String> args, Map<String, Uint8List> digests) {
     final request = Request(args, declared: digests);
     final Map<String, String> twins = twinModules(request.inputModules);
-    bool same(String a, String b) => switch ((digests[a], digests[b])) {
-      (final Uint8List x?, final Uint8List y?) => _sameObjects(x, y),
-      _ =>
-        File(a).existsSync() == File(b).existsSync() &&
-            (!File(a).existsSync() ||
-                _sameObjects(
-                  File(a).readAsBytesSync(),
-                  File(b).readAsBytesSync(),
-                )),
-    };
     twins.forEach((dir, other) {
-      if (same('$dir/index.json', '$other/index.json') &&
-          same('$dir/$_outlineDill', '$other/$_outlineDill')) {
-        return;
-      }
+      if (_sameTwin(dir, other, digests)) return;
       throw FormatException(
         formatTwoBuildsError(
           label: request.label,

@@ -125,6 +125,14 @@ void main() {
               r'bazel-out\k8-opt\bin\pkg\m0.koutline',
         },
       );
+      // Different output kinds (bin vs genfiles) are not twins.
+      expect(
+        twinModules([
+          'bazel-out/k8-opt/bin/pkg/m0.koutline',
+          'bazel-out/k8-opt/genfiles/pkg/m0.koutline',
+        ]),
+        isEmpty,
+      );
       // Different libraries in different roots are not twins.
       expect(twinModules([dir('k8-opt', 0), dir('k8-opt$st', 1)]), isEmpty);
       // The same path twice is not a twin.
@@ -158,21 +166,41 @@ void main() {
       );
       expect(msg, isNot(contains('Asked to load several summaries')));
 
-      // Without a label, the cquery program comes from the entry output path.
-      final String flutterMsg = formatTwoBuildsError(
+      // Without a target label, prints the output path and no guessed cquery.
+      const entryOut =
+          'bazel-out/k8-fastbuild/bin/modes/sub/app_test.flutter_entry.kmod';
+      final String noLabelMsg = formatTwoBuildsError(
         label: '',
-        output: 'bazel-out/k8-fastbuild/bin/modes/app_test.flutter_entry.kmod',
+        output: entryOut,
         firstDir: 'bazel-out/k8-fastbuild/bin/modes/lib.app_debug.tracked.flutter.koutline',
         secondDir: 'bazel-out/k8-fastbuild-ST-abc/bin/modes/lib.app_debug.tracked.flutter.koutline',
         flutter: true,
       );
-      expect(flutterMsg, contains('  //modes:lib'));
-      expect(
-        flutterMsg,
-        contains(
-          r"allpaths(//modes:app_test, filter('//:?modes.lib(\.app_debug|\.tracked)*$', deps(//modes:app_test)))",
-        ),
-      );
+      expect(noLabelMsg, contains('$entryOut: its dependencies hold'));
+      expect(noLabelMsg, contains('  //modes:lib'));
+      expect(noLabelMsg, isNot(contains('bazel cquery')));
+
+      // Under `_test_vm`, the label is ambiguous: prints the folders and no
+      // guessed label or cquery line.
+      for (final rel in [
+        'pkg/_test_vm/a',
+        '_test_vm/a',
+        'pkg/_test_vm/sub/a',
+      ]) {
+        final a = 'bazel-out/k8-fastbuild/bin/$rel.koutline';
+        final b = 'bazel-out/k8-fastbuild-ST-abc/bin/$rel.koutline';
+        expect(moduleLocationOf(a, flutter: false), isNull, reason: rel);
+        final String vmMsg = formatTwoBuildsError(
+          label: '//app:app',
+          output: 'bazel-out/k8-fastbuild/bin/app/app.entry.kmod',
+          firstDir: a,
+          secondDir: b,
+          flutter: false,
+        );
+        expect(vmMsg, contains('    $a'), reason: rel);
+        expect(vmMsg, contains('    $b'), reason: rel);
+        expect(vmMsg, isNot(contains('bazel cquery')), reason: rel);
+      }
     });
   });
 

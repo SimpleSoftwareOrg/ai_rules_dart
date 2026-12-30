@@ -145,14 +145,13 @@ const _out = 'bazel-out/';
 String _posix(String path) =>
     path.contains(r'\') ? path.replaceAll(r'\', '/') : path;
 
-/// Where the module path starts after `bazel-out/<config>/<kind>/`, or -1
-/// when [path] is not below an output root.
+/// Where the module key starts after `bazel-out/<config>/`, or -1 when
+/// [path] is not below an output root. Keeping `<kind>/` avoids matching
+/// `bin` with `genfiles`.
 int _moduleRelStart(String path) {
   if (!path.startsWith(_out)) return -1;
   final int config = path.indexOf('/', _out.length);
-  if (config < 0) return -1;
-  final int kind = path.indexOf('/', config + 1);
-  return kind < 0 ? -1 : kind + 1;
+  return config < 0 || path.indexOf('/', config + 1) < 0 ? -1 : config + 1;
 }
 
 /// The output folders, `bazel-out/<configuration>/<kind>`, of [paths].
@@ -181,8 +180,9 @@ int _shortStart(String path) {
 }
 
 /// A module's parsed location: its output folder (`bazel-out/k8-opt/bin`),
-/// its path below that folder, its estimated target label, and the `filter`
-/// pattern that matches the true label in `bazel cquery`.
+/// its path below that folder, its estimated target label, and a `filter`
+/// pattern for `bazel cquery` (when the package has no ambiguous `_test_vm`
+/// segment).
 typedef ModuleLocation = ({
   String folder,
   String path,
@@ -196,34 +196,26 @@ final _modulePath = RegExp(
 
 final _flutterVariant = RegExp(r'((?:\.app_debug)?(?:\.tracked)?)\.flutter$');
 
-final _flutterEntryVariant = RegExp(
-  r'((?:\.app_debug)?(?:\.tracked)?)\.flutter(?:_entry)?$',
-);
-
-final _entrySuffix = RegExp(r'\.entry$');
+/// Whether [package] contains a `_test_vm` segment, which cannot be told apart
+/// from a module emitted by `dart_test_module_aspect`.
+bool _hasTestVmSegment(String package) =>
+    package == '_test_vm' ||
+    package.startsWith('_test_vm/') ||
+    package.endsWith('/_test_vm') ||
+    package.contains('/_test_vm/');
 
 /// Parses a module directory or output path [dir] (`.koutline` or `.kmod`),
-/// returning null when it does not live below `bazel-out/<config>/<kind>/`.
-/// [flutter] strips Flutter variant suffixes; [entry] also strips entry
-/// suffixes (`.entry` or `.flutter_entry`) when deriving a program label.
-ModuleLocation? moduleLocationOf(
-  String dir, {
-  required bool flutter,
-  bool entry = false,
-}) {
+/// returning null when it does not live below `bazel-out/<config>/<kind>/` or
+/// when its label cannot be determined cleanly (for example under `_test_vm`).
+/// [flutter] strips Flutter variant suffixes.
+ModuleLocation? moduleLocationOf(String dir, {required bool flutter}) {
   final Match? match = _modulePath.firstMatch(_posix(dir));
   if (match == null) return null;
   final repo = match[3] == null ? '' : '@@${match[3]}';
-  String package = match[4] ?? '';
-  if (package == '_test_vm') {
-    package = '';
-  } else if (package.endsWith('/_test_vm')) {
-    package = package.substring(0, package.length - '/_test_vm'.length);
-  }
+  final String package = match[4] ?? '';
+  if (_hasTestVmSegment(package)) return null;
   final String rawName = match[5]!;
-  final Match? variant = flutter
-      ? (entry ? _flutterEntryVariant : _flutterVariant).firstMatch(rawName)
-      : (entry ? _entrySuffix.firstMatch(rawName) : null);
+  final Match? variant = flutter ? _flutterVariant.firstMatch(rawName) : null;
   final String name = rawName.substring(0, variant?.start);
   // The name of a target can end like a variant.
   final maybe = flutter && variant != null && (variant[1] ?? '').isNotEmpty
@@ -239,8 +231,9 @@ ModuleLocation? moduleLocationOf(
 }
 
 /// Formats the error when a target has two different builds of one library,
-/// at [firstDir] and [secondDir]. The `bazel cquery` line matches the link
-/// warning for equal outlines with different bodies.
+/// at [firstDir] and [secondDir]. Prints the same `bazel cquery` line as the
+/// link warning only when both the target and library labels are certain;
+/// otherwise prints the folders instead of a guess.
 String formatTwoBuildsError({
   required String label,
   required String? output,
@@ -251,13 +244,7 @@ String formatTwoBuildsError({
   final String normLabel = label.startsWith('@@//')
       ? label.substring(2)
       : label;
-  final ModuleLocation? outLoc = output == null
-      ? null
-      : moduleLocationOf(output, flutter: flutter, entry: true);
   final String shown = normLabel.isNotEmpty ? normLabel : (output ?? 'PROGRAM');
-  final String program = normLabel.isNotEmpty
-      ? normLabel
-      : (outLoc?.label ?? 'PROGRAM');
   final ModuleLocation? first = moduleLocationOf(firstDir, flutter: flutter);
   final ModuleLocation? second = moduleLocationOf(secondDir, flutter: flutter);
   final String lib = first?.label ?? second?.label ?? secondDir;
@@ -274,7 +261,7 @@ String formatTwoBuildsError({
       'the mode (`-c`), a define, a flavor or the platform, and what it '
       'declares is not the same there. A program can hold only one.',
     );
-  if (pattern != null) {
+  if (normLabel.isNotEmpty && pattern != null) {
     buf
       ..writeln(
         'How to find it: run this with the flags of your build, such as '
@@ -282,14 +269,15 @@ String formatTwoBuildsError({
       )
       ..writeln(
         '  bazel cquery --noimplicit_deps '
-        '"allpaths($program, filter(\'$pattern\', deps($program)))"',
+        '"allpaths($normLabel, filter(\'$pattern\', deps($normLabel)))"',
       )
       ..writeln(
         'It lists every target on the ways to the library, by its exact name '
         '(above it is read from the folder of the build). The code in brackets '
         'is the build, and the library is there once for each. The targets '
         'that share a code with it are one way. The topmost of them changes '
-        'the options, or the target that has it in its `deps` does.',
+        'the options, or the target that has it in its `deps` (or transition '
+        'attribute) does.',
       );
   }
   buf.write(

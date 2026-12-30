@@ -15182,14 +15182,9 @@ String userGreeting() => coreGreeting();
       expect(two.output, contains('  //pkg:core'));
       expect(two.output, contains('bazel-out/k8-fastbuild/bin/pkg/core'));
       expect(two.output, contains('bazel-out/k8-dbg/bin/pkg/core'));
-      expect(
-        two.output,
-        contains(
-          'bazel cquery --noimplicit_deps '
-          '"allpaths(//pkg:user, '
-          "filter('//:?pkg.core\$', deps(//pkg:user)))\"",
-        ),
-      );
+      // `args` passes no `--target-label`, so no guessed cquery line is
+      // printed; `stArgs` below checks the cquery line with `--target-label`.
+      expect(two.output, isNot(contains('bazel cquery')));
       expect(two.output, isNot(contains('Asked to load several summaries')));
 
       // The same outline in both modes: one of them.
@@ -15275,6 +15270,141 @@ String userGreeting() => coreGreeting();
         ),
       );
       expect(stTwo.output, isNot(contains('Asked to load several summaries')));
+
+      // Equal `index.json` and `outline.dill` with differing excluded
+      // `sources/<key>`: must refuse, never silently pick the first build.
+      final stIndex = Map<String, Object?>.of(
+        jsonDecode(
+          File('${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/index.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>,
+      );
+      final String excludedIndex = jsonEncode({
+        ...stIndex,
+        'excluded': ['pkg/core.dart'],
+        'reasons': {'pkg/core.dart': 'left out'},
+      });
+      for (final (String config, String src) in [
+        ('k8-dbg', 'main'),
+        (stCfg, 'alt'),
+      ]) {
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/index.json',
+          excludedIndex,
+        );
+        File(
+          '${_ws.path}/bazel-out/$config/bin/pkg/core.koutline/outline.dill',
+        ).writeAsBytesSync(
+          File(
+            '${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/outline.dill',
+          ).readAsBytesSync(),
+        );
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/sources/pkg/core.dart',
+          "const coreText = '$src';\n",
+        );
+      }
+      Map<String, Uint8List> stExtraDeclared(List<String> extra) => {
+        ...stDeclared(),
+        for (final path in extra) path: digest(path),
+      };
+      final srcFiles = [
+        'bazel-out/k8-dbg/bin/pkg/core.koutline/sources/pkg/core.dart',
+        'bazel-out/$stCfg/bin/pkg/core.koutline/sources/pkg/core.dart',
+      ];
+      final ({int exitCode, String output}) stSrcDiff = await worker.request(
+        stArgs,
+        inputs: stExtraDeclared(srcFiles),
+      );
+      expect(stSrcDiff.exitCode, isNot(0));
+      expect(stSrcDiff.output, contains('two different builds of one library'));
+      // Missing excluded source digest must also be treated as different.
+      final ({int exitCode, String output}) stSrcMissing = await worker.request(
+        stArgs,
+        inputs: stExtraDeclared([srcFiles.first]),
+      );
+      expect(stSrcMissing.exitCode, isNot(0));
+      expect(
+        stSrcMissing.output,
+        contains('two different builds of one library'),
+      );
+      // Identical excluded source passes silently.
+      _write(srcFiles.last, "const coreText = 'main';\n");
+      final ({int exitCode, String output}) stSrcSame = await worker.request(
+        stArgs,
+        inputs: stExtraDeclared(srcFiles),
+      );
+      expect(stSrcSame.exitCode, 0, reason: stSrcSame.output);
+      expect(stSrcSame.output, isEmpty);
+
+      // Equal outer `index.json` and `outline.dill` with differing
+      // `closure/<id>/index.json` or `closure/<id>/outline.dill`: must refuse.
+      final String closureId = sha256Of(
+        File('${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/outline.dill')
+            .readAsBytesSync(),
+      ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      final String closureIndex = jsonEncode({
+        ...stIndex,
+        'closure': [closureId],
+      });
+      final List<String> closureFiles = [
+        for (final config in ['k8-dbg', stCfg]) ...[
+          'bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/index.json',
+          'bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/outline.dill',
+        ],
+      ];
+      for (final (String config, String reason) in [
+        ('k8-dbg', 'reasonA'),
+        (stCfg, 'reasonB'),
+      ]) {
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/index.json',
+          closureIndex,
+        );
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/index.json',
+          jsonEncode({
+            'version': 2,
+            'outline': 'outline.dill',
+            'excluded': <String>[],
+            'reasons': {'x.dart': reason},
+          }),
+        );
+        File(
+          '${_ws.path}/bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/outline.dill',
+        ).writeAsBytesSync(
+          File(
+            '${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/outline.dill',
+          ).readAsBytesSync(),
+        );
+      }
+      final ({int exitCode, String output}) stClosureIdxDiff = await worker
+          .request(stArgs, inputs: stExtraDeclared(closureFiles));
+      expect(stClosureIdxDiff.exitCode, isNot(0));
+      expect(
+        stClosureIdxDiff.output,
+        contains('two different builds of one library'),
+      );
+      // Equal carried `index.json`, differing carried `outline.dill`.
+      File('${_ws.path}/${closureFiles[2]}').writeAsStringSync(
+        File('${_ws.path}/${closureFiles[0]}').readAsStringSync(),
+      );
+      File('${_ws.path}/${closureFiles[3]}').writeAsStringSync('other-outline');
+      final ({int exitCode, String output}) stClosureDillDiff = await worker
+          .request(stArgs, inputs: stExtraDeclared(closureFiles));
+      expect(stClosureDillDiff.exitCode, isNot(0));
+      expect(
+        stClosureDillDiff.output,
+        contains('two different builds of one library'),
+      );
+      // Equal carried `index.json` and `outline.dill` passes silently.
+      File('${_ws.path}/${closureFiles[3]}').writeAsBytesSync(
+        File('${_ws.path}/${closureFiles[1]}').readAsBytesSync(),
+      );
+      final ({int exitCode, String output}) stClosureSame = await worker
+          .request(stArgs, inputs: stExtraDeclared(closureFiles));
+      expect(stClosureSame.exitCode, 0, reason: stClosureSame.output);
+      expect(stClosureSame.output, isEmpty);
 
       // A dependency that a transition builds in another mode: no root names
       // its folder, and the request does.
