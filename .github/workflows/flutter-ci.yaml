@@ -75,7 +75,8 @@
 #   e2e-windows:         (main and dispatches only, never on pull requests) hello_world (including its Android
 #     targets without `no-windows-ci` and its lockfile check), windows_example, and plugin_example's
 #     windows_bundle_build_test (Windows), codegen's l10n_test and flutter_codegen_test, and other_line's and oldest_line's widget tests and web builds
-#     (their Android targets stay on Linux in e2e-linux-android)
+#     (their Android targets stay on Linux in e2e-linux-android), and test_libs (goldens, filters, coverage; its web test
+#     stays on Linux)
 # android_example runs in full.yaml (nightly) only: its APK + Kotlin actions
 # would make a push job the longest one.
 # plugin_example's Apple targets run in full.yaml only: on Linux every target it
