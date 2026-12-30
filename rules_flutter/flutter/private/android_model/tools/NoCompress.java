@@ -42,21 +42,11 @@ final class NoCompress {
     if (base.equals(KERNEL)) return true;
     int dot = base.lastIndexOf('.');
     if (dot >= 0 && EXTENSIONS.contains(base.substring(dot + 1).toLowerCase(Locale.ROOT))) return true;
-    if (extra == null || extra.isEmpty()) return false;
+    if (extra == null) return false;
+    // AGP matches the plain ending of the name: `model` stores `x.supermodel` too, `.model` does not.
     String lowerName = name.toLowerCase(Locale.ROOT);
-    String lowerBase = base.toLowerCase(Locale.ROOT);
-    for (String raw : extra) {
-      if (raw == null) continue;
-      if (raw.isEmpty()) return true;
-      String pat = raw.toLowerCase(Locale.ROOT);
-      if (pat.indexOf('/') >= 0) {
-        String rel = pat.startsWith("/") ? pat.substring(1) : pat;
-        if (lowerName.equals(rel) || lowerName.endsWith("/" + rel)) return true;
-      } else if (pat.startsWith(".")) {
-        if (lowerBase.endsWith(pat)) return true;
-      } else if (lowerBase.endsWith("." + pat) || lowerBase.equals(pat)) {
-        return true;
-      }
+    for (String ending : extra) {
+      if (ending != null && lowerName.endsWith(ending.toLowerCase(Locale.ROOT))) return true;
     }
     return false;
   }

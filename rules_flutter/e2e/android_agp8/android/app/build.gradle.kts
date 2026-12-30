@@ -50,7 +50,7 @@ android {
 }
 
 androidComponents {
-    onVariants { it.androidResources.noCompress.add("vmodel") }
+    onVariants { it.androidResources.noCompress.add("weights") }
 }
 
 kotlin {

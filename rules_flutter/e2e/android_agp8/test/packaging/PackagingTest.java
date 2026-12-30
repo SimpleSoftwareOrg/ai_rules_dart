@@ -10,13 +10,15 @@ import java.util.zip.ZipFile;
 /** The debug APK against what stock Gradle makes of the same project (`flutter build apk --debug`, 3.47.7). */
 public final class PackagingTest {
   public static void main(String[] args) throws Exception {
-    // `androidResources.noCompress`: `model` from the `android` block, `vmodel` from `androidComponents`.
+    // `androidResources.noCompress`: `model` from the `android` block, which is an ending and no extension, and
+    // `weights` from `androidComponents`.
     TreeMap<String, Boolean> stored = new TreeMap<>();
     stored.put("assets/flutter_assets/assets/dart.model", true);
     stored.put("assets/flutter_assets/assets/dart.plain", false);
     stored.put("assets/native.model", true);
     stored.put("assets/native.plain", false);
-    stored.put("assets/native.vmodel", true);
+    stored.put("assets/native.supermodel", true);
+    stored.put("assets/native.weights", true);
     stored.put("res/raw/raw_model.model", true);
     stored.put("res/raw/raw_plain.plain", false);
     // `packaging.jniLibs.keepDebugSymbols` names the arm64 library alone; the others are stripped.

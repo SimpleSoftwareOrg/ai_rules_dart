@@ -56,11 +56,14 @@ def _action_args_test_impl(ctx):
         asserts.true(env, matched, "expected consecutive args %r %r in %s" % (prev, item, argv))
     for tok in ctx.attr.expected_tokens:
         asserts.true(env, tok in argv, "expected token %r in %s" % (tok, argv))
+    for tok in ctx.attr.absent_tokens:
+        asserts.false(env, tok in argv, "unexpected token %r in %s" % (tok, argv))
     return analysistest.end(env)
 
 _action_args_test = analysistest.make(
     _action_args_test_impl,
     attrs = {
+        "absent_tokens": attr.string_list(),
         "expected_seq": attr.string_list(),
         "expected_tokens": attr.string_list(),
         "mnemonic": attr.string(mandatory = True),
@@ -354,16 +357,20 @@ def android_packaging_settings_test_suite(name):
         variant = "debug",
     )
 
-    # `androidComponents` set another list for the variant than the `android` block holds.
-    android_model_app(
-        name = "_ps_variant_app",
-        abis = ["arm64-v8a"],
-        hub = hub,
-        info = _INFO,
-        model = _model(no_compress = ["model"], variant_no_compress = ["model", "vmodel"]),
-        tags = ["manual"],
-        variant = "debug",
-    )
+    # `androidComponents` set another list for the variant than the `android` block holds: a longer one, and none.
+    for app, variant_no_compress in {
+        "_ps_variant_app": ["model", "weights"],
+        "_ps_variant_empty_app": [],
+    }.items():
+        android_model_app(
+            name = app,
+            abis = ["arm64-v8a"],
+            hub = hub,
+            info = _INFO,
+            model = _model(no_compress = ["model"], variant_no_compress = variant_no_compress),
+            tags = ["manual"],
+            variant = "debug",
+        )
 
     tests = []
 
@@ -431,10 +438,17 @@ def android_packaging_settings_test_suite(name):
     _action_args_test(
         name = name + "_variant_res_test",
         size = "small",
-        expected_seq = ["-0", "vmodel"],
+        expected_seq = ["-0", "weights"],
         expected_tokens = ["model"],
         mnemonic = "RdfAapt2Link",
         target_under_test = ":_ps_variant_app_res",
+    )
+    _action_args_test(
+        name = name + "_variant_empty_res_test",
+        size = "small",
+        absent_tokens = ["-0", "model"],
+        mnemonic = "RdfAapt2Link",
+        target_under_test = ":_ps_variant_empty_app_res",
     )
     _action_args_test(
         name = name + "_app_abi_res_test",
@@ -511,6 +525,7 @@ def android_packaging_settings_test_suite(name):
         ":" + name + "_direct_native_dir_test",
         ":" + name + "_app_res_test",
         ":" + name + "_variant_res_test",
+        ":" + name + "_variant_empty_res_test",
         ":" + name + "_app_abi_res_test",
         ":" + name + "_app_proto_res_test",
         ":" + name + "_app_assets_zip_test",
