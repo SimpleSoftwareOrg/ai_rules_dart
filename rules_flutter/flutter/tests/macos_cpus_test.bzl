@@ -1,6 +1,7 @@
 """Tests that a macOS app build for two CPU types fails at analysis (#428)."""
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
+load("//flutter/private:apple_bundle_version.bzl", "flutter_apple_bundle_version")
 load("//flutter/private:flutter_apple_plugins_aggregator.bzl", "flutter_apple_plugins_aggregator")
 load(
     "//flutter/private:flutter_macos_application.bzl",
@@ -113,23 +114,30 @@ def macos_cpus_test_suite(name):
             platform = platform,
             tags = ["manual"],
         )
-    _one_cpu_analyzes_test(
-        name = name + "_macos_plugins_one_cpu_analyzes",
-        target_under_test = name + "_macos_plugins",
-        size = "small",
-    )
+        flutter_apple_bundle_version(
+            name = "%s_%s_version" % (name, platform),
+            application = app,
+            platform_type = platform,
+            tags = ["manual"],
+        )
 
     # `--macos_cpus` means nothing to an iOS app: a `.bazelrc` that sets it
-    # for other targets leaves the iOS plugin aggregator alone.
-    _two_cpus_analyzes_test(
-        name = name + "_ios_plugins_two_cpus_analyzes",
-        target_under_test = name + "_ios_plugins",
-        size = "small",
-    )
-    tests.extend([
-        name + "_macos_plugins_one_cpu_analyzes",
-        name + "_ios_plugins_two_cpus_analyzes",
-    ])
+    # for other targets leaves the iOS targets of these rules alone.
+    for kind in ["plugins", "version"]:
+        _one_cpu_analyzes_test(
+            name = "%s_macos_%s_one_cpu_analyzes" % (name, kind),
+            target_under_test = "%s_macos_%s" % (name, kind),
+            size = "small",
+        )
+        _two_cpus_analyzes_test(
+            name = "%s_ios_%s_two_cpus_analyzes" % (name, kind),
+            target_under_test = "%s_ios_%s" % (name, kind),
+            size = "small",
+        )
+        tests.extend([
+            "%s_macos_%s_one_cpu_analyzes" % (name, kind),
+            "%s_ios_%s_two_cpus_analyzes" % (name, kind),
+        ])
 
     native.test_suite(
         name = name,
