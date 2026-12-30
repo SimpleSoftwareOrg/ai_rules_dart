@@ -89,10 +89,14 @@ public final class CrashlyticsUploadTest {
     check("POSIX PATH with space resolves firebase", fbPosix.toAbsolutePath().normalize().toString().equals(got));
 
     // Non-executable file on POSIX is skipped.
-    Path binNoExec = Files.createDirectories(tmp.resolve("bin_noexec"));
-    Files.writeString(binNoExec.resolve("firebase"), "not exec", StandardCharsets.UTF_8);
-    String got2 = CrashlyticsUpload.resolveFirebase(Map.of("PATH", binNoExec + ":" + binPosix), false, false);
-    check("POSIX skips non-executable firebase", fbPosix.toAbsolutePath().normalize().toString().equals(got2));
+    if (CrashlyticsUpload.isWindows()) {
+      System.out.println("skipped POSIX skips non-executable firebase: Windows has no POSIX executable bit");
+    } else {
+      Path binNoExec = Files.createDirectories(tmp.resolve("bin_noexec"));
+      Files.writeString(binNoExec.resolve("firebase"), "not exec", StandardCharsets.UTF_8);
+      String got2 = CrashlyticsUpload.resolveFirebase(Map.of("PATH", binNoExec + ":" + binPosix), false, false);
+      check("POSIX skips non-executable firebase", fbPosix.toAbsolutePath().normalize().toString().equals(got2));
+    }
 
     // Windows PATH resolution: prefers .cmd over extensionless POSIX shell script placed by npm.
     Path binWin = Files.createDirectories(tmp.resolve("win npm"));

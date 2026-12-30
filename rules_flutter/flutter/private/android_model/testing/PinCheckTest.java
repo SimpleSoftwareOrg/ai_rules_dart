@@ -82,7 +82,8 @@ public final class PinCheckTest {
 
   private static void fails(String name, Result r, String... lines) {
     boolean ok = r.code == 1 && !r.stamped;
-    for (String line : lines) ok &= r.err.contains(line);
+    String stderr = r.err.replace("\r\n", "\n");
+    for (String line : lines) ok &= stderr.contains(line);
     expect(name, ok, "exit " + r.code + ", wanted every one of " + List.of(lines) + " in stderr:\n" + r.err);
   }
 
