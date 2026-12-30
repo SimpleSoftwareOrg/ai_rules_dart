@@ -49,6 +49,12 @@ ERROR: An error occurred during the fetch of repository 'bazel_skylib+':
 Error in download_and_extract: java.io.IOException: Error downloading [https://github.com/bazelbuild/bazel-skylib/releases/download/1.9.0/x.tar.gz] to /tmp/x: GET returned 503 Service Unavailable
 ERROR: Build did NOT complete successfully
 EOF
+# From Flutter CI 52788313588, shortened: the machine's name service had no answer.
+cat >"$tmp/downloader_unknown_host.txt" <<'EOF'
+ERROR: x/download.bzl:98:36: An error occurred during the fetch of repository 'flutter_sdk_source':
+Error in download_and_extract: java.io.IOException: Error downloading [https://github.com/flutter/flutter/archive/refs/tags/3.47.7.tar.gz] to /tmp/x: Unknown host: codeload.github.com
+ERROR: Build did NOT complete successfully
+EOF
 cat >"$tmp/downloader_404.txt" <<'EOF'
 ERROR: An error occurred during the fetch of repository 'x+':
 Error in download_and_extract: java.io.IOException: Error downloading [https://example.com/x.tar.gz] to /tmp/x: GET returned 404 Not Found
@@ -139,6 +145,7 @@ echo ok >"$tmp/empty.txt"
 # --- Runs again: a fetch failed on the network, and no test failed.
 run "real Go proxy TLS timeout"            1 "$tmp/real_go_proxy.txt"    2 0
 run "Bazel downloader 503"                 1 "$tmp/downloader_503.txt"   2 0
+run "Bazel downloader unknown host"        1 "$tmp/downloader_unknown_host.txt" 2 0
 run "persistent fetch blip stops at limit" 9 "$tmp/real_go_proxy.txt"    2 1
 run "three attempts allowed"               2 "$tmp/real_go_proxy.txt"    3 0 3
 check "warning names the cause" 1 "$(grep -c "::warning::fetch failed on a network error ('TLS handshake timeout'): running again, attempt 2 of 3" "$tmp/log")"
