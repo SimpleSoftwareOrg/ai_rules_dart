@@ -277,7 +277,14 @@ def _artifacts(model, v, which):
     return [e[1] for e in _classpath(model, v, which) if e[0] == "a"]
 
 def used_model_artifacts(model):
-    """Returns the artifact keys Bazel targets actually use from `model["projects"]`."""
+    """Returns the artifact keys Bazel targets actually use from `model["projects"]`.
+
+    Args:
+      model: The decoded `android_model.json` dictionary.
+
+    Returns:
+      A dict mapping each used artifact key to `True`.
+    """
     used = {}
     for p in model["projects"].values():
         configs = ("runtime",) if p.get("gradle_fallback") else ("runtime", "compile", "annotation_processors", "kapt_processors", "ksp_processors", "core_library_desugaring")
