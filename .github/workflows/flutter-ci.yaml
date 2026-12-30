@@ -1522,6 +1522,15 @@ jobs:
             SUMMARY_LABEL="${ws#e2e/}" .github/scripts/with_resource_sampler.sh .github/scripts/android_stall_watchdog.sh .github/scripts/e2e_with_fetch_retry.sh "$runner" --workspace="$ws" --bazel=bazel ${only[@]+"${only[@]}"}
             echo "::endgroup::"
           done
+      # The only place before a merge where real Gradle writes a pin: a fault of the pin's Gradle script fails here.
+      - name: Pin android_agp8 again with Gradle
+        if: contains(matrix.folders, 'e2e/android_agp8 ') || endsWith(matrix.folders, 'e2e/android_agp8')
+        timeout-minutes: 10
+        working-directory: rules_flutter/e2e/android_agp8
+        run: |
+          # Gradle 8.14 does not run on the image's default JDK 25.
+          export JAVA_HOME="${JAVA_HOME_21_X64:?no JDK 21 on this machine}"
+          ../../.github/scripts/android_pin_check.sh bazel run //:android_pin
       # What the host holds when the leg ends, failed, cancelled or timed out: the step's own
       # sampler lines are the record when it is lost, this is the record when it is not.
       - name: Memory report (after the workspaces)

@@ -2184,7 +2184,7 @@
         "android/app/libs/payment.jar": "dcff383d5b5d0991d7c7e6ac92714e4c3bf8c89109fdda8b9b1b629b8471001b",
         "android/app/libs/scanner.aar": "66fd27667a87bf1b08cb2d3b56ad103394e371e18515e09433fafeee25b92c4d",
         "android/build.gradle.kts": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba",
-        "android/colors/build.gradle.kts": "ffeb03d3a603d23f6556b83c3c273e0f1bbee5a2a4a0cf996c568c39926d2b0c",
+        "android/colors/build.gradle.kts": "8e8122d038378fc0d1146100c4e2801c91c1ef0cf29099e335b71a5f6c9ac80d",
         "android/gradle.properties": "0f82b18017fba6bb5ce3aa4b2d1a00c9382fc8aae7b1d9326e44b18abd66d80b",
         "android/gradle/wrapper/gradle-wrapper.properties": "297c9e63b6fa6e7e8b221900fa1787c1a0e38869d8957da66389fd0f6b00f78e",
         "android/notes/build.gradle.kts": "22c5a8f8c955efe0708ae2d2b14df9ba6600a893c3c84163448e9db452d7a70b",
@@ -4754,7 +4754,8 @@
         "https://dl.google.com/dl/android/maven2/",
         "https://repo.maven.apache.org/maven2/",
         "https://storage.googleapis.com/download.flutter.io/",
-        "ws:android/repo/"
+        "ws:android/repo/",
+        "ws:android/colors/repo/"
     ],
     "schema": 4,
     "tool_classpaths": {
