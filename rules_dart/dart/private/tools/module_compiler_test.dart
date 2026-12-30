@@ -1810,6 +1810,7 @@ int first((int, int) pair) {
           '--keep-edited-min-sources=1',
           '--evict-others-above-mb=100',
           '--max-rss-mb=200',
+          '--alone-after-ms-for-test=600000',
         ];
 
         /// The timing line of each of [requests] to one worker: for the module
@@ -2027,6 +2028,73 @@ int first((int, int) pair) {
           ]);
           // Request 0 started on a module state, so no shared state exists.
           expect(lines.map(dropped), everyElement(isFalse));
+        });
+
+        test('an alone module is unconfirmed until edited again, and goes '
+            'first at every limit', () async {
+          final List<String> lines = await edits(
+            [cap],
+            [
+              ('kone', '50'),
+              // Over soft limit: unconfirmed `kone` goes without protection.
+              ('ktwo', '150'),
+              ('kone', '50'),
+            ],
+          );
+          expect(lines[0], contains('state=module-fresh'));
+          expect(lines[0], contains('reason=module-alone:'));
+          expect(lines[1], contains('dropped=others'));
+          expect(lines[1], isNot(contains('trim=')));
+          expect(lines[2], contains('state=module-fresh'));
+        });
+
+        test('a worker holds at most one unconfirmed alone module, and drops '
+            'it in use over the hard limit', () async {
+          final List<String> lines = await edits(
+            [cap, '--alone-after-ms-for-test=0'],
+            [
+              ('kone', '50'),
+              ('ktwo', '50'),
+              ('kone', '50'),
+              // Confirm `kone`; unconfirmed `kthree` hits the hard limit.
+              ('kone', '50'),
+              ('kthree', '250'),
+              ('kone', '50'),
+              ('kthree', '50'),
+            ],
+          );
+          expect(lines[0], contains('modules=1/'));
+          expect(lines[1], contains('modules=1/'));
+          expect(lines[2], contains('modules=2/'));
+          expect(lines[3], contains('state=module-kept'));
+          expect(lines[4], contains('state=module-fresh'));
+          expect(lines[4], contains('dropped=others'));
+          expect(lines[5], contains('state=module-kept'));
+          expect(lines[6], contains('state=module-fresh'));
+        });
+
+        test('a small module resets the idle clock and does not make the next '
+            'request alone', () async {
+          _write('ksmall/lib/s.dart', 'int s() => 0;\n');
+          _write('kbig/lib/a.dart', 'int a() => 1;\n');
+          _write('kbig/lib/b.dart', 'int b() => 2;\n');
+          final _Worker worker = await _Worker.start(
+            flags: const [
+              '--worker-timing',
+              '--keep-module-min-sources=0',
+              '--keep-edited-min-sources=2',
+              '--alone-after-ms-for-test=600000',
+            ],
+          );
+          expect((await worker.request(_moduleArgs('ksmall'))).exitCode, 0);
+          expect((await worker.request(_moduleArgs('kbig'))).exitCode, 0);
+          expect((await worker.request(_moduleArgs('kbig'))).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> lines = const LineSplitter().convert(worker.log);
+          expect(lines, hasLength(3));
+          expect(state(lines[0]), 'fresh');
+          expect(state(lines[1]), 'kept');
+          expect(state(lines[2]), 'module-fresh');
         });
 
         test('stay after a request for another module', () async {
@@ -4532,7 +4600,11 @@ void uPrint() {
       bool afterOther = false,
     }) async {
       final _Worker worker = await _Worker.start(
-        flags: ['--worker-timing', ...flags],
+        flags: [
+          '--worker-timing',
+          if (afterOther) '--alone-after-ms-for-test=600000',
+          ...flags,
+        ],
       );
       if (afterOther) {
         _write('kwarm/lib/w.dart', 'int w = 0;\n');
@@ -5708,7 +5780,13 @@ int pong(int n) => n > 0 ? ping(n - 1) : 2;
         test('without the flag nothing is kept from the first '
             'compile', () async {
           final _Worker worker = await _Worker.start(
-            flags: ['--worker-timing', ...flags, fresh, keepEdited],
+            flags: [
+              '--worker-timing',
+              ...flags,
+              fresh,
+              keepEdited,
+              '--alone-after-ms-for-test=600000',
+            ],
           );
           _write('kwarm/lib/w.dart', 'int w = 0;\n');
           expect(
@@ -7836,7 +7914,11 @@ base class User with Sized {}
 
     test('keeps no module with --keep-module-min-sources=0', () async {
       final _Worker worker = await _Worker.start(
-        flags: ['--worker-timing', '--keep-module-min-sources=0'],
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--alone-after-ms-for-test=600000',
+        ],
       );
       expect((await worker.request(big('kept'))).exitCode, 0);
       expect(await worker.close(), 0);
@@ -7936,7 +8018,11 @@ base class User with Sized {}
       final Map<String, String> files = series.sources();
       writeAll(files);
       final _Worker worker = await _Worker.start(
-        flags: ['--worker-timing', '--keep-module-min-sources=0'],
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--alone-after-ms-for-test=600000',
+        ],
       );
       final _Worker off = await _Worker.start(
         flags: [
@@ -7989,6 +8075,7 @@ base class User with Sized {}
           '--keep-edited-min-sources=1',
           '--evict-others-above-mb=100',
           '--kept-rss-cap-mb=0',
+          '--alone-after-ms-for-test=600000',
         ],
       );
       for (final (String out, String rss) in const [

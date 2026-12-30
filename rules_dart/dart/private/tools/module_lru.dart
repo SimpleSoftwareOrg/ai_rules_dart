@@ -104,11 +104,13 @@ class ModuleLru<V> {
 /// dependency changes the key of every module above it: neither is worth a
 /// state, but for a module that was being edited itself. A module's first
 /// request that arrives alone (the first request of this worker, or after
-/// [defaultAloneAfter] idle) is taken for an edit, so edit 2 already finds a
-/// state of its own.
+/// [defaultAloneAfter] idle) is kept as an unconfirmed state so edit 2 already
+/// finds it: a worker keeps at most one unconfirmed module, a new alone request
+/// replaces it, and it goes first at every limit without edited-module
+/// protection until a second request with the same key confirms it.
 class ModuleEdits {
-  ModuleEdits({this.aloneAfter = defaultAloneAfter, DateTime Function()? clock})
-    : _clock = clock ?? _now;
+  ModuleEdits({this.aloneAfter = defaultAloneAfter, int Function()? clock})
+    : _clock = clock ?? _monotonicMicros;
 
   /// After this long with no request in flight, the next request came alone.
   static const defaultAloneAfter = Duration(seconds: 2);
@@ -116,14 +118,13 @@ class ModuleEdits {
   /// The requests remembered, the oldest forgotten first.
   static const _maxModules = 4096;
 
-  // Only decides whether a worker keeps state, never written to an output.
-  // ignore: no_wall_clock_in_actions
-  static DateTime _now() => DateTime.now();
+  static final Stopwatch _stopwatch = Stopwatch()..start();
+  static int _monotonicMicros() => _stopwatch.elapsedMicroseconds;
 
   /// How long without a request in flight before the next request came alone.
   final Duration aloneAfter;
-  final DateTime Function() _clock;
-  DateTime? _lastEnd;
+  final int Function() _clock;
+  int? _lastEnd;
   bool _alone = false;
   bool _keptAlone = false;
 
@@ -135,14 +136,15 @@ class ModuleEdits {
   final Set<String> _edited = {};
   int _requests = 0;
 
-  /// Whether the last [request] was kept because it arrived alone.
+  /// Whether the last [request] was kept because it arrived alone (unconfirmed
+  /// until its next request with the same key).
   bool get keptAlone => _keptAlone;
 
   /// Notes that a worker request begins, recording whether it arrived alone
   /// (the first request of this worker, or after at least [aloneAfter] idle).
   void beginRequest() {
-    final DateTime? lastEnd = _lastEnd;
-    _alone = lastEnd == null || _clock().difference(lastEnd) >= aloneAfter;
+    final int? lastEnd = _lastEnd;
+    _alone = lastEnd == null || _clock() - lastEnd >= aloneAfter.inMicroseconds;
   }
 
   /// Notes that a worker request ended.
@@ -162,9 +164,10 @@ class ModuleEdits {
   /// there is room for what it costs: what it cost last ([setCost]), or else
   /// [estimate]; [ModuleLru.atLeast] modules always have room, unless
   /// [evicted]. Room is made only from modules nobody asked for since that
-  /// request, so an alone first request never evicts an edited module. Else,
-  /// edits that take turns between more modules than fit would each drop the
-  /// state the next one needs, and every compile would start over.
+  /// request, so an alone first request never evicts an edited module; it
+  /// replaces any existing unconfirmed module. Else, edits that take turns
+  /// between more modules than fit would each drop the state the next one
+  /// needs, and every compile would start over.
   ///
   /// Where [keepAtNewKey] says so, a module kept because it was being edited is
   /// also worth keeping when its key changes, once: somebody is likely to go on
@@ -214,10 +217,15 @@ class ModuleEdits {
       goes.add(other);
       room += kept.bytesOf(other);
     }
+    if (firstAlone) {
+      for (final String other in kept.uneditedKeys) {
+        if (!goes.contains(other)) goes.add(other);
+      }
+    }
     goes.forEach(kept.remove);
     dropped.addAll(goes);
     _evicted.remove(id);
-    _edited.add(id);
+    if (!firstAlone) _edited.add(id);
     _keptAlone = firstAlone;
     return true;
   }

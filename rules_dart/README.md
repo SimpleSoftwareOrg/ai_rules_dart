@@ -1728,8 +1728,10 @@ Both run as persistent workers that keep state between requests:
   state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a Flutter
   one); from the third on it compiles only what changed. A changed option, or
   a file that is gone or renamed, starts that over; a build that compiles
-  every module once, one after the other, keeps at most the first module (or
-  one after an idle pause) of a worker, without evicting edited modules.
+  every module once, one after the other, keeps at most one unconfirmed module
+  per worker: a new alone request replaces it, and it goes first at every limit
+  with no protection from `--kept-rss-cap-mb` until a second request with the
+  same key confirms it.
   After a changed dependency the module is compiled whole once. When you were
   editing it, it gets its new state in that compile, so that your next edit of
   it compiles only what changed. That compile is 7 to 15 % more work for a package

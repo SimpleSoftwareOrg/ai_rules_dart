@@ -205,50 +205,89 @@ void main() {
     });
 
     test('from its first request when it arrives alone (fake clock)', () {
-      var now = DateTime.utc(2026);
+      var now = 0;
+      const s = 1000000;
+      const ms = 1000;
       final edits = ModuleEdits(clock: () => now);
       final kept = ModuleLru<String>(300 * mb);
-      bool ask(String id, {String key = 'k', Duration take = Duration.zero}) {
+      bool ask(
+        String id, {
+        String key = 'k',
+        int take = 0,
+        List<String>? dropped,
+      }) {
         edits.beginRequest();
-        final bool worth = edits.request(id, key, 100 * mb, kept, []);
+        final bool worth = edits.request(
+          id,
+          key,
+          100 * mb,
+          kept,
+          dropped ?? [],
+        );
         if (worth) {
-          kept.put(id, id, 100 * mb);
+          kept.put(id, id, 100 * mb, unedited: edits.keptAlone);
           edits.setCost(id, 100 * mb);
         }
-        now = now.add(take);
+        now += take;
         edits.endRequest();
         return worth;
       }
 
-      // First request of the worker process arrives alone.
-      expect(ask('a', take: const Duration(seconds: 5)), isTrue);
+      // First request of the worker process arrives alone and is unconfirmed.
+      expect(ask('a', take: 5 * s), isTrue);
       expect(edits.keptAlone, isTrue);
+      expect(kept.isUnedited('a'), isTrue);
       // Immediate next request (even after a long compile) is not alone.
-      now = now.add(const Duration(milliseconds: 50));
+      now += 50 * ms;
       expect(ask('b'), isFalse);
       expect(edits.keptAlone, isFalse);
       // Idle gap just below threshold is not alone.
-      now = now.add(const Duration(milliseconds: 1999));
+      now += 1999 * ms;
       expect(ask('c'), isFalse);
       // Small request (endRequest without request) resets idle clock.
-      now = now.add(const Duration(seconds: 3));
+      now += 3 * s;
       edits.beginRequest();
       edits.endRequest();
-      now = now.add(const Duration(milliseconds: 100));
+      now += 100 * ms;
       expect(ask('d'), isFalse);
-      // Idle gap at threshold: first request of a new module is kept.
-      now = now.add(const Duration(seconds: 2));
-      expect(ask('e'), isTrue);
+      // Idle gap at threshold: replaces the single unconfirmed module `a`.
+      now += 2 * s;
+      final replaced = <String>[];
+      expect(ask('e', dropped: replaced), isTrue);
       expect(edits.keptAlone, isTrue);
-      expect(kept.keys, ['a', 'e']);
+      expect(replaced, ['a']);
+      expect(kept.keys, ['e']);
+      expect(kept.isUnedited('e'), isTrue);
+      // A second request with the same key confirms `e`.
+      now += 50 * ms;
+      expect(ask('e'), isTrue);
+      expect(edits.keptAlone, isFalse);
+      expect(kept.isUnedited('e'), isFalse);
+      // An unconfirmed module whose key changes drops without keepAtNewKey.
+      now += 3 * s;
+      expect(ask('f'), isTrue);
+      expect(kept.isUnedited('f'), isTrue);
+      now += 50 * ms;
+      expect(
+        edits.request(
+          'f',
+          'other',
+          100 * mb,
+          kept,
+          [],
+          keepAtNewKey: () => true,
+        ),
+        isFalse,
+      );
       // A module already seen with a different key is not kept when alone.
-      now = now.add(const Duration(seconds: 3));
+      now += 3 * s;
       expect(ask('b', key: 'other'), isFalse);
       expect(edits.keptAlone, isFalse);
     });
 
     test('an alone first request does not evict edited modules', () {
-      var now = DateTime.utc(2026);
+      var now = 0;
+      const s = 1000000;
       final edits = ModuleEdits(clock: () => now);
       final kept = ModuleLru<String>(200 * mb, atLeast: 2);
       bool ask(String id) {
@@ -265,10 +304,10 @@ void main() {
       }
 
       expect(ask('a'), isTrue);
-      now = now.add(const Duration(seconds: 3));
+      now += 3 * s;
       expect(ask('b'), isTrue);
       // Budget full with two edited modules: alone request `c` waits.
-      now = now.add(const Duration(seconds: 3));
+      now += 3 * s;
       expect(ask('c'), isFalse);
       expect(kept.keys, ['a', 'b']);
     });
