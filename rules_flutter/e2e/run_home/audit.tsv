@@ -31,6 +31,7 @@
 @rules_flutter//flutter/private/tools:macho_edit	exec build tool (AOT); outputs only, no CLI spawn
 @rules_flutter//flutter/private/tools:macho_fat_archive_test	unit test of the fat-archive writer; runs on the host, spawns no CLI
 @rules_flutter//flutter/private/tools:macos_notarize_test	Dart unit test of macos_notarize over stubbed codesign/ditto/xcrun commands and temp dirs; no real CLI spawn or network
+@rules_flutter//flutter/private/tools:adb_server_test	Dart unit test over a made-up adb in a temp directory; no CLI spawn
 @rules_flutter//flutter/private/tools:user_path_test	Dart unit test over temp directories; no CLI spawn
 @rules_flutter//flutter/private/tools:manifest_workspace_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:merge_android_manifests	exec build tool (AOT); outputs only, no CLI spawn
@@ -190,10 +191,12 @@ e2e/drive_ios:drive_fail_test	red-twin flutter_drive_test whose driver exits 1; 
 @rules_flutter//flutter/private/android_model/testing:model_test_test_1	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:model_test_test_2	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:model_test_test_3	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:model_test_test_4	generated member of the model_test Starlark unittest suite; runs under `bazel test`, starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:no_compress_test	Java unit test of the zip store list (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:packaging_patterns_test	Java unit test of AGP packaging glob matching (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:page_size_test	Java unit test of the 16 KB page check (pure JDK); starts no program and writes made-up ELF files and a zip under a temporary directory only
 @rules_flutter//flutter/private/android_model/testing:pin_check_test	Java unit test of the stale-pin check (pure JDK); starts no program and writes files under TEST_TMPDIR only
 @rules_flutter//flutter/private/android_model/testing:pin_test	Java unit test of what the pin check compares (pure JDK); starts no program and writes no file
+@rules_flutter//flutter/private/android_model/testing:repositories_test	Java unit test of the Gradle repositories of the pin, extracted from model.init.gradle (pure JDK); starts no program and writes no file
 @rules_flutter//flutter/private/android_model/testing:v1_0_android_model_bzl_test	diff_test that the checked-in 1.0 model .bzl matches the one generated from the JSON fixture; compares two files, starts no other program and writes no file
 @rules_flutter//flutter/private/android_model/testing:worker_loop_test	Java unit test of WorkerLoop JSON worker dispatch and stream isolation (pure JDK); starts no program and writes no file

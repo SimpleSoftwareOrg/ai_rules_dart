@@ -190,6 +190,26 @@ java_test(
     use_testrunner = False,
 )
 
+# Which repositories a project resolves from, and which addresses hold a login (`RdfRepositories` in model.init.gradle).
+genrule(
+    name = "rdf_repositories_java",
+    srcs = ["//flutter/private/android_model/tools:model.init.gradle"],
+    outs = ["RdfRepositories.java"],
+    cmd = "(echo 'package rules_flutter.android;'; awk '/\\/\\/ --- RdfRepositories ---/{f=1;next}/\\/\\/ --- end RdfRepositories ---/{f=0}f' $<) > $@",
+)
+
+java_test(
+    name = "repositories_test",
+    size = "small",
+    srcs = [
+        "RepositoriesTest.java",
+        ":rdf_repositories_java",
+    ],
+    javacopts = ["-XepDisableAllChecks"],
+    main_class = "rules_flutter.android.RepositoriesTest",
+    use_testrunner = False,
+)
+
 # The pubspec.lock git line reader and checkout mapping (`RdfGitLock` in model.init.gradle).
 genrule(
     name = "rdf_git_lock_java",

@@ -498,6 +498,8 @@ reads `flutter.versionCode` itself, the pin warns and names the fix, `versionCod
 ## Where the Maven artifacts come from
 
 The pin records, for each artifact, its sha256 and the address of the repository Gradle took it from.
+The repositories are those Gradle resolves the project from: the project's own, or those of
+`dependencyResolutionManagement` in the settings file, as its `repositoriesMode` says.
 The sha256 decides what is accepted; the addresses are where Bazel asks, in order. For an artifact of
 Maven Central (`repo.maven.apache.org` or `repo1.maven.org`) the rules add Google's mirror of Central
 (`maven-central.storage-download.googleapis.com/maven2`) after the address in the pin, so a Central
@@ -536,6 +538,32 @@ mirror (a build that may reach no other host than the company's). `--distdir=<di
 of files named as in the addresses (`kotlin-stdlib-2.4.0.jar`); a file there with the pinned sha256 is
 used without any request. Bazel's repository cache (`--repository_cache`) serves a download by its
 sha256, so a CI that keeps it between jobs asks no server for an artifact it has had before.
+
+### Private repositories
+
+A Maven server that wants a login needs it twice: Gradle uses its own when it pins
+(`credentials { }` in the Gradle file), and Bazel asks the server again when it fetches. Bazel does
+not see Gradle's login. Give it to Bazel with a
+[credential helper](https://github.com/EngFlow/credential-helper-spec), a program that prints the
+header the server wants, in `.bazelrc`:
+
+```
+common --credential_helper=maven.example.com=%workspace%/tools/maven_credentials
+```
+
+[Private servers and tokens](../../rules_dart/docs/pub.md#private-servers-and-tokens) has a helper that
+takes the token from the environment, which is also the way for a CI.
+
+The pin is checked in, so an address may not hold a login: `bazel run //:android_pin` fails on
+`https://user:password@...`, on an address with a query (`?token=...`) and on a `dl.cloudsmith.io`
+address with its token in the path (use `/basic/` there and a login). It names the repository and the
+server, not the login. A key in the path is known for `dl.cloudsmith.io` only. The pin cannot tell it
+from a folder name on any other server, so look at the addresses in `repositories` of the pin yourself
+before you check it in.
+
+The pin also fails on an artifact from an Ivy repository (`ivy { layout("maven") }` works) or from a
+`flatDir` repository that Bazel has to fetch, and names the repository: Bazel fetches only from the
+Maven layout.
 
 ## Variants and flavors
 

@@ -8,7 +8,7 @@ they run, `xcarchive` and `flutter_dist` with Bazel's own error, as it is no app
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@rules_apple//apple:xcarchive.bzl", "xcarchive")
 load("//flutter:defs.bzl", "flutter_dist")
-load("//flutter:ios.bzl", "flutter_ios_device_debug_app", "flutter_ios_store_check_test", "flutter_symbols_upload")
+load("//flutter:ios.bzl", "flutter_ios_device_debug_app", "flutter_ios_simulator_build", "flutter_ios_simulator_debug_app", "flutter_ios_store_check_test", "flutter_symbols_upload")
 
 visibility(["//flutter/tests/..."])
 
@@ -78,7 +78,17 @@ def ios_device_debug_app_test_suite(name):
             message = "//flutter/tests:{0}_{1}: `app` //flutter/tests:{0}_{1}_app must build one .ipa or .app, and builds {2}".format(name, app, builds),
             target_under_test = ":%s_%s" % (name, app),
         )
-    tests = ["ipa", "bundle", "nothing", "two", "tags"]
+    tests = ["ipa", "bundle", "nothing", "two", "tags", "simulator"]
+
+    # Its own transition is the inner one, so the app stays one for the simulator whatever is around it.
+    flutter_ios_simulator_debug_app(name = name + "_simulator_app", app = ":%s_ipa_app" % name, tags = ["manual"])
+    flutter_ios_device_debug_app(name = name + "_simulator", app = ":%s_simulator_app" % name)
+    _fails_test(
+        name = name + "_simulator_test",
+        message = ("//flutter/tests:{0}_simulator: `app` //flutter/tests:{0}_simulator_app is an app for the simulator. " +
+                   "Name the `flutter_ios_app` or `ios_application` that it builds.").format(name),
+        target_under_test = ":%s_simulator" % name,
+    )
 
     flutter_ios_device_debug_app(name = name + "_tagged", app = ":%s_ipa_app" % name, tags = ["mine"], testonly = True)
     _tags_test(
@@ -87,21 +97,38 @@ def ios_device_debug_app_test_suite(name):
         own_tags = native.existing_rule(name + "_tagged")["tags"],
     )
 
-    # A target in between hides the app, and the name of the file still tells.
+    # Targets in between do not hide the app, also not one whose `.app` has the name of a real one.
     native.filegroup(name = name + "_hidden", srcs = [phone], tags = ["manual"])
+    native.filegroup(name = name + "_bundle_hidden_once", srcs = [":%s_bundle" % name], tags = ["manual"])
+    native.filegroup(name = name + "_bundle_hidden", srcs = [":%s_bundle_hidden_once" % name], tags = ["manual"])
+    flutter_ios_simulator_build(name = name + "_bundle_in_sim_build", targets = [":%s_bundle" % name], tags = ["manual"])
     named = ("//flutter/tests:{0}_ipa is always a debug build, for flutter_dev. Name its app, //flutter/tests:{0}_ipa_app, " +
              "and run this with `-c opt --ios_multi_cpus=arm64`.").format(name)
+
+    # Copied to a folder, it is a file like any other, and its name still tells.
+    native.genrule(
+        name = name + "_file",
+        outs = ["copied/%s_ipa.debug_ios_app.zip" % name],
+        cmd = "touch $@",
+        tags = ["manual"],
+    )
     unnamed = ("{0}_ipa.debug_ios_app.zip is always a debug build, for flutter_dev. Name its app and run this with " +
                "`-c opt --ios_multi_cpus=arm64`.").format(name)
     flutter_symbols_upload(name = name + "_upload", app = phone, service = "sentry", tags = ["manual"], tool = "//flutter/private/tools:symbols_upload")
     flutter_ios_store_check_test(name = name + "_store", app = phone, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_bundle", app = ":%s_bundle" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_hidden", app = ":%s_hidden" % name, tags = ["manual"])
+    flutter_ios_store_check_test(name = name + "_store_bundle_hidden", app = ":%s_bundle_hidden" % name, tags = ["manual"])
+    flutter_ios_store_check_test(name = name + "_store_bundle_targets", app = ":%s_bundle_in_sim_build" % name, tags = ["manual"])
+    flutter_ios_store_check_test(name = name + "_store_file", app = ":%s_file" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_own", app = ":%s_ipa_app" % name, tags = ["manual"])
     for subject, refusal in {
         "store": named,
         "store_bundle": named.replace("_ipa", "_bundle"),
-        "store_hidden": unnamed,
+        "store_bundle_hidden": named.replace("_ipa", "_bundle"),
+        "store_bundle_targets": named.replace("_ipa", "_bundle"),
+        "store_file": unnamed,
+        "store_hidden": named,
         "store_own": "",
         "upload": named,
     }.items():

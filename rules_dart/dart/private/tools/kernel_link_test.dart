@@ -1262,6 +1262,21 @@ void main(List<String> args) {
             ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
         }
         expect(await ask(6, digests), contains('  //lib:a\n'));
+        // Old command line without `--label=` still links cleanly and warns
+        // without shifting any positional argument.
+        proc.stdin.add(
+          _requestFrameForTest(['out.dill', e, a, b], 7, inputs: digests),
+        );
+        await proc.stdin.flush();
+        final (
+          int oldCode,
+          String oldOutput,
+          int oldId,
+        ) = await _readResponseForTest(responses)
+            .timeout(const Duration(minutes: 2));
+        expect((oldCode, oldId), (0, 7), reason: oldOutput);
+        expect(oldOutput, contains('WARNING: PROGRAM uses a library '));
+        expect(File('${_tmp.path}/out.dill').readAsStringSync(), 'Eplain');
         // Equal bundle digests with the same offset do not settle it when the
         // lengths differ.
         module(a, 'lib/a.dart', 'plain', bundle: (file: 'plainX', offset: 0));
@@ -1271,7 +1286,7 @@ void main(List<String> args) {
             ..['$dir/index.json'] = digestOf('$dir/index.json')
             ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
         }
-        expect(await ask(7, digests), contains('  //lib:a\n'));
+        expect(await ask(8, digests), contains('  //lib:a\n'));
         // Differing bundle digests still stay silent when the kernel slice
         // bytes are equal.
         module(a, 'lib/a.dart', 'same!', bundle: (file: 'AAAsame!', offset: 3));
@@ -1281,14 +1296,14 @@ void main(List<String> args) {
             ..['$dir/index.json'] = digestOf('$dir/index.json')
             ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
         }
-        expect(await ask(8, digests), isEmpty);
+        expect(await ask(9, digests), isEmpty);
         // A missing digest falls back to comparing lengths and bytes.
         final withoutDigest = Map<String, Uint8List>.of(digests)
           ..remove('$b/k0.bin');
-        expect(await ask(9, withoutDigest), isEmpty);
+        expect(await ask(10, withoutDigest), isEmpty);
         module(b, 'lib/a.dart', 'diff!', bundle: (file: 'BBdiff!', offset: 2));
         withoutDigest['$b/index.json'] = digestOf('$b/index.json');
-        expect(await ask(10, withoutDigest), contains('  //lib:a\n'));
+        expect(await ask(11, withoutDigest), contains('  //lib:a\n'));
         // A standalone kernel beside a bundled one compares slice bytes:
         // silent when equal (even with differing digests), warning when not.
         module(a, 'lib/a.dart', 'same!');
@@ -1301,12 +1316,12 @@ void main(List<String> args) {
           '$b/index.json': digestOf('$b/index.json'),
           '$b/k0.bin': digestOf('$b/k0.bin'),
         };
-        expect(await ask(11, mixed), isEmpty);
+        expect(await ask(12, mixed), isEmpty);
         module(b, 'lib/a.dart', 'diff!', bundle: (file: 'XXdiff!', offset: 2));
         mixed
           ..['$b/index.json'] = digestOf('$b/index.json')
           ..['$b/k0.bin'] = digestOf('$b/k0.bin');
-        expect(await ask(12, mixed), contains('  //lib:a\n'));
+        expect(await ask(13, mixed), contains('  //lib:a\n'));
         await proc.stdin.close();
         expect(await proc.exitCode, 0);
       });

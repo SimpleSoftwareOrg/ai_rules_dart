@@ -857,7 +857,7 @@ exit 1
             (StateError e) => e.message,
             'message',
             allOf(
-              contains('Failed to start hermetic adb server on port $p1:\n'),
+              contains('Failed to start the adb server on port $p1:\n'),
               contains('error: unknown flag --bogus'),
             ),
           ),

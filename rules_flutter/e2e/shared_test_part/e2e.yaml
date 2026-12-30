@@ -11,8 +11,9 @@ commands:
     os: [linux, macos]
     run: bazel run //:check_no_whole
   - name: defines side by side, prebuilt test with part, and leaf test pass
-    # The regex names the file that `check_base_packages` reads.
-    run: bazel test --test_output=errors --remote_download_regex=.*flutter_base.keys //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test //:fit_prebuilt_test //:fit_wrap_prebuilt_test //:fit_tracked
+    # The regex names the file that `check_base_packages` reads. A cache may hold a copy of the part
+    # in place of a test's link to it (#1955), so what the checks read is linked here.
+    run: bazel test --modify_execution_info=DartKernelLink=+no-cache --test_output=errors --remote_download_regex=.*flutter_base.keys //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test //:fit_prebuilt_test //:fit_wrap_prebuilt_test //:fit_tracked
     min_tests_executed: 11
   - name: tests in reach of the part link to it and the leaf test keeps its whole program
     os: [linux, macos]
@@ -31,22 +32,22 @@ commands:
     min_tests_executed: 6
   - name: a test under -c dbg, configured apart from its modules, passes under path mapping
     os: [linux, macos]
-    run: bazel test -c dbg --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
+    run: bazel test -c dbg --modify_execution_info=DartKernelLink=+no-cache --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
     min_tests_executed: 2
   - name: so does one under -c opt
     os: [linux, macos]
-    run: bazel test -c opt --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
+    run: bazel test -c opt --modify_execution_info=DartKernelLink=+no-cache --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
     min_tests_executed: 2
   - name: both linked to the part of their modules, in another output folder
     os: [linux, macos]
     run: bazel run //:check_part_modes
   - name: a test under -c dbg passes without path mapping
     os: [linux, macos]
-    run: bazel test -c dbg --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
+    run: bazel test -c dbg --modify_execution_info=DartKernelLink=+no-cache --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
     min_tests_executed: 2
   - name: and one under -c opt
     os: [linux, macos]
-    run: bazel test -c opt --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
+    run: bazel test -c opt --modify_execution_info=DartKernelLink=+no-cache --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
     min_tests_executed: 2
   - name: these link to that part too
     os: [linux, macos]
