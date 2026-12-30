@@ -25,3 +25,7 @@ common --no@rules_flutter//flutter:test_track_widget_creation
 Take `-c dbg` out of all commands and out of `.bazelrc`, and `-c opt` out of those that run tests: with either, Bazel
 configures the dependencies of a test twice. With `--experimental_output_paths=strip` as well, each test also links its
 whole program instead of the shared test part. The results are right; it only costs time and disk.
+
+With either `-c`, a coverage report names a generated source below the folder of a build without `-c`, for example
+`bazel-out/k8-fastbuild/bin`. Where a test that tracks and one that does not reach the same library, the combined report
+lists each generated source of that library twice, once for each folder.

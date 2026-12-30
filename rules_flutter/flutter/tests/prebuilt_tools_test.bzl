@@ -175,7 +175,7 @@ def _archive_repo_manifest_test_impl(ctx):
 _archive_repo_manifest_test = unittest.make(_archive_repo_manifest_test_impl)
 
 def _untracked_pack_repo_test_impl(ctx):
-    """The repository of the pack with widget creation tracking has the group that the toolchain names."""
+    """The repository of the pack without widget creation tracking has the group that the toolchain names."""
     env = unittest.begin(ctx)
     downloads = []
     files = {}
