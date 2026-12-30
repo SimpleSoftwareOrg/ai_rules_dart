@@ -1,0 +1,24 @@
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+name: perf-lab e2e of some folders
+permissions: {contents: read}
+jobs:
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 170
+    defaults: {run: {working-directory: rules_flutter, shell: bash}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: {persist-credentials: false}
+      - {if: "runner.os == 'Linux'", run: .github/scripts/enable_linux_sandbox.sh}
+      - {if: "runner.os != 'Windows'", uses: ./rules_flutter/.github/actions/android-ndk}
+      - run: |
+          bad=0
+          for w in hello_world ffi_plugin_example multi_window_example plugin_example; do
+            echo "##[group]FOLDER $w"
+            # CI runs `bazel test //...` itself on Windows, not the runner.
+            if [ "$RUNNER_OS" = Windows ]; then (cd e2e/$w && bazel --output_user_root=C:/b test //... --keep_going --test_output=errors) && r=ok || { r=RED; bad=1; }
+            elif .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/$w --bazel=bazel; then r=ok; else r=RED; bad=1; fi
+            echo "##[endgroup]"; echo "FOLDER $w: $r"
+          done
+          exit $bad
