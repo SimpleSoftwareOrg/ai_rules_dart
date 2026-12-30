@@ -1315,7 +1315,11 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
         getattr(toolchain, "module_pack_tracks", False),
     )
     text_use = module_text_use(spec.embed_sources, tools)
-    texts = ctx.actions.declare_file(stem + ".texts", sibling = kmod) if text_use.apart else None
+
+    # The pack of an application's module holds the text file too, and only a compile with the same outputs takes it:
+    # with `embed_sources` off the file is written, and no program links it.
+    apart = text_use.apart or (pack_use.pack != None and spec.record_env and getattr(tools, "texts", False))
+    texts = ctx.actions.declare_file(stem + ".texts", sibling = kmod) if apart else None
     excluded = flutter_kernel_module_action(
         ctx = ctx,
         tools = tools,
@@ -1381,7 +1385,7 @@ def _compile_main_kmod(ctx, tools, flutter_sdk_info, spec):
                 ),
             ),
         )
-    return kmod, koutline, excluded, library_digests, part, texts
+    return kmod, koutline, excluded, library_digests, part, (texts if text_use.apart else None)
 
 TEST_SNAPSHOT_FILES = {
     "four_files": (

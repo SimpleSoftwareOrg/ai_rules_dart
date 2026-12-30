@@ -582,7 +582,7 @@ The prebuilt tools carry `package:flutter` already compiled, so a first build of
 
 - Flutter 3.47.9 with `meta` 1.18.3 or 1.19.0 in your `pubspec.lock`, or Flutter 3.50.4 with `meta` 1.19.0, and the `flutter.pub` hub is named `deps`.
 - No `--@rules_flutter//flutter:extra_dart_defines`, and no define of the test that `package:flutter` reads, such as `FLUTTER_APP_FLAVOR`. Other `defines` of a test do not matter.
-- The test tracks widget creation, as it does by default. With `--no@rules_flutter//flutter:test_track_widget_creation` it is the other way round: a second download, which Bazel makes with this setting only, serves the tests that do not. The release notes name a platform that lacks it. Before you build offline, run `bazel fetch` or `bazel vendor` with the same setting, best from `.bazelrc`: with another one Bazel says that the repository `rules_flutter_untracked_pack_...` is not there.
+- The test tracks widget creation, as it does by default. `--@rules_flutter//flutter:embed_sources=false` does not matter. With `--no@rules_flutter//flutter:test_track_widget_creation` it is the other way round: a second download, which Bazel makes with this setting only, serves the tests that do not. The release notes name a platform that lacks it. Before you build offline, run `bazel fetch` or `bazel vendor` with the same setting, best from `.bazelrc`: with another one Bazel says that the repository `rules_flutter_untracked_pack_...` is not there.
 - Bazel runs the compiler as a persistent worker (the default), and `--experimental_output_paths=strip` is not set.
 - No `--worker_extra_flag=DartKernel=...` but `--worker-timing` and those that set how much the worker keeps in memory, so `consumer_low_ram.bazelrc` keeps it.
 
