@@ -1,0 +1,25 @@
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+name: perf-lab e2e of some folders
+permissions: {contents: read}
+jobs:
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 170
+    defaults: {run: {working-directory: rules_flutter, shell: bash}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: {persist-credentials: false}
+      - {if: "runner.os == 'Linux'", run: .github/scripts/enable_linux_sandbox.sh}
+      - {if: "runner.os != 'Windows'", uses: ./rules_flutter/.github/actions/android-ndk}
+      - run: |
+          set -u; bad=0
+          for p in hello_world:hello_world ffi_plugin_example:ffi_plugin multi_window_example:app plugin_example:plugin; do
+            d=${p%%:*} t=${p##*:}; cd "$GITHUB_WORKSPACE/rules_flutter/e2e/$d"
+            mkdir device; cp device.example/BUILD.bazel.example device/BUILD.bazel; ls device.example
+            echo "== $d"
+            if bazel build --nobuild "//:${t}_iphone" "//:${t}_ios_device"; then echo "RESULT $d ok"; else echo "RESULT $d RED"; bad=1; fi
+            bazel cquery "kind(ios_application, deps(//:${t}_iphone))" --output=starlark --starlark:expr='"RESULT CPU %s %s" % (target.label, [k for k in build_options(target) if "ios_multi_cpus" in k and False] or build_options(target).get("//command_line_option:ios_multi_cpus"))' 2>&1 | grep -E "RESULT|ERROR"
+            bazel shutdown
+          done
+          exit $bad
