@@ -113,6 +113,7 @@ load(
     "library_vm_product",
     "shared_test_part_enabled",
 )
+load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility(["//dart/..."])
@@ -1593,7 +1594,13 @@ def kernel_link_action(
         args.add("--platform", platform_dill)
     if texts != None:
         args.add_all(texts, before_each = "--texts")
-    if entry != None:
+    link_tool = getattr(ctx.attr, "_kernel_link", None)
+    supports_label = (
+        link_tool == None or
+        PrebuiltToolAbiInfo not in link_tool or
+        link_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["kernel_link"]
+    )
+    if entry != None and supports_label:
         # What a message calls the program: `//pkg:name` in the main repository.
         # One argument so a label starting with `@` is not read as a params file.
         label = str(ctx.label)

@@ -1235,6 +1235,21 @@ void main(List<String> args) {
             ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
         }
         expect(await ask(6, digests), contains('  //lib:a\n'));
+        // Old command line without `--label=` still links cleanly and warns
+        // without shifting any positional argument.
+        proc.stdin.add(
+          _requestFrameForTest(['out.dill', e, a, b], 7, inputs: digests),
+        );
+        await proc.stdin.flush();
+        final (
+          int oldCode,
+          String oldOutput,
+          int oldId,
+        ) = await _readResponseForTest(responses)
+            .timeout(const Duration(minutes: 2));
+        expect((oldCode, oldId), (0, 7), reason: oldOutput);
+        expect(oldOutput, contains('WARNING: PROGRAM uses a library '));
+        expect(File('${_tmp.path}/out.dill').readAsStringSync(), 'Eplain');
         await proc.stdin.close();
         expect(await proc.exitCode, 0);
       });
