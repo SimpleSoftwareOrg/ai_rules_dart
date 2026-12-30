@@ -614,6 +614,8 @@ def rdfFileDependencies(Object root) {
     }
   }
   root.allprojects.each { p -> p.configurations.each { c ->
+    // AGP's internal android.jar configuration holds a Kotlin lambda, not user file dependencies.
+    if (c.name == 'androidApis') return
     c.dependencies.findAll { it instanceof org.gradle.api.artifacts.FileCollectionDependency }.each { d ->
       def tasks = []
       try {

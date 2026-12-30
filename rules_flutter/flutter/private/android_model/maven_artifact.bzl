@@ -7,7 +7,7 @@ change this rule's load closure, and no Maven artifact is fetched again for it
 """
 
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
-load(":maven.bzl", "file_url", "local_file_differs", "unavailable")
+load(":maven.bzl", "file_url", "is_ascii_path", "local_file_differs", "unavailable")
 
 def _local_file(ctx):
     """The file of the checkout (or of a pub package, unpacked in the hub) the pin records."""
@@ -43,7 +43,18 @@ def _maven_artifact_impl(ctx):
         # By a link with a plain name: an address cannot hold every file name.
         if path.exists and not path.is_dir:
             ctx.symlink(path, "local_file")
-        urls = [file_url(str(ctx.path(".")) + "/local_file")]
+        raw = str(ctx.path(".")) + "/local_file"
+        if is_ascii_path(raw):
+            urls = [file_url(raw)]
+        else:
+            py = ctx.which("python3") or ctx.which("python")
+            if not py:
+                fail("android_model: non-ASCII output path %s requires python3 to percent-encode its file: URL" % raw)
+            res = ctx.execute([py, "-c", "import sys, urllib.request; print(urllib.request.pathname2url(sys.argv[1]))", raw])
+            if res.return_code != 0:
+                fail("android_model: cannot percent-encode non-ASCII output path %s: %s" % (raw, res.stderr.strip()))
+            enc = res.stdout.strip()
+            urls = [("file:" if enc.startswith("///") else "file://") + enc]
     if f.endswith(".aar"):
         got = pinned_download_and_extract(ctx, url = urls, sha256 = ctx.attr.sha256, output = "aar", type = "zip", allow_fail = True)
         if not got.success:
