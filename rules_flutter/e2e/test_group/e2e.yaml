@@ -390,6 +390,9 @@ commands:
       output_contains:
         - "//modes:app_of_two_modes: this debug app has two builds of @@//modes:greeting, and a program can hold one:"
         - "directly or through a rule that hands it on: @@//modes:app_of_two_modes."
+  - name: a debug app holds what each of two builds of a library without sources brings
+    os: [linux]
+    run: bazel build //modes:app_of_both_opt_first //modes:app_of_both_opt_last
   # Without a sandbox a compile can read what an earlier build left in another output folder.
   - name: a compile in its own process reads no outline of the build before
     os: [linux, macos]

@@ -1061,8 +1061,21 @@ def _without_base_kmods(dep_closure, base_dill, base_keys, base_kmods):
     # lint-allow: depset-flatten terminal: the test links its closure minus the base, once
     return depset(list(set(dep_closure.to_list()).difference(base)), order = "postorder")
 
-def _recipe_id(ctx):
-    return str(ctx.label)
+def _recipe_id(ctx, compiled):
+    """The key of a target's recipe in an application's closure: its label.
+
+    A target with no sources of its own has the output folder of its build with it. Such a target compiles nothing,
+    so two builds of it, each over its own `deps`, are no conflict and one program holds both. Two builds that
+    compile have one key, by which `flavour_module_kernels` refuses them.
+
+    Args:
+        ctx: The aspect context.
+        compiled: Whether the target has a module of its own.
+
+    Returns:
+        A string.
+    """
+    return str(ctx.label) if compiled else "%s in %s" % (ctx.label, ctx.bin_dir.path)
 
 def is_whole_flutter(ctx):
     """Whether a target is the SDK's `package:flutter` with the libraries that read an app's flavor or version in it.
@@ -1091,7 +1104,7 @@ def _recipes(ctx, dep_recipes, compiled):
     if dep_recipes == None:
         return None
     node = struct(
-        id = _recipe_id(ctx),
+        id = _recipe_id(ctx, compiled != None),
         label = ctx.label,
         dep_ids = tuple(dep_recipes.ids),
         tools = compiled.tools if compiled else None,
@@ -1133,7 +1146,7 @@ def _header_only_module_info(closures, base):
             test_snapshot = base.test_snapshot,
             registrant_twins = None,
             recipes = _recipes(closures.ctx, closures.recipes, None),
-            recipe_id = _recipe_id(closures.ctx) if closures.recipes != None else None,
+            recipe_id = _recipe_id(closures.ctx, False) if closures.recipes != None else None,
             root_anchors = getattr(closures, "root_anchors", []),
             dep_part = getattr(closures, "dep_part", None),
             transitive_source_texts = closures.texts,
@@ -1745,7 +1758,7 @@ def _compile_target_kernels(ctx, tools, flutter_sdk_info, target_name, package_n
                 tools = tools,
                 part = part,
             )),
-            recipe_id = _recipe_id(ctx) if job.recipes != None else None,
+            recipe_id = _recipe_id(ctx, True) if job.recipes != None else None,
             root_anchors = [f for f in getattr(job, "closure_root_files", ()) if _root_path(f) != _root_path(koutline)],
             dep_part = getattr(job, "dep_part", None),
             transitive_source_texts = texts,

@@ -1,0 +1,1 @@
+const plainOnly = 'plain';

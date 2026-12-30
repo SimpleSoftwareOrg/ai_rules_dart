@@ -549,6 +549,46 @@ def _main_in_lib_cases(name):
     )
     return [name + "_main_in_lib" + suffix for suffix in ["", "_flutter_test", "_release", "_indirect", "_shared_src"]]
 
+def _link_holds_impl(ctx):
+    """The link takes these dependency modules and no others."""
+    env = analysistest.begin(ctx)
+    modules = [m.rpartition(".flavour/")[2] for m in _link_modules(env) if ".flutter_entry.kmod" not in m]
+    asserts.equals(env, sorted(ctx.attr.modules), sorted(modules))
+    return analysistest.end(env)
+
+_link_holds_test = analysistest.make(_link_holds_impl, attrs = {"modules": attr.string_list()}, config_settings = _DBG)
+
+def _two_builds_without_sources_cases(name):
+    """An app that reaches a library in two compilation modes, one of which compiles nothing, holds what both bring.
+
+    Args:
+        name: The test_suite name.
+
+    Returns:
+        The test names.
+    """
+    fixture = "//flutter/tests/module_branches_fixture:"
+    module = "_main/flutter/tests/module_branches_fixture%s.app_debug.flutter.kmod"
+    tests = []
+    for library, own in {
+        "no_sources": [],
+        "sources_in_opt": [module % "/sources_in_opt"],
+        "sources_in_others": [module % "/sources_in_others"],
+    }.items():
+        for order, deps in {
+            "opt_first": ["rebuilt_opt_" + library, library],
+            "opt_last": [library, "rebuilt_opt_" + library],
+        }.items():
+            case = "two_builds_%s_%s" % (library, order)
+            flutter_application(name = "_%s_app" % case, **(_APP | {"deps": [fixture + d for d in deps], "defines": ["A=1"], "testonly": True}))
+            tests.append("%s_%s" % (name, case))
+            _link_holds_test(
+                name = tests[-1],
+                target_under_test = ":_%s_app" % case,
+                modules = [module % "/generated", module % "/generated_alike"] + own,
+            )
+    return tests
+
 def _two_builds_cases(name):
     """An app that reaches one library in two compilation modes is refused, and the message names both builds.
 
@@ -1057,7 +1097,7 @@ def debug_modular_app_test_suite(name):
         target_under_test = ":_modular_app_widget_tracking",
         expected = ["-DGLOBAL=1", "--track-widget-creation"],
     )
-    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_builds_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
+    tests = _shared_lib_cases(name) + _tracking_shared_cases(name) + _same_basename_cases(name) + _main_in_lib_cases(name) + _shared_src_cases(name) + _two_builds_cases(name) + _two_builds_without_sources_cases(name) + _two_roots_cases(name) + _flutter_test_sharing_cases(name) + [
         name + "_widget_tracking",
         name + "_plain_untracked",
         name + "_release_tracking",
