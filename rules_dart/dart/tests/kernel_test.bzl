@@ -10,7 +10,6 @@ use them are exercised by the rules' own test targets.
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:defs.bzl", "dart_binary", "dart_test")
 load("//dart:providers.bzl", "DartKernelInfo")
-load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load(
     "//dart/internal:utils.bzl",
     "BIG_MODULE_MIN_SOURCES",
@@ -84,6 +83,7 @@ load(
     "library_module_inputs",
 )
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
+load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:worker_requirements.bzl", "worker_requirements")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":small_suite.bzl", "small_unittest_suite")
