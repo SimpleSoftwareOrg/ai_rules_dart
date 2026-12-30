@@ -76,6 +76,26 @@ public final class RepositoriesTest {
       System.err.println("FAIL: a failure without a cause has a reason");
       failures++;
     }
+    // Every address in a failure line keeps only its server, including other schemes and passwords with a quote.
+    for (String[] c : new String[][] {
+        {"Searched in: http://rdf-user:made-up-word@127.0.0.1:8080/m/a.pom", "Searched in: 127.0.0.1:8080"},
+        {"Could not GET 'https://rdf-user:made'up@maven.example.com/a.pom'.", "Could not GET 'maven.example.com'."},
+        {"Failed at sftp://rdf-user:made-up-word@sftp.example.com:22/repo/a.pom.", "Failed at sftp.example.com:22."},
+        {"Failed at s3://key:made-up-word@bucket.example.com/a.pom", "Failed at bucket.example.com"},
+        {"Missing [https://rdf-user:made-up-word@maven.example.com/a.pom], local file:///srv/a@b/repo/", "Missing [maven.example.com], local file:///srv/a@b/repo/"},
+    }) {
+      String got = RdfRepositories.withoutLogins(c[0]);
+      if (!got.equals(c[1]) || got.contains("made-up-word") || got.contains("made'up")) {
+        System.err.println("FAIL: withoutLogins(" + c[0] + "): " + got);
+        failures++;
+      }
+    }
+    String quotedCause = RdfRepositories.reason(new RuntimeException("Could not resolve a:b:1.",
+        new java.io.IOException("Could not GET 'https://rdf-user:made'up@maven.example.com/a.pom'. Received status code 403")));
+    if (!quotedCause.equals(" (Could not GET 'maven.example.com'. Received status code 403)")) {
+      System.err.println("FAIL: quoted password in cause reads:" + quotedCause);
+      failures++;
+    }
     if (failures > 0) System.exit(1);
     System.out.println("repositories_test ok");
   }

@@ -562,7 +562,8 @@ from a folder name on any other server, so look at the addresses in `repositorie
 before you check it in.
 
 The pin also fails on an artifact from an Ivy repository (`ivy { layout("maven") }` works) or from a
-`flatDir` repository, and names the repository: Bazel fetches only from the Maven layout.
+`flatDir` repository that Bazel has to fetch, and names the repository: Bazel fetches only from the
+Maven layout.
 
 ## Variants and flavors
 
