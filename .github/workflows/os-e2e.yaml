@@ -1,0 +1,40 @@
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+name: perf-lab e2e of some folders
+permissions: {contents: read}
+jobs:
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 170
+    defaults: {run: {working-directory: rules_flutter, shell: bash}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: {persist-credentials: false}
+      - {if: "runner.os == 'Linux'", run: .github/scripts/enable_linux_sandbox.sh}
+      - {if: "runner.os != 'Windows'", uses: ./rules_flutter/.github/actions/android-ndk}
+      - run: |
+          set -u +e +o pipefail; cd "$GITHUB_WORKSPACE/rules_flutter/e2e/ios_path_plugin"; cp BUILD.bazel /tmp/orig
+          git clone -q --depth 1 -b 3.47.7 https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"; export FLUTTER_ROOT="$RUNNER_TEMP/flutter"; "$FLUTTER_ROOT/bin/flutter" --version | sed "s/^/RESULT /"
+          show() {
+            echo "RESULT == $1"; shift; rm -rf .vscode .run .dart_tool; bazel shutdown
+            bazel run @rules_flutter//tools/flutter_dev -- ide "$@" > /tmp/log 2>&1; echo "RESULT exit $?"
+            grep -E "left out|cannot find|fetch|the build of|Analysis of target|^ERROR" /tmp/log | cut -c1-700 | sed 's/^/RESULT /'
+            echo "RESULT builds with the apps: $(grep -c 'flutter_dev: .* build .*//:app_iphone' /tmp/log)"
+            grep -oE '"flutter_dev run [^"]*"' .vscode/launch.json 2>/dev/null | sort | tr '\n' ' ' | sed 's/^/RESULT /'; echo
+          }
+          P='    provisioning_profile = ":placeholder.mobileprovision",'
+          state() { python3 - "$1" "$2" <<'Q'
+          import sys
+          s=open("/tmp/orig").read(); a='    provisioning_profile = ":placeholder.mobileprovision",\n'; assert s.count(a)==1
+          s=s.replace(a, sys.argv[1]+"\n" if sys.argv[1] else "")
+          if sys.argv[2]: s='load("@rules_apple//apple:apple.bzl", "local_provisioning_profile")\n'+s+sys.argv[2]
+          open("BUILD.bazel","w").write(s)
+          Q
+          }
+          show "as it is" --all
+          state "" ""; show "no profile line" --all; show "no profile line, named alone" --bazel-target=//:app_iphone
+          state '    provisioning_profile = ":mine",' '
+          local_provisioning_profile(name = "mine", profile_name = "A profile that this Mac does not have", tags = ["manual"])
+          '; show "a named profile that is not on the machine" --all
+          state '    provisioning_profile = "//device:profile",' ""; show "the package of the profile is missing" --all
+          state '    provisioning_profile = "nowhere.mobileprovision",' ""; show "the file of the profile is missing" --all
