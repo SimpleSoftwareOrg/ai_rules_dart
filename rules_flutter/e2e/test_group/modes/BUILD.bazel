@@ -102,7 +102,7 @@ flutter_library(
     }.items()
 ]
 
-# A library of the user, over Flutter, in two modes: the app cannot hold both.
+# A library of the user, over Flutter, in two modes whose builds are byte-for-byte equal.
 flutter_library(
     name = "greeting",
     package_name = "test_group_modes",
@@ -122,6 +122,7 @@ flutter_application(
     main = "lib/app.dart",
     tags = ["manual"],
     deps = [
+        ":deep",
         ":greeting",
         ":greeting_opt",
         "@deps//:flutter",
@@ -243,6 +244,70 @@ flutter_test(
         ":flavor_same_alt",
     ] + _FLUTTER,
 )
+
+# Debug apps reaching one library directly and behind a flavor build setting:
+# equal builds pass, differing outlines or bodies stop in FlutterTwinBuildCheck.
+config_setting(
+    name = "flavor_alt_setting",
+    flag_values = {":flavor": "alt"},
+)
+
+genrule(
+    name = "flavor_body_dart",
+    outs = ["lib/flavor_body.dart"],
+    cmd = select({
+        ":flavor_alt_setting": "echo \"String flavorBody() => 'alt';\" > $@",
+        "//conditions:default": "echo \"String flavorBody() => 'main';\" > $@",
+    }),
+)
+
+genrule(
+    name = "flavor_two_dart",
+    outs = ["lib/flavor_two.dart"],
+    cmd = select({
+        ":flavor_alt_setting": "echo \"const flavorTwo = 'alt';\" > $@",
+        "//conditions:default": "echo \"const flavorTwo = 'main';\" > $@",
+    }),
+)
+
+[
+    (
+        flutter_library(
+            name = name,
+            package_name = "test_group_modes",
+            srcs = ["lib/%s.dart" % name],
+        ),
+        flavor_library(
+            name = name + "_alt",
+            flavor = "alt",
+            library = ":" + name,
+        ),
+    )
+    for name in [
+        "flavor_body",
+        "flavor_two",
+    ]
+]
+
+[
+    flutter_application(
+        name = "flavor_app_" + kind,
+        package_name = "test_group_modes",
+        defines = ["A=1"],
+        main = "lib/flavor_app_%s.dart" % kind,
+        tags = ["manual"],
+        deps = [
+            ":" + lib,
+            ":" + lib + "_alt",
+            "@deps//:flutter",
+        ],
+    )
+    for kind, lib in {
+        "body": "flavor_body",
+        "same": "flavor_same",
+        "two": "flavor_two",
+    }.items()
+]
 
 # Without the tests of `:other`, whose outline in the mode of the build then stays as it was.
 test_suite(

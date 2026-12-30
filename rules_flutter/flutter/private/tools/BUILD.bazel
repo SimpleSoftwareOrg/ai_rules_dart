@@ -47,6 +47,7 @@ exports_files(
         "plist_parse.dart",
         "plist_values.dart",
         "registrant_check.dart",
+        "twin_build_check.dart",
         "web_guard.dart",
         "web_template.dart",
         "zip_reader.dart",
@@ -594,6 +595,7 @@ _UNIT_TESTS = {
     "ipad_app_icon_test": ("ipad_app_icon.dart", []),
     "apple_bundle_version_test": ("apple_bundle_version.dart", []),
     "registrant_check_test": ("registrant_check.dart", []),
+    "twin_build_check_test": ("twin_build_check.dart", []),
     "chmod_test": ("chmod.dart", []),
     "user_path_test": ("user_path.dart", []),
     "web_guard_test": (

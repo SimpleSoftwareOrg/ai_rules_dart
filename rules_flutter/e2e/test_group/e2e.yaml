@@ -382,14 +382,31 @@ commands:
   - name: a debug app above a library of another mode
     os: [linux]
     run: bazel build //modes:app //modes:app_with_define
-  - name: a debug app that has one library in two modes names the library, not Flutter below it
+  - name: a debug app that has one library in two modes passes when both builds are equal
     os: [linux]
     run: bazel build //modes:app_of_two_modes
+  - name: a debug app with equal builds under a flavor setting passes
+    os: [linux]
+    run: bazel build //modes:flavor_app_same
+  - name: a debug app with equal outlines and different bodies under a flavor setting stops
+    os: [linux]
+    run: bazel build //modes:flavor_app_body
     expect:
       non_zero: true
       output_contains:
-        - "//modes:app_of_two_modes: this debug app has two builds of @@//modes:greeting, and a program can hold one:"
-        - "directly or through a rule that hands it on: @@//modes:app_of_two_modes."
+        - "//modes:flavor_app_body: this debug app has two builds of @@//modes:flavor_body, and a program can hold one:"
+        - "allpaths(//modes:flavor_app_body, filter('//:?modes.flavor_body$', deps(//modes:flavor_app_body)))"
+  - name: a debug app with different outlines under a flavor setting stops
+    os: [linux]
+    run: bazel build //modes:flavor_app_two
+    expect:
+      non_zero: true
+      output_contains:
+        - "//modes:flavor_app_two: this debug app has two builds of @@//modes:flavor_two, and a program can hold one:"
+        - "allpaths(//modes:flavor_app_two, filter('//:?modes.flavor_two$', deps(//modes:flavor_app_two)))"
+  - name: a debug app with equal builds under a flavor setting passes with mapped output paths
+    os: [linux]
+    run: bazel build --experimental_output_paths=strip //modes:flavor_app_same
   - name: a test that has one library in two modes that differ only in their code says so
     run: bazel test --test_output=errors //modes:body_test
     expect:
@@ -404,6 +421,13 @@ commands:
         - "in two builds that are not the same"
         - "Asked to load several summaries"
     min_tests_executed: 1
+  - name: a debug app with equal builds under a flavor setting updates after an edit
+    os: [linux]
+    run: bazel build //modes:flavor_app_same
+    replace_in_files:
+      - path: modes/lib/flavor_same.dart
+        from: "=> 'same';"
+        to: "=> 'edited';"
   - name: a debug app holds what each of two builds of a library without sources brings
     os: [linux]
     run: bazel build //modes:app_of_both_opt_first //modes:app_of_both_opt_last

@@ -13,6 +13,7 @@ output-path collisions.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartKernelInfo")
+load("//flutter:providers.bzl", "resolve_exec_dart_vm")
 load(
     "@rules_dart//dart:utils.bzl",
     "collect_packages",
@@ -2623,6 +2624,37 @@ def warn_of_whole_flutter(ctx, nodes, version_defines, warn = print):
               "version compiles all of it again. An application without them loses nothing. The BUILD.bazel file " +
               "of %s says why.") % (ctx.label, label))
 
+def _cquery_pattern(label):
+    pkg = label.package
+    if pkg == "_test_vm" or pkg.startswith("_test_vm/") or pkg.endswith("/_test_vm") or "/_test_vm/" in pkg:
+        return None
+    path = (pkg + "/" + label.name) if pkg else label.name
+    escaped = "".join([c if (c.isalnum() or c == "_" or c == "-") else "." for c in path.elems()])
+    return "//:?%s$" % escaped
+
+def _two_builds_message(ctx, infos, nodes, one, other):
+    ways = [str(ctx.label)] if one.id in [i.recipe_id for i in infos] else []
+    ways += sorted({str(n.label): True for n in nodes if one.id in n.dep_ids})
+    pattern = _cquery_pattern(one.label)
+    app = str(ctx.label)
+    if app.startswith("@@//"):
+        app = app[2:]
+    cquery = (
+        "\n  bazel cquery --noimplicit_deps \"allpaths(%s, filter('%s', deps(%s)))\"" % (app, pattern, app)
+    ) if pattern else ""
+    return (
+        "%s: this debug app has two builds of %s, and a program can hold one:\n  %s\n  %s\n" +
+        "A rule below the app builds it with other options, by a transition. Take the transition off, or put it on " +
+        "every way to the library. These lead to it, directly or through a rule that hands it on: %s.%s"
+    ) % (
+        ctx.label,
+        one.label,
+        one.part.shared.kmod.root.path,
+        other.part.shared.kmod.root.path,
+        ", ".join(ways),
+        cquery,
+    )
+
 def _refuse_two_builds(ctx, infos, nodes):
     """Fails for the uppermost library that the application reaches in two configurations.
 
@@ -2638,19 +2670,34 @@ def _refuse_two_builds(ctx, infos, nodes):
         if node.id in seen:
             one, other = seen[node.id], node
         seen[node.id] = node
-    ways = [str(ctx.label)] if one.id in [i.recipe_id for i in infos] else []
-    ways += sorted({str(n.label): True for n in nodes if one.id in n.dep_ids})
-    fail(("%s: this debug app has two builds of %s, and a program can hold one:\n  %s\n  %s\n" +
-          "A rule below the app builds it with other options, by a transition. Take the transition off, or put it on " +
-          "every way to the library. These lead to it, directly or through a rule that hands it on: %s.") % (
-        ctx.label,
-        one.label,
-        one.part.shared.kmod.root.path,
-        other.part.shared.kmod.root.path,
-        ", ".join(ways),
-    ))
+    fail(_two_builds_message(ctx, infos, nodes, one, other))
 
-def flavour_module_kernels(ctx, infos, version_defines = None):
+def _twin_build_check_action(ctx, index, message, first, other):
+    dart_exe, dart_vm_files = resolve_exec_dart_vm(ctx)
+    stamp = ctx.actions.declare_file("%s.flavour_dup/%d.ok" % (ctx.label.name, index))
+    args = ctx.actions.args()
+    args.add(ctx.file._twin_build_check)
+    args.add_all([first.part.shared.koutline], before_each = "--first-outline", expand_directories = False)
+    args.add_all([other.part.shared.koutline], before_each = "--second-outline", expand_directories = False)
+    args.add_all([first.part.shared.kmod], before_each = "--first-kmod", expand_directories = False)
+    args.add_all([other.part.shared.kmod], before_each = "--second-kmod", expand_directories = False)
+    args.add("--stamp", stamp)
+    args.add("--message", message)
+    ctx.actions.run(
+        executable = dart_exe,
+        arguments = [args],
+        inputs = depset(
+            [first.part.shared.koutline, other.part.shared.koutline, first.part.shared.kmod, other.part.shared.kmod, ctx.file._twin_build_check],
+            transitive = [dart_vm_files],
+        ),
+        outputs = [stamp],
+        mnemonic = "FlutterTwinBuildCheck",
+        progress_message = "Checking two builds of %s" % first.label,
+        toolchain = "@rules_dart//dart:exec_tools_toolchain_type",
+    )
+    return stamp
+
+def flavour_module_kernels(ctx, infos, version_defines = None, dup_checks = None):
     """An application's debug modules for its flavour, fixed up from the shared ones.
 
     An application's debug modules compile once, without its environment (its defines, flavor and `dart_defines`),
@@ -2680,11 +2727,16 @@ def flavour_module_kernels(ctx, infos, version_defines = None):
     warn_of_whole_flutter(ctx, nodes, version_defines)
     done = {}
     built = {}
+    can_check = dup_checks != None and hasattr(ctx.file, "_twin_build_check")
     for node in nodes:
         if node.part != None:
             if node.id in built:
-                _refuse_two_builds(ctx, infos, nodes)
-            built[node.id] = True
+                if not can_check:
+                    _refuse_two_builds(ctx, infos, nodes)
+                first = built[node.id]
+                dup_checks.append(_twin_build_check_action(ctx, len(dup_checks), _two_builds_message(ctx, infos, nodes, first, node), first, node))
+                continue
+            built[node.id] = node
         deps = [done[d] for d in node.dep_ids]
         dep_outlines = depset(order = "postorder", transitive = [d.transitive_koutlines for d in deps])
         dep_kmods = depset(order = "postorder", transitive = [d.transitive_kmods for d in deps])
@@ -2729,7 +2781,8 @@ def compile_flutter_modular_app_kernel(
         main_file = None,
         extra_srcs = None,
         package_name = None,
-        bootstrap = None):
+        bootstrap = None,
+        twin_checks = None):
     """Compiles a Flutter kernel target's entry module and links it with dependency modules and `platform_dill`.
 
     Args:
@@ -2771,7 +2824,7 @@ def compile_flutter_modular_app_kernel(
     dep_kernels = [info.kernel_info for info in infos]
     entry_root_files = [] if fixes_up_flavour else direct_dep_root_files(infos)
     if fixes_up_flavour:
-        flavour = flavour_module_kernels(ctx, infos, version_defines)
+        flavour = flavour_module_kernels(ctx, infos, version_defines, dup_checks = twin_checks)
         dep_kernels = [
             struct(
                 transitive_koutlines = f.transitive_koutlines,

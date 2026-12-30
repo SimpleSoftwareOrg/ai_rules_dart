@@ -754,7 +754,7 @@ def _flutter_application_impl(ctx):
         debug_info_output = aot.debug_info_output,
         obfuscation_map_output = aot.obfuscation_map_output,
         size_output = aot.size_output,
-        validation = depset(link_hook_validation, transitive = [layering_check_for(ctx)]),
+        validation = depset(link_hook_validation + getattr(compilation, "twin_checks", []), transitive = [layering_check_for(ctx)]),
         flutter_assets = flutter_assets,
         native_libs = native_libs,
         default_files = default_files,
@@ -895,6 +895,11 @@ _flutter_application_rule = rule(
             cfg = app_modules_transition,
         ),
         "tracks_modules": TRACKS_MODULES_ATTR,
+        "_twin_build_check": attr.label(
+            default = Label("//flutter/private/tools:twin_build_check.dart"),
+            allow_single_file = True,
+            doc = "Checks that two builds of one debug library match byte for byte.",
+        ),
         "aot_kernel": attr.label(
             doc = "Set by the `flutter_application` macro in an Android profile or release build: the kernel all ABIs share.",
             providers = [_AotKernelInfo],

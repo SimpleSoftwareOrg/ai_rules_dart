@@ -100,7 +100,7 @@ def fail_conflicting_inputs(ctx, path, first, second):
         second: The other one.
     """
     fail(("%s: conflicting generated inputs at %s: %s and %s. " +
-          "If this is one file built in two configurations, list it once, in the `srcs` of one target.") % (
+          "If this is one file built in two configurations, list it once, in the `srcs` of one target, or set the option on the whole program.") % (
         ctx.label,
         path,
         first.path,

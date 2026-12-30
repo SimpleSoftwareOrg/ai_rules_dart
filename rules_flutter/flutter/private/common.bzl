@@ -480,7 +480,7 @@ def registrant_lookup_anchor(ctx):
     ]))
     return anchor
 
-def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
+def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan, twin_checks = None):
     # A JIT kernel (debug) is the entry module linked with the closure's modules: there is no other way
     # to build it. AOT (profile, release, `aot = True`) compiles the whole program.
     if plan.aot:
@@ -506,6 +506,7 @@ def _run_kernel_compile(ctx, flutter_sdk_info, st, constant, reg, flags, plan):
         fixes_up_flavour = fixes_up_flavour(ctx) or plan.version_defines != None,
         version_defines = plan.version_defines,
         extra_srcs = extra_own,
+        twin_checks = twin_checks,
     )
 
     # An application still publishes its package config; a kernel target has none to give.
@@ -549,6 +550,7 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
     flags = _kernel_compile_flags(ctx, flutter_sdk_info, inputs.track_widget_creation, mode, aot, target.target_platform, inputs.version_defines)
 
     kernel_dill = ctx.actions.declare_file(ctx.label.name + ".dill")
+    twin_checks = []
     config_file = _run_kernel_compile(
         ctx,
         flutter_sdk_info,
@@ -571,11 +573,13 @@ def flutter_compile_kernel(ctx, flutter_sdk_info, target, inputs):
             kernel_dill = kernel_dill,
             platform_dill = platform_dill,
         ),
+        twin_checks = twin_checks,
     )
     return struct(
         kernel_dill = kernel_dill,
         package_config = config_file,
         source_count = len(st.colocate_inputs),
+        twin_checks = twin_checks,
     )
 
 def declare_flutter_assets_dir(ctx):

@@ -589,8 +589,32 @@ def _two_builds_without_sources_cases(name):
             )
     return tests
 
+def _twin_check_test_impl(ctx):
+    """A debug app reaching one library in two configurations emits a `FlutterTwinBuildCheck` validation action."""
+    env = analysistest.begin(ctx)
+    checks = _mnemonics(env, "FlutterTwinBuildCheck")
+    asserts.equals(env, len(ctx.attr.messages) > 0, len(checks) > 0, "FlutterTwinBuildCheck presence")
+    if ctx.attr.messages:
+        # Check the last (uppermost in postorder) duplicate, matching `_refuse_two_builds`.
+        check = checks[-1]
+        argv = check.argv
+        msg = argv[argv.index("--message") + 1]
+        for expected in ctx.attr.messages:
+            asserts.true(env, expected in msg, "expected %r in %r" % (expected, msg))
+        validation = [f.path for f in analysistest.target_under_test(env)[OutputGroupInfo]._validation.to_list()]
+        for c in checks:
+            for f in c.outputs.to_list():
+                asserts.true(env, f.path in validation, "check stamp %s in _validation" % f.path)
+    return analysistest.end(env)
+
+_twin_check_test = analysistest.make(
+    _twin_check_test_impl,
+    attrs = {"messages": attr.string_list()},
+    config_settings = _DBG,
+)
+
 def _two_builds_cases(name):
-    """An app that reaches one library in two compilation modes is refused, and the message names both builds.
+    """An app that reaches one library in two compilation modes checks both builds at execution time.
 
     Its defines make it fix each module up for itself (`flavour_module_kernels`), under the label's one name.
 
@@ -609,7 +633,7 @@ def _two_builds_cases(name):
         "under": ["over_generated", "over_opt"],
     }.items():
         flutter_application(name = "_two_builds_%s_app" % app, **(_APP | {"deps": [fixture + d for d in deps], "defines": ["A=1"], "testonly": True}))
-    _shared_src_test(name = name + "_one_other_build", target_under_test = ":_two_builds_one_app")
+    _twin_check_test(name = name + "_one_other_build", target_under_test = ":_two_builds_one_app")
     tests = [name + "_one_other_build"]
     label = "@@//flutter/tests/module_branches_fixture:"
     for app, (library, ways) in {
@@ -618,7 +642,8 @@ def _two_builds_cases(name):
         "under": ("generated_alike", [label + "over_generated", label + "over_opt"]),
     }.items():
         tests.append("%s_two_builds_%s" % (name, app))
-        _main_in_lib_refused_test(
+        app_label = "//flutter/tests:_two_builds_%s_app" % app
+        _twin_check_test(
             name = tests[-1],
             target_under_test = ":_two_builds_%s_app" % app,
             messages = [
@@ -626,6 +651,7 @@ def _two_builds_cases(name):
                 "k8-opt",
                 "k8-fastbuild",
                 "These lead to it, directly or through a rule that hands it on: %s." % ", ".join(ways),
+                "bazel cquery --noimplicit_deps \"allpaths(%s, filter('//:?flutter.tests.module_branches_fixture.%s$', deps(%s)))\"" % (app_label, library, app_label),
             ],
         )
     return tests
