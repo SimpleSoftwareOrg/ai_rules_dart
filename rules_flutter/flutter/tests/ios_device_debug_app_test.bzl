@@ -87,21 +87,35 @@ def ios_device_debug_app_test_suite(name):
         own_tags = native.existing_rule(name + "_tagged")["tags"],
     )
 
-    # A target in between hides the app, and the name of the file still tells.
+    # Targets in between do not hide the app, also not one whose `.app` has the name of a real one.
     native.filegroup(name = name + "_hidden", srcs = [phone], tags = ["manual"])
+    native.filegroup(name = name + "_bundle_hidden_once", srcs = [":%s_bundle" % name], tags = ["manual"])
+    native.filegroup(name = name + "_bundle_hidden", srcs = [":%s_bundle_hidden_once" % name], tags = ["manual"])
     named = ("//flutter/tests:{0}_ipa is always a debug build, for flutter_dev. Name its app, //flutter/tests:{0}_ipa_app, " +
              "and run this with `-c opt --ios_multi_cpus=arm64`.").format(name)
+
+    # Copied to a folder, it is a file like any other, and its name still tells.
+    native.genrule(
+        name = name + "_file",
+        outs = ["copied/%s_ipa.debug_ios_app.zip" % name],
+        cmd = "touch $@",
+        tags = ["manual"],
+    )
     unnamed = ("{0}_ipa.debug_ios_app.zip is always a debug build, for flutter_dev. Name its app and run this with " +
                "`-c opt --ios_multi_cpus=arm64`.").format(name)
     flutter_symbols_upload(name = name + "_upload", app = phone, service = "sentry", tags = ["manual"], tool = "//flutter/private/tools:symbols_upload")
     flutter_ios_store_check_test(name = name + "_store", app = phone, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_bundle", app = ":%s_bundle" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_hidden", app = ":%s_hidden" % name, tags = ["manual"])
+    flutter_ios_store_check_test(name = name + "_store_bundle_hidden", app = ":%s_bundle_hidden" % name, tags = ["manual"])
+    flutter_ios_store_check_test(name = name + "_store_file", app = ":%s_file" % name, tags = ["manual"])
     flutter_ios_store_check_test(name = name + "_store_own", app = ":%s_ipa_app" % name, tags = ["manual"])
     for subject, refusal in {
         "store": named,
         "store_bundle": named.replace("_ipa", "_bundle"),
-        "store_hidden": unnamed,
+        "store_bundle_hidden": named.replace("_ipa", "_bundle"),
+        "store_file": unnamed,
+        "store_hidden": named,
         "store_own": "",
         "upload": named,
     }.items():

@@ -122,7 +122,7 @@ def _ios_device_debug_app_impl(ctx):
         ctx.actions.symlink(output = out, target_file = found[0])
     return [
         DefaultInfo(files = depset([out])),
-        IosDeviceDebugAppInfo(app = app.label),
+        IosDeviceDebugAppInfo(app = app.label, target = ctx.label),
     ]
 
 _ios_device_debug_app = rule(
