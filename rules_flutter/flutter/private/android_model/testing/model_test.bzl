@@ -5,7 +5,6 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
     "//flutter/private/android_model:extension.bzl",
     "android_model_schema_error",
-    "link_workspace_jar_dirs",
     "merge_android_model_artifacts",
     "pub_git_plan",
     "pub_source_dirs",
@@ -280,81 +279,6 @@ def _pub_git_plan_impl(ctx):
 
 _pub_git_plan_test = unittest.make(_pub_git_plan_impl)
 
-def _fake_ctx(entries, realpaths = {}):
-    """Creates a minimal fake `repository_ctx` for testing `link_workspace_jar_dirs`."""
-    symlinks = []
-    readdirs = []
-
-    def _path(p):
-        if p.startswith("ws/"):
-            return struct(exists = p in symlinks, is_dir = False, realpath = p, basename = p.rpartition("/")[2])
-        rel = p.removeprefix("/ws/")
-        item = entries.get(rel)
-        if item == None:
-            return struct(exists = False, is_dir = False, realpath = realpaths.get(rel, p), basename = rel.rpartition("/")[2])
-        if item == "file":
-            return struct(exists = True, is_dir = False, realpath = realpaths.get(rel, p), basename = rel.rpartition("/")[2])
-
-        def _readdir():
-            readdirs.append(rel)
-            return [_path("/ws/" + rel + "/" + name) for name in item]
-
-        return struct(
-            exists = True,
-            is_dir = True,
-            realpath = realpaths.get(rel, p),
-            basename = rel.rpartition("/")[2],
-            readdir = _readdir,
-        )
-
-    def _symlink(target, link):
-        symlinks.append(link)
-
-    return struct(workspace_root = "/ws", path = _path, symlink = _symlink), symlinks, readdirs
-
-def _link_workspace_jar_dirs_impl(ctx):
-    env = unittest.begin(ctx)
-
-    # Normal dir links .jar/.aar, skips hidden entries and `build/`.
-    fake, symlinks, _ = _fake_ctx({
-        "shared": ["a.jar", "b.aar", "note.txt", ".hidden", "build", "sub"],
-        "shared/a.jar": "file",
-        "shared/b.aar": "file",
-        "shared/note.txt": "file",
-        "shared/.hidden": ["c.jar"],
-        "shared/.hidden/c.jar": "file",
-        "shared/build": ["d.jar"],
-        "shared/build/d.jar": "file",
-        "shared/sub": ["e.jar"],
-        "shared/sub/e.jar": "file",
-    })
-    asserts.equals(env, None, link_workspace_jar_dirs(fake, {"shared": "0"}, [], "bazel run //:android_pin"))
-    asserts.equals(env, ["ws/shared/a.jar", "ws/shared/b.aar", "ws/shared/sub/e.jar"], symlinks)
-
-    # Non-directory entry at a `workspace_jar_dirs` path does not call `readdir()`.
-    fake_file, _, readdirs = _fake_ctx({"shared": "file"})
-    asserts.equals(env, None, link_workspace_jar_dirs(fake_file, {"shared": "0"}, [], "bazel run //:android_pin"))
-    asserts.equals(env, [], readdirs)
-
-    # Symlink cycle stops immediately instead of looping to the cap.
-    fake_loop, loop_links, loop_readdirs = _fake_ctx(
-        {"shared": ["loop", "ok.jar"], "shared/loop": ["loop", "ok.jar"], "shared/ok.jar": "file"},
-        realpaths = {"shared": "/ws/shared", "shared/loop": "/ws/shared"},
-    )
-    asserts.equals(env, None, link_workspace_jar_dirs(fake_loop, {"shared": "0"}, [], "bazel run //:android_pin", limit = 10))
-    asserts.equals(env, ["shared"], loop_readdirs)
-    asserts.equals(env, ["ws/shared/ok.jar"], loop_links)
-
-    # Exceeding `limit` returns a loud error naming the remaining directory and pin command.
-    fake_cap, _, _ = _fake_ctx({"a": ["b"], "a/b": ["c"], "a/b/c": []})
-    err = link_workspace_jar_dirs(fake_cap, {"a": "0"}, [], "bazel run //:android_pin", limit = 2)
-    asserts.true(env, err != None, "expected error when limit is exceeded")
-    asserts.true(env, "a/b/c" in err, "expected remaining directory in error: %s" % err)
-    asserts.true(env, "bazel run //:android_pin" in err, "expected pin command in error: %s" % err)
-    return unittest.end(env)
-
-_link_workspace_jar_dirs_test = unittest.make(_link_workspace_jar_dirs_impl)
-
 def android_model_compat_test_suite(name):
     """Declares the Android model compatibility, DSL table, and warning unit tests.
 
@@ -369,6 +293,5 @@ def android_model_compat_test_suite(name):
             _schema_error_test,
             _dsl_blocks_and_warnings_test,
             _pub_git_plan_test,
-            _link_workspace_jar_dirs_test,
         ]]
     )

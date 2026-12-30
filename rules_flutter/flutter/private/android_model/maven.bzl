@@ -86,6 +86,7 @@ def file_url(path):
     """
     path = path.replace("\\", "/")
     out = []
+
     # Walk `json.encode(path)` so non-ASCII characters (and control chars) appear as `\uXXXX`
     # UTF-16 code units, which we convert to UTF-8 percent escapes without needing `ord()`.
     encoded = json.encode(path)[1:-1]
