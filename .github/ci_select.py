@@ -43,6 +43,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -71,16 +72,24 @@ class GitError(subprocess.CalledProcessError):
 
 class Git:
     PAUSES = (5, 20)  # seconds before the second and the third try of a download
+    LIMIT = 60  # seconds for one try; the job has ten minutes
 
     def __init__(self, root=ROOT):
         self.root = root
 
-    def run(self, *args, text=None, **env):
+    def run(self, *args, text=None, limit=None, **env):
         command = ["git", "-C", self.root, "-c", "core.quotePath=false", *args]
-        done = subprocess.run(command, input=None if text is None else text.encode(), capture_output=True, env={**os.environ, **env})
-        if done.returncode:
-            raise GitError(done.returncode, command, done.stdout, done.stderr)
-        return done.stdout
+        pipe = subprocess.PIPE
+        with subprocess.Popen(command, stdin=None if text is None else pipe, stdout=pipe, stderr=pipe, env={**os.environ, **env}, start_new_session=limit is not None) as git:
+            try:
+                out, words = git.communicate(None if text is None else text.encode(), limit)
+            except subprocess.TimeoutExpired:
+                os.killpg(git.pid, signal.SIGKILL)  # with its helpers: one that waits for the server keeps the pipes open
+                out, words = git.communicate()
+                raise GitError(git.wait(), command, out, f"no end within {limit} s\n".encode() + words) from None
+        if git.returncode:
+            raise GitError(git.returncode, command, out, words)
+        return out
 
     def __call__(self, *args, text=None):
         return self.run(*args, text=text).decode()
@@ -92,7 +101,7 @@ class Git:
         lacks = "".join(f"{line.split()[0]}\n" for line in known.splitlines() if line.endswith(" missing"))
         for pause in (*self.PAUSES, None) if lacks else ():
             try:
-                self.run("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin", text=lacks)
+                self.run("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin", text=lacks, limit=self.LIMIT)
                 return
             except GitError as error:
                 if pause is None:

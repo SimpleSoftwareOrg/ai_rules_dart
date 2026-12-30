@@ -1,8 +1,10 @@
 """Tests of ci_select.py and ci-inputs.json: the manifest agrees with the workflows, changes that could break a job start it,
 harmless ones do not, and only real runs on trusted commits are proofs. Offline; needs PyYAML for the first part."""
 import ast
+import contextlib
 import datetime
 import fnmatch
+import io
 import json
 import os
 import re
@@ -431,10 +433,17 @@ def changed(git, root, workflow, text):
 
 def download_problems():
     """A clone without blobs, as in the CI jobs `changes` and `conclusion`: what is missing comes in one download, which is tried
-    again; without an answer the check fails, in git's own words."""
+    again; without an answer the check fails, in git's own words. $FAKE_DOWN: what the next downloads do instead."""
     says = "fatal: unable to access 'origin': no answer"
     fake = f"""#!/bin/sh
-case " $* " in *" fetch "*) if [ -s "$FAKE_DOWN" ]; then tail -n +2 "$FAKE_DOWN" > "$FAKE_DOWN.next"; mv "$FAKE_DOWN.next" "$FAKE_DOWN"; echo "{says}" >&2; exit 128; fi ;; esac
+case " $* " in *" fetch "*)
+  todo=$(head -n 1 "$FAKE_DOWN"); tail -n +2 "$FAKE_DOWN" > "$FAKE_DOWN.next"; mv "$FAKE_DOWN.next" "$FAKE_DOWN"
+  case "$todo" in
+    fails) echo "{says}" >&2; exit 128 ;;
+    hangs) (sleep 4; : > "$FAKE_DOWN.late"); exit 1 ;;
+    brings-nothing) mv "$FAKE_ORIGIN" "$FAKE_ORIGIN.gone"; exit 0 ;;
+  esac ;;
+esac
 exec {shutil.which("git")} "$@"
 """
     was, problems = dict(os.environ), []
@@ -442,7 +451,7 @@ exec {shutil.which("git")} "$@"
         origin, down, trace, config = (os.path.join(top, name) for name in ("origin", "down", "trace", "config"))
         with open(config, "w", encoding="utf-8") as out:
             out.write("[maintenance]\n\tauto = false\n")  # it would run on while this folder is deleted
-        os.environ.update(GIT_CONFIG_GLOBAL=config, GIT_CONFIG_SYSTEM=os.devnull, FAKE_DOWN=down, GIT_TRACE=trace, PATH=f"{top}/bin:{was['PATH']}")
+        os.environ.update(GIT_CONFIG_GLOBAL=config, GIT_CONFIG_SYSTEM=os.devnull, FAKE_DOWN=down, FAKE_ORIGIN=origin, GIT_TRACE=trace, PATH=f"{top}/bin:{was['PATH']}")
         os.mkdir(os.path.join(top, "bin"))
         with open(os.path.join(top, "bin", "git"), "w", encoding="utf-8") as out:
             out.write(fake)
@@ -463,30 +472,38 @@ exec {shutil.which("git")} "$@"
         git(origin, "commit", "-q", "-m", "x")
         data = {"rules": [], "always": {DART: []}, "name_only": [], "parts": {DART: {"a": {"job": "a", "reads": []}}}}
 
-        def fingerprint(failures):
-            """(whether there is one, the error, how many downloads git really did) in a new clone; the first downloads fail."""
+        def fingerprint(*downloads):
+            """(whether there is one, the error, how many downloads git really did, the log) in a new clone."""
             clone = tempfile.mkdtemp(dir=top)
             git(top, "clone", "-q", "--no-checkout", "--filter=blob:none", f"file://{origin}", clone)
             with open(down, "w", encoding="utf-8") as out:
-                out.write("x\n" * failures)
+                out.writelines(f"{download}\n" for download in downloads)
             open(trace, "w", encoding="utf-8").close()
             repo = s.Git(clone)
-            repo.PAUSES = (0, 0)
-            try:
-                got, error = bool(s.Inputs(repo, data).fingerprint("HEAD", DART, "a")), ""
-            except s.GitError as caught:
-                got, error = False, str(caught).split(" (")[0]
+            repo.PAUSES, repo.LIMIT = (0,) * len(repo.PAUSES), 1 if "hangs" in downloads else repo.LIMIT
+            with contextlib.redirect_stderr(io.StringIO()) as log:
+                try:
+                    got, error = bool(s.Inputs(repo, data).fingerprint("HEAD", DART, "a")), ""
+                except s.GitError as caught:
+                    got, error = False, str(caught)
             with open(trace, encoding="utf-8") as lines:
-                return got, error, sum("built-in: git fetch" in line for line in lines)
+                return got, error, sum("built-in: git fetch" in line for line in lines), log.getvalue()
 
-        for what, failures, want in (
-            ("all that is missing in one download", 0, (True, "", 1)),
-            ("two downloads without an answer", 2, (True, "", 1)),
-            ("three of them", 3, (False, says, 0)),
+        for what, downloads, want, words, tries in (
+            ("all that is missing in one download", (), (True, 1), "", 0),
+            ("two downloads without an answer", ("fails", "fails"), (True, 1), "", 2),
+            ("three of them", ("fails", "fails", "fails"), (False, 0), says, 2),
+            ("one without an end", ("hangs",), (True, 1), "", 1),
+            ("three of them", ("hangs", "hangs", "hangs"), (False, 0), "no end within 1 s", 2),
         ):
-            got = fingerprint(failures)
-            if got != want:
-                problems.append(f"download: {what}: wanted {want}, got {got}")
+            got, error, count, log = fingerprint(*downloads)
+            if (got, count) != want or not error.startswith(words) or bool(error) != bool(words) or log.count("; trying again in 0 s") != tries:
+                problems.append(f"download: {what}: wanted {want}, {words!r} and {tries} more tries, got {got, count}, {error!r} and {log!r}")
+            if "hangs" in downloads and (os.path.exists(f"{down}.late") or "no end within 1 s" not in log):
+                problems.append(f"download: {what}: the helper of git ran on, or the log does not say why: {log!r}")
+        got, error, _, _ = fingerprint("brings-nothing")
+        if got or not error.startswith("fatal: ") or "origin" not in error:
+            problems.append(f"download: one that ends well and brings nothing, and then no network: wanted git's error, got {got} and {error!r}")
     os.environ.clear()
     os.environ.update(was)
     return problems
