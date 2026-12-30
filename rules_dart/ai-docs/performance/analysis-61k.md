@@ -250,7 +250,10 @@ machine, the default against fine-grained: a body edit 0.30 s and 0.30 s; adding
 (18,000 errors) 4.1 s and 4.9 s; the first lint after `bazel shutdown` with `--analysis-cache-dir` 9.5 s and 15.1 s
 (it reads twice the entries, 452 MB against 228 MB on disk); the analyze worker's resident memory after the same
 edits 1,144 MB and 1,140 MB. The tool's own default stays off: a package that is analyzed once and not edited pays
-the slower open and gets nothing back.
+the slower open and gets nothing back. The flag stays experimental. It can help one package of 1,024 files or more
+with a large import cycle, and takes effect only where the worker keeps a session: a smaller package built the
+manifests of the SDK and of all its dependencies again in every lint, which made a clean lint of many small packages
+about eleven times as expensive.
 
 A new worker reuses an earlier one's entries through the disk tier only if two things hold. The analyzer's keys for
 fine-grained dependencies name file paths (`LibraryCycle.manifestSignature`, the diagnostics key), where the
