@@ -87,6 +87,8 @@ flutter_android_apk_test(
     classes = [
         "Ldev/flutter/plugins/integration_test/IntegrationTestPlugin;",
         "Ldev/rdf/android_agp8/MainActivity;",
+        # The library `colors` has only resources, `notes` only assets (`//:ignored_assets_test`).
+        "Ldev/rdf/colors/R$color;",
         "Lio/flutter/plugins/GeneratedPluginRegistrant;",
     ],
     entries = [

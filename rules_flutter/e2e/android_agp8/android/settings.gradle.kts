@@ -24,4 +24,6 @@ plugins {
 }
 
 include(":app")
+// Two libraries without Java or Kotlin: one with only assets, one with only resources.
 include(":notes")
+include(":colors")
