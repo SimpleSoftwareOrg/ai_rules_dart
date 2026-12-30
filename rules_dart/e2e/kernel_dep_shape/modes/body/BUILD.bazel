@@ -1,0 +1,17 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+genrule(
+    name = "body_dart",
+    outs = ["lib/body.dart"],
+    cmd = select({
+        "//modes/mode:opt": "echo \"String body() => 'opt';\" > $@",
+        "//conditions:default": "echo \"String body() => 'plain';\" > $@",
+    }),
+)
+
+dart_library(
+    name = "body",
+    package_name = "modes_body",
+    srcs = ["lib/body.dart"],
+    visibility = ["//modes:__subpackages__"],
+)

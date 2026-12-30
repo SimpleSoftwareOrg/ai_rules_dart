@@ -83,6 +83,7 @@ load(
     "library_module_inputs",
 )
 load("//dart/private:kernel_params.bzl", "kernel_link_options")
+load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:worker_requirements.bzl", "worker_requirements")
 load(":pruned_inputs.bzl", "pruned_inputs_settings")
 load(":small_suite.bzl", "small_unittest_suite")
@@ -1045,6 +1046,66 @@ def _worker_execution_requirements_test_impl(ctx):
     )
     asserts.false(env, "supports-path-mapping" in runs[-1]["execution_requirements"], "path mapping where a part is written")
     return unittest.end(env)
+
+def _kernel_link_label_abi_test_impl(ctx):
+    """`kernel_link_action` omits `--label=` for prebuilt tools older than `PREBUILT_TOOL_ABI["kernel_link"]`."""
+    env = unittest.begin(ctx)
+
+    def _run_with(link_tool):
+        added = []
+
+        def _declare_file(name, sibling = None):  # buildifier: disable=unused-variable
+            return struct(basename = name, path = "out/" + name, short_path = name)
+
+        def _add_all(items, **_kw):
+            added.extend(items.to_list() if type(items) == "depset" else list(items))
+
+        fake_ctx = struct(
+            label = "//app:app",
+            attr = struct(_kernel_link = link_tool),
+            executable = struct(_kernel_link = _declare_file("kernel_link.aot")),
+            toolchains = {},
+            actions = struct(
+                declare_file = _declare_file,
+                args = lambda: struct(
+                    use_param_file = lambda *_a, **_kw: None,
+                    set_param_file_format = lambda *_a, **_kw: None,
+                    add = lambda *a, **_kw: added.extend(a),
+                    add_all = _add_all,
+                    add_joined = lambda *_a, **_kw: None,
+                ),
+                run = lambda **_kw: None,
+            ),
+        )
+        kernel_link_action(
+            ctx = fake_ctx,
+            dep_kmods = depset(),
+            entry = _declare_file("app.entry.kmod"),
+            output = _declare_file("app.dill"),
+        )
+        return [a for a in added if type(a) == "string" and a.startswith("--label")]
+
+    asserts.equals(
+        env,
+        [],
+        _run_with({PrebuiltToolAbiInfo: PrebuiltToolAbiInfo(abi = 0)}),
+        "ABI 0 prebuilt kernel_link (e.g. rules_flutter 1.16.0) must not receive --label=",
+    )
+    asserts.equals(
+        env,
+        ["--label=//app:app"],
+        _run_with({PrebuiltToolAbiInfo: PrebuiltToolAbiInfo(abi = PREBUILT_TOOL_ABI["kernel_link"])}),
+        "current-ABI prebuilt kernel_link must receive --label=",
+    )
+    asserts.equals(
+        env,
+        ["--label=//app:app"],
+        _run_with({}),
+        "source-built kernel_link (no PrebuiltToolAbiInfo) must receive --label=",
+    )
+    return unittest.end(env)
+
+_kernel_link_label_abi_test = unittest.make(_kernel_link_label_abi_test_impl)
 
 def _outline_publish_execution_requirements_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -2992,6 +3053,7 @@ def kernel_test_suite(name):
         _closure_file_fallback_test,
         _worker_execution_requirements_test,
         _clean_entry_needs_scan_unit_test,
+        _kernel_link_label_abi_test,
         _outline_publish_execution_requirements_test,
         _module_execution_requirements_test,
         _library_module_inputs_test,
