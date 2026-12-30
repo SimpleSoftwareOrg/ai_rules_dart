@@ -149,6 +149,14 @@ commands:
         - 'cannot fetch the Maven artifact fixture:ok:1.0'
         - 'file:///'
         - '/localrepo/repo/fixture/ok/1.0/missing-1.0.jar'
+  # A server on localhost that wants a login, with made-up values: which login reaches it, and that
+  # none is in what Bazel prints, records or keeps. The helper of the test is a shell script.
+  - name: an artifact of a private server is fetched with the login of .netrc or of a credential helper, and no login shows anywhere
+    os: [linux]
+    run: bazel run //private_maven:check
+    expect:
+      exit_code: 0
+      output_contains: 'private_maven: 11 downloads ok'
   - name: a jar of the workspace that Gradle took as a file is the one the pin was written with
     run: bazel build --repository_cache= @am_file_182590ef9d476abe_ok//:jar @am_file_182590ef9d476abe_z__hler__1___//:jar
   - name: a jar of the workspace that changed without a new pin is named with the command that pins again

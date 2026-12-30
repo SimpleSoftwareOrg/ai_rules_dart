@@ -32,4 +32,5 @@ common --credential_helper=maven.example.com=%workspace%/tools/maven_credentials
 ```
 
 [Private repositories](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#private-repositories)
-says what the helper is and has the link to one that takes the token from the environment.
+says what the helper is and has the link to one that takes the token from the environment. A login in `~/.netrc`
+works too.

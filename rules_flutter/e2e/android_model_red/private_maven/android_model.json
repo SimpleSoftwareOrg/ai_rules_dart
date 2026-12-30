@@ -1,0 +1,77 @@
+{
+    "artifacts": {
+        "fixture/both/1.0/both-1.0.jar": {
+            "coordinate": "fixture:both:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/both/1.0/both-1.0.jar"
+            ]
+        },
+        "fixture/helper/1.0/helper-1.0.jar": {
+            "coordinate": "fixture:helper:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/helper/1.0/helper-1.0.jar"
+            ]
+        },
+        "fixture/netrc/1.0/netrc-1.0.jar": {
+            "coordinate": "fixture:netrc:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/netrc/1.0/netrc-1.0.jar"
+            ]
+        },
+        "fixture/none/1.0/none-1.0.jar": {
+            "coordinate": "fixture:none:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/none/1.0/none-1.0.jar"
+            ]
+        },
+        "fixture/odd/1.0/odd-1.0.jar": {
+            "coordinate": "fixture:odd:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/odd/1.0/odd-1.0.jar"
+            ]
+        },
+        "fixture/redirect_helper/1.0/redirect_helper-1.0.jar": {
+            "coordinate": "fixture:redirect_helper:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/redirect_helper/1.0/redirect_helper-1.0.jar"
+            ]
+        },
+        "fixture/redirect_netrc/1.0/redirect_netrc-1.0.jar": {
+            "coordinate": "fixture:redirect_netrc:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/redirect_netrc/1.0/redirect_netrc-1.0.jar"
+            ]
+        },
+        "fixture/redirect_port/1.0/redirect_port-1.0.jar": {
+            "coordinate": "fixture:redirect_port:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/redirect_port/1.0/redirect_port-1.0.jar"
+            ]
+        },
+        "fixture/wrong/1.0/wrong-1.0.jar": {
+            "coordinate": "fixture:wrong:1.0",
+            "sha256": "182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586",
+            "size": 50,
+            "urls": [
+                "http://127.0.0.1:18659/private/fixture/wrong/1.0/wrong-1.0.jar"
+            ]
+        }
+    },
+    "schema": 4
+}

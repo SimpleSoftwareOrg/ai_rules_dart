@@ -778,22 +778,25 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       if (f.name == "${id.module}${ext}".toString()) names << "${id.module}-${id.version}${ext}".toString()
       names << f.name
       names = names.unique()
-      def bases = base?.url != null ? [base.url] : repositories.values()*.url.findAll().unique()
+      def bases = base != null ? (base.url != null ? [base.url] : []) : repositories.values()*.url.findAll().unique()
       return bases.collectMany { b -> names.collect { n -> rdfWsUrl(b + dirPath + n, ctx.roots) } }
+    }
+    def makeRec = {
+      def r = new TreeMap()
+      r.coordinate = k
+      r.sha256 = rdfSha256(f)
+      r.size = f.length()
+      r.urls = urlsOf()
+      rdfDescribeArchive(f, r)
+      return r
     }
     def rec = artifacts[path]
     if (rec == null) {
-      rec = new TreeMap()
-      rec.coordinate = k
-      rec.sha256 = rdfSha256(f)
-      rec.size = f.length()
-      rec.urls = urlsOf()
       if (base != null && !base.maven) ctx.nonMavenUrls.add(path)
-      rdfDescribeArchive(f, rec)
-      artifacts[path] = rec
+      artifacts[path] = makeRec()
     } else if (base?.maven && base?.url != null && nonMaven != null && ctx.nonMavenUrls.contains(path)) {
-      rec.urls = urlsOf()
       ctx.nonMavenUrls.remove(path)
+      artifacts[path] = makeRec()
     }
     files.computeIfAbsent(k, { [] }) << path
   }
@@ -1006,6 +1009,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     pj.gradle_plugins = p.plugins.collect { it.class.name.replaceAll(/_Decorated$/, '') }.findAll { !it.startsWith('org.gradle.') }.sort().unique()
     def perfIgnored = false
     if (fallback.contains(p.path)) {
+      if (pj.type == 'application') throw new GradleException("rdf: ${p.path} is an application project and cannot be listed in `gradle_fallback`")
       pj.gradle_fallback = true
     } else {
       // Classes the pin target lists in `ignored_gradle_plugins`: recorded, and printed by the build.
@@ -1970,7 +1974,7 @@ class RdfRepositories {
   private static String serverOfMatch(java.util.regex.MatchResult r) {
     String match = r.group();
     String end = "";
-    while (match.endsWith("'") || match.endsWith(".") || match.endsWith(",") || match.endsWith(")")
+    while (match.endsWith("'") || match.endsWith("\"") || match.endsWith(".") || match.endsWith(",") || match.endsWith(")")
         || (match.endsWith("]") && !match.contains("["))) {
       end = match.substring(match.length() - 1) + end;
       match = match.substring(0, match.length() - 1);
@@ -1980,7 +1984,7 @@ class RdfRepositories {
 
   /** Text for a message, with only the server of each address in it (no login, no query). */
   static String withoutLogins(String text) {
-    return java.util.regex.Pattern.compile("(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]*://[^\\s\"]*").matcher(text)
+    return java.util.regex.Pattern.compile("(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]*://\\S*").matcher(text)
         .replaceAll(r -> serverOfMatch(r));
   }
 

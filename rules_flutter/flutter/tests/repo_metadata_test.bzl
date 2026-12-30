@@ -67,6 +67,7 @@ def _maven_artifact_reproducible_test_impl(ctx):
             ),
             download = lambda **_kwargs: struct(success = True, sha256 = sha),
             download_and_extract = lambda **_kwargs: struct(success = True, sha256 = sha),
+            os = struct(environ = {}, name = "linux"),
             path = lambda _p: struct(exists = True),
             file = lambda path, content: files.update({path: content}),
             repo_metadata = lambda reproducible: struct(reproducible = reproducible),

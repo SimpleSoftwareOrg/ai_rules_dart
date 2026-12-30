@@ -356,7 +356,7 @@ void main() {
     );
   });
 
-  test('maven_artifact.bzl closure is maven.bzl and download.bzl only', () {
+  test('maven_artifact.bzl closure is maven, netrc and download only', () {
     const _BzlFile entry = (
       repo: 'rules_flutter',
       pkg: 'flutter/private/android_model',
@@ -372,7 +372,12 @@ void main() {
     // yaml.bzl) would fetch every Maven artifact of an Android app again.
     expect(
       result.files.map((path) => path.split('/').last).toSet(),
-      equals(const {'maven_artifact.bzl', 'maven.bzl', 'download.bzl'}),
+      equals(const {
+        'maven_artifact.bzl',
+        'maven.bzl',
+        'netrc.bzl',
+        'download.bzl',
+      }),
       reason: 'full closure: ${result.files}',
     );
   });

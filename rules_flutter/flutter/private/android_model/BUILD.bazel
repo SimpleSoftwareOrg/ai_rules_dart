@@ -95,8 +95,16 @@ bzl_library(
     visibility = ["//flutter:__subpackages__"],
     deps = [
         ":maven",
+        ":netrc",
         "//flutter/private:download",
     ],
+)
+
+bzl_library(
+    name = "netrc",
+    srcs = ["netrc.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+    deps = ["@bazel_tools//tools/build_defs/repo:utils.bzl"],
 )
 
 bzl_library(
