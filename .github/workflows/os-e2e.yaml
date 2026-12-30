@@ -1,0 +1,15 @@
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+name: perf-lab e2e of some folders
+permissions: {contents: read}
+jobs:
+  e2e:
+    runs-on: macos-26
+    timeout-minutes: 170
+    defaults: {run: {working-directory: rules_flutter, shell: bash}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: {persist-credentials: false}
+      - {if: "runner.os == 'Linux'", run: .github/scripts/enable_linux_sandbox.sh}
+      - {if: "runner.os != 'Windows'", uses: ./rules_flutter/.github/actions/android-ndk}
+      - run: bash --noprofile --norc -eo pipefail "$GITHUB_WORKSPACE/.github/lab-script.sh"
