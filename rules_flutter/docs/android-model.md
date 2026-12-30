@@ -1028,6 +1028,7 @@ Packaging options read from the app's Gradle file and applied automatically afte
 
 | Gradle setting | Where it applies | Notes |
 |---|---|---|
+| `androidResources.ignoreAssetsPattern` | APK assets/parts, app bundle | Files of the Android asset folders and AARs that stay out. Without it, the Android plugin's own list: hidden files, folders that start with `_`, `*~`, `*.scc`, `CVS`, `thumbs.db`, `picasa.ini`. A library's own patterns count for its files first. Flutter's assets (`pubspec.yaml`) are never filtered. |
 | `androidResources.noCompress` | `aapt2 link` (`-0`), APK assets/parts, debug `base` split, app bundle `uncompressed_globs` | Matches the ending of the name, as Gradle does: `"model"` covers `x.model` and `x.supermodel`, `".model"` the first alone; `""` leaves resource, asset, literal entry, and Java-resource entries uncompressed (`dex` and native libraries still follow `useLegacyPackaging`). The `dart` split already stores all files uncompressed. What `androidComponents { onVariants { … } }` sets for a variant counts for that variant. |
 | `androidResources.localeFilters` / `resConfigs` | `aapt2 link` (`-c`), binary and proto formats | Merged per variant from `defaultConfig` and flavors; supports qualifiers such as `pt-rBR` and BCP-47 tags. |
 | `packaging.jniLibs.keepDebugSymbols` | `rdf_native_libs`, `rdf_native_dir` | Uses AGP glob matching against `/lib/<abi>/<name>`; matched libraries stay unstripped with exact input bytes and emit no bundle symbol entry. |
@@ -1040,7 +1041,8 @@ Nothing is left out silently. Settings of the app's Gradle file that the build l
 not apply yet print a warning once naming the setting and module, and the app is built without them:
 dynamic feature modules (`dynamicFeatures`, or a subproject applying `com.android.dynamic-feature` /
 `DynamicFeaturePlugin` that the app does not name), asset packs (`assetPacks`), and the generated
-locale config (`androidResources { generateLocaleConfig = true }`). What a new pin repairs (a variant the pin does not hold, a feature the
+locale config (`androidResources { generateLocaleConfig = true }`), and arguments for `aapt2 link`
+(`androidResources { additionalParameters(...) }`). What a new pin repairs (a variant the pin does not hold, a feature the
 rules do not build) fails when the app is built, not when its package is loaded, so that the pin
 target beside it still runs. The pin fails on a Gradle plugin class the rules cannot stand in for
 (see [Gradle plugins](#gradle-plugins) below), on a Gradle task that a variant's build waits for and

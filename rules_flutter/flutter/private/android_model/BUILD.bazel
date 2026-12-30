@@ -61,12 +61,19 @@ selects.config_setting_group(
     for abi in _ALL_ANDROID_ABIS
 ]
 
+bzl_library(
+    name = "ignored_assets",
+    srcs = ["ignored_assets.bzl"],
+    visibility = ["//flutter:__subpackages__"],
+)
+
 # The build actions and the provider a test runner reads from an app's APK.
 bzl_library(
     name = "rules",
     srcs = ["rules.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":ignored_assets",
         "//flutter:providers",
         "//flutter/private:constants",
         "//flutter/private:desktop_beta",
@@ -135,6 +142,7 @@ bzl_library(
     srcs = ["targets.bzl"],
     visibility = ["//docs:__pkg__"],
     deps = [
+        ":ignored_assets",
         ":names",
         ":page_size",
         ":rules",

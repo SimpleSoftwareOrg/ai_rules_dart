@@ -988,6 +988,10 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       vj.debuggable = debuggable
       vj.flavors = rdfTry({ v.productFlavors.collect { new TreeMap([dimension: it.first, name: it.second]) } }, [])
       vj.namespace = rdfTry({ v.namespace.get() })
+      def ia = rdfTry({ v.androidResources.ignoreAssetsPatterns.get().collect { it.toString() } }, [])
+      if (ia) vj.ignored_assets = ia
+      def aaptParameters = rdfTry({ v.androidResources.aaptAdditionalParameters.get().collect { it.toString() } }, [])
+      if (aaptParameters) vj.aapt_parameters = aaptParameters
       if (pj.type == 'application') {
         vj.application_id = rdfTry({ v.applicationId.get() })
         def out = rdfTry({ v.outputs.first() })

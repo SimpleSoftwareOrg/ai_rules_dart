@@ -13,6 +13,12 @@ load("@rules_java//java:defs.bzl", "java_test")
 
 exports_files(["pubspec.lock"])
 
+# What `pubspec.yaml` lists as assets.
+_ASSETS = [".env"] + glob([
+    "_x/**",
+    "assets/**",
+])
+
 dart_analysis_options(
     name = "options",
     src = "analysis_options.yaml",
@@ -39,7 +45,7 @@ flutter_application(
     package_name = "android_agp8",
     main = "lib/main.dart",
     pubspec = "pubspec.yaml",
-    pubspec_srcs = glob(["assets/**"]),
+    pubspec_srcs = _ASSETS,
     deps = [":lib"],
 )
 
@@ -48,6 +54,7 @@ flutter_test(
     package_name = "android_agp8",
     main = "test/widget_test.dart",
     pubspec = "pubspec.yaml",
+    pubspec_srcs = _ASSETS,
     deps = [
         ":lib",
         "@deps//:flutter",
@@ -101,6 +108,27 @@ java_test(
     use_testrunner = False,
 )
 
+# The files of `src/main/assets` that stock Gradle leaves out are left out, and Flutter's own are not.
+java_test(
+    name = "ignored_assets_test",
+    size = "small",
+    srcs = ["test/ignored_assets/IgnoredAssetsTest.java"],
+    args = [
+        "$(rootpath :android_apk)",
+        "$(rootpath :android_bundle)",
+        "$(rootpath :android_release_apk)",
+        "$(rootpath :android_release_bundle)",
+    ],
+    data = [
+        ":android_apk",
+        ":android_bundle",
+        ":android_release_apk",
+        ":android_release_bundle",
+    ],
+    main_class = "IgnoredAssetsTest",
+    use_testrunner = False,
+)
+
 # R8 ran: the entry point keeps its name and the rest of the embedding is renamed or removed. The
 # plugin of a dev dependency is left out, and the registrant names it no more: it compiles.
 flutter_android_apk_test(
@@ -131,6 +159,7 @@ flutter_integration_test(
     app_srcs = ["lib/main.dart"],
     platform = "android",
     pubspec = "pubspec.yaml",
+    pubspec_srcs = _ASSETS,
     target_compatible_with = ["@platforms//os:linux"],
     deps = [
         ":lib",

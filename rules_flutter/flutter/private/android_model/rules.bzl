@@ -11,6 +11,7 @@ load("//flutter:providers.bzl", "FlutterApplicationInfo", "FlutterBundleInfo")
 load("//flutter/private:constants.bzl", "ANDROID_TOOL_MIN_JDK")
 load("//flutter/private:desktop_beta.bzl", "shown_label")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
+load(":ignored_assets.bzl", "asset_ignored")
 
 RdfDexInfo = provider(
     doc = "One jar (or one project's jars) dexed in D8's intermediate mode, AGP's first dex step.",
@@ -1274,6 +1275,9 @@ rdf_native_assets = rule(
     },
 )
 
+def _kept_asset(prefix, ignored):
+    return lambda f: None if asset_ignored(f.tree_relative_path, ignored) else "%s/%s=%s" % (prefix, f.tree_relative_path, f.path)
+
 def _rdf_zip_part_impl(ctx):
     if ctx.attr.note:
         # buildifier: disable=print
@@ -1288,6 +1292,7 @@ def _rdf_zip_part_impl(ctx):
     args.add("--out", out)
     inputs = []
     trees = []
+    ignored = ctx.attr.ignored
 
     # Before the trees: the first file of a name is the one the part holds.
     for target, name in ctx.attr.files.items():
@@ -1295,18 +1300,23 @@ def _rdf_zip_part_impl(ctx):
         trees.append(target.files)
     for target, prefix in ctx.attr.trees.items():
         # A directory is passed as it is; the tool walks it.
-        args.add_all(target.files, format_each = prefix + "=%s", expand_directories = False)
+        if ignored:
+            args.add_all(target.files, map_each = _kept_asset(prefix, ignored), allow_closure = True)
+        else:
+            args.add_all(target.files, format_each = prefix + "=%s", expand_directories = False)
         trees.append(target.files)
     for f in ctx.files.srcs:
         rel = _package_relative(f)
         name = None
         for root in ctx.attr.roots:
             if rel.startswith(root + "/"):
-                name = ctx.attr.prefix + "/" + rel[len(root) + 1:]
+                name = rel[len(root) + 1:]
                 break
         if name == None:
             fail("%s: %s is under none of the roots %s" % (ctx.label, rel, ctx.attr.roots))
-        args.add("%s=%s" % (name, f.path))
+        if asset_ignored(name, ignored):
+            continue
+        args.add("%s/%s=%s" % (ctx.attr.prefix, name, f.path))
         inputs.append(f)
     _tool(ctx, args, depset(inputs, transitive = trees), [out], "RdfZip", "Zipping %{label}")
     return [DefaultInfo(files = depset([out]))]
@@ -1315,6 +1325,7 @@ rdf_zip_part = rule(
     implementation = _rdf_zip_part_impl,
     attrs = {
         "files": attr.label_keyed_string_dict(allow_files = True, doc = "File to its path in the APK; wins over the same path in a tree."),
+        "ignored": attr.string_list(doc = "Patterns of the files of `srcs` and `trees` that stay out, as `ignoreAssetsPattern` has them."),
         "no_compress": attr.string_list(),
         "note": attr.string(doc = "Optional build-time note printed once when this target is analyzed."),
         "prefix": attr.string(default = "assets"),
