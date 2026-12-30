@@ -193,6 +193,7 @@ commands:
     expect:
       output_contains:
         - "both 18 36 same"
+      output_not_contains: "in two builds that are not the same"
   - name: the same in a test
     run: bazel test --test_output=all //modes:both_test
     replace_in_files:
@@ -209,6 +210,22 @@ commands:
       output_contains:
         - "two different builds of one library"
         - "-opt/bin/modes/mode/mode.koutline"
+  - name: two builds that differ only in their code are a warning
+    run: bazel run //modes:print_body
+    expect:
+      output_contains:
+        - "body plain"
+        - "WARNING: //modes:print_body uses a library in two builds that are not the same."
+        - "  //modes/body:body"
+        - "    in the program: the build in bazel-out/"
+        - "-opt/bin"
+        - 'bazel cquery --noimplicit_deps "allpaths(//modes:print_body, //modes/body:body)"'
+  - name: the command of the warning names the target that changes the options
+    run: bazel cquery --noimplicit_deps "allpaths(//modes:print_body, //modes/body:body)"
+    expect:
+      output_contains:
+        - "//modes:body_opt ("
+        - "//modes/body:body ("
   # Bazel lists the inputs of a worker's request under other paths than its
   # arguments name here.
   - name: with mapped paths

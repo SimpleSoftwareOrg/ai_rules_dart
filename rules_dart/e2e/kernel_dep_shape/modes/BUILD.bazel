@@ -11,6 +11,7 @@ load(":opt.bzl", "opt_library")
         visibility = ["//modes:__subpackages__"],
     )
     for name, library in {
+        "body": "//modes/body",
         "mode": "//modes/mode",
         "other": "//modes/other",
         "same": "//modes/mode:same",
@@ -33,6 +34,11 @@ load(":opt.bzl", "opt_library")
             "//modes/deep",
             "//modes/mode:same",
             "//modes/other",
+        ],
+        # A library whose code, not its outline, follows the mode: the first of the two is in the program.
+        "body": [
+            "//modes/body",
+            ":body_opt",
         ],
         "deep": ["//modes/deep"],
         "near": ["//modes/other"],
