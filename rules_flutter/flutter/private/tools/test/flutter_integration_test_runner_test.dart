@@ -321,6 +321,7 @@ void main() {
         // socket paths are capped near 104 bytes; the bundle entry is a
         // symlink to it.
         final Directory socketDir = Directory.systemTemp.createTempSync('wb_');
+        addTearDown(() => socketDir.deleteSync(recursive: true));
         final RawServerSocket socket = await RawServerSocket.bind(
           InternetAddress(
             '${socketDir.path}/s',
@@ -329,10 +330,7 @@ void main() {
           0,
         );
         Link(path).createSync('${socketDir.path}/s');
-        addTearDown(() async {
-          await socket.close();
-          socketDir.deleteSync(recursive: true);
-        });
+        addTearDown(socket.close);
       }
       final client = HttpClient();
       try {
