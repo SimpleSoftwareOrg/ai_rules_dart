@@ -17,6 +17,7 @@ load(
     "flutter_ios_privacy_manifests_gen",
     "flutter_ios_registrant_gen",
     "flutter_ios_runner_lib_gen",
+    "flutter_ios_simulator_build",
     "flutter_ios_simulator_build_test",
 )
 load("@rules_flutter//flutter:linux.bzl", "flutter_linux_app")
@@ -115,7 +116,10 @@ macos_application(
     bundle_id = "com.example.plugin",
     infoplists = [":plugin_macos_info_plist"],
     minimum_os_version = MACOS_MINIMUM_OS_VERSION,
-    resources = [":runner_menu_xib"],
+    resources = [
+        "ios/Runner/PrivacyInfo.xcprivacy",
+        ":runner_menu_xib",
+    ],
     tags = ["manual"],
     version = ":plugin_macos_version",
     deps = [":runner_lib"],
@@ -186,7 +190,10 @@ ios_application(
     infoplists = [":ios_runner_info_plist"],
     launch_storyboard = IOS_DEFAULT_LAUNCH_STORYBOARD,
     minimum_os_version = IOS_MINIMUM_OS_VERSION,
-    resources = [":plugin_ios_privacy_manifests"],
+    resources = [
+        "ios/Runner/PrivacyInfo.xcprivacy",
+        ":plugin_ios_privacy_manifests",
+    ],
     tags = ["manual"],
     version = ":plugin_ios_version",
     deps = _IOS_DEPS,
@@ -308,6 +315,26 @@ flutter_ios_simulator_build_test(
     size = "small",
     target_compatible_with = ["@platforms//os:macos"],
     targets = [":plugin_ios"],
+)
+
+# `:plugin_ios` as the test below reads it: a simulator bundle is always a debug build.
+flutter_ios_simulator_build(
+    name = "plugin_ios_simulator",
+    testonly = True,
+    tags = ["manual"],
+    targets = [":plugin_ios"],
+)
+
+# Every plugin's privacy manifest is in a bundle of its own, beside the app's own manifest.
+dart_test(
+    name = "verify_privacy_manifests_test",
+    size = "small",
+    data = [
+        ":plugin_ios_simulator",
+        ":plugin_macos",
+    ],
+    main = "test/verify_privacy_manifests_test.dart",
+    target_compatible_with = ["@platforms//os:macos"],
 )
 
 build_test(
