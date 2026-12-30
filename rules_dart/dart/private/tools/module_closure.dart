@@ -123,31 +123,45 @@ class ClosureNames {
   }
 }
 
-/// Of each of [dirs] that is the module of another of them, built in another
-/// compilation mode: that other one, the first.
+/// Of each of [dirs] that is the same module as an earlier one in another
+/// output root (`bazel-out/<config>/<kind>/...`): that earlier one.
 Map<String, String> twinModules(Iterable<String> dirs) {
   final Set<String> folders = _foldersOf(dirs);
-  final Set<String> shorts = {
-    for (final f in folders) f.substring(_shortStart(f)),
-  };
-  if (shorts.length == folders.length) return const {};
+  if (folders.length < 2) return const {};
   final first = <String, String>{};
-  return {
-    for (final dir in dirs)
-      if (dir.startsWith(_out))
-        if (first.putIfAbsent(dir.substring(_shortStart(dir)), () => dir)
-            case final String other when other != dir)
-          dir: other,
-  };
+  final twins = <String, String>{};
+  for (final dir in dirs) {
+    final String norm = _posix(dir);
+    final int rel = _moduleRelStart(norm);
+    if (rel < 0) continue;
+    final String other = first.putIfAbsent(norm.substring(rel), () => dir);
+    if (other != dir) twins[dir] = other;
+  }
+  return twins;
 }
 
 const _out = 'bazel-out/';
+
+String _posix(String path) =>
+    path.contains(r'\') ? path.replaceAll(r'\', '/') : path;
+
+/// Where the module path starts after `bazel-out/<config>/<kind>/`, or -1
+/// when [path] is not below an output root.
+int _moduleRelStart(String path) {
+  if (!path.startsWith(_out)) return -1;
+  final int config = path.indexOf('/', _out.length);
+  if (config < 0) return -1;
+  final int kind = path.indexOf('/', config + 1);
+  return kind < 0 ? -1 : kind + 1;
+}
 
 /// The output folders, `bazel-out/<configuration>/<kind>`, of [paths].
 Set<String> _foldersOf(Iterable<String> paths) {
   final result = <String>{};
   var last = '$_out/';
-  for (final path in paths) {
+  for (final raw in paths) {
+    if (raw.startsWith(last)) continue;
+    final String path = _posix(raw);
     if (path.startsWith(last) || !path.startsWith(_out)) continue;
     final int config = path.indexOf('/', _out.length);
     final int kind = config < 0 ? -1 : path.indexOf('/', config + 1);
@@ -164,6 +178,121 @@ int _shortStart(String path) {
   final int slash = path.indexOf('/', _out.length);
   final int st = path.indexOf('-ST-', _out.length);
   return st < 0 || st > slash ? slash : st;
+}
+
+/// A module's parsed location: its output folder (`bazel-out/k8-opt/bin`),
+/// its path below that folder, its estimated target label, and the `filter`
+/// pattern that matches the true label in `bazel cquery`.
+typedef ModuleLocation = ({
+  String folder,
+  String path,
+  String label,
+  String pattern,
+});
+
+final _modulePath = RegExp(
+  r'^(bazel-out/[^/]+/[^/]+)/((?:external/([^/]+)/)?(?:(.*)/)?([^/]+)\.(?:koutline|kmod))$',
+);
+
+final _flutterVariant = RegExp(r'((?:\.app_debug)?(?:\.tracked)?)\.flutter$');
+
+final _flutterEntryVariant = RegExp(
+  r'((?:\.app_debug)?(?:\.tracked)?)\.flutter(?:_entry)?$',
+);
+
+final _entrySuffix = RegExp(r'\.entry$');
+
+/// Parses a module directory or output path [dir] (`.koutline` or `.kmod`),
+/// returning null when it does not live below `bazel-out/<config>/<kind>/`.
+/// [flutter] strips Flutter variant suffixes; [entry] also strips entry
+/// suffixes (`.entry` or `.flutter_entry`) when deriving a program label.
+ModuleLocation? moduleLocationOf(
+  String dir, {
+  required bool flutter,
+  bool entry = false,
+}) {
+  final Match? match = _modulePath.firstMatch(_posix(dir));
+  if (match == null) return null;
+  final repo = match[3] == null ? '' : '@@${match[3]}';
+  final String package = match[4] ?? '';
+  final String rawName = match[5]!;
+  final Match? variant = flutter
+      ? (entry ? _flutterEntryVariant : _flutterVariant).firstMatch(rawName)
+      : (entry ? _entrySuffix.firstMatch(rawName) : null);
+  final String name = rawName.substring(0, variant?.start);
+  // The name of a target can end like a variant.
+  final maybe = flutter && variant != null && (variant[1] ?? '').isNotEmpty
+      ? r'(\.app_debug|\.tracked)*'
+      : '';
+  final path = package.isEmpty ? name : '$package/$name';
+  return (
+    folder: match[1]!,
+    path: match[2]!,
+    label: '$repo//$package:$name',
+    pattern: '//:?${path.replaceAll(RegExp(r'[^\w-]'), '.')}$maybe\$',
+  );
+}
+
+/// Formats the error when a target has two different builds of one library,
+/// at [firstDir] and [secondDir]. The `bazel cquery` line matches the link
+/// warning for equal outlines with different bodies.
+String formatTwoBuildsError({
+  required String label,
+  required String? output,
+  required String firstDir,
+  required String secondDir,
+  required bool flutter,
+}) {
+  final String normLabel = label.startsWith('@@//')
+      ? label.substring(2)
+      : label;
+  final ModuleLocation? outLoc = output == null
+      ? null
+      : moduleLocationOf(output, flutter: flutter, entry: true);
+  final String shown = normLabel.isNotEmpty ? normLabel : (output ?? 'PROGRAM');
+  final String program = normLabel.isNotEmpty
+      ? normLabel
+      : (outLoc?.label ?? 'PROGRAM');
+  final ModuleLocation? first = moduleLocationOf(firstDir, flutter: flutter);
+  final ModuleLocation? second = moduleLocationOf(secondDir, flutter: flutter);
+  final String lib = first?.label ?? second?.label ?? secondDir;
+  final String? pattern = first?.pattern ?? second?.pattern;
+  final buf = StringBuffer()
+    ..writeln(
+      '$shown: its dependencies hold two different builds of one library:',
+    )
+    ..writeln('  $lib')
+    ..writeln('    $firstDir')
+    ..writeln('    $secondDir')
+    ..writeln(
+      'A transition changes the build options on one way to it, for example '
+      'the mode (`-c`), a define, a flavor or the platform, and what it '
+      'declares is not the same there. A program can hold only one.',
+    );
+  if (pattern != null) {
+    buf
+      ..writeln(
+        'How to find it: run this with the flags of your build, such as '
+        '`-c opt`:',
+      )
+      ..writeln(
+        '  bazel cquery --noimplicit_deps '
+        '"allpaths($program, filter(\'$pattern\', deps($program)))"',
+      )
+      ..writeln(
+        'It lists every target on the ways to the library, by its exact name '
+        '(above it is read from the folder of the build). The code in brackets '
+        'is the build, and the library is there once for each. The targets '
+        'that share a code with it are one way. The topmost of them changes '
+        'the options, or the target that has it in its `deps` does.',
+      );
+  }
+  buf.write(
+    'How to repair it: take the change away, or make it for the whole '
+    'program with a flag, or make the library the same either way (no '
+    '`select()`, define or generated file in it that follows the option).',
+  );
+  return buf.toString();
 }
 
 /// The directory a module's index names its carried modules by.

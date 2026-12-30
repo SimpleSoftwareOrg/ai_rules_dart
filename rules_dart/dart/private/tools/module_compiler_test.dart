@@ -15179,7 +15179,18 @@ String userGreeting() => coreGreeting();
       expect(two.exitCode, isNot(0));
       expect(two.output, contains('two different builds of one library'));
       expect(two.output, contains('$out.kmod: its dependencies hold'));
+      expect(two.output, contains('  //pkg:core'));
       expect(two.output, contains('bazel-out/k8-fastbuild/bin/pkg/core'));
+      expect(two.output, contains('bazel-out/k8-dbg/bin/pkg/core'));
+      expect(
+        two.output,
+        contains(
+          'bazel cquery --noimplicit_deps '
+          '"allpaths(//pkg:user, '
+          "filter('//:?pkg.core\$', deps(//pkg:user)))\"",
+        ),
+      );
+      expect(two.output, isNot(contains('Asked to load several summaries')));
 
       // The same outline in both modes: one of them.
       final olds = Directory(
@@ -15195,6 +15206,75 @@ String userGreeting() => coreGreeting();
       final ({int exitCode, String output}) same = await ask(both, both);
       expect(same.exitCode, 0, reason: same.output);
       kept.forEach((path, bytes) => File(path).writeAsBytesSync(bytes));
+
+      // A build setting transition (`-ST-<hash>`) beside the plain config:
+      // equal outlines pass, different outlines stop with the same message.
+      const stCfg = 'k8-dbg-ST-0123456789ab';
+      _write(
+        '$out.st.closure',
+        '--record\ncore|core|\n'
+            '--input-kmod\n=|bin|pkg/core.koutline\n'
+            '--input-kmod\n=-ST-0123456789ab|bin|pkg/core.koutline\n',
+      );
+      final List<String> stArgs = [
+        ..._common('$out.package_config.json', ['user']),
+        '--target-label', '//pkg:user',
+        '--closure-file', '$out.st.closure',
+        '--closure-root', 'bazel-out/k8-dbg/bin',
+        '--source', 'package:user/user.dart',
+        '--input-source', 'user/lib/user.dart',
+        '--own-source-file', 'user/lib/user.dart',
+        '--output', '$out.kmod',
+        '--output-outline', '$out.koutline',
+        '--excluded-output', '$out.excluded', //
+      ];
+      Map<String, Uint8List> stDeclared() => {
+        for (final path in [
+          'user/lib/user.dart',
+          '$out.st.closure',
+          for (final config in ['k8-dbg', stCfg])
+            for (final file in ['index.json', 'outline.dill'])
+              'bazel-out/$config/bin/pkg/core.koutline/$file',
+        ])
+          path: digest(path),
+      };
+      for (final file in ['index.json', 'outline.dill']) {
+        final target = File(
+          '${_ws.path}/bazel-out/$stCfg/bin/pkg/core.koutline/$file',
+        )..parent.createSync(recursive: true);
+        File('${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/$file')
+            .copySync(target.path);
+      }
+      final ({int exitCode, String output}) stSame = await worker.request(
+        stArgs,
+        inputs: stDeclared(),
+      );
+      expect(stSame.exitCode, 0, reason: stSame.output);
+      expect(stSame.output, isEmpty);
+
+      for (final file in ['index.json', 'outline.dill']) {
+        File(
+          '${_ws.path}/bazel-out/k8-fastbuild/bin/pkg/core.koutline/$file',
+        ).copySync('${_ws.path}/bazel-out/$stCfg/bin/pkg/core.koutline/$file');
+      }
+      final ({int exitCode, String output}) stTwo = await worker.request(
+        stArgs,
+        inputs: stDeclared(),
+      );
+      expect(stTwo.exitCode, isNot(0));
+      expect(stTwo.output, contains('two different builds of one library'));
+      expect(stTwo.output, contains('  //pkg:core'));
+      expect(stTwo.output, contains('bazel-out/k8-dbg/bin/pkg/core.koutline'));
+      expect(stTwo.output, contains('bazel-out/$stCfg/bin/pkg/core.koutline'));
+      expect(
+        stTwo.output,
+        contains(
+          'bazel cquery --noimplicit_deps '
+          '"allpaths(//pkg:user, '
+          "filter('//:?pkg.core\$', deps(//pkg:user)))\"",
+        ),
+      );
+      expect(stTwo.output, isNot(contains('Asked to load several summaries')));
 
       // A dependency that a transition builds in another mode: no root names
       // its folder, and the request does.

@@ -1,0 +1,8 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+dart_library(
+    name = "setting_same",
+    package_name = "modes_setting_same",
+    srcs = ["lib/same.dart"],
+    visibility = ["//modes:__subpackages__"],
+)

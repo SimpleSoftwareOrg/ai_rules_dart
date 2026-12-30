@@ -89,7 +89,7 @@ void main() {
       expect(() => of(['k8-fastbuild'], [], 2), two);
     });
 
-    test('twins are one module in two modes', () {
+    test('twins are the same module in another output root', () {
       final List<String> a = [
         dir('k8-opt', 0),
         dir('k8-opt', 1),
@@ -97,9 +97,82 @@ void main() {
       ];
       expect(twinModules(a), {a[2]: a[1]});
       expect(twinModules(a.take(2)), isEmpty);
-      // Another transition is another module, as before.
-      expect(twinModules([dir('k8-opt', 0), dir('k8-opt$st', 0)]), isEmpty);
+      // A build setting transition (`-ST-<hash>`) or any other output root
+      // still identifies the same module by its path below the root.
+      expect(twinModules([dir('k8-opt', 0), dir('k8-opt$st', 0)]), {
+        dir('k8-opt$st', 0): dir('k8-opt', 0),
+      });
+      expect(twinModules([dir('k8-opt', 0), dir('arm64-dbg', 0)]), {
+        dir('arm64-dbg', 0): dir('k8-opt', 0),
+      });
+      expect(
+        twinModules([
+          'bazel-out/k8-opt/bin/external/r+/pkg/m0.koutline',
+          'bazel-out/k8-opt$st/bin/external/r+/pkg/m0.koutline',
+        ]),
+        {
+          'bazel-out/k8-opt$st/bin/external/r+/pkg/m0.koutline':
+              'bazel-out/k8-opt/bin/external/r+/pkg/m0.koutline',
+        },
+      );
+      expect(
+        twinModules([
+          r'bazel-out\k8-opt\bin\pkg\m0.koutline',
+          r'bazel-out\k8-opt-ST-123\bin\pkg\m0.koutline',
+        ]),
+        {
+          r'bazel-out\k8-opt-ST-123\bin\pkg\m0.koutline':
+              r'bazel-out\k8-opt\bin\pkg\m0.koutline',
+        },
+      );
+      // Different libraries in different roots are not twins.
+      expect(twinModules([dir('k8-opt', 0), dir('k8-opt$st', 1)]), isEmpty);
+      // The same path twice is not a twin.
+      expect(twinModules([dir('k8-opt', 0), dir('k8-opt', 0)]), isEmpty);
       expect(twinModules(['a/b', 'a/b']), isEmpty);
+    });
+
+    test('formats two-builds errors with library, folders, and cquery', () {
+      const first = 'bazel-out/k8-fastbuild/bin/modes/setting_two/two.koutline';
+      const second =
+          'bazel-out/k8-fastbuild-ST-abc/bin/modes/setting_two/two.koutline';
+      final String msg = formatTwoBuildsError(
+        label: '@@//modes:print_two',
+        output: 'bazel-out/k8-fastbuild/bin/modes/print_two.entry.kmod',
+        firstDir: first,
+        secondDir: second,
+        flutter: false,
+      );
+      expect(msg, contains('//modes:print_two: its dependencies hold'));
+      expect(msg, contains('two different builds of one library'));
+      expect(msg, contains('  //modes/setting_two:two'));
+      expect(msg, contains('    $first'));
+      expect(msg, contains('    $second'));
+      expect(
+        msg,
+        contains(
+          'bazel cquery --noimplicit_deps '
+          '"allpaths(//modes:print_two, '
+          "filter('//:?modes.setting_two.two\$', deps(//modes:print_two)))\"",
+        ),
+      );
+      expect(msg, isNot(contains('Asked to load several summaries')));
+
+      // Without a label, the cquery program comes from the entry output path.
+      final String flutterMsg = formatTwoBuildsError(
+        label: '',
+        output: 'bazel-out/k8-fastbuild/bin/modes/app_test.flutter_entry.kmod',
+        firstDir: 'bazel-out/k8-fastbuild/bin/modes/lib.app_debug.tracked.flutter.koutline',
+        secondDir: 'bazel-out/k8-fastbuild-ST-abc/bin/modes/lib.app_debug.tracked.flutter.koutline',
+        flutter: true,
+      );
+      expect(flutterMsg, contains('  //modes:lib'));
+      expect(
+        flutterMsg,
+        contains(
+          r"allpaths(//modes:app_test, filter('//:?modes.lib(\.app_debug|\.tracked)*$', deps(//modes:app_test)))",
+        ),
+      );
     });
   });
 

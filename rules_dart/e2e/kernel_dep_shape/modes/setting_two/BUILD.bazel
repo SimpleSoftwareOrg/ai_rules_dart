@@ -1,0 +1,22 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+config_setting(
+    name = "alt",
+    flag_values = {"//modes:flavor": "alt"},
+)
+
+genrule(
+    name = "two_dart",
+    outs = ["lib/two.dart"],
+    cmd = select({
+        ":alt": "echo \"const settingTwo = 'alt';\" > $@",
+        "//conditions:default": "echo \"const settingTwo = 'main';\" > $@",
+    }),
+)
+
+dart_library(
+    name = "setting_two",
+    package_name = "modes_setting_two",
+    srcs = ["lib/two.dart"],
+    visibility = ["//modes:__subpackages__"],
+)

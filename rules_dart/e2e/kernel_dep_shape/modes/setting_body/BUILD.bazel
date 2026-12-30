@@ -1,0 +1,22 @@
+load("@rules_dart//dart:defs.bzl", "dart_library")
+
+config_setting(
+    name = "alt",
+    flag_values = {"//modes:flavor": "alt"},
+)
+
+genrule(
+    name = "body_dart",
+    outs = ["lib/body.dart"],
+    cmd = select({
+        ":alt": "echo \"String settingBody() => 'alt';\" > $@",
+        "//conditions:default": "echo \"String settingBody() => 'main';\" > $@",
+    }),
+)
+
+dart_library(
+    name = "setting_body",
+    package_name = "modes_setting_body",
+    srcs = ["lib/body.dart"],
+    visibility = ["//modes:__subpackages__"],
+)

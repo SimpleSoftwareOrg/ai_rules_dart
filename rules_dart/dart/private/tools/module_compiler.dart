@@ -2249,7 +2249,7 @@ class Compiler {
   }
 
   /// The request [args] describe, with a library that its closure holds in two
-  /// compilation modes once. Throws where the two differ: a program holds one.
+  /// output roots once. Throws where the two differ: a program holds one.
   Request _requestOf(List<String> args, Map<String, Uint8List> digests) {
     final request = Request(args, declared: digests);
     final Map<String, String> twins = twinModules(request.inputModules);
@@ -2269,12 +2269,13 @@ class Compiler {
         return;
       }
       throw FormatException(
-        '${request.shownName}: its dependencies hold two different builds of one '
-        'library:\n  $other\n  $dir\n'
-        'A transition builds it in another compilation mode, and what it '
-        'declares is not the same there. A program can hold only one: take the '
-        'transition off one of the two ways to it, or build everything in one '
-        'mode with `-c`.',
+        formatTwoBuildsError(
+          label: request.label,
+          output: request.output,
+          firstDir: other,
+          secondDir: dir,
+          flutter: request.target == 'flutter',
+        ),
       );
     });
     if (twins.isNotEmpty) request.inputModules.removeWhere(twins.containsKey);
