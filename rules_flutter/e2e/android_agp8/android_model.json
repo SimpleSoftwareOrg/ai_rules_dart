@@ -1195,6 +1195,53 @@
                 "ws:android/repo/dev/rdf/pictures/1.0/pictures-1.0.jar"
             ]
         },
+        "file/2d6f31f15837ec5b/vendor.jar": {
+            "coordinate": "android/app/sdk/debug/vendor.jar",
+            "sha256": "2d6f31f15837ec5bef35b82ed36e4b23b5046d557cec81b90ed0f34ff25d4a5f",
+            "size": 152,
+            "urls": [
+                "ws:android/app/sdk/debug/vendor.jar"
+            ]
+        },
+        "file/66fd27667a87bf1b/scanner.aar": {
+            "aar": {
+                "assets": true,
+                "baseline_prof": false,
+                "classes": true,
+                "jni": [
+
+                ],
+                "libs": [
+                    "libs/inner.jar"
+                ],
+                "namespace": "dev.rdf.scanner",
+                "proguard": true,
+                "r_txt": true,
+                "res": true
+            },
+            "coordinate": "android/app/libs/scanner.aar",
+            "sha256": "66fd27667a87bf1b08cb2d3b56ad103394e371e18515e09433fafeee25b92c4d",
+            "size": 2144,
+            "urls": [
+                "ws:android/app/libs/scanner.aar"
+            ]
+        },
+        "file/b0037f01dd1475e0/stamp.jar": {
+            "coordinate": "android/notes/libs/stamp.jar",
+            "sha256": "b0037f01dd1475e05e820f57a7dfb350b1738307b0c084e37f340e8d5540f295",
+            "size": 456,
+            "urls": [
+                "ws:android/notes/libs/stamp.jar"
+            ]
+        },
+        "file/dcff383d5b5d0991/payment.jar": {
+            "coordinate": "android/app/libs/payment.jar",
+            "sha256": "dcff383d5b5d0991d7c7e6ac92714e4c3bf8c89109fdda8b9b1b629b8471001b",
+            "size": 789,
+            "urls": [
+                "ws:android/app/libs/payment.jar"
+            ]
+        },
         "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar": {
             "coordinate": "io.flutter:arm64_v8a_debug:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
             "native_libs": [
@@ -1652,100 +1699,6 @@
         }
     },
     "classpaths": {
-        "cp_01500e6d1456": [
-            "project::integration_test@debug",
-            "project::notes@debug",
-            "project::colors@debug",
-            "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
-            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
-            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
-            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
-            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
-            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
-            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
-            "androidx/core/core/1.13.1/core-1.13.1.aar",
-            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
-            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
-            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
-            "androidx/window/window/1.2.0/window-1.2.0.aar",
-            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
-            "androidx/test/rules/1.2.0/rules-1.2.0.aar",
-            "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
-            "androidx/test/runner/1.3.0/runner-1.3.0.aar",
-            "androidx/test/monitor/1.3.0/monitor-1.3.0.aar",
-            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
-            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
-            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
-            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
-            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
-            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
-            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
-            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.7.1/kotlinx-coroutines-android-1.7.1.jar",
-            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.1/kotlinx-coroutines-core-jvm-1.7.1.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
-            "org/jetbrains/kotlin/kotlin-stdlib/2.2.20/kotlin-stdlib-2.2.20.jar",
-            "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-            "dev/rdf/pictures/1.0/pictures-1.0.jar",
-            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
-            "junit/junit/4.12/junit-4.12.jar",
-            "org/hamcrest/hamcrest-integration/1.3/hamcrest-integration-1.3.jar",
-            "org/hamcrest/hamcrest-library/1.3/hamcrest-library-1.3.jar",
-            "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar",
-            "androidx/test/espresso/espresso-idling-resource/3.3.0/espresso-idling-resource-3.3.0.aar",
-            "com/squareup/javawriter/2.1.1/javawriter-2.1.1.jar",
-            "javax/inject/javax.inject/1/javax.inject-1.jar",
-            "com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar",
-            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
-            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
-            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
-            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
-            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
-        ],
-        "cp_0c5b9d18d912": {
-            "base": "cp_01500e6d1456",
-            "edits": [
-                [
-                    0,
-                    1,
-                    [
-
-                    ]
-                ],
-                [
-                    3,
-                    1,
-                    [
-                        "project::integration_test@profile",
-                        "io/flutter/flutter_embedding_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
-                    ]
-                ],
-                [
-                    38,
-                    3,
-                    [
-
-                    ]
-                ],
-                [
-                    42,
-                    0,
-                    [
-                        "io/flutter/armeabi_v7a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-                        "io/flutter/arm64_v8a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-                        "io/flutter/x86_64_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
-                    ]
-                ]
-            ]
-        },
         "cp_13320a06fe98": [
             "androidx/test/rules/1.2.0/rules-1.2.0.aar",
             "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
@@ -1808,21 +1761,20 @@
             "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
         ],
-        "cp_5398ae0f8f1e": [
-            "org/jetbrains/kotlin/kotlin-stdlib/2.2.20/kotlin-stdlib-2.2.20.jar",
-            "org/jetbrains/annotations/13.0/annotations-13.0.jar"
-        ],
-        "cp_76afb3569362": {
+        "cp_25fc0136dd30": {
             "base": "cp_13320a06fe98",
             "edits": [
                 [
                     0,
-                    4,
+                    3,
                     [
+                        "file/2d6f31f15837ec5b/vendor.jar",
+                        "file/dcff383d5b5d0991/payment.jar",
+                        "file/66fd27667a87bf1b/scanner.aar",
+                        "project::integration_test@debug",
                         "project::notes@debug",
-                        "project::colors@debug",
-                        "project::integration_test@profile",
-                        "io/flutter/flutter_embedding_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                        "file/b0037f01dd1475e0/stamp.jar",
+                        "project::colors@debug"
                     ]
                 ],
                 [
@@ -1838,30 +1790,26 @@
                     42,
                     0,
                     [
+                        "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
                         "dev/rdf/pictures/1.0/pictures-1.0.jar",
-                        "io/flutter/armeabi_v7a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-                        "io/flutter/arm64_v8a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-                        "io/flutter/x86_64_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
                         "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar"
                     ]
                 ],
                 [
                     50,
-                    2,
+                    1,
                     [
 
-                    ]
-                ],
-                [
-                    58,
-                    0,
-                    [
-                        "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar"
                     ]
                 ]
             ]
         },
-        "cp_83d63ef68ffb": [
+        "cp_4626923c26ed": [
+            "file/dcff383d5b5d0991/payment.jar",
+            "file/66fd27667a87bf1b/scanner.aar",
+            "file/2d6f31f15837ec5b/vendor.jar",
             "project::notes@release",
             "project::colors@release",
             "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
@@ -1906,101 +1854,22 @@
             "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
             "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar"
         ],
-        "cp_83f2f5594b1f": {
-            "base": "cp_01500e6d1456",
-            "edits": [
-                [
-                    0,
-                    3,
-                    [
-                        "androidx/test/rules/1.2.0/rules-1.2.0.aar",
-                        "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
-                        "androidx/test/runner/1.3.0/runner-1.3.0.aar"
-                    ]
-                ],
-                [
-                    22,
-                    3,
-                    [
-
-                    ]
-                ],
-                [
-                    38,
-                    4,
-                    [
-                        "com/google/guava/guava/28.1-android/guava-28.1-android.jar"
-                    ]
-                ],
-                [
-                    51,
-                    0,
-                    [
-                        "com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar"
-                    ]
-                ],
-                [
-                    56,
-                    0,
-                    [
-                        "com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar",
-                        "org/checkerframework/checker-compat-qual/2.5.5/checker-compat-qual-2.5.5.jar",
-                        "com/google/errorprone/error_prone_annotations/2.3.2/error_prone_annotations-2.3.2.jar",
-                        "com/google/j2objc/j2objc-annotations/1.3/j2objc-annotations-1.3.jar",
-                        "org/codehaus/mojo/animal-sniffer-annotations/1.18/animal-sniffer-annotations-1.18.jar"
-                    ]
-                ]
-            ]
-        },
-        "cp_8efbc8d2f5c9": {
-            "base": "cp_13320a06fe98",
-            "edits": [
-                [
-                    0,
-                    3,
-                    [
-                        "project::integration_test@debug",
-                        "project::notes@debug",
-                        "project::colors@debug"
-                    ]
-                ],
-                [
-                    24,
-                    0,
-                    [
-                        "androidx/test/rules/1.2.0/rules-1.2.0.aar",
-                        "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
-                        "androidx/test/runner/1.3.0/runner-1.3.0.aar"
-                    ]
-                ],
-                [
-                    42,
-                    0,
-                    [
-                        "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-                        "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-                        "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
-                        "dev/rdf/pictures/1.0/pictures-1.0.jar",
-                        "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar"
-                    ]
-                ],
-                [
-                    50,
-                    1,
-                    [
-
-                    ]
-                ]
-            ]
-        },
-        "cp_ccf5deb970c9": {
+        "cp_5398ae0f8f1e": [
+            "org/jetbrains/kotlin/kotlin-stdlib/2.2.20/kotlin-stdlib-2.2.20.jar",
+            "org/jetbrains/annotations/13.0/annotations-13.0.jar"
+        ],
+        "cp_579e0dc25ab1": {
             "base": "cp_13320a06fe98",
             "edits": [
                 [
                     0,
                     4,
                     [
+                        "file/dcff383d5b5d0991/payment.jar",
+                        "file/66fd27667a87bf1b/scanner.aar",
+                        "file/2d6f31f15837ec5b/vendor.jar",
                         "project::notes@release",
+                        "file/b0037f01dd1475e0/stamp.jar",
                         "project::colors@release",
                         "io/flutter/flutter_embedding_release/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_release-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
                     ]
@@ -2038,6 +1907,221 @@
                 ]
             ]
         },
+        "cp_83f2f5594b1f": [
+            "androidx/test/rules/1.2.0/rules-1.2.0.aar",
+            "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
+            "androidx/test/runner/1.3.0/runner-1.3.0.aar",
+            "io/flutter/flutter_embedding_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+            "androidx/fragment/fragment/1.7.1/fragment-1.7.1.aar",
+            "androidx/activity/activity/1.8.1/activity-1.8.1.aar",
+            "androidx/loader/loader/1.0.0/loader-1.0.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core-ktx/2.7.0/lifecycle-livedata-core-ktx-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata/2.7.0/lifecycle-livedata-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel/2.7.0/lifecycle-viewmodel-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-livedata-core/2.7.0/lifecycle-livedata-core-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-viewmodel-savedstate/2.7.0/lifecycle-viewmodel-savedstate-2.7.0.aar",
+            "androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.aar",
+            "androidx/viewpager/viewpager/1.0.0/viewpager-1.0.0.aar",
+            "androidx/customview/customview/1.0.0/customview-1.0.0.aar",
+            "androidx/core/core/1.13.1/core-1.13.1.aar",
+            "androidx/lifecycle/lifecycle-runtime/2.7.0/lifecycle-runtime-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-process/2.7.0/lifecycle-process-2.7.0.aar",
+            "androidx/lifecycle/lifecycle-common-java8/2.7.0/lifecycle-common-java8-2.7.0.jar",
+            "androidx/lifecycle/lifecycle-common/2.7.0/lifecycle-common-2.7.0.jar",
+            "androidx/window/window/1.2.0/window-1.2.0.aar",
+            "androidx/window/window-java/1.2.0/window-java-1.2.0.aar",
+            "androidx/test/monitor/1.3.0/monitor-1.3.0.aar",
+            "androidx/arch/core/core-runtime/2.2.0/core-runtime-2.2.0.aar",
+            "androidx/arch/core/core-common/2.2.0/core-common-2.2.0.jar",
+            "androidx/versionedparcelable/versionedparcelable/1.1.1/versionedparcelable-1.1.1.aar",
+            "androidx/collection/collection/1.1.0/collection-1.1.0.jar",
+            "androidx/savedstate/savedstate/1.2.1/savedstate-1.2.1.aar",
+            "androidx/annotation/annotation-jvm/1.8.1/annotation-jvm-1.8.1.jar",
+            "androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.aar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-android/1.7.1/kotlinx-coroutines-android-1.7.1.jar",
+            "org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.7.1/kotlinx-coroutines-core-jvm-1.7.1.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk8/1.8.20/kotlin-stdlib-jdk8-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib-jdk7/1.8.20/kotlin-stdlib-jdk7-1.8.20.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.2.20/kotlin-stdlib-2.2.20.jar",
+            "com/google/guava/guava/28.1-android/guava-28.1-android.jar",
+            "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar",
+            "junit/junit/4.12/junit-4.12.jar",
+            "org/hamcrest/hamcrest-integration/1.3/hamcrest-integration-1.3.jar",
+            "org/hamcrest/hamcrest-library/1.3/hamcrest-library-1.3.jar",
+            "org/hamcrest/hamcrest-core/1.3/hamcrest-core-1.3.jar",
+            "androidx/test/espresso/espresso-idling-resource/3.3.0/espresso-idling-resource-3.3.0.aar",
+            "com/squareup/javawriter/2.1.1/javawriter-2.1.1.jar",
+            "javax/inject/javax.inject/1/javax.inject-1.jar",
+            "com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar",
+            "com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+            "androidx/startup/startup-runtime/1.1.1/startup-runtime-1.1.1.aar",
+            "androidx/tracing/tracing/1.2.0/tracing-1.2.0.aar",
+            "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar",
+            "androidx/exifinterface/exifinterface/1.4.1/exifinterface-1.4.1.aar",
+            "org/jspecify/jspecify/1.0.0/jspecify-1.0.0.jar",
+            "com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar",
+            "org/checkerframework/checker-compat-qual/2.5.5/checker-compat-qual-2.5.5.jar",
+            "com/google/errorprone/error_prone_annotations/2.3.2/error_prone_annotations-2.3.2.jar",
+            "com/google/j2objc/j2objc-annotations/1.3/j2objc-annotations-1.3.jar",
+            "org/codehaus/mojo/animal-sniffer-annotations/1.18/animal-sniffer-annotations-1.18.jar"
+        ],
+        "cp_89124d303cba": {
+            "base": "cp_13320a06fe98",
+            "edits": [
+                [
+                    0,
+                    4,
+                    [
+                        "file/dcff383d5b5d0991/payment.jar",
+                        "file/66fd27667a87bf1b/scanner.aar",
+                        "project::notes@debug",
+                        "file/b0037f01dd1475e0/stamp.jar",
+                        "project::colors@debug",
+                        "project::integration_test@profile",
+                        "io/flutter/flutter_embedding_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                    ]
+                ],
+                [
+                    24,
+                    0,
+                    [
+                        "androidx/test/rules/1.2.0/rules-1.2.0.aar",
+                        "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
+                        "androidx/test/runner/1.3.0/runner-1.3.0.aar"
+                    ]
+                ],
+                [
+                    42,
+                    0,
+                    [
+                        "dev/rdf/pictures/1.0/pictures-1.0.jar",
+                        "io/flutter/armeabi_v7a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/arm64_v8a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/x86_64_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "org/jetbrains/annotations/23.0.0/annotations-23.0.0.jar"
+                    ]
+                ],
+                [
+                    50,
+                    2,
+                    [
+
+                    ]
+                ],
+                [
+                    58,
+                    0,
+                    [
+                        "com/getkeepsafe/relinker/relinker/1.4.5/relinker-1.4.5.aar"
+                    ]
+                ]
+            ]
+        },
+        "cp_8c4a52aa4f12": {
+            "base": "cp_83f2f5594b1f",
+            "edits": [
+                [
+                    0,
+                    4,
+                    [
+                        "file/dcff383d5b5d0991/payment.jar",
+                        "file/66fd27667a87bf1b/scanner.aar",
+                        "project::notes@debug",
+                        "project::colors@debug",
+                        "project::integration_test@profile",
+                        "io/flutter/flutter_embedding_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                    ]
+                ],
+                [
+                    22,
+                    0,
+                    [
+                        "androidx/test/rules/1.2.0/rules-1.2.0.aar",
+                        "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
+                        "androidx/test/runner/1.3.0/runner-1.3.0.aar"
+                    ]
+                ],
+                [
+                    35,
+                    1,
+                    [
+                        "dev/rdf/pictures/1.0/pictures-1.0.jar",
+                        "io/flutter/armeabi_v7a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/arm64_v8a_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/x86_64_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
+                    ]
+                ],
+                [
+                    45,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    51,
+                    5,
+                    [
+
+                    ]
+                ]
+            ]
+        },
+        "cp_a3771c8eb21a": {
+            "base": "cp_83f2f5594b1f",
+            "edits": [
+                [
+                    0,
+                    3,
+                    [
+                        "file/2d6f31f15837ec5b/vendor.jar",
+                        "file/dcff383d5b5d0991/payment.jar",
+                        "file/66fd27667a87bf1b/scanner.aar",
+                        "project::integration_test@debug",
+                        "project::notes@debug",
+                        "project::colors@debug"
+                    ]
+                ],
+                [
+                    22,
+                    0,
+                    [
+                        "androidx/test/rules/1.2.0/rules-1.2.0.aar",
+                        "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
+                        "androidx/test/runner/1.3.0/runner-1.3.0.aar"
+                    ]
+                ],
+                [
+                    35,
+                    1,
+                    [
+                        "io/flutter/armeabi_v7a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/armeabi_v7a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/arm64_v8a_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/arm64_v8a_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "io/flutter/x86_64_debug/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/x86_64_debug-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar",
+                        "dev/rdf/pictures/1.0/pictures-1.0.jar"
+                    ]
+                ],
+                [
+                    45,
+                    1,
+                    [
+
+                    ]
+                ],
+                [
+                    51,
+                    5,
+                    [
+
+                    ]
+                ]
+            ]
+        },
+        "cp_cec10101c9d2": [
+            "file/b0037f01dd1475e0/stamp.jar",
+            "org/jetbrains/kotlin/kotlin-stdlib/2.2.20/kotlin-stdlib-2.2.20.jar",
+            "org/jetbrains/annotations/13.0/annotations-13.0.jar"
+        ],
         "cp_e0e9b59c3d23": {
             "base": "cp_13320a06fe98",
             "edits": [
@@ -2065,42 +2149,37 @@
             ]
         },
         "cp_f820f36256ac": {
-            "base": "cp_01500e6d1456",
+            "base": "cp_83f2f5594b1f",
             "edits": [
                 [
-                    0,
-                    4,
+                    3,
+                    1,
                     [
-                        "androidx/test/rules/1.2.0/rules-1.2.0.aar",
-                        "androidx/test/espresso/espresso-core/3.3.0/espresso-core-3.3.0.aar",
-                        "androidx/test/runner/1.3.0/runner-1.3.0.aar",
                         "io/flutter/flutter_embedding_profile/1.0.0-deb287481e3ce9468f3434937ced4240a70539ca/flutter_embedding_profile-1.0.0-deb287481e3ce9468f3434937ced4240a70539ca.jar"
                     ]
                 ],
                 [
-                    22,
-                    3,
-                    [
-
-                    ]
-                ],
-                [
-                    38,
-                    4,
-                    [
-                        "com/google/guava/guava/28.1-android/guava-28.1-android.jar"
-                    ]
-                ],
-                [
-                    51,
+                    45,
                     0,
                     [
-                        "com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar",
-                        "com/google/guava/listenablefuture/9999.0-empty-to-avoid-conflict-with-guava/listenablefuture-9999.0-empty-to-avoid-conflict-with-guava.jar",
+                        "com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar"
+                    ]
+                ],
+                [
+                    46,
+                    0,
+                    [
                         "org/checkerframework/checker-compat-qual/2.5.5/checker-compat-qual-2.5.5.jar",
                         "com/google/errorprone/error_prone_annotations/2.3.2/error_prone_annotations-2.3.2.jar",
                         "com/google/j2objc/j2objc-annotations/1.3/j2objc-annotations-1.3.jar",
                         "org/codehaus/mojo/animal-sniffer-annotations/1.18/animal-sniffer-annotations-1.18.jar"
+                    ]
+                ],
+                [
+                    51,
+                    5,
+                    [
+
                     ]
                 ]
             ]
@@ -2110,13 +2189,21 @@
         "io/flutter/plugins/GeneratedPluginRegistrant.java": "package io.flutter.plugins;\n\nimport androidx.annotation.Keep;\nimport androidx.annotation.NonNull;\nimport io.flutter.Log;\n\nimport io.flutter.embedding.engine.FlutterEngine;\n\n/**\n * Generated file. Do not edit.\n * This file is generated by the Flutter tool based on the\n * plugins that support the Android platform.\n */\n@Keep\npublic final class GeneratedPluginRegistrant {\n  private static final String TAG = \"GeneratedPluginRegistrant\";\n  public static void registerWith(@NonNull FlutterEngine flutterEngine) {\n    try {\n      flutterEngine.getPlugins().add(new dev.flutter.plugins.integration_test.IntegrationTestPlugin());\n    } catch (Exception e) {\n      Log.e(TAG, \"Error registering plugin integration_test, dev.flutter.plugins.integration_test.IntegrationTestPlugin\", e);\n    }\n  }\n}\n"
     },
     "inputs": {
-        "android/app/build.gradle.kts": "83bd53f85f62d0d0df0b27730584d44271c51b81f556e275e4782d0528ea8577",
+        "android/app/build.gradle.kts": "9211cc6243bebf6c1954768acd5f189af7aaa432a8fad66fd4cd9c0151b767d8",
+        "android/app/libs/payment.jar": "dcff383d5b5d0991d7c7e6ac92714e4c3bf8c89109fdda8b9b1b629b8471001b",
+        "android/app/libs/scanner.aar": "66fd27667a87bf1b08cb2d3b56ad103394e371e18515e09433fafeee25b92c4d",
+        "android/app/sdk/debug/vendor.jar": "2d6f31f15837ec5bef35b82ed36e4b23b5046d557cec81b90ed0f34ff25d4a5f",
+        "android/app/sdk/release/vendor.jar": "2d6f31f15837ec5bef35b82ed36e4b23b5046d557cec81b90ed0f34ff25d4a5f",
         "android/build.gradle.kts": "6a26dba2cb8dfba1e74f540b0d17a89d96c1301d3c3bfda14348bed257fddcba",
-        "android/colors/build.gradle.kts": "4e60d504372d70bc498c129f142293ce239064f79c32e0ca9cef7700f1474b94",
+        "android/colors/build.gradle.kts": "f496b91e2623f1c518f979f94e8e3f8fa7082f1b1a1641c11108168ab234f4c4",
         "android/gradle.properties": "0f82b18017fba6bb5ce3aa4b2d1a00c9382fc8aae7b1d9326e44b18abd66d80b",
         "android/gradle/wrapper/gradle-wrapper.properties": "297c9e63b6fa6e7e8b221900fa1787c1a0e38869d8957da66389fd0f6b00f78e",
-        "android/notes/build.gradle.kts": "26fcaf2d89d7ab894ddf06d2926e4d74a54db4d7ca64e98451f074900be12cb3",
+        "android/notes/build.gradle.kts": "22c5a8f8c955efe0708ae2d2b14df9ba6600a893c3c84163448e9db452d7a70b",
+        "android/notes/libs/stamp.jar": "b0037f01dd1475e05e820f57a7dfb350b1738307b0c084e37f340e8d5540f295",
         "android/settings.gradle.kts": "cb2caa9cd4ba6b387556049ab21b4844884c5e0cacd71a5da95351435e86064e"
+    },
+    "jar_dirs": {
+        "android/app/libs": "0d741b949df1fe2ef994583ba1cadc4f297664da400895984020d54673d8ec68"
     },
     "lock_packages": [
         "android_agp8 1.0.0+1",
@@ -2277,7 +2364,7 @@
                             "**[wW][eE][iI][gG][hH][tT][sS]"
                         ]
                     },
-                    "compile": "cp_01500e6d1456",
+                    "compile": "cp_a3771c8eb21a",
                     "consumer_proguard_files": [
 
                     ],
@@ -2412,7 +2499,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_8efbc8d2f5c9",
+                    "runtime": "cp_25fc0136dd30",
                     "shrink_resources": false,
                     "signing": {
                         "name": "debug"
@@ -2512,7 +2599,7 @@
                             "**[wW][eE][iI][gG][hH][tT][sS]"
                         ]
                     },
-                    "compile": "cp_0c5b9d18d912",
+                    "compile": "cp_8c4a52aa4f12",
                     "consumer_proguard_files": [
 
                     ],
@@ -2647,7 +2734,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_76afb3569362",
+                    "runtime": "cp_89124d303cba",
                     "shrink_resources": false,
                     "signing": {
                         "name": "debug"
@@ -2956,6 +3043,26 @@
                                     "io.flutter:x86_64_release:1.0.0-deb287481e3ce9468f3434937ced4240a70539ca",
                                     2,
                                     "75b8ec46ceb0a3813a78efd4dc631b188a2e507c6f10655c217d4ac761320347"
+                                ],
+                                [
+                                    "",
+                                    -1,
+                                    "dcff383d5b5d0991d7c7e6ac92714e4c3bf8c89109fdda8b9b1b629b8471001b"
+                                ],
+                                [
+                                    "",
+                                    -1,
+                                    "66fd27667a87bf1b08cb2d3b56ad103394e371e18515e09433fafeee25b92c4d"
+                                ],
+                                [
+                                    "",
+                                    -1,
+                                    "2d6f31f15837ec5bef35b82ed36e4b23b5046d557cec81b90ed0f34ff25d4a5f"
+                                ],
+                                [
+                                    "",
+                                    -1,
+                                    "b0037f01dd1475e05e820f57a7dfb350b1738307b0c084e37f340e8d5540f295"
                                 ]
                             ],
                             "library_dependencies": [
@@ -3399,7 +3506,11 @@
                                 6,
                                 47,
                                 48,
-                                49
+                                49,
+                                50,
+                                51,
+                                52,
+                                53
                             ],
                             "repositories": [
                                 [
@@ -3466,7 +3577,7 @@
                             "**[wW][eE][iI][gG][hH][tT][sS]"
                         ]
                     },
-                    "compile": "cp_83d63ef68ffb",
+                    "compile": "cp_4626923c26ed",
                     "consumer_proguard_files": [
 
                     ],
@@ -3607,7 +3718,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_ccf5deb970c9",
+                    "runtime": "cp_579e0dc25ab1",
                     "shrink_resources": true,
                     "signing": {
                         "name": "debug"
@@ -4369,7 +4480,7 @@
 
                     },
                     "build_type": "debug",
-                    "compile": "cp_5398ae0f8f1e",
+                    "compile": "cp_cec10101c9d2",
                     "consumer_proguard_files": [
 
                     ],
@@ -4467,7 +4578,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_5398ae0f8f1e",
+                    "runtime": "cp_cec10101c9d2",
                     "sources": {
                         "aidl": [
 
@@ -4513,7 +4624,7 @@
 
                     },
                     "build_type": "release",
-                    "compile": "cp_5398ae0f8f1e",
+                    "compile": "cp_cec10101c9d2",
                     "consumer_proguard_files": [
 
                     ],
@@ -4611,7 +4722,7 @@
                     "res_values": {
 
                     },
-                    "runtime": "cp_5398ae0f8f1e",
+                    "runtime": "cp_cec10101c9d2",
                     "sources": {
                         "aidl": [
 
@@ -4663,7 +4774,8 @@
         "https://dl.google.com/dl/android/maven2/",
         "https://repo.maven.apache.org/maven2/",
         "https://storage.googleapis.com/download.flutter.io/",
-        "ws:android/repo/"
+        "ws:android/repo/",
+        "ws:android/colors/repo/"
     ],
     "schema": 4,
     "tool_classpaths": {
@@ -4791,5 +4903,9 @@
         "gradle": "8.14",
         "kotlin": "2.2.20",
         "r8": "8.11.18"
+    },
+    "workspace_jar_dirs": {
+        "android/colors/libs": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "android/notes/libs": "fa41bf7b5de6d817820aa231d80d385f294d4e57e38deda07d0ab3cf2a732962"
     }
 }

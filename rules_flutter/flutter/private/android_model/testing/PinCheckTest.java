@@ -41,10 +41,12 @@ public final class PinCheckTest {
     Path out = run.resolve("stamp");
     List<String> args = new ArrayList<>(List.of("--out", out.toString(), "--pin", PIN, "--model", "//:android_model.json"));
     // `?<spec>`: an optional input (a file Gradle reads only when it exists); `dir:<dir>=<sha256>` a
-    // directory's list of files as the pin has it, `ls:<path>` a file there now.
+    // directory's list of files as the pin has it, `jars:<dir>=<sha256>` its list of .jar and .aar
+    // files, `ls:<path>` a file there now.
     for (String input : inputs) {
       if (input.startsWith("?")) args.addAll(List.of("--optional-input", input.substring(1)));
       else if (input.startsWith("dir:")) args.addAll(List.of("--input-dir", input.substring(4)));
+      else if (input.startsWith("jars:")) args.addAll(List.of("--jar-dir", input.substring(5)));
       else if (input.startsWith("ls:")) args.addAll(List.of("--input-dir-file", input.substring(3)));
       else args.addAll(List.of("--input", input));
     }
@@ -166,6 +168,29 @@ public final class PinCheckTest {
         "a file removed from a directory",
         check(pin, lock, List.of("dir:android/buildSrc=" + listing, "ls:android/buildSrc/src/main/java/A.java")),
         "  android/buildSrc/ (files added or removed)");
+
+    // Directories a `fileTree` takes libraries from. One lies in another and in one of build logic, and
+    // each lists what is its own: only libraries, also below `bin` and `out`, not below `build`.
+    String jars = sha256("libs/a.jar\nlibs/bin/b.aar\n".getBytes(StandardCharsets.UTF_8));
+    String inner = sha256("a.jar\nbin/b.aar\n".getBytes(StandardCharsets.UTF_8));
+    String logic = sha256("Main.kt\nlibs/a.jar\n".getBytes(StandardCharsets.UTF_8));
+    List<String> nested = List.of("jars:android/app=" + jars, "jars:android/app/libs=" + inner, "dir:android/app=" + logic,
+        "ls:android/app/Main.kt", "ls:android/app/libs/a.jar", "ls:android/app/libs/a.jar", "ls:android/app/libs/bin/b.aar",
+        "ls:android/app/build/c.jar", "ls:android/app/.idea/d.jar");
+    passes("directories of libraries, one in another", check(pin, lock, nested));
+    List<String> more = new ArrayList<>(nested);
+    more.add("ls:android/app/libs/out/e.jar");
+    fails(
+        "a library added to a directory",
+        check(pin, lock, more),
+        "  android/app/ (.jar or .aar files added or removed)",
+        "  android/app/libs/ (.jar or .aar files added or removed)");
+
+    // Two files of the same content, one for debug and one for release: each is compared.
+    fails(
+        "one of two equal files removed",
+        check(pin, lock, List.of("android/app/debug/a.jar=" + sum + "=" + gradle, "android/app/release/a.jar=" + sum + "=")),
+        "  android/app/release/a.jar (removed)");
 
     // A pin written before the rules recorded optional inputs has none: nothing to compare.
     passes("no optional inputs", check(pin, lock, List.of("android/app/build.gradle.kts=" + sum + "=" + gradle)));

@@ -53,7 +53,9 @@ The files the pin records (`inputs`, each with its sha256; paths relative to the
   app's folder, and the list of those files (`input_dirs`, so that a file added there makes the pin stale);
   both leave out hidden files and folders (`.gradle/`, `.idea/`, `.kotlin/`) and folders named `build`,
   `bin` or `out` at any depth, which Gradle and IDEs write and a checkout does not have;
-- each script that a settings or build file applies (`apply from:`), as Gradle reports it.
+- each script that a settings or build file applies (`apply from:`), as Gradle reports it;
+- each `.jar` and `.aar` that a project takes as a file, and the list of the `.jar` and `.aar` files of
+  each folder it takes them from with `fileTree` (`jar_dirs`; [Local .jar and .aar files](#local-jar-and-aar-files)).
 
 The same files of the build that lie in the Bazel workspace but above the app's folder (a shared
 `buildSrc` or included build, a script or version catalog of the repository) are recorded by their path
@@ -374,6 +376,9 @@ fails whenever any of these tracked inputs differ from what the pin recorded:
   `android/buildSrc/` and local `includeBuild` directories inside the app folder,
   skipping `.gradle/`, `.idea/`, `.kotlin/`, `build/`, `bin/`, and `out/`.
 - **Applied scripts:** every local Gradle script applied with `apply from:`.
+- **Local `.jar` and `.aar` files:** every file taken with `files(...)` or
+  `fileTree(...)`, and the listing of the `.jar` and `.aar` files of each
+  `fileTree` folder (`jar_dirs`, `workspace_jar_dirs`).
 - **Shared workspace build logic:** any of the build-logic files, `buildSrc/` /
   included builds, catalogs, or applied scripts above located above the app
   folder inside the Bazel workspace (`workspace_inputs` and
@@ -498,6 +503,8 @@ reads `flutter.versionCode` itself, the pin warns and names the fix, `versionCod
 ## Where the Maven artifacts come from
 
 The pin records, for each artifact, its sha256 and the address of the repository Gradle took it from.
+The repositories are those Gradle resolves the project from: the project's own, or those of
+`dependencyResolutionManagement` in the settings file, as its `repositoriesMode` says.
 The sha256 decides what is accepted; the addresses are where Bazel asks, in order. For an artifact of
 Maven Central (`repo.maven.apache.org` or `repo1.maven.org`) the rules add Google's mirror of Central
 (`maven-central.storage-download.googleapis.com/maven2`) after the address in the pin, so a Central
@@ -536,6 +543,53 @@ mirror (a build that may reach no other host than the company's). `--distdir=<di
 of files named as in the addresses (`kotlin-stdlib-2.4.0.jar`); a file there with the pinned sha256 is
 used without any request. Bazel's repository cache (`--repository_cache`) serves a download by its
 sha256, so a CI that keeps it between jobs asks no server for an artifact it has had before.
+
+### Private repositories
+
+A Maven server that wants a login needs it twice: Gradle uses its own when it pins
+(`credentials { }` in the Gradle file), and Bazel asks the server again when it fetches. Bazel does
+not see Gradle's login. Give it to Bazel with a
+[credential helper](https://github.com/EngFlow/credential-helper-spec), a program that prints the
+header the server wants, in `.bazelrc`:
+
+```
+common --credential_helper=maven.example.com=%workspace%/tools/maven_credentials
+```
+
+[Private servers and tokens](../../rules_dart/docs/pub.md#private-servers-and-tokens) has a helper that
+takes the token from the environment, which is also the way for a CI.
+
+The pin is checked in, so an address may not hold a login: `bazel run //:android_pin` fails on
+`https://user:password@...`, on an address with a query (`?token=...`) and on a `dl.cloudsmith.io`
+address with its token in the path (use `/basic/` there and a login). It names the repository and the
+server, not the login. A key in the path is known for `dl.cloudsmith.io` only. The pin cannot tell it
+from a folder name on any other server, so look at the addresses in `repositories` of the pin yourself
+before you check it in.
+
+The pin also fails on an artifact from an Ivy repository (`ivy { layout("maven") }` works) or from a
+`flatDir` repository, and names the repository: Bazel fetches only from the Maven layout. Replace
+`flatDir` with [the files themselves](#local-jar-and-aar-files).
+
+## Local .jar and .aar files
+
+`implementation(files("libs/scanner.aar"))` and `implementation(fileTree("libs"))` work as in Gradle, in
+the app, in its library modules and in plugins, and nothing has to be set. The pin records each file with
+its path, its sha256 and what it holds, and the build treats it like an artifact of a Maven repository:
+classes, resources, manifest, assets, native libraries and shrinker rules. The files stay where they are,
+checked in.
+
+A changed file needs a new pin, since Gradle has to read it again: until then the build stops and names
+the file. The same happens when a `.jar` or `.aar` is added to or removed from a folder that `fileTree`
+names, at any depth and also when its pattern does not take that file. Hidden folders and folders named
+`build`, which Gradle writes, are not watched for new files; the pin warns when a `fileTree` takes a
+library from one. A file that Git LFS did not fetch is reported as such, at the
+pin and in the build.
+
+Not built, and said by name when the app is built: a file that a Gradle task makes (check the file in, or
+list the project in `gradle_fallback`), a file outside the Bazel workspace, and a file that is neither a
+`.jar` nor an `.aar`. The last comes from a `fileTree("libs")` without a pattern beside a `README`; the
+error has the line with the pattern to write. An artifact of a `flatDir` repository (`implementation(":scanner@aar")`) fails the pin:
+write `implementation(files("libs/scanner.aar"))` instead.
 
 ## Variants and flavors
 
@@ -1053,7 +1107,7 @@ dependency between their tasks when it builds them). Generating the targets
 fails, naming the project and the feature, on: data binding, view binding, Compose, RenderScript, ML
 model binding, prefab; AIDL and shader sources; Java resource directories; a Kotlin compiler plugin
 other than kapt, KSP, serialization and parcelize; a Kotlin compiler plugin option the rules do not know; a Kotlin compiler argument the rules do not know; annotation processor
-arguments in a Kotlin project; file dependencies (`libs/*.jar`); a shrinker rules file outside the
+arguments in a Kotlin project; a file dependency that a Gradle task makes, that lies outside the workspace or that is neither a `.jar` nor an `.aar` (see [Local .jar and .aar files](#local-jar-and-aar-files)); a shrinker rules file outside the
 app; resource shrinking with `android.r8.optimizedResourceShrinking=false`; `minifyEnabled` on a
 debuggable build type (AGP runs R8 in its debug mode there; here R8 runs for a build type that is
 not debuggable, and a debuggable build is packaged from per-project dex files); and native code built by

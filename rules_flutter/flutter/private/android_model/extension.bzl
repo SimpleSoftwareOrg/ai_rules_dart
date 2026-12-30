@@ -126,6 +126,11 @@ def pub_git_plan(model):
         checkout, _, rel = rest.partition("/")
         referenced.setdefault(checkout, {})[rel] = True
 
+    # The .jar and .aar files the build takes from a git package.
+    for a in model.get("artifacts", {}).values():
+        for url in a.get("urls") or []:
+            add_ref(url)
+
     for p in model.get("projects", {}).values():
         if p.get("gradle_fallback"):
             continue
@@ -200,14 +205,22 @@ def merge_android_model_artifacts(existing, model):
     Args:
       existing: Dict of artifact key to artifact metadata, updated in place.
       model: The decoded `android_model.json` dict.
+
+    Returns:
+      The keys that `existing` did not have. The entry of any other key stays the one of the pin that
+      brought it: an address `pub:<path>` is good in the hub of that pin only.
     """
     if model.get("schema") != SCHEMA:
-        return
+        return []
+    added = []
     for key, a in model["artifacts"].items():
         known = existing.get(key)
         if known and known["sha256"] != a["sha256"]:
             fail("android_model: %s has the sha256 %s in one pin and %s in another" % (key, known["sha256"], a["sha256"]))
-        existing[key] = a
+        if not known:
+            existing[key] = a
+            added.append(key)
+    return added
 
 def _drop_build_files(ctx, root):
     """Removes BUILD files under `root`, so that the hub's globs see the whole directory."""
@@ -309,8 +322,12 @@ define_kt_toolchain(name = "kotlin_toolchain", experimental_use_abi_jars = True)
 """ % reason)
     ctx.file("defs.bzl", _STUB.format(reason = reason, message = repr(message)))
 
+def pin_command(model, pin_target):
+    """The command that writes the pin file `model` again."""
+    return "bazel run //%s:%s" % (model.package, pin_target)
+
 def _hub_impl(ctx):
-    pin = "bazel run //%s:%s" % (ctx.attr.model.package, ctx.attr.pin_target)
+    pin = pin_command(ctx.attr.model, ctx.attr.pin_target)
     model_path = ctx.path(ctx.attr.model)
     ctx.watch(model_path)
     text = ctx.read(model_path) if model_path.exists else ""
@@ -497,6 +514,26 @@ def _hub_impl(ctx):
         ctx.symlink(source, "ws/" + rel)
         linked.append(rel)
 
+    # A folder above the app that a `fileTree` takes libraries from: only its .jar and .aar files are
+    # linked, since it can hold anything else (projects, BUILD files). One that is added is seen.
+    folders = ["%s" % d for d in model.get("workspace_jar_dirs", {})]
+    for _ in range(100000):
+        if not folders:
+            break
+        rel = folders.pop()
+        folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
+        if [d for d in linked if rel == d or rel.startswith(d + "/")] or not folder.exists:
+            continue
+        for child in folder.readdir():
+            path = rel + "/" + child.basename
+            if child.basename.startswith("."):
+                continue
+            elif child.is_dir:
+                if child.basename != "build":
+                    folders.append(path)
+            elif child.basename.endswith((".jar", ".aar")) and not ctx.path("ws/" + path).exists:
+                ctx.symlink(child, "ws/" + path)
+
     # The debug key store the pin recorded, when it is in the workspace but not in the app's package:
     # linked like a project, so that the app's build reads it by a label of the hub.
     for p in model["projects"].values():
@@ -575,6 +612,7 @@ android_model_hub = repository_rule(
 
 def _android_model_impl(mctx):
     artifacts = {}
+    origins = {}  # the pin that an artifact's entry is from
 
     # The pin writes an address inside the workspace that pinned as `ws:<path>`; the workspace that
     # builds is the root module's. A module with no pin tag needs no root path.
@@ -587,7 +625,7 @@ def _android_model_impl(mctx):
             mctx.watch(path)
             text = mctx.read(path) if path.exists else ""
             model = json.decode(text) if text.strip() else {}
-            merge_android_model_artifacts(artifacts, model)
+            origins.update({key: pin for key in merge_android_model_artifacts(artifacts, model)})
             android_model_hub(
                 name = pin.name,
                 model = pin.model,
@@ -598,9 +636,20 @@ def _android_model_impl(mctx):
         aar = a.get("aar")
         is_aapt2 = a["coordinate"].startswith("com.android.tools.build:aapt2:")
         is_desugar_config = a["coordinate"].startswith("com.android.tools:desugar_jdk_libs_configuration:")
+
+        # A .jar or .aar of the workspace or of a pub package, not of a Maven repository.
+        local = {}
+        if key.startswith("file/"):
+            pin = origins[key]
+            root, _, path = a["urls"][0].partition(":")
+            local = {
+                "hub": pin.name if root == "pub" else "",
+                "local_file": "pub/" + path if root == "pub" else "%s/%s" % (workspace_root, path),
+                "pin_command": pin_command(pin.model, pin.pin_target),
+            }
         maven_artifact(
             name = artifact_repo(key),
-            urls = maven_urls(workspace_urls(a["urls"], workspace_root)),
+            urls = [] if local else maven_urls(workspace_urls(a["urls"], workspace_root)),
             sha256 = a["sha256"],
             coordinate = a["coordinate"],
             file = key.rsplit("/", 1)[1],
@@ -609,6 +658,7 @@ def _android_model_impl(mctx):
             extract = bool(a.get("native_libs")) or is_aapt2 or is_desugar_config,
             executables = ["aapt2"] if is_aapt2 else [],
             exports = (["aapt2.exe"] if is_aapt2 else []) + (["META-INF/desugar/d8/desugar.json"] if is_desugar_config else []),
+            **local
         )
     return mctx.extension_metadata(reproducible = True)
 

@@ -538,12 +538,12 @@ def rdfFailOnUnresolved(Object conf, Object result, Collection keep) {
     it.lenient(true)
     it.componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
   }.artifacts
-  modules.failures.each { e -> lines << (e.message ?: e.class.name).toString().replaceAll(/\s*\n\s*/, ' ') }
+  modules.failures.each { e -> lines << ((e.message ?: e.class.name) + RdfRepositories.reason(e)).toString().replaceAll(/\s*\n\s*/, ' ') }
   // The same missing module is often reported by both; name it once.
   def seen = lines.toList()
   result.allDependencies.findAll { it instanceof org.gradle.api.artifacts.result.UnresolvedDependencyResult }.each { d ->
     def name = d.attempted.displayName
-    if (!seen.any { it.contains(name) }) lines << "${name}: ${d.failure.message}".toString().replaceAll(/\s*\n\s*/, ' ')
+    if (!seen.any { it.contains(name) }) lines << "${name}: ${d.failure.message}${RdfRepositories.reason(d.failure)}".toString().replaceAll(/\s*\n\s*/, ' ')
   }
   // A tool classpath takes some modules of a larger graph (`keep`); the others do not matter.
   if (keep != null) lines = lines.findAll { l -> keep.any { l.contains(it.toString()) } } as LinkedHashSet
@@ -553,19 +553,92 @@ def rdfFailOnUnresolved(Object conf, Object result, Collection keep) {
   }
 }
 
+// What Gradle knows of the file dependencies (`files`, `fileTree`) of every project and an artifact
+// view does not say: the projects that name a file, the task that makes it, the folders whose files
+// are taken by a pattern (a file added there is a new dependency), and for a file that is no library the
+// `fileTree` that would leave it out.
+def rdfFileDependencies(Object root) {
+  def madeBy = [:]
+  def owners = [:]
+  def patterns = [:]
+  def folders = [] as TreeSet
+  def trees
+  trees = { c ->
+    if (c instanceof org.gradle.api.file.ConfigurableFileTree) folders << c.dir.absolutePath
+    else if (c instanceof org.gradle.api.file.ConfigurableFileCollection) c.from.each { trees(it) }
+    else if (c instanceof org.gradle.api.file.FileTree) c.files.each { folders << it.parentFile.absolutePath }
+  }
+  root.allprojects.each { p -> p.configurations.each { c ->
+    c.dependencies.findAll { it instanceof org.gradle.api.artifacts.FileCollectionDependency }.each { d ->
+      rdfTry({ trees(d.files) })
+      def tasks = rdfTry({ d.buildDependencies.getDependencies(null) }, [])
+      rdfTry({ d.files.files }, []).each {
+        owners.computeIfAbsent(it.absolutePath, { [] as Set }) << p.path
+        if (tasks) madeBy[it.absolutePath] = tasks.collect { it.path }.sort().join(', ')
+        def tree = folders.findAll { dir -> it.absolutePath.startsWith(dir + File.separator) }.max { dir -> dir.length() }
+        if (tree == null || it.name.endsWith('.jar') || it.name.endsWith('.aar')) return
+        def dir = p.projectDir.toPath().relativize(new File(tree).toPath()).toString().replace('\\', '/') ?: '.'
+        patterns[it.absolutePath] = p.buildFile.name.endsWith('.kts') ? "fileTree(\"${dir}\") { include(\"**/*.jar\", \"**/*.aar\") }" :
+            "fileTree(dir: '${dir}', include: ['**/*.jar', '**/*.aar'])"
+      }
+    }
+  } }
+  return [madeBy: madeBy, owners: owners, patterns: patterns, folders: folders]
+}
+
+// A file dependency as an entry of a classpath: a .jar or .aar of the workspace or of a pub package is
+// recorded like a Maven artifact, with the address `ws:<path>` or `pub:<path>` and a key that names it
+// by its content. What Bazel cannot take from the checkout is written as `file:<path> (<reason>)`, which
+// the build refuses. Null for what the build has another way: a file that only projects of
+// `gradle_fallback` name (their jars are in the AAR Gradle makes of them; an .aar is not), and the engine's flutter.jar of the Flutter
+// SDK, which a plugin can name to compile without Flutter's Gradle plugin, is there as a Maven artifact.
+def rdfFileEntry(File f, Map ctx) {
+  def owners = ctx.fileDependencies.owners[f.absolutePath]
+  if (owners && f.isFile() && !f.name.endsWith('.aar') && ctx.fallback.containsAll(owners)) return null
+  def r = rdfRel(f, ctx.roots)
+  if (r.startsWith('flutter:bin/cache/artifacts/engine/') && f.name == 'flutter.jar') return null
+  def ws = ctx.roots.ws
+  if (r.startsWith('app:') && ws != null && f.absolutePath.startsWith(ws + '/')) r = 'ws:' + f.absolutePath.substring(ws.length() + 1)
+  def refused = { String why -> "file:${r.startsWith('abs:') ? f.name : r.replaceFirst('^ws:', '')} (${why})".toString() }
+  def task = ctx.fileDependencies.madeBy[f.absolutePath]
+  if (task != null) return refused("made by the Gradle task ${task}")
+  if (!r.startsWith('ws:') && !r.startsWith('pub:')) return refused('outside the Bazel workspace')
+  if (!f.isFile()) return refused(f.exists() ? 'a folder' : 'no such file')
+  if (!f.name.endsWith('.jar') && !f.name.endsWith('.aar')) {
+    // The Gradle file of a pub package is not the user's to change.
+    def pattern = ctx.fileDependencies.patterns[f.absolutePath]
+    def cure = r.startsWith('pub:') && owners ? "list ${owners.sort().join(', ')} in `gradle_fallback` of the pin target" : pattern ? "write ${pattern}" : null
+    return refused('neither a .jar nor an .aar' + (cure ? "; ${cure}" : ''))
+  }
+  if (f.length() < 1024 && f.getText('UTF-8').startsWith('version https://git-lfs')) {
+    throw new GradleException("rdf: ${r.replaceFirst('^ws:', '')} is a Git LFS pointer, not the file itself: run `git lfs pull` and pin again")
+  }
+  def sha = rdfSha256(f)
+  def key = "file/${sha.substring(0, 16)}/${f.name}".toString()
+  // Two files of one name and content (a debug and a release copy) are one artifact, and both are watched.
+  ctx.localFiles.computeIfAbsent(key, { [] as Set }) << f
+  if (!ctx.artifacts.containsKey(key)) {
+    def rec = new TreeMap([coordinate: r.replaceFirst('^(ws|pub):', ''), sha256: sha, size: f.length(), urls: [r]])
+    rdfDescribeArchive(f, rec)
+    ctx.artifacts[key] = rec
+  }
+  return key
+}
+
 // One resolved configuration as a classpath: entries in Gradle's order, highest priority first. An
 // entry is the path of a Maven artifact (a key of `artifacts`) or "project:<gradle path>@<variant>".
 // `keep`, when given, limits the artifacts to those modules (used for tool classpaths).
 def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection keep = null) {
   def artifacts = ctx.artifacts
-  def repoUrls = ctx.repoUrls
+  def repositories = ctx.repositories
   def result = conf.incoming.resolutionResult
   def keyOf = { id ->
     if (id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier)
       return "${id.group}:${id.module}:${id.version}".toString()
     if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier)
       return "project:${id.projectPath}".toString()
-    return "other:${id.displayName}".toString()
+    // A file dependency: two of one name are told apart by the file the id holds.
+    return "other:${id.displayName}#${id.hashCode()}".toString()
   }
   def repoOf = [:]
   def variantOf = [:]
@@ -609,8 +682,8 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
     if (!order.contains(k)) order << k
     if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier) return
     if (!(id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier)) {
-      // A file dependency (`libs/*.jar`, `fileTree`): recorded, so that it is never dropped unseen.
-      files.computeIfAbsent(k, { [] }) << ('file:' + rdfRel(a.file, ctx.roots))
+      def entry = rdfFileEntry(a.file, ctx)
+      if (entry != null) files.computeIfAbsent(k, { [] }) << entry
       return
     }
     if (keep != null && !keep.contains(id.module)) return
@@ -622,7 +695,11 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       rec.coordinate = k
       rec.sha256 = rdfSha256(f)
       rec.size = f.length()
-      def base = repoOf[k] != null ? repoUrls[repoOf[k]] : null
+      def base = repoOf[k] != null ? repositories[repoOf[k]] : null
+      if (base != null && !base.maven) {
+        throw new GradleException("rdf: ${k} comes from the repository `${repoOf[k]}`, an Ivy or `flatDir` repository, and Bazel fetches only from repositories with the Maven layout. " +
+            "Name the file itself (`files(\"libs/name.aar\")`) when it is in the workspace; else publish the artifact to such a repository and declare that with `maven { }`")
+      }
       // The published file name can differ from the name Gradle caches it under (Gradle module
       // metadata: `name` against `url`). Take the `url` from the module file beside the artifact when
       // it is there, then the conventional Maven name, then the cached name. The sha256 decides.
@@ -639,7 +716,7 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       if (f.name == "${id.module}${ext}".toString()) names << "${id.module}-${id.version}${ext}".toString()
       names << f.name
       names = names.unique()
-      def bases = base != null ? [base] : repoUrls.values().toList().unique()
+      def bases = base != null ? [base.url] : repositories.values()*.url.findAll().unique()
       rec.urls = bases.collectMany { b -> names.collect { n -> rdfWsUrl(b + dirPath + n, ctx.roots) } }
       rdfDescribeArchive(f, rec)
       artifacts[path] = rec
@@ -801,21 +878,49 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       rdfTry({ root.allprojects.findResult { it.plugins.findPlugin('org.jetbrains.kotlin.android')?.pluginVersion } })
   model.tools = tools
 
-  def repoUrls = new LinkedHashMap()
-  root.allprojects.each { p ->
-    p.repositories.each { r -> def u = rdfTry({ r.url?.toString() }); if (u) repoUrls[r.name] = u.endsWith('/') ? u : u + '/' }
+  // The repositories each project resolves from, by name. A name (`maven`, `maven2`) can be another
+  // repository in each project.
+  def repositories = { Object repos, String where ->
+    def out = new LinkedHashMap()
+    repos.each { r ->
+      def u = rdfTry({ r.url?.toString() })
+      // `ivy { layout("maven") }` has its files as a Maven repository has them.
+      def maven = r instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository ||
+          rdfTry({ r.repositoryLayout.class.simpleName.startsWith('MavenRepositoryLayout') }, false)
+      if (!u) {
+        // Only patterns or folders (`flatDir`): known, so that what comes from it is refused by name.
+        out[r.name] = [url: null, maven: false]
+        return
+      }
+      if (RdfRepositories.holdsLogin(u)) {
+        throw new GradleException("rdf: the address of the repository `${r.name}` of ${where} (${RdfRepositories.server(u)}) holds a login, " +
+            "and the pin, which is checked in, would hold it too. Take it out of the address: give it to Gradle with `credentials { }` and to Bazel with a credential helper " +
+            "(https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#private-repositories)")
+      }
+      out[r.name] = [url: u.endsWith('/') ? u : u + '/', maven: maven]
+    }
+    return out
   }
-  model.repositories = repoUrls.values().collect { rdfWsUrl(it, roots) }.unique()
-  repoUrls.each { n, u ->
+  def ofSettings = repositories(rdfTry({ g.settings.dependencyResolutionManagement.repositories.toList() }, []), 'the settings')
+  def mode = rdfTry({ g.settings.dependencyResolutionManagement.repositoriesMode.get().toString() }, 'PREFER_PROJECT')
+  def reposOf = new LinkedHashMap()
+  root.allprojects.each { p ->
+    reposOf[p.path] = RdfRepositories.ofProject(mode, ofSettings, repositories(p.repositories, "project ${p.path}"))
+  }
+  def allRepositories = reposOf.values().collectMany { repos -> repos.findAll { n, r -> r.url }.collect { n, r -> [n, r.url] } }.unique()
+  model.repositories = allRepositories.collect { rdfWsUrl(it[1], roots) }.unique()
+  allRepositories.each { n, u ->
     if (!u.startsWith('https://') && !u.startsWith('http://') && rdfWsUrl(u, roots) == u)
-      logger.warn("rdf: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
+      println("rdf: warning: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
   }
 
-  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:]]
+  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repositories: reposOf[app.path], variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:],
+      fileDependencies: rdfFileDependencies(root), fallback: fallback, localFiles: [:]]
   def projects = new TreeMap()
   def problems = []
   def androidPaths = root.allprojects.findAll { it.extensions.findByName('android') != null }.collect { it.path } as Set
   root.allprojects.findAll { it.extensions.findByName('android') != null }.sort { it.path }.each { p ->
+    ctx.repositories = reposOf[p.path]
     def a = p.extensions.getByName('android')
     def pj = new TreeMap()
     pj.dir = rdfRel(p.projectDir, roots)
@@ -1377,10 +1482,11 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         if (vj.consumer_proguard_files) vj.consumer_proguard_files = vj.consumer_proguard_files.collect { RdfGitLock.mapGitPath(it, localToKey) }
       }
     }
-    ctx.classpaths.each { id, entries ->
-      ctx.classpaths[id] = entries.collect { e ->
-        e.startsWith('file:pub:git/') ? ('file:' + RdfGitLock.mapGitPath(e.substring(5), localToKey)) : e
-      }
+    ctx.localFiles.keySet().each { key ->
+      def rec = ctx.artifacts[key]
+      if (rec == null) return
+      rec.urls = rec.urls.collect { RdfGitLock.mapGitPath(it, localToKey) }
+      rec.coordinate = rec.urls[0].replaceFirst('^(ws|pub):', '')
     }
   }
 
@@ -1448,6 +1554,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       (vj.consumer_proguard_files ?: []).each { pubRef(it, pj.dir) }
     }
   }
+  def usedFiles = ctx.localFiles.findAll { usedArtifacts.contains(it.key) }
+  usedFiles.keySet().each { key -> ctx.artifacts[key].urls.each { pubRef(it, it) } }
   model.pub_packages = pubPkgs
 
   // The files whose change makes this pin stale, with their hashes: the lock and the Gradle files of
@@ -1490,6 +1598,11 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       else if (f.isFile()) { addInput(f); found << rel + f.name }
     }
   }
+  def listHash = { List found ->
+    def md = MessageDigest.getInstance('SHA-256')
+    found.sort().each { md.update((it + '\n').getBytes('UTF-8')) }
+    return md.digest().encodeHex().toString()
+  }
   def addBuild = { File dir ->
     def r = rdfRel(dir, roots)
     def inApp = r.startsWith('app:') && r.length() > 4
@@ -1500,9 +1613,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       addTree(dir, '', found)
       // Gradle leaves a `buildSrc/.gradle/` behind where there is no buildSrc: no build logic.
       if (!found) return
-      def md = MessageDigest.getInstance('SHA-256')
-      found.sort().each { md.update((it + '\n').getBytes('UTF-8')) }
-      (inApp ? dirs : wsDirs)[r.substring(inApp ? 4 : 3)] = md.digest().encodeHex().toString()
+      (inApp ? dirs : wsDirs)[r.substring(inApp ? 4 : 3)] = listHash(found)
     } else if (r.startsWith('ws:')) {
       println "rdf: warning: the build ${dir.absolutePath}/ holds the app's folder; the pin does not record it, so pin again after its build logic changes"
     } else if (!skipped(r)) outside << dir.absolutePath + '/'
@@ -1537,6 +1648,31 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       rdfTry({ p.projectDir.listFiles() }, []).each { f -> if (f.name.endsWith('.pro') || f.name.endsWith('.gradle') || f.name.endsWith('.gradle.kts')) addInput(f) }
     }
   }
+  // The app's own .jar and .aar files, and the list of each folder a `fileTree` takes them from, also of
+  // one that is empty now. A folder in a library project is read where the hub links that project.
+  // The list is of the .jar and .aar files alone (`jar_dirs`): a pattern of a `fileTree` can take any of them.
+  usedFiles.values().flatten().each { addInput(it) }
+  def jarDirs = new TreeMap()
+  def wsJarDirs = new TreeMap()
+  def addJars
+  addJars = { File dir, String rel, List found ->
+    rdfTry({ dir.listFiles() }, []).each { f ->
+      if (f.name.startsWith('.')) return
+      if (f.isDirectory()) { if (f.name != 'build') addJars(f, rel + f.name + '/', found) }
+      else if (f.name.endsWith('.jar') || f.name.endsWith('.aar')) found << rel + f.name
+    }
+  }
+  ctx.fileDependencies.folders.each { path ->
+    def r = rdfRel(path, roots)
+    def found = []
+    addJars(new File(path), '', found)
+    def unlisted = usedFiles.values().flatten().collect { it.absolutePath }.findAll { it.startsWith(path + '/') && !found.contains(it.substring(path.length() + 1)) }
+    if (unlisted) println("rdf: warning: a `fileTree` of ${r.replaceFirst('^(app|ws):', '')} takes ${unlisted.collect { it.substring(path.length() + 1) }.sort().join(', ')} from a hidden folder or one named `build`. " +
+        "A change of such a file makes the pin stale; a file added there does not: pin again then")
+    def inLibrary = projects.values().any { it.type != 'application' && (r + '/').startsWith(it.dir + '/') }
+    if (r.startsWith('app:') && r.length() > 4 && !inLibrary) jarDirs[r.substring(4)] = listHash(found)
+    else if (!skipped(r) && roots.ws != null && path.startsWith(roots.ws + '/')) wsJarDirs[path.substring(roots.ws.length() + 1)] = listHash(found)
+  }
   // The Gradle home's gradle.properties is the machine's: named, not recorded.
   def homeProperties = new File(g.gradleUserHomeDir, 'gradle.properties')
   if (homeProperties.isFile()) println "rdf: warning: ${homeProperties} sets Gradle properties for every build of this machine; the pin does not record it, so pin again after it changes, and keep what the app needs in android/gradle.properties"
@@ -1548,7 +1684,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   rdfAppliedScripts.each { addInput(new File(it)) }
   if (rdfAppliedUrls) {
     println "rdf: warning: the build applies scripts from URLs; the pin does not record them, so a change of one does not make it stale:"
-    rdfAppliedUrls.each { println "  ${it}" }
+    rdfAppliedUrls.each { println "  ${RdfRepositories.withoutLogin(it.toString())}" }
   }
   ctx.googleServices.each { key, files ->
     if (!reach.contains(key)) return
@@ -1576,6 +1712,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // Their files are recorded in workspace_inputs as well.
   if (wsInputs) model.workspace_inputs = wsInputs
   if (wsDirs) model.workspace_input_dirs = wsDirs
+  if (jarDirs) model.jar_dirs = jarDirs
+  if (wsJarDirs) model.workspace_jar_dirs = wsJarDirs
 
   // Of the pub lock, what the Android side depends on: the plugins that have an Android side (the
   // Flutter tool lists them in .flutter-plugins-dependencies, which Flutter's settings plugin reads)
@@ -1610,6 +1748,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
 
   // AGP's own tools, so that Bazel runs the same D8, manifest merger, aapt2 and signer as the stock
   // build. Resolved in detached configurations: they are not on the app's classpath.
+  ctx.repositories = reposOf[app.path]
   def toolSets = new TreeMap()
   def detached = { String name, List coords, Collection keep = null ->
     def c = app.configurations.detachedConfiguration(coords.collect { app.dependencies.create(it) }.toArray(new org.gradle.api.artifacts.Dependency[0]))
@@ -1666,6 +1805,56 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
 }
 
 ext.rdfWriteModel = this.&rdfWriteModel
+
+// --- RdfRepositories ---
+class RdfRepositories {
+  /** The repositories Gradle resolves a project from, for `repositoriesMode` of the settings: the settings' or the project's own. */
+  static <T> java.util.Map<String, T> ofProject(String mode, java.util.Map<String, T> settings, java.util.Map<String, T> own) {
+    if (settings.isEmpty()) return own;
+    return own.isEmpty() || !mode.equals("PREFER_PROJECT") ? settings : own;
+  }
+
+  /** What stands for the server in an address: `host`, `host:port`, or either behind `user:password@`. */
+  private static String authority(String url) {
+    return url.substring(url.indexOf("://") + 3).split("[/?#]", 2)[0];
+  }
+
+  /**
+   * Whether an address holds what lets one in: `user:password@`, a query, or the token of a server that
+   * is known to take it in the path. Other servers that do are not recognised.
+   */
+  static boolean holdsLogin(String url) {
+    if (!url.contains("://") || url.startsWith("file:")) return false;
+    String server = authority(url);
+    // Not a host with a port: a password with a `/` in it, for example.
+    if (!server.matches("[^:@]*(:\\d*)?|\\[[^@]*\\](:\\d*)?") || url.contains("?")) return true;
+    String path = url.substring(url.indexOf("://") + 3 + server.length());
+    return server.split(":", 2)[0].equalsIgnoreCase("dl.cloudsmith.io") && !path.startsWith("/public/") && !path.startsWith("/basic/");
+  }
+
+  /** The server of an address, for a message. Nothing of an address that has a `@` where no login ends, such as `user:pass?word@host`. */
+  static String server(String url) {
+    String server = authority(url);
+    if (url.substring(url.indexOf("://") + 3 + server.length()).contains("@")) return "its address is not shown";
+    server = server.substring(server.lastIndexOf('@') + 1);
+    return server.matches("[^:]*(:\\d*)?|\\[.*\\](:\\d*)?") ? server : "its address is not shown";
+  }
+
+  /** An address for a message: as it is, or only its server when it holds a login. */
+  static String withoutLogin(String url) {
+    return holdsLogin(url) ? url.substring(0, url.indexOf("://") + 3) + server(url) + "/..." : url;
+  }
+
+  /** The last cause of a failure (`Read timed out`, `Received status code 401`), with only the server of each address. */
+  static String reason(Throwable failure) {
+    Throwable last = failure;
+    while (last.getCause() != null && last.getCause() != last) last = last.getCause();
+    if (last == failure || last.getMessage() == null) return "";
+    return " (" + java.util.regex.Pattern.compile("(?i)https?://[^\\s'\"]*").matcher(last.getMessage())
+        .replaceAll(r -> java.util.regex.Matcher.quoteReplacement(server(r.group()))) + ")";
+  }
+}
+// --- end RdfRepositories ---
 
 // --- RdfGitLock ---
 class RdfGitLock {

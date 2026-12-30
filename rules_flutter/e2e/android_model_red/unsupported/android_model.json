@@ -605,7 +605,8 @@
         "cp_empty": [],
         "cp_lib": [
             "project::lib@debug",
-            "file:app:android/app/libs/local.jar"
+            "file:app:android/app/libs/local.jar",
+            "file:android/app/build/made.jar (made by the Gradle task :app:makeJar)"
         ]
     },
     "generated_sources": {},

@@ -1653,19 +1653,22 @@ def _rdf_pin_check_impl(ctx):
         f = by_path.get(path)
         args.add("--optional-input=%s=%s=%s" % (path, sha, f.path if f else ""))
 
-    # A directory's list of files, against the pin's hash of it.
-    for d, sha in ctx.attr.input_dirs.items():
-        args.add("--input-dir=%s=%s" % (d, sha))
-        args.add_all(sorted([p for p in by_path if p.startswith(d + "/")]), format_each = "--input-dir-file=%s")
+    # A directory's list of files, against the pin's hash of it. The tool sorts out which file is in
+    # which directory: one can lie in another.
+    args.add_all(["%s=%s" % d for d in ctx.attr.input_dirs.items()], format_each = "--input-dir=%s")
+    args.add_all(["%s=%s" % d for d in ctx.attr.jar_dirs.items()], format_each = "--jar-dir=%s")
+    if ctx.attr.input_dirs or ctx.attr.jar_dirs:
+        args.add_all(sorted(by_path), format_each = "--input-dir-file=%s")
 
     # Files and folders above the app, where the hub links them (`ws/<path>`), named `//<path>`.
     by_ws = {_package_relative(f).removeprefix("ws/"): f for f in ctx.files.workspace_srcs}
     for path, sha in ctx.attr.workspace_inputs.items():
         f = by_ws.get(path)
         args.add("--input=//%s=%s=%s" % (path, sha, f.path if f else ""))
-    for d, sha in ctx.attr.workspace_input_dirs.items():
-        args.add("--input-dir=//%s=%s" % (d, sha))
-        args.add_all(["//" + p for p in sorted(by_ws) if p.startswith(d + "/")], format_each = "--input-dir-file=%s")
+    args.add_all(["%s=%s" % d for d in ctx.attr.workspace_input_dirs.items()], format_each = "--input-dir=//%s")
+    args.add_all(["%s=%s" % d for d in ctx.attr.workspace_jar_dirs.items()], format_each = "--jar-dir=//%s")
+    if ctx.attr.workspace_input_dirs or ctx.attr.workspace_jar_dirs:
+        args.add_all(sorted(by_ws), format_each = "--input-dir-file=//%s")
 
     # The plugins of the lock that have an Android side: the pin's against the build's.
     if ctx.attr.check_plugins and ctx.files.plugin_list:
@@ -1684,8 +1687,10 @@ rdf_pin_check = rule(
         "check_plugins": attr.bool(doc = "Whether the pin records its plugins (a pin of an app without Flutter has none to check)."),
         "input_dirs": attr.string_dict(doc = "Package-relative directory to the sha256 of the sorted list of its files the pin recorded (`srcs` holds the files there now)."),
         "inputs": attr.string_dict(doc = "Package-relative path to the sha256 the pin recorded."),
+        "jar_dirs": attr.string_dict(doc = "Package-relative directory a `fileTree` takes libraries from, to the sha256 of the sorted list of its .jar and .aar files the pin recorded."),
         "optional_inputs": attr.string_dict(doc = "Package-relative path of a file Gradle reads only when it exists, to the sha256 the pin recorded or `absent`."),
         "workspace_input_dirs": attr.string_dict(doc = "A folder of build logic above the app (path in the workspace) to the sha256 of the sorted list of its files the pin recorded."),
+        "workspace_jar_dirs": attr.string_dict(doc = "The same as `jar_dirs` for a directory above the app or in a library project (path in the workspace)."),
         "workspace_inputs": attr.string_dict(doc = "Path in the workspace of a file above the app to the sha256 the pin recorded."),
         "workspace_srcs": attr.label_list(allow_files = True, doc = "The files above the app where the hub links them (`ws/<path in the workspace>`)."),
         "model": attr.string(mandatory = True),

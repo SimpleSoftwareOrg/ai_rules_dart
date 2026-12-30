@@ -89,10 +89,18 @@ flutter_android_apk_test(
         "Ldev/rdf/android_agp8/MainActivity;",
         # The library `colors` has only resources, `notes` only assets (`//:ignored_assets_test`).
         "Ldev/rdf/colors/R$color;",
+        # The .jar and .aar files of `android/app/libs` and `android/notes/libs`, with the jar inside the AAR.
+        "Ldev/rdf/payment/Payment;",
+        "Ldev/rdf/scanner/R$string;",
+        "Ldev/rdf/scanner/Scanner;",
+        "Ldev/rdf/scanner/inner/Inner;",
+        "Ldev/rdf/stamp/Stamp;",
         "Lio/flutter/plugins/GeneratedPluginRegistrant;",
     ],
     entries = [
         "assets/flutter_assets/kernel_blob.bin",
+        "assets/scanner/sizes.txt",
+        "dev/rdf/payment/terms.txt",
         "lib/arm64-v8a/libflutter.so",
     ],
     version_code = 1,
@@ -141,7 +149,11 @@ flutter_android_apk_test(
     ],
     absent_entries = ["assets/flutter_assets/kernel_blob.bin"],
     app = "android_release",
-    classes = ["Ldev/rdf/android_agp8/MainActivity;"],
+    classes = [
+        "Ldev/rdf/android_agp8/MainActivity;",
+        # Kept by the shrinker rules inside `android/app/libs/scanner.aar` only.
+        "Ldev/rdf/scanner/Kept;",
+    ],
     entries = [
         "lib/armeabi-v7a/libapp.so",
         "lib/arm64-v8a/libapp.so",
