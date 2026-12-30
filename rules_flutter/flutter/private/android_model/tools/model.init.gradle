@@ -538,12 +538,12 @@ def rdfFailOnUnresolved(Object conf, Object result, Collection keep) {
     it.lenient(true)
     it.componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
   }.artifacts
-  modules.failures.each { e -> lines << (e.message ?: e.class.name).toString().replaceAll(/\s*\n\s*/, ' ') }
+  modules.failures.each { e -> lines << ((e.message ?: e.class.name) + RdfRepositories.reason(e)).toString().replaceAll(/\s*\n\s*/, ' ') }
   // The same missing module is often reported by both; name it once.
   def seen = lines.toList()
   result.allDependencies.findAll { it instanceof org.gradle.api.artifacts.result.UnresolvedDependencyResult }.each { d ->
     def name = d.attempted.displayName
-    if (!seen.any { it.contains(name) }) lines << "${name}: ${d.failure.message}".toString().replaceAll(/\s*\n\s*/, ' ')
+    if (!seen.any { it.contains(name) }) lines << "${name}: ${d.failure.message}${RdfRepositories.reason(d.failure)}".toString().replaceAll(/\s*\n\s*/, ' ')
   }
   // A tool classpath takes some modules of a larger graph (`keep`); the others do not matter.
   if (keep != null) lines = lines.findAll { l -> keep.any { l.contains(it.toString()) } } as LinkedHashSet
@@ -623,9 +623,9 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       rec.sha256 = rdfSha256(f)
       rec.size = f.length()
       def base = repoOf[k] != null ? repositories[repoOf[k]] : null
-      if (base?.ivy) {
-        throw new GradleException("rdf: ${k} comes from the Ivy repository `${repoOf[k]}`, and Bazel fetches only from repositories declared with `maven { }`. " +
-            "Declare it that way if its files lie as in a Maven repository; else publish the artifact to one, or keep it in a Maven-layout folder of the workspace")
+      if (base != null && !base.maven) {
+        throw new GradleException("rdf: ${k} comes from the repository `${repoOf[k]}`, an Ivy or `flatDir` repository, and Bazel fetches only from repositories with the Maven layout. " +
+            "Publish the artifact to one, or keep it in a Maven-layout folder of the workspace, and declare that with `maven { }`")
       }
       // The published file name can differ from the name Gradle caches it under (Gradle module
       // metadata: `name` against `url`). Take the `url` from the module file beside the artifact when
@@ -811,10 +811,12 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     def out = new LinkedHashMap()
     repos.each { r ->
       def u = rdfTry({ r.url?.toString() })
-      def ivy = r instanceof org.gradle.api.artifacts.repositories.IvyArtifactRepository
+      // `ivy { layout("maven") }` has its files as a Maven repository has them.
+      def maven = r instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository ||
+          rdfTry({ r.repositoryLayout.class.simpleName.startsWith('MavenRepositoryLayout') }, false)
       if (!u) {
-        // An Ivy repository can have only patterns: known, so that what comes from it is refused.
-        if (ivy) out[r.name] = [url: null, ivy: true]
+        // Only patterns or folders (`flatDir`): known, so that what comes from it is refused by name.
+        out[r.name] = [url: null, maven: false]
         return
       }
       if (RdfRepositories.holdsLogin(u)) {
@@ -822,7 +824,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
             "and the pin, which is checked in, would hold it too. Take it out of the address: give it to Gradle with `credentials { }` and to Bazel with a credential helper " +
             "(https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#private-repositories)")
       }
-      out[r.name] = [url: u.endsWith('/') ? u : u + '/', ivy: ivy]
+      out[r.name] = [url: u.endsWith('/') ? u : u + '/', maven: maven]
     }
     return out
   }
@@ -1734,6 +1736,15 @@ class RdfRepositories {
   /** An address for a message: as it is, or only its server when it holds a login. */
   static String withoutLogin(String url) {
     return holdsLogin(url) ? url.substring(0, url.indexOf("://") + 3) + server(url) + "/..." : url;
+  }
+
+  /** The last cause of a failure (`Read timed out`, `Received status code 401`), with only the server of each address. */
+  static String reason(Throwable failure) {
+    Throwable last = failure;
+    while (last.getCause() != null && last.getCause() != last) last = last.getCause();
+    if (last == failure || last.getMessage() == null) return "";
+    return " (" + java.util.regex.Pattern.compile("(?i)https?://[^\\s'\"]*").matcher(last.getMessage())
+        .replaceAll(r -> java.util.regex.Matcher.quoteReplacement(server(r.group()))) + ")";
   }
 }
 // --- end RdfRepositories ---

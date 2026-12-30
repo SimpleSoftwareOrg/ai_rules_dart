@@ -1351,6 +1351,8 @@ jobs:
             shard: android-models-5
             folders: e2e/android_modules e2e/android_sharedprefs
             timeout: 35
+          # That real Gradle still writes the pin of e2e/android_agp8 is checked after the merge (flutter-full.yaml,
+          # e2e-linux-nightly): the step took 3 min 13 s here, most of it downloads of Flutter's SDK and Gradle.
           - leg: gradle models 6
             shard: android-models-6
             folders: e2e/stock_dev_loop e2e/android_model_red e2e/android_agp8
