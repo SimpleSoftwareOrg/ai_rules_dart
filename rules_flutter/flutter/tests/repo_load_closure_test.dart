@@ -356,9 +356,7 @@ void main() {
     );
   });
 
-  test(
-    'maven_artifact.bzl closure is maven.bzl, netrc.bzl and download.bzl only',
-    () {
+  test('maven_artifact.bzl closure is maven, netrc and download only', () {
     const _BzlFile entry = (
       repo: 'rules_flutter',
       pkg: 'flutter/private/android_model',
