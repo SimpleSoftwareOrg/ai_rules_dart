@@ -372,10 +372,11 @@ def rdfFirebasePerf(Object p, Object v, Object a) {
 
 def rdfRel(Object f, Map roots) {
   if (f == null) return null
-  String s = (f instanceof File) ? f.absolutePath : f.toString()
+  String s = ((f instanceof File) ? f.absolutePath : f.toString()).replace('\\', '/')
   for (e in roots) {
-    if (s == e.value) return e.key + ':'
-    if (s.startsWith(e.value + '/')) return e.key + ':' + s.substring(e.value.length() + 1)
+    String v = e.value.toString().replace('\\', '/')
+    if (s == v) return e.key + ':'
+    if (s.startsWith(v + '/')) return e.key + ':' + s.substring(v.length() + 1)
   }
   return 'abs:' + s
 }
@@ -610,7 +611,9 @@ def rdfFileDependencies(Object root) {
         c instanceof org.gradle.api.file.RegularFile || c instanceof org.gradle.api.file.Directory) {
       // Single file or explicit directory path: watched in `inputs` or refused as a folder.
     } else if (!tasks) {
-      unwatched << [project: p.path, buildFile: p.buildFile, conf: confName, what: c.class.simpleName ?: c.class.name, kind: 'tree']
+      def isLambda = c instanceof Closure || c.class.interfaces.any { it.name == 'kotlin.jvm.functions.Function0' }
+      def what = isLambda ? 'a lambda' : (c.class.simpleName ?: c.class.name)
+      unwatched << [project: p.path, buildFile: p.buildFile, conf: confName, what: what, kind: 'tree']
     }
   }
   root.allprojects.each { p -> p.configurations.each { c ->
@@ -624,7 +627,12 @@ def rdfFileDependencies(Object root) {
         def msg = (e.message ?: e.class.name).readLines().find { it.trim() } ?: e.class.name
         unwatched << [project: p.path, buildFile: p.buildFile, conf: c.name, what: "a dependency whose build tasks Gradle could not list (${msg})", kind: 'tasks']
       }
-      rdfTry({ trees(d.files, p, c.name, tasks) })
+      try {
+        trees(d.files, p, c.name, tasks)
+      } catch (Throwable e) {
+        def msg = (e.message ?: e.class.name).readLines().find { it.trim() } ?: e.class.name
+        unwatched << [project: p.path, buildFile: p.buildFile, conf: c.name, what: "a file dependency Gradle failed to inspect (${msg})", kind: 'tree']
+      }
       rdfTry({ d.files.files }, []).each {
         def fPath = rdfNormPath(it)
         owners.computeIfAbsent(fPath, { [] as Set }) << p.path
@@ -1710,13 +1718,20 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   // one that is empty now. A folder in a library project is read where the hub links that project.
   // The list is of the .jar and .aar files alone (`jar_dirs`): a pattern of a `fileTree` can take any of them.
   usedFiles.values().flatten().each { addInput(it) }
+  def groupedUnwatched = new LinkedHashMap()
   ctx.fileDependencies.unwatched.each { w ->
     if (!projects.containsKey(w.project) || fallback.contains(w.project)) return
-    def loc = rdfBuildFileLocation(w.buildFile, roots, w.kind == 'tree' ? '\\b(fileTree|matching|plus|providers?)\\b' : null)
-    if (w.kind == 'tasks') {
-      println("rdf: warning: project ${w.project} (${loc}): configuration `${w.conf}` has ${w.what}; a generated .jar or .aar there may be pinned as static")
+    def key = [w.project, w.buildFile, w.kind, w.what]
+    groupedUnwatched.computeIfAbsent(key, { [] as TreeSet }) << w.conf
+  }
+  groupedUnwatched.each { key, confs ->
+    def (proj, buildFile, kind, what) = key
+    def loc = rdfBuildFileLocation(buildFile, roots, kind == 'tree' ? '\\.(matching|plus|minus|asFileTree)\\b|\\bfiles\\s*\\(\\s*\\{' : null)
+    def confLabel = confs.size() == 1 ? "configuration `${confs.first()}`" : "configurations ${confs.collect { "`${it}`" }.join(', ')}"
+    if (kind == 'tasks') {
+      println("rdf: warning: project ${proj} (${loc}): ${confLabel} has ${what}; a generated .jar or .aar there may be pinned as static")
     } else {
-      println("rdf: warning: project ${w.project} (${loc}): configuration `${w.conf}` uses ${w.what}, whose folder the pin cannot follow; a .jar or .aar added there will not make the pin stale. Replace it with `fileTree(\"dir\") { include(\"**/*.jar\", \"**/*.aar\") }` or pin again after adding one")
+      println("rdf: warning: project ${proj} (${loc}): ${confLabel} uses ${what}, whose folder the pin cannot follow; a .jar or .aar added there will not make the pin stale. Replace it with `fileTree(\"dir\") { include(\"**/*.jar\", \"**/*.aar\") }` or pin again after adding one")
     }
   }
   def wsNorm = roots.ws ? rdfNormPath(roots.ws) : null
@@ -1730,18 +1745,22 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       println("rdf: warning: a `fileTree` (${files ?: path}) names the root folder (${path}); the pin does not watch the whole root. Put .jar and .aar files in a subfolder such as `libs/` and use `fileTree(\"libs\")`")
       return
     }
-    def seenDirs = [] as Set
+    def activeDirs = [] as Set
     def dirCount = [0]
     def found = []
     def addJars
     addJars = { File dir, String rel ->
       def real = rdfTry({ dir.toPath().toRealPath().toString() }, dir.absolutePath)
-      if (!seenDirs.add(real)) return
-      dirCount[0]++
-      rdfTry({ dir.listFiles() }, []).each { f ->
-        if (f.name.startsWith('.')) return
-        if (f.isDirectory()) { if (f.name != 'build') addJars(f, rel + f.name + '/') }
-        else if (f.name.endsWith('.jar') || f.name.endsWith('.aar')) found << rel + f.name
+      if (!activeDirs.add(real)) return
+      try {
+        dirCount[0]++
+        rdfTry({ dir.listFiles() }, []).each { f ->
+          if (f.name.startsWith('.')) return
+          if (f.isDirectory()) { if (f.name != 'build') addJars(f, rel + f.name + '/') }
+          else if (f.name.endsWith('.jar') || f.name.endsWith('.aar')) found << rel + f.name
+        }
+      } finally {
+        activeDirs.remove(real)
       }
     }
     addJars(new File(path), '')

@@ -106,7 +106,11 @@ def file_url(path):
         if ch == "\\":
             nxt = encoded[i + 1] if i + 1 < n else ""
             if nxt == "u" and i + 6 <= n:
-                out.append("%" + encoded[i + 4:i + 6].upper())
+                cp = int(encoded[i + 2:i + 6], 16)
+                if cp < 0x80:
+                    out.append("%" + encoded[i + 4:i + 6].upper())
+                else:
+                    fail("file_url: cannot percent-encode non-ASCII escape \\u%s in %r" % (encoded[i + 2:i + 6], path))
                 i += 6
             elif nxt in _CONTROL_ESCAPES:
                 out.append(_CONTROL_ESCAPES[nxt])

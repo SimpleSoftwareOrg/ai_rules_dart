@@ -598,46 +598,74 @@ android_model_hub = repository_rule(
 
 _MAX_WORKSPACE_JAR_DIRS = 100000
 
-def link_workspace_jar_dirs(ctx, dirs, linked, pin, limit = _MAX_WORKSPACE_JAR_DIRS):
+def link_workspace_jar_dirs(ctx, dirs, linked, pin, limit = _MAX_WORKSPACE_JAR_DIRS, _fs = None):
     """Links `.jar` and `.aar` files under `workspace_jar_dirs` into `ws/`.
 
+    Uses active-ancestor `realpath` tracking so symlink cycles stop without
+    skipping non-cyclic symlink aliases (which Bazel's `glob()` includes).
+
     Args:
-      ctx: a `repository_ctx` (or fake with `workspace_root`, `path`, `symlink`).
+      ctx: a `repository_ctx` (or `None` when `_fs` is passed in unit tests).
       dirs: mapping of workspace-relative directory paths from the pin.
       linked: workspace-relative directory paths already linked whole.
       pin: pin command string for error messages.
       limit: maximum number of directories to visit before returning an error.
+      _fs: optional fake filesystem struct for unit tests.
 
     Returns:
       An error string when `limit` is exceeded, else `None`.
     """
-    folders = ["%s" % d for d in dirs]
-    seen_dirs = {}
+    folders = [("%s" % d, ()) for d in dirs]
+    visited = 0
     for _ in range(limit):
         if not folders:
             return None
-        rel = folders.pop()
-        folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
-        if [d for d in linked if rel == d or rel.startswith(d + "/")] or not folder.exists or not folder.is_dir:
+        rel, ancestors = folders.pop()
+        if [d for d in linked if rel == d or rel.startswith(d + "/")]:
             continue
-        real = str(folder.realpath)
-        if real in seen_dirs:
-            continue
-        seen_dirs[real] = True
-        for child in folder.readdir():
-            path = rel + "/" + child.basename
-            if child.basename.startswith("."):
+        if _fs != None:
+            entry = _fs.entries.get(rel)
+            if entry == None or entry == "file":
                 continue
-            elif child.is_dir:
-                if child.basename != "build":
-                    folders.append(path)
-            elif child.basename.endswith((".jar", ".aar")) and not ctx.path("ws/" + path).exists:
-                ctx.symlink(child, "ws/" + path)
+            real = _fs.realpaths.get(rel, "/ws/" + rel)
+        else:
+            folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
+            if not folder.exists or not folder.is_dir:
+                continue
+            real = str(folder.realpath)
+        if real in ancestors:
+            continue
+        visited += 1
+        if visited > limit:
+            folders.append((rel, ancestors))
+            break
+        next_ancestors = ancestors + (real,)
+        if _fs != None:
+            for name in _fs.entries.get(rel, []):
+                path = rel + "/" + name
+                if name.startswith("."):
+                    continue
+                child_entry = _fs.entries.get(path)
+                if child_entry != None and child_entry != "file":
+                    if name != "build":
+                        folders.append((path, next_ancestors))
+                elif name.endswith((".jar", ".aar")) and ("ws/" + path) not in _fs.symlinks:
+                    _fs.symlinks.append("ws/" + path)
+        else:
+            for child in folder.readdir():
+                path = rel + "/" + child.basename
+                if child.basename.startswith("."):
+                    continue
+                elif child.is_dir:
+                    if child.basename != "build":
+                        folders.append((path, next_ancestors))
+                elif child.basename.endswith((".jar", ".aar")) and not ctx.path("ws/" + path).exists:
+                    ctx.symlink(child, "ws/" + path)
     if folders:
         return (
             "android_model: workspace_jar_dirs stopped after scanning %d directories (%d remaining, e.g. %s); " +
             "narrow the `fileTree` in Gradle to a dedicated folder such as `libs/` and pin again: `%s`"
-        ) % (limit, len(folders), sorted(folders)[0], pin)
+        ) % (limit, len(folders), sorted([f[0] for f in folders])[0], pin)
     return None
 
 def _android_model_impl(mctx):

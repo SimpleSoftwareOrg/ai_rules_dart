@@ -5,6 +5,7 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
     "//flutter/private/android_model:extension.bzl",
     "android_model_schema_error",
+    "link_workspace_jar_dirs",
     "merge_android_model_artifacts",
     "pub_git_plan",
     "pub_source_dirs",
@@ -279,6 +280,68 @@ def _pub_git_plan_impl(ctx):
 
 _pub_git_plan_test = unittest.make(_pub_git_plan_impl)
 
+def _link_workspace_jar_dirs_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Normal dir links .jar/.aar, skips hidden entries and `build/`.
+    fs_norm = struct(
+        entries = {
+            "shared": ["a.jar", "b.aar", "note.txt", ".hidden", "build", "sub"],
+            "shared/a.jar": "file",
+            "shared/b.aar": "file",
+            "shared/note.txt": "file",
+            "shared/.hidden": ["c.jar"],
+            "shared/.hidden/c.jar": "file",
+            "shared/build": ["d.jar"],
+            "shared/build/d.jar": "file",
+            "shared/sub": ["e.jar"],
+            "shared/sub/e.jar": "file",
+        },
+        realpaths = {},
+        symlinks = [],
+    )
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", _fs = fs_norm))
+    asserts.equals(env, ["ws/shared/a.jar", "ws/shared/b.aar", "ws/shared/sub/e.jar"], fs_norm.symlinks)
+
+    # Non-directory entry at a `workspace_jar_dirs` path does not crash.
+    fs_file = struct(entries = {"shared": "file"}, realpaths = {}, symlinks = [])
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", _fs = fs_file))
+    asserts.equals(env, [], fs_file.symlinks)
+
+    # Non-cyclic symlink alias visits both `real` and `alias`, matching Bazel's `glob()`.
+    fs_alias = struct(
+        entries = {
+            "shared": ["real", "alias"],
+            "shared/real": ["x.jar"],
+            "shared/alias": ["x.jar"],
+            "shared/real/x.jar": "file",
+            "shared/alias/x.jar": "file",
+        },
+        realpaths = {"shared/real": "/ws/shared/real", "shared/alias": "/ws/shared/real"},
+        symlinks = [],
+    )
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", _fs = fs_alias))
+    asserts.equals(env, ["ws/shared/alias/x.jar", "ws/shared/real/x.jar"], fs_alias.symlinks)
+
+    # Symlink cycle stops via active-ancestor tracking without hitting `limit`.
+    fs_loop = struct(
+        entries = {"shared": ["loop", "ok.jar"], "shared/loop": ["loop", "ok.jar"], "shared/ok.jar": "file"},
+        realpaths = {"shared": "/ws/shared", "shared/loop": "/ws/shared"},
+        symlinks = [],
+    )
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", limit = 10, _fs = fs_loop))
+    asserts.equals(env, ["ws/shared/ok.jar"], fs_loop.symlinks)
+
+    # Exceeding `limit` returns a loud error naming the remaining directory and pin command.
+    fs_cap = struct(entries = {"a": ["b"], "a/b": ["c"], "a/b/c": []}, realpaths = {}, symlinks = [])
+    err = link_workspace_jar_dirs(None, {"a": "0"}, [], "bazel run //:android_pin", limit = 2, _fs = fs_cap)
+    asserts.true(env, err != None, "expected error when limit is exceeded")
+    asserts.true(env, "a/b/c" in err, "expected remaining directory in error: %s" % err)
+    asserts.true(env, "bazel run //:android_pin" in err, "expected pin command in error: %s" % err)
+    return unittest.end(env)
+
+_link_workspace_jar_dirs_test = unittest.make(_link_workspace_jar_dirs_impl)
+
 def android_model_compat_test_suite(name):
     """Declares the Android model compatibility, DSL table, and warning unit tests.
 
@@ -293,5 +356,6 @@ def android_model_compat_test_suite(name):
             _schema_error_test,
             _dsl_blocks_and_warnings_test,
             _pub_git_plan_test,
+            _link_workspace_jar_dirs_test,
         ]]
     )

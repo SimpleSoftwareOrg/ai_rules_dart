@@ -47,12 +47,20 @@ def _maven_artifact_impl(ctx):
         if is_ascii_path(raw):
             urls = [file_url(raw)]
         else:
-            py = ctx.which("python3") or ctx.which("python")
-            if not py:
-                fail("android_model: non-ASCII output path %s requires python3 to percent-encode its file: URL" % raw)
-            res = ctx.execute([py, "-c", "import sys, urllib.request; print(urllib.request.pathname2url(sys.argv[1]))", raw])
-            if res.return_code != 0:
-                fail("android_model: cannot percent-encode non-ASCII output path %s: %s" % (raw, res.stderr.strip()))
+            candidates = ["python", "python3"] if "windows" in ctx.os.name.lower() else ["python3", "python"]
+            res = None
+            last_err = ""
+            for name in candidates:
+                py = ctx.which(name)
+                if not py:
+                    continue
+                attempt = ctx.execute([py, "-c", "import sys, urllib.request; print(urllib.request.pathname2url(sys.argv[1]))", raw])
+                if attempt.return_code == 0:
+                    res = attempt
+                    break
+                last_err = attempt.stderr.strip()
+            if res == None:
+                fail("android_model: non-ASCII output path %s requires python3 to percent-encode its file: URL%s" % (raw, (": " + last_err) if last_err else ""))
             enc = res.stdout.strip()
             if enc.startswith("/"):
                 enc = "/" + enc.lstrip("/")
