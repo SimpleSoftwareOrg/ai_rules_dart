@@ -8,7 +8,7 @@ they run, `xcarchive` and `flutter_dist` with Bazel's own error, as it is no app
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@rules_apple//apple:xcarchive.bzl", "xcarchive")
 load("//flutter:defs.bzl", "flutter_dist")
-load("//flutter:ios.bzl", "flutter_ios_device_debug_app", "flutter_ios_store_check_test", "flutter_symbols_upload")
+load("//flutter:ios.bzl", "flutter_ios_device_debug_app", "flutter_ios_simulator_debug_app", "flutter_ios_store_check_test", "flutter_symbols_upload")
 
 visibility(["//flutter/tests/..."])
 
@@ -78,7 +78,17 @@ def ios_device_debug_app_test_suite(name):
             message = "//flutter/tests:{0}_{1}: `app` //flutter/tests:{0}_{1}_app must build one .ipa or .app, and builds {2}".format(name, app, builds),
             target_under_test = ":%s_%s" % (name, app),
         )
-    tests = ["ipa", "bundle", "nothing", "two", "tags"]
+    tests = ["ipa", "bundle", "nothing", "two", "tags", "simulator"]
+
+    # Its own transition is the inner one, so the app stays one for the simulator whatever is around it.
+    flutter_ios_simulator_debug_app(name = name + "_simulator_app", app = ":%s_ipa_app" % name, tags = ["manual"])
+    flutter_ios_device_debug_app(name = name + "_simulator", app = ":%s_simulator_app" % name)
+    _fails_test(
+        name = name + "_simulator_test",
+        message = ("//flutter/tests:{0}_simulator: `app` //flutter/tests:{0}_simulator_app is an app for the simulator. " +
+                   "Name the `flutter_ios_app` or `ios_application` that it builds.").format(name),
+        target_under_test = ":%s_simulator" % name,
+    )
 
     flutter_ios_device_debug_app(name = name + "_tagged", app = ":%s_ipa_app" % name, tags = ["mine"], testonly = True)
     _tags_test(
