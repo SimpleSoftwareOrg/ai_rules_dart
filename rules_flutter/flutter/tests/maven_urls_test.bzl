@@ -2,6 +2,7 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load("//flutter/private/android_model:maven.bzl", "maven_urls", "unavailable", "workspace_urls")
+load("//flutter/private/android_model:netrc.bzl", "login_urls", "netrc_logins")
 load("//flutter/tests:test_suite.bzl", "small_unittest_suite")
 
 visibility(["//flutter/tests/..."])
@@ -66,6 +67,10 @@ def _the_error_names_the_artifact_the_addresses_and_what_to_do_test_impl(ctx):
         "  " + _CENTRAL + _JAR + "\n  " + _MIRROR + _JAR,
         "--downloader_config",
         "--distdir",
+        "401, 403",
+        "~/.netrc",
+        "credential helper",
+        "docs/android-model.md#private-repositories",
     ]:
         asserts.true(env, expected in message, "%s is not in the error:\n%s" % (expected, message))
     return unittest.end(env)
@@ -91,5 +96,49 @@ def _workspace_addresses_become_file_addresses_test_impl(ctx):
 
 _t5_test = unittest.make(_workspace_addresses_become_file_addresses_test_impl)
 
+def _logins_of_a_netrc_test_impl(ctx):
+    env = unittest.begin(ctx)
+    asserts.equals(env, {}, netrc_logins(""))
+    asserts.equals(
+        env,
+        {
+            "a.example.com": {"login": "ann", "password": "one"},
+            "b.example.com": {"login": "bob", "password": "two"},
+            "c.example.com": {"password": "token"},
+        },
+        netrc_logins("""# password zero
+machine a.example.com login ann password one
+machine b.example.com
+\tlogin bob
+\tpassword two
+macdef init
+machine x.example.com login no password no
+
+machine c.example.com password token
+default login anonymous password everyone
+"""),
+    )
+
+    # A word the format does not know (a password with a blank, a comment behind it) never stops the
+    # fetch: Bazel's own reader prints such a word in its error.
+    asserts.equals(
+        env,
+        {"a.example.com": {"login": "ann", "password": "one"}},
+        netrc_logins("machine a.example.com login ann password one two # three"),
+    )
+    asserts.equals(env, {"a.example.com": {}}, netrc_logins("machine a.example.com login"))
+    return unittest.end(env)
+
+_t6_test = unittest.make(_logins_of_a_netrc_test_impl)
+
+def _a_login_goes_over_https_only_test_impl(ctx):
+    env = unittest.begin(ctx)
+    allowed = ["https://m.example.com/a.jar", "http://localhost:8081/a.jar", "http://127.0.0.1/a.jar"]
+    refused = ["http://m.example.com/a.jar", "http://localhost.example.com/a.jar", "http://127.0.0.1.example.com/a.jar", "http://localhost@m.example.com/a.jar", "file:///localhost/a.jar"]
+    asserts.equals(env, allowed, login_urls(allowed + refused))
+    return unittest.end(env)
+
+_t7_test = unittest.make(_a_login_goes_over_https_only_test_impl)
+
 def maven_urls_test_suite(name):
-    small_unittest_suite(name, _t0_test, _t1_test, _t2_test, _t3_test, _t4_test, _t5_test)
+    small_unittest_suite(name, _t0_test, _t1_test, _t2_test, _t3_test, _t4_test, _t5_test, _t6_test, _t7_test)

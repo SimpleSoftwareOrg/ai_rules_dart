@@ -137,6 +137,14 @@ commands:
         - 'cannot fetch the Maven artifact fixture:ok:1.0'
         - 'file:///'
         - '/localrepo/repo/fixture/ok/1.0/missing-1.0.jar'
+  # A server on localhost that wants a login, with made-up values: which login reaches it, and that
+  # none is in what Bazel prints, records or keeps. The helper of the test is a shell script.
+  - name: an artifact of a private server is fetched with the login of .netrc or of a credential helper, and no login shows anywhere
+    os: [linux]
+    run: bazel run //private_maven:check
+    expect:
+      exit_code: 0
+      output_contains: 'private_maven: 10 downloads ok'
   - name: init_scripts, ignored_gradle_plugins and ignored_gradle_tasks of the pin target reach the tool as --init-extra, in order, --ignored-plugins and --ignored-tasks
     run: bazel query --output=build //initscripts:android_pin
     expect:

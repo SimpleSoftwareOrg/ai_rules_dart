@@ -1,6 +1,6 @@
 """The repository rule of one Maven artifact of a pinned Gradle model.
 
-A leaf: it loads only `maven.bzl` and `download.bzl`, so an edit of
+A leaf: it loads only `maven.bzl`, `netrc.bzl` and `download.bzl`, so an edit of
 `extension.bzl`, `names.bzl`, `sdk_lines.bzl` or rules_dart's `yaml.bzl` does not
 change this rule's load closure, and no Maven artifact is fetched again for it
 (#825). `extension.bzl` creates one repository per artifact with it.
@@ -8,11 +8,13 @@ change this rule's load closure, and no Maven artifact is fetched again for it
 
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
 load(":maven.bzl", "unavailable")
+load(":netrc.bzl", "netrc_auth")
 
 def _maven_artifact_impl(ctx):
     f = ctx.attr.file
+    auth = netrc_auth(ctx, ctx.attr.urls)
     if f.endswith(".aar"):
-        got = pinned_download_and_extract(ctx, url = ctx.attr.urls, sha256 = ctx.attr.sha256, output = "aar", type = "zip", allow_fail = True)
+        got = pinned_download_and_extract(ctx, url = ctx.attr.urls, sha256 = ctx.attr.sha256, auth = auth, output = "aar", type = "zip", allow_fail = True)
         if not got.success:
             fail(unavailable(ctx.attr.coordinate, f, ctx.attr.sha256, ctx.attr.urls))
         jars = (["aar/classes.jar"] if ctx.attr.aar_classes else []) + ["aar/" + j for j in ctx.attr.aar_libs]
@@ -28,7 +30,7 @@ filegroup(name = "native_libs", srcs = glob(["aar/jni/**/*.so"], allow_empty = T
 exports_files(glob(["aar/*"], exclude_directories = 1))
 """.format(jars = repr(jars)))
     else:
-        got = pinned_download(ctx, url = ctx.attr.urls, sha256 = ctx.attr.sha256, output = "file/" + f, executable = False, allow_fail = True)
+        got = pinned_download(ctx, url = ctx.attr.urls, sha256 = ctx.attr.sha256, auth = auth, output = "file/" + f, executable = False, allow_fail = True)
         if not got.success:
             fail(unavailable(ctx.attr.coordinate, f, ctx.attr.sha256, ctx.attr.urls))
         extra = ""

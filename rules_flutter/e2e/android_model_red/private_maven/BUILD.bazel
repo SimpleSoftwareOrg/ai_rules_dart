@@ -1,0 +1,10 @@
+load("@rules_dart//dart:defs.bzl", "dart_binary")
+
+exports_files(["android_model.json"])
+
+# Run by e2e.yaml: a server that wants a login, and builds that fetch from it.
+dart_binary(
+    name = "check",
+    data = ["//mirror:ok-1.0.jar"],
+    main = "check.dart",
+)
