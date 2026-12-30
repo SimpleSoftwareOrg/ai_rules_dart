@@ -38,53 +38,14 @@ def workspace_urls(urls, workspace_root):
     root = workspace_root.replace("\\", "/")  # `C:/ws` is `file:///C:/ws`
     return [file_url("%s/%s" % (root.rstrip("/"), u[len("ws:"):])) if u.startswith("ws:") else u for u in urls]
 
+_HEX = "0123456789ABCDEF"
 _SAFE_PATH = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~/:@!$&'()*+,;="
-_UNSAFE_ASCII = {
-    " ": "%20",
-    "\"": "%22",
-    "#": "%23",
-    "%": "%25",
-    "<": "%3C",
-    ">": "%3E",
-    "?": "%3F",
-    "[": "%5B",
-    "\\": "%5C",
-    "]": "%5D",
-    "^": "%5E",
-    "`": "%60",
-    "{": "%7B",
-    "|": "%7C",
-    "}": "%7D",
-}
-_CONTROL_ESCAPES = {
-    "b": "%08",
-    "f": "%0C",
-    "n": "%0A",
-    "r": "%0D",
-    "t": "%09",
-    "\"": "%22",
-    "\\": "%5C",
-}
-
-def is_ascii_path(path):
-    """Whether every character in `path` is printable ASCII or a standard control character.
-
-    Args:
-      path: the path to inspect.
-
-    Returns:
-      True when `file_url` can percent-encode `path` without an external helper.
-    """
-    for ch in path.replace("\\", "/").elems():
-        if ch not in _SAFE_PATH and ch not in _UNSAFE_ASCII and ch not in ("\b", "\f", "\n", "\r", "\t"):
-            return False
-    return True
 
 def file_url(path):
-    """The `file:` address of an absolute path, percent-encoding reserved ASCII characters.
+    """The `file:` address of an absolute path, percent-encoding unsafe and non-ASCII bytes.
 
-    Non-ASCII characters are passed through as-is (Starlark has no UTF-8 encoder). Callers with a
-    `repository_ctx` should check `is_ascii_path` and percent-encode non-ASCII paths first.
+    Bazel stores Starlark strings as one character per UTF-8 byte, and `hash(c)` of a single
+    character is its byte value (Java's `String.hashCode`).
 
     Args:
       path: the path, also with a Windows drive.
@@ -94,70 +55,15 @@ def file_url(path):
     """
     path = path.replace("\\", "/")
     out = []
-
-    # Encode control characters via `json.encode` so they become `%XX` too.
-    encoded = json.encode(path)[1:-1]
-    i = 0
-    n = len(encoded)
-    for _ in range(n):
-        if i >= n:
-            break
-        ch = encoded[i]
-        if ch == "\\":
-            nxt = encoded[i + 1] if i + 1 < n else ""
-            if nxt == "u" and i + 6 <= n:
-                cp = int(encoded[i + 2:i + 6], 16)
-                if cp < 0x80:
-                    out.append("%" + encoded[i + 4:i + 6].upper())
-                else:
-                    fail("file_url: cannot percent-encode non-ASCII escape \\u%s in %r" % (encoded[i + 2:i + 6], path))
-                i += 6
-            elif nxt in _CONTROL_ESCAPES:
-                out.append(_CONTROL_ESCAPES[nxt])
-                i += 2
-            else:
-                out.append("%5C")
-                i += 1
-        elif ch in _UNSAFE_ASCII:
-            out.append(_UNSAFE_ASCII[ch])
-            i += 1
-        else:
+    for ch in path.elems():
+        if ch in _SAFE_PATH:
             out.append(ch)
-            i += 1
+        else:
+            code = hash(ch)
+            if code < 0 or code > 255:
+                fail("file_url: cannot percent-encode character %r (code %d) in %r" % (ch, code, path))
+            out.append("%" + _HEX[(code >> 4) & 0xF] + _HEX[code & 0xF])
     return "file://" + ("" if path.startswith("/") else "/") + "".join(out)
-
-def percent_encode_file_url(ctx, raw):
-    """Returns a `file:` URL for `raw`, percent-encoding non-ASCII bytes via Python when needed.
-
-    Args:
-      ctx: a `repository_ctx` or `module_ctx`.
-      raw: absolute file path (POSIX or Windows).
-
-    Returns:
-      The `file:` URL string.
-    """
-    if is_ascii_path(raw):
-        return file_url(raw)
-    candidates = ["python", "python3"] if "windows" in ctx.os.name.lower() else ["python3", "python"]
-    res = None
-    last_err = ""
-    for name in candidates:
-        py = ctx.which(name)
-        if not py:
-            continue
-        attempt = ctx.execute([py, "-c", "import sys, urllib.request; print(urllib.request.pathname2url(sys.argv[1]))", raw])
-        if attempt.return_code == 0:
-            res = attempt
-            break
-        err = attempt.stderr.strip()
-        if err:
-            last_err = err
-    if res == None:
-        fail("android_model: non-ASCII output path %s requires python3 to percent-encode its file: URL%s" % (raw, (": " + last_err) if last_err else ""))
-    enc = res.stdout.strip()
-    if enc.startswith("/"):
-        enc = "/" + enc.lstrip("/")
-    return "file://" + ("" if enc.startswith("/") else "/") + enc
 
 def maven_urls(urls):
     """The addresses to fetch an artifact from, in the order to try them.

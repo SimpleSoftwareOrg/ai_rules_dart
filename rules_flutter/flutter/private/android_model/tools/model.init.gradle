@@ -559,25 +559,19 @@ def rdfNormPath(Object f) {
   return (f instanceof File ? f : new File(f.toString())).toPath().toAbsolutePath().normalize().toString().replace('\\', '/')
 }
 
-def rdfBuildFileLocation(File buildFile, Map roots, String pattern) {
+def rdfBuildFileLocation(File buildFile, Map roots, boolean findFileTree) {
   def rel = rdfRel(buildFile, roots).replaceFirst('^(app|ws):', '')
   def hits = []
-  if (pattern != null && buildFile != null && buildFile.isFile()) {
-    def compiled = java.util.regex.Pattern.compile(pattern)
-    def fallback = java.util.regex.Pattern.compile('\\bfileTree\\b')
+  if (findFileTree && buildFile != null && buildFile.isFile()) {
     rdfTry({
-      def lines = buildFile.readLines('UTF-8')
-      lines.eachWithIndex { line, idx ->
-        if (compiled.matcher(line).find()) hits << (idx + 1)
-      }
-      if (!hits) {
-        lines.eachWithIndex { line, idx ->
-          if (fallback.matcher(line).find()) hits << (idx + 1)
-        }
+      buildFile.readLines('UTF-8').eachWithIndex { line, idx ->
+        if (line.contains('fileTree')) hits << (idx + 1)
       }
     })
   }
-  return hits ? "${rel}:${hits.join(', ')}" : rel
+  if (!hits) return rel
+  if (hits.size() > 20) return "${rel}:${hits.take(20).join(', ')} and ${hits.size() - 20} more"
+  return "${rel}:${hits.join(', ')}"
 }
 
 // What Gradle knows of the file dependencies (`files`, `fileTree`) of every project and an artifact
@@ -1734,7 +1728,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   }
   groupedUnwatched.each { key, confs ->
     def (proj, buildFile, kind, what) = key
-    def loc = rdfBuildFileLocation(buildFile, roots, kind == 'tree' ? '\\.(matching|plus|minus|filter|asFileTree)\\b|\\bfiles\\s*\\(?\\s*\\{|fileTree\\([^)]*\\)\\s*[+-]' : null)
+    def loc = rdfBuildFileLocation(buildFile, roots, kind == 'tree')
     def plural = confs.size() > 1
     def confLabel = plural ? "configurations ${confs.collect { "`${it}`" }.join(', ')}" : "configuration `${confs.first()}`"
     if (kind == 'tasks') {
@@ -1750,7 +1744,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   ctx.fileDependencies.folders.each { path ->
     def r = rdfRel(path, roots)
     if (r == 'app:' || r == 'ws:' || (wsNorm != null && path == wsNorm)) {
-      def files = (ctx.fileDependencies.folderFiles[path] ?: []).collect { rdfBuildFileLocation(it, roots, '\\bfileTree\\b') }.sort().join(', ')
+      def files = (ctx.fileDependencies.folderFiles[path] ?: []).collect { rdfBuildFileLocation(it, roots, true) }.sort().join(', ')
       println("rdf: warning: a `fileTree` (${files ?: path}) names the root folder (${path}); the pin does not watch the whole root. Put .jar and .aar files in a subfolder such as `libs/` and use `fileTree(\"libs\")`")
       return
     }

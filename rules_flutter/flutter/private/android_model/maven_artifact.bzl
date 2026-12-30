@@ -7,7 +7,7 @@ change this rule's load closure, and no Maven artifact is fetched again for it
 """
 
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
-load(":maven.bzl", "local_file_differs", "percent_encode_file_url", "unavailable")
+load(":maven.bzl", "file_url", "local_file_differs", "unavailable")
 
 def _local_file(ctx):
     """The file of the checkout (or of a pub package, unpacked in the hub) the pin records."""
@@ -43,7 +43,7 @@ def _maven_artifact_impl(ctx):
         # By a link with a plain name: an address cannot hold every file name.
         if path.exists and not path.is_dir:
             ctx.symlink(path, "local_file")
-        urls = [percent_encode_file_url(ctx, str(ctx.path(".")) + "/local_file")]
+        urls = [file_url(str(ctx.path(".")) + "/local_file")]
     if f.endswith(".aar"):
         got = pinned_download_and_extract(ctx, url = urls, sha256 = ctx.attr.sha256, output = "aar", type = "zip", allow_fail = True)
         if not got.success:
