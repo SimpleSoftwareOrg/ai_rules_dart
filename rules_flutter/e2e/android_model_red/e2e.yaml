@@ -59,7 +59,8 @@ commands:
         - 'project :lib: Kotlin compiler plugin kotlin-allopen-compiler-plugin-2.4.0.jar'
         - 'project :lib: Kotlin compiler plugin option plugin:org.jetbrains.kotlin.allopen:annotation=dev.rdf.Open'
         - 'project :lib: Kotlin compiler argument -Xsome-flag'
-        - 'project :app: file dependency app:android/app/libs/local.jar'
+        - 'project :app: file dependency app:android/app/libs/local.jar (the pin was written before these rules took such files; pin again)'
+        - 'project :app: file dependency android/app/build/made.jar (made by the Gradle task :app:makeJar)'
         - 'project :app: native code built by CMake'
         - 'project :app: `minifyEnabled` on the debuggable build type `debug`'
         - 'android_model: project :app: Gradle plugin com.example.FooPlugin not run (ignored_gradle_plugins of bazel run //unsupported:android_pin)'
@@ -137,6 +138,23 @@ commands:
         - 'cannot fetch the Maven artifact fixture:ok:1.0'
         - 'file:///'
         - '/localrepo/repo/fixture/ok/1.0/missing-1.0.jar'
+  - name: a jar of the workspace that Gradle took as a file is the one the pin was written with
+    run: bazel build --repository_cache= @am_file_182590ef9d476abe_ok//:jar
+  - name: a jar of the workspace that changed without a new pin is named with the command that pins again
+    run: bazel build --repository_cache= @am_file_182590ef9d476abe_changed//:jar
+    expect:
+      non_zero: true
+      output_contains: 'android_model: localrepo/libs/changed.jar has changed; the pin was written with the file of sha256 182590ef9d476abe8557b7decd67a9c2d888102f1b38cf32c324a31187ac5586. Bring that file back, or pin again and commit the result: `bazel run //localrepo:android_pin`'
+  - name: a jar of the workspace that is gone says so
+    run: bazel build --repository_cache= @am_file_182590ef9d476abe_gone//:jar
+    expect:
+      non_zero: true
+      output_contains: 'android_model: localrepo/libs/gone.jar does not exist; the pin was written'
+  - name: a jar of the workspace that Git LFS did not fetch says so
+    run: bazel build --repository_cache= @am_file_182590ef9d476abe_pointer//:jar
+    expect:
+      non_zero: true
+      output_contains: 'android_model: localrepo/libs/pointer.jar is a Git LFS pointer, not the file itself (run `git lfs pull`)'
   - name: init_scripts, ignored_gradle_plugins and ignored_gradle_tasks of the pin target reach the tool as --init-extra, in order, --ignored-plugins and --ignored-tasks
     run: bazel query --output=build //initscripts:android_pin
     expect:

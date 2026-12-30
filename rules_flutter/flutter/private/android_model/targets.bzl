@@ -607,7 +607,8 @@ def _problems(model, path, p, v):
     for which in ("runtime", "compile"):
         for e in _classpath(model, v, which):
             if e[0] == "f":
-                out.append("%s: file dependency %s" % (where, e[1]))
+                again = "" if e[1].endswith(")") else " (the pin was written before these rules took such files; pin again)"
+                out.append("%s: file dependency %s%s" % (where, e[1], again))
     return out
 
 def android_model_problems(model, path, p, v):

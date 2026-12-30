@@ -35,10 +35,22 @@ def workspace_urls(urls, workspace_root):
     Returns:
       The addresses with each `ws:` one as `file://<workspace_root>/<path>`; the rest as they were.
     """
-    root = workspace_root.replace("\\", "/")
-    if not root.startswith("/"):
-        root = "/" + root  # `C:/ws` is `file:///C:/ws`
-    return [("file://%s/%s" % (root.rstrip("/"), u[len("ws:"):])) if u.startswith("ws:") else u for u in urls]
+    root = workspace_root.replace("\\", "/")  # `C:/ws` is `file:///C:/ws`
+    return [file_url("%s/%s" % (root.rstrip("/"), u[len("ws:"):])) if u.startswith("ws:") else u for u in urls]
+
+def file_url(path):
+    """The `file:` address of an absolute path, with what an address cannot hold as it is escaped.
+
+    Args:
+      path: the path, also with a Windows drive.
+
+    Returns:
+      The address.
+    """
+    path = path.replace("\\", "/")
+    for char, escaped in [("%", "%25"), (" ", "%20"), ("#", "%23"), ("?", "%3F")]:
+        path = path.replace(char, escaped)
+    return "file://" + ("" if path.startswith("/") else "/") + path
 
 def maven_urls(urls):
     """The addresses to fetch an artifact from, in the order to try them.
@@ -89,3 +101,18 @@ def unavailable(coordinate, file, sha256, urls):
         n = len(urls),
         urls = "\n".join(["  " + u for u in urls]),
     )
+
+def local_file_differs(path, sha256, pin_command, problem):
+    """The error for a `.jar` or `.aar` of the checkout that is not the one the pin was written with.
+
+    Args:
+      path: the file as the pin names it.
+      sha256: the sha256 of the pin.
+      pin_command: the command that writes the pin again.
+      problem: what is wrong with the file there now.
+
+    Returns:
+      The message to fail with.
+    """
+    return ("android_model: %s %s; the pin was written with the file of sha256 %s. Bring that file back, or pin again and commit the result: `%s`" %
+            (path, problem, sha256, pin_command))

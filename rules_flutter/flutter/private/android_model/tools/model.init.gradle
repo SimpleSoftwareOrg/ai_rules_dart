@@ -553,6 +553,65 @@ def rdfFailOnUnresolved(Object conf, Object result, Collection keep) {
   }
 }
 
+// What Gradle knows of the file dependencies (`files`, `fileTree`) of every project and an artifact
+// view does not say: the projects that name a file, the task that makes it, and the folders whose files
+// are taken by a pattern (a file added there is a new dependency).
+def rdfFileDependencies(Object root) {
+  def madeBy = [:]
+  def owners = [:]
+  def folders = [] as TreeSet
+  def trees
+  trees = { c ->
+    if (c instanceof org.gradle.api.file.ConfigurableFileTree) folders << c.dir.absolutePath
+    else if (c instanceof org.gradle.api.file.ConfigurableFileCollection) c.from.each { trees(it) }
+    else if (c instanceof org.gradle.api.file.FileTree) c.files.each { folders << it.parentFile.absolutePath }
+  }
+  root.allprojects.each { p -> p.configurations.each { c ->
+    c.dependencies.findAll { it instanceof org.gradle.api.artifacts.FileCollectionDependency }.each { d ->
+      rdfTry({ trees(d.files) })
+      def tasks = rdfTry({ d.buildDependencies.getDependencies(null) }, [])
+      rdfTry({ d.files.files }, []).each {
+        owners.computeIfAbsent(it.absolutePath, { [] as Set }) << p.path
+        if (tasks) madeBy[it.absolutePath] = tasks.collect { it.path }.sort().join(', ')
+      }
+    }
+  } }
+  return [madeBy: madeBy, owners: owners, folders: folders]
+}
+
+// A file dependency as an entry of a classpath: a .jar or .aar of the workspace or of a pub package is
+// recorded like a Maven artifact, with the address `ws:<path>` or `pub:<path>` and a key that names it
+// by its content. What Bazel cannot take from the checkout is written as `file:<path> (<reason>)`, which
+// the build refuses. Null for what the build has another way: a jar that only projects of
+// `gradle_fallback` name is in the AAR Gradle makes of them, and the engine's flutter.jar of the Flutter
+// SDK, which a plugin can name to compile without Flutter's Gradle plugin, is there as a Maven artifact.
+def rdfFileEntry(File f, Map ctx) {
+  def owners = ctx.fileDependencies.owners[f.absolutePath]
+  if (owners && f.name.endsWith('.jar') && ctx.fallback.containsAll(owners)) return null
+  def r = rdfRel(f, ctx.roots)
+  if (r.startsWith('flutter:bin/cache/artifacts/engine/') && f.name == 'flutter.jar') return null
+  def ws = ctx.roots.ws
+  if (r.startsWith('app:') && ws != null && f.absolutePath.startsWith(ws + '/')) r = 'ws:' + f.absolutePath.substring(ws.length() + 1)
+  def refused = { String why -> "file:${r.startsWith('abs:') ? f.name : r.replaceFirst('^ws:', '')} (${why})".toString() }
+  def task = ctx.fileDependencies.madeBy[f.absolutePath]
+  if (task != null) return refused("made by the Gradle task ${task}")
+  if (!r.startsWith('ws:') && !r.startsWith('pub:')) return refused('outside the Bazel workspace')
+  if (!f.isFile()) return refused(f.exists() ? 'a folder' : 'no such file')
+  if (!f.name.endsWith('.jar') && !f.name.endsWith('.aar')) return refused('neither a .jar nor an .aar')
+  if (f.length() < 1024 && f.getText('UTF-8').startsWith('version https://git-lfs')) {
+    throw new GradleException("rdf: ${r.replaceFirst('^ws:', '')} is a Git LFS pointer, not the file itself: run `git lfs pull` and pin again")
+  }
+  def sha = rdfSha256(f)
+  def key = "file/${sha.substring(0, 16)}/${f.name}".toString()
+  if (!ctx.artifacts.containsKey(key)) {
+    def rec = new TreeMap([coordinate: r.replaceFirst('^(ws|pub):', ''), sha256: sha, size: f.length(), urls: [r]])
+    rdfDescribeArchive(f, rec)
+    ctx.artifacts[key] = rec
+    ctx.localFiles[key] = f
+  }
+  return key
+}
+
 // One resolved configuration as a classpath: entries in Gradle's order, highest priority first. An
 // entry is the path of a Maven artifact (a key of `artifacts`) or "project:<gradle path>@<variant>".
 // `keep`, when given, limits the artifacts to those modules (used for tool classpaths).
@@ -565,7 +624,8 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       return "${id.group}:${id.module}:${id.version}".toString()
     if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier)
       return "project:${id.projectPath}".toString()
-    return "other:${id.displayName}".toString()
+    // A file dependency: two of one name are told apart by the file the id holds.
+    return "other:${id.displayName}#${id.hashCode()}".toString()
   }
   def repoOf = [:]
   def variantOf = [:]
@@ -609,8 +669,8 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
     if (!order.contains(k)) order << k
     if (id instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier) return
     if (!(id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier)) {
-      // A file dependency (`libs/*.jar`, `fileTree`): recorded, so that it is never dropped unseen.
-      files.computeIfAbsent(k, { [] }) << ('file:' + rdfRel(a.file, ctx.roots))
+      def entry = rdfFileEntry(a.file, ctx)
+      if (entry != null) files.computeIfAbsent(k, { [] }) << entry
       return
     }
     if (keep != null && !keep.contains(id.module)) return
@@ -811,7 +871,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       logger.warn("rdf: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
   }
 
-  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:]]
+  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repoUrls: repoUrls, variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:],
+      fileDependencies: rdfFileDependencies(root), fallback: fallback, localFiles: [:]]
   def projects = new TreeMap()
   def problems = []
   def androidPaths = root.allprojects.findAll { it.extensions.findByName('android') != null }.collect { it.path } as Set
@@ -1377,10 +1438,11 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         if (vj.consumer_proguard_files) vj.consumer_proguard_files = vj.consumer_proguard_files.collect { RdfGitLock.mapGitPath(it, localToKey) }
       }
     }
-    ctx.classpaths.each { id, entries ->
-      ctx.classpaths[id] = entries.collect { e ->
-        e.startsWith('file:pub:git/') ? ('file:' + RdfGitLock.mapGitPath(e.substring(5), localToKey)) : e
-      }
+    ctx.localFiles.keySet().each { key ->
+      def rec = ctx.artifacts[key]
+      if (rec == null) return
+      rec.urls = rec.urls.collect { RdfGitLock.mapGitPath(it, localToKey) }
+      rec.coordinate = rec.urls[0].replaceFirst('^(ws|pub):', '')
     }
   }
 
@@ -1448,6 +1510,8 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       (vj.consumer_proguard_files ?: []).each { pubRef(it, pj.dir) }
     }
   }
+  def usedFiles = ctx.localFiles.findAll { usedArtifacts.contains(it.key) }
+  usedFiles.keySet().each { key -> ctx.artifacts[key].urls.each { pubRef(it, it) } }
   model.pub_packages = pubPkgs
 
   // The files whose change makes this pin stale, with their hashes: the lock and the Gradle files of
@@ -1483,12 +1547,17 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def dirs = new TreeMap()
   def wsDirs = new TreeMap()
   def addTree
-  addTree = { File dir, String rel, List found ->
+  addTree = { File dir, String rel, List found, boolean listOnly = false ->
     rdfTry({ dir.listFiles() }, []).sort { it.name }.each { f ->
       if (f.name.startsWith('.') || (f.isDirectory() && f.name in ['build', 'bin', 'out'])) return
-      if (f.isDirectory()) addTree(f, rel + f.name + '/', found)
-      else if (f.isFile()) { addInput(f); found << rel + f.name }
+      if (f.isDirectory()) addTree(f, rel + f.name + '/', found, listOnly)
+      else if (f.isFile()) { if (!listOnly) addInput(f); found << rel + f.name }
     }
+  }
+  def listHash = { List found ->
+    def md = MessageDigest.getInstance('SHA-256')
+    found.sort().each { md.update((it + '\n').getBytes('UTF-8')) }
+    return md.digest().encodeHex().toString()
   }
   def addBuild = { File dir ->
     def r = rdfRel(dir, roots)
@@ -1500,9 +1569,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       addTree(dir, '', found)
       // Gradle leaves a `buildSrc/.gradle/` behind where there is no buildSrc: no build logic.
       if (!found) return
-      def md = MessageDigest.getInstance('SHA-256')
-      found.sort().each { md.update((it + '\n').getBytes('UTF-8')) }
-      (inApp ? dirs : wsDirs)[r.substring(inApp ? 4 : 3)] = md.digest().encodeHex().toString()
+      (inApp ? dirs : wsDirs)[r.substring(inApp ? 4 : 3)] = listHash(found)
     } else if (r.startsWith('ws:')) {
       println "rdf: warning: the build ${dir.absolutePath}/ holds the app's folder; the pin does not record it, so pin again after its build logic changes"
     } else if (!skipped(r)) outside << dir.absolutePath + '/'
@@ -1536,6 +1603,17 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     if (p.extensions.findByName('android') != null) {
       rdfTry({ p.projectDir.listFiles() }, []).each { f -> if (f.name.endsWith('.pro') || f.name.endsWith('.gradle') || f.name.endsWith('.gradle.kts')) addInput(f) }
     }
+  }
+  // The app's own .jar and .aar files, and the list of each folder a `fileTree` takes them from, also of
+  // one that is empty now. A folder in a library project is read where the hub links that project.
+  usedFiles.values().each { addInput(it) }
+  ctx.fileDependencies.folders.each { path ->
+    def r = rdfRel(path, roots)
+    def found = []
+    addTree(new File(path), '', found, true)
+    def inLibrary = projects.values().any { it.type != 'application' && r.startsWith(it.dir + '/') }
+    if (r.startsWith('app:') && r.length() > 4 && !inLibrary) dirs[r.substring(4)] = listHash(found)
+    else if (!skipped(r) && roots.ws != null && path.startsWith(roots.ws + '/')) wsDirs[path.substring(roots.ws.length() + 1)] = listHash(found)
   }
   // The Gradle home's gradle.properties is the machine's: named, not recorded.
   def homeProperties = new File(g.gradleUserHomeDir, 'gradle.properties')

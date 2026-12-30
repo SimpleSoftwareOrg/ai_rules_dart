@@ -254,6 +254,10 @@ def _pub_git_plan_impl(ctx):
     asserts.equals(env, 1, len(plan[0].checkouts))
     asserts.equals(env, ["pkgs/pkg_a", "pkgs/pkg_b"], plan[0].checkouts[0].paths, "shared repo materializes only each package path")
     asserts.equals(env, "ws:vendor/ext", plan[1].url)
+
+    # A .jar of the checkout that Gradle takes as a file is read from it too.
+    shared_model["artifacts"] = {"file/0123456789abcdef/a.jar": {"urls": ["pub:git/mono-1111/libs/a.jar"]}}
+    asserts.equals(env, ["."], pub_git_plan(shared_model)[0].checkouts[0].paths, "a file outside each package path materializes the whole checkout")
     asserts.equals(env, ["."], plan[1].checkouts[0].paths, "source outside package path materializes whole checkout")
     return unittest.end(env)
 
