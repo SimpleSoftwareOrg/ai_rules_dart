@@ -154,12 +154,16 @@ def _dsl_blocks_and_warnings_impl(ctx):
             _base_model(project_overrides = {"asset_packs": [":pack"]}),
             ["assetPacks", ":pack"],
         ),
+        "androidResources.additionalParameters": (
+            _base_model(variant_overrides = {"aapt_parameters": ["--no-xml-namespaces"]}),
+            ["additionalParameters", "--no-xml-namespaces", ":app"],
+        ),
         "androidResources.generateLocaleConfig": (
             _base_model(project_overrides = {"generate_locale_config": True}),
             ["generateLocaleConfig"],
         ),
     }
-    for block in ("androidResources.noCompress", "androidResources.localeFilters", "resConfigs", "packaging.jniLibs.keepDebugSymbols"):
+    for block in ("androidResources.ignoreAssetsPattern", "androidResources.noCompress", "androidResources.localeFilters", "resConfigs", "packaging.jniLibs.keepDebugSymbols"):
         asserts.equals(env, "used", APP_DSL_BLOCKS[block], "expected %s to be marked used" % block)
 
     for block, status in APP_DSL_BLOCKS.items():

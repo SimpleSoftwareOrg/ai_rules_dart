@@ -51,6 +51,10 @@ android {
 
 androidComponents {
     onVariants { it.androidResources.noCompress.add("weights") }
+    // The release app keeps `.env` and `_drafts/`, which the plugin leaves out by default.
+    onVariants(selector().withBuildType("release")) {
+        it.androidResources.ignoreAssetsPatterns.set(listOf("!.ds_store", "!*~", "*.weights"))
+    }
 }
 
 kotlin {
@@ -61,4 +65,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation(project(":notes"))
 }

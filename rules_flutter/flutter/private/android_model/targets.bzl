@@ -14,6 +14,7 @@ load("@rules_java//java:defs.bzl", "java_binary", "java_import", "java_library",
 load("@rules_kotlin//kotlin:core.bzl", "define_kt_toolchain", "kt_compiler_plugin", "kt_kotlinc_options", "kt_ksp_plugin", "kt_plugin_cfg")
 load("@rules_kotlin//kotlin:jvm.bzl", "kt_jvm_library")
 load("//flutter/private:flutter_android_application.bzl", "flutter_android_variant_bundle")
+load(":ignored_assets.bzl", "DEFAULT_IGNORED_ASSETS", "asset_ignored")
 load(":names.bzl", "agp_at_least", "artifact_repo", "artifact_target", "project_target")
 load(":page_size.bzl", "page_size_level")
 load(
@@ -501,7 +502,9 @@ APP_DSL_BLOCKS = {
     "aidl": "refused",
     "androidComponents": "used",
     "androidResources": "used",
+    "androidResources.additionalParameters": "warned",
     "androidResources.generateLocaleConfig": "warned",
+    "androidResources.ignoreAssetsPattern": "used",
     "androidResources.localeFilters": "used",
     "androidResources.noCompress": "used",
     "assetPacks": "warned",
@@ -640,6 +643,8 @@ def android_model_warnings(model, app_path, p, v):
         out.append("project %s: `assetPacks` module `%s` is not built by Bazel; the app will be built without asset packs" % (app_path, pack))
     if p.get("generate_locale_config"):
         out.append("project %s: `androidResources.generateLocaleConfig` is not built by Bazel; the app will be built without `_generated_res_locale_config.xml` and `android:localeConfig`" % app_path)
+    if v.get("aapt_parameters"):
+        out.append("project %s: `androidResources.additionalParameters` (%s) is not passed to `aapt2 link` by Bazel; the app will be built without them" % (app_path, " ".join(v["aapt_parameters"])))
     return {w: True for w in out}.keys()
 
 def _has_kotlin_plugin(p):
@@ -1005,9 +1010,15 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
         srcs = native.glob([d + "/**/*.so" for d in _paths(src["jni_libs"], local, info)], allow_empty = True),
         **t
     )
+    ignored_assets = v.get("ignored_assets") or DEFAULT_IGNORED_ASSETS
     native.filegroup(
         name = name + "_assets",
-        srcs = native.glob([d + "/**" for d in _paths(src["assets"], local, info)], allow_empty = True),
+        srcs = {
+            f: True
+            for d in _paths(src["assets"], local, info)
+            for f in native.glob([d + "/**"], allow_empty = True)
+            if not asset_ignored(f[len(d) + 1:], ignored_assets)
+        }.keys(),
         **t
     )
 
@@ -2758,6 +2769,7 @@ def android_model_app(
         srcs = asset_srcs,
         roots = asset_roots,
         trees = asset_trees,
+        ignored = v.get("ignored_assets") or DEFAULT_IGNORED_ASSETS,
         no_compress = no_compress,
         release = not debuggable,
         note = signing_note or "",

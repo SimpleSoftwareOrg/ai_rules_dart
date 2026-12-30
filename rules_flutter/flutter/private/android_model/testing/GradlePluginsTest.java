@@ -177,6 +177,8 @@ public final class GradlePluginsTest {
         "pj.generate_locale_config = true",
         "pj.no_compress = nc",
         "vj.no_compress = vnc",
+        "vj.ignored_assets = ia",
+        "vj.aapt_parameters = aaptParameters",
         "vj.locale_filters = lf",
         "pk.jni_keep_debug_symbols = kds")) {
       expect("the pin records " + recorded, script.contains(recorded));
