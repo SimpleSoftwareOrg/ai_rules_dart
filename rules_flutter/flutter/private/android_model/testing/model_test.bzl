@@ -15,6 +15,7 @@ load(
     "android_model_native_problems",
     "android_model_problems",
     "android_model_warnings",
+    "used_model_artifacts",
 )
 load(":v1_0_android_model.bzl", "V1_0_ANDROID_MODEL_JSON")
 
@@ -259,6 +260,54 @@ def _pub_git_plan_impl(ctx):
 
 _pub_git_plan_test = unittest.make(_pub_git_plan_impl)
 
+def _used_model_artifacts_impl(ctx):
+    env = unittest.begin(ctx)
+    model = {
+        "classpaths": {
+            "fb_rt": ["fb/rt/1.0/rt-1.0.aar"],
+            "fb_compile": ["fb/compile/1.0/compile-1.0.aar"],
+            "fb_ap": ["fb/ap/1.0/ap-1.0.jar"],
+            "fb_kapt": ["fb/kapt/1.0/kapt-1.0.jar"],
+            "fb_ksp": ["fb/ksp/1.0/ksp-1.0.jar"],
+            "fb_cld": ["fb/cld/1.0/cld-1.0.jar"],
+            "app_rt": ["app/rt/1.0/rt-1.0.jar"],
+            "app_compile": ["app/compile/1.0/compile-1.0.aar"],
+        },
+        "projects": {
+            ":fallback": {
+                "gradle_fallback": True,
+                "variants": {
+                    "debug": {
+                        "runtime": "fb_rt",
+                        "compile": "fb_compile",
+                        "annotation_processors": "fb_ap",
+                        "kapt_processors": "fb_kapt",
+                        "ksp_processors": "fb_ksp",
+                        "core_library_desugaring": "fb_cld",
+                    },
+                },
+            },
+            ":app": {
+                "variants": {
+                    "debug": {
+                        "runtime": "app_rt",
+                        "compile": "app_compile",
+                    },
+                },
+            },
+        },
+    }
+    got = sorted(used_model_artifacts(model).keys())
+    asserts.equals(
+        env,
+        ["app/compile/1.0/compile-1.0.aar", "app/rt/1.0/rt-1.0.jar", "fb/rt/1.0/rt-1.0.aar"],
+        got,
+        "gradle_fallback keeps only runtime artifacts; normal projects keep all configs",
+    )
+    return unittest.end(env)
+
+_used_model_artifacts_test = unittest.make(_used_model_artifacts_impl)
+
 def android_model_compat_test_suite(name):
     """Declares the Android model compatibility, DSL table, and warning unit tests.
 
@@ -272,5 +321,6 @@ def android_model_compat_test_suite(name):
             _schema_error_test,
             _dsl_blocks_and_warnings_test,
             _pub_git_plan_test,
+            _used_model_artifacts_test,
         ]]
     )

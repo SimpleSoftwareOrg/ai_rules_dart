@@ -621,12 +621,7 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       nonMaven << "${k} comes from the repository `${repoOf[k]}`, an Ivy or `flatDir` repository, and Bazel fetches only from repositories with the Maven layout. " +
           "Publish the artifact to one, or keep it in a Maven-layout folder of the workspace, and declare that with `maven { }`"
     }
-    def rec = artifacts[path]
-    if (rec == null) {
-      rec = new TreeMap()
-      rec.coordinate = k
-      rec.sha256 = rdfSha256(f)
-      rec.size = f.length()
+    def urlsOf = {
       // The published file name can differ from the name Gradle caches it under (Gradle module
       // metadata: `name` against `url`). Take the `url` from the module file beside the artifact when
       // it is there, then the conventional Maven name, then the cached name. The sha256 decides.
@@ -643,10 +638,22 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       if (f.name == "${id.module}${ext}".toString()) names << "${id.module}-${id.version}${ext}".toString()
       names << f.name
       names = names.unique()
-      def bases = base != null ? [base.url] : repositories.values()*.url.findAll().unique()
-      rec.urls = bases.collectMany { b -> names.collect { n -> rdfWsUrl(b + dirPath + n, ctx.roots) } }
+      def bases = base?.url != null ? [base.url] : repositories.values()*.url.findAll().unique()
+      return bases.collectMany { b -> names.collect { n -> rdfWsUrl(b + dirPath + n, ctx.roots) } }
+    }
+    def rec = artifacts[path]
+    if (rec == null) {
+      rec = new TreeMap()
+      rec.coordinate = k
+      rec.sha256 = rdfSha256(f)
+      rec.size = f.length()
+      rec.urls = urlsOf()
+      if (base != null && !base.maven) ctx.nonMavenUrls.add(path)
       rdfDescribeArchive(f, rec)
       artifacts[path] = rec
+    } else if (base?.maven && base?.url != null && nonMaven != null && ctx.nonMavenUrls.contains(path)) {
+      rec.urls = urlsOf()
+      ctx.nonMavenUrls.remove(path)
     }
     files.computeIfAbsent(k, { [] }) << path
   }
@@ -841,7 +848,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       logger.warn("rdf: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
   }
 
-  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repositories: reposOf[app.path], variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:]]
+  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repositories: reposOf[app.path], variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:], nonMavenUrls: [] as Set]
   def projects = new TreeMap()
   def problems = []
   def nonMavenOf = [:]
@@ -1291,7 +1298,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         if (!deps.isEmpty()) {
           def c1 = p.configurations.detachedConfiguration(deps.toArray(new org.gradle.api.artifacts.Dependency[0]))
           rdfTry({ c1.attributes.attribute(org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE, p.objects.named(org.gradle.api.attributes.Usage, 'java-runtime')) })
-          vj[key] = rdfShare(rdfResolve(c1, ctx, false, null, isFallback && cn != 'coreLibraryDesugaring' ? null : cpNonMaven), ctx)
+          vj[key] = rdfShare(rdfResolve(c1, ctx, false, null, isFallback ? null : cpNonMaven), ctx)
         }
       }
       variants[v.name] = vj
@@ -1339,6 +1346,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def usedArtifacts = ctx.classpaths.values().flatten() as Set
   def nonMavenErrors = [] as LinkedHashSet
   reach.each { pv -> nonMavenErrors.addAll(nonMavenOf[pv] ?: []) }
+  if (nonMavenErrors) throw new GradleException("rdf: " + nonMavenErrors.join("\n  - "))
   ctx.pruneArtifacts = { extra -> ctx.artifacts.keySet().toList().each { if (!usedArtifacts.contains(it) && !extra.contains(it)) ctx.artifacts.remove(it) } }
   def lockFile = new File(appRoot, 'pubspec.lock')
   if (!lockFile.isFile() && roots.ws != null) {
