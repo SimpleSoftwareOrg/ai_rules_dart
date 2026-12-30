@@ -179,6 +179,39 @@ opt_library(
     }.items()
 ]
 
+# A library whose code, not its outline, follows the mode, in two modes: the first of the two is in the program.
+genrule(
+    name = "body_dart",
+    outs = ["lib/body.dart"],
+    cmd = select({
+        ":with_opt": "echo \"String body() => 'opt';\" > $@",
+        "//conditions:default": "echo \"String body() => 'plain';\" > $@",
+    }),
+)
+
+flutter_library(
+    name = "body",
+    package_name = "test_group_modes",
+    srcs = ["lib/body.dart"],
+)
+
+opt_library(
+    name = "body_opt",
+    library = ":body",
+)
+
+flutter_test(
+    name = "body_test",
+    package_name = "test_group_modes",
+    size = "small",
+    main = "test/body_test.dart",
+    tags = ["manual"],
+    deps = [
+        ":body",
+        ":body_opt",
+    ] + _FLUTTER,
+)
+
 # Without the tests of `:other`, whose outline in the mode of the build then stays as it was.
 test_suite(
     name = "another_mode",

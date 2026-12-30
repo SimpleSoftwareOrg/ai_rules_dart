@@ -567,8 +567,8 @@ from a folder name on any other server, so look at the addresses in `repositorie
 before you check it in.
 
 The pin also fails on an artifact from an Ivy repository (`ivy { layout("maven") }` works) or from a
-`flatDir` repository, and names the repository: Bazel fetches only from the Maven layout. Replace
-`flatDir` with [the files themselves](#local-jar-and-aar-files).
+`flatDir` repository that Bazel has to fetch, and names the repository: Bazel fetches only from the
+Maven layout. Replace `flatDir` with [the files themselves](#local-jar-and-aar-files).
 
 ## Local .jar and .aar files
 
@@ -588,7 +588,7 @@ pin and in the build.
 Not built, and said by name when the app is built: a file that a Gradle task makes (check the file in, or
 for a `.jar` list the project in `gradle_fallback`), a file outside the Bazel workspace, and a file that is neither a
 `.jar` nor an `.aar`. The last comes from a `fileTree("libs")` without a pattern beside a `README`; the
-error has the line with the pattern to write. An artifact of a `flatDir` repository (`implementation(":scanner@aar")`) fails the pin:
+error has the line with the pattern to write. An artifact of a `flatDir` repository (`implementation(":scanner@aar")`) that Bazel has to fetch fails the pin:
 write `implementation(files("libs/scanner.aar"))` instead.
 
 ## Variants and flavors

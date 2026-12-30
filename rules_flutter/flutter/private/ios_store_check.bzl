@@ -3,7 +3,7 @@
 load("@rules_apple//apple:providers.bzl", "AppleBundleInfo", "AppleBundleVersionInfo")
 load("@rules_dart//dart:utils.bzl", "runfiles_path")
 load("//flutter:providers.bzl", "FlutterApplicationInfo")
-load("//flutter/private:debug_guard.bzl", "device_debug_refusal")
+load("//flutter/private:debug_guard.bzl", "IosDeviceDebugAppInfo", "device_debug_refusal")
 
 visibility(["//flutter/..."])
 
@@ -22,6 +22,7 @@ _IosStoreCheckInfo = provider(
     fields = {
         "app_icon_files": "depset[File]: Source app icon files (`app_icons` and `.appiconset` / `.icon`).",
         "bundles": "depset[File]: Built `.ipa`, `.zip`, or `.app` outputs.",
+        "debug_apps": "depset[IosDeviceDebugAppInfo]: Each `flutter_ios_device_debug_app` among the bundles.",
         "has_explicit_version": "bool: True when an explicit `apple_bundle_version` target is wired.",
         "launch_image_files": "depset[File]: Source `LaunchImage.imageset` files.",
         "version_files": "depset[File]: `FlutterApplicationInfo.version_file` files.",
@@ -56,6 +57,7 @@ def _ios_store_check_aspect_impl(target, ctx):
     transitive_launch_images = []
     version_files = []
     transitive_version_files = []
+    transitive_debug_apps = []
     has_explicit_version = False
 
     if AppleBundleInfo in target and target[AppleBundleInfo].archive != None:
@@ -85,6 +87,8 @@ def _ios_store_check_aspect_impl(target, ctx):
                 info = t[_IosStoreCheckInfo]
                 transitive_app_icons.append(info.app_icon_files)
                 transitive_launch_images.append(info.launch_image_files)
+                if attr_name == "srcs":
+                    transitive_debug_apps.append(info.debug_apps)
             if DefaultInfo in t:
                 # lint-allow: depset-flatten each resource target holds only catalog/bundle resource files
                 edge_files.extend(t[DefaultInfo].files.to_list())
@@ -103,6 +107,7 @@ def _ios_store_check_aspect_impl(target, ctx):
                 transitive_app_icons.append(info.app_icon_files)
                 transitive_launch_images.append(info.launch_image_files)
                 transitive_version_files.append(info.version_files)
+                transitive_debug_apps.append(info.debug_apps)
                 if info.has_explicit_version:
                     has_explicit_version = True
 
@@ -118,6 +123,10 @@ def _ios_store_check_aspect_impl(target, ctx):
         app_icon_files = depset(app_icon_files, transitive = transitive_app_icons),
         launch_image_files = depset(launch_image_files, transitive = transitive_launch_images),
         version_files = depset(version_files, transitive = transitive_version_files),
+        debug_apps = depset(
+            [target[IosDeviceDebugAppInfo]] if IosDeviceDebugAppInfo in target else [],
+            transitive = transitive_debug_apps,
+        ),
         has_explicit_version = has_explicit_version,
     )]
 
@@ -160,6 +169,9 @@ def _flutter_ios_store_check_test_impl(ctx):
 
     # lint-allow: depset-flatten test rule serializes collected version files once
     version_files = info.version_files.to_list() if info != None else []
+
+    # lint-allow: depset-flatten test rule names one debug app of the few behind its target
+    debug_apps = info.debug_apps.to_list() if info != None else []
     has_explicit_version = info.has_explicit_version if info != None else False
 
     ws = ctx.workspace_name
@@ -173,7 +185,7 @@ def _flutter_ios_store_check_test_impl(ctx):
             "bundle_paths": [runfiles_path(f, ws) for f in bundles],
             "has_explicit_version": has_explicit_version,
             "launch_image_paths": [runfiles_path(f, ws) for f in launch_image_files],
-            "refusal": device_debug_refusal(app_target, bundles),
+            "refusal": device_debug_refusal(app_target, bundles, debug_apps),
             "version_file_paths": [runfiles_path(f, ws) for f in version_files],
         }),
     )

@@ -244,6 +244,7 @@
       "E2E (version_all, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/version_all", "flutter:e2e/windows_example", "flutter:tools"]},
       "E2E (other_line, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/other_line", "flutter:tools"]},
       "E2E (oldest_line, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/oldest_line"]},
+      "E2E (test_libs, windows-latest)": {"only": "main", "job": "e2e-windows", "reads": ["flutter:apple", "flutter:e2e/test_libs", "flutter:tools"]},
       "Quick checks (lockfile tidy, repo contents cache, Dart tool tests, reproducibility)": {"job": "quick", "reads": ["dart:tools", "flutter:apple", "flutter:e2e/repro_canary", "flutter:e2e/smoke", "flutter:e2e/web_example", "flutter:tests", "flutter:tools"]},
       "Snippet tests (README and migration guide)": {"job": "snippet-tests", "reads": ["flutter:apple", "flutter:snippets", "snippets"]},
       "example (flutter_app)": {"job": "examples", "reads": ["flutter:apple", "examples:flutter"]}

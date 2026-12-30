@@ -540,12 +540,12 @@ def rdfFailOnUnresolved(Object conf, Object result, Collection keep) {
     it.lenient(true)
     it.componentFilter { id -> id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier }
   }.artifacts
-  modules.failures.each { e -> lines << ((e.message ?: e.class.name) + RdfRepositories.reason(e)).toString().replaceAll(/\s*\n\s*/, ' ') }
+  modules.failures.each { e -> lines << (RdfRepositories.withoutLogins((e.message ?: e.class.name).toString()) + RdfRepositories.reason(e)).replaceAll(/\s*\n\s*/, ' ') }
   // The same missing module is often reported by both; name it once.
   def seen = lines.toList()
   result.allDependencies.findAll { it instanceof org.gradle.api.artifacts.result.UnresolvedDependencyResult }.each { d ->
     def name = d.attempted.displayName
-    if (!seen.any { it.contains(name) }) lines << "${name}: ${d.failure.message}${RdfRepositories.reason(d.failure)}".toString().replaceAll(/\s*\n\s*/, ' ')
+    if (!seen.any { it.contains(name) }) lines << (RdfRepositories.withoutLogins("${name}: ${d.failure.message}".toString()) + RdfRepositories.reason(d.failure)).replaceAll(/\s*\n\s*/, ' ')
   }
   // A tool classpath takes some modules of a larger graph (`keep`); the others do not matter.
   if (keep != null) lines = lines.findAll { l -> keep.any { l.contains(it.toString()) } } as LinkedHashSet
@@ -695,7 +695,7 @@ def rdfFileEntry(File f, Map ctx) {
 // One resolved configuration as a classpath: entries in Gradle's order, highest priority first. An
 // entry is the path of a Maven artifact (a key of `artifacts`) or "project:<gradle path>@<variant>".
 // `keep`, when given, limits the artifacts to those modules (used for tool classpaths).
-def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection keep = null) {
+def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection keep = null, Collection nonMaven = null) {
   def artifacts = ctx.artifacts
   def repositories = ctx.repositories
   def result = conf.incoming.resolutionResult
@@ -756,17 +756,12 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
     if (keep != null && !keep.contains(id.module)) return
     File f = a.file
     def path = "${id.group.replace('.', '/')}/${id.module}/${id.version}/${f.name}".toString()
-    def rec = artifacts[path]
-    if (rec == null) {
-      rec = new TreeMap()
-      rec.coordinate = k
-      rec.sha256 = rdfSha256(f)
-      rec.size = f.length()
-      def base = repoOf[k] != null ? repositories[repoOf[k]] : null
-      if (base != null && !base.maven) {
-        throw new GradleException("rdf: ${k} comes from the repository `${repoOf[k]}`, an Ivy or `flatDir` repository, and Bazel fetches only from repositories with the Maven layout. " +
-            "Name the file itself (`files(\"libs/name.aar\")`) when it is in the workspace; else publish the artifact to such a repository and declare that with `maven { }`")
-      }
+    def base = repoOf[k] != null ? repositories[repoOf[k]] : null
+    if (base != null && !base.maven && nonMaven != null) {
+      nonMaven << "${k} comes from the repository `${repoOf[k]}`, an Ivy or `flatDir` repository, and Bazel fetches only from repositories with the Maven layout. " +
+          "Name the file itself (`files(\"libs/name.aar\")`) when it is in the workspace; else publish the artifact to one, or keep it in a Maven-layout folder of the workspace, and declare that with `maven { }`"
+    }
+    def urlsOf = {
       // The published file name can differ from the name Gradle caches it under (Gradle module
       // metadata: `name` against `url`). Take the `url` from the module file beside the artifact when
       // it is there, then the conventional Maven name, then the cached name. The sha256 decides.
@@ -783,10 +778,22 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       if (f.name == "${id.module}${ext}".toString()) names << "${id.module}-${id.version}${ext}".toString()
       names << f.name
       names = names.unique()
-      def bases = base != null ? [base.url] : repositories.values()*.url.findAll().unique()
-      rec.urls = bases.collectMany { b -> names.collect { n -> rdfWsUrl(b + dirPath + n, ctx.roots) } }
+      def bases = base?.url != null ? [base.url] : repositories.values()*.url.findAll().unique()
+      return bases.collectMany { b -> names.collect { n -> rdfWsUrl(b + dirPath + n, ctx.roots) } }
+    }
+    def rec = artifacts[path]
+    if (rec == null) {
+      rec = new TreeMap()
+      rec.coordinate = k
+      rec.sha256 = rdfSha256(f)
+      rec.size = f.length()
+      rec.urls = urlsOf()
+      if (base != null && !base.maven) ctx.nonMavenUrls.add(path)
       rdfDescribeArchive(f, rec)
       artifacts[path] = rec
+    } else if (base?.maven && base?.url != null && nonMaven != null && ctx.nonMavenUrls.contains(path)) {
+      rec.urls = urlsOf()
+      ctx.nonMavenUrls.remove(path)
     }
     files.computeIfAbsent(k, { [] }) << path
   }
@@ -981,10 +988,11 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       println("rdf: warning: repository ${n} (${u}) is not an http repository; artifacts taken from it cannot be fetched by Bazel")
   }
 
-  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repositories: reposOf[app.path], variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:],
+  def ctx = [artifacts: new TreeMap(), classpaths: new TreeMap(), repositories: reposOf[app.path], variants: rdfVariants, roots: roots, proguardTexts: new TreeMap(), googleServices: [:], nonMavenUrls: [] as Set,
       fileDependencies: rdfFileDependencies(root), fallback: fallback, localFiles: [:]]
   def projects = new TreeMap()
   def problems = []
+  def nonMavenOf = [:]
   def androidPaths = root.allprojects.findAll { it.extensions.findByName('android') != null }.collect { it.path } as Set
   root.allprojects.findAll { it.extensions.findByName('android') != null }.sort { it.path }.each { p ->
     ctx.repositories = reposOf[p.path]
@@ -1414,11 +1422,13 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       vj.annotation_processor_args = new TreeMap(rdfTry({ v.javaCompilation.annotationProcessor.arguments.get() }, [:]))
       vj.ksp_args = new TreeMap(rdfTry({ p.extensions.findByName('ksp')?.arguments }, [:]) ?: [:])
 
-      vj.runtime = rdfShare(rdfResolve(v.runtimeConfiguration, ctx, true), ctx)
-      vj.compile = rdfShare(rdfResolve(v.compileConfiguration, ctx, true), ctx)
+      def cpNonMaven = nonMavenOf.computeIfAbsent(p.path + '@' + v.name, { [] as LinkedHashSet })
+      def isFallback = fallback.contains(p.path)
+      vj.runtime = rdfShare(rdfResolve(v.runtimeConfiguration, ctx, true, null, cpNonMaven), ctx)
+      vj.compile = rdfShare(rdfResolve(v.compileConfiguration, ctx, true, null, isFallback ? null : cpNonMaven), ctx)
       def ap = rdfTry({ v.annotationProcessorConfiguration })
       if (ap != null) {
-        def apn = rdfResolve(ap, ctx)
+        def apn = rdfResolve(ap, ctx, false, null, isFallback ? null : cpNonMaven)
         if (apn) vj.annotation_processors = rdfShare(apn, ctx)
       }
       [kapt: 'kapt_processors', ksp: 'ksp_processors', coreLibraryDesugaring: 'core_library_desugaring'].each { cn, key ->
@@ -1430,7 +1440,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         if (!deps.isEmpty()) {
           def c1 = p.configurations.detachedConfiguration(deps.toArray(new org.gradle.api.artifacts.Dependency[0]))
           rdfTry({ c1.attributes.attribute(org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE, p.objects.named(org.gradle.api.attributes.Usage, 'java-runtime')) })
-          vj[key] = rdfShare(rdfResolve(c1, ctx), ctx)
+          vj[key] = rdfShare(rdfResolve(c1, ctx, false, null, isFallback ? null : cpNonMaven), ctx)
         }
       }
       variants[v.name] = vj
@@ -1476,6 +1486,9 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   }
   ctx.classpaths.keySet().toList().each { if (!usedCp.contains(it)) ctx.classpaths.remove(it) }
   def usedArtifacts = ctx.classpaths.values().flatten() as Set
+  def nonMavenErrors = [] as LinkedHashSet
+  reach.each { pv -> nonMavenErrors.addAll(nonMavenOf[pv] ?: []) }
+  if (nonMavenErrors) throw new GradleException("rdf: " + nonMavenErrors.join("\n  - "))
   ctx.pruneArtifacts = { extra -> ctx.artifacts.keySet().toList().each { if (!usedArtifacts.contains(it) && !extra.contains(it)) ctx.artifacts.remove(it) } }
   def lockFile = new File(appRoot, 'pubspec.lock')
   if (!lockFile.isFile() && roots.ws != null) {
@@ -1861,7 +1874,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   def detached = { String name, List coords, Collection keep = null ->
     def c = app.configurations.detachedConfiguration(coords.collect { app.dependencies.create(it) }.toArray(new org.gradle.api.artifacts.Dependency[0]))
     rdfTry({ c.attributes.attribute(org.gradle.api.attributes.Usage.USAGE_ATTRIBUTE, app.objects.named(org.gradle.api.attributes.Usage, 'java-runtime')) })
-    toolSets[name] = rdfResolve(c, ctx, false, keep)
+    toolSets[name] = rdfResolve(c, ctx, false, keep, nonMavenErrors)
   }
   if (tools.agp) {
     def r8v = rdfTry({ agpCl.loadClass('com.android.tools.r8.Version').getMethod('getVersionString').invoke(null).toString().split(' ')[0] })
@@ -1890,6 +1903,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   }
   model.tool_classpaths = toolSets
   ctx.pruneArtifacts(toolSets.values().flatten() as Set)
+  if (nonMavenErrors) throw new GradleException("rdf: " + nonMavenErrors.join("\n  - "))
   model.classpaths = rdfShareCommon(ctx.classpaths)
   model.artifacts = ctx.artifacts
 
@@ -1953,13 +1967,29 @@ class RdfRepositories {
     return holdsLogin(url) ? url.substring(0, url.indexOf("://") + 3) + server(url) + "/..." : url;
   }
 
+  private static String serverOfMatch(java.util.regex.MatchResult r) {
+    String match = r.group();
+    String end = "";
+    while (match.endsWith("'") || match.endsWith(".") || match.endsWith(",") || match.endsWith(")")
+        || (match.endsWith("]") && !match.contains("["))) {
+      end = match.substring(match.length() - 1) + end;
+      match = match.substring(0, match.length() - 1);
+    }
+    return java.util.regex.Matcher.quoteReplacement(server(match) + end);
+  }
+
+  /** Text for a message, with only the server of each address in it (no login, no query). */
+  static String withoutLogins(String text) {
+    return java.util.regex.Pattern.compile("(?i)(?<![a-z0-9+.-])(?!file:)[a-z][a-z0-9+.-]*://[^\\s\"]*").matcher(text)
+        .replaceAll(r -> serverOfMatch(r));
+  }
+
   /** The last cause of a failure (`Read timed out`, `Received status code 401`), with only the server of each address. */
   static String reason(Throwable failure) {
     Throwable last = failure;
     while (last.getCause() != null && last.getCause() != last) last = last.getCause();
     if (last == failure || last.getMessage() == null) return "";
-    return " (" + java.util.regex.Pattern.compile("(?i)https?://[^\\s'\"]*").matcher(last.getMessage())
-        .replaceAll(r -> java.util.regex.Matcher.quoteReplacement(server(r.group()))) + ")";
+    return " (" + withoutLogins(last.getMessage()) + ")";
   }
 }
 // --- end RdfRepositories ---
