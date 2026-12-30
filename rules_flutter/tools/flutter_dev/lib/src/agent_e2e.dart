@@ -1051,13 +1051,33 @@ int? findLineNumber(File file, String needle) {
   return null;
 }
 
+/// Result of listing processes: [pids] found, or an [error] when listing failed.
+typedef PidList = ({Set<int> pids, String? error});
+
+/// Returns all current descendant PIDs of [rootPid], or an error if listing failed.
+PidList tryCollectDescendantPids(int rootPid) {
+  try {
+    if (Platform.isLinux) {
+      return (pids: _collectDescendantPidsLinux(rootPid), error: null);
+    }
+    if (Platform.isMacOS) {
+      return _collectDescendantPidsPosixPs(rootPid);
+    }
+    return (pids: const <int>{}, error: null);
+  } on FileSystemException catch (e) {
+    return (pids: const <int>{}, error: 'could not list /proc: $e');
+  } on ProcessException catch (e) {
+    return (pids: const <int>{}, error: 'could not run ps: $e');
+  }
+}
+
 /// Returns all current descendant PIDs of [rootPid].
 Set<int> collectDescendantPids(int rootPid) {
   if (Platform.isLinux) {
     return _collectDescendantPidsLinux(rootPid);
   }
   if (Platform.isMacOS) {
-    return _collectDescendantPidsPosixPs(rootPid);
+    return _collectDescendantPidsPosixPs(rootPid).pids;
   }
   return const <int>{};
 }
@@ -1166,33 +1186,50 @@ Set<int> parseMacosLaunchedAppPids(
   return pids;
 }
 
-Set<int> _collectMacosLaunchedAppPids({
+PidList _tryCollectMacosLaunchedAppPids({
   String? appName,
   String? workspacePath,
 }) {
-  if (!Platform.isMacOS) return const <int>{};
-  final ProcessResult res = Process.runSync(
-    'ps',
-    const <String>['-axo', 'pid=,args='],
-    environment: const <String, String>{},
-    includeParentEnvironment: false,
-  );
-  if (res.exitCode != 0) return const <int>{};
-  return parseMacosLaunchedAppPids(
-    '${res.stdout}',
-    appName: appName,
-    workspacePath: workspacePath,
-  );
+  if (!Platform.isMacOS) return (pids: const <int>{}, error: null);
+  try {
+    final ProcessResult res = Process.runSync(
+      'ps',
+      const <String>['-axo', 'pid=,args='],
+      environment: const <String, String>{},
+      includeParentEnvironment: false,
+    );
+    if (res.exitCode != 0) {
+      return (
+        pids: const <int>{},
+        error: 'ps exited ${res.exitCode}: ${'${res.stderr}'.trim()}',
+      );
+    }
+    return (
+      pids: parseMacosLaunchedAppPids(
+        '${res.stdout}',
+        appName: appName,
+        workspacePath: workspacePath,
+      ),
+      error: null,
+    );
+  } on ProcessException catch (e) {
+    return (pids: const <int>{}, error: 'could not run ps: $e');
+  }
 }
 
-Set<int> _collectDescendantPidsPosixPs(int rootPid) {
+PidList _collectDescendantPidsPosixPs(int rootPid) {
   final ProcessResult res = Process.runSync(
     'ps',
     const <String>['-axo', 'pid=,ppid='],
     environment: const <String, String>{},
     includeParentEnvironment: false,
   );
-  if (res.exitCode != 0) return const <int>{};
+  if (res.exitCode != 0) {
+    return (
+      pids: const <int>{},
+      error: 'ps exited ${res.exitCode}: ${'${res.stderr}'.trim()}',
+    );
+  }
   final childrenByParent = <int, List<int>>{};
   for (final String line in (res.stdout as String).split('\n')) {
     final List<String> parts = line.trim().split(RegExp(r'\s+'));
@@ -1203,7 +1240,7 @@ Set<int> _collectDescendantPidsPosixPs(int rootPid) {
       childrenByParent.putIfAbsent(ppid, () => <int>[]).add(pid);
     }
   }
-  return _bfsDescendants(rootPid, childrenByParent);
+  return (pids: _bfsDescendants(rootPid, childrenByParent), error: null);
 }
 
 Set<int> _bfsDescendants(int rootPid, Map<int, List<int>> childrenByParent) {
@@ -1528,7 +1565,9 @@ class _AppSession {
     Set<int> baselineMacosAppPids = const <int>{},
     String? workspacePath,
   }) async {
-    final Set<int> trackedDescendants = collectDescendantPids(_process.pid);
+    final PidList tracked = tryCollectDescendantPids(_process.pid);
+    final Set<int> trackedDescendants = tracked.pids;
+    String? listError = tracked.error;
     var timedOut = false;
 
     if (appId != null) {
@@ -1586,16 +1625,19 @@ class _AppSession {
     final orphanWatch = Stopwatch()..start();
     var alive = <int>{};
     while (true) {
-      final Set<int> current = collectDescendantPids(_process.pid);
-      final Set<int> macosApps = checkMacosApps
-          ? _collectMacosLaunchedAppPids(workspacePath: workspacePath)
-                .difference(baselineMacosAppPids)
+      final PidList current = tryCollectDescendantPids(_process.pid);
+      final PidList macosApps = checkMacosApps
+          ? _tryCollectMacosLaunchedAppPids(workspacePath: workspacePath)
+          : (pids: const <int>{}, error: null);
+      listError = current.error ?? macosApps.error ?? listError;
+      final Set<int> extraMacos = checkMacosApps
+          ? macosApps.pids.difference(baselineMacosAppPids)
           : const <int>{};
       alive = <int>{
         for (final childPid in <int>{
           ...trackedDescendants,
-          ...current,
-          ...macosApps,
+          ...current.pids,
+          ...extraMacos,
         })
           if (isPidAlive(childPid)) childPid,
       };
@@ -1610,8 +1652,11 @@ class _AppSession {
     report.check(
       'shutdown',
       'no orphan child processes',
-      alive.isEmpty,
-      <String, Object?>{'remainingPids': alive.toList()..sort()},
+      alive.isEmpty && listError == null,
+      <String, Object?>{
+        'remainingPids': alive.toList()..sort(),
+        if (listError != null) 'error': listError,
+      },
       err: _err,
     );
   }
@@ -1664,9 +1709,9 @@ Future<AgentE2eReport> runAgentE2e(
     if (launchCommand.isNotEmpty) {
       checkMacosApps = Platform.isMacOS && commandTargetsMacos(launchCommand);
       if (checkMacosApps) {
-        baselineMacosAppPids = _collectMacosLaunchedAppPids(
+        baselineMacosAppPids = _tryCollectMacosLaunchedAppPids(
           workspacePath: workDir,
-        );
+        ).pids;
       }
       app = await _AppSession.start(
         launchCommand,
