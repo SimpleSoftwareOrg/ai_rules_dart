@@ -13,7 +13,6 @@ output-path collisions.
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartKernelInfo")
-load("//flutter:providers.bzl", "resolve_exec_dart_vm")
 load(
     "@rules_dart//dart:utils.bzl",
     "collect_packages",
@@ -50,6 +49,7 @@ load(
     "write_closure_file",
     _DART_MODULAR_KERNEL_ATTRS = "MODULAR_KERNEL_ATTRS",
 )
+load("//flutter:providers.bzl", "resolve_exec_dart_vm")
 load(
     "//flutter/private:app_entrypoint.bzl",
     "AGENT_DIR",
@@ -2639,9 +2639,10 @@ def _two_builds_message(ctx, infos, nodes, one, other):
     app = str(ctx.label)
     if app.startswith("@@//"):
         app = app[2:]
-    cquery = (
-        "\n  bazel cquery --noimplicit_deps \"allpaths(%s, filter('%s', deps(%s)))\"" % (app, pattern, app)
-    ) if pattern else ""
+    if pattern:
+        cquery = "\n  bazel cquery --noimplicit_deps \"allpaths(%s, filter('%s', deps(%s)))\"" % (app, pattern, app)
+    else:
+        cquery = ""
     return (
         "%s: this debug app has two builds of %s, and a program can hold one:\n  %s\n  %s\n" +
         "A rule below the app builds it with other options, by a transition. Take the transition off, or put it on " +
@@ -2716,6 +2717,7 @@ def flavour_module_kernels(ctx, infos, version_defines = None, dup_checks = None
         ctx: The application's rule context.
         infos: The `FlutterKernelModuleInfo` of each module dependency.
         version_defines: The app's version defines File (`app_version_outputs`), or None.
+        dup_checks: Optional list collecting `FlutterTwinBuildCheck` stamp Files for duplicate module ids.
 
     Returns:
         A struct per entry of `infos`: `transitive_koutlines` and `transitive_kmods` of the flavour.
@@ -2805,6 +2807,8 @@ def compile_flutter_modular_app_kernel(
       package_name: Optional Dart package name overriding `ctx.attr.package_name`.
       bootstrap: Optional generated bootstrap `.dart` `File` compiled as the kernel's entry point
         ahead of `main_file` and `extra_srcs`.
+      twin_checks: Optional list collecting `FlutterTwinBuildCheck` stamp Files when a dependency
+        module appears in more than one configuration.
     """
     resolved_main = main_file if main_file != None else ctx.file.main
     resolved_extra = extra_srcs if extra_srcs != None else ctx.files.srcs

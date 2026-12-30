@@ -98,6 +98,7 @@
 @rules_flutter//flutter/private/tools:kernel_filter_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:kernel_read_set_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:macho_edit_test	Dart unit test; no CLI spawn
+@rules_flutter//flutter/private/tools:twin_build_check_test	Dart unit test over temporary directories; no CLI spawn
 @rules_flutter//flutter/private/tools:macho_payload_floor_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:macho_section_type_test	Dart unit test; no CLI spawn
 @rules_flutter//flutter/private/tools:merge_android_manifests_test	Dart unit test; no CLI spawn
