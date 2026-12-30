@@ -5,12 +5,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-String _rlocation(String path) {
-  final dir = Platform.environment['RUNFILES_DIR'];
-  return dir == null ? path : '$dir/$path';
-}
+final _runfiles = Runfiles.create();
+
+String _rlocation(String path) => _runfiles.rlocation(path);
 
 // A `file:` URI of a Dart file under a package's `hook/` or `lib/`: what the
 // kernel recorded when it was compiled from the exec root. (The SDK's own

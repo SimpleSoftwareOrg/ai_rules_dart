@@ -63,7 +63,10 @@ dart_test(
         ":app_bundle",
     ],
     main = "test/app_bundle_test.dart",
-    deps = ["@pub_deps//:test"],
+    deps = [
+        "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
 )
 
 # native_link's link hook over the app's recorded uses.
@@ -86,7 +89,10 @@ dart_test(
         ":app_link",
     ],
     main = "test/app_test.dart",
-    deps = ["@pub_deps//:test"],
+    deps = [
+        "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
 )
 
 # The build hooks' kernels name their libraries by repository path, never by
@@ -108,7 +114,10 @@ dart_test(
     args = ["$(rlocationpaths :hook_kernels)"],
     data = [":hook_kernels"],
     main = "test/hook_kernel_test.dart",
-    deps = ["@pub_deps//:test"],
+    deps = [
+        "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
+    ],
 )
 
 # native_add's hook run twice, at two output paths (so in two sandboxes, with
@@ -164,6 +173,7 @@ dart_test(
     deps = [
         "//native_pair",
         "@pub_deps//:test",
+        "@rules_dart//dart/runfiles",
     ],
 )
 
