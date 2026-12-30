@@ -789,11 +789,11 @@ def _module_execution_requirements_test_impl(ctx):
     return unittest.end(env)
 
 def _worker_startup_args_test_impl(ctx):
-    """Both `DartKernel` and `DartKernelBig` pass the shared VM flags, pool RSS limits and keep thresholds, without an old-generation heap cap."""
+    """Both `DartKernel` and `DartKernelBig` pass `--dontneed_on_sweep` (without `--new_gen_semi_max_size=8`), pool RSS limits and keep thresholds, without an old-generation heap cap."""
     env = unittest.begin(ctx)
     for count, expected_mnemonic, expected_flags in [
-        (1, "DartKernel", ["--new_gen_semi_max_size=8", "--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
-        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--new_gen_semi_max_size=8", "--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
+        (1, "DartKernel", ["--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=1024", "--max-rss-mb=1536", "--keep-module-min-sources=0"]),
+        (BIG_MODULE_MIN_SOURCES, "DartKernelBig", ["--dontneed_on_sweep", "module_compiler.aot", "--evict-others-above-mb=2048", "--max-rss-mb=3072", "--keep-module-min-sources=%d" % KEEP_MODULE_MIN_SOURCES]),
     ]:
         added = []
         runs = []
