@@ -50,6 +50,10 @@ Map<String, String> _withUnread(String constant) => {
 /// One request's result.
 typedef _Run = ({int code, String printed, Map<String, Uint8List?> files});
 
+/// What an analyze request answered, the summaries it lists as unused, and how
+/// many entries it stored.
+typedef _Checked = ({_Run run, List<String> unused, int entries});
+
 void main() {
   late Directory tmp;
   late File sdkSummary;
@@ -505,17 +509,33 @@ void main() {
       expect(unused(r), ['other.sum']);
     });
 
-    test('is empty when fineDependencies is enabled', () async {
-      final cache = AnalysisCache(
-        maxBytes: 256 << 20,
-        storeMinInputs: 0,
-        fineDependencies: true,
-      );
-      final List<String> sums = await summaries(base);
-      final _Run r = await run(args('fine', user, sums), cache: cache);
-      expect(r.code, 0, reason: r.printed);
-      expect(unused(r), isEmpty);
-    });
+    test(
+      'is the same with fineDependencies where no session is kept',
+      () async {
+        Future<_Checked> check({required bool fine}) async {
+          final cache = AnalysisCache(
+            maxBytes: 256 << 20,
+            storeMinInputs: 0,
+            fineDependencies: fine,
+          );
+          addTearDown(cache.clear);
+          final _Run r = await run(
+            args('fine', user, await summaries(base)),
+            cache: cache,
+          );
+          return (run: r, unused: unused(r), entries: cache.store.length);
+        }
+
+        final _Checked off = await check(fine: false);
+        final _Checked on = await check(fine: true);
+        expect(off.run.code, 0, reason: off.run.printed);
+        expectSame(on.run, off.run);
+        expect(off.unused, isNotEmpty);
+        expect(on.unused, off.unused);
+        // The manifests of the summaries' libraries would be entries, too.
+        expect(on.entries, off.entries);
+      },
+    );
 
     test('is empty for an orphan part file', () async {
       final List<String> sums = await summaries(base);

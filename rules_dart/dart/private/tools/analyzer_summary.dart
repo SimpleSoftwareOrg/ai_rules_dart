@@ -2904,7 +2904,10 @@ Future<int?> _analyzeOnce(
   // again only what changed.
   final FileContentCache contents =
       knownContents ?? FileContentCache(boundedProvider);
-  final bool fine = cache.cache?.fineDependencies ?? false;
+  // Without a session every request would build the manifests of the SDK's and
+  // the dependencies' libraries again, which costs a small package more than
+  // its whole check.
+  final bool fine = keep != null && (cache.cache?.fineDependencies ?? false);
   String salt({bool summaryDigests = true}) => _analyzeSalt(
     args,
     project,
@@ -2932,9 +2935,8 @@ Future<int?> _analyzeOnce(
   final Set<String>? readBefore = store == null
       ? null
       : cache.cache!.librariesRead.of(store.salt);
-  // A session's later requests or fine-grained deps read libraries nothing
-  // records.
-  if (keep != null || fine) readBefore?.add(_unrecorded);
+  // A session's later requests read libraries nothing records.
+  if (keep != null) readBefore?.add(_unrecorded);
   final AnalysisContextCollectionImpl collection = _openAnalyzeCollection(
     boundedProvider: boundedProvider,
     project: project,
@@ -2944,7 +2946,7 @@ Future<int?> _analyzeOnce(
     summaryPaths: summaryPaths,
     byteStore: store,
     fileContentCache: contents,
-    fineDependencies: store != null && cache.cache!.fineDependencies,
+    fineDependencies: store != null && fine,
   );
   cache.timing?.lap('open');
   var kept = false;

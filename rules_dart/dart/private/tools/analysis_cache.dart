@@ -80,13 +80,15 @@ const int defaultMaxSummaryRecordsBytes = 128 * 1024 * 1024;
 const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 
 /// The startup flag that turns on the analyzer's fine-grained dependencies
-/// in analyze requests and in the sessions of summarize requests: a library
-/// whose files did not change keeps its diagnostics, and a cycle its link,
-/// while the API it uses did not change, not only while its dependencies' API
-/// did not.
+/// in the sessions of analyze and summarize requests: a library whose files
+/// did not change keeps its diagnostics, and a cycle its link, while the API
+/// it uses did not change, not only while its dependencies' API did not.
 ///
-/// Experimental, for tests and measurements: an ambiguous name in a dependency
-/// can fail every lint that depends on it (#1738).
+/// Experimental, for tests and measurements. It can help one package of 1,024
+/// files or more (see [analysisSessionMinFilesFlag]) with a large import
+/// cycle; a smaller one keeps no session and is checked as without the flag.
+/// An ambiguous name in a dependency can fail every lint that depends on it
+/// (#1738).
 const String analysisFineDependenciesFlag =
     '--experimental-analysis-fine-dependencies';
 
@@ -1800,7 +1802,7 @@ final class AnalysisCache {
   /// Whether every cached request is checked against an uncached run.
   final bool verify;
 
-  /// Whether analyze requests track fine-grained dependencies (see
+  /// Whether sessions track fine-grained dependencies (see
   /// [analysisFineDependenciesFlag]).
   final bool fineDependencies;
 
