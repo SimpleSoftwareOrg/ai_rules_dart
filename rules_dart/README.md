@@ -1720,12 +1720,18 @@ Both run as persistent workers that keep state between requests:
   needs its second line (`--worker_extra_flag=DartKernelBig=--worker-timing`);
   the worker's log is `worker-<n>-DartKernelBig.log`.
 - A smaller module runs as `DartKernel`, whose workers keep a library module of
-  100 sources or more only while you edit it. A worker's first compile of the
-  module is a compile of the whole; so is the second, which also gives the
-  module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
-  Flutter one); from the third on it compiles only what changed, new files
-  included. A changed option, or a file that is gone or renamed, starts that
-  over; a build that compiles every module once keeps nothing.
+  100 sources or more only while you edit it. When a module's first request in
+  a worker arrives alone (the first request of the worker, or after 2 seconds
+  idle), it gets a state of its own right away, so from the second edit on it
+  compiles only what changed, new files included. Otherwise, the first compile
+  is a compile of the whole; so is the second, which also gives the module a
+  state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a Flutter
+  one); from the third on it compiles only what changed. A changed option, or
+  a file that is gone or renamed, starts that over; a build that compiles
+  every module once, one after the other, keeps at most one unconfirmed module
+  per worker: a new alone request replaces it, and it goes first at every limit
+  with no protection from `--kept-rss-cap-mb` until a second request with the
+  same key confirms it.
   After a changed dependency the module is compiled whole once. When you were
   editing it, it gets its new state in that compile, so that your next edit of
   it compiles only what changed. That compile is 7 to 15 % more work for a package
@@ -1906,8 +1912,9 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   that would not fit next to it.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
-  `reason`: `module-new`, `module-edited` (the second request in a row for a
-  module below `BIG_MODULE_MIN_SOURCES`), `module-inputs` (an input other than
+  `reason`: `module-new`, `module-alone` (the first request for a module below
+  `BIG_MODULE_MIN_SOURCES` that arrived alone), `module-edited` (the second
+  request in a row for such a module), `module-inputs` (an input other than
   its own sources changed), `module-evicted` (other kept modules came since,
   past the module budget), `max-rss`, `retry`, or `reused-wrong` (the front end
   reused a library whose source changed, and the module was compiled again from
