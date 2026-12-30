@@ -40,19 +40,23 @@ public final class CmakeTest {
     Path ndk = Paths.get("/work/sdk/ndk/28");
     Path src = Paths.get("/tmp/ob1/execroot/_main/external/hub/pkg/src");
     Path bld = Paths.get("/tmp/rdf-cmake-123/build");
+    String cwdPath = Cmake.cmakePath(cwd.toAbsolutePath().normalize());
+    String ndkPath = Cmake.cmakePath(ndk.toAbsolutePath().normalize());
+    String srcPath = Cmake.cmakePath(src.toAbsolutePath().normalize());
+    String bldPath = Cmake.cmakePath(bld.toAbsolutePath().normalize());
     List<String> flags = Cmake.prefixMapFlags(cwd, ndk, src, bld);
     check(
-        flags.contains("-ffile-prefix-map=/tmp/ob1/execroot/_main=."),
+        flags.contains("-ffile-prefix-map=" + cwdPath + "=."),
         "cwd mapped to .: " + flags);
     check(
-        flags.contains("-ffile-prefix-map=/tmp/ob1/execroot/_main/external/hub/pkg/src=src"),
+        flags.contains("-ffile-prefix-map=" + srcPath + "=src"),
         "longer src prefix mapped before cwd: " + flags);
     check(
-        flags.indexOf("-ffile-prefix-map=/tmp/ob1/execroot/_main/external/hub/pkg/src=src")
-            < flags.indexOf("-ffile-prefix-map=/tmp/ob1/execroot/_main=."),
+        flags.indexOf("-ffile-prefix-map=" + srcPath + "=src")
+            < flags.indexOf("-ffile-prefix-map=" + cwdPath + "=."),
         "longest prefix appears first: " + flags);
-    check(flags.contains("-ffile-prefix-map=/work/sdk/ndk/28=ndk"), "ndk mapped: " + flags);
-    check(flags.contains("-ffile-prefix-map=/tmp/rdf-cmake-123/build=build"), "build mapped: " + flags);
+    check(flags.contains("-ffile-prefix-map=" + ndkPath + "=ndk"), "ndk mapped: " + flags);
+    check(flags.contains("-ffile-prefix-map=" + bldPath + "=build"), "build mapped: " + flags);
     check(flags.contains("-fdebug-compilation-dir=."), "debug-compilation-dir set: " + flags);
   }
 

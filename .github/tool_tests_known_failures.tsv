@@ -2,9 +2,6 @@
 # between. Issue: #1793.
 # A listed test runs all the same, and the job fails when it passes (take it off then) or when another number of cases fails.
 # Whoever adds a line says in the pull request why the test is not repaired instead.
-windows	rules_flutter//flutter/private/android_model/testing:cmake_test	5/5	expects paths without a drive letter
-windows	rules_flutter//flutter/private/android_model/testing:crashlytics_upload_test	1/1	one case needs the executable bit of Linux and macOS
-windows	rules_flutter//flutter/private/android_model/testing:pin_check_test	1/1	expects a line to end in \n where Windows ends it in \r\n
 windows	rules_flutter//flutter/private/tools:bazel_test_protocol_test	3/66	expects /r/... for a path without a drive
 windows	rules_flutter//flutter/private/tools:flutter_cli_test	1/11	its made-up SDK has no flutter.bat
 windows	rules_flutter//flutter/private/tools:flutter_test_coverage_test	3/29	expects / and \ in other places of a path
