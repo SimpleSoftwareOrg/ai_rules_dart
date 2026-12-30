@@ -2,7 +2,7 @@
 
 load("@rules_dart//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 
-FlavorInfo = provider(fields = ["value"])
+FlavorInfo = provider("Flavor value for the e2e build setting.", fields = ["value"])
 
 def _flavor_flag_impl(ctx):
     return FlavorInfo(value = ctx.build_setting_value)
