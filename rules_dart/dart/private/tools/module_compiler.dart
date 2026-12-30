@@ -1396,7 +1396,9 @@ class Compiler {
   final ModuleLru<_ModuleState> _modules;
 
   /// The last request of each module the worker may keep.
-  final ModuleEdits _edits = ModuleEdits();
+  final ModuleEdits _edits = ModuleEdits(
+    aloneAfter: shorterIdleDelay(ModuleEdits.defaultAloneAfter),
+  );
 
   /// The module of the request being compiled, when the worker keeps it.
   String? _moduleInUse;
@@ -1528,6 +1530,7 @@ class Compiler {
     DateTime? arrival,
   }) async {
     if (arrival != null) _named.arrival = arrival;
+    if (persistent) _edits.beginRequest();
     final WorkerTiming? timing = _timing = this.timing
         ? WorkerTiming(_tool)
         : null;
@@ -1661,6 +1664,7 @@ class Compiler {
         stderr.writeln(timing.line());
         _timing = null;
       }
+      if (persistent) _edits.endRequest();
     }
   }
 
@@ -2571,6 +2575,9 @@ class Compiler {
                     ? 'module-new: the first request for this module (the '
                           'worker keeps up to ${_modules.budgetBytes >> 20} MB '
                           'of modules)'
+                    : _edits.keptAlone
+                    ? 'module-alone: the first request for this module '
+                          'arrived alone'
                     : 'module-edited: the second request in a row that '
                           "changes only the module's own sources"),
           );
@@ -4849,6 +4856,7 @@ class Compiler {
           : () => _keptAtNewKey =
                 !depEditSeed && _modules[id]?.stateKey == r.stateKey ||
                 _isLarge(r, groupFromBytes),
+      alone: large ? false : null,
     );
     _lastModuleEdited = edited;
     for (final other in dropped) {

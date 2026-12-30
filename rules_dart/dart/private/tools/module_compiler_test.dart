@@ -2021,9 +2021,12 @@ int first((int, int) pair) {
             [cap],
             [('kone', '50'), for (var i = 0; i < 4; i++) ('kone', '250')],
           );
-          expect(lines.map(state).skip(2), everyElement('module-kept'));
-          // The shared state goes after the first edit, and nothing after it.
-          expect(lines.map(dropped), [false, true, false, false, false]);
+          expect(lines.map(state), [
+            'module-fresh',
+            ...List.filled(4, 'module-kept'),
+          ]);
+          // Request 0 started on a module state, so no shared state exists.
+          expect(lines.map(dropped), everyElement(isFalse));
         });
 
         test('stay after a request for another module', () async {
@@ -2441,6 +2444,7 @@ int first((int, int) pair) {
             final List<String> lines = await edits(
               [cap],
               [
+                ('kone', '50'),
                 ('kmida', '50'),
                 ('kmida', '50'),
                 // On the shared state, which holds `kmida` too.
@@ -4525,10 +4529,18 @@ void uPrint() {
       List<String> flags = const ['--keep-module-min-sources=1'],
       List<String> coldFlags = const [],
       int Function() shards = _shards,
+      bool afterOther = false,
     }) async {
       final _Worker worker = await _Worker.start(
         flags: ['--worker-timing', ...flags],
       );
+      if (afterOther) {
+        _write('kwarm/lib/w.dart', 'int w = 0;\n');
+        final ({int exitCode, String output}) warm = await worker.request(
+          _digestArgs('kwarm', out: 'warm'),
+        );
+        expect(warm.exitCode, 0, reason: warm.output);
+      }
       List<String> request(String out) => [
         ..._digestArgs(
           'kseq',
@@ -5134,6 +5146,7 @@ int pong(int n, [List<int>? seen]) {
               fresh,
               '--keep-edited-min-sources=1',
             ],
+            afterOther: true,
           );
           expect(dropsFirst, drops, reason: size);
         }
@@ -5156,6 +5169,7 @@ int pong(int n, [List<int>? seen]) {
               () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 2'),
             ],
             flags: ['--group-from-mb=0.004', '--group-kb=0', ...keep],
+            afterOther: true,
           );
           expect([for (final e in grouped) e.groups], groups, reason: '$keep');
         }
@@ -5433,7 +5447,7 @@ int depExtra$extra() => 2;
               'module-fresh',
               'module-kept',
               'module-fresh',
-              'kept',
+              'fresh',
               'module-fresh',
             ],
           ),
@@ -5491,7 +5505,10 @@ int depExtra$extra() => 2;
           ];
           // The state for the old dependency goes before the new one is made.
           expect(lines[2].contains(' drop='), limit == bytes, reason: lines[2]);
-          expect(states.take(2), ['fresh', 'module-fresh'], reason: '$limit');
+          expect(states.take(2), [
+            'module-fresh',
+            'module-kept',
+          ], reason: '$limit');
           expect(states.skip(2), after, reason: '$limit');
         }
       });
@@ -5692,6 +5709,11 @@ int pong(int n) => n > 0 ? ping(n - 1) : 2;
             'compile', () async {
           final _Worker worker = await _Worker.start(
             flags: ['--worker-timing', ...flags, fresh, keepEdited],
+          );
+          _write('kwarm/lib/w.dart', 'int w = 0;\n');
+          expect(
+            (await worker.request(_digestArgs('kwarm', out: 'warm'))).exitCode,
+            0,
           );
           final List<String> args = _digestArgs('kseq', out: 'kept');
           expect((await worker.request(args)).exitCode, 0);
@@ -6492,8 +6514,8 @@ int own() {
         ]) {
           test('$what, compiled on what the front end has', () async {
             expect(await compare([own, own, edit, own]), [
-              'fresh',
               fresh,
+              kept,
               kept,
               fresh,
               kept,
@@ -6525,7 +6547,7 @@ int own() {
                 ],
                 also: ['--free-old-state-from-mb=${from / (1 << 20)}'],
               ),
-              ['fresh', fresh, kept, fresh, kept, fresh],
+              [fresh, kept, kept, fresh, kept, fresh],
               reason: '$from',
             );
             expect(
@@ -6551,7 +6573,7 @@ int own() {
               () => deps.remove('kother'),
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
         });
 
@@ -6587,7 +6609,7 @@ int own() {
               },
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
         });
 
@@ -6615,7 +6637,7 @@ int own() {
               () => change('kother/lib/kother.dart', 'int other', 'num other'),
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept],
           );
           expect(_text('kept/kseq.excluded'), contains('m_p.dart'));
         });
@@ -6640,7 +6662,7 @@ int own() {
               },
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
           expect(_text('kept/kseq.excluded'), contains('lacks.dart'));
         });
@@ -6655,7 +6677,7 @@ int own() {
               own,
               own,
             ]),
-            ['fresh', fresh, kept, fresh, 'kept', fresh, kept],
+            [fresh, kept, kept, fresh, 'fresh', fresh, kept],
           );
         });
 
@@ -6672,7 +6694,7 @@ int own() {
               own,
               own,
             ]),
-            ['fresh', fresh, kept, fresh, 'kept', 'kept', fresh, kept],
+            [fresh, kept, kept, fresh, 'fresh', 'kept', fresh, kept],
           );
         });
 
@@ -6685,7 +6707,7 @@ int own() {
               () => options = const [],
               own,
             ]),
-            ['fresh', fresh, kept, 'fresh', 'kept', fresh],
+            [fresh, kept, kept, 'fresh', 'fresh', fresh],
           );
         });
 
@@ -6717,7 +6739,7 @@ int own() {
                 '--group-kb=0',
               ],
             ),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
           // The large one starts from nothing.
           expect(facts('loaded')[3], '1');
@@ -6731,7 +6753,7 @@ int own() {
             () => change(kdep, 'depConst = 1', 'depConst = 2'),
             own,
           ]);
-          expect(facts('modules'), hasLength(4));
+          expect(facts('modules'), hasLength(5));
           expect(facts('modules').toSet(), hasLength(1));
         });
 
@@ -6746,7 +6768,7 @@ int own() {
               ],
               also: ['--dep-edit-seed'],
             ),
-            ['fresh', fresh, kept, 'kept', fresh],
+            [fresh, kept, kept, 'fresh', fresh],
           );
         });
 
@@ -7578,7 +7600,7 @@ int where() => api() + nowhere;
               '--keep-edited-min-sources=1',
             ],
           );
-          expect(states, ['fresh 2', '$fresh 2', '$kept 1', '$kept 1']);
+          expect(states, ['$fresh 2', '$kept 1', '$kept 1', '$kept 1']);
         });
 
         for (final (String what, void Function() edit, int passes) in [
@@ -7942,11 +7964,11 @@ base class User with Sized {}
       expect(await worker.close(), 0);
       expect(await off.close(), 0);
       expect(states(worker), [
-        'fresh',
         'module-fresh',
         'module-kept',
+        'module-kept',
         'fresh',
-        'kept',
+        'fresh',
         'module-fresh',
         'module-kept',
       ]);
@@ -7988,9 +8010,9 @@ base class User with Sized {}
       }
       expect(await worker.close(), 0);
       expect(states(worker), [
-        'fresh',
-        'kept',
         'module-fresh',
+        'fresh',
+        'module-kept',
         'module-fresh',
         'module-kept',
         'module-kept',

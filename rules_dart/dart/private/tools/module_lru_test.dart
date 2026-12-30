@@ -203,5 +203,74 @@ void main() {
       expect(kept.put('u3', 'u3', 100 * mb, unedited: true), ['u3']);
       expect(kept.keys, ['a', 'c']);
     });
+
+    test('from its first request when it arrives alone (fake clock)', () {
+      var now = DateTime.utc(2026);
+      final edits = ModuleEdits(clock: () => now);
+      final kept = ModuleLru<String>(300 * mb);
+      bool ask(String id, {String key = 'k', Duration take = Duration.zero}) {
+        edits.beginRequest();
+        final bool worth = edits.request(id, key, 100 * mb, kept, []);
+        if (worth) {
+          kept.put(id, id, 100 * mb);
+          edits.setCost(id, 100 * mb);
+        }
+        now = now.add(take);
+        edits.endRequest();
+        return worth;
+      }
+
+      // First request of the worker process arrives alone.
+      expect(ask('a', take: const Duration(seconds: 5)), isTrue);
+      expect(edits.keptAlone, isTrue);
+      // Immediate next request (even after a long compile) is not alone.
+      now = now.add(const Duration(milliseconds: 50));
+      expect(ask('b'), isFalse);
+      expect(edits.keptAlone, isFalse);
+      // Idle gap just below threshold is not alone.
+      now = now.add(const Duration(milliseconds: 1999));
+      expect(ask('c'), isFalse);
+      // Small request (endRequest without request) resets idle clock.
+      now = now.add(const Duration(seconds: 3));
+      edits.beginRequest();
+      edits.endRequest();
+      now = now.add(const Duration(milliseconds: 100));
+      expect(ask('d'), isFalse);
+      // Idle gap at threshold: first request of a new module is kept.
+      now = now.add(const Duration(seconds: 2));
+      expect(ask('e'), isTrue);
+      expect(edits.keptAlone, isTrue);
+      expect(kept.keys, ['a', 'e']);
+      // A module already seen with a different key is not kept when alone.
+      now = now.add(const Duration(seconds: 3));
+      expect(ask('b', key: 'other'), isFalse);
+      expect(edits.keptAlone, isFalse);
+    });
+
+    test('an alone first request does not evict edited modules', () {
+      var now = DateTime.utc(2026);
+      final edits = ModuleEdits(clock: () => now);
+      final kept = ModuleLru<String>(200 * mb, atLeast: 2);
+      bool ask(String id) {
+        edits.beginRequest();
+        final dropped = <String>[];
+        final bool worth = edits.request(id, 'k', 100 * mb, kept, dropped);
+        expect(dropped, isEmpty);
+        if (worth) {
+          kept.put(id, id, 100 * mb);
+          edits.setCost(id, 100 * mb);
+        }
+        edits.endRequest();
+        return worth;
+      }
+
+      expect(ask('a'), isTrue);
+      now = now.add(const Duration(seconds: 3));
+      expect(ask('b'), isTrue);
+      // Budget full with two edited modules: alone request `c` waits.
+      now = now.add(const Duration(seconds: 3));
+      expect(ask('c'), isFalse);
+      expect(kept.keys, ['a', 'b']);
+    });
   });
 }

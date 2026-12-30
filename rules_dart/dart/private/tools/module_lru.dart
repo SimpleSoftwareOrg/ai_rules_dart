@@ -100,12 +100,32 @@ class ModuleLru<V> {
 ///
 /// A state of a module's own costs memory, and more time than a compile on the
 /// shared state, so it pays only when the module's next request finds it. A
-/// clean build asks for each module once, and an edit of a dependency changes
-/// the key of every module above it: neither is worth a state, but for a module
-/// that was being edited itself.
+/// clean build asks for each module once, one after the other, and an edit of a
+/// dependency changes the key of every module above it: neither is worth a
+/// state, but for a module that was being edited itself. A module's first
+/// request that arrives alone (the first request of this worker, or after
+/// [defaultAloneAfter] idle) is taken for an edit, so edit 2 already finds a
+/// state of its own.
 class ModuleEdits {
+  ModuleEdits({this.aloneAfter = defaultAloneAfter, DateTime Function()? clock})
+    : _clock = clock ?? _now;
+
+  /// After this long with no request in flight, the next request came alone.
+  static const defaultAloneAfter = Duration(seconds: 2);
+
   /// The requests remembered, the oldest forgotten first.
   static const _maxModules = 4096;
+
+  // Only decides whether a worker keeps state, never written to an output.
+  // ignore: no_wall_clock_in_actions
+  static DateTime _now() => DateTime.now();
+
+  /// How long without a request in flight before the next request came alone.
+  final Duration aloneAfter;
+  final DateTime Function() _clock;
+  DateTime? _lastEnd;
+  bool _alone = false;
+  bool _keptAlone = false;
 
   final LinkedHashMap<String, ({String key, int at, int bytes})> _last =
       LinkedHashMap();
@@ -115,18 +135,36 @@ class ModuleEdits {
   final Set<String> _edited = {};
   int _requests = 0;
 
+  /// Whether the last [request] was kept because it arrived alone.
+  bool get keptAlone => _keptAlone;
+
+  /// Notes that a worker request begins, recording whether it arrived alone
+  /// (the first request of this worker, or after at least [aloneAfter] idle).
+  void beginRequest() {
+    final DateTime? lastEnd = _lastEnd;
+    _alone = lastEnd == null || _clock().difference(lastEnd) >= aloneAfter;
+  }
+
+  /// Notes that a worker request ended.
+  void endRequest() {
+    _lastEnd = _clock();
+    _alone = false;
+  }
+
   /// Notes a request for the module [id], which depends on [key] and its own
   /// sources, and returns whether a state of its own is worth keeping in
   /// [kept]; the modules that have to go for it are [ModuleLru.remove]d and
   /// added to [dropped].
   ///
   /// It is when the module's request before had the same key, so nothing but
-  /// its own sources changed since, and when there is room for what it costs:
-  /// what it cost last ([setCost]), or else [estimate]; [ModuleLru.atLeast]
-  /// modules always have room, unless [evicted]. Room is made only from
-  /// modules nobody asked for since that request. Else, edits that take turns
-  /// between more modules than fit would each drop the state the next one
-  /// needs, and every compile would start over.
+  /// its own sources changed since, or when this is its first request and it
+  /// arrived [alone] (defaulting to what [beginRequest] recorded), and when
+  /// there is room for what it costs: what it cost last ([setCost]), or else
+  /// [estimate]; [ModuleLru.atLeast] modules always have room, unless
+  /// [evicted]. Room is made only from modules nobody asked for since that
+  /// request, so an alone first request never evicts an edited module. Else,
+  /// edits that take turns between more modules than fit would each drop the
+  /// state the next one needs, and every compile would start over.
   ///
   /// Where [keepAtNewKey] says so, a module kept because it was being edited is
   /// also worth keeping when its key changes, once: somebody is likely to go on
@@ -138,7 +176,9 @@ class ModuleEdits {
     ModuleLru<Object?> kept,
     List<String> dropped, {
     bool Function()? keepAtNewKey,
+    bool? alone,
   }) {
+    _keptAlone = false;
     final ({int at, int bytes, String key})? before = _last.remove(id);
     final int bytes = before?.bytes ?? 0;
     _last[id] = (key: key, at: ++_requests, bytes: bytes);
@@ -148,7 +188,8 @@ class ModuleEdits {
       _evicted.remove(oldest);
       _edited.remove(oldest);
     }
-    if (before == null || before.key != key) {
+    final bool firstAlone = before == null && (alone ?? _alone);
+    if (!firstAlone && (before == null || before.key != key)) {
       return _edited.remove(id) &&
           kept.contains(id) &&
           (keepAtNewKey?.call() ?? false);
@@ -161,12 +202,13 @@ class ModuleEdits {
     final cost = bytes > 0 ? bytes : estimate;
     final goes = <String>[];
     int room = kept.budgetBytes - kept.totalBytes;
+    final int since = before?.at ?? 0;
     for (final String other in kept.evictionOrder) {
       if (!evicted &&
           (room >= cost || kept.length - goes.length < kept.atLeast)) {
         break;
       }
-      if (!kept.isUnedited(other) && (_last[other]?.at ?? 0) > before.at) {
+      if (!kept.isUnedited(other) && (_last[other]?.at ?? 0) > since) {
         return false;
       }
       goes.add(other);
@@ -176,6 +218,7 @@ class ModuleEdits {
     dropped.addAll(goes);
     _evicted.remove(id);
     _edited.add(id);
+    _keptAlone = firstAlone;
     return true;
   }
 
