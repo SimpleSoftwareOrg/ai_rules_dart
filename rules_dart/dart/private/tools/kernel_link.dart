@@ -1377,7 +1377,12 @@ _Module? _moduleOf(_Kernel kernel, {required bool flutter}) {
   );
   if (match == null) return null;
   final repo = match[3] == null ? '' : '@@${match[3]}';
-  final String package = match[4] ?? '';
+  String package = match[4] ?? '';
+  if (package == '_test_vm') {
+    package = '';
+  } else if (package.endsWith('/_test_vm')) {
+    package = package.substring(0, package.length - '/_test_vm'.length);
+  }
   final Match? variant = flutter ? _flutterVariant.firstMatch(match[5]!) : null;
   final String name = match[5]!.substring(0, variant?.start);
   // The name of a target can end like a variant.
@@ -1440,8 +1445,9 @@ class _KernelComparison {
     return left.offset == null && taken.offset == null ? false : null;
   }
 
-  /// Whether [left] and [taken] have the same length and bytes, reading each
-  /// bundle once at most.
+  /// Whether [left] and [taken] have the same length and bytes, keeping the
+  /// last left and taken bundle read so consecutive kernels in one bundle do
+  /// not read it again.
   bool sameBytes(_Kernel left, _Kernel taken) {
     if (_lengthOf(left) != _lengthOf(taken)) return false;
     final ({String path, Uint8List bytes}) a = _lastLeft?.path == left.path

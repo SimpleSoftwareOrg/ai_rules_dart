@@ -214,7 +214,12 @@ ModuleLocation? moduleLocationOf(
   final Match? match = _modulePath.firstMatch(_posix(dir));
   if (match == null) return null;
   final repo = match[3] == null ? '' : '@@${match[3]}';
-  final String package = match[4] ?? '';
+  String package = match[4] ?? '';
+  if (package == '_test_vm') {
+    package = '';
+  } else if (package.endsWith('/_test_vm')) {
+    package = package.substring(0, package.length - '/_test_vm'.length);
+  }
   final String rawName = match[5]!;
   final Match? variant = flutter
       ? (entry ? _flutterEntryVariant : _flutterVariant).firstMatch(rawName)
