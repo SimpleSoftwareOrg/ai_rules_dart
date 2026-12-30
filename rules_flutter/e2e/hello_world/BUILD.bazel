@@ -10,6 +10,7 @@ load(
     "IOS_DEFAULT_LAUNCH_STORYBOARD",
     "IOS_MINIMUM_OS_VERSION",
     "flutter_ios_app",
+    "flutter_ios_device_debug_app",
     "flutter_ios_engine",
     "flutter_ios_framework_gen",
     "flutter_ios_info_plist_gen",
@@ -241,6 +242,12 @@ ios_application(
         ":hello_world_ios_native_frameworks",
         ":hello_world_ios_runner_lib",
     ],
+)
+
+# The same app for `flutter_dev` on an iPhone, always in debug mode. `manual` by default, too, as it needs the profile.
+flutter_ios_device_debug_app(
+    name = "hello_world_iphone",
+    app = ":hello_world_ios_device",
 )
 
 # -- Android app ---------------------------------------------------------------

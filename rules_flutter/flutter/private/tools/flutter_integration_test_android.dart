@@ -8,6 +8,7 @@ import 'package:runfiles/runfiles.dart';
 
 import 'android_emulator_boot.dart';
 import 'flutter_integration_test_launcher.dart';
+import 'lib/adb_server.dart';
 import 'test_support.dart';
 
 export 'flutter_integration_test_launcher.dart'
@@ -265,15 +266,10 @@ List<String> buildAndroidEmulatorArguments({
 );
 
 /// Allocates a free `(consolePort, adbPort)` pair in `adb`'s local transport
-/// discovery range (`5554..5680`) and an ephemeral `adbServerPort`.
+/// discovery range (`5554..5680`) and an `adbServerPort` of its own.
 Future<({int adbServerPort, int consolePort, int adbPort})>
 allocateAndroidEmulatorPorts() async {
-  final ServerSocket adbServerSocket = await ServerSocket.bind(
-    InternetAddress.loopbackIPv4,
-    0,
-  );
-  final int adbServerPort = adbServerSocket.port;
-  await adbServerSocket.close();
+  final int adbServerPort = await freeAdbServerPort();
 
   const minConsolePort = 5554;
   const maxPairs = 64;

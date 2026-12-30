@@ -56,6 +56,109 @@ one file each. They come to this page with their release.
 
 ## Breaking changes
 
+### 1.16.0: Android: hidden files in the asset folders stay out of the app (rules_flutter)
+
+**Who is affected:**
+
+- an Android app that has one of the files below in an Android asset folder: `android/app/src/main/assets`, that of a
+  library, or an AAR that Gradle takes from a repository;
+- a native app that takes a Flutter module's AAR from a repository, if the module's `pubspec.yaml` lists such a file,
+  for example `.env`: for the native app the module's assets are assets of an AAR;
+- an app that sets `ignoreAssetsPattern` in its Gradle file.
+
+A Flutter app is not affected in what its own `pubspec.yaml` lists: a `.env` there stays in the app. Nor is an AAR
+that `aars` of `flutter_android_app` names: all its assets stay in, though Gradle would filter them.
+
+**Before / after:** the APK and the app bundle held every file of these folders. Now they leave out what Gradle leaves
+out:
+
+- files and folders whose name starts with a dot: `.env`, `.gitkeep`, `.DS_Store`, `.well-known/`;
+- folders whose name starts with `_`: `_drafts/`;
+- `*~`, `*.scc`, `CVS`, `thumbs.db` and `picasa.ini`.
+
+So a file like `.env` in such a folder **was in the apps built before**. If it holds a secret, take the secret as known
+to others and replace it.
+
+**What to do:** nothing, if you want the app that Gradle makes. If the app reads one of these files, name the patterns
+yourself in the app's Gradle file, for example `android/app/build.gradle.kts`. Your list replaces the whole list
+above. This one keeps `.env` and `_drafts/`:
+
+```kotlin
+android {
+    androidResources {
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
+}
+```
+
+Then pin again (`bazel run //:android_pin`). Also pin again if your Gradle file has such a list already. A file of a
+library also has to pass the patterns of the library's own Gradle file.
+
+### 1.16.0: Android: `noCompress` covers every file whose name ends in the entry (rules_flutter)
+
+**Who is affected:** an Android app whose Gradle file sets `androidResources.noCompress` (`aaptOptions` in old
+files), if it has an asset whose name ends in an entry without a dot before it, or if it adds entries for one
+variant in `androidComponents`.
+
+**Before / after:** what `noCompress += "model"` does to an asset in the APK. Now it is what Gradle does:
+
+| Asset | Before | Now |
+|---|---|---|
+| `x.model` | stored | stored |
+| `x.supermodel`, `mymodel` | compressed | stored |
+| an asset for which only `androidComponents { onVariants { ... } }` has an entry | compressed | stored, after a new pin |
+
+The plain ending counted for resources in `res/raw` already. A stored file takes its full size, so the APK can become
+larger. A pin written again can name more entries than before.
+
+**What to do:** nothing, if you want the APK that Gradle makes. Pin again (`bazel run //:android_pin`) when a variant
+has entries of its own. To keep `x.supermodel` compressed, write the entry with its dot: `noCompress += ".model"`.
+
+### 1.16.0: `flutter_ios_simulator_debug_app` compiles Dart without `ios_multi_cpus` (rules_flutter)
+
+**Who is affected:** apps of `flutter_ios_simulator_debug_app` over a Dart library whose `srcs`, `deps` or other
+attributes are a `select()` on `ios_multi_cpus`.
+
+**Before / after:** the rule sets `ios_multi_cpus` to `sim_arm64`, and the library took that branch. It now takes the
+branch of a plain `bazel test`, so that the app and the tests share their modules, and the first build of the app prints
+a warning that names the library. With `--ios_multi_cpus=sim_arm64` on the command line nothing changes. Native code,
+plugins and assets are built for the simulator as before.
+
+**What to do:** if the app needs the `sim_arm64` branch, put
+`common --@rules_flutter//flutter:share_platform_modules=false` into `.bazelrc`.
+
+### 1.16.0: `flutter_test` tracks widget creation, as stock `flutter test` does (rules_flutter)
+
+**Who is affected:** every `flutter_test` that does not set `track_widget_creation`. Two kinds of tests can fail:
+
+- a test that expects two equal `const` widgets, written at different places, to be `identical`;
+- a test that compares the text of a widget error: it now names the file and line where the widget was created.
+
+**Before / after:** such a test compiled modules of its own, without tracking. It now shares them with a debug
+`flutter_application`, so tests and a debug app on one machine, or with one cache, compile each module once instead of
+twice. Where only tests are built there is nothing to share and nothing to gain, and starting Bazel again may cost a
+little more. The `package:flutter` that comes compiled in advance tracks too.
+
+**What to do:** nothing, if your tests pass. If one of them fails for a reason above, change what it expects, or set
+`track_widget_creation = False` on it. For all tests at once, in `.bazelrc`, for all of 1.x:
+
+```
+common --no@rules_flutter//flutter:test_track_widget_creation
+```
+
+- With this line `package:flutter` still comes compiled in advance, in a second download that nobody else makes. Before
+  you build offline, fetch or vendor with the line in `.bazelrc`.
+- Without it, a test with `track_widget_creation = False` takes no `package:flutter` compiled in advance: it is compiled
+  once on each machine or cache. So do debug apps with the line.
+
+Take `-c dbg` out of all commands and out of `.bazelrc`, and `-c opt` out of those that run tests: with either, Bazel
+configures the dependencies of a test twice. With `--experimental_output_paths=strip` as well, each test also links its
+whole program instead of the shared test part. The results are right; it only costs time and disk.
+
+With either `-c`, a coverage report names a generated source below the folder of a build without `-c`, for example
+`bazel-out/k8-fastbuild/bin`. Where a test that tracks and one that does not reach the same library, the combined report
+lists each generated source of that library twice, once for each folder.
+
 ### 1.14.0: On Windows a build hook that downloads fails unless `hook_network` lists its package (rules_dart)
 
 **Who is affected:** workspaces that build on Windows with a pub package whose build hook downloads (such as

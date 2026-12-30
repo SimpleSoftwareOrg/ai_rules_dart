@@ -53,7 +53,9 @@ The files the pin records (`inputs`, each with its sha256; paths relative to the
   app's folder, and the list of those files (`input_dirs`, so that a file added there makes the pin stale);
   both leave out hidden files and folders (`.gradle/`, `.idea/`, `.kotlin/`) and folders named `build`,
   `bin` or `out` at any depth, which Gradle and IDEs write and a checkout does not have;
-- each script that a settings or build file applies (`apply from:`), as Gradle reports it.
+- each script that a settings or build file applies (`apply from:`), as Gradle reports it;
+- each `.jar` and `.aar` that a project takes as a file, and the list of the `.jar` and `.aar` files of
+  each folder it takes them from with `fileTree` (`jar_dirs`; [Local .jar and .aar files](#local-jar-and-aar-files)).
 
 The same files of the build that lie in the Bazel workspace but above the app's folder (a shared
 `buildSrc` or included build, a script or version catalog of the repository) are recorded by their path
@@ -374,6 +376,9 @@ fails whenever any of these tracked inputs differ from what the pin recorded:
   `android/buildSrc/` and local `includeBuild` directories inside the app folder,
   skipping `.gradle/`, `.idea/`, `.kotlin/`, `build/`, `bin/`, and `out/`.
 - **Applied scripts:** every local Gradle script applied with `apply from:`.
+- **Local `.jar` and `.aar` files:** every file taken with `files(...)` or
+  `fileTree(...)`, and the listing of the `.jar` and `.aar` files of each
+  `fileTree` folder (`jar_dirs`, `workspace_jar_dirs`).
 - **Shared workspace build logic:** any of the build-logic files, `buildSrc/` /
   included builds, catalogs, or applied scripts above located above the app
   folder inside the Bazel workspace (`workspace_inputs` and
@@ -582,7 +587,29 @@ from a folder name on any other server, so look at the addresses in `repositorie
 before you check it in.
 
 The pin also fails on an artifact from an Ivy repository (`ivy { layout("maven") }` works) or from a
-`flatDir` repository, and names the repository: Bazel fetches only from the Maven layout.
+`flatDir` repository that Bazel has to fetch, and names the repository: Bazel fetches only from the
+Maven layout. Replace `flatDir` with [the files themselves](#local-jar-and-aar-files).
+
+## Local .jar and .aar files
+
+`implementation(files("libs/scanner.aar"))` and `implementation(fileTree("libs"))` work as in Gradle, in
+the app, in its library modules and in plugins, and nothing has to be set. The pin records each file with
+its path, its sha256 and what it holds, and the build treats it like an artifact of a Maven repository:
+classes, resources, manifest, assets, native libraries and shrinker rules. The files stay where they are,
+checked in.
+
+A changed file needs a new pin, since Gradle has to read it again: until then the build stops and names
+the file. The same happens when a `.jar` or `.aar` is added to or removed from a folder that `fileTree`
+names, at any depth and also when its pattern does not take that file. Hidden folders and folders named
+`build`, which Gradle writes, are not watched for new files; the pin warns when a `fileTree` takes a
+library from one. A file that Git LFS did not fetch is reported as such, at the
+pin and in the build.
+
+Not built, and said by name when the app is built: a file that a Gradle task makes (check the file in, or
+for a `.jar` list the project in `gradle_fallback`), a file outside the Bazel workspace, and a file that is neither a
+`.jar` nor an `.aar`. The last comes from a `fileTree("libs")` without a pattern beside a `README`; the
+error has the line with the pattern to write. An artifact of a `flatDir` repository (`implementation(":scanner@aar")`) that Bazel has to fetch fails the pin:
+write `implementation(files("libs/scanner.aar"))` instead.
 
 ## Variants and flavors
 
@@ -1100,7 +1127,7 @@ dependency between their tasks when it builds them). Generating the targets
 fails, naming the project and the feature, on: data binding, view binding, Compose, RenderScript, ML
 model binding, prefab; AIDL and shader sources; Java resource directories; a Kotlin compiler plugin
 other than kapt, KSP, serialization and parcelize; a Kotlin compiler plugin option the rules do not know; a Kotlin compiler argument the rules do not know; annotation processor
-arguments in a Kotlin project; file dependencies (`libs/*.jar`); a shrinker rules file outside the
+arguments in a Kotlin project; a file dependency that a Gradle task makes, that lies outside the workspace or that is neither a `.jar` nor an `.aar` (see [Local .jar and .aar files](#local-jar-and-aar-files)); a shrinker rules file outside the
 app; resource shrinking with `android.r8.optimizedResourceShrinking=false`; `minifyEnabled` on a
 debuggable build type (AGP runs R8 in its debug mode there; here R8 runs for a build type that is
 not debuggable, and a debuggable build is packaged from per-project dex files); and native code built by
@@ -1127,7 +1154,10 @@ A plugin project the model cannot express can be built by Gradle itself, as one 
 `flutter_android_pin(gradle_fallback = [":the_plugin"])`, then pin again. The build prints which
 projects take this path. That one action is not hermetic: it runs the app's Gradle wrapper where the
 app's Android project is, offline, with the JDK, Android SDK, Gradle home and pub cache of the machine
-(pass them with `--action_env`), and needs `flutter pub get` done. It runs again when the project's
+(pass them with `--action_env`), and needs `flutter pub get` done. Because it builds the library's AAR
+(`bundle<Variant>Aar`), run `./gradlew :the_plugin:bundle<Variant>Aar` once online if the offline
+build reports a missing cached `com.android.tools.lint:lint-gradle` artifact (an app build such as
+`:app:assembleDebug` does not fetch it). It runs again when the project's
 sources, the app's Gradle files or the pin change. Since the machine's toolchain decides its result
 too, the result is never stored in a disk or remote cache (`no-cache`), where another machine or a
 later JDK could be served it. What the project's AAR holds is packaged as AGP would: `libs/*.jar` are

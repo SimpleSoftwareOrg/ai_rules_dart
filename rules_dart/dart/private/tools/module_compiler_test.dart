@@ -1810,6 +1810,7 @@ int first((int, int) pair) {
           '--keep-edited-min-sources=1',
           '--evict-others-above-mb=100',
           '--max-rss-mb=200',
+          '--alone-after-ms-for-test=600000',
         ];
 
         /// The timing line of each of [requests] to one worker: for the module
@@ -2021,9 +2022,79 @@ int first((int, int) pair) {
             [cap],
             [('kone', '50'), for (var i = 0; i < 4; i++) ('kone', '250')],
           );
-          expect(lines.map(state).skip(2), everyElement('module-kept'));
-          // The shared state goes after the first edit, and nothing after it.
-          expect(lines.map(dropped), [false, true, false, false, false]);
+          expect(lines.map(state), [
+            'module-fresh',
+            ...List.filled(4, 'module-kept'),
+          ]);
+          // Request 0 started on a module state, so no shared state exists.
+          expect(lines.map(dropped), everyElement(isFalse));
+        });
+
+        test('an alone module is unconfirmed until edited again, and goes '
+            'first at every limit', () async {
+          final List<String> lines = await edits(
+            [cap],
+            [
+              ('kone', '50'),
+              // Over soft limit: unconfirmed `kone` goes without protection.
+              ('ktwo', '150'),
+              ('kone', '50'),
+            ],
+          );
+          expect(lines[0], contains('state=module-fresh'));
+          expect(lines[0], contains('reason=module-alone:'));
+          expect(lines[1], contains('dropped=others'));
+          expect(lines[1], isNot(contains('trim=')));
+          expect(lines[2], contains('state=module-fresh'));
+        });
+
+        test('a worker holds at most one unconfirmed alone module, and drops '
+            'it in use over the hard limit', () async {
+          final List<String> lines = await edits(
+            [cap, '--alone-after-ms-for-test=0'],
+            [
+              ('kone', '50'),
+              ('ktwo', '50'),
+              ('kone', '50'),
+              // Confirm `kone`; unconfirmed `kthree` hits the hard limit.
+              ('kone', '50'),
+              ('kthree', '250'),
+              ('kone', '50'),
+              ('kthree', '50'),
+            ],
+          );
+          expect(lines[0], contains('modules=1/'));
+          expect(lines[1], contains('modules=1/'));
+          expect(lines[2], contains('modules=2/'));
+          expect(lines[3], contains('state=module-kept'));
+          expect(lines[4], contains('state=module-fresh'));
+          expect(lines[4], contains('dropped=others'));
+          expect(lines[5], contains('state=module-kept'));
+          expect(lines[6], contains('state=module-fresh'));
+        });
+
+        test('a small module resets the idle clock and does not make the next '
+            'request alone', () async {
+          _write('ksmall/lib/s.dart', 'int s() => 0;\n');
+          _write('kbig/lib/a.dart', 'int a() => 1;\n');
+          _write('kbig/lib/b.dart', 'int b() => 2;\n');
+          final _Worker worker = await _Worker.start(
+            flags: const [
+              '--worker-timing',
+              '--keep-module-min-sources=0',
+              '--keep-edited-min-sources=2',
+              '--alone-after-ms-for-test=600000',
+            ],
+          );
+          expect((await worker.request(_moduleArgs('ksmall'))).exitCode, 0);
+          expect((await worker.request(_moduleArgs('kbig'))).exitCode, 0);
+          expect((await worker.request(_moduleArgs('kbig'))).exitCode, 0);
+          expect(await worker.close(), 0);
+          final List<String> lines = const LineSplitter().convert(worker.log);
+          expect(lines, hasLength(3));
+          expect(state(lines[0]), 'fresh');
+          expect(state(lines[1]), 'kept');
+          expect(state(lines[2]), 'module-fresh');
         });
 
         test('stay after a request for another module', () async {
@@ -2441,6 +2512,7 @@ int first((int, int) pair) {
             final List<String> lines = await edits(
               [cap],
               [
+                ('kone', '50'),
                 ('kmida', '50'),
                 ('kmida', '50'),
                 // On the shared state, which holds `kmida` too.
@@ -4525,10 +4597,22 @@ void uPrint() {
       List<String> flags = const ['--keep-module-min-sources=1'],
       List<String> coldFlags = const [],
       int Function() shards = _shards,
+      bool afterOther = false,
     }) async {
       final _Worker worker = await _Worker.start(
-        flags: ['--worker-timing', ...flags],
+        flags: [
+          '--worker-timing',
+          if (afterOther) '--alone-after-ms-for-test=600000',
+          ...flags,
+        ],
       );
+      if (afterOther) {
+        _write('kwarm/lib/w.dart', 'int w = 0;\n');
+        final ({int exitCode, String output}) warm = await worker.request(
+          _digestArgs('kwarm', out: 'warm'),
+        );
+        expect(warm.exitCode, 0, reason: warm.output);
+      }
       List<String> request(String out) => [
         ..._digestArgs(
           'kseq',
@@ -5134,6 +5218,7 @@ int pong(int n, [List<int>? seen]) {
               fresh,
               '--keep-edited-min-sources=1',
             ],
+            afterOther: true,
           );
           expect(dropsFirst, drops, reason: size);
         }
@@ -5156,6 +5241,7 @@ int pong(int n, [List<int>? seen]) {
               () => _edit('kseq/lib/base.dart', 'size * 3', 'size * 2'),
             ],
             flags: ['--group-from-mb=0.004', '--group-kb=0', ...keep],
+            afterOther: true,
           );
           expect([for (final e in grouped) e.groups], groups, reason: '$keep');
         }
@@ -5433,7 +5519,7 @@ int depExtra$extra() => 2;
               'module-fresh',
               'module-kept',
               'module-fresh',
-              'kept',
+              'fresh',
               'module-fresh',
             ],
           ),
@@ -5491,7 +5577,10 @@ int depExtra$extra() => 2;
           ];
           // The state for the old dependency goes before the new one is made.
           expect(lines[2].contains(' drop='), limit == bytes, reason: lines[2]);
-          expect(states.take(2), ['fresh', 'module-fresh'], reason: '$limit');
+          expect(states.take(2), [
+            'module-fresh',
+            'module-kept',
+          ], reason: '$limit');
           expect(states.skip(2), after, reason: '$limit');
         }
       });
@@ -5691,7 +5780,18 @@ int pong(int n) => n > 0 ? ping(n - 1) : 2;
         test('without the flag nothing is kept from the first '
             'compile', () async {
           final _Worker worker = await _Worker.start(
-            flags: ['--worker-timing', ...flags, fresh, keepEdited],
+            flags: [
+              '--worker-timing',
+              ...flags,
+              fresh,
+              keepEdited,
+              '--alone-after-ms-for-test=600000',
+            ],
+          );
+          _write('kwarm/lib/w.dart', 'int w = 0;\n');
+          expect(
+            (await worker.request(_digestArgs('kwarm', out: 'warm'))).exitCode,
+            0,
           );
           final List<String> args = _digestArgs('kseq', out: 'kept');
           expect((await worker.request(args)).exitCode, 0);
@@ -6492,8 +6592,8 @@ int own() {
         ]) {
           test('$what, compiled on what the front end has', () async {
             expect(await compare([own, own, edit, own]), [
-              'fresh',
               fresh,
+              kept,
               kept,
               fresh,
               kept,
@@ -6525,7 +6625,7 @@ int own() {
                 ],
                 also: ['--free-old-state-from-mb=${from / (1 << 20)}'],
               ),
-              ['fresh', fresh, kept, fresh, kept, fresh],
+              [fresh, kept, kept, fresh, kept, fresh],
               reason: '$from',
             );
             expect(
@@ -6551,7 +6651,7 @@ int own() {
               () => deps.remove('kother'),
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
         });
 
@@ -6587,7 +6687,7 @@ int own() {
               },
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
         });
 
@@ -6615,7 +6715,7 @@ int own() {
               () => change('kother/lib/kother.dart', 'int other', 'num other'),
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept],
           );
           expect(_text('kept/kseq.excluded'), contains('m_p.dart'));
         });
@@ -6640,7 +6740,7 @@ int own() {
               },
               own,
             ]),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
           expect(_text('kept/kseq.excluded'), contains('lacks.dart'));
         });
@@ -6655,7 +6755,7 @@ int own() {
               own,
               own,
             ]),
-            ['fresh', fresh, kept, fresh, 'kept', fresh, kept],
+            [fresh, kept, kept, fresh, 'fresh', fresh, kept],
           );
         });
 
@@ -6672,7 +6772,7 @@ int own() {
               own,
               own,
             ]),
-            ['fresh', fresh, kept, fresh, 'kept', 'kept', fresh, kept],
+            [fresh, kept, kept, fresh, 'fresh', 'kept', fresh, kept],
           );
         });
 
@@ -6685,7 +6785,7 @@ int own() {
               () => options = const [],
               own,
             ]),
-            ['fresh', fresh, kept, 'fresh', 'kept', fresh],
+            [fresh, kept, kept, 'fresh', 'fresh', fresh],
           );
         });
 
@@ -6717,7 +6817,7 @@ int own() {
                 '--group-kb=0',
               ],
             ),
-            ['fresh', fresh, kept, fresh, kept, fresh, kept],
+            [fresh, kept, kept, fresh, kept, fresh, kept],
           );
           // The large one starts from nothing.
           expect(facts('loaded')[3], '1');
@@ -6731,7 +6831,7 @@ int own() {
             () => change(kdep, 'depConst = 1', 'depConst = 2'),
             own,
           ]);
-          expect(facts('modules'), hasLength(4));
+          expect(facts('modules'), hasLength(5));
           expect(facts('modules').toSet(), hasLength(1));
         });
 
@@ -6746,7 +6846,7 @@ int own() {
               ],
               also: ['--dep-edit-seed'],
             ),
-            ['fresh', fresh, kept, 'kept', fresh],
+            [fresh, kept, kept, 'fresh', fresh],
           );
         });
 
@@ -7578,7 +7678,7 @@ int where() => api() + nowhere;
               '--keep-edited-min-sources=1',
             ],
           );
-          expect(states, ['fresh 2', '$fresh 2', '$kept 1', '$kept 1']);
+          expect(states, ['$fresh 2', '$kept 1', '$kept 1', '$kept 1']);
         });
 
         for (final (String what, void Function() edit, int passes) in [
@@ -7814,7 +7914,11 @@ base class User with Sized {}
 
     test('keeps no module with --keep-module-min-sources=0', () async {
       final _Worker worker = await _Worker.start(
-        flags: ['--worker-timing', '--keep-module-min-sources=0'],
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--alone-after-ms-for-test=600000',
+        ],
       );
       expect((await worker.request(big('kept'))).exitCode, 0);
       expect(await worker.close(), 0);
@@ -7914,7 +8018,11 @@ base class User with Sized {}
       final Map<String, String> files = series.sources();
       writeAll(files);
       final _Worker worker = await _Worker.start(
-        flags: ['--worker-timing', '--keep-module-min-sources=0'],
+        flags: [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--alone-after-ms-for-test=600000',
+        ],
       );
       final _Worker off = await _Worker.start(
         flags: [
@@ -7942,11 +8050,11 @@ base class User with Sized {}
       expect(await worker.close(), 0);
       expect(await off.close(), 0);
       expect(states(worker), [
-        'fresh',
         'module-fresh',
         'module-kept',
+        'module-kept',
         'fresh',
-        'kept',
+        'fresh',
         'module-fresh',
         'module-kept',
       ]);
@@ -7967,6 +8075,7 @@ base class User with Sized {}
           '--keep-edited-min-sources=1',
           '--evict-others-above-mb=100',
           '--kept-rss-cap-mb=0',
+          '--alone-after-ms-for-test=600000',
         ],
       );
       for (final (String out, String rss) in const [
@@ -7988,9 +8097,9 @@ base class User with Sized {}
       }
       expect(await worker.close(), 0);
       expect(states(worker), [
-        'fresh',
-        'kept',
         'module-fresh',
+        'fresh',
+        'module-kept',
         'module-fresh',
         'module-kept',
         'module-kept',
@@ -15179,7 +15288,13 @@ String userGreeting() => coreGreeting();
       expect(two.exitCode, isNot(0));
       expect(two.output, contains('two different builds of one library'));
       expect(two.output, contains('$out.kmod: its dependencies hold'));
+      expect(two.output, contains('  //pkg:core'));
       expect(two.output, contains('bazel-out/k8-fastbuild/bin/pkg/core'));
+      expect(two.output, contains('bazel-out/k8-dbg/bin/pkg/core'));
+      // `args` passes no `--target-label`, so no guessed cquery line is
+      // printed; `stArgs` below checks the cquery line with `--target-label`.
+      expect(two.output, isNot(contains('bazel cquery')));
+      expect(two.output, isNot(contains('Asked to load several summaries')));
 
       // The same outline in both modes: one of them.
       final olds = Directory(
@@ -15195,6 +15310,219 @@ String userGreeting() => coreGreeting();
       final ({int exitCode, String output}) same = await ask(both, both);
       expect(same.exitCode, 0, reason: same.output);
       kept.forEach((path, bytes) => File(path).writeAsBytesSync(bytes));
+
+      // A build setting transition (`-ST-<hash>`) beside the plain config:
+      // equal outlines pass, different outlines stop with the same message.
+      const stCfg = 'k8-dbg-ST-0123456789ab';
+      _write(
+        '$out.st.closure',
+        '--record\ncore|core|\n'
+            '--input-kmod\n=|bin|pkg/core.koutline\n'
+            '--input-kmod\n=-ST-0123456789ab|bin|pkg/core.koutline\n',
+      );
+      final List<String> stArgs = [
+        ..._common('$out.package_config.json', ['user']),
+        '--target-label', '//pkg:user',
+        '--closure-file', '$out.st.closure',
+        '--closure-root', 'bazel-out/k8-dbg/bin',
+        '--source', 'package:user/user.dart',
+        '--input-source', 'user/lib/user.dart',
+        '--own-source-file', 'user/lib/user.dart',
+        '--output', '$out.kmod',
+        '--output-outline', '$out.koutline',
+        '--excluded-output', '$out.excluded', //
+      ];
+      Map<String, Uint8List> stDeclared() => {
+        for (final path in [
+          'user/lib/user.dart',
+          '$out.st.closure',
+          for (final config in ['k8-dbg', stCfg])
+            for (final file in ['index.json', 'outline.dill'])
+              'bazel-out/$config/bin/pkg/core.koutline/$file',
+        ])
+          path: digest(path),
+      };
+      for (final file in ['index.json', 'outline.dill']) {
+        final target = File(
+          '${_ws.path}/bazel-out/$stCfg/bin/pkg/core.koutline/$file',
+        )..parent.createSync(recursive: true);
+        File('${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/$file')
+            .copySync(target.path);
+      }
+      final ({int exitCode, String output}) stSame = await worker.request(
+        stArgs,
+        inputs: stDeclared(),
+      );
+      expect(stSame.exitCode, 0, reason: stSame.output);
+      expect(stSame.output, isEmpty);
+
+      for (final file in ['index.json', 'outline.dill']) {
+        File(
+          '${_ws.path}/bazel-out/k8-fastbuild/bin/pkg/core.koutline/$file',
+        ).copySync('${_ws.path}/bazel-out/$stCfg/bin/pkg/core.koutline/$file');
+      }
+      final ({int exitCode, String output}) stTwo = await worker.request(
+        stArgs,
+        inputs: stDeclared(),
+      );
+      expect(stTwo.exitCode, isNot(0));
+      expect(stTwo.output, contains('two different builds of one library'));
+      expect(stTwo.output, contains('  //pkg:core'));
+      expect(stTwo.output, contains('bazel-out/k8-dbg/bin/pkg/core.koutline'));
+      expect(stTwo.output, contains('bazel-out/$stCfg/bin/pkg/core.koutline'));
+      expect(
+        stTwo.output,
+        contains(
+          'bazel cquery --noimplicit_deps '
+          '"allpaths(//pkg:user, '
+          "filter('//:?pkg.core\$', deps(//pkg:user)))\"",
+        ),
+      );
+      expect(stTwo.output, isNot(contains('Asked to load several summaries')));
+
+      // Equal `index.json` and `outline.dill` with differing excluded
+      // `sources/<key>`: must refuse, never silently pick the first build.
+      final stIndex = Map<String, Object?>.of(
+        jsonDecode(
+          File('${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/index.json')
+              .readAsStringSync(),
+        ) as Map<String, dynamic>,
+      );
+      final String excludedIndex = jsonEncode({
+        ...stIndex,
+        'excluded': ['pkg/core.dart'],
+        'reasons': {'pkg/core.dart': 'left out'},
+      });
+      for (final (String config, String src) in [
+        ('k8-dbg', 'main'),
+        (stCfg, 'alt'),
+      ]) {
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/index.json',
+          excludedIndex,
+        );
+        File(
+          '${_ws.path}/bazel-out/$config/bin/pkg/core.koutline/outline.dill',
+        ).writeAsBytesSync(
+          File(
+            '${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/outline.dill',
+          ).readAsBytesSync(),
+        );
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/sources/pkg/core.dart',
+          "const coreText = '$src';\n",
+        );
+      }
+      Map<String, Uint8List> stExtraDeclared(List<String> extra) => {
+        ...stDeclared(),
+        for (final path in extra) path: digest(path),
+      };
+      final srcFiles = [
+        'bazel-out/k8-dbg/bin/pkg/core.koutline/sources/pkg/core.dart',
+        'bazel-out/$stCfg/bin/pkg/core.koutline/sources/pkg/core.dart',
+      ];
+      final ({int exitCode, String output}) stSrcDiff = await worker.request(
+        stArgs,
+        inputs: stExtraDeclared(srcFiles),
+      );
+      expect(stSrcDiff.exitCode, isNot(0));
+      expect(stSrcDiff.output, contains('two different builds of one library'));
+      // Missing excluded source digest must also be treated as different.
+      final ({int exitCode, String output}) stSrcMissing = await worker.request(
+        stArgs,
+        inputs: stExtraDeclared([srcFiles.first]),
+      );
+      expect(stSrcMissing.exitCode, isNot(0));
+      expect(
+        stSrcMissing.output,
+        contains('two different builds of one library'),
+      );
+      // Identical excluded source passes silently.
+      _write(srcFiles.last, "const coreText = 'main';\n");
+      // Missing excluded source digest must still be treated as different even
+      // when both files on disk match (no disk fallback in worker mode).
+      final ({int exitCode, String output}) stSrcMissingEqualDisk = await worker
+          .request(stArgs, inputs: stExtraDeclared([srcFiles.first]));
+      expect(stSrcMissingEqualDisk.exitCode, isNot(0));
+      expect(
+        stSrcMissingEqualDisk.output,
+        contains('two different builds of one library'),
+      );
+      final ({int exitCode, String output}) stSrcSame = await worker.request(
+        stArgs,
+        inputs: stExtraDeclared(srcFiles),
+      );
+      expect(stSrcSame.exitCode, 0, reason: stSrcSame.output);
+      expect(stSrcSame.output, isEmpty);
+
+      // Equal outer `index.json` and `outline.dill` with differing
+      // `closure/<id>/index.json` or `closure/<id>/outline.dill`: must refuse.
+      final String closureId = sha256Of(
+        File('${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/outline.dill')
+            .readAsBytesSync(),
+      ).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+      final String closureIndex = jsonEncode({
+        ...stIndex,
+        'closure': [closureId],
+      });
+      final List<String> closureFiles = [
+        for (final config in ['k8-dbg', stCfg]) ...[
+          'bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/index.json',
+          'bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/outline.dill',
+        ],
+      ];
+      for (final (String config, String reason) in [
+        ('k8-dbg', 'reasonA'),
+        (stCfg, 'reasonB'),
+      ]) {
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/index.json',
+          closureIndex,
+        );
+        _write(
+          'bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/index.json',
+          jsonEncode({
+            'version': 2,
+            'outline': 'outline.dill',
+            'excluded': <String>[],
+            'reasons': {'x.dart': reason},
+          }),
+        );
+        File(
+          '${_ws.path}/bazel-out/$config/bin/pkg/core.koutline/closure/$closureId/outline.dill',
+        ).writeAsBytesSync(
+          File(
+            '${_ws.path}/bazel-out/k8-dbg/bin/pkg/core.koutline/outline.dill',
+          ).readAsBytesSync(),
+        );
+      }
+      final ({int exitCode, String output}) stClosureIdxDiff = await worker
+          .request(stArgs, inputs: stExtraDeclared(closureFiles));
+      expect(stClosureIdxDiff.exitCode, isNot(0));
+      expect(
+        stClosureIdxDiff.output,
+        contains('two different builds of one library'),
+      );
+      // Equal carried `index.json`, differing carried `outline.dill`.
+      File('${_ws.path}/${closureFiles[2]}').writeAsStringSync(
+        File('${_ws.path}/${closureFiles[0]}').readAsStringSync(),
+      );
+      File('${_ws.path}/${closureFiles[3]}').writeAsStringSync('other-outline');
+      final ({int exitCode, String output}) stClosureDillDiff = await worker
+          .request(stArgs, inputs: stExtraDeclared(closureFiles));
+      expect(stClosureDillDiff.exitCode, isNot(0));
+      expect(
+        stClosureDillDiff.output,
+        contains('two different builds of one library'),
+      );
+      // Equal carried `index.json` and `outline.dill` passes silently.
+      File('${_ws.path}/${closureFiles[3]}').writeAsBytesSync(
+        File('${_ws.path}/${closureFiles[1]}').readAsBytesSync(),
+      );
+      final ({int exitCode, String output}) stClosureSame = await worker
+          .request(stArgs, inputs: stExtraDeclared(closureFiles));
+      expect(stClosureSame.exitCode, 0, reason: stClosureSame.output);
+      expect(stClosureSame.output, isEmpty);
 
       // A dependency that a transition builds in another mode: no root names
       // its folder, and the request does.

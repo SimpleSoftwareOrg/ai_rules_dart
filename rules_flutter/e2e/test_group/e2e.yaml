@@ -390,6 +390,20 @@ commands:
       output_contains:
         - "//modes:app_of_two_modes: this debug app has two builds of @@//modes:greeting, and a program can hold one:"
         - "directly or through a rule that hands it on: @@//modes:app_of_two_modes."
+  - name: a test that has one library in two modes that differ only in their code says so
+    run: bazel test --test_output=errors //modes:body_test
+    expect:
+      output_contains:
+        - "WARNING: //modes:body_test uses a library in two builds that are not the same."
+        - "  //modes:body"
+    min_tests_executed: 1
+  - name: a test that has one library under a flavor setting on one path passes when equal
+    run: bazel test --test_output=errors //modes:flavor_same_test
+    expect:
+      output_not_contains:
+        - "in two builds that are not the same"
+        - "Asked to load several summaries"
+    min_tests_executed: 1
   - name: a debug app holds what each of two builds of a library without sources brings
     os: [linux]
     run: bazel build //modes:app_of_both_opt_first //modes:app_of_both_opt_last

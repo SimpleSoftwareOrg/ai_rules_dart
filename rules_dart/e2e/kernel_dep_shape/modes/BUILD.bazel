@@ -1,5 +1,26 @@
 load("@rules_dart//dart:defs.bzl", "dart_binary", "dart_test")
 load(":opt.bzl", "opt_library")
+load(":setting.bzl", "flavor_flag", "flavor_library")
+
+flavor_flag(
+    name = "flavor",
+    build_setting_default = "main",
+    visibility = ["//modes:__subpackages__"],
+)
+
+[
+    flavor_library(
+        name = name + "_alt",
+        flavor = "alt",
+        library = library,
+        visibility = ["//modes:__subpackages__"],
+    )
+    for name, library in {
+        "setting_body": "//modes/setting_body",
+        "setting_same": "//modes/setting_same",
+        "setting_two": "//modes/setting_two",
+    }.items()
+]
 
 # `print_near` compiles `//modes/other` in the mode of the build, `print_deep` reaches it below `//modes/deep` through
 # a transition to `-c opt`: the outline that `print_near` left behind must never be the one that `print_deep` compiles
@@ -11,6 +32,7 @@ load(":opt.bzl", "opt_library")
         visibility = ["//modes:__subpackages__"],
     )
     for name, library in {
+        "body": "//modes/body",
         "mode": "//modes/mode",
         "other": "//modes/other",
         "same": "//modes/mode:same",
@@ -23,7 +45,7 @@ load(":opt.bzl", "opt_library")
         compile_mode = "kernel",
         launcher = True,
         main = "bin/%s.dart" % name,
-        tags = ["manual"] if name == "two" else [],
+        tags = ["manual"] if name in ("setting_two", "two") else [],
         deps = deps,
     )
     for name, deps in {
@@ -34,8 +56,28 @@ load(":opt.bzl", "opt_library")
             "//modes/mode:same",
             "//modes/other",
         ],
+        # A library whose code, not its outline, follows the mode: the first of the two is in the program.
+        "body": [
+            "//modes/body",
+            ":body_opt",
+        ],
         "deep": ["//modes/deep"],
         "near": ["//modes/other"],
+        # A library whose code, not its outline, follows a build setting.
+        "setting_body": [
+            "//modes/setting_body",
+            ":setting_body_alt",
+        ],
+        # The same library under a build setting transition: both builds are equal.
+        "setting_same": [
+            "//modes/setting_same",
+            ":setting_same_alt",
+        ],
+        # A library whose `select()` reads a build setting: the two differ, which is an error.
+        "setting_two": [
+            "//modes/setting_two",
+            ":setting_two_alt",
+        ],
         # A library whose `select()` reads the mode: the two differ, which is an error.
         "two": [
             ":mode_opt",

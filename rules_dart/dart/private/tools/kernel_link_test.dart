@@ -866,6 +866,468 @@ void main(List<String> args) {
     );
   });
 
+  group(
+    'two builds of one library',
+    skip: _toolDillPath.isEmpty ? 'kernel_link worker not in runfiles' : null,
+    () {
+      const plain = 'bazel-out/k8-fastbuild/bin';
+      const opt = 'bazel-out/k8-opt/bin';
+
+      /// A module of one kernel that defines [library], in the directory [dir].
+      String module(
+        String dir,
+        String library,
+        String bytes, {
+        List<String> imports = const [],
+        ({String file, int offset})? bundle,
+      }) {
+        final path = '${_tmp.path}/$dir';
+        Directory(path).createSync(recursive: true);
+        File('$path/index.json').writeAsStringSync(
+          jsonEncode({
+            'version': bundle == null ? 1 : 2,
+            'sccs': [
+              {
+                'dill': '0.dill',
+                'defines': [library],
+                'imports': imports,
+                if (bundle != null) ...{
+                  'bundle': 'k0.bin',
+                  'offset': bundle.offset,
+                  'length': bytes.length,
+                },
+              },
+            ],
+          }),
+        );
+        File('$path/${bundle == null ? '0.dill' : 'k0.bin'}')
+            .writeAsStringSync(bundle == null ? bytes : bundle.file);
+        return dir;
+      }
+
+      /// The entry of `//app:app`, which imports each of [libraries].
+      String entry(List<String> libraries) => module(
+        '$plain/app/app.entry.kmod',
+        'app/main.dart',
+        'E',
+        imports: libraries,
+      );
+
+      /// Links [modules] in a process of its own: the program and what it said.
+      Future<(String, String)> link(List<String> modules) async {
+        final ProcessResult result = await Process.run(
+          _dartBin,
+          [_toolDillPath, '--label=//app:app', 'out.dill', ...modules],
+          workingDirectory: _tmp.path,
+          environment: {'RULES_DART_WORKER_TIMING': ''},
+        );
+        expect(result.exitCode, 0, reason: '${result.stderr}');
+        expect(result.stdout, isEmpty);
+        return (
+          File('${_tmp.path}/out.dill').readAsStringSync(),
+          '${result.stderr}',
+        );
+      }
+
+      test('that differ are named, in either order, and change nothing', () async {
+        final String e = entry(['lib/a.dart']);
+        final String a = module('$plain/lib/a.kmod', 'lib/a.dart', 'plain');
+        final String b = module('$opt/lib/a.kmod', 'lib/a.dart', 'opti!');
+        for (final (List<String> deps, String taken, String left, String bytes)
+            in [
+              ([a, b], plain, opt, 'plain'),
+              ([b, a], opt, plain, 'opti!'),
+            ]) {
+          final (String program, String said) = await link([e, ...deps]);
+          expect(program, 'E$bytes');
+          expect(
+            said,
+            startsWith(
+              'WARNING: //app:app uses a library in two builds that are not '
+              'the same. A program can hold only one of the two; the order of '
+              '`deps` decides which.\n'
+              '  //lib:a\n'
+              '    in the program: the build in $taken\n'
+              '    left out:       the build in $left\n',
+            ),
+          );
+          expect(
+            said,
+            contains(
+              '\n  bazel cquery --noimplicit_deps "allpaths(//app:app, '
+              "filter('//:?lib.a\$', deps(//app:app)))\"\n",
+            ),
+          );
+          expect(await link([e, deps.first]), (program, ''));
+        }
+      });
+
+      test('that are equal are not named', () async {
+        final String e = entry(['lib/a.dart']);
+        final String a = module('$plain/lib/a.kmod', 'lib/a.dart', 'same');
+        final String b = module('$opt/lib/a.kmod', 'lib/a.dart', 'same');
+        expect(await link([e, a, b]), ('Esame', ''));
+      });
+
+      test('of another length are named', () async {
+        final String e = entry(['lib/a.dart']);
+        final String a = module('$plain/lib/a.kmod', 'lib/a.dart', 'short');
+        final String b = module('$opt/lib/a.kmod', 'lib/a.dart', 'longer');
+        expect((await link([e, a, b])).$2, contains('  //lib:a\n'));
+      });
+
+      test(
+        'are not named when the program does not reach the library',
+        () async {
+          final String e = entry(['lib/b.dart']);
+          final String a = module('$plain/lib/a.kmod', 'lib/a.dart', 'plain');
+          final String b = module('$opt/lib/a.kmod', 'lib/a.dart', 'opti!');
+          final String c = module('$plain/lib/b.kmod', 'lib/b.dart', 'B');
+          expect(await link([e, a, b, c]), ('EB', ''));
+        },
+      );
+
+      test('are one path in two output folders', () async {
+        final String e = entry(['lib/a.dart']);
+        final String a = module('$plain/lib/a.kmod', 'lib/a.dart', 'plain');
+        final String b = module('$opt/lib/b.kmod', 'lib/a.dart', 'opti!');
+        expect(await link([e, a, b]), ('Eplain', ''));
+      });
+
+      test('are found in bundles by the kernel, not by the file', () async {
+        final String e = entry(['lib/a.dart']);
+        final String a = module(
+          '$plain/lib/a.kmod',
+          'lib/a.dart',
+          'same',
+          bundle: (file: 'same', offset: 0),
+        );
+        final String b = module(
+          '$opt/lib/a.kmod',
+          'lib/a.dart',
+          'same',
+          bundle: (file: 'XXsame', offset: 2),
+        );
+        final String c = module(
+          'bazel-out/k8-dbg/bin/lib/a.kmod',
+          'lib/a.dart',
+          'else',
+          bundle: (file: 'XXelse', offset: 2),
+        );
+        expect(await link([e, a, b]), ('Esame', ''));
+        expect((await link([e, a, c])).$2, contains('  //lib:a\n'));
+      });
+
+      test('are named five times at most', () async {
+        final List<String> libraries = [
+          for (var i = 0; i < 7; i++) 'lib/a$i.dart',
+        ];
+        final (_, String said) = await link([
+          entry(libraries),
+          for (var i = 0; i < 7; i++) ...[
+            module('$plain/lib/a$i.kmod', libraries[i], 'plain'),
+            module('$opt/lib/a$i.kmod', libraries[i], 'opti!'),
+          ],
+        ]);
+        expect(
+          said,
+          startsWith('WARNING: //app:app uses 7 libraries in two builds '),
+        );
+        expect(
+          RegExp(r'^  //lib:a\d$', multiLine: true).allMatches(said),
+          hasLength(5),
+        );
+        expect(said, contains('  //lib:a4\n'));
+        expect(said, contains('\n  and 2 more\n'));
+      });
+
+      test(
+        'are found by a pattern that fits the name of their target',
+        () async {
+          for (final (
+                String name,
+                bool flutter,
+                String label,
+                List<String> fits,
+                List<String> not,
+              )
+              in [
+                ('x', false, '//:x', ['//:x'], ['//a:x', '//:x_test']),
+                ('a/x', false, '//a:x', ['//a:x', '//:a/x'], ['//b/a:x']),
+                ('a/s/x', false, '//a/s:x', ['//a/s:x', '//a:s/x'], ['//a:x']),
+                (
+                  'a/p.flutter',
+                  false,
+                  '//a:p.flutter',
+                  ['//a:p.flutter'],
+                  ['//a:p'],
+                ),
+                ('a/p.entry', false, '//a:p.entry', ['//a:p.entry'], ['//a:p']),
+                (
+                  'a/p.tracked',
+                  false,
+                  '//a:p.tracked',
+                  ['//a:p.tracked'],
+                  ['//a:p'],
+                ),
+                (
+                  'a/p.app_debug',
+                  false,
+                  '//a:p.app_debug',
+                  ['//a:p.app_debug'],
+                  ['//a:p'],
+                ),
+                (
+                  'external/ext+/a+b/x',
+                  false,
+                  '@@ext+//a+b:x',
+                  ['@@ext+//a+b:x', '@ext//a+b:x'],
+                  ['@@ext+//a+b:y'],
+                ),
+                ('a/x.flutter', true, '//a:x', ['//a:x'], ['//a:x.dart']),
+                (
+                  'a/p.flutter.flutter',
+                  true,
+                  '//a:p.flutter',
+                  ['//a:p.flutter'],
+                  ['//a:p'],
+                ),
+                (
+                  'a/p.tracked.flutter',
+                  true,
+                  '//a:p',
+                  ['//a:p', '//a:p.tracked'],
+                  ['//a:p.dart'],
+                ),
+                (
+                  'a/p.app_debug.flutter',
+                  true,
+                  '//a:p',
+                  ['//a:p', '//a:p.app_debug'],
+                  ['//a:p.dart'],
+                ),
+                (
+                  'a/x.app_debug.tracked.flutter',
+                  true,
+                  '//a:x',
+                  ['//a:x', '//a:x.tracked', '//a:x.app_debug'],
+                  ['//a:x.dart'],
+                ),
+              ]) {
+            final String e = module(
+              '$plain/app/app.${flutter ? 'flutter_entry' : 'entry'}.kmod',
+              'app/main.dart',
+              'E',
+              imports: ['lib/a.dart'],
+            );
+            final (_, String said) = await link([
+              e,
+              module('$plain/$name.kmod', 'lib/a.dart', 'plain'),
+              module('$opt/$name.kmod', 'lib/a.dart', 'opti!'),
+            ]);
+            expect(said, contains('\n  $label\n'), reason: name);
+            final pattern = RegExp(
+              RegExp(
+                r"^  bazel cquery .*filter\('(.*)', deps\(//app:app\)\)\)\x22$",
+                multiLine: true,
+              ).firstMatch(said)![1]!,
+            );
+            for (final fit in fits) {
+              expect(fit, matches(pattern), reason: name);
+            }
+            for (final other in not) {
+              expect(other, isNot(matches(pattern)), reason: name);
+            }
+          }
+        },
+      );
+
+      test('prints the path without guessing under _test_vm', () async {
+        for (final name in [
+          'pkg/_test_vm/a',
+          '_test_vm/a',
+          'pkg/_test_vm/sub/a',
+        ]) {
+          final String e = entry(['lib/a.dart']);
+          final (_, String said) = await link([
+            e,
+            module('$plain/$name.kmod', 'lib/a.dart', 'plain'),
+            module('$opt/$name.kmod', 'lib/a.dart', 'opti!'),
+          ]);
+          expect(said, contains('\n  $name.kmod\n'), reason: name);
+          expect(
+            said,
+            contains('in the program: the build in $plain'),
+            reason: name,
+          );
+          expect(
+            said,
+            contains('left out:       the build in $opt'),
+            reason: name,
+          );
+          expect(said, isNot(contains('bazel cquery')), reason: name);
+        }
+      });
+
+      test('are compared by the digests of a request that has them', () async {
+        final String e = entry(['lib/a.dart']);
+        final String a = module('$plain/lib/a.kmod', 'lib/a.dart', 'plain');
+        final String b = module('$opt/lib/a.kmod', 'lib/a.dart', 'opti!');
+        Uint8List digestOf(String path) => Uint8List.fromList(
+          sha256Of(File('${_tmp.path}/$path').readAsBytesSync()),
+        );
+        final digests = <String, Uint8List>{
+          for (final String dir in [e, a, b])
+            for (final file in ['index.json', '0.dill'])
+              '$dir/$file': digestOf('$dir/$file'),
+        };
+        final Process proc = await Process.start(_dartBin, [
+          _toolDillPath,
+          '--persistent_worker',
+        ], workingDirectory: _tmp.path);
+        final StreamIterator<List<int>> responses = StreamIterator(proc.stdout);
+        Future<String> ask(
+          int id,
+          Map<String, Uint8List> inputs, {
+          String label = '//app:app',
+        }) async {
+          proc.stdin.add(
+            _requestFrameForTest(
+              ['--label=$label', 'out.dill', e, a, b],
+              id,
+              inputs: inputs,
+            ),
+          );
+          await proc.stdin.flush();
+          final (
+            int code,
+            String output,
+            int requestId,
+          ) = await _readResponseForTest(responses)
+              .timeout(const Duration(minutes: 2));
+          expect((code, requestId), (0, id), reason: output);
+          return output;
+        }
+
+        expect(await ask(1, digests), contains('  //lib:a\n'));
+        // Equal digests settle it: what the files hold is not read.
+        expect(
+          await ask(2, {...digests, '$b/0.dill': digests['$a/0.dill']!}),
+          isEmpty,
+        );
+        // Bundles, as a module of two or more kernels has them: the same.
+        for (final (String dir, String bytes) in [(a, 'plain'), (b, 'opti!')]) {
+          module(
+            dir,
+            'lib/a.dart',
+            bytes,
+            bundle: (file: 'XX$bytes', offset: 2),
+          );
+          digests
+            ..['$dir/index.json'] = digestOf('$dir/index.json')
+            ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
+        }
+        expect(await ask(3, digests), contains('  //lib:a\n'));
+        expect(
+          await ask(4, {...digests, '$b/k0.bin': digests['$a/k0.bin']!}),
+          isEmpty,
+        );
+        // A label from another repository starts with `@` and is kept as one
+        // argument rather than expanded as a params file.
+        final String extSaid = await ask(5, digests, label: '@@x+//:y');
+        expect(extSaid, contains('WARNING: @@x+//:y uses a library '));
+        expect(
+          extSaid,
+          contains(
+            "\"allpaths(@@x+//:y, filter('//:?lib.a\$', deps(@@x+//:y)))\"",
+          ),
+        );
+        // Equal bundle digests do not settle it when the kernels sit at
+        // different offsets in the file.
+        module(
+          a,
+          'lib/a.dart',
+          'plain',
+          bundle: (file: 'plainopti!', offset: 0),
+        );
+        module(
+          b,
+          'lib/a.dart',
+          'opti!',
+          bundle: (file: 'plainopti!', offset: 5),
+        );
+        for (final dir in [a, b]) {
+          digests
+            ..['$dir/index.json'] = digestOf('$dir/index.json')
+            ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
+        }
+        expect(await ask(6, digests), contains('  //lib:a\n'));
+        // Old command line without `--label=` still links cleanly and warns
+        // without shifting any positional argument.
+        proc.stdin.add(
+          _requestFrameForTest(['out.dill', e, a, b], 7, inputs: digests),
+        );
+        await proc.stdin.flush();
+        final (
+          int oldCode,
+          String oldOutput,
+          int oldId,
+        ) = await _readResponseForTest(responses)
+            .timeout(const Duration(minutes: 2));
+        expect((oldCode, oldId), (0, 7), reason: oldOutput);
+        expect(oldOutput, contains('WARNING: PROGRAM uses a library '));
+        expect(File('${_tmp.path}/out.dill').readAsStringSync(), 'Eplain');
+        // Equal bundle digests with the same offset do not settle it when the
+        // lengths differ.
+        module(a, 'lib/a.dart', 'plain', bundle: (file: 'plainX', offset: 0));
+        module(b, 'lib/a.dart', 'plainX', bundle: (file: 'plainX', offset: 0));
+        for (final dir in [a, b]) {
+          digests
+            ..['$dir/index.json'] = digestOf('$dir/index.json')
+            ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
+        }
+        expect(await ask(8, digests), contains('  //lib:a\n'));
+        // Differing bundle digests still stay silent when the kernel slice
+        // bytes are equal.
+        module(a, 'lib/a.dart', 'same!', bundle: (file: 'AAAsame!', offset: 3));
+        module(b, 'lib/a.dart', 'same!', bundle: (file: 'BBsame!', offset: 2));
+        for (final dir in [a, b]) {
+          digests
+            ..['$dir/index.json'] = digestOf('$dir/index.json')
+            ..['$dir/k0.bin'] = digestOf('$dir/k0.bin');
+        }
+        expect(await ask(9, digests), isEmpty);
+        // A missing digest falls back to comparing lengths and bytes.
+        final withoutDigest = Map<String, Uint8List>.of(digests)
+          ..remove('$b/k0.bin');
+        expect(await ask(10, withoutDigest), isEmpty);
+        module(b, 'lib/a.dart', 'diff!', bundle: (file: 'BBdiff!', offset: 2));
+        withoutDigest['$b/index.json'] = digestOf('$b/index.json');
+        expect(await ask(11, withoutDigest), contains('  //lib:a\n'));
+        // A standalone kernel beside a bundled one compares slice bytes:
+        // silent when equal (even with differing digests), warning when not.
+        module(a, 'lib/a.dart', 'same!');
+        module(b, 'lib/a.dart', 'same!', bundle: (file: 'XXsame!', offset: 2));
+        final mixed = <String, Uint8List>{
+          for (final file in ['index.json', '0.dill'])
+            '$e/$file': digestOf('$e/$file'),
+          '$a/index.json': digestOf('$a/index.json'),
+          '$a/0.dill': digestOf('$a/0.dill'),
+          '$b/index.json': digestOf('$b/index.json'),
+          '$b/k0.bin': digestOf('$b/k0.bin'),
+        };
+        expect(await ask(12, mixed), isEmpty);
+        module(b, 'lib/a.dart', 'diff!', bundle: (file: 'XXdiff!', offset: 2));
+        mixed
+          ..['$b/index.json'] = digestOf('$b/index.json')
+          ..['$b/k0.bin'] = digestOf('$b/k0.bin');
+        expect(await ask(13, mixed), contains('  //lib:a\n'));
+        await proc.stdin.close();
+        expect(await proc.exitCode, 0);
+      });
+    },
+  );
+
   group('gather buffer across kernel sizes and worker requests', () {
     final String? skip = _toolDillPath.isEmpty
         ? 'kernel_link worker not in runfiles'

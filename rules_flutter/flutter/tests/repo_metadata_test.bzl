@@ -61,6 +61,7 @@ def _maven_artifact_reproducible_test_impl(ctx):
                 exports = [],
                 extract = False,
                 file = filename,
+                local_file = "",
                 sha256 = sha,
                 urls = ["https://example.com/" + filename],
             ),

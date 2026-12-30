@@ -650,7 +650,7 @@ Future<int> _ideSession(
     environment: environment,
     scratch: '$projectDir/$toolDir',
   );
-  final List<String> targets;
+  List<String> targets;
   if (options.allTargets) {
     final String scope = _queryScope(workspace, projectDir);
     targets = await bazel.appTargets(scope, log: err.writeln);
@@ -663,14 +663,33 @@ Future<int> _ideSession(
     targets = options.targets;
   }
   final state = State.load(projectDir);
-  final List<String> known = <String>{
-    for (final String t in targets) ...?state.generators[t],
-  }.toList()..sort();
+  List<String> knownOf(List<String> apps) =>
+      <String>{for (final String t in apps) ...?state.generators[t]}.toList()
+        ..sort();
+  final wanted = <String>[...targets, ...knownOf(targets)];
+  final leftOut = <String, String>{};
   final BuildOutputs out = await bazel.build(
-    <String>[...targets, ...known],
+    wanted,
     groups: const <String>[stockDevGroup, generatedGroup],
     withDefault: false,
+    leftOut: options.allTargets ? leftOut : null,
   );
+  for (final target in targets) {
+    if (leftOut[target] case final String reason) {
+      err.writeln(
+        'flutter_dev: left out $target: $reason. To see it alone: '
+        'flutter_dev ide --bazel-target=$target',
+      );
+    }
+  }
+  targets = <String>[
+    for (final target in targets)
+      if (!leftOut.containsKey(target)) target,
+  ];
+  final List<String> known = knownOf(targets);
+  if (targets.isEmpty || known.any(leftOut.containsKey)) {
+    throw BuildFailure(1, wanted);
+  }
   final apps = <AppInfo>[for (final String t in targets) AppInfo.from(out, t)];
   final String? wantedVersion = apps
       .map((AppInfo a) => a.flutterVersion)

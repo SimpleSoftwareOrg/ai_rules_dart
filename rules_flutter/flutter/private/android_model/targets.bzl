@@ -276,6 +276,24 @@ def _classpath(model, v, which):
 def _artifacts(model, v, which):
     return [e[1] for e in _classpath(model, v, which) if e[0] == "a"]
 
+def used_model_artifacts(model):
+    """Returns the artifact keys Bazel targets actually use from `model["projects"]`.
+
+    Args:
+      model: The decoded `android_model.json` dictionary.
+
+    Returns:
+      A dict mapping each used artifact key to `True`.
+    """
+    used = {}
+    for p in model["projects"].values():
+        configs = ("runtime",) if p.get("gradle_fallback") else ("runtime", "compile", "annotation_processors", "kapt_processors", "ksp_processors", "core_library_desugaring")
+        for v in p["variants"].values():
+            for which in configs:
+                for a in _artifacts(model, v, which):
+                    used[a] = True
+    return used
+
 def _projects(model, v, which):
     return [(e[1], e[2]) for e in _classpath(model, v, which) if e[0] == "p"]
 
@@ -441,19 +459,29 @@ def _hub_input(model, path):
 # is no source, as tools/model.init.gradle leaves it out: hidden entries and output folders.
 _PIN_DIR_EXCLUDES = ["/**/.*", "/**/.*/**", "/**/build/**", "/**/bin/**", "/**/out/**"]
 
+def _glob_files(files, dirs, jar_dirs):
+    """Those of `files` that are there, the files of `dirs`, and the .jar and .aar files of `jar_dirs`, each once."""
+    out = {f: None for f in native.glob(files, allow_empty = True)}
+    out.update({f: None for d in dirs for f in native.glob([d + "/**"], exclude = [d + e for e in _PIN_DIR_EXCLUDES], allow_empty = True)})
+    for d in jar_dirs:
+        out.update({f: None for f in native.glob([d + "/**/*.jar", d + "/**/*.aar"], exclude = [d + e for e in _PIN_DIR_EXCLUDES[:3]], allow_empty = True)})
+    return out.keys()
+
 def _pin_files(model, optional):
-    """The app's files of the pin (`inputs`, the files of `input_dirs`, with `optional` `optional_inputs`), in one glob."""
+    """The app's files of the pin (`inputs`, the files of `input_dirs` and `jar_dirs`, with `optional` `optional_inputs`)."""
     dirs = [d for d in model.get("input_dirs", {}) if not _hub_input(model, d + "/")]
-    include = [f for f in model["inputs"] if not _hub_input(model, f)] + [d + "/**" for d in dirs]
+    include = [f for f in model["inputs"] if not _hub_input(model, f)]
     if optional:
         include += [f for f in model.get("optional_inputs", {}) if not _hub_input(model, f)]
-    return native.glob(include, exclude = [d + e for d in dirs for e in _PIN_DIR_EXCLUDES], allow_empty = True)
+    return _glob_files(include, dirs, model.get("jar_dirs", {}))
 
 def _workspace_pin_files(model):
     """The pin's files above the app (`workspace_inputs`, the files of `workspace_input_dirs`) as the hub links them."""
-    dirs = model.get("workspace_input_dirs", {})
-    include = ["ws/" + f for f in model.get("workspace_inputs", {})] + ["ws/" + d + "/**" for d in dirs]
-    return native.glob(include, exclude = ["ws/" + d + e for d in dirs for e in _PIN_DIR_EXCLUDES], allow_empty = True)
+    return _glob_files(
+        ["ws/" + f for f in model.get("workspace_inputs", {})],
+        ["ws/" + d for d in model.get("workspace_input_dirs", {})],
+        ["ws/" + d for d in model.get("workspace_jar_dirs", {})],
+    )
 
 def _crunch(p, build_type):
     for b in p["build_types"]:
@@ -607,7 +635,8 @@ def _problems(model, path, p, v):
     for which in ("runtime", "compile"):
         for e in _classpath(model, v, which):
             if e[0] == "f":
-                out.append("%s: file dependency %s" % (where, e[1]))
+                again = "" if e[1].endswith(")") else " (the pin was written before these rules took such files; pin again)"
+                out.append("%s: file dependency %s%s" % (where, e[1], again))
     return out
 
 def android_model_problems(model, path, p, v):
@@ -1305,7 +1334,7 @@ def android_model_hub_targets(name, model, info):
     native.alias(name = "aapt2", actual = "@%s//:x/aapt2%s" % (artifact_repo(aapt2), info["exe"]))
 
     # Maven artifacts: an import, a dex archive per way of dexing, compiled resources.
-    used = {}
+    used = used_model_artifacts(model)
     reached = {}
     configs = {}
     shrunk = [v for v in variants if _minified(v)]
@@ -1314,11 +1343,6 @@ def android_model_hub_targets(name, model, info):
             reached[key] = True
         if not _minified(v):
             configs.setdefault(_dex_config(model, v), []).append(v)
-    for path, p in model["projects"].items():
-        for v in p["variants"].values():
-            for which in ("runtime", "compile", "annotation_processors", "kapt_processors", "ksp_processors", "core_library_desugaring"):
-                for a in _artifacts(model, v, which):
-                    used[a] = True
 
     for config, vs in configs.items():
         av = vs[0]
@@ -2025,11 +2049,13 @@ def android_model_app(
         inputs = model["inputs"],
         # The sha256 of each directory's list of files: a file added there makes the pin stale.
         input_dirs = model.get("input_dirs", {}),
+        jar_dirs = model.get("jar_dirs", {}),
         # Each with its hash or `absent`: a file that appears makes the pin stale too. A glob sees it.
         optional_inputs = model.get("optional_inputs", {}),
         # Files and folders above the app, by their path in the workspace, read where the hub links them.
         workspace_inputs = model.get("workspace_inputs", {}),
         workspace_input_dirs = model.get("workspace_input_dirs", {}),
+        workspace_jar_dirs = model.get("workspace_jar_dirs", {}),
         workspace_srcs = [hub + "pin_workspace_inputs"],
         # The Gradle files of the workspace's library projects are read where the hub links them.
         srcs = _pin_files(model, True) + [hub + "pin_inputs", hub + "pin_optional_inputs"],

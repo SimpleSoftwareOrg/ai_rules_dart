@@ -425,6 +425,10 @@ experimental flag (off by default) turns the part on for `dart_test` and
   time without a disk cache and 53 to 66 % less with one, and the disk cache
   grew by 0.05 instead of 10.3 GB (three machines with 4 cores, workflow run
   51700273068). Clean builds are not measured.
+- With a disk or remote cache, Bazel sometimes stores that link as a full copy
+  of the part ([#1955](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1955)).
+  This costs disk space, never results; `--noremote_cache_async` prevents it at
+  the price that every step waits for its upload.
 - It does not apply (a test is linked as without the flag) on Windows, when it
   runs without `package:test`, and when no library in its dependency chain has
   64 or more sources of its own built with a part (`package:test` and its base
@@ -1368,17 +1372,24 @@ out-of-memory error (`Exhausted heap space`) on large modules in 1.2.0. The
 memory the rules save comes from two flags and the worker's own eviction
 (`--evict-others-above-mb` and `--max-rss-mb` for the module compiler,
 described below, and `RULES_DART_ANALYSIS_MAX_RSS_MB` for the analyzer).
-`--new_gen_semi_max_size=8` caps the young generation at 8 MB per
-semispace instead of the VM's 32 MB. `--dontneed_on_sweep` has the VM's sweeper
-hand the free space inside partly used heap pages back to the system
-(`madvise`; Windows ignores it). On a 12,810-file Dart and Flutter workspace
-on Linux, the young generation cap lowered the body-edit peak by 9 % and the
-workers' peak by 9-12 %
+`--new_gen_semi_max_size=8` caps the young generation at 8 MB per semispace
+instead of the VM's 32 MB. `--dontneed_on_sweep` has the VM's sweeper hand
+the free space inside partly used heap pages back to the system (`madvise`;
+Windows ignores it). On a 12,810-file Dart and Flutter workspace on Linux,
+with both the module compiler and the analyzer workers capped, the young
+generation cap lowered the body-edit peak by 9 % and the workers' peak by
+9-12 %
 ([#1350](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1350)),
 and the workers held 8 % less memory 120 s after a build
 ([#1351](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1351)),
-with every timed step unchanged. The 8 % is a Linux figure: macOS frees those
-pages lazily (`MADV_FREE`), so its RSS may only drop under memory pressure.
+with every timed step unchanged. `DartKernel` and `DartKernelBig` now drop
+`--new_gen_semi_max_size=8` and use the VM's 32 MB default (at most
+`2 * (32 - 8) = 48 MB` more per worker at peak), while analyzer workers keep
+`8`: on two `DartKernel` workers on DevTools (not `DartKernelBig`, not next
+to analyzers), clean `DartKernel` instructions dropped 4.1 % for +4.8 %
+cgroup peak (+5.8 % two-worker sum, +5.5 % single worker). The 8 % is a Linux
+figure: macOS frees those pages lazily (`MADV_FREE`), so its RSS may only drop
+under memory pressure.
 
 #### A disk cache
 
@@ -1709,12 +1720,18 @@ Both run as persistent workers that keep state between requests:
   needs its second line (`--worker_extra_flag=DartKernelBig=--worker-timing`);
   the worker's log is `worker-<n>-DartKernelBig.log`.
 - A smaller module runs as `DartKernel`, whose workers keep a library module of
-  100 sources or more only while you edit it. A worker's first compile of the
-  module is a compile of the whole; so is the second, which also gives the
-  module a state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a
-  Flutter one); from the third on it compiles only what changed, new files
-  included. A changed option, or a file that is gone or renamed, starts that
-  over; a build that compiles every module once keeps nothing.
+  100 sources or more only while you edit it. When a module's first request in
+  a worker arrives alone (the first request of the worker, or after 2 seconds
+  idle), it gets a state of its own right away, so from the second edit on it
+  compiles only what changed, new files included. Otherwise, the first compile
+  is a compile of the whole; so is the second, which also gives the module a
+  state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a Flutter
+  one); from the third on it compiles only what changed. A changed option, or
+  a file that is gone or renamed, starts that over; a build that compiles
+  every module once, one after the other, keeps at most one unconfirmed module
+  per worker: a new alone request replaces it, and it goes first at every limit
+  with no protection from `--kept-rss-cap-mb` until a second request with the
+  same key confirms it.
   After a changed dependency the module is compiled whole once. When you were
   editing it, it gets its new state in that compile, so that your next edit of
   it compiles only what changed. That compile is 7 to 15 % more work for a package
@@ -1895,8 +1912,9 @@ analyzer_summary: timing bazel-out/k8-fastbuild/bin/app/app.dart_analyze.analyze
   that would not fit next to it.
 - A module the worker keeps says `state=module-kept`, with the sources that
   `changed` and the libraries it `reused`, or `state=module-fresh` with a
-  `reason`: `module-new`, `module-edited` (the second request in a row for a
-  module below `BIG_MODULE_MIN_SOURCES`), `module-inputs` (an input other than
+  `reason`: `module-new`, `module-alone` (the first request for a module below
+  `BIG_MODULE_MIN_SOURCES` that arrived alone), `module-edited` (the second
+  request in a row for such a module), `module-inputs` (an input other than
   its own sources changed), `module-evicted` (other kept modules came since,
   past the module budget), `max-rss`, `retry`, or `reused-wrong` (the front end
   reused a library whose source changed, and the module was compiled again from

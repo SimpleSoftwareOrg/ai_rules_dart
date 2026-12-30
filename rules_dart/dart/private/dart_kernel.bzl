@@ -113,6 +113,7 @@ load(
     "library_vm_product",
     "shared_test_part_enabled",
 )
+load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
 load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility(["//dart/..."])
@@ -1171,7 +1172,7 @@ def _kmod_args(args, request):
         args.add_all(request.own_packages, before_each = "--own-package")
         args.add_all(request.direct_packages, before_each = "--direct-package")
         args.add_all(request.refused_libraries, before_each = "--refused-library")
-    elif env_keys != None and request.target_label:
+    elif request.target_label and (env_keys != None or not request.droppable):
         args.add("--target-label", request.target_label)
     if env_keys != None:
         args.add("--check-env-keys")
@@ -1238,12 +1239,18 @@ def kernel_worker_vm_flags():
     """VM flags passed before `module_compiler` to `dartaotruntime`.
 
     The VM has no old-generation heap cap here, so it grows the old generation
-    as the work needs, as plain `dart` does.
+    as the work needs, as plain `dart` does. The young-generation cap of
+    `AOT_WORKER_VM_FLAGS` stays on analyzer workers only: dropping it lets
+    `DartKernel` and `DartKernelBig` use the VM's 32 MB default (at most 48 MB
+    more per worker at peak). On two `DartKernel` workers on DevTools (not
+    `DartKernelBig`, not next to analyzers), clean `DartKernel` instructions
+    dropped 4.1 % for +4.8 % cgroup peak (+5.8 % two-worker sum, +5.5 % single
+    worker).
 
     Returns:
-      A list of VM flags: `AOT_WORKER_VM_FLAGS`.
+      A list of VM flags: `AOT_WORKER_VM_FLAGS` without `--new_gen_semi_max_size=`.
     """
-    return list(AOT_WORKER_VM_FLAGS)
+    return [f for f in AOT_WORKER_VM_FLAGS if not f.startswith("--new_gen_semi_max_size=")]
 
 def kernel_worker_flags(mnemonic):
     """Default worker flags passed after `module_compiler`.
@@ -1593,6 +1600,17 @@ def kernel_link_action(
         args.add("--platform", platform_dill)
     if texts != None:
         args.add_all(texts, before_each = "--texts")
+    link_tool = getattr(ctx.attr, "_kernel_link", None)
+    supports_label = (
+        link_tool == None or
+        PrebuiltToolAbiInfo not in link_tool or
+        link_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["kernel_link"]
+    )
+    if entry != None and supports_label:
+        # What a message calls the program: `//pkg:name` in the main repository.
+        # One argument so a label starting with `@` is not read as a params file.
+        label = str(ctx.label)
+        args.add("--label=" + (label[2:] if label.startswith("@@//") else label))
     args.add(output)
     if entry != None:
         args.add_all([entry], expand_directories = False)
@@ -2116,6 +2134,7 @@ def modular_executable_kernel(
             defines = canonical_dart_defines(own_defines) + global_dart_defines(ctx),
             droppable = False,
             native_assets = native_assets,
+            target_label = ("//%s:%s" % (ctx.label.package, ctx.label.name)) if not ctx.label.workspace_name else str(ctx.label),
         ),
         compile,
     )

@@ -5,6 +5,7 @@ load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
 load(
     "//flutter/private/android_model:extension.bzl",
     "android_model_schema_error",
+    "link_workspace_jar_dirs",
     "merge_android_model_artifacts",
     "pub_git_plan",
     "pub_source_dirs",
@@ -15,6 +16,7 @@ load(
     "android_model_native_problems",
     "android_model_problems",
     "android_model_warnings",
+    "used_model_artifacts",
 )
 load(":v1_0_android_model.bzl", "V1_0_ANDROID_MODEL_JSON")
 
@@ -61,6 +63,22 @@ def _v1_0_fixture_and_extra_keys_impl(ctx):
     return unittest.end(env)
 
 _v1_0_fixture_and_extra_keys_test = unittest.make(_v1_0_fixture_and_extra_keys_impl)
+
+def _two_pins_impl(ctx):
+    """Two versions of a plugin bring the same jar: its entry and the hub it is read from are of one pin."""
+    env = unittest.begin(ctx)
+    key = "file/182590ef9d476abe/pay.jar"
+    first, second = [
+        {"schema": 4, "artifacts": dict({key: {"sha256": "182590ef", "urls": ["pub:hosted/pub.dev/pay-%s/libs/pay.jar" % v]}}, **{v: {"sha256": v}})}
+        for v in ("1.0.0", "2.0.0")
+    ]
+    artifacts = {}
+    asserts.equals(env, [key, "1.0.0"], merge_android_model_artifacts(artifacts, first))
+    asserts.equals(env, ["2.0.0"], merge_android_model_artifacts(artifacts, second))
+    asserts.equals(env, ["pub:hosted/pub.dev/pay-1.0.0/libs/pay.jar"], artifacts[key]["urls"])
+    return unittest.end(env)
+
+_two_pins_test = unittest.make(_two_pins_impl)
 
 def _schema_error_impl(ctx):
     env = unittest.begin(ctx)
@@ -254,10 +272,130 @@ def _pub_git_plan_impl(ctx):
     asserts.equals(env, 1, len(plan[0].checkouts))
     asserts.equals(env, ["pkgs/pkg_a", "pkgs/pkg_b"], plan[0].checkouts[0].paths, "shared repo materializes only each package path")
     asserts.equals(env, "ws:vendor/ext", plan[1].url)
+
+    # A .jar of the checkout that Gradle takes as a file is read from it too.
+    shared_model["artifacts"] = {"file/0123456789abcdef/a.jar": {"urls": ["pub:git/mono-1111/libs/a.jar"]}}
+    asserts.equals(env, ["."], pub_git_plan(shared_model)[0].checkouts[0].paths, "a file outside each package path materializes the whole checkout")
     asserts.equals(env, ["."], plan[1].checkouts[0].paths, "source outside package path materializes whole checkout")
     return unittest.end(env)
 
 _pub_git_plan_test = unittest.make(_pub_git_plan_impl)
+
+def _link_workspace_jar_dirs_impl(ctx):
+    env = unittest.begin(ctx)
+
+    # Normal dir links .jar/.aar, skips hidden entries and `build/`.
+    fs_norm = struct(
+        entries = {
+            "shared": ["a.jar", "b.aar", "note.txt", ".hidden", "build", "sub"],
+            "shared/a.jar": "file",
+            "shared/b.aar": "file",
+            "shared/note.txt": "file",
+            "shared/.hidden": ["c.jar"],
+            "shared/.hidden/c.jar": "file",
+            "shared/build": ["d.jar"],
+            "shared/build/d.jar": "file",
+            "shared/sub": ["e.jar"],
+            "shared/sub/e.jar": "file",
+        },
+        realpaths = {},
+        symlinks = [],
+    )
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", _fs = fs_norm))
+    asserts.equals(env, ["ws/shared/a.jar", "ws/shared/b.aar", "ws/shared/sub/e.jar"], fs_norm.symlinks)
+
+    # Non-directory entry at a `workspace_jar_dirs` path does not crash.
+    fs_file = struct(entries = {"shared": "file"}, realpaths = {}, symlinks = [])
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", _fs = fs_file))
+    asserts.equals(env, [], fs_file.symlinks)
+
+    # Non-cyclic symlink alias visits both `real` and `alias`, matching Bazel's `glob()`.
+    fs_alias = struct(
+        entries = {
+            "shared": ["real", "alias"],
+            "shared/real": ["x.jar"],
+            "shared/alias": ["x.jar"],
+            "shared/real/x.jar": "file",
+            "shared/alias/x.jar": "file",
+        },
+        realpaths = {"shared/real": "/ws/shared/real", "shared/alias": "/ws/shared/real"},
+        symlinks = [],
+    )
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", _fs = fs_alias))
+    asserts.equals(env, ["ws/shared/alias/x.jar", "ws/shared/real/x.jar"], fs_alias.symlinks)
+
+    # Symlink cycle stops via active-ancestor tracking without hitting `limit`.
+    fs_loop = struct(
+        entries = {"shared": ["loop", "ok.jar"], "shared/loop": ["loop", "ok.jar"], "shared/ok.jar": "file"},
+        realpaths = {"shared": "/ws/shared", "shared/loop": "/ws/shared"},
+        symlinks = [],
+    )
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", limit = 10, _fs = fs_loop))
+    asserts.equals(env, ["ws/shared/ok.jar"], fs_loop.symlinks)
+
+    # Skipped missing/non-dir entries do not consume `limit`.
+    fs_skip = struct(entries = {"real": ["ok.jar"], "real/ok.jar": "file"}, realpaths = {}, symlinks = [])
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"real": "0", "miss1": "0", "miss2": "0"}, [], "bazel run //:android_pin", limit = 2, _fs = fs_skip))
+    asserts.equals(env, ["ws/real/ok.jar"], fs_skip.symlinks)
+
+    # Exceeding `limit` returns a loud error naming scanned/skipped/remaining counts and pin command.
+    fs_cap = struct(entries = {"a": ["b"], "a/b": ["c"], "a/b/c": []}, realpaths = {}, symlinks = [])
+    err = link_workspace_jar_dirs(None, {"a": "0"}, [], "bazel run //:android_pin", limit = 2, _fs = fs_cap)
+    asserts.true(env, err != None, "expected error when limit is exceeded")
+    asserts.true(env, "scanning 2 directories (0 skipped, 1 remaining" in err, "expected counts in error: %s" % err)
+    asserts.true(env, "a/b/c" in err, "expected remaining directory in error: %s" % err)
+    asserts.true(env, "bazel run //:android_pin" in err, "expected pin command in error: %s" % err)
+    return unittest.end(env)
+
+_link_workspace_jar_dirs_test = unittest.make(_link_workspace_jar_dirs_impl)
+
+def _used_model_artifacts_impl(ctx):
+    env = unittest.begin(ctx)
+    model = {
+        "classpaths": {
+            "fb_rt": ["fb/rt/1.0/rt-1.0.aar"],
+            "fb_compile": ["fb/compile/1.0/compile-1.0.aar"],
+            "fb_ap": ["fb/ap/1.0/ap-1.0.jar"],
+            "fb_kapt": ["fb/kapt/1.0/kapt-1.0.jar"],
+            "fb_ksp": ["fb/ksp/1.0/ksp-1.0.jar"],
+            "fb_cld": ["fb/cld/1.0/cld-1.0.jar"],
+            "app_rt": ["app/rt/1.0/rt-1.0.jar"],
+            "app_compile": ["app/compile/1.0/compile-1.0.aar"],
+        },
+        "projects": {
+            ":fallback": {
+                "gradle_fallback": True,
+                "variants": {
+                    "debug": {
+                        "runtime": "fb_rt",
+                        "compile": "fb_compile",
+                        "annotation_processors": "fb_ap",
+                        "kapt_processors": "fb_kapt",
+                        "ksp_processors": "fb_ksp",
+                        "core_library_desugaring": "fb_cld",
+                    },
+                },
+            },
+            ":app": {
+                "variants": {
+                    "debug": {
+                        "runtime": "app_rt",
+                        "compile": "app_compile",
+                    },
+                },
+            },
+        },
+    }
+    got = sorted(used_model_artifacts(model).keys())
+    asserts.equals(
+        env,
+        ["app/compile/1.0/compile-1.0.aar", "app/rt/1.0/rt-1.0.jar", "fb/rt/1.0/rt-1.0.aar"],
+        got,
+        "gradle_fallback keeps only runtime artifacts; normal projects keep all configs",
+    )
+    return unittest.end(env)
+
+_used_model_artifacts_test = unittest.make(_used_model_artifacts_impl)
 
 def android_model_compat_test_suite(name):
     """Declares the Android model compatibility, DSL table, and warning unit tests.
@@ -269,8 +407,11 @@ def android_model_compat_test_suite(name):
         name,
         *[partial.make(test, size = "small") for test in [
             _v1_0_fixture_and_extra_keys_test,
+            _two_pins_test,
             _schema_error_test,
             _dsl_blocks_and_warnings_test,
             _pub_git_plan_test,
+            _link_workspace_jar_dirs_test,
+            _used_model_artifacts_test,
         ]]
     )

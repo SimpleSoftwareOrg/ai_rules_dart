@@ -97,12 +97,14 @@
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
-// `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once
-// two requests in a row differ in its own sources only, so a build that
-// compiles each module once keeps none (see `ModuleEdits`). One that is being
-// edited keeps its place when another input changes, and is compiled whole: on
-// what its old state has of the inputs, or, with `--free-old-state-from-mb=N`
-// megabytes of source or more (default 8), after the old state is gone.
+// `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` on its
+// first request when it arrives alone (unconfirmed until its next request with
+// the same key; at most one per worker, dropped first at every limit) or once
+// two requests in a row differ in its own sources only (see `ModuleEdits`).
+// One that is being edited keeps its place when another input changes, and is
+// compiled whole: on what its old state has of the inputs, or, with
+// `--free-old-state-from-mb=N` megabytes of source or more (default 8), after
+// the old state is gone.
 //
 // A module of `--group-from-mb=N` megabytes of source or more (0 for none;
 // default 50) compiles in groups of about `--group-kb=N`, each after what it
@@ -1152,6 +1154,7 @@ class Compiler {
     this.keepModuleMinSources = defaultKeepModuleMinSources,
     this.keepEditedMinSources = defaultKeepEditedMinSources,
     this.keepLargeFromFirst = false,
+    Duration aloneAfter = ModuleEdits.defaultAloneAfter,
     int? moduleBudgetMb,
     int moduleKbPerSource = defaultModuleKbPerSource,
     this.bundleMinKernels = _defaultBundleMinKernels,
@@ -1160,6 +1163,7 @@ class Compiler {
     this.groupBytes = defaultGroupKb << 10,
     this.freeOldStateFromBytes = defaultFreeOldStateFromMb << 20,
   }) : _moduleBytesPerSource = moduleKbPerSource << 10,
+       _edits = ModuleEdits(aloneAfter: shorterIdleDelay(aloneAfter)),
        _modules = ModuleLru<_ModuleState>(
          (moduleBudgetMb ??
                  (keepModuleMinSources > 0
@@ -1232,10 +1236,12 @@ class Compiler {
 
   /// The fewest sources a smaller library module has for the worker to keep it
   /// once it is being edited (`--keep-edited-min-sources=N`; 0 keeps none):
-  /// from the second of two requests that differ in the module's own sources
-  /// alone. See [ModuleEdits]. A state of a Flutter module's own costs about
-  /// 100 MB and 0.3 to 0.4 s once, whatever its size: at 60 sources each later
-  /// edit saved 0.07 s, at 300 it saved 0.35 s.
+  /// on its first request when it arrives alone (unconfirmed until its next
+  /// request with the same key; at most one per worker, dropped first at every
+  /// limit), or from the second of two requests that differ in the module's own
+  /// sources alone. See [ModuleEdits]. A state of a Flutter module's own costs
+  /// about 100 MB and 0.3 to 0.4 s once, whatever its size: at 60 sources each
+  /// later edit saved 0.07 s, at 300 it saved 0.35 s.
   final int keepEditedMinSources;
   static const defaultKeepEditedMinSources = 100;
 
@@ -1396,7 +1402,7 @@ class Compiler {
   final ModuleLru<_ModuleState> _modules;
 
   /// The last request of each module the worker may keep.
-  final ModuleEdits _edits = ModuleEdits();
+  final ModuleEdits _edits;
 
   /// The module of the request being compiled, when the worker keeps it.
   String? _moduleInUse;
@@ -1528,6 +1534,7 @@ class Compiler {
     DateTime? arrival,
   }) async {
     if (arrival != null) _named.arrival = arrival;
+    if (persistent) _edits.beginRequest();
     final WorkerTiming? timing = _timing = this.timing
         ? WorkerTiming(_tool)
         : null;
@@ -1636,14 +1643,18 @@ class Compiler {
           _dropModule(key, reason);
         }
         _indexes = ModuleLru(_indexBudgetBytes);
-        if (alone && over.inUse && !hasRoom) {
+        var droppedInUse = false;
+        if (over.inUse &&
+            (alone && !hasRoom ||
+                module != null && _modules.isUnedited(module))) {
+          droppedInUse = true;
           if (module != null) {
             droppedEdited |= _edited.contains(module);
             _dropModule(module, reason);
           }
-          if (inUse != null) _drop(inUse, reason);
+          if (alone && inUse != null) _drop(inUse, reason);
         }
-        if (!alone || over.inUse && !hasRoom) {
+        if (!alone || droppedInUse) {
           timing?.fact(
             'dropped',
             _states.isEmpty && _modules.isEmpty ? 'all' : 'others',
@@ -1661,6 +1672,7 @@ class Compiler {
         stderr.writeln(timing.line());
         _timing = null;
       }
+      if (persistent) _edits.endRequest();
     }
   }
 
@@ -2248,33 +2260,90 @@ class Compiler {
     };
   }
 
+  /// Whether everything a later step can read from twin modules [dir] and
+  /// [other] is equal. Anything that cannot be read or compared returns false.
+  bool _sameTwin(String dir, String other, Map<String, Uint8List> digests) {
+    bool sameRequired(String a, String b) {
+      if (digests.isNotEmpty) {
+        final Uint8List? x = digests[a];
+        final Uint8List? y = digests[b];
+        return x != null && y != null && _sameObjects(x, y);
+      }
+      final fileA = File(a);
+      final fileB = File(b);
+      return fileA.existsSync() &&
+          fileB.existsSync() &&
+          _sameObjects(fileA.readAsBytesSync(), fileB.readAsBytesSync());
+    }
+
+    try {
+      if (!sameRequired('$dir/index.json', '$other/index.json')) return false;
+      final Object? decoded = jsonDecode(
+        File('$other/index.json').readAsStringSync(),
+      );
+      if (decoded is! Map<String, dynamic>) return false;
+      final Object? outlineName = decoded['outline'];
+      if (outlineName is String) {
+        if (!sameRequired('$dir/$outlineName', '$other/$outlineName')) {
+          return false;
+        }
+      } else if (outlineName != null) {
+        return false;
+      }
+      final Object? excluded = decoded['excluded'];
+      if (excluded != null) {
+        if (excluded is! List) return false;
+        for (final Object? key in excluded) {
+          if (key is! String) return false;
+          if (!sameRequired('$dir/sources/$key', '$other/sources/$key')) {
+            return false;
+          }
+        }
+      }
+      final Object? closure = decoded['closure'];
+      if (closure != null) {
+        if (closure is! List) return false;
+        for (final Object? id in closure) {
+          if (id is! String) return false;
+          final aIdx = '$dir/$closureDir/$id/index.json';
+          final bIdx = '$other/$closureDir/$id/index.json';
+          if (!sameRequired(aIdx, bIdx)) return false;
+          final Object? carried = jsonDecode(File(bIdx).readAsStringSync());
+          if (carried is! Map<String, dynamic>) return false;
+          final Object? carriedOutline = carried['outline'];
+          if (carriedOutline is String) {
+            if (!sameRequired(
+              '$dir/$closureDir/$id/$carriedOutline',
+              '$other/$closureDir/$id/$carriedOutline',
+            )) {
+              return false;
+            }
+          } else if (carriedOutline != null) {
+            return false;
+          }
+        }
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
   /// The request [args] describe, with a library that its closure holds in two
-  /// compilation modes once. Throws where the two differ: a program holds one.
+  /// output roots once. Throws where the two differ: a program holds one.
   Request _requestOf(List<String> args, Map<String, Uint8List> digests) {
     final request = Request(args, declared: digests);
     final Map<String, String> twins = twinModules(request.inputModules);
-    bool same(String a, String b) => switch ((digests[a], digests[b])) {
-      (final Uint8List x?, final Uint8List y?) => _sameObjects(x, y),
-      _ =>
-        File(a).existsSync() == File(b).existsSync() &&
-            (!File(a).existsSync() ||
-                _sameObjects(
-                  File(a).readAsBytesSync(),
-                  File(b).readAsBytesSync(),
-                )),
-    };
     twins.forEach((dir, other) {
-      if (same('$dir/index.json', '$other/index.json') &&
-          same('$dir/$_outlineDill', '$other/$_outlineDill')) {
-        return;
-      }
+      if (_sameTwin(dir, other, digests)) return;
       throw FormatException(
-        '${request.shownName}: its dependencies hold two different builds of one '
-        'library:\n  $other\n  $dir\n'
-        'A transition builds it in another compilation mode, and what it '
-        'declares is not the same there. A program can hold only one: take the '
-        'transition off one of the two ways to it, or build everything in one '
-        'mode with `-c`.',
+        formatTwoBuildsError(
+          label: request.label,
+          output: request.output,
+          firstDir: other,
+          secondDir: dir,
+          flutter: request.target == 'flutter',
+        ),
       );
     });
     if (twins.isNotEmpty) request.inputModules.removeWhere(twins.containsKey);
@@ -2551,7 +2620,9 @@ class Compiler {
           moduleBytes = taken!.bytes;
         }
       }
-      if (module != null || _lastModuleEdited || gone?.key == moduleKey) {
+      if (module != null ||
+          _lastModuleEdited && !_edits.keptAlone ||
+          gone?.key == moduleKey) {
         _editsKept = true;
         _edited.add(moduleId);
         if (module == null) {
@@ -2571,6 +2642,9 @@ class Compiler {
                     ? 'module-new: the first request for this module (the '
                           'worker keeps up to ${_modules.budgetBytes >> 20} MB '
                           'of modules)'
+                    : _edits.keptAlone
+                    ? 'module-alone: the first request for this module '
+                          'arrived alone'
                     : 'module-edited: the second request in a row that '
                           "changes only the module's own sources"),
           );
@@ -2709,8 +2783,12 @@ class Compiler {
     var grouped = false;
     var checked = false;
     final bool unedited =
-        keepLarge && module == null && seedFrom == null && !_lastModuleEdited;
-    final bool stripAll = unedited && !keepCycleBodies;
+        keepLarge &&
+            module == null &&
+            seedFrom == null &&
+            !_lastModuleEdited ||
+        module == null && _edits.keptAlone;
+    final bool stripAll = keepLarge && unedited && !keepCycleBodies;
     final Map<Library, List<String>>? cachedCond =
         module != null || moduleId != null ? Map.identity() : null;
 
@@ -4849,6 +4927,7 @@ class Compiler {
           : () => _keptAtNewKey =
                 !depEditSeed && _modules[id]?.stateKey == r.stateKey ||
                 _isLarge(r, groupFromBytes),
+      alone: large ? false : null,
     );
     _lastModuleEdited = edited;
     for (final other in dropped) {
@@ -7412,6 +7491,7 @@ Future<void> main(List<String> argv) async {
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
   var keepLargeFromFirst = false;
+  Duration aloneAfter = ModuleEdits.defaultAloneAfter;
   int? moduleBudgetMb = _moduleBudgetFromEnvironment();
   int moduleKbPerSource = Compiler.defaultModuleKbPerSource;
   int bundleMinKernels = _defaultBundleMinKernels;
@@ -7453,6 +7533,10 @@ Future<void> main(List<String> argv) async {
       keepEditedMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg == '--keep-large-from-first') {
       keepLargeFromFirst = true;
+    } else if (arg.startsWith('--alone-after-ms-for-test=')) {
+      aloneAfter = Duration(
+        milliseconds: int.parse(arg.substring(arg.indexOf('=') + 1)),
+      );
     } else if (arg.startsWith('--module-budget-mb=')) {
       moduleBudgetMb = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--group-from-mb=')) {
@@ -7518,6 +7602,7 @@ Future<void> main(List<String> argv) async {
     keepModuleMinSources: keepModuleMinSources,
     keepEditedMinSources: keepEditedMinSources,
     keepLargeFromFirst: keepLargeFromFirst,
+    aloneAfter: aloneAfter,
     moduleBudgetMb: moduleBudgetMb,
     moduleKbPerSource: moduleKbPerSource,
     bundleMinKernels: bundleMinKernels,
@@ -7590,8 +7675,10 @@ enum _Mode { auto, shared }
 /// loaded but compiles every source of each request again: a one-line edit
 /// recompiles the whole package. A module of at least
 /// `--keep-module-min-sources` sources (the default is
-/// [Compiler.defaultKeepModuleMinSources]) is compiled on a state of its own
-/// instead, and kept after the request: the next request for the module
+/// [Compiler.defaultKeepModuleMinSources]), or of `--keep-edited-min-sources`
+/// sources when it arrives alone (unconfirmed until the next request with the
+/// same key) or is being edited (see [ModuleEdits]), is compiled on a state of
+/// its own instead, and kept after the request: the next request for the module
 /// compiles only the sources that changed (by the digests Bazel sends), the
 /// libraries that import them, and, for an edit that leaves a library's
 /// outline as it was, only that library's bodies. Every other library is the

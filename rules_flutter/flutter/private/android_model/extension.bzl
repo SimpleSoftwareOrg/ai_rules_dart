@@ -126,6 +126,11 @@ def pub_git_plan(model):
         checkout, _, rel = rest.partition("/")
         referenced.setdefault(checkout, {})[rel] = True
 
+    # The .jar and .aar files the build takes from a git package.
+    for a in model.get("artifacts", {}).values():
+        for url in a.get("urls") or []:
+            add_ref(url)
+
     for p in model.get("projects", {}).values():
         if p.get("gradle_fallback"):
             continue
@@ -200,14 +205,22 @@ def merge_android_model_artifacts(existing, model):
     Args:
       existing: Dict of artifact key to artifact metadata, updated in place.
       model: The decoded `android_model.json` dict.
+
+    Returns:
+      The keys that `existing` did not have. The entry of any other key stays the one of the pin that
+      brought it: an address `pub:<path>` is good in the hub of that pin only.
     """
     if model.get("schema") != SCHEMA:
-        return
+        return []
+    added = []
     for key, a in model["artifacts"].items():
         known = existing.get(key)
         if known and known["sha256"] != a["sha256"]:
             fail("android_model: %s has the sha256 %s in one pin and %s in another" % (key, known["sha256"], a["sha256"]))
-        existing[key] = a
+        if not known:
+            existing[key] = a
+            added.append(key)
+    return added
 
 def _drop_build_files(ctx, root):
     """Removes BUILD files under `root`, so that the hub's globs see the whole directory."""
@@ -309,8 +322,12 @@ define_kt_toolchain(name = "kotlin_toolchain", experimental_use_abi_jars = True)
 """ % reason)
     ctx.file("defs.bzl", _STUB.format(reason = reason, message = repr(message)))
 
+def pin_command(model, pin_target):
+    """The command that writes the pin file `model` again."""
+    return "bazel run //%s:%s" % (model.package, pin_target)
+
 def _hub_impl(ctx):
-    pin = "bazel run //%s:%s" % (ctx.attr.model.package, ctx.attr.pin_target)
+    pin = pin_command(ctx.attr.model, ctx.attr.pin_target)
     model_path = ctx.path(ctx.attr.model)
     ctx.watch(model_path)
     text = ctx.read(model_path) if model_path.exists else ""
@@ -497,6 +514,12 @@ def _hub_impl(ctx):
         ctx.symlink(source, "ws/" + rel)
         linked.append(rel)
 
+    # A folder above the app that a `fileTree` takes libraries from: only its .jar and .aar files are
+    # linked, since it can hold anything else (projects, BUILD files). One that is added is seen.
+    jar_err = link_workspace_jar_dirs(ctx, model.get("workspace_jar_dirs", {}), linked, pin)
+    if jar_err:
+        fail(jar_err)
+
     # The debug key store the pin recorded, when it is in the workspace but not in the app's package:
     # linked like a project, so that the app's build reads it by a label of the hub.
     for p in model["projects"].values():
@@ -573,8 +596,90 @@ android_model_hub = repository_rule(
     environ = ["ANDROID_HOME", "ANDROID_SDK_ROOT"],
 )
 
+_MAX_WORKSPACE_JAR_DIRS = 100000
+
+def link_workspace_jar_dirs(ctx, dirs, linked, pin, limit = _MAX_WORKSPACE_JAR_DIRS, _fs = None):
+    """Links `.jar` and `.aar` files under `workspace_jar_dirs` into `ws/`.
+
+    Uses active-ancestor `realpath` tracking so symlink cycles stop without
+    skipping non-cyclic symlink aliases (which Bazel's `glob()` includes).
+
+    Args:
+      ctx: a `repository_ctx` (or `None` when `_fs` is passed in unit tests).
+      dirs: mapping of workspace-relative directory paths from the pin.
+      linked: workspace-relative directory paths already linked whole.
+      pin: pin command string for error messages.
+      limit: maximum number of directories to visit before returning an error.
+      _fs: optional fake filesystem struct for unit tests.
+
+    Returns:
+      An error string when `limit` is exceeded, else `None`.
+    """
+    folders = [("%s" % d, ()) for d in dirs]
+    visited = 0
+    skipped = 0
+
+    # Bound total pops separately from `visited` so skipped entries do not count as scanned dirs.
+    max_steps = limit * 10 + 1000
+    for _ in range(max_steps):
+        if not folders:
+            return None
+        rel, ancestors = folders.pop()
+        if [d for d in linked if rel == d or rel.startswith(d + "/")]:
+            skipped += 1
+            continue
+        folder = None
+        if _fs != None:
+            entry = _fs.entries.get(rel)
+            if entry == None or entry == "file":
+                skipped += 1
+                continue
+            real = _fs.realpaths.get(rel, "/ws/" + rel)
+        else:
+            folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
+            if not folder.exists or not folder.is_dir:
+                skipped += 1
+                continue
+            real = str(folder.realpath)
+        if real in ancestors:
+            skipped += 1
+            continue
+        if visited >= limit:
+            folders.append((rel, ancestors))
+            break
+        visited += 1
+        next_ancestors = ancestors + (real,)
+        if _fs != None:
+            for name in _fs.entries.get(rel, []):
+                path = rel + "/" + name
+                if name.startswith("."):
+                    continue
+                child_entry = _fs.entries.get(path)
+                if child_entry != None and child_entry != "file":
+                    if name != "build":
+                        folders.append((path, next_ancestors))
+                elif name.endswith((".jar", ".aar")) and ("ws/" + path) not in _fs.symlinks:
+                    _fs.symlinks.append("ws/" + path)
+        else:
+            for child in folder.readdir():
+                path = rel + "/" + child.basename
+                if child.basename.startswith("."):
+                    continue
+                elif child.is_dir:
+                    if child.basename != "build":
+                        folders.append((path, next_ancestors))
+                elif child.basename.endswith((".jar", ".aar")) and not ctx.path("ws/" + path).exists:
+                    ctx.symlink(child, "ws/" + path)
+    if folders:
+        return (
+            "android_model: workspace_jar_dirs stopped after scanning %d directories (%d skipped, %d remaining, e.g. %s); " +
+            "narrow the `fileTree` in Gradle to a dedicated folder such as `libs/` and pin again: `%s`"
+        ) % (visited, skipped, len(folders), sorted([f[0] for f in folders])[0], pin)
+    return None
+
 def _android_model_impl(mctx):
     artifacts = {}
+    origins = {}  # the pin that an artifact's entry is from
 
     # The pin writes an address inside the workspace that pinned as `ws:<path>`; the workspace that
     # builds is the root module's. A module with no pin tag needs no root path.
@@ -587,7 +692,7 @@ def _android_model_impl(mctx):
             mctx.watch(path)
             text = mctx.read(path) if path.exists else ""
             model = json.decode(text) if text.strip() else {}
-            merge_android_model_artifacts(artifacts, model)
+            origins.update({key: pin for key in merge_android_model_artifacts(artifacts, model)})
             android_model_hub(
                 name = pin.name,
                 model = pin.model,
@@ -598,9 +703,20 @@ def _android_model_impl(mctx):
         aar = a.get("aar")
         is_aapt2 = a["coordinate"].startswith("com.android.tools.build:aapt2:")
         is_desugar_config = a["coordinate"].startswith("com.android.tools:desugar_jdk_libs_configuration:")
+
+        # A .jar or .aar of the workspace or of a pub package, not of a Maven repository.
+        local = {}
+        if key.startswith("file/"):
+            pin = origins[key]
+            root, _, path = a["urls"][0].partition(":")
+            local = {
+                "hub": pin.name if root == "pub" else "",
+                "local_file": "pub/" + path if root == "pub" else "%s/%s" % (workspace_root, path),
+                "pin_command": pin_command(pin.model, pin.pin_target),
+            }
         maven_artifact(
             name = artifact_repo(key),
-            urls = maven_urls(workspace_urls(a["urls"], workspace_root)),
+            urls = [] if local else maven_urls(workspace_urls(a["urls"], workspace_root)),
             sha256 = a["sha256"],
             coordinate = a["coordinate"],
             file = key.rsplit("/", 1)[1],
@@ -609,6 +725,7 @@ def _android_model_impl(mctx):
             extract = bool(a.get("native_libs")) or is_aapt2 or is_desugar_config,
             executables = ["aapt2"] if is_aapt2 else [],
             exports = (["aapt2.exe"] if is_aapt2 else []) + (["META-INF/desugar/d8/desugar.json"] if is_desugar_config else []),
+            **local
         )
     return mctx.extension_metadata(reproducible = True)
 
