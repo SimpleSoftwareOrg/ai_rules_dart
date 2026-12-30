@@ -15,6 +15,7 @@ exports_files(["pubspec.lock"])
         "check_base_packages": "check_base_packages.py",
         "check_no_whole": "check_no_whole.sh",
         "check_part": "check_part.sh",
+        "check_part_modes": "check_part_modes.sh",
     }.items()
 ]
 

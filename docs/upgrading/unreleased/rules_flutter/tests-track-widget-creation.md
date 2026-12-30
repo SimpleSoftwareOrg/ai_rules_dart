@@ -22,5 +22,6 @@ common --no@rules_flutter//flutter:test_track_widget_creation
 - Without it, a test with `track_widget_creation = False` takes no `package:flutter` compiled in advance: it is compiled
   once on each machine or cache. So do debug apps with the line.
 
-Take `-c dbg` out of all commands and out of `.bazelrc`, and `-c opt` out of those that run tests. With either, Bazel
-configures the dependencies of a test twice, and each test writes a whole program of its own.
+Take `-c dbg` out of all commands and out of `.bazelrc`, and `-c opt` out of those that run tests: with either, Bazel
+configures the dependencies of a test twice. With `--experimental_output_paths=strip` as well, each test also links its
+whole program instead of the shared test part. The results are right; it only costs time and disk.

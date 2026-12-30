@@ -626,7 +626,7 @@ def _no_shared_part_package(package_name):
     """Whether `package_name` neither creates nor passes on a shared test part."""
     return package_name == "test" or package_name in _FLUTTER_TEST_BASE_PACKAGES
 
-def _best_part(ctx, dep_infos, fields):
+def _best_part(root, dep_infos, fields):
     best = None
     for info in dep_infos:
         for field in fields:
@@ -634,9 +634,9 @@ def _best_part(ctx, dep_infos, fields):
             if part == None:
                 continue
 
-            # Never use a part from another configuration: under path mapping both
+            # Never use a part of another configuration than the modules': under path mapping both
             # have one path and the wrong one would be used silently.
-            if part.dill.root.path != ctx.bin_dir.path:
+            if part.dill.root.path != root:
                 continue
             if best == None or part.src_count > best.src_count:
                 best = part
@@ -646,19 +646,25 @@ def _best_dep_part(ctx, dep_infos):
     """The shared part with the most sources among direct deps' `kernel_info.part` and `dep_part` in `ctx`'s configuration."""
     if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
         return None
-    return _best_part(ctx, dep_infos, ("part", "dep_part"))
+    return _best_part(ctx.bin_dir.path, dep_infos, ("part", "dep_part"))
 
-def _shared_test_part(ctx, dep_infos):
-    """The shared part for a test in `ctx`'s configuration: best direct `kernel_info.part`, or best `dep_part` when none."""
+def _shared_test_part(ctx, dep_infos, defines = ()):
+    """The shared part for a test: best direct `kernel_info.part`, or best `dep_part` when none.
+
+    It comes from the configuration of the test's modules, which is not the test's own with `-c opt` or `-c dbg`. A test
+    with `defines` of its own takes only a part of the test's configuration: its modules serve few other tests.
+    """
     if not _shared_test_part_enabled(ctx) or _is_windows_target(ctx):
         return None
     texts = getattr(ctx.attr, "_embed_test_sources", None)
     if texts != None and texts[BuildSettingInfo].value and _closure_texts(dep_infos):
         return None  # a part holds no source text: a test or group that asks for it keeps its whole program
-    direct = _best_part(ctx, dep_infos, ("part",))
+    roots = {} if defines else {_root_path(f): True for f in direct_dep_root_files(dep_infos)}
+    root = roots.keys()[0] if len(roots) == 1 else ctx.bin_dir.path
+    direct = _best_part(root, dep_infos, ("part",))
     if direct != None:
         return direct
-    return _best_part(ctx, dep_infos, ("dep_part",))
+    return _best_part(root, dep_infos, ("dep_part",))
 
 best_dep_part = _best_dep_part
 shared_test_part = _shared_test_part
@@ -2268,7 +2274,7 @@ def compile_flutter_modular_test_kernel(
         version_defines = version_defines,
         closure_root_files = direct_dep_root_files(dep_infos),
     )
-    part = _shared_test_part(ctx, dep_infos)
+    part = _shared_test_part(ctx, dep_infos, ctx.attr.defines)
     part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
     texts = _test_texts(ctx, _closure_texts(dep_infos))
     base_dill, used_part = _link_flutter_test_entry_module(ctx, dep_kernels, entry, output, part = part, part_output = part_output, texts = texts)
@@ -2493,7 +2499,7 @@ def compile_flutter_test_group_kernel(
         closure_root_files = direct_dep_root_files(dep_infos) + [k.koutline for k in member_kernels],
         env = struct(defines = list(defines) + list(extra_defines), flagfile = None),
     )
-    part = _shared_test_part(ctx, dep_infos)
+    part = _shared_test_part(ctx, dep_infos, defines)
     part_output = ctx.actions.declare_file(ctx.label.name + ".part") if part != None else None
     return _link_flutter_test_entry_module(ctx, all_kernels, entry, output, part = part, part_output = part_output, texts = _test_texts(ctx, _closure_texts(dep_infos)))
 

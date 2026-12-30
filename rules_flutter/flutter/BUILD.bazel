@@ -242,13 +242,13 @@ bool_flag(
 # once, as the shared part of a library, instead of into every test. On by
 # default. A `flutter_test` uses the part of the direct dependency with the most
 # own sources (or else the largest part passed on by a direct dependency), of
-# those with at least 64 that are built in the test's own configuration (one
-# that reads the test's own `defines` is not). The part is written only when a
+# those with at least 64 that are built in the configuration of the test's
+# modules (one that reads the test's own `defines` is not used). The part is written only when a
 # test asks for it. It leaves out `package:test` and `package:flutter_test`'s
 # base packages, which do not pass a part on. A test keeps its whole program on
 # Windows, with `embed_test_sources` when it tracks widget creation, when it
-# does not reach the shared files, and when no library in its dependency chain has a part built in
-# the test's own configuration. A `flutter_test`'s `test_kernel` output group
+# does not reach the shared files, and when no library in its dependency chain
+# has such a part. A `flutter_test`'s `test_kernel` output group
 # is always a whole program (linked by a second action only when requested), and
 # `test_part` is empty. To turn it off, put
 #   common --@rules_flutter//flutter:flutter_test_part=false
