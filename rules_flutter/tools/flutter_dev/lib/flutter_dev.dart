@@ -420,8 +420,17 @@ Future<int> _session(
   }
   args.addAll(defines);
   final String? versionFile = app.versionFile;
-  if (options.command == 'run' && !options.web && versionFile != null) {
-    args.addAll(appVersionArgs(versionFile, stderr));
+  if (versionFile != null) {
+    if (isAttach ? options.mode == Mode.debug : options.webReleaseCompiler) {
+      warnPubspecVersion(
+        versionFile,
+        File('$projectDir/pubspec.yaml').readAsStringSync(),
+        err,
+        attach: isAttach,
+      );
+    } else if (!isAttach) {
+      args.addAll(appVersionArgs(versionFile, stderr));
+    }
   }
   if (options.command == 'run' && options.web && app.isWeb) {
     args.addAll(appWebDefineArgs(app.webDefines, stockArgs));

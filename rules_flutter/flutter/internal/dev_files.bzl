@@ -134,7 +134,7 @@ def _stock_dev_record(ctx, is_debug, package_config, kernel_dill, env, pub_packa
     `defines` and `definesFile` are the environment the target compiled with (the `-D`s,
     after the `dart_defines` file's lines), which `flutter_dev` passes to the stock tool.
     `versionFile` is the JSON of the application's version, which it compiled with too; None on a
-    line whose tool passes no version, or on a web bundle.
+    line whose tool passes no version.
     `kernel` and `trackWidgetCreation` describe the debug kernel, for the stock compiler to start
     from: the file, and whether it tracks widget creation. None outside debug or on a web bundle.
     `main` is the target's entry file, relative to the workspace (`../<repo>/...` in another
@@ -248,7 +248,7 @@ def _flutter_dev_files_aspect_impl(target, ctx):
     elif FlutterWebInfo in target:
         is_own_app = True
         web_info = target[FlutterWebInfo]
-        app = _stock_dev_info(ctx, web_info.is_debug, web_info.package_config, None, is_web = True)
+        app = _stock_dev_info(ctx, web_info.is_debug, web_info.package_config, None, version_file = _version_file(ctx, web_info), is_web = True)
         stock.append(depset(app.stock))
         providers.append(FlutterStockDevInfo(record = app.record))
 

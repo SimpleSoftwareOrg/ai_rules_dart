@@ -1521,6 +1521,7 @@ until it updates this file, so the diff of this file is the API change of the pu
 - `FlutterWebInfo` (provider)
   - `is_debug` (field)
   - `package_config` (field)
+  - `version_file` (field)
 - `FlutterWindowsPluginInfo` (provider)
   - `hdrs` (field)
   - `include_dirs` (field)

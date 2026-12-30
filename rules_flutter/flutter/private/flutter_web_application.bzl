@@ -579,6 +579,7 @@ def _flutter_web_bundle_impl(ctx):
     web_info = FlutterWebInfo(
         is_debug = is_debug,
         package_config = dev_package_config,
+        version_file = version_out.json,
     )
     bundle_info = make_flutter_bundle_info(
         platform = "web",

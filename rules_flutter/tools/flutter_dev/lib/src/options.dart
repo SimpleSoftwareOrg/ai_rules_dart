@@ -180,6 +180,11 @@ class Options {
       ? Mode.profile
       : Mode.debug;
 
+  /// Whether the stock tool compiles a web app with dart2js or dart2wasm, not with the compiler of a
+  /// debug session: in profile and release mode, and with `--wasm` in debug mode too.
+  bool get webReleaseCompiler =>
+      web && (mode != Mode.debug || commandArgs.contains('--wasm'));
+
   /// Whether hot mode is off (`--no-hot`).
   bool get noHot => commandArgs.contains('--no-hot');
 

@@ -43,6 +43,46 @@ void main() {
     );
   });
 
+  test(
+    "warnPubspecVersion: a line when the target's version is not the pubspec's",
+    () {
+      final Directory tmp = Directory.systemTemp.createTempSync('defines_test');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      String line(String json, String pubspec, {bool attach = false}) {
+        final err = StringBuffer();
+        warnPubspecVersion(
+          (File('${tmp.path}/app.version.json')..writeAsStringSync(json)).path,
+          pubspec,
+          err,
+          attach: attach,
+        );
+        return err.toString();
+      }
+
+      const app = '{"build_name":"7.8.9","build_number":"42"}';
+      expect(line(app, 'name: a\nversion: 7.8.9+42 # ours\n'), isEmpty);
+      expect(line(app, "version: '7.8.9+42'\n"), isEmpty);
+      expect(
+        line('{"build_name":"7.8.9","build_number":""}', 'version: 7.8.9\n'),
+        isEmpty,
+      );
+      expect(
+        line('{"build_name":"","build_number":""}', 'name: a\n'),
+        isEmpty,
+      );
+      expect(
+        line(app, 'version: 1.0.0+1\n'),
+        "flutter_dev: the web app shows the pubspec's version, 1.0.0+1, and not the target's, "
+        '7.8.9+42: the stock tool has no option for it with --profile, --release or --wasm.\n',
+      );
+      expect(
+        line(app, 'name: a\n', attach: true),
+        "flutter_dev: after a hot reload or restart the app can show the pubspec's version, none, "
+        "and not the target's, 7.8.9+42: stock `flutter attach` has no option for it.\n",
+      );
+    },
+  );
+
   test('StockArgs.parse: defines in each spelling, the last one winning', () {
     final args = StockArgs.parse(<String>[
       '-d',
