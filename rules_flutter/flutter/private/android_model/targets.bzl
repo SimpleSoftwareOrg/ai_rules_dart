@@ -942,7 +942,9 @@ def _project(name, path, p, v, model, info, hub, label_of, dex_variants, extra_s
         java_library(
             name = name,
             srcs = jv,
-            deps = deps,
+            # A library may have only assets or resources, and `deps` needs a source.
+            deps = deps if jv else [],
+            runtime_deps = [] if jv else deps,
             plugins = plugins,
             javacopts = javacopts,
             **t

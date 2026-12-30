@@ -69,4 +69,5 @@ flutter {
 
 dependencies {
     implementation(project(":notes"))
+    implementation(project(":colors"))
 }
