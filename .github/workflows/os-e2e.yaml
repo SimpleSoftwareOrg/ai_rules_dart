@@ -1,0 +1,798 @@
+# Temporary workflow on a throwaway branch; never to be merged.
+on: {push: {branches: ["perf-lab/os-*"]}}
+name: perf-lab e2e of some folders
+permissions: {contents: read}
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    defaults: {run: {working-directory: rules_flutter, shell: bash}}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: {persist-credentials: false}
+      - {if: "runner.os == 'Linux'", run: .github/scripts/enable_linux_sandbox.sh}
+      - {if: "runner.os != 'Windows'", uses: ./rules_flutter/.github/actions/android-ndk}
+      - run: |
+          #!/bin/bash
+          set -euo pipefail
+          
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 kernel.perf_event_paranoid=1 || true
+          export RULES="$PWD"
+          export LAB="${RUNNER_TEMP:-/tmp}/lab"
+          mkdir -p "$LAB"
+          echo "PROF HOST $(uname -m) $(nproc)cpus"
+          df -h / | tail -1
+          free -g | head -2
+          command -v perf || echo "NO_PERF"
+          command -v strace || echo "NO_STRACE"
+          command -v gcc || echo "NO_GCC"
+          
+          cat > "$LAB/c_insn.c" <<'C'
+          #define _GNU_SOURCE
+          #include <errno.h>
+          #include <linux/perf_event.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include <sys/ioctl.h>
+          #include <sys/syscall.h>
+          #include <sys/wait.h>
+          #include <unistd.h>
+          
+          static int perf_open(int on_exec) {
+            struct perf_event_attr attr;
+            memset(&attr, 0, sizeof(attr));
+            attr.type = PERF_TYPE_HARDWARE;
+            attr.size = sizeof(attr);
+            attr.config = PERF_COUNT_HW_INSTRUCTIONS;
+            attr.read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING;
+            attr.inherit = 1;
+            attr.exclude_kernel = 1;
+            attr.exclude_hv = 1;
+            if (on_exec) {
+              attr.disabled = 1;
+              attr.enable_on_exec = 1;
+            }
+            return (int)syscall(SYS_perf_event_open, &attr, 0, -1, -1, 0);
+          }
+          
+          int main(int argc, char **argv) {
+            if (argc < 2) {
+              fprintf(stderr, "usage: c_insn [-o file] cmd...\n");
+              return 2;
+            }
+            const char *out_path = NULL;
+            int i = 1;
+            if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
+              out_path = argv[i + 1];
+              i += 2;
+            }
+            int fd = perf_open(1);
+            if (fd < 0) {
+              perror("perf_event_open");
+              return 97;
+            }
+            pid_t pid = fork();
+            if (pid < 0) {
+              perror("fork");
+              return 98;
+            }
+            if (pid == 0) {
+              /* Close fd? Wait: keep? No, O_CLOEXEC isn't set, fd inherits so exec enables it. */
+              execvp(argv[i], argv + i);
+              perror("execvp");
+              _exit(127);
+            }
+            int status = 0;
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+            struct { uint64_t val, en, run; } buf = {0, 0, 0};
+            ssize_t n = read(fd, &buf, sizeof(buf));
+            close(fd);
+            if (n != (ssize_t)sizeof(buf)) {
+              fprintf(stderr, "c_insn: short read %zd\n", n);
+              return 99;
+            }
+            if (buf.en && buf.run < buf.en) {
+              fprintf(stderr, "c_insn: counter multiplexed %llu/%llu\n",
+                      (unsigned long long)buf.run, (unsigned long long)buf.en);
+            }
+            FILE *out = out_path ? fopen(out_path, "w") : stderr;
+            if (out) {
+              fprintf(out, "%llu instructions\n", (unsigned long long)buf.val);
+              if (out_path) fclose(out);
+            }
+            if (WIFEXITED(status)) return WEXITSTATUS(status);
+            if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+            return 1;
+          }
+          C
+          gcc -O2 -o "$LAB/c_insn" "$LAB/c_insn.c"
+          echo "PROF c_insn_true $("$LAB/c_insn" /bin/true 2>&1)"
+          
+          # Quick check if perf record works
+          PERF_OK=0
+          if command -v perf >/dev/null 2>&1; then
+            if perf stat -e instructions:u /bin/true >/dev/null 2>&1; then
+              PERF_OK=1
+              echo "PROF PERF_OK=1"
+            fi
+          fi
+          if [ "$PERF_OK" = "0" ] && command -v apt-get >/dev/null 2>&1; then
+            sudo apt-get update -qq >/dev/null 2>&1 || true
+            sudo apt-get install -y -qq linux-tools-common linux-tools-generic "linux-tools-$(uname -r)" >/dev/null 2>&1 || true
+            if command -v perf >/dev/null 2>&1 && perf stat -e instructions:u /bin/true >/dev/null 2>&1; then
+              PERF_OK=1
+              echo "PROF PERF_OK=1_INSTALLED"
+            else
+              echo "PROF PERF_OK=0"
+            fi
+          fi
+          
+          # Note: also install strace if missing, tiny package, great for counting execve
+          STRACE_OK=0
+          if command -v strace >/dev/null 2>&1; then
+            STRACE_OK=1
+          else
+            sudo apt-get install -y -qq strace >/dev/null 2>&1 || true
+            command -v strace >/dev/null 2>&1 && STRACE_OK=1
+          fi
+          echo "PROF STRACE_OK=$STRACE_OK"
+          
+          export PERF_OK STRACE_OK
+          python3 -u - <<'PY'
+          import glob, json, os, re, shutil, stat, subprocess, sys
+          
+          RULES = os.environ["RULES"]
+          LAB = os.environ["LAB"]
+          C_INSN = LAB + "/c_insn"
+          WS = LAB + "/devtools"
+          PKG = "packages/devtools_app"
+          FLUTTER = LAB + "/flutter"
+          G = 1e9
+          
+          def sh(cmd, cwd=None, check=True, env=None, capture=False):
+              if capture:
+                  return subprocess.run(cmd, cwd=cwd, check=check, env=env,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+              return subprocess.run(cmd, cwd=cwd, check=check, env=env)
+          
+          def read(p): return open(p, encoding="utf-8").read()
+          def write(p, t):
+              os.makedirs(os.path.dirname(p), exist_ok=True)
+              open(p, "w", encoding="utf-8").write(t)
+          def say(*a): print("PROF", *a, flush=True)
+          
+          def count_cmd(cmd, cwd=None, env=None, check=False):
+              out_f = LAB + "/last_insn.txt"
+              if os.path.exists(out_f): os.remove(out_f)
+              r = subprocess.run([C_INSN, "-o", out_f, *cmd], cwd=cwd, env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+              n = None
+              if os.path.exists(out_f):
+                  m = re.search(r"(\d+) instructions", read(out_f))
+                  if m: n = int(m.group(1))
+              if check and r.returncode != 0:
+                  say("CMD_FAIL", r.returncode, cmd[:6], r.stderr[-500:], r.stdout[-500:])
+                  raise RuntimeError(f"cmd failed: {cmd}")
+              return n, r.returncode, r.stdout, r.stderr
+          
+          def count_median(cmd, cwd=None, env=None, reps=3):
+              vals = []
+              rc = 0
+              for _ in range(reps):
+                  n, rc, _, _ = count_cmd(cmd, cwd=cwd, env=env)
+                  if n is not None: vals.append(n)
+              vals.sort()
+              return vals[len(vals)//2] if vals else None, vals, rc
+          
+          # 1. Prepare DevTools exactly as real_groups.py
+          spec = read(RULES + "/real_apps/devtools/app.yaml")
+          commit = re.search(r"^commit: (\w+)", spec, re.M)[1]
+          version = re.search(r"^flutter: ([\w.]+)", spec, re.M)[1]
+          say(f"devtools={commit} flutter={version}")
+          sh(["git", "init", "-q", WS])
+          sh(["git", "fetch", "-q", "--depth", "1", "https://github.com/flutter/devtools.git", commit], WS)
+          sh(["git", "checkout", "-q", "FETCH_HEAD"], WS)
+          sh(["git", "clone", "-q", "--depth", "1", "--branch", version, "https://github.com/flutter/flutter.git", FLUTTER])
+          fbin, dbin = FLUTTER + "/bin/flutter", FLUTTER + "/bin/dart"
+          sh([fbin, "--suppress-analytics", "pub", "get"], WS + "/" + PKG)
+          for p in ("packages/devtools_test", PKG):
+              sh([dbin, "run", "build_runner", "build", "--delete-conflicting-outputs"], f"{WS}/{p}", check=False)
+          sh(["git", "checkout", "-q", "pubspec.lock"], WS)
+          for d in (".dart_tool", "packages/devtools_test/.dart_tool", PKG + "/.dart_tool", PKG + "/build"):
+              shutil.rmtree(f"{WS}/{d}", ignore_errors=True)
+          shutil.copytree(RULES + "/real_apps/devtools/overlay", WS, dirs_exist_ok=True)
+          with open(WS + "/MODULE.bazel", "a") as m:
+              for x in ("dart", "flutter"):
+                  m.write(f'\nlocal_path_override(module_name = "ai_rules_{x}", path = "{RULES}/rules_{x}")\n')
+          
+          # Also write empty tests in packages/devtools_app/test/
+          root = f"{WS}/{PKG}"
+          write(root + "/test/_prof_empty_unit_test.dart", """
+          import 'package:flutter_test/flutter_test.dart';
+          void main() {
+            test('empty', () {});
+          }
+          """)
+          write(root + "/test/_prof_empty_widget_test.dart", """
+          import 'package:flutter_test/flutter_test.dart';
+          void main() {
+            testWidgets('empty', (tester) async {});
+          }
+          """)
+          write(root + "/test/_prof_empty_pump_test.dart", """
+          import 'package:flutter/widgets.dart';
+          import 'package:flutter_test/flutter_test.dart';
+          void main() {
+            testWidgets('empty', (tester) async {
+              await tester.pumpWidget(const SizedBox());
+            });
+          }
+          """)
+          
+          def sources(main):
+              seen, todo = {main}, [main]
+              while todo:
+                  f = todo.pop()
+                  for u in re.findall(r"^\s*(?:import|export|part)\s+'([^']+)'", read(f"{root}/{f}"), re.M):
+                      if ":" in u: continue
+                      q = os.path.normpath(os.path.join(os.path.dirname(f), u))
+                      if not os.path.exists(f"{root}/{q}"): return None
+                      if q not in seen: seen.add(q); todo.append(q)
+              return sorted(seen - {main})
+          
+          def quoted(xs): return "[" + ", ".join(json.dumps(x) for x in xs) + "]"
+          
+          b = f"{root}/BUILD.bazel"
+          t = read(b)
+          t = t[:t.index("# Self-contained widget tests of devtools_app")]
+          t = t.replace('flutter_library(\n    name = "devtools_app",',
+                        'flutter_library(\n    name = "devtools_app",\n    visibility = ["//visibility:public"],')
+          deps = re.findall(r"@deps//:\w+", t)
+          write(f"{WS}/packages/devtools_test/BUILD.bazel",
+                'load("@rules_flutter//flutter:defs.bzl", "flutter_library")\n\n'
+                'flutter_library(\n    name = "devtools_test",\n    testonly = True,\n    package_name = "devtools_test",\n'
+                '    srcs = glob(["lib/**/*.dart"]),\n    visibility = ["//visibility:public"],\n    deps = [\n'
+                + "".join(f'        "{x}",\n' for x in ["//packages/devtools_app", "//packages/devtools_app_shared", "//packages/devtools_shared"]
+                          + sorted(set(deps) | {"@deps//:flutter_test", "@deps//:integration_test", "@deps//:mockito"}))
+                + "    ],\n)\n")
+          
+          full_deps = sorted(set(deps) | {"@deps//:" + x for x in ("fake_async", "flutter_test", "mockito", "stager", "stream_channel", "test", "web_socket_channel")})
+          full_deps = [":devtools_app", "//packages/devtools_app_shared", "//packages/devtools_extensions", "//packages/devtools_shared", "//packages/devtools_test"] + full_deps
+          
+          chosen = {
+              "least": "test/shared/offline/review_history_on_disconnect_test.dart",
+              "least2": "test/shared/primitives/list_queue_value_notifier_test.dart",
+              "median": "test/screens/network/network_hot_restart_test.dart",
+              "median2": "test/framework/initializer_test.dart",
+          }
+          for k, path in chosen.items():
+              lines = read(f"{root}/{path}").splitlines()
+              imports = [l for l in lines if l.startswith(("import ", "export "))]
+              has_tw = "testWidgets" in "\n".join(lines)
+              say(f"FILE {k}|{path}|lines={len(lines)}|testWidgets={has_tw}|imports={len(imports)}|{imports[:10]}")
+          
+          out = [
+              t,
+              "_DEPS = " + quoted(full_deps) + "\n",
+              'flutter_test(name = "prof_empty_unit", size = "small", main = "test/_prof_empty_unit_test.dart", deps = ["@deps//:flutter", "@deps//:flutter_test"])\n',
+              'flutter_test(name = "prof_empty_widget", size = "small", main = "test/_prof_empty_widget_test.dart", deps = ["@deps//:flutter", "@deps//:flutter_test"])\n',
+              'flutter_test(name = "prof_empty_pump", size = "small", main = "test/_prof_empty_pump_test.dart", deps = ["@deps//:flutter", "@deps//:flutter_test"])\n',
+              'flutter_test(name = "prof_empty_widget_dtdeps", size = "small", main = "test/_prof_empty_widget_test.dart", deps = _DEPS)\n',
+          ]
+          for k, path in chosen.items():
+              srcs = sources(path) or []
+              out.append(f'flutter_test(name = "prof_{k}", size = "medium", main = "{path}", srcs = {quoted(srcs)}, deps = _DEPS)\n')
+          write(b, "\n".join(out))
+          
+          # Bazel build & test
+          targets = ["prof_empty_unit", "prof_empty_widget", "prof_empty_pump", "prof_empty_widget_dtdeps",
+                     "prof_least", "prof_least2", "prof_median", "prof_median2"]
+          labels = [f"//{PKG}:{n}" for n in targets]
+          r = sh(["bazel", "test", "--jobs=4", "--local_test_jobs=4", "--test_output=errors", "--noshow_progress", *labels], cwd=WS, capture=True, check=False)
+          say("BAZEL_TEST_RC", r.returncode)
+          if r.returncode != 0:
+              print(r.stdout[-3000:], flush=True)
+              print(r.stderr[-3000:], flush=True)
+          
+          info = sh(["bazel", "info", "bazel-bin", "output_base", "execution_root"], cwd=WS, capture=True).stdout.splitlines()
+          bbin = info[0].split(": ", 1)[1].strip()
+          obase = info[1].split(": ", 1)[1].strip()
+          execroot = info[2].split(": ", 1)[1].strip()
+          say(f"bazel-bin={bbin} execroot={execroot}")
+          
+          # 2. Measure via Bazel --run_under=c_insn --spawn_strategy=local
+          wrap_sh = LAB + "/wrap.sh"
+          write(wrap_sh, f'#!/bin/bash\nexec {C_INSN} "$@"\n')
+          os.chmod(wrap_sh, 0o755)
+          sh(["bazel", "test", "--jobs=4", "--local_test_jobs=1", "--nocache_test_results",
+              f"--run_under={wrap_sh}", "--spawn_strategy=local", "--noshow_progress", *labels], cwd=WS, capture=True, check=False)
+          for n in targets:
+              log = read(f"{WS}/bazel-testlogs/{PKG}/{n}/test.log")
+              m = re.findall(r"(\d+) instructions", log)
+              say(f"BAZEL_RUN_UNDER|{n}|{int(m[-1])/G:.3f} G" if m else f"BAZEL_RUN_UNDER|{n}|MISSING")
+          
+          # 3. Inspect test-setup.sh and runfiles / env for each target
+          dump_sh = LAB + "/dump_env.sh"
+          write(dump_sh, f"""#!/bin/bash
+          t="${{TEST_TARGET##*:}}"
+          env | grep -E '^(FLUTTER_TEST_|TEST_|XML_|RUNFILES|JAVA_RUNFILES|PYTHON_RUNFILES)' | sort > "{LAB}/env_${{t}}.txt"
+          echo "PWD=$(pwd)" >> "{LAB}/env_${{t}}.txt"
+          echo "ARGS=$*" >> "{LAB}/env_${{t}}.txt"
+          exec "$@"
+          """)
+          os.chmod(dump_sh, 0o755)
+          sh(["bazel", "test", "--jobs=4", "--local_test_jobs=1", "--nocache_test_results",
+              f"--run_under={dump_sh}", "--spawn_strategy=local", "--noshow_progress",
+              f"//{PKG}:prof_empty_widget", f"//{PKG}:prof_least", f"//{PKG}:prof_median", f"//{PKG}:prof_median2",
+              f"//{PKG}:prof_empty_unit", f"//{PKG}:prof_empty_pump", f"//{PKG}:prof_empty_widget_dtdeps"],
+             cwd=WS, capture=True, check=False)
+          
+          # Measure Bazel's test-setup.sh wrapper directly!
+          test_setup = execroot + "/_bazel_runner"  # search for test-setup.sh
+          setup_cands = glob.glob(obase + "/sandbox/**/_bazel_test_setup*", recursive=False)
+          ts_cands = [execroot + "/external/bazel_tools/tools/test/test-setup.sh",
+                      obase + "/external/bazel_tools/tools/test/test-setup.sh"]
+          ts_path = next((p for p in ts_cands if os.path.exists(p)), None)
+          if not ts_path:
+              # find in obase/execroot
+              out_f = sh(["find", obase, "-maxdepth", "6", "-name", "test-setup.sh"], capture=True, check=False).stdout.splitlines()
+              ts_path = out_f[0] if out_f else None
+          say(f"test_setup={ts_path}")
+          
+          def load_target_env(n):
+              rf_dir = f"{bbin}/{PKG}/{n}.runfiles"
+              env = dict(os.environ)
+              txt = read(f"{LAB}/env_{n}.txt")
+              for line in txt.splitlines():
+                  if line.startswith(("PWD=", "ARGS=")): continue
+                  if "=" in line:
+                      k, v = line.split("=", 1)
+                      env[k] = v
+              ws_name = env.get("TEST_WORKSPACE", "_main")
+              env["RUNFILES_DIR"] = rf_dir
+              env["TEST_SRCDIR"] = rf_dir
+              env["TEST_TMPDIR"] = LAB + f"/tmp_{n}"
+              env["TEST_UNDECLARED_OUTPUTS_DIR"] = LAB + f"/uout_{n}"
+              env["XML_OUTPUT_FILE"] = LAB + f"/xml_{n}.xml"
+              os.makedirs(env["TEST_TMPDIR"], exist_ok=True)
+              os.makedirs(env["TEST_UNDECLARED_OUTPUTS_DIR"], exist_ok=True)
+              cwd = rf_dir + "/" + ws_name
+              exe = f"{bbin}/{PKG}/{n}"
+              return exe, cwd, env, rf_dir, ws_name
+          
+          def dir_size(p):
+              if not p or not os.path.exists(p): return 0
+              if os.path.isfile(p): return os.path.getsize(p)
+              tot = 0
+              for d, _, fs in os.walk(p):
+                  for fn in fs:
+                      fp = os.path.join(d, fn)
+                      if os.path.exists(fp): tot += os.path.getsize(fp)
+              return tot
+          
+          def resolve_rf(rf_dir, key):
+              if not key: return None
+              return os.path.realpath(os.path.join(rf_dir, key))
+          
+          # Print sizes & env of key targets
+          for n in ("prof_empty_unit", "prof_empty_widget", "prof_empty_pump", "prof_empty_widget_dtdeps", "prof_least", "prof_median", "prof_median2"):
+              exe, cwd, env, rf_dir, ws_name = load_target_env(n)
+              sizes = {}
+              for k in ("FLUTTER_TEST_DILL", "FLUTTER_TEST_PART", "FLUTTER_TEST_BASE_DILL", "FLUTTER_TEST_SNAPSHOT", "FLUTTER_TEST_ASSETS", "FLUTTER_TEST_TESTER", "FLUTTER_TEST_ICU"):
+                  v = env.get(k)
+                  p = resolve_rf(rf_dir, v)
+                  sizes[k.removeprefix("FLUTTER_TEST_")] = round(dir_size(p) / (1024*1024), 3) if p else 0
+              say(f"SIZES_MB|{n}|runner={round(dir_size(os.path.realpath(exe))/(1024*1024), 2)}|{json.dumps(sizes)}")
+              if n == "prof_median":
+                  snap_p = resolve_rf(rf_dir, env.get("FLUTTER_TEST_SNAPSHOT"))
+                  if snap_p and os.path.isdir(snap_p):
+                      say("SNAP_FILES|" + json.dumps({fn: os.path.getsize(os.path.join(snap_p, fn)) for fn in sorted(os.listdir(snap_p))}))
+                  assets_p = resolve_rf(rf_dir, env.get("FLUTTER_TEST_ASSETS"))
+                  if assets_p and os.path.isdir(assets_p):
+                      af = {}
+                      for d, _, fs in os.walk(assets_p):
+                          for fn in fs:
+                              fp = os.path.join(d, fn)
+                              af[os.path.relpath(fp, assets_p)] = os.path.getsize(fp)
+                      say("ASSETS_FILES|" + json.dumps(af))
+                  say("MEDIAN_ENV|" + json.dumps({k: v for k, v in env.items() if k.startswith("FLUTTER_TEST_")}))
+          
+          # Measure test-setup.sh overhead with /bin/true
+          if ts_path:
+              _, cwd, env, rf_dir, _ = load_target_env("prof_empty_widget")
+              # Create minimal test-setup env
+              ts_env = dict(env)
+              ts_env["TEST_SRCDIR"] = rf_dir
+              ts_env["TEST_TMPDIR"] = LAB + "/ts_tmp"
+              ts_env["TEST_LOGSPLITTER_OUTPUT_FILE"] = LAB + "/ts_split"
+              ts_env["TEST_INFRASTRUCTURE_FAILURE_FILE"] = LAB + "/ts_inf"
+              os.makedirs(ts_env["TEST_TMPDIR"], exist_ok=True)
+              n_ts, vals_ts, rc_ts = count_median([ts_path, "/bin/true"], cwd=cwd, env=ts_env, reps=3)
+              say(f"TEST_SETUP_TRUE|rc={rc_ts}|med={n_ts/G:.4f} G|all={[round(x/G,4) for x in vals_ts]}" if n_ts else f"TEST_SETUP_TRUE|rc={rc_ts}|NONE")
+              # Also measure test-setup.sh wrapping prof_empty_widget
+              exe, cwd, env, rf_dir, _ = load_target_env("prof_empty_widget")
+              ts_env = dict(env)
+              ts_env["TEST_SRCDIR"] = rf_dir
+              ts_env["TEST_TMPDIR"] = LAB + "/ts_tmp2"
+              os.makedirs(ts_env["TEST_TMPDIR"], exist_ok=True)
+              n_tse, vals_tse, rc_tse = count_median([ts_path, exe], cwd=cwd, env=ts_env, reps=3)
+              say(f"TEST_SETUP_EMPTY|rc={rc_tse}|med={n_tse/G:.4f} G|all={[round(x/G,4) for x in vals_tse]}" if n_tse else f"TEST_SETUP_EMPTY|rc={rc_tse}|NONE")
+          
+          # 4. Split runner vs flutter_tester using a FLUTTER_TEST_TESTER shim
+          def make_tester_shim(real_tester, insn_out, argv_out=None, env_out=None):
+              shim = LAB + "/tester_shim.sh"
+              extra = ""
+              if argv_out:
+                  extra += f'printf "%s\\n" "$@" > {argv_out}\n'
+              if env_out:
+                  extra += f'env | sort > {env_out}\n'
+              write(shim, f'#!/bin/bash\n{extra}exec {C_INSN} -o {insn_out} {real_tester} "$@"\n')
+              os.chmod(shim, 0o755)
+              return shim
+          
+          def split_runner_tester(n, reps=3, no_xml=False, preconcat=False):
+              exe, cwd, env, rf_dir, ws_name = load_target_env(n)
+              real_tester = resolve_rf(rf_dir, env["FLUTTER_TEST_TESTER"])
+              t_out = LAB + f"/tester_insn_{n}.txt"
+              argv_out = LAB + f"/tester_argv_{n}.txt"
+              env_out = LAB + f"/tester_env_{n}.txt"
+              shim = make_tester_shim(real_tester, t_out, argv_out, env_out)
+              run_env = dict(env)
+              run_env["FLUTTER_TEST_TESTER"] = shim
+              # Runfiles lookup: flutter_test_runner calls r.rlocation(key), which checks absolute paths?
+              # Better: pass a wrapper executable via a symlink inside rf_dir or check if rlocation keeps absolute path!
+              # Wait: let's test by replacing the real symlink or putting shim at a runfiles key.
+              shim_key = ws_name + "/__prof_tester_shim.sh"
+              shim_path = rf_dir + "/" + shim_key
+              shutil.copy2(shim, shim_path)
+              os.chmod(shim_path, 0o755)
+              run_env["FLUTTER_TEST_TESTER"] = shim_key
+              if no_xml:
+                  run_env.pop("XML_OUTPUT_FILE", None)
+              if preconcat:
+                  dill_p = resolve_rf(rf_dir, env["FLUTTER_TEST_DILL"])
+                  part_p = resolve_rf(rf_dir, env.get("FLUTTER_TEST_PART"))
+                  comb_key = ws_name + f"/__prof_comb_{n}.dill"
+                  comb_path = rf_dir + "/" + comb_key
+                  with open(comb_path, "wb") as out_f:
+                      out_f.write(open(dill_p, "rb").read())
+                      if part_p and os.path.exists(part_p) and os.path.getsize(part_p) > 0:
+                          out_f.write(open(part_p, "rb").read())
+                  run_env["FLUTTER_TEST_DILL"] = comb_key
+                  run_env.pop("FLUTTER_TEST_PART", None)
+              tots, testers = [], []
+              rc = 0
+              for _ in range(reps):
+                  if os.path.exists(t_out): os.remove(t_out)
+                  nt, rc, out_s, err_s = count_cmd([exe], cwd=cwd, env=run_env)
+                  tn = None
+                  if os.path.exists(t_out):
+                      m = re.search(r"(\d+) instructions", read(t_out))
+                      if m: tn = int(m.group(1))
+                  if nt is not None and tn is not None:
+                      tots.append(nt)
+                      testers.append(tn)
+                  else:
+                      say(f"SPLIT_MISS|{n}|rc={rc}|nt={nt}|tn={tn}|err={err_s[-300:]}")
+              if os.path.exists(shim_path): os.remove(shim_path)
+              if not tots:
+                  return None, None, None
+              tots.sort(); testers.sort()
+              tot_m = tots[len(tots)//2]
+              tst_m = testers[len(testers)//2]
+              # Note: shim bash overhead is ~0.002 G, measure separately!
+              return tot_m, tst_m, tot_m - tst_m
+          
+          # Measure bash shim overhead
+          shim_empty = LAB + "/shim_empty.sh"
+          write(shim_empty, f'#!/bin/bash\nexec {C_INSN} -o {LAB}/shim_empty_out.txt /bin/true "$@"\n')
+          os.chmod(shim_empty, 0o755)
+          n_shim, _, _ = count_median([shim_empty], reps=3)
+          say(f"SHIM_OVERHEAD|{n_shim/G:.4f} G")
+          
+          # Measure flutter_test_runner CLI fast-fail (startup alone)
+          exe_ew, cwd_ew, env_ew, _, _ = load_target_env("prof_empty_widget")
+          n_rboot, vals_rb, rc_rb = count_median([exe_ew, "--bad-flag"], cwd=cwd_ew, env=env_ew, reps=3)
+          say(f"RUNNER_BOOT_ONLY|rc={rc_rb}|med={n_rboot/G:.4f} G|all={[round(x/G,4) for x in vals_rb]}")
+          
+          # Measure split for all targets
+          captured_tester_args = {}
+          for n in ("prof_empty_unit", "prof_empty_widget", "prof_empty_pump", "prof_empty_widget_dtdeps", "prof_least", "prof_least2", "prof_median", "prof_median2"):
+              tot, tst, run_only = split_runner_tester(n, reps=3)
+              if tot is not None:
+                  say(f"SPLIT|{n}|total={tot/G:.3f} G|runner={run_only/G:.3f} G|tester={tst/G:.3f} G")
+                  if os.path.exists(LAB + f"/tester_argv_{n}.txt"):
+                      captured_tester_args[n] = read(LAB + f"/tester_argv_{n}.txt").splitlines()
+                      if n in ("prof_empty_widget", "prof_median"):
+                          say(f"TESTER_ARGV|{n}|{json.dumps(captured_tester_args[n])}")
+              else:
+                  say(f"SPLIT|{n}|FAILED")
+          
+          # Runner ablations on prof_median: no_xml, preconcat
+          for n in ("prof_empty_widget", "prof_median"):
+              tot_nx, tst_nx, run_nx = split_runner_tester(n, reps=3, no_xml=True)
+              if tot_nx is not None:
+                  say(f"ABL_RUNNER|{n}|no_xml|total={tot_nx/G:.3f} G|runner={run_nx/G:.3f} G|tester={tst_nx/G:.3f} G")
+              tot_pc, tst_pc, run_pc = split_runner_tester(n, reps=3, preconcat=True)
+              if tot_pc is not None:
+                  say(f"ABL_RUNNER|{n}|preconcat|total={tot_pc/G:.3f} G|runner={run_pc/G:.3f} G|tester={tst_pc/G:.3f} G")
+          
+          # Count execve calls during runner execution with strace
+          if os.environ.get("STRACE_OK") == "1":
+              exe, cwd, env, _, _ = load_target_env("prof_empty_widget")
+              st_f = LAB + "/strace_empty.txt"
+              sh(["strace", "-f", "-e", "trace=execve", "-o", st_f, exe], cwd=cwd, env=env, check=False)
+              execs = [l.strip() for l in read(st_f).splitlines() if "execve(" in l]
+              say(f"STRACE_EXECS|prof_empty_widget|count={len(execs)}")
+              for l in execs[:20]: say("EXEC|" + l[:220])
+          
+          # 5. Direct flutter_tester ablations!
+          # Build a tiny helper dill: void main() { exit(0); }
+          # Find dart, dartaotruntime, frontend_server, gen_snapshot, platform_strong.dill inside obase
+          dartaot = sh(["find", obase + "/external", "-maxdepth", "4", "-name", "dartaotruntime", "-type", "f"], capture=True).stdout.splitlines()
+          fe_snaps = sh(["find", obase + "/external", "-maxdepth", "8", "-name", "frontend_server*.snapshot", "-type", "f"], capture=True).stdout.splitlines()
+          plat_dills = sh(["find", obase + "/external", "-maxdepth", "6", "-name", "flutter_patched_sdk", "-type", "d"], capture=True).stdout.splitlines()
+          gen_snaps = sh(["find", obase + "/external", "-maxdepth", "6", "-name", "gen_snapshot", "-type", "f"], capture=True).stdout.splitlines()
+          say(f"SDK_TOOLS|dartaot={len(dartaot)}|fe={len(fe_snaps)}|plat={len(plat_dills)}|gs={len(gen_snaps)}")
+          
+          # Pick matching flutter SDK ones (prefer one next to flutter_tester)
+          exe_m, cwd_m, env_m, rf_m, ws_m = load_target_env("prof_median")
+          real_tester = resolve_rf(rf_m, env_m["FLUTTER_TEST_TESTER"])
+          plat_dir = next((p for p in plat_dills if os.path.exists(p + "/platform_strong.dill")), None)
+          fe_snap = fe_snaps[0] if fe_snaps else None
+          # dartaotruntime matching fe_snap
+          dartaot_bin = dartaot[0] if dartaot else None
+          for da in dartaot:
+              if "flutter" in da:
+                  dartaot_bin = da
+                  break
+          gs_bin = next((g for g in gen_snaps if "linux" in g or "x64" in g or "arm64" in g), gen_snaps[0] if gen_snaps else None)
+          say(f"SELECTED|dartaot={dartaot_bin}|fe={fe_snap}|plat={plat_dir}|gs={gs_bin}|tester={real_tester}")
+          
+          # Compile tiny exit0.dart with frontend_server (using --platform or plain dart kernel)
+          exit0_src = LAB + "/exit0.dart"
+          exit0_dill = LAB + "/exit0.dill"
+          write(exit0_src, "import 'dart:io';\nvoid main() => exit(0);\n")
+          if dartaot_bin and fe_snap and plat_dir:
+              r_fe = sh([dartaot_bin, fe_snap,
+                         "--sdk-root", plat_dir + "/",
+                         "--target=flutter",
+                         "--incremental",
+                         "--output-dill", exit0_dill,
+                         exit0_src], cwd=LAB, capture=True, check=False)
+              say(f"FE_EXIT0_RC={r_fe.returncode}|size={os.path.getsize(exit0_dill) if os.path.exists(exit0_dill) else 0}")
+              if r_fe.returncode != 0:
+                  say("FE_ERR|" + r_fe.stderr[-400:])
+          
+          def tester_env_for(n):
+              exe, cwd, env, rf_dir, _ = load_target_env(n)
+              tenv = {
+                  "PATH": env.get("PATH", "/usr/bin:/bin"),
+                  "FLUTTER_TEST": "true",
+                  "APP_NAME": env.get("FLUTTER_TEST_APP_NAME", ""),
+                  "HOME": LAB + "/fake_home",
+                  "TMPDIR": LAB + "/fake_tmp",
+              }
+              os.makedirs(tenv["HOME"], exist_ok=True)
+              os.makedirs(tenv["TMPDIR"], exist_ok=True)
+              if env.get("FLUTTER_TEST_ASSETS"):
+                  tenv["UNIT_TEST_ASSETS"] = resolve_rf(rf_dir, env["FLUTTER_TEST_ASSETS"])
+              return cwd, tenv, env, rf_dir
+          
+          def run_tester_abl(label, cmd, cwd, env, reps=3):
+              m, vals, rc = count_median(cmd, cwd=cwd, env=env, reps=reps)
+              say(f"ABL_TESTER|{label}|rc={rc}|med={m/G:.3f} G|all={[round(x/G,3) for x in vals]}" if m is not None else f"ABL_TESTER|{label}|rc={rc}|NONE")
+              return m
+          
+          if os.path.exists(exit0_dill) and "prof_median" in captured_tester_args:
+              base_args = list(captured_tester_args["prof_median"])
+              cwd_m, tenv_m, env_m, rf_m = tester_env_for("prof_median")
+              dill_p = resolve_rf(rf_m, env_m["FLUTTER_TEST_DILL"])
+              part_p = resolve_rf(rf_m, env_m.get("FLUTTER_TEST_PART"))
+              snap_p = resolve_rf(rf_m, env_m.get("FLUTTER_TEST_SNAPSHOT"))
+              assets_p = resolve_rf(rf_m, env_m.get("FLUTTER_TEST_ASSETS"))
+              say(f"MEDIAN_DILL|dill={os.path.getsize(dill_p)}|part={os.path.getsize(part_p) if part_p else 0}|snap={snap_p}")
+          
+              # Replace dill arg (last arg) with exit0_dill
+              flags_only = base_args[:-1]
+              run_tester_abl("engine_exit0_compiled_snap", [real_tester, *flags_only, exit0_dill], cwd_m, tenv_m)
+          
+              # Without snapshot flags (raw flutter_tester with platform only? Wait: tester requires snapshot or full dill!)
+              flags_no_snap = [a for a in flags_only if not any(a.startswith(p) for p in ("--snapshot-asset-path", "--vm-snapshot-", "--isolate-snapshot-"))]
+              run_tester_abl("engine_exit0_no_snap_flag", [real_tester, *flags_no_snap, exit0_dill], cwd_m, tenv_m)
+          
+              # Without --flutter-assets-dir
+              flags_no_assets = [a for a in flags_only if not a.startswith("--flutter-assets-dir")]
+              run_tester_abl("engine_exit0_no_assets", [real_tester, *flags_no_assets, exit0_dill], cwd_m, tenv_m)
+          
+              # Without --use-test-fonts / --disable-asset-fonts
+              flags_no_fonts = [a for a in flags_only if a not in ("--use-test-fonts", "--disable-asset-fonts")]
+              run_tester_abl("engine_exit0_no_test_fonts", [real_tester, *flags_no_fonts, exit0_dill], cwd_m, tenv_m)
+          
+              # Without --enable-software-rendering / --skia-deterministic-rendering
+              flags_no_sw = [a for a in flags_only if a not in ("--enable-software-rendering", "--skia-deterministic-rendering")]
+              run_tester_abl("engine_exit0_no_sw_render", [real_tester, *flags_no_sw, exit0_dill], cwd_m, tenv_m)
+          
+              # Without --enable-checked-mode / --verify-entry-points (CEILING ONLY - asserts must stay)
+              flags_no_chk = [a for a in flags_only if a not in ("--enable-checked-mode", "--verify-entry-points")]
+              run_tester_abl("engine_exit0_no_checked_verify", [real_tester, *flags_no_chk, exit0_dill], cwd_m, tenv_m)
+          
+              # exit0 + part (concatenated: measures VM reading/indexing the shared DevTools part!)
+              if part_p and os.path.exists(part_p) and os.path.getsize(part_p) > 0:
+                  exit0_part = LAB + "/exit0_plus_part.dill"
+                  with open(exit0_part, "wb") as f:
+                      f.write(open(exit0_dill, "rb").read())
+                      f.write(open(part_p, "rb").read())
+                  run_tester_abl("load_exit0_plus_median_part", [real_tester, *flags_only, exit0_part], cwd_m, tenv_m)
+                  run_tester_abl("load_exit0_plus_median_part_no_checked", [real_tester, *flags_no_chk, exit0_part], cwd_m, tenv_m)
+          
+                  exit0_dill_part = LAB + "/exit0_plus_median_dill_part.dill"
+                  with open(exit0_dill_part, "wb") as f:
+                      f.write(open(exit0_dill, "rb").read())
+                      f.write(open(dill_p, "rb").read())
+                      f.write(open(part_p, "rb").read())
+                  run_tester_abl("load_exit0_plus_median_dill_and_part", [real_tester, *flags_only, exit0_dill_part], cwd_m, tenv_m)
+          
+              # Measure core snapshot vs compiled snapshot on empty_widget, least, median!
+              # Also test running median's actual dill+part with a tiny Dart driver (no RemoteListener/WebSocket? Wait: build a mini WebSocket server in Python!)
+              med_comb = LAB + "/median_comb.dill"
+              with open(med_comb, "wb") as f:
+                  f.write(open(dill_p, "rb").read())
+                  if part_p and os.path.exists(part_p) and os.path.getsize(part_p) > 0:
+                      f.write(open(part_p, "rb").read())
+              say(f"MEDIAN_COMB_BYTES|{os.path.getsize(med_comb)}")
+          
+              # Build a tiny core snapshot of platform_strong.dill? Wait: let's rebuild empty_widget & median with --test_snapshot_kind=core and --test_snapshot=false via Bazel?
+              # Better: check if we can measure median with flags_no_assets, flags_no_fonts, flags_no_chk using the actual runner shim!
+              def run_real_with_flag_strip(label, n, strip_prefixes=(), strip_exact=()):
+                  exe, cwd, env, rf_dir, ws_name = load_target_env(n)
+                  real_t = resolve_rf(rf_dir, env["FLUTTER_TEST_TESTER"])
+                  t_out = LAB + f"/t_abl_{label}.txt"
+                  shim = LAB + f"/shim_{label}.sh"
+                  # Python filter script inside shim
+                  write(shim, f"""#!/usr/bin/env python3
+          import os, sys
+          strip_p = {list(strip_prefixes)!r}
+          strip_e = {list(strip_exact)!r}
+          args = [a for a in sys.argv[1:] if a not in strip_e and not any(a.startswith(p) for p in strip_p)]
+          os.execv({C_INSN!r}, [{C_INSN!r}, "-o", {t_out!r}, {real_t!r}, *args])
+          """)
+                  os.chmod(shim, 0o755)
+                  shim_key = ws_name + f"/__abl_{label}.py"
+                  shim_path = rf_dir + "/" + shim_key
+                  shutil.copy2(shim, shim_path)
+                  os.chmod(shim_path, 0o755)
+                  renv = dict(env)
+                  renv["FLUTTER_TEST_TESTER"] = shim_key
+                  vals = []
+                  rc = 0
+                  for _ in range(3):
+                      if os.path.exists(t_out): os.remove(t_out)
+                      _, rc, _, err_s = count_cmd([exe], cwd=cwd, env=renv)
+                      if os.path.exists(t_out):
+                          m = re.search(r"(\d+) instructions", read(t_out))
+                          if m: vals.append(int(m.group(1)))
+                  if os.path.exists(shim_path): os.remove(shim_path)
+                  vals.sort()
+                  if vals:
+                      say(f"ABL_FULL|{n}|{label}|rc={rc}|tester={vals[len(vals)//2]/G:.3f} G|all={[round(x/G,3) for x in vals]}")
+                  else:
+                      say(f"ABL_FULL|{n}|{label}|rc={rc}|NONE")
+          
+              for tgt in ("prof_empty_widget", "prof_least", "prof_median"):
+                  run_real_with_flag_strip("baseline", tgt)
+                  run_real_with_flag_strip("no_checked_verify", tgt, strip_exact=("--enable-checked-mode", "--verify-entry-points"))
+                  run_real_with_flag_strip("no_assets_dir", tgt, strip_prefixes=("--flutter-assets-dir",))
+                  run_real_with_flag_strip("no_test_fonts", tgt, strip_exact=("--use-test-fonts", "--disable-asset-fonts"))
+                  run_real_with_flag_strip("no_sw_render", tgt, strip_exact=("--enable-software-rendering", "--skia-deterministic-rendering"))
+          
+              # perf record on prof_median (and prof_empty_widget) via tester shim!
+              if os.environ.get("PERF_OK") == "1":
+                  for tgt in ("prof_empty_widget", "prof_median"):
+                      exe, cwd, env, rf_dir, ws_name = load_target_env(tgt)
+                      real_t = resolve_rf(rf_dir, env["FLUTTER_TEST_TESTER"])
+                      pdata = LAB + f"/perf_{tgt}.data"
+                      pshim = LAB + f"/pshim_{tgt}.sh"
+                      write(pshim, f'#!/bin/bash\nexec perf record -e instructions:u -F 2000 -o {pdata} -- {real_t} "$@"\n')
+                      os.chmod(pshim, 0o755)
+                      pkey = ws_name + f"/__perf_{tgt}.sh"
+                      ppath = rf_dir + "/" + pkey
+                      shutil.copy2(pshim, ppath)
+                      os.chmod(ppath, 0o755)
+                      renv = dict(env)
+                      renv["FLUTTER_TEST_TESTER"] = pkey
+                      sh([exe], cwd=cwd, env=renv, check=False, capture=True)
+                      if os.path.exists(ppath): os.remove(ppath)
+                      if os.path.exists(pdata):
+                          rep = sh(["perf", "report", "-i", pdata, "--stdio", "--no-children", "--percent-limit", "0.8", "--sort", "dso,symbol"], capture=True, check=False).stdout
+                          say(f"PERF_REPORT_BEGIN|{tgt}")
+                          for line in rep.splitlines()[:60]:
+                              print(line, flush=True)
+                          say(f"PERF_REPORT_END|{tgt}")
+          
+          # 6. Build core snapshot & no-snapshot & no-part variants via Bazel (only on our 3 small targets!)
+          for cfg_name, flags in [
+              ("core_snap", ["--@rules_flutter//flutter:test_snapshot_kind=core"]),
+              ("no_snap", ["--@rules_flutter//flutter:test_snapshot=false"]),
+              ("no_part", ["--@rules_flutter//flutter:flutter_test_part=false"]),
+          ]:
+              say(f"BUILD_CFG|{cfg_name}")
+              r_c = sh(["bazel", "test", "--jobs=4", "--local_test_jobs=1", "--nocache_test_results",
+                        f"--run_under={wrap_sh}", "--spawn_strategy=local", "--noshow_progress",
+                        *flags, f"//{PKG}:prof_empty_widget", f"//{PKG}:prof_least", f"//{PKG}:prof_median"],
+                       cwd=WS, capture=True, check=False)
+              for n in ("prof_empty_widget", "prof_least", "prof_median"):
+                  log_p = f"{WS}/bazel-testlogs/{PKG}/{n}/test.log"
+                  if os.path.exists(log_p):
+                      m = re.findall(r"(\d+) instructions", read(log_p))
+                      say(f"CFG|{cfg_name}|{n}|{int(m[-1])/G:.3f} G" if m else f"CFG|{cfg_name}|{n}|MISSING")
+              # Also grab sizes for no_part / no_snap / core_snap on prof_median
+              sh(["bazel", "test", "--jobs=4", "--local_test_jobs=1", "--nocache_test_results",
+                  f"--run_under={dump_sh}", "--spawn_strategy=local", "--noshow_progress",
+                  *flags, f"//{PKG}:prof_median"], cwd=WS, capture=True, check=False)
+              if os.path.exists(f"{LAB}/env_prof_median.txt"):
+                  txt = read(f"{LAB}/env_prof_median.txt")
+                  kv = {}
+                  for line in txt.splitlines():
+                      if line.startswith("FLUTTER_TEST_"):
+                          k, v = line.split("=", 1)
+                          kv[k] = v
+                  rf_dir = f"{bbin}/{PKG}/prof_median.runfiles"
+                  sizes = {k.removeprefix("FLUTTER_TEST_"): round(dir_size(resolve_rf(rf_dir, v))/(1024*1024), 3)
+                           for k, v in kv.items() if k in ("FLUTTER_TEST_DILL", "FLUTTER_TEST_PART", "FLUTTER_TEST_BASE_DILL", "FLUTTER_TEST_SNAPSHOT")}
+                  say(f"CFG_SIZES_MB|{cfg_name}|prof_median|{json.dumps(sizes)}")
+          
+          # 7. Stock `flutter test` comparison on the EXACT same 3 files!
+          # Restore .dart_tool/package_config.json since step 1 removed it for Bazel.
+          sh([fbin, "--suppress-analytics", "pub", "get"], WS + "/" + PKG, check=False)
+          # Wrap stock flutter_tester temporarily to measure its instructions & capture exact argv!
+          stock_testers = glob.glob(FLUTTER + "/bin/cache/artifacts/engine/linux-*/flutter_tester")
+          say(f"STOCK_TESTERS={stock_testers}")
+          if stock_testers:
+              st_bin = stock_testers[0]
+              st_real = st_bin + ".real"
+              shutil.move(st_bin, st_real)
+              st_out = LAB + "/stock_tester_insn.txt"
+              st_argv = LAB + "/stock_tester_argv.txt"
+              st_env = LAB + "/stock_tester_env.txt"
+              st_dsz = LAB + "/stock_tester_dill_bytes.txt"
+              write(st_bin, f"""#!/bin/bash
+          printf "%s\\n" "$@" > {st_argv}
+          stat -c %s "${{@: -1}}" > {st_dsz} 2>/dev/null || echo 0 > {st_dsz}
+          env | grep -E '^(FLUTTER_TEST|UNIT_TEST_ASSETS|APP_NAME)' | sort > {st_env}
+          exec {C_INSN} -o {st_out} {st_real} "$@"
+          """)
+              os.chmod(st_bin, 0o755)
+              try:
+                  for label, rel in [
+                      ("empty_unit", "test/_prof_empty_unit_test.dart"),
+                      ("empty_widget", "test/_prof_empty_widget_test.dart"),
+                      ("empty_pump", "test/_prof_empty_pump_test.dart"),
+                      ("least", chosen["least"]),
+                      ("median", chosen["median"]),
+                      ("median2", chosen["median2"]),
+                  ]:
+                      vals_tot, vals_tst = [], []
+                      for rep in range(2):
+                          if os.path.exists(st_out): os.remove(st_out)
+                          nt, rc, out_s, err_s = count_cmd([fbin, "test", "--no-pub", rel], cwd=WS + "/" + PKG)
+                          tn = None
+                          if os.path.exists(st_out):
+                              m = re.search(r"(\d+) instructions", read(st_out))
+                              if m: tn = int(m.group(1))
+                          vals_tot.append(nt)
+                          vals_tst.append(tn)
+                      argv_l = read(st_argv).splitlines() if os.path.exists(st_argv) else []
+                      dill_sz = int(read(st_dsz).strip()) if os.path.exists(st_dsz) and read(st_dsz).strip().isdigit() else 0
+                      say(f"STOCK|{label}|rc={rc}|total={[round(x/G,3) if x else None for x in vals_tot]}|tester={[round(x/G,3) if x else None for x in vals_tst]}|dill_mb={round(dill_sz/(1024*1024),3)}")
+                      if label in ("empty_widget", "median"):
+                          say(f"STOCK_ARGV|{label}|{json.dumps(argv_l)}")
+                          if os.path.exists(st_env):
+                              say(f"STOCK_ENV|{label}|{json.dumps(read(st_env).splitlines())}")
+              finally:
+                  shutil.move(st_real, st_bin)
+          
+          say("DONE")
+          PY
