@@ -91,9 +91,10 @@ there. Its own options:
    `appBuildName` and `appBuildNumber` stay the application's when the stock tool compiles the
    framework itself, as it does without Bazel's kernel (below). A value with a comma is not passed
    on; a line says so. Stock `flutter attach` has no such option: the two are the pubspec's there
-   after such a compile, and a line at the start says so when they differ. A web app gets them in debug mode. In profile and release mode the stock
-   tool gives its web compilers the pubspec's after every option, so the app shows those; a line
-   says so when they differ.
+   after such a compile, and a line at the start says so when they differ. A web app gets them in
+   debug mode. In profile and release mode, and with `--wasm`, the stock tool gives its web
+   compilers the pubspec's after every option, so the app shows those; a line says so when they
+   differ.
 
    In debug mode the stock compiler starts from the kernel Bazel built
    (`--initialize-from-dill=.dart_tool/flutter_dev/seed.dill`), so its first compile is

@@ -421,9 +421,7 @@ Future<int> _session(
   args.addAll(defines);
   final String? versionFile = app.versionFile;
   if (versionFile != null) {
-    if (isAttach
-        ? options.mode == Mode.debug
-        : options.web && options.mode != Mode.debug) {
+    if (isAttach ? options.mode == Mode.debug : options.webReleaseCompiler) {
       warnPubspecVersion(
         versionFile,
         File('$projectDir/pubspec.yaml').readAsStringSync(),

@@ -2459,36 +2459,38 @@ esac
       }
     });
 
-    test(
-      "in release mode a line says that the pubspec's version stays",
-      () async {
-        writeWebTarget();
-        final err = StringBuffer();
-        await flutterDev(
-          <String>[
-            'run',
-            '--machine',
-            '--release',
-            '--bazel-target=//:web',
-            '-d',
-            'chrome',
-          ],
-          self: '${tmp.path}/flutter_dev',
-          environment: env(),
-          input: Stream<List<int>>.value(utf8.encode('{}\n')),
-          output: File('${tmp.path}/stdout').openWrite(),
-          error: err,
-        );
-        expect(
-          err.toString(),
-          contains("and not the target's, 7.8.9+42: the stock tool has no"),
-        );
-        expect(
-          log().firstWhere((String l) => l.startsWith('flutter ')),
-          isNot(contains('--extra-front-end-options')),
-        );
-      },
-    );
+    for (final flag in <String>['--release', '--profile', '--wasm']) {
+      test(
+        "with $flag a line says that the pubspec's version stays",
+        () async {
+          writeWebTarget();
+          final err = StringBuffer();
+          await flutterDev(
+            <String>[
+              'run',
+              '--machine',
+              flag,
+              '--bazel-target=//:web',
+              '-d',
+              'chrome',
+            ],
+            self: '${tmp.path}/flutter_dev',
+            environment: env(),
+            input: Stream<List<int>>.value(utf8.encode('{}\n')),
+            output: File('${tmp.path}/stdout').openWrite(),
+            error: err,
+          );
+          expect(
+            err.toString(),
+            contains("and not the target's, 7.8.9+42: the stock tool has no"),
+          );
+          expect(
+            log().firstWhere((String l) => l.startsWith('flutter ')),
+            isNot(contains('--extra-front-end-options')),
+          );
+        },
+      );
+    }
 
     test('omits --base-href when unset and lets user --web-define and --base-href win', () async {
       writeWebTarget(baseHref: null);

@@ -194,8 +194,9 @@ List<String> appVersionArgs(String versionFile, StringSink err) {
 }
 
 /// Tells [err] when the version in [versionFile] is not the [pubspec]'s and the stock tool cannot get
-/// it: `flutter attach` has no option for it, and dart2js and dart2wasm (a web app in profile or
-/// release mode) get the pubspec's after every option that `appVersionArgs` could give.
+/// it: `flutter attach` has no option for it, and dart2js and dart2wasm
+/// (`Options.webReleaseCompiler`) get the pubspec's after every option that `appVersionArgs` could
+/// give.
 void warnPubspecVersion(
   String versionFile,
   String pubspec,
@@ -218,7 +219,7 @@ void warnPubspecVersion(
         ? "flutter_dev: after a hot reload or restart the app can show the pubspec's version, "
               "$stock, and not the target's, $app: stock `flutter attach` has no option for it."
         : "flutter_dev: the web app shows the pubspec's version, $stock, and not the target's, $app: "
-              'the stock tool has no option for it in profile and release mode.',
+              'the stock tool has no option for it with --profile, --release or --wasm.',
   );
 }
 

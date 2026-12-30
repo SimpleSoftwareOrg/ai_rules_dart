@@ -73,7 +73,7 @@ void main() {
       expect(
         line(app, 'version: 1.0.0+1\n'),
         "flutter_dev: the web app shows the pubspec's version, 1.0.0+1, and not the target's, "
-        '7.8.9+42: the stock tool has no option for it in profile and release mode.\n',
+        '7.8.9+42: the stock tool has no option for it with --profile, --release or --wasm.\n',
       );
       expect(
         line(app, 'name: a\n', attach: true),
