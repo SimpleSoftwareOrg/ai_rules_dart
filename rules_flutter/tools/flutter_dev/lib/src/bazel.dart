@@ -309,7 +309,7 @@ class Bazel {
 /// not compile them for release. [filterQueriedAppTargets] drops the targets that a macro makes
 /// for itself.
 String appTargetsQuery(String scope) =>
-    'kind("^(rdf_apk|ios_application|macos_application|'
+    'kind("^(rdf_apk|ios_application|_ios_device_debug_app|macos_application|'
     'flutter_linux_bundle_rule|flutter_windows_bundle_rule|'
     'flutter_web_bundle) ", $scope)';
 
@@ -352,7 +352,9 @@ List<String> filterQueriedAppTargets(
       if (isAbiSplit) continue;
     }
     String? requiredOs;
-    if (kind == 'ios_application' || kind == 'macos_application') {
+    if (kind == 'ios_application' ||
+        kind == '_ios_device_debug_app' ||
+        kind == 'macos_application') {
       requiredOs = 'macos';
     } else if (kind == 'flutter_linux_bundle_rule') {
       requiredOs = 'linux';
