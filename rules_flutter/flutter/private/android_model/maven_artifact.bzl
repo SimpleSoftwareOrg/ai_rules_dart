@@ -7,7 +7,7 @@ change this rule's load closure, and no Maven artifact is fetched again for it
 """
 
 load("//flutter/private:download.bzl", "pinned_download", "pinned_download_and_extract")
-load(":maven.bzl", "file_url", "is_ascii_path", "local_file_differs", "unavailable")
+load(":maven.bzl", "local_file_differs", "percent_encode_file_url", "unavailable")
 
 def _local_file(ctx):
     """The file of the checkout (or of a pub package, unpacked in the hub) the pin records."""
@@ -43,28 +43,7 @@ def _maven_artifact_impl(ctx):
         # By a link with a plain name: an address cannot hold every file name.
         if path.exists and not path.is_dir:
             ctx.symlink(path, "local_file")
-        raw = str(ctx.path(".")) + "/local_file"
-        if is_ascii_path(raw):
-            urls = [file_url(raw)]
-        else:
-            candidates = ["python", "python3"] if "windows" in ctx.os.name.lower() else ["python3", "python"]
-            res = None
-            last_err = ""
-            for name in candidates:
-                py = ctx.which(name)
-                if not py:
-                    continue
-                attempt = ctx.execute([py, "-c", "import sys, urllib.request; print(urllib.request.pathname2url(sys.argv[1]))", raw])
-                if attempt.return_code == 0:
-                    res = attempt
-                    break
-                last_err = attempt.stderr.strip()
-            if res == None:
-                fail("android_model: non-ASCII output path %s requires python3 to percent-encode its file: URL%s" % (raw, (": " + last_err) if last_err else ""))
-            enc = res.stdout.strip()
-            if enc.startswith("/"):
-                enc = "/" + enc.lstrip("/")
-            urls = ["file://" + ("" if enc.startswith("/") else "/") + enc]
+        urls = [percent_encode_file_url(ctx, str(ctx.path(".")) + "/local_file")]
     if f.endswith(".aar"):
         got = pinned_download_and_extract(ctx, url = urls, sha256 = ctx.attr.sha256, output = "aar", type = "zip", allow_fail = True)
         if not got.success:

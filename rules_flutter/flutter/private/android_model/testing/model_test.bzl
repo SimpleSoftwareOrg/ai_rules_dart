@@ -332,10 +332,16 @@ def _link_workspace_jar_dirs_impl(ctx):
     asserts.equals(env, None, link_workspace_jar_dirs(None, {"shared": "0"}, [], "bazel run //:android_pin", limit = 10, _fs = fs_loop))
     asserts.equals(env, ["ws/shared/ok.jar"], fs_loop.symlinks)
 
-    # Exceeding `limit` returns a loud error naming the remaining directory and pin command.
+    # Skipped missing/non-dir entries do not consume `limit`.
+    fs_skip = struct(entries = {"real": ["ok.jar"], "real/ok.jar": "file"}, realpaths = {}, symlinks = [])
+    asserts.equals(env, None, link_workspace_jar_dirs(None, {"real": "0", "miss1": "0", "miss2": "0"}, [], "bazel run //:android_pin", limit = 2, _fs = fs_skip))
+    asserts.equals(env, ["ws/real/ok.jar"], fs_skip.symlinks)
+
+    # Exceeding `limit` returns a loud error naming scanned/skipped/remaining counts and pin command.
     fs_cap = struct(entries = {"a": ["b"], "a/b": ["c"], "a/b/c": []}, realpaths = {}, symlinks = [])
     err = link_workspace_jar_dirs(None, {"a": "0"}, [], "bazel run //:android_pin", limit = 2, _fs = fs_cap)
     asserts.true(env, err != None, "expected error when limit is exceeded")
+    asserts.true(env, "scanning 2 directories (0 skipped, 1 remaining" in err, "expected counts in error: %s" % err)
     asserts.true(env, "a/b/c" in err, "expected remaining directory in error: %s" % err)
     asserts.true(env, "bazel run //:android_pin" in err, "expected pin command in error: %s" % err)
     return unittest.end(env)

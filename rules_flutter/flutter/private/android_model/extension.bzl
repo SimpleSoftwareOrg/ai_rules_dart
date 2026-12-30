@@ -16,7 +16,7 @@ load("@rules_dart//dart/pub/internal:yaml.bzl", "yaml_to_json")
 load("//flutter/private:download.bzl", "pinned_download_and_extract")
 load("//flutter/private:flutter_pub_git.bzl", "fetch_git", "git_package_subdir", "materialize_git")
 load("//flutter/private:flutter_sdk_package.bzl", "sdk_source_load")
-load(":maven.bzl", "maven_urls", "workspace_urls")
+load(":maven.bzl", "file_url", "is_ascii_path", "maven_urls", "percent_encode_file_url", "workspace_urls")
 load(":maven_artifact.bzl", "maven_artifact")
 load(":names.bzl", "SCHEMA", "agp_tested", "agp_tested_text", "artifact_repo")
 
@@ -326,6 +326,24 @@ def pin_command(model, pin_target):
     """The command that writes the pin file `model` again."""
     return "bazel run //%s:%s" % (model.package, pin_target)
 
+def _workspace_urls_encoded(ctx, urls, ws_root):
+    """Like `workspace_urls`, percent-encoding non-ASCII `ws:` paths via Python when needed."""
+    if is_ascii_path(ws_root):
+        return workspace_urls(urls, ws_root)
+    root = ws_root.replace("\\", "/").rstrip("/")
+    prefix = percent_encode_file_url(ctx, root)
+    out = []
+    for u in urls:
+        if not u.startswith("ws:"):
+            out.append(u)
+            continue
+        rel = u[len("ws:"):]
+        if is_ascii_path(rel):
+            out.append(prefix + "/" + file_url(rel).removeprefix("file:///"))
+        else:
+            out.append(percent_encode_file_url(ctx, root + "/" + rel))
+    return out
+
 def _hub_impl(ctx):
     pin = pin_command(ctx.attr.model, ctx.attr.pin_target)
     model_path = ctx.path(ctx.attr.model)
@@ -428,7 +446,7 @@ def _hub_impl(ctx):
         mat_idx = 0
         for fetch_idx, group in enumerate(git_plan):
             bare = "_git_bare_%d" % fetch_idx
-            fetch_url = workspace_urls([group.url], ws_root)[0]
+            fetch_url = _workspace_urls_encoded(ctx, [group.url], ws_root)[0]
             what = 'android_model "%s"' % _shown(ctx.attr.model)
             fetch_git(
                 ctx,
@@ -617,29 +635,37 @@ def link_workspace_jar_dirs(ctx, dirs, linked, pin, limit = _MAX_WORKSPACE_JAR_D
     """
     folders = [("%s" % d, ()) for d in dirs]
     visited = 0
-    for _ in range(limit):
+    skipped = 0
+
+    # Bound total pops separately from `visited` so skipped entries do not count as scanned dirs.
+    max_steps = limit * 10 + 1000
+    for _ in range(max_steps):
         if not folders:
             return None
         rel, ancestors = folders.pop()
         if [d for d in linked if rel == d or rel.startswith(d + "/")]:
+            skipped += 1
             continue
         folder = None
         if _fs != None:
             entry = _fs.entries.get(rel)
             if entry == None or entry == "file":
+                skipped += 1
                 continue
             real = _fs.realpaths.get(rel, "/ws/" + rel)
         else:
             folder = ctx.path(str(ctx.workspace_root) + "/" + rel)
             if not folder.exists or not folder.is_dir:
+                skipped += 1
                 continue
             real = str(folder.realpath)
         if real in ancestors:
+            skipped += 1
             continue
-        visited += 1
-        if visited > limit:
+        if visited >= limit:
             folders.append((rel, ancestors))
             break
+        visited += 1
         next_ancestors = ancestors + (real,)
         if _fs != None:
             for name in _fs.entries.get(rel, []):
@@ -664,9 +690,9 @@ def link_workspace_jar_dirs(ctx, dirs, linked, pin, limit = _MAX_WORKSPACE_JAR_D
                     ctx.symlink(child, "ws/" + path)
     if folders:
         return (
-            "android_model: workspace_jar_dirs stopped after scanning %d directories (%d remaining, e.g. %s); " +
+            "android_model: workspace_jar_dirs stopped after scanning %d directories (%d skipped, %d remaining, e.g. %s); " +
             "narrow the `fileTree` in Gradle to a dedicated folder such as `libs/` and pin again: `%s`"
-        ) % (limit, len(folders), sorted([f[0] for f in folders])[0], pin)
+        ) % (visited, skipped, len(folders), sorted([f[0] for f in folders])[0], pin)
     return None
 
 def _android_model_impl(mctx):
@@ -708,7 +734,7 @@ def _android_model_impl(mctx):
             }
         maven_artifact(
             name = artifact_repo(key),
-            urls = [] if local else maven_urls(workspace_urls(a["urls"], workspace_root)),
+            urls = [] if local else maven_urls(_workspace_urls_encoded(mctx, a["urls"], workspace_root)),
             sha256 = a["sha256"],
             coordinate = a["coordinate"],
             file = key.rsplit("/", 1)[1],

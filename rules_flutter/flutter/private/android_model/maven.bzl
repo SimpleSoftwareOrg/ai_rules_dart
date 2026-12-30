@@ -126,6 +126,39 @@ def file_url(path):
             i += 1
     return "file://" + ("" if path.startswith("/") else "/") + "".join(out)
 
+def percent_encode_file_url(ctx, raw):
+    """Returns a `file:` URL for `raw`, percent-encoding non-ASCII bytes via Python when needed.
+
+    Args:
+      ctx: a `repository_ctx` or `module_ctx`.
+      raw: absolute file path (POSIX or Windows).
+
+    Returns:
+      The `file:` URL string.
+    """
+    if is_ascii_path(raw):
+        return file_url(raw)
+    candidates = ["python", "python3"] if "windows" in ctx.os.name.lower() else ["python3", "python"]
+    res = None
+    last_err = ""
+    for name in candidates:
+        py = ctx.which(name)
+        if not py:
+            continue
+        attempt = ctx.execute([py, "-c", "import sys, urllib.request; print(urllib.request.pathname2url(sys.argv[1]))", raw])
+        if attempt.return_code == 0:
+            res = attempt
+            break
+        err = attempt.stderr.strip()
+        if err:
+            last_err = err
+    if res == None:
+        fail("android_model: non-ASCII output path %s requires python3 to percent-encode its file: URL%s" % (raw, (": " + last_err) if last_err else ""))
+    enc = res.stdout.strip()
+    if enc.startswith("/"):
+        enc = "/" + enc.lstrip("/")
+    return "file://" + ("" if enc.startswith("/") else "/") + enc
+
 def maven_urls(urls):
     """The addresses to fetch an artifact from, in the order to try them.
 

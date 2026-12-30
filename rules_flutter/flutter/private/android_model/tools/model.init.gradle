@@ -388,8 +388,9 @@ def rdfRel(Object f, Map roots) {
 def rdfWsUrl(String url, Map roots) {
   def ws = roots.ws
   if (ws == null || !url.startsWith('file:')) return url
-  def path = rdfTry({ new File(new URI(url)).toPath().normalize().toString() })
-  if (path != null && path.startsWith(ws + '/')) return 'ws:' + path.substring(ws.length() + 1) + (url.endsWith('/') ? '/' : '')
+  def wsNorm = rdfNormPath(ws)
+  def path = rdfTry({ new File(new URI(url)).toPath().toAbsolutePath().normalize().toString().replace('\\', '/') })
+  if (path != null && path.startsWith(wsNorm + '/')) return 'ws:' + path.substring(wsNorm.length() + 1) + (url.endsWith('/') ? '/' : '')
   return url
 }
 
@@ -563,9 +564,16 @@ def rdfBuildFileLocation(File buildFile, Map roots, String pattern) {
   def hits = []
   if (pattern != null && buildFile != null && buildFile.isFile()) {
     def compiled = java.util.regex.Pattern.compile(pattern)
+    def fallback = java.util.regex.Pattern.compile('\\bfileTree\\b')
     rdfTry({
-      buildFile.readLines('UTF-8').eachWithIndex { line, idx ->
+      def lines = buildFile.readLines('UTF-8')
+      lines.eachWithIndex { line, idx ->
         if (compiled.matcher(line).find()) hits << (idx + 1)
+      }
+      if (!hits) {
+        lines.eachWithIndex { line, idx ->
+          if (fallback.matcher(line).find()) hits << (idx + 1)
+        }
       }
     })
   }
@@ -1726,12 +1734,13 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   }
   groupedUnwatched.each { key, confs ->
     def (proj, buildFile, kind, what) = key
-    def loc = rdfBuildFileLocation(buildFile, roots, kind == 'tree' ? '\\.(matching|plus|minus|asFileTree)\\b|\\bfiles\\s*\\(\\s*\\{' : null)
-    def confLabel = confs.size() == 1 ? "configuration `${confs.first()}`" : "configurations ${confs.collect { "`${it}`" }.join(', ')}"
+    def loc = rdfBuildFileLocation(buildFile, roots, kind == 'tree' ? '\\.(matching|plus|minus|filter|asFileTree)\\b|\\bfiles\\s*\\(?\\s*\\{|fileTree\\([^)]*\\)\\s*[+-]' : null)
+    def plural = confs.size() > 1
+    def confLabel = plural ? "configurations ${confs.collect { "`${it}`" }.join(', ')}" : "configuration `${confs.first()}`"
     if (kind == 'tasks') {
-      println("rdf: warning: project ${proj} (${loc}): ${confLabel} has ${what}; a generated .jar or .aar there may be pinned as static")
+      println("rdf: warning: project ${proj} (${loc}): ${confLabel} ${plural ? 'have' : 'has'} ${what}; a generated .jar or .aar there may be pinned as static")
     } else {
-      println("rdf: warning: project ${proj} (${loc}): ${confLabel} uses ${what}, whose folder the pin cannot follow; a .jar or .aar added there will not make the pin stale. Replace it with `fileTree(\"dir\") { include(\"**/*.jar\", \"**/*.aar\") }` or pin again after adding one")
+      println("rdf: warning: project ${proj} (${loc}): ${confLabel} ${plural ? 'use' : 'uses'} ${what}, whose folder the pin cannot follow; a .jar or .aar added there will not make the pin stale. Replace it with `fileTree(\"dir\") { include(\"**/*.jar\", \"**/*.aar\") }` or pin again after adding one")
     }
   }
   def wsNorm = roots.ws ? rdfNormPath(roots.ws) : null
@@ -1754,6 +1763,9 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
       if (!activeDirs.add(real)) return
       try {
         dirCount[0]++
+        if (dirCount[0] > 100000) {
+          throw new GradleException("rdf: a `fileTree` of ${r.replaceFirst('^(app|ws):', '')} visited more than 100000 directories (possibly a symlink DAG). Narrow the `fileTree` to a dedicated folder such as `libs/` and pin again")
+        }
         rdfTry({ dir.listFiles() }, []).each { f ->
           if (f.name.startsWith('.')) return
           if (f.isDirectory()) { if (f.name != 'build') addJars(f, rel + f.name + '/') }
