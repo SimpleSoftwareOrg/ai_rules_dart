@@ -82,7 +82,7 @@ run "$leg" "$other, $ours"
 check "the next red run comments on that issue" grep -Fxq "comment 42" "$work/calls"
 check "and opens none" lacks create "$work/calls"
 
-run "$(job flake-sweep-nightly failure), $(job "flake-sweep (part 1)" failure), $(job "Flake sweep (root)" failure), $end, $(job "Dart CI conclusion" failure)" ""
+run "$(job flake-sweep-nightly failure), $(job "flake-sweep-nightly (part 3)" failure), $(job "flake-sweep (part 1)" failure), $(job "Flake sweep (root)" failure), $end, $(job "Dart CI conclusion" failure)" ""
 check "flake sweeps and conclusions alone report nothing" test ! -s "$work/calls"
 
 # The trigger goes by the names that the files give themselves, and a wrong one is no error.

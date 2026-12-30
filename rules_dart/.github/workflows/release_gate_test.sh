@@ -665,28 +665,28 @@ fixture "$D/dart-ci.yaml.afterrerun.json" "$(mkrun 11 schedule main "$sha" compl
 fixture "$D/dart-full.yaml.json" "$(mkrun 13 schedule main "$sha" completed failure)"
 fixture "$D/dart-full.yaml.afterrerun.json" "$(mkrun 13 schedule main "$sha" completed success)"
 # One jobs list serves both runs: each workflow sets aside its own sweeps, and the other's jobs are failed ones of it.
-jobs_json "test-macos (shard 1):5001:failure" "flake-sweep-nightly:5002:failure" >"$D/jobs.json"
+jobs_json "test-macos (shard 1):5001:failure" "flake-sweep-nightly (part 3):5002:failure" >"$D/jobs.json"
 echo "$real_lost" >"$D/annotations.5001.json"
 run_gate RELEASE_GATE_WORKFLOW_DIR="$here/../../../.github/workflows" RELEASE_GATE_WORKFLOWS="dart-full.yaml"
 want_exit 0
 want_reruns 1
-want_output "job 'flake-sweep-nightly' (5002): continue-on-error, it cannot fail the run; set aside"
+want_output "job 'flake-sweep-nightly (part 3)' (5002): continue-on-error, it cannot fail the run; set aside"
 finish_case
 start_case real_workflows_set_the_sweeps_aside_in_ci
 fixture "$D/dart-ci.yaml.json" "$(mkrun 11 schedule main "$sha" completed failure)"
 fixture "$D/dart-ci.yaml.afterrerun.json" "$(mkrun 11 schedule main "$sha" completed success)"
-jobs_json "test (shard 1):5001:failure" "full / flake-sweep-nightly:5003:failure" "flake-sweep (part 3):5004:failure" >"$D/jobs.json"
+jobs_json "test (shard 1):5001:failure" "full / flake-sweep-nightly (part 3):5003:failure" "flake-sweep (part 3):5004:failure" >"$D/jobs.json"
 echo "$real_lost" >"$D/annotations.5001.json"
 run_gate RELEASE_GATE_WORKFLOW_DIR="$here/../../../.github/workflows" RELEASE_GATE_WORKFLOWS="dart-ci.yaml"
 want_exit 0
 want_reruns 1
-for j in "full / flake-sweep-nightly' (5003)" "flake-sweep (part 3)' (5004)"; do
+for j in "full / flake-sweep-nightly (part 3)' (5003)" "flake-sweep (part 3)' (5004)"; do
   want_output "job '$j: continue-on-error, it cannot fail the run; set aside"
 done
 finish_case
 start_case real_workflows_a_red_test_job_blocks
 fixture "$D/dart-full.yaml.json" "$dispatch_fail"
-jobs_json "coverage:5001:failure" "flake-sweep-nightly:5002:failure" >"$D/jobs.json"
+jobs_json "coverage:5001:failure" "flake-sweep-nightly (part 3):5002:failure" >"$D/jobs.json"
 run_gate RELEASE_GATE_WORKFLOW_DIR="$here/../../../.github/workflows" RELEASE_GATE_WORKFLOWS="dart-full.yaml" RELEASE_GATE_APPEAR_SECONDS=1
 want_exit 1
 want_reruns 0
