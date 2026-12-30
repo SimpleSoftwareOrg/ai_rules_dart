@@ -91,7 +91,7 @@ load(
     "app_version_outputs",
     "flutter_bundle",
 )
-load("//flutter/private:flutter_defines_files.bzl", "defines_transition", "test_modules_transition")
+load("//flutter/private:flutter_defines_files.bzl", "apart_modules_transition", "defines_transition", "test_modules_transition")
 load(
     "//flutter/private:flutter_kernel_module.bzl",
     "FlutterKernelModuleInfo",
@@ -631,10 +631,10 @@ _TEST_ATTRS["deps"] = attr.label_list(
 )
 _TEST_ATTRS["track_widget_creation"] = attr.bool(
     doc = "Compile the test and its modules with `--track-widget-creation`, as stock `flutter test` does. " +
-          "With True, the test shares its compiled modules with debug `flutter_application` targets (unless it " +
-          "sets `defines`), and widget error messages name where each widget was created. A test that sets " +
-          "neither True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is off " +
-          "by default. Not configurable: a `select()` here fails when the test is declared.",
+          "The test then shares its compiled modules with debug `flutter_application` targets (unless it sets " +
+          "`defines`), and widget error messages name where each widget was created. A test that sets neither " +
+          "True nor False follows `--@rules_flutter//flutter:test_track_widget_creation`, which is on by " +
+          "default. Not configurable: a `select()` here fails when the test is declared.",
     default = False,
 )
 _TEST_ATTRS["tracked"] = attr.bool(
@@ -644,6 +644,9 @@ _TEST_ATTRS["tracked"] = attr.bool(
 _TEST_ATTRS["tracks_modules"] = attr.bool(
     doc = "The parameter of the module aspect of `module_deps`, whose modules always track. Leave it unset.",
     default = True,
+)
+_TEST_ATTRS["module_deps_apart"] = attr.bool(
+    doc = "Whether `module_deps` names a `flutter_test_deps` target in place of `deps`. Set by the rule; leave it unset.",
 )
 _TEST_ATTRS["module_deps"] = attr.label_list(
     doc = "Set to `deps` by the rule when the test tracks widget creation; leave it unset. The edge a tracked " +
@@ -867,7 +870,7 @@ def _flutter_test_deps_impl(_ctx):
 
 flutter_test_deps = rule(
     implementation = _flutter_test_deps_impl,
-    attrs = {"deps": attr.label_list(doc = "The `deps` of the test.")},
+    attrs = {"deps": attr.label_list(doc = "The `deps` of the test.", cfg = apart_modules_transition)},
     doc = "The `deps` of one `flutter_test`, where they hold a `select()`: a `select()` takes no other one inside, but " +
           "it takes this target. The module aspects see through it.",
 )
@@ -890,6 +893,7 @@ def _flutter_test_initializer(name = None, deps = None, module_deps = None, trac
     flag = Label("//flutter/private/settings:tests_track_widget_creation")
     return {
         "module_deps": select({flag: edge, "//conditions:default": []}),
+        "module_deps_apart": bool(module_deps),
         "tracked": select({flag: True, "//conditions:default": False}),
         "untracked_module_deps": select({flag: [], "//conditions:default": edge}),
     }

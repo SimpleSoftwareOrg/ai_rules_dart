@@ -237,7 +237,7 @@ def _prebuilt_snapshot_tools(prebuilt_repo):
         return []
     return DART_SNAPSHOT_TOOLS
 
-def _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools = {}, module_compiler_pin = None, tracked_packs = {}):
+def _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools = {}, module_compiler_pin = None, untracked_packs = {}):
     """Host platform repos and lazy per-host repos."""
     for platform, host_meta in HOST_PLATFORMS.items():
         sysroot_repo_name = ""
@@ -257,7 +257,7 @@ def _register_download_host_repos(name, flutter_version, engine_revision, engine
             profile_repo_name = name + "_" + platform + "_profile",
             patch_vm_files = _dartdev_patch_vm_files(name),
             prebuilt_tools_repo = prebuilt_tools.get(platform, ""),
-            tracked_pack_repo = tracked_packs.get(platform, ""),
+            untracked_pack_repo = untracked_packs.get(platform, ""),
             prebuilt_snapshot_tools = _prebuilt_snapshot_tools(prebuilt_tools.get(platform, "")),
             **_module_compiler_pin_attrs(module_compiler_pin)
         )
@@ -407,7 +407,7 @@ def flutter_register_toolchains(
         local_path = "",
         flutter_constraints = None,
         prebuilt_tools = {},
-        tracked_packs = {},
+        untracked_packs = {},
         module_compiler_pin = None):
     """Convenience macro for setting up Flutter SDK repositories.
 
@@ -455,9 +455,9 @@ def flutter_register_toolchains(
             prebuilt tools for `flutter_version` (see
             `//flutter/private:prebuilt_tools.bzl`); a host without one
             builds its tools from source
-        tracked_packs: host platform → the repository with `package:flutter`
-            compiled in advance with widget creation tracking (the
-            `tracked_pack` of the same table)
+        untracked_packs: host platform → the repository with `package:flutter`
+            compiled in advance without widget creation tracking (the
+            `untracked_pack` of the same table)
         module_compiler_pin: `struct(repo, dart_version, where)` of the
             tools pin's `module_compiler` part: the apparent name of its
             `dart_module_compiler_sources` repository, made by the same
@@ -501,7 +501,7 @@ def flutter_register_toolchains(
         engine_base_url = engine_base_url,
         checksums = checksums,
     ))
-    _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools, module_compiler_pin, tracked_packs)
+    _register_download_host_repos(name, flutter_version, engine_revision, engine_base_url, checksums, prebuilt_tools, module_compiler_pin, untracked_packs)
     _register_download_cross_repos(name, flutter_version, engine_revision, engine_base_url, checksums)
 
     # Linux sysroot repos (one per architecture, shared across hosts).

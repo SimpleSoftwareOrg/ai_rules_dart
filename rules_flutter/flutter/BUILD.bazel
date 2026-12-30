@@ -160,10 +160,10 @@ bool_flag(
 )
 
 # Whether a `flutter_test` that sets no `track_widget_creation` tracks widget creation, as stock `flutter test`
-# does; one that says True or False keeps what it says. On, the tests and a debug application share their compiled
-# modules, so building both compiles each module once:
+# does; one that says True or False keeps what it says. So the tests and a debug application share their compiled
+# modules, and building both compiles each module once. Off, for a whole repository:
 #
-#   common --@rules_flutter//flutter:test_track_widget_creation
+#   common --no@rules_flutter//flutter:test_track_widget_creation
 #
 # `package:flutter` compiled in advance is then the one of the release's second archive (`module_pack` of the
 # toolchain), which nobody else downloads.
@@ -171,7 +171,7 @@ bool_flag(
 # Not in the exec configuration (`scope`): a tool is the same tool for both values.
 bool_flag(
     name = "test_track_widget_creation",
-    build_setting_default = False,
+    build_setting_default = True,
     scope = "target",
     visibility = ["//visibility:public"],
 )
@@ -207,8 +207,8 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
-# Experimental. Whether the kernel of a `flutter_test` with
-# `track_widget_creation = True` holds the source text of the packages it links.
+# Experimental. Whether the kernel of a `flutter_test` that tracks widget
+# creation (the default) holds the source text of the packages it links.
 # A failed `assert` in one of them then quotes its condition, and a debugger
 # attached with `--debug` shows its source. The price: each test process loads
 # the source text of everything it links. Needs
@@ -242,13 +242,13 @@ bool_flag(
 # once, as the shared part of a library, instead of into every test. On by
 # default. A `flutter_test` uses the part of the direct dependency with the most
 # own sources (or else the largest part passed on by a direct dependency), of
-# those with at least 64 that are built in the test's own configuration (one
-# that reads the test's own `defines` is not). The part is written only when a
+# those with at least 64 that are built in the configuration of the test's
+# modules (one that reads the test's own `defines` is not used). The part is written only when a
 # test asks for it. It leaves out `package:test` and `package:flutter_test`'s
 # base packages, which do not pass a part on. A test keeps its whole program on
-# Windows, with `track_widget_creation = True`, when it does not reach the
-# shared files, and when no library in its dependency chain has a part built in
-# the test's own configuration. A `flutter_test`'s `test_kernel` output group
+# Windows, with `embed_test_sources` when it tracks widget creation, when it
+# does not reach the shared files, and when no library in its dependency chain
+# has such a part. A `flutter_test`'s `test_kernel` output group
 # is always a whole program (linked by a second action only when requested), and
 # `test_part` is empty. To turn it off, put
 #   common --@rules_flutter//flutter:flutter_test_part=false

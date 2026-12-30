@@ -100,11 +100,11 @@ commands:
         to: "    srcs = [\"lib/base.dart\"],\n    deps = [\"//unused_inputs/extra_dep\"],"
     expect:
       output_contains:
-        - "Compiling Dart kernel module unused_inputs/extra_dep/extra_dep.flutter.kmod"
-        - "Compiling Dart kernel module unused_inputs/e/e.flutter.kmod"
+        - "Compiling Dart kernel module unused_inputs/extra_dep/extra_dep.app_debug.tracked.flutter.kmod"
+        - "Compiling Dart kernel module unused_inputs/e/e.app_debug.tracked.flutter.kmod"
       output_not_contains:
-        - "Compiling Dart kernel module unused_inputs/f/f.flutter.kmod"
-        - "Compiling Dart kernel module unused_inputs/g/g.flutter.kmod"
+        - "Compiling Dart kernel module unused_inputs/f/f.app_debug.tracked.flutter.kmod"
+        - "Compiling Dart kernel module unused_inputs/g/g.app_debug.tracked.flutter.kmod"
   - name: unused_inputs_test still passes after adding leaf dependency
     run: bazel test --disk_cache= //:unused_inputs_test --test_output=errors
   # A tracked `-c dbg` `flutter_test` compiles its entry in `dbg` while

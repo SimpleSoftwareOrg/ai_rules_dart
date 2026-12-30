@@ -200,8 +200,8 @@ def _picks_largest_dep_impl(ctx):
     target = analysistest.target_under_test(env)
     part_link = _assert_part_and_whole_links(env, target)
     inputs = [f.basename for f in part_link.inputs.to_list()]
-    asserts.true(env, any([n.endswith("big70.flutter.part.dill") for n in inputs]), "test must pick the larger 70-source dep's part, got inputs: %s" % inputs)
-    asserts.false(env, any([n.endswith("big64.flutter.part.dill") for n in inputs]), "test must not pick the smaller 64-source dep's part, got inputs: %s" % inputs)
+    asserts.true(env, any([n.endswith("big70.app_debug.tracked.flutter.part.dill") for n in inputs]), "test must pick the larger 70-source dep's part, got inputs: %s" % inputs)
+    asserts.false(env, any([n.endswith("big64.app_debug.tracked.flutter.part.dill") for n in inputs]), "test must not pick the smaller 64-source dep's part, got inputs: %s" % inputs)
     return analysistest.end(env)
 
 _picks_largest_dep_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True})
@@ -232,8 +232,8 @@ def _direct_beats_dep_impl(ctx):
     target = analysistest.target_under_test(env)
     part_link = _assert_part_and_whole_links(env, target)
     inputs = [f.basename for f in part_link.inputs.to_list()]
-    asserts.true(env, any([n.endswith("big64.flutter.part.dill") for n in inputs]), "direct 64-source part must win over bigger inherited 70-source dep_part, got: %s" % inputs)
-    asserts.false(env, any([n.endswith("big70.flutter.part.dill") for n in inputs]), "bigger inherited dep_part must not beat direct part, got: %s" % inputs)
+    asserts.true(env, any([n.endswith("big64.app_debug.tracked.flutter.part.dill") for n in inputs]), "direct 64-source part must win over bigger inherited 70-source dep_part, got: %s" % inputs)
+    asserts.false(env, any([n.endswith("big70.app_debug.tracked.flutter.part.dill") for n in inputs]), "bigger inherited dep_part must not beat direct part, got: %s" % inputs)
     return analysistest.end(env)
 
 _direct_beats_dep_test = analysistest.make(_direct_beats_dep_impl, config_settings = {_FLAG: True})
@@ -330,11 +330,16 @@ def _tracked_part_impl(ctx):
 
 _tracked_part_test = analysistest.make(_tracked_part_impl, attrs = {"part": attr.string(mandatory = True)})
 
-# Under `-c dbg` the test is configured apart from its modules, which compile in `fastbuild`. A link from one output
-# folder into another would dangle under path mapping, where both have one name.
-_tracked_dbg_no_part_test = analysistest.make(
-    _no_part_test_impl,
+# With `-c` the test is configured apart from its modules, which compile in `fastbuild`: the part is theirs.
+_tracked_dbg_part_test = analysistest.make(
+    _tracked_part_impl,
+    attrs = {"part": attr.string(mandatory = True)},
     config_settings = {"//command_line_option:compilation_mode": "dbg"},
+)
+_tracked_opt_part_test = analysistest.make(
+    _tracked_part_impl,
+    attrs = {"part": attr.string(mandatory = True)},
+    config_settings = {"//command_line_option:compilation_mode": "opt"},
 )
 
 # A part holds no source text.
@@ -780,10 +785,13 @@ def shared_test_part_test_suite(name):
         target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_tracked_subject",
     )
-    _tracked_dbg_no_part_test(
-        name = name + "_tracked_dbg_no_part",
-        target_under_test = ":" + name + "_tracked_subject",
-    )
+    for mode, test in [("dbg", _tracked_dbg_part_test), ("opt", _tracked_opt_part_test)]:
+        test(
+            name = "%s_tracked_%s_part" % (name, mode),
+            part = "big64.app_debug.tracked.flutter.part.dill",
+            target_compatible_with = _POSIX_ONLY,
+            target_under_test = ":" + name + "_tracked_subject",
+        )
     _tracked_texts_no_part_test(
         name = name + "_tracked_texts_no_part",
         target_under_test = ":" + name + "_tracked_subject",
@@ -859,7 +867,8 @@ def shared_test_part_test_suite(name):
             ":" + name + "_picks_largest_dep",
             ":" + name + "_defines_no_part",
             ":" + name + "_tracked_part",
-            ":" + name + "_tracked_dbg_no_part",
+            ":" + name + "_tracked_dbg_part",
+            ":" + name + "_tracked_opt_part",
             ":" + name + "_tracked_texts_no_part",
             ":" + name + "_tracked_group_part",
             ":" + name + "_tracked_group_texts_no_part",

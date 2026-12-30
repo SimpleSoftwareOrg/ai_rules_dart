@@ -13,7 +13,8 @@ import sys
 PROJECT = pathlib.Path(os.environ["BUILD_WORKSPACE_DIRECTORY"])
 OUTPUT_BASE = (PROJECT / "bazel-out").resolve().parents[2]
 RULE = OUTPUT_BASE / "external/ai_rules_flutter+/flutter/private/flutter_kernel_module.bzl"
-KEYS = "flutter_test.flutter_base.keys"
+# Of the tests that track widget creation, and of those that do not.
+KEYS = "flutter_test.*flutter_base.keys"
 
 found = sorted((PROJECT / "bazel-out").glob("*/bin/external/**/" + KEYS))
 if not found:

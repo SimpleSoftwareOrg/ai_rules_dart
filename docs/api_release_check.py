@@ -13,7 +13,8 @@ per item. This compares the file at HEAD with the file at the module's last rele
   added line or a stable line that becomes `[deprecated]`. A stable line that becomes experimental or beta is a
   change: otherwise it could go in the next release without a mark.
 - A flag's new default needs no mark when CHANGED_DEFAULTS lists the exact old line with the exact new one
-  (docs/API-STABILITY.md, "Defaults that change no result"). The list is part of this file, so CI, which runs the
+  (docs/API-STABILITY.md, "Defaults that change no result"), or EXCEPTIONS does: a default that changes a result and
+  that the page allows by name, in a section of its own. The lists are part of this file, so CI, which runs the
   base commit's copy, accepts an entry only after the pull request that adds it is merged.
 - It passes without comparing only when no release tag of the module has the file; it checks every tag. No tag
   at all, or a shallow clone, fails: the history to compare with is missing (it fetches the tags once first).
@@ -57,6 +58,16 @@ CHANGED_DEFAULTS = (
         "Widget tests start faster and take more memory; the same passes, failures, golden pixels and coverage",
     ),
 )
+# Flags whose new default changes a result, each allowed by a section of PAGE with this title: (title, module, old line,
+# new line).
+EXCEPTIONS = (
+    (
+        "Tests track widget creation (rules_flutter 1.16.0)",
+        "rules_flutter",
+        "flag @rules_flutter//flutter:test_track_widget_creation bool_flag default=False",
+        "flag @rules_flutter//flutter:test_track_widget_creation bool_flag default=True",
+    ),
+)
 FLAG = re.compile(r"^flag (\S+) (\S+) default=(.+)$")
 
 
@@ -96,6 +107,17 @@ def table_differs(page, entries):
     part = page.partition("\n### Defaults that change no result\n")[2]
     part = re.split(r"\n##+ ", part)[0]
     return [line for line in part.splitlines() if line.startswith("| 2")] != table_rows(entries)
+
+
+def exceptions_without_section(page, entries):
+    """The titles of these exceptions whose section of the page is missing or does not give the way back."""
+    missing = []
+    for title, module, old, new in entries:
+        table_rows([("", module, old, new, "")])  # one flag's new default, or it raises
+        part = re.split(r"\n##+ ", page.partition("\n### %s\n" % title)[2])[0]
+        if "--no" + FLAG.match(old)[1] not in part:
+            missing.append(title)
+    return missing
 
 
 def unmarked_removals(old_text, new_text, commits, defaults=()):
@@ -197,6 +219,7 @@ def check(base, head):
             lines.append("%s: gone at %s, but %s has it. Write it again with python3 -I docs/public_api_test.py --update." % (path, head, tag))
             continue
         defaults = [(was, now) for _, m, was, now, _ in CHANGED_DEFAULTS if m == module]
+        defaults += [(was, now) for _, m, was, now in EXCEPTIONS if m == module]
         bad = unmarked_removals(old, new, commits_since(tag, head, path), defaults)
         if not bad:
             lines.append("%s: every line of %s that is gone is experimental, beta, a listed default or removed by a breaking commit." % (path, tag))
@@ -299,6 +322,26 @@ class UnmarkedRemovalsTest(unittest.TestCase):
         self.assertTrue(table_differs(page, CHANGED_DEFAULTS + CHANGED_DEFAULTS))
         self.assertTrue(table_differs(page.replace("| `\"auto\"` |", "| `\"other\"` |"), CHANGED_DEFAULTS))
         self.assertTrue(table_differs("", CHANGED_DEFAULTS))
+
+    def test_page_has_a_section_for_each_exception(self):
+        with open(os.path.join(ROOT, PAGE), encoding="utf-8") as f:
+            page = f.read()
+        self.assertEqual([], exceptions_without_section(page, EXCEPTIONS))
+        titles = [entry[0] for entry in EXCEPTIONS]
+        self.assertEqual(titles, exceptions_without_section("", EXCEPTIONS))
+        self.assertEqual(titles, exceptions_without_section(page.replace("--no@", "--@"), EXCEPTIONS))
+        self.assertEqual(["other"], exceptions_without_section(page, (("other",) + EXCEPTIONS[0][1:],)))
+
+    def test_exception_is_this_new_default_only(self):
+        for _, _, was, now in EXCEPTIONS:
+            listed = [(was, now)]
+            self.assertEqual([was], unmarked_removals(was, now, []))
+            self.assertEqual([], unmarked_removals(was, now, [], listed))
+            self.assertEqual([now], unmarked_removals(now, was, [], listed))
+            self.assertEqual([was], unmarked_removals(was, now.replace("True", "None"), [], listed))
+            other = "flag @rules_flutter//flutter:other bool_flag default=False"
+            both = unmarked_removals(was + "\n" + other, now + "\n" + other.replace("False", "True"), [], listed)
+            self.assertEqual([other], both)
 
     def test_move_to_internal_folder_is_a_removal(self):
         new = self.OLD.replace("@rules_x//x:defs.bzl lib rule", "@rules_x//x/internal:defs.bzl lib rule")

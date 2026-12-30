@@ -63,5 +63,5 @@ commands:
     expect:
       exit_code: 0
       output_contains:
-        - Compiling Dart kernel module split/uses_low.flutter.kmod
-        - Compiling Dart kernel module split/uses_nothing.flutter.kmod
+        - Compiling Dart kernel module split/uses_low.app_debug.tracked.flutter.kmod
+        - Compiling Dart kernel module split/uses_nothing.app_debug.tracked.flutter.kmod

@@ -30,18 +30,21 @@ _plain_values_test = unittest.make(_plain_values_impl)
 _select_test = unittest.make(_select_impl)
 
 _EdgesInfo = provider(
-    doc = "How many modules the aspects of each dependency edge of a test compile, and whether the test tracks.",
-    fields = ["modules", "tracked"],
+    doc = "How many modules the aspects of each dependency edge of a test compile, their outlines, and whether the test tracks.",
+    fields = ["modules", "outlines", "tracked"],
 )
 
 def _edges_impl(_target, ctx):
     modules = {}
+    outlines = []
     for edge in ["deps", "module_deps", "untracked_module_deps"]:
         deps = getattr(ctx.rule.attr, edge)
         if deps and ModuleEdgeInfo in deps[0]:
             deps = deps[0][ModuleEdgeInfo].deps
-        modules[edge] = len([d for d in deps if FlutterKernelModuleInfo in d])
-    return [_EdgesInfo(modules = modules, tracked = ctx.rule.attr.tracked)]
+        infos = [d[FlutterKernelModuleInfo] for d in deps if FlutterKernelModuleInfo in d]
+        modules[edge] = len(infos)
+        outlines += [info.kernel_info.koutline.path for info in infos]
+    return [_EdgesInfo(modules = modules, outlines = sorted(outlines), tracked = ctx.rule.attr.tracked)]
 
 _edges_aspect = aspect(implementation = _edges_impl)
 
@@ -68,6 +71,35 @@ def _make_one_edge_test(flag):
 
 _one_edge_off_test = _make_one_edge_test(False)
 _one_edge_on_test = _make_one_edge_test(True)
+
+_MODE = "//command_line_option:compilation_mode"
+_FLAG = str(Label("//flutter:test_track_widget_creation"))
+
+def _in_opt(flag):
+    return transition(
+        implementation = lambda _settings, _attr: {_FLAG: flag, _MODE: "opt"},
+        inputs = [],
+        outputs = [_FLAG, _MODE],
+    )
+
+def _mode_select_impl(ctx):
+    """A `select()` on the compilation mode in a test's own `deps` follows the command line, whatever the test says."""
+    env = unittest.begin(ctx)
+    silent = ctx.attr.silent[0][_EdgesInfo]
+    said = ctx.attr.said[0][_EdgesInfo]
+    asserts.equals(env, 2, len(said.outlines), "the modules of a test that says it")
+    asserts.equals(env, said.outlines, silent.outlines, "the modules of a test that says nothing")
+    asserts.equals(env, said.tracked, silent.tracked, "whether they track")
+    return unittest.end(env)
+
+def _make_mode_select_test(flag):
+    return unittest.make(_mode_select_impl, attrs = {
+        "said": attr.label(cfg = _in_opt(flag), aspects = [_edges_aspect]),
+        "silent": attr.label(cfg = _in_opt(flag), aspects = [_edges_aspect]),
+    })
+
+_mode_select_off_test = _make_mode_select_test(False)
+_mode_select_on_test = _make_mode_select_test(True)
 
 def _named_modules(action, content):
     """The outlines a module compile reads by the lines of its closure file, as the module compiler resolves them."""
@@ -168,6 +200,25 @@ def track_widget_creation_test_suite(name):
                 target_under_test = ":" + subject,
             )
             tests.append(":%s_%s_%s" % (name, says, flag))
+
+    # The branch of `-c opt` has a dependency more.
+    native.config_setting(name = name + "_is_opt", values = {"compilation_mode": "opt"})
+    for says in [None, True, False]:
+        flutter_test(
+            name = "%s_mode_%s_subject" % (name, says),
+            main = main_file,
+            package_name = "track_widget_creation_subject",
+            tags = ["manual", "no-dart-analyze", "no-dart-format"],
+            track_widget_creation = says,
+            deps = deps[:1] + select({":" + name + "_is_opt": deps[1:], "//conditions:default": []}),
+        )
+    for flag, test, said in [("off", _mode_select_off_test, False), ("on", _mode_select_on_test, True)]:
+        test(
+            name = "%s_mode_select_%s" % (name, flag),
+            said = ":%s_mode_%s_subject" % (name, said),
+            silent = ":%s_mode_None_subject" % name,
+        )
+        tests.append(":%s_mode_select_%s" % (name, flag))
     flutter_test(
         name = name + "_member",
         main = name + "_member.dart",

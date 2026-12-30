@@ -305,6 +305,7 @@ def flutter_test_group_test_suite(name):
         "ftg_defines",
         "ftg_impeller",
         "ftg_tracked",
+        "ftg_untracked",
         "ftg_assets",
         "ftg_project",
         "ftg_yaml_mode",
@@ -409,6 +410,7 @@ def flutter_test_group_test_suite(name):
     member("ftg_defines", defines = ["FOO=bar"])
     member("ftg_impeller", enable_impeller = True)
     member("ftg_tracked", track_widget_creation = True)
+    member("ftg_untracked", track_widget_creation = False)
     member("ftg_assets", test_assets = ":ftg_shared_assets")
     member("ftg_assets_2", test_assets = ":ftg_shared_assets_2")
     member("ftg_build_name_a", build_name = "1.0.0")
@@ -503,7 +505,7 @@ def flutter_test_group_test_suite(name):
         ("diff_exclude_tags", [":ftg_a", ":ftg_exclude_tags"], "`exclude_tags`"),
         ("diff_defines", [":ftg_a", ":ftg_defines"], "`defines`"),
         ("diff_impeller", [":ftg_a", ":ftg_impeller"], "`enable_impeller`"),
-        ("diff_tracked", [":ftg_a", ":ftg_tracked"], "`track_widget_creation`"),
+        ("diff_tracked", [":ftg_a", ":ftg_untracked"], "`track_widget_creation`"),
         ("diff_assets", [":ftg_a", ":ftg_assets"], "set the same `test_assets` target"),
         ("diff_assets_two_shared", [":ftg_assets", ":ftg_assets_2"], "ftg_shared_assets_2"),
         ("diff_assets_build_name", [":ftg_build_name_a", ":ftg_build_name_b"], "`build_name`"),

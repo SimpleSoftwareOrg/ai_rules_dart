@@ -237,7 +237,7 @@ def flutter_test(name, **kwargs):
     project_test_data(kwargs, PROJECTS)
     project_pub_packages(kwargs)
     project_test_assets(name, kwargs, PROJECTS)
-    for internal in ("module_deps", "tracked", "tracks_modules", "untracked_module_deps"):
+    for internal in ("module_deps", "module_deps_apart", "tracked", "tracks_modules", "untracked_module_deps"):
         if internal in kwargs:
             fail("%s: `%s` is internal and cannot be set" % (name, internal))
 
@@ -262,7 +262,7 @@ def flutter_test(name, **kwargs):
             visibility = ["//visibility:private"],
             deps = kwargs["deps"],
         )
-    _flutter_test(name = name, module_deps = edge, tracked = None, tracks_modules = None, untracked_module_deps = None, **rule_kwargs)
+    _flutter_test(name = name, module_deps = edge, module_deps_apart = None, tracked = None, tracks_modules = None, untracked_module_deps = None, **rule_kwargs)
 
 def flutter_test_group(name, **kwargs):
     """Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.

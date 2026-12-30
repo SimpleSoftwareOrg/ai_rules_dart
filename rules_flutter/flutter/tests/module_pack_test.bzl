@@ -1,25 +1,27 @@
 """Analysis tests: which real module compiles name a pack of prebuilt modules.
 
-A release fills its packs with what the compile of the target `flutter` writes, `flutter.flutter.module_pack` or, with
-`//flutter:test_track_widget_creation`, `flutter.app_debug.tracked.flutter.module_pack`, and fails when any compile
-that asks for the pack finds nothing in it (`rules_dart/tools/release/lib/pack.dart`). So a target that asks without
+A release fills its packs with what the compile of the target `flutter` writes,
+`flutter.app_debug.tracked.flutter.module_pack` or, with `//flutter:test_track_widget_creation` off,
+`flutter.flutter.module_pack`, and fails when any compile that asks for the pack finds nothing in it (`rules_dart/tools/release/lib/pack.dart`). So a target that asks without
 being in the pack must fail here, before a release does.
 
 The targets are `package:flutter` of an external repository (`@module_pack_flutter`, with the BUILD file the rules
 write for the SDK's own: `//tools/module_pack_fixture:repo.bzl`) and a library of another one that depends on it,
 each analysed without a pack, with one and with `//flutter/private:module_pack_output`:
 
-- under `flutter_kernel_module_aspect`, the target `flutter` names the pack; the other library does not, nor does
-  `flutter_app_env`, the part of `package:flutter` that reads an app's flavor or version;
+- with the setting off, under `flutter_kernel_module_aspect`, the target `flutter` names the pack; the other library
+  does not, nor does `flutter_app_env`, the part of `package:flutter` that reads an app's flavor or version;
 - the targets that take a pack are those that write one;
 - under the aspect that tests with widget creation tracking and applications share, no module does;
-- with `//flutter:test_track_widget_creation` it is the other way round: the target `flutter` names the pack under that
-  aspect where it tracks, and nowhere else;
+- with the setting on it is the other way round: the target `flutter` names the pack under that aspect where it
+  tracks, and nowhere else;
+- with `//flutter:embed_sources` off, that compile is still the one that filled the pack, and its text file goes into no
+  program;
 - apart from the pack's own argument the arguments are those without it, item for item.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//flutter/private:flutter_kernel_module.bzl", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
+load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo", "flutter_app_kernel_module_aspect", "flutter_kernel_module_aspect")
 
 visibility(["//flutter/tests/..."])
 
@@ -28,8 +30,8 @@ _APP_ENV = "flutter_app_env"
 _OTHER = "other"
 
 _CompilesInfo = provider(
-    doc = "The module compiles of a target and of its dependencies.",
-    fields = ["compiles"],
+    doc = "The module compiles of a target and of its dependencies, and the text files a program of the target links.",
+    fields = ["compiles", "texts"],
 )
 
 def _inspect_impl(target, ctx):
@@ -45,7 +47,7 @@ def _inspect_impl(target, ctx):
             if action.mnemonic.startswith("DartKernel")
         ],
         transitive = [dep[_CompilesInfo].compiles for dep in getattr(ctx.rule.attr, "deps", [])],
-    ))]
+    ), texts = getattr(target[FlutterKernelModuleInfo], "transitive_source_texts", None) or depset())]
 
 _inspect_aspect = aspect(
     implementation = _inspect_impl,
@@ -63,8 +65,9 @@ _PACK = str(Label("//flutter/private:module_pack"))
 _PACK_OUTPUT = str(Label("//flutter/private:module_pack_output"))
 _PROFILE = str(Label("//flutter:profile"))
 _SETTING = str(Label("//flutter:test_track_widget_creation"))
+_EMBED = str(Label("//flutter:embed_sources"))
 
-def _pack_transition(pack, pack_output, setting):
+def _pack_transition(pack, pack_output, setting, embed = True):
     return transition(
         implementation = lambda _settings, _attr: {
             "//command_line_option:compilation_mode": "dbg",
@@ -72,9 +75,10 @@ def _pack_transition(pack, pack_output, setting):
             _PACK: pack,
             _PACK_OUTPUT: pack_output,
             _SETTING: setting,
+            _EMBED: embed,
         },
         inputs = [],
-        outputs = ["//command_line_option:compilation_mode", _PROFILE, _PACK, _PACK_OUTPUT, _SETTING],
+        outputs = ["//command_line_option:compilation_mode", _PROFILE, _PACK, _PACK_OUTPUT, _SETTING, _EMBED],
     )
 
 def _pack_cases(setting):
@@ -84,6 +88,7 @@ def _pack_cases(setting):
         without = _pack_transition(str(Label("//flutter/private:no_module_pack")), False, setting),
         takes = _pack_transition(pack, False, setting),
         writes = _pack_transition(pack, True, setting),
+        textless = _pack_transition(pack, False, setting, embed = False),
     )
 
 _OFF = _pack_cases(False)
@@ -158,6 +163,25 @@ _app_test = _make_test(_app_inspect_aspect, _OFF, _UNTRACKED, _TRACKS)
 _library_on_test = _make_test(_inspect_aspect, _ON, _TRACKED)
 _app_on_test = _make_test(_app_inspect_aspect, _ON, _TRACKED, _TRACKS)
 
+def _without_texts_impl(ctx):
+    env = unittest.begin(ctx)
+    plain, textless = ctx.attr.plain[0][_CompilesInfo], ctx.attr.textless[0][_CompilesInfo]
+    filled, asks = [
+        {c.module: struct(argv = [_without_configuration(a) for a in c.argv], outputs = c.outputs) for c in info.compiles.to_list()}
+        for info in (plain, textless)
+    ]
+    asserts.equals(env, filled[_FLUTTER], asks[_FLUTTER], "the compile that takes the pack")
+    asserts.true(env, "--output-texts" in asks[_FLUTTER].argv, "it writes the text: %s" % asks[_FLUTTER].argv)
+    asserts.false(env, "--output-texts" in asks[_OTHER].argv, "another module writes none")
+    asserts.true(env, len(plain.texts.to_list()) > 0, "a program holds the text")
+    asserts.equals(env, [], textless.texts.to_list(), "with embed_sources off none does")
+    return unittest.end(env)
+
+_without_texts_test = unittest.make(_without_texts_impl, attrs = {
+    "plain": attr.label(cfg = _ON.takes, aspects = [_app_inspect_aspect]),
+    "textless": attr.label(cfg = _ON.textless, aspects = [_app_inspect_aspect]),
+} | _TRACKS)
+
 def module_pack_test_suite(name):
     """Defines the tests of which module compiles name a pack.
 
@@ -186,4 +210,6 @@ def module_pack_test_suite(name):
     _add(_app_on_test, "tracked_on", other, modules = [_FLUTTER, _APP_ENV, _OTHER], named = [_FLUTTER], tracks_modules = True)
     _add(_app_on_test, "app_on", other, modules = [_FLUTTER, _APP_ENV, _OTHER])
     _add(_library_on_test, "dependant_on", other, modules = [_FLUTTER, _APP_ENV, _OTHER])
+    tests.append(name + "_without_texts")
+    _without_texts_test(name = tests[-1], size = "small", plain = other, textless = other, tracks_modules = True)
     native.test_suite(name = name, tests = tests)

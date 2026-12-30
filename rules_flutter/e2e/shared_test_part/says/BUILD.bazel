@@ -48,6 +48,19 @@ _DEPS = [
     }.items()
 ]
 
+# Compiles with `-c opt` only: the `select()` follows the command line, also where the modules do not.
+flutter_test(
+    name = "mode",
+    package_name = "says",
+    size = "small",
+    main = "mode_test.dart",
+    tags = ["manual"],
+    deps = _DEPS + select({
+        ":is_opt": ["//big"],
+        "//conditions:default": [],
+    }),
+)
+
 # Skipped wherever it runs, with what the macro declares for its `deps`.
 flutter_test(
     name = "nowhere_test",

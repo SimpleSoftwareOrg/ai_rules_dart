@@ -239,7 +239,7 @@ reason, when a dependency has no module, the packages are inconsistent, a
 source is duplicated, or the Flutter toolchain's Dart SDK has no module
 compiler. The test's own `defines` are the configuration of its `deps`
 (`flutter/private/flutter_defines_files.bzl`), and its native assets ride the
-entry module's native-assets mapping. A test with `track_widget_creation = True`
+entry module's native-assets mapping. A test that tracks widget creation (the default)
 compiles its modules on a second edge instead, `module_deps` (`deps` under
 `test_modules_transition`, whose settings are those of a plain `bazel test`, so
 that there both edges are one configuration), into `<name>.app_debug.tracked.flutter.kmod` directories
@@ -247,11 +247,11 @@ by `flutter_app_kernel_module_aspect`, and compiles its entry module tracked
 too. Without `defines` of its own it then shares every dependency module with
 debug `flutter_application` targets, whose `app_modules_transition` uses the
 same configuration (ADR 0003, #780). A test that sets no
-`track_widget_creation` follows `//flutter:test_track_widget_creation` (off by
+`track_widget_creation` follows `//flutter:test_track_widget_creation` (on by
 default): its two edges are a `select()` on that flag. So is the `module_pack`
-of the toolchain, `package:flutter` compiled in advance: the pack without
-tracking is in the tools archive, the one with it in an archive of its own that
-Bazel fetches only with the flag.
+of the toolchain, `package:flutter` compiled in advance: the pack with
+tracking is in the tools archive, the one without it in an archive of its own
+that Bazel fetches only where the flag is off.
 
 `flutter_test` and `dart_test` do not share kernel modules. A `dart_library`
 reached by both is compiled twice: `<name>.kmod` for the VM (`rules_dart`) and

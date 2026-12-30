@@ -29,10 +29,26 @@ commands:
     os: [linux, macos]
     run: bazel test --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:fit_red //:fit_blue //:fit_wrap //:fit_diamond //:fit_tracked
     min_tests_executed: 6
-  - name: a tracked test under -c dbg, configured apart from its modules, passes
+  - name: a test under -c dbg, configured apart from its modules, passes under path mapping
     os: [linux, macos]
     run: bazel test -c dbg --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
     min_tests_executed: 2
+  - name: so does one under -c opt
+    os: [linux, macos]
+    run: bazel test -c opt --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_tracked //:fit_plain
+    min_tests_executed: 2
+  - name: a test under -c dbg passes without path mapping
+    os: [linux, macos]
+    run: bazel test -c dbg --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
+    min_tests_executed: 2
+  - name: and one under -c opt
+    os: [linux, macos]
+    run: bazel test -c opt --test_output=errors --nocache_test_results //:fit_tracked //:fit_plain
+    min_tests_executed: 2
+  # Under path mapping these tests link their whole program, so only the two steps above are checked.
+  - name: both linked to the part of their modules, in another output folder
+    os: [linux, macos]
+    run: bazel run //:check_part_modes
   - name: a tracked test and a group of tracked tests quote a failed assert of the shared part on request
     os: [linux, macos]
     run: bazel test --@rules_flutter//flutter:embed_test_sources --test_env=EMBED_TEST_SOURCES=true --test_output=errors //:text_tracked //:text_group
@@ -42,12 +58,15 @@ commands:
     run: bazel test --test_output=errors //:text_tracked //:text_untracked //:text_group
     min_tests_executed: 3
   # `flutter_test(track_widget_creation)`, and the setting for the tests that do not set it.
-  - name: a test that does not say whether it tracks widget creation does not
-    run: bazel test --test_output=errors //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
+  - name: a test that does not say whether it tracks widget creation does
+    run: bazel test --test_output=errors --test_env=SETTING=on //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
     min_tests_executed: 6
-  - name: with the setting such a test tracks, and the others keep what they say
-    run: bazel test --test_output=errors --@rules_flutter//flutter:test_track_widget_creation --test_env=SETTING=on //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
+  - name: with the setting off such a test does not track, and the others keep what they say
+    run: bazel test --test_output=errors --no@rules_flutter//flutter:test_track_widget_creation //says:nothing //says:nothing_select //says:yes //says:yes_select //says:no //says:no_select
     min_tests_executed: 6
+  - name: a select() on the compilation mode in the deps of such a test follows the command line
+    run: bazel test -c opt --test_output=errors //says:mode
+    min_tests_executed: 1
   - name: the tests of a package are the ones it declares, a select() in their deps or not
     run: bazel query --noshow_progress "kind(rule, tests(//says:all))"
     expect:
