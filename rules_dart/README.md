@@ -1391,6 +1391,24 @@ cgroup peak (+5.8 % two-worker sum, +5.5 % single worker). The 8 % is a Linux
 figure: macOS frees those pages lazily (`MADV_FREE`), so its RSS may only drop
 under memory pressure.
 
+For large `dart_binary` AOT builds, the rules set no default memory booking on
+`DartCompile` (`gen_snapshot`) or `DartKernel` (`gen_kernel --aot`): peak
+memory follows reachable code rather than source count, so a fixed large booking
+would serialize small binaries unnecessarily. To serialize `DartCompile`
+(`gen_snapshot`) by hand on a tight host, add to `.bazelrc`:
+
+```
+common --modify_execution_info=DartCompile=+resources:memory:6000
+```
+
+This has two limits:
+
+- It does not serialize `gen_kernel --aot`, which runs under mnemonic
+  `DartKernel` (shared with module-compile workers) and holds the larger peak.
+- No booking helps a single build whose peak exceeds host RAM.
+
+(Verified on Linux `x86_64`; not verified on macOS or Windows.)
+
 #### A disk cache
 
 Of the settings that only you can set, a disk cache measured largest. Without one,
