@@ -618,6 +618,7 @@ def _two_builds_cases(name):
         "under": ("generated_alike", [label + "over_generated", label + "over_opt"]),
     }.items():
         tests.append("%s_two_builds_%s" % (name, app))
+        app_label = "//flutter/tests:_two_builds_%s_app" % app
         _main_in_lib_refused_test(
             name = tests[-1],
             target_under_test = ":_two_builds_%s_app" % app,
@@ -625,7 +626,9 @@ def _two_builds_cases(name):
                 ":_two_builds_%s_app: this debug app has two builds of %s%s, and a program can hold one:" % (app, label, library),
                 "k8-opt",
                 "k8-fastbuild",
+                "Set the option for the whole program (its flag on the command line or in .bazelrc) instead of on one way;",
                 "These lead to it, directly or through a rule that hands it on: %s." % ", ".join(ways),
+                "bazel query --noimplicit_deps \"allpaths(%s, filter('^(@@)?//flutter.tests.module_branches_fixture.%s$', deps(%s)))\"" % (app_label, library, app_label),
             ],
         )
     return tests

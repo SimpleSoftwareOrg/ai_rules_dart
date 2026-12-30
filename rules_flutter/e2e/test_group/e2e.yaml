@@ -389,7 +389,9 @@ commands:
       non_zero: true
       output_contains:
         - "//modes:app_of_two_modes: this debug app has two builds of @@//modes:greeting, and a program can hold one:"
+        - "Set the option for the whole program (its flag on the command line or in .bazelrc) instead of on one way;"
         - "directly or through a rule that hands it on: @@//modes:app_of_two_modes."
+        - "bazel query --noimplicit_deps \"allpaths(//modes:app_of_two_modes, filter('^(@@)?//modes.greeting$', deps(//modes:app_of_two_modes)))\""
   - name: a test that has one library in two modes that differ only in their code says so
     run: bazel test --test_output=errors //modes:body_test
     expect:
