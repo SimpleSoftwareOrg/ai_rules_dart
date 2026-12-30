@@ -12,7 +12,8 @@ final class NoCompress {
   // Extensions the Android packager never compresses (aapt's list), used for assets.
   static final Set<String> EXTENSIONS = Set.of(
       "jpg", "jpeg", "png", "gif", "opus", "wav", "mp2", "mp3", "ogg", "aac", "mpg", "mpeg", "mid", "midi", "smf", "jet",
-      "rtttl", "imy", "xmf", "mp4", "m4a", "m4v", "3gp", "3gpp", "3g2", "3gpp2", "amr", "awb", "wma", "wmv", "webm", "mkv", "tflite");
+      "rtttl", "imy", "xmf", "mp4", "m4a", "m4v", "3gp", "3gpp", "3g2", "3gpp2", "amr", "awb", "wma", "wmv", "webm", "webp",
+      "mkv", "tflite");
 
   // The kernel of a debug build, `flutter_assets/kernel_blob.bin`: the whole program, hundreds of
   // megabytes in a large app. AGP deflates it like any asset (its list has no `bin`), but it is only

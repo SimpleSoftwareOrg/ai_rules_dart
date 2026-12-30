@@ -26,6 +26,7 @@ public final class NoCompressTest {
     expect("kernel_blob.bin", true);
     expect("assets/flutter_assets/assets/photo.PNG", true);
     expect("assets/flutter_assets/assets/model.tflite", true);
+    expect("assets/flutter_assets/assets/photo.webp", true);
     expect("assets/flutter_assets/assets/weights.bin", false);
     expect("assets/flutter_assets/AssetManifest.bin", false);
     expect("assets/flutter_assets/NOTICES.Z", false);
