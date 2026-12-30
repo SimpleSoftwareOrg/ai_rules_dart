@@ -624,7 +624,8 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       rec.size = f.length()
       def base = repoOf[k] != null ? repositories[repoOf[k]] : null
       if (base?.ivy) {
-        throw new GradleException("rdf: ${k} comes from the Ivy repository `${repoOf[k]}`; Bazel can fetch only from repositories with the Maven layout. Publish it to one, or keep it in a Maven-layout folder of the workspace")
+        throw new GradleException("rdf: ${k} comes from the Ivy repository `${repoOf[k]}`, and Bazel fetches only from repositories declared with `maven { }`. " +
+            "Declare it that way if its files lie as in a Maven repository; else publish the artifact to one, or keep it in a Maven-layout folder of the workspace")
       }
       // The published file name can differ from the name Gradle caches it under (Gradle module
       // metadata: `name` against `url`). Take the `url` from the module file beside the artifact when
@@ -642,7 +643,7 @@ def rdfResolve(Object conf, Map ctx, boolean androidOrder = false, Collection ke
       if (f.name == "${id.module}${ext}".toString()) names << "${id.module}-${id.version}${ext}".toString()
       names << f.name
       names = names.unique()
-      def bases = base != null ? [base.url] : repositories.values()*.url.unique()
+      def bases = base != null ? [base.url] : repositories.values()*.url.findAll().unique()
       rec.urls = bases.collectMany { b -> names.collect { n -> rdfWsUrl(b + dirPath + n, ctx.roots) } }
       rdfDescribeArchive(f, rec)
       artifacts[path] = rec
@@ -810,13 +811,18 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
     def out = new LinkedHashMap()
     repos.each { r ->
       def u = rdfTry({ r.url?.toString() })
-      if (!u) return
+      def ivy = r instanceof org.gradle.api.artifacts.repositories.IvyArtifactRepository
+      if (!u) {
+        // An Ivy repository can have only patterns: known, so that what comes from it is refused.
+        if (ivy) out[r.name] = [url: null, ivy: true]
+        return
+      }
       if (RdfRepositories.holdsLogin(u)) {
         throw new GradleException("rdf: the address of the repository `${r.name}` of ${where} (${RdfRepositories.server(u)}) holds a login, " +
             "and the pin, which is checked in, would hold it too. Take it out of the address: give it to Gradle with `credentials { }` and to Bazel with a credential helper " +
             "(https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#private-repositories)")
       }
-      out[r.name] = [url: u.endsWith('/') ? u : u + '/', ivy: r instanceof org.gradle.api.artifacts.repositories.IvyArtifactRepository]
+      out[r.name] = [url: u.endsWith('/') ? u : u + '/', ivy: ivy]
     }
     return out
   }
@@ -826,7 +832,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   root.allprojects.each { p ->
     reposOf[p.path] = RdfRepositories.ofProject(mode, ofSettings, repositories(p.repositories, "project ${p.path}"))
   }
-  def allRepositories = reposOf.values().collectMany { repos -> repos.collect { n, r -> [n, r.url] } }.unique()
+  def allRepositories = reposOf.values().collectMany { repos -> repos.findAll { n, r -> r.url }.collect { n, r -> [n, r.url] } }.unique()
   model.repositories = allRepositories.collect { rdfWsUrl(it[1], roots) }.unique()
   allRepositories.each { n, u ->
     if (!u.startsWith('https://') && !u.startsWith('http://') && rdfWsUrl(u, roots) == u)
@@ -1571,7 +1577,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
   rdfAppliedScripts.each { addInput(new File(it)) }
   if (rdfAppliedUrls) {
     println "rdf: warning: the build applies scripts from URLs; the pin does not record them, so a change of one does not make it stale:"
-    rdfAppliedUrls.each { println "  ${it}" }
+    rdfAppliedUrls.each { println "  ${RdfRepositories.withoutLogin(it.toString())}" }
   }
   ctx.googleServices.each { key, files ->
     if (!reach.contains(key)) return
@@ -1699,22 +1705,35 @@ class RdfRepositories {
     return own.isEmpty() || !mode.equals("PREFER_PROJECT") ? settings : own;
   }
 
-  /** Whether an address holds what lets one in: `user:password@`, a query, or the token of a server that takes it in the path. */
-  static boolean holdsLogin(String url) {
-    int scheme = url.indexOf("://");
-    if (scheme < 0 || url.startsWith("file:")) return false;
-    String rest = url.substring(scheme + 3);
-    int slash = rest.indexOf('/');
-    String server = slash < 0 ? rest : rest.substring(0, slash);
-    String path = slash < 0 ? "" : rest.substring(slash + 1);
-    if (server.contains("@") || rest.contains("?")) return true;
-    return server.equals("dl.cloudsmith.io") && !path.startsWith("public/") && !path.startsWith("basic/");
+  /** What stands for the server in an address: `host`, `host:port`, or either behind `user:password@`. */
+  private static String authority(String url) {
+    return url.substring(url.indexOf("://") + 3).split("[/?#]", 2)[0];
   }
 
-  /** The server of an address, without a login. */
+  /**
+   * Whether an address holds what lets one in: `user:password@`, a query, or the token of a server that
+   * is known to take it in the path. Other servers that do are not recognised.
+   */
+  static boolean holdsLogin(String url) {
+    if (!url.contains("://") || url.startsWith("file:")) return false;
+    String server = authority(url);
+    // Not a host with a port: a password with a `/` in it, for example.
+    if (!server.matches("[^:@]*(:\\d*)?|\\[[^@]*\\](:\\d*)?") || url.contains("?")) return true;
+    String path = url.substring(url.indexOf("://") + 3 + server.length());
+    return server.split(":", 2)[0].equalsIgnoreCase("dl.cloudsmith.io") && !path.startsWith("/public/") && !path.startsWith("/basic/");
+  }
+
+  /** The server of an address, for a message. Nothing of an address that has a `@` where no login ends, such as `user:pass?word@host`. */
   static String server(String url) {
-    String rest = url.substring(url.indexOf("://") + 3).split("[/?]", 2)[0];
-    return rest.substring(rest.lastIndexOf('@') + 1);
+    String server = authority(url);
+    if (url.substring(url.indexOf("://") + 3 + server.length()).contains("@")) return "its address is not shown";
+    server = server.substring(server.lastIndexOf('@') + 1);
+    return server.matches("[^:]*(:\\d*)?|\\[.*\\](:\\d*)?") ? server : "its address is not shown";
+  }
+
+  /** An address for a message: as it is, or only its server when it holds a login. */
+  static String withoutLogin(String url) {
+    return holdsLogin(url) ? url.substring(0, url.indexOf("://") + 3) + server(url) + "/..." : url;
   }
 }
 // --- end RdfRepositories ---

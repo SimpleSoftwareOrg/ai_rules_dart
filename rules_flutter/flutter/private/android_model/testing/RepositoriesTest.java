@@ -32,21 +32,35 @@ public final class RepositoriesTest {
         "https://made-up-word@maven.example.com:8443/releases/",
         "http://maven.example.com/releases?token=made-up-word",
         "https://maven.example.com?token=made-up-word",
-        "https://dl.cloudsmith.io/made-up-word/org/repo/maven/")) {
-      String server = RdfRepositories.server(url);
-      if (!RdfRepositories.holdsLogin(url) || server.contains("made-up-word") || !server.contains(".")) {
-        System.err.println("FAIL: a login is not seen, or shown: " + url + ", server " + server);
+        "https://dl.cloudsmith.io/made-up-word/org/repo/maven/",
+        "https://DL.cloudsmith.io:443/made-up-word/org/repo/maven/")) {
+      String shown = RdfRepositories.server(url) + " " + RdfRepositories.withoutLogin(url);
+      if (!RdfRepositories.holdsLogin(url) || shown.contains("made-up-word") || !shown.contains(".")) {
+        System.err.println("FAIL: a login is not seen, or shown: " + url + ", shown " + shown);
+        failures++;
+      }
+    }
+    // No address the rules can take apart: the server is not shown, since it could be a piece of the password.
+    for (String url : List.of(
+        "https://rdf-user:made?up@maven.example.com/releases/",
+        "https://rdf-user:made/up@maven.example.com/releases/",
+        "https://rdf-user:made#up@maven.example.com/releases/",
+        "https://rdf-user:12?up@maven.example.com/releases/")) {
+      String shown = RdfRepositories.server(url) + " " + RdfRepositories.withoutLogin(url);
+      if (!RdfRepositories.holdsLogin(url) || shown.contains("made") || shown.contains("12") || shown.contains("up")) {
+        System.err.println("FAIL: a login is not seen, or a piece of it shown: " + url + ", shown " + shown);
         failures++;
       }
     }
     for (String url : List.of(
         "https://maven.example.com/releases/",
         "https://maven.example.com:8443/@scope/releases/",
+        "http://[::1]:8081/releases/",
         "https://dl.cloudsmith.io/public/org/repo/maven/",
         "https://dl.cloudsmith.io/basic/org/repo/maven/",
         "file:/srv/a@b/repo/",
         "file:///srv/a@b/repo/")) {
-      if (RdfRepositories.holdsLogin(url)) {
+      if (RdfRepositories.holdsLogin(url) || !RdfRepositories.withoutLogin(url).equals(url)) {
         System.err.println("FAIL: an address without a login is refused: " + url);
         failures++;
       }

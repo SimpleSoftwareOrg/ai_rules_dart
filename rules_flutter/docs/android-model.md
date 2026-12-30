@@ -557,8 +557,11 @@ takes the token from the environment, which is also the way for a CI.
 The pin is checked in, so an address may not hold a login: `bazel run //:android_pin` fails on
 `https://user:password@...`, on an address with a query (`?token=...`) and on a `dl.cloudsmith.io`
 address with its token in the path (use `/basic/` there and a login). It names the repository and the
-server, not the login. It also fails on an artifact from a repository with the Ivy layout, which Bazel
-cannot fetch.
+server, not the login. Other servers that take a token in the path are not recognised: use the form
+with a login there too.
+
+It also fails on an artifact from an `ivy { }` repository, which Bazel cannot fetch. Declare the
+repository with `maven { }` if its files lie as in a Maven repository.
 
 ## Variants and flavors
 
