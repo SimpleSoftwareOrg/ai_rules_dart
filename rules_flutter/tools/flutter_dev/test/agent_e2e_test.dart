@@ -49,6 +49,8 @@ class MyHomePage {
 ''');
 }
 
+final class _DefaultOverrides extends IOOverrides;
+
 /// `/proc` with [entries], whose first [failures] listings throw, as when a process ends meanwhile.
 class _Proc implements Directory {
   _Proc(this.entries, {required this.failures});
@@ -1411,6 +1413,59 @@ void main() {
     expect(() => collect(always), throwsA(isA<PathNotFoundException>()));
     expect(always.listings, 10);
   }, testOn: 'linux');
+
+  test(
+    'runAgentE2e writes report and fails orphan check when /proc fails',
+    () async {
+      final ws = '${tmp.path}/repo/rules_flutter/e2e/stock_dev_loop';
+      _populateStockFixture(ws);
+      final String fakeTool = _writeFakeFlutterDev(
+        '${tmp.path}/fake_flutter_dev.py',
+      );
+      final ({HttpServer server, String wsUri}) vm = await _startFakeVmService(
+        workspace: ws,
+      );
+      addTearDown(() => vm.server.close(force: true));
+      final out = StringBuffer();
+      final AgentE2eReport report = await IOOverrides.runZoned(
+        () => runAgentE2e(
+          AgentE2eOptions.parse(
+            <String>[
+              '--cwd=$ws',
+              '--device=linux',
+              '--target=//:app',
+              '--flutter-dev=$fakeTool',
+              '--bazel=true',
+              '--poll-timeout=2',
+              '--rpc-timeout=2',
+              '--start-timeout=5',
+            ],
+            environment: const <String, String>{},
+            currentDirectory: tmp.path,
+          ),
+          environment: <String, String>{
+            ...Platform.environment,
+            'FAKE_VM_WS_URI': vm.wsUri,
+          },
+          out: out,
+          err: StringBuffer(),
+        ),
+        createDirectory: (String path) => path == '/proc'
+            ? _Proc(const [], failures: 1000)
+            : IOOverrides.runWithIOOverrides(
+                () => Directory(path),
+                _DefaultOverrides(),
+              ),
+      );
+      expect(jsonDecode(out.toString()), isA<Map<String, Object?>>());
+      final Map<String, Object?> orphanCheck = report.checks.singleWhere(
+        (c) => c['command'] == 'no orphan child processes',
+      );
+      expect(orphanCheck['ok'], isFalse);
+      expect('${orphanCheck['detail']}', contains('could not list /proc'));
+    },
+    testOn: 'linux',
+  );
 
   test(
     'runAgentE2e reads plain stdout log lines without duplicating JSON protocol lines',

@@ -8,6 +8,31 @@ import 'dart:io';
 /// each with the reason. A new directory of that kind fails loudly the first
 /// time the tool runs on it, and is added here with its reason.
 const skippedWorkspaces = <String, String>{
+  'examples/dart_server':
+      'MODULE.bazel.lock is gitignored; built with released module versions',
+  'examples/flutter_app':
+      'MODULE.bazel.lock is gitignored; built with released module versions',
+  'real_apps/devtools/overlay':
+      'overlay copied onto DevTools by tools/real_apps, which adds rule '
+      'archive overrides',
+  'real_apps/wonderous/overlay':
+      'overlay copied onto Wonderous by tools/real_apps, which adds rule '
+      'archive overrides',
+  'real_apps/zulip/overlay':
+      'overlay copied onto Zulip by tools/real_apps, which adds rule archive '
+      'overrides',
+  'rules_dart/dev/testdata/dart_pub_hub_default':
+      'snippet fixture for unit tests, not a standalone workspace',
+  'rules_dart/dev/testdata/dart_pub_hub_none':
+      'snippet fixture for unit tests, not a standalone workspace',
+  'rules_dart/dev/testdata/dart_pub_hub_other':
+      'snippet fixture for unit tests, not a standalone workspace',
+  'rules_dart/dev/testdata/dart_pub_hub_per_package':
+      'snippet fixture for unit tests, not a standalone workspace',
+  'rules_dart/dev/testdata/dart_pub_hub_two':
+      'snippet fixture for unit tests, not a standalone workspace',
+  'rules_dart/e2e/closed_outlines/ext':
+      'sibling module pulled in by closed_outlines with `local_path_override`',
   'rules_dart/e2e/pub_lock_cross_module/module_b':
       'consumed only from its parent; resolves with the parent\'s overrides',
   'rules_dart/e2e/pub_lock_cross_module/module_c': 'consumed only from its parent; its hub name collides with the parent\'s on purpose',

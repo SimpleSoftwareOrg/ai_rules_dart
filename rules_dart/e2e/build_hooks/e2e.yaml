@@ -2,14 +2,8 @@ schema: mivr-e2e-spec/1
 commands:
   # Build hooks run through the SDK's hook runner on Linux, Windows and macOS.
   - name: test
-    os: [linux, macos]
     run: bazel test --test_output=errors //...
-    min_tests_executed: 3
-  # The other tests look for a runfiles tree, which Windows does not have (#1590).
-  - name: test_windows
-    os: [windows]
-    run: bazel test --test_output=errors //:hooks_test
-    min_tests_executed: 1
+    min_tests_executed: 4
   # A hook's Apple library: the same bytes from two runs, an `@rpath` install
   # name, and the app's lowest macOS.
   - name: apple_library

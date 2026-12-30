@@ -8,12 +8,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:native_pair/native_pair.dart';
+import 'package:runfiles/runfiles.dart';
 import 'package:test/test.dart';
 
-String _rlocation(String path) {
-  final dir = Platform.environment['RUNFILES_DIR'];
-  return dir == null ? path : '$dir/$path';
-}
+final _runfiles = Runfiles.create();
+
+String _rlocation(String path) => _runfiles.rlocation(path);
 
 /// The library [name] in a hook's output directory, or its one library.
 File _library(String dir, [String? name]) => Directory(_rlocation(dir))
