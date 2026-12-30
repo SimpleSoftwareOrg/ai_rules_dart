@@ -8,7 +8,9 @@ fails at analysis instead.
 
 The check is a transition on `MACOS_ONE_CPU_ATTR`, a private attribute of
 every macOS rule that reads the Flutter application: the framework, native
-libraries, privacy manifests, debug kernel, registrant and plugin aggregator.
+libraries, privacy manifests, debug kernel, registrant, plugin aggregator and
+bundle version. One rule without it is enough to lose the reason: Bazel stops at
+the first error, and that can be the toolchain the application lacks.
 A transition sees the flag, which a macro does not. Bazel applies a rule's
 transitions before it analyzes any of the rule's deps, so the build stops
 before it analyzes the application for the second CPU type, with this error
@@ -50,8 +52,9 @@ def macos_two_cpus_error(cpus):
             "section of the rules_flutter README.") % named
 
 def _macos_one_cpu_transition_impl(settings, attr):
-    # The plugin aggregator serves iOS as well, where `--macos_cpus` means nothing.
-    if getattr(attr, "platform", "macos") != "macos":
+    # The plugin aggregator (`platform`) and the bundle version (`platform_type`) serve iOS as
+    # well, where `--macos_cpus` means nothing.
+    if "ios" in [getattr(attr, "platform", None), getattr(attr, "platform_type", None)]:
         return {}
     error = macos_two_cpus_error(settings[_MACOS_CPUS])
     if error:

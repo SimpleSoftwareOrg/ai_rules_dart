@@ -19,6 +19,14 @@ commands:
       non_zero: true
       output_contains: 'flutter_macos_app: --macos_cpus has x86_64 and arm64, but these rules build the Dart code for one CPU type only.'
       output_not_contains: No matching toolchains
+  # Bazel stops at the first error, so each rule that reads the application has to refuse by itself.
+  # The version did not, and the app then failed with "No matching toolchains" now and then (#1825).
+  - name: the version of an app for x86_64 and arm64 fails at analysis with the reason
+    os: [macos]
+    run: bazel build --nobuild -c opt --macos_cpus=x86_64,arm64 //:app_release_version
+    expect:
+      non_zero: true
+      output_contains: 'flutter_macos_app: --macos_cpus has x86_64 and arm64, but these rules build the Dart code for one CPU type only.'
   # One CPU type is never refused: with an Intel Mac execution platform, an Apple silicon Mac
   # analyzes an x86_64 app (the Dart tools would run on the Intel Mac).
   - name: an Intel app with an Intel Mac execution platform analyzes
