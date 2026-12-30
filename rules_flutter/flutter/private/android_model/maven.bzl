@@ -67,7 +67,14 @@ _CONTROL_ESCAPES = {
 }
 
 def is_ascii_path(path):
-    """Whether every character in `path` is printable ASCII or a standard control character."""
+    """Whether every character in `path` is printable ASCII or a standard control character.
+
+    Args:
+      path: the path to inspect.
+
+    Returns:
+      True when `file_url` can percent-encode `path` without an external helper.
+    """
     for ch in path.replace("\\", "/").elems():
         if ch not in _SAFE_PATH and ch not in _UNSAFE_ASCII and ch not in ("\b", "\f", "\n", "\r", "\t"):
             return False

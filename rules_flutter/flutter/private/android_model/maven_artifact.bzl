@@ -54,7 +54,9 @@ def _maven_artifact_impl(ctx):
             if res.return_code != 0:
                 fail("android_model: cannot percent-encode non-ASCII output path %s: %s" % (raw, res.stderr.strip()))
             enc = res.stdout.strip()
-            urls = [("file:" if enc.startswith("///") else "file://") + enc]
+            if enc.startswith("/"):
+                enc = "/" + enc.lstrip("/")
+            urls = ["file://" + ("" if enc.startswith("/") else "/") + enc]
     if f.endswith(".aar"):
         got = pinned_download_and_extract(ctx, url = urls, sha256 = ctx.attr.sha256, output = "aar", type = "zip", allow_fail = True)
         if not got.success:
