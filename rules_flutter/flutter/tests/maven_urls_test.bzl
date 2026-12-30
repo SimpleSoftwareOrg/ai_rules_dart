@@ -78,9 +78,9 @@ def _the_error_names_the_artifact_the_addresses_and_what_to_do_test_impl(ctx):
         "jspecify-1.0.0.jar",
         "a" * 64,
         [_CENTRAL + _JAR],
-        netrc_note = "/tmp/netrc could not be read",
+        netrc_note = "/tmp/{bar}/x could not be read",
     )
-    asserts.true(env, "/tmp/netrc could not be read" in with_note, with_note)
+    asserts.true(env, "/tmp/{bar}/x could not be read" in with_note, with_note)
     return unittest.end(env)
 
 _t0_test = unittest.make(_central_then_mirror_test_impl)
@@ -188,6 +188,8 @@ def _a_login_goes_over_https_only_test_impl(ctx):
         "http://localhost@m.example.com/a.jar",
         "http://localhost:x@evil.example.com/a.jar",
         "http://127.0.0.1:x@evil.example.com/a.jar",
+        "https://m.example.com@evil.example.com/a.jar",
+        "https://m.example.com\\evil.example.com/a.jar",
         "https://m.example.com:x@evil.example.com/a.jar",
         "https://user:pass@m.example.com/a.jar",
         "http://localhost\\@evil.example.com/a.jar",
@@ -195,6 +197,10 @@ def _a_login_goes_over_https_only_test_impl(ctx):
         "https://m.example.com:/a.jar",
         "https://m.example.com:abc/a.jar",
         "https://[fe80::1%25eth0]/a.jar",
+        "https://[a1]/a.jar",
+        "https://[::1]extra/a.jar",
+        "https://[::1]:/a.jar",
+        "https://[::1]:abc/a.jar",
         "http://[::1]:8081/a.jar",
         "file:///localhost/a.jar",
     ]

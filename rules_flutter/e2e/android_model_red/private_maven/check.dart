@@ -252,6 +252,31 @@ Future<void> main() async {
       fetched: true,
       requests: ['password', 'no login at the other server'],
     );
+    // An unreadable .netrc fails with a note rather than crashing.
+    final unr = File('${tmp.path}/unreadable_netrc')..writeAsStringSync('');
+    Process.runSync('chmod', ['000', unr.path]);
+    try {
+      final unrOut = await _bazel(
+        [
+          'build',
+          '--repository_cache=',
+          '--repo_contents_cache=${contents.path}',
+          '--http_connector_attempts=1',
+          '@am_fixture_none_1.0_none-1.0//:jar',
+        ],
+        {'NETRC': unr.path},
+      );
+      final unrText = '${unrOut.stdout}${unrOut.stderr}';
+      _expect(
+        'unreadable .netrc reports note',
+        unrOut.exitCode != 0 &&
+            unrText.contains('The .netrc file could not be read') &&
+            unrText.contains('${unr.path} could not be read'),
+        unrText,
+      );
+    } finally {
+      Process.runSync('chmod', ['600', unr.path]);
+    }
     _expect(
       'the repository contents cache was in use',
       contents.listSync(recursive: true).whereType<File>().isNotEmpty,

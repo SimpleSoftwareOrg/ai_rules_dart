@@ -105,7 +105,7 @@ def unavailable(coordinate, file, sha256, urls, netrc_note = ""):
         "other bytes mean a mirror that is out of date or not a mirror, and 401, 403 or on some " +
         "servers 404 mean that the server wants a login).\n" +
         "Addresses tried, in order:\n{urls}\n" +
-        note +
+        "{netrc_note}" +
         "For a server that wants a login, give Bazel a credential helper or put the login into your " +
         ".netrc (~/.netrc, or %USERPROFILE%\\.netrc on Windows; non-localhost http needs a helper); " +
         "Bazel does not see the login Gradle has. See " +
@@ -121,6 +121,7 @@ def unavailable(coordinate, file, sha256, urls, netrc_note = ""):
         sha256 = sha256,
         n = len(urls),
         urls = "\n".join(["  " + u for u in urls]),
+        netrc_note = note,
     )
 
 def local_file_differs(path, sha256, pin_command, problem):

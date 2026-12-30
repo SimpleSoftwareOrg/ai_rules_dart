@@ -93,9 +93,6 @@ def _plain_url_host(url):
         authority = authority.partition(delim)[0]
     if not authority:
         return None, None
-    for ch in authority.elems():
-        if ch in ("@", "\\", "%"):
-            return None, None
     if authority.startswith("["):
         host_part, bracket, after = authority[1:].partition("]")
         if not bracket or not host_part or ":" not in host_part:
@@ -140,11 +137,14 @@ def login_urls(urls):
             out.append(url)
     return out
 
+def _is_windows(ctx):
+    return ctx.os.name.lower().startswith("windows")
+
 def _netrc_path(ctx):
     env = ctx.os.environ
     path = env.get("NETRC")
     if not path:
-        home = env.get("USERPROFILE" if ctx.os.name.startswith("windows") else "HOME")
+        home = env.get("USERPROFILE" if _is_windows(ctx) else "HOME")
         path = home + "/.netrc" if home else None
     return path
 
@@ -176,16 +176,15 @@ def netrc_auth_with_note(ctx, urls):
         return {}, ""
     if p.is_dir:
         return {}, "%s is a directory, not a file" % path
-    if "windows" not in ctx.os.name.lower() and ctx.execute(["test", "-r", path]).return_code != 0:
+    if not _is_windows(ctx) and ctx.execute(["test", "-r", path]).return_code != 0:
         return {}, "%s could not be read" % path
-    logins = netrc_logins(ctx.read(path, watch = "no"))
-    lower_logins = {s.lower(): login for s, login in logins.items() if "password" in login}
+    logins = {s: login for s, login in netrc_logins(ctx.read(path, watch = "no")).items() if "password" in login}
     auth = {}
     for url in candidates:
         _, host = _plain_url_host(url)
-        if host in lower_logins:
+        if host in logins:
             # Never pass a raw URL to `use_netrc`; host matching is done above in lower case.
-            got = use_netrc({"lookup.invalid": lower_logins[host]}, ["https://lookup.invalid/"], {})
+            got = use_netrc({"lookup.invalid": logins[host]}, ["https://lookup.invalid/"], {})
             if got:
                 auth[url] = got["https://lookup.invalid/"]
     return auth, ""
