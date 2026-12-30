@@ -2144,7 +2144,7 @@ def android_model_app(
     legacy_jni = v["packaging"].get("jni_use_legacy")
     if legacy_jni == None:
         legacy_jni = min_sdk < 23
-    no_compress = p.get("no_compress") or []
+    no_compress = v.get("no_compress", p.get("no_compress") or [])
     locale_filters = v.get("locale_filters") or []
     compiled = []
     for e in reversed(runtime):

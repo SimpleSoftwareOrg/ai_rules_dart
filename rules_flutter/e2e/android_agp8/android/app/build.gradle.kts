@@ -29,6 +29,17 @@ android {
         versionName = flutter.versionName
     }
 
+    androidResources {
+        noCompress += "model"
+        localeFilters += listOf("en", "de")
+    }
+
+    packaging {
+        jniLibs {
+            keepDebugSymbols += "**/arm64-v8a/libflutter.so"
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -36,6 +47,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+androidComponents {
+    onVariants { it.androidResources.noCompress.add("vmodel") }
 }
 
 kotlin {

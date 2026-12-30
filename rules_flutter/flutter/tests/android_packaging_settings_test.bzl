@@ -136,9 +136,11 @@ def _declare_hub_stubs():
 def _model(
         debuggable = True,
         no_compress = [".model", "model", ""],
+        variant_no_compress = None,
         locale_filters = ["en", "de", "pt-rBR", "zh-Hans"],
         keep_debug_symbols = ["**/libfoo.so", "lib/arm64-v8a/libbar.so"]):
     build_type = "debug" if debuggable else "release"
+    variant_only = {} if variant_no_compress == None else {"no_compress": variant_no_compress}
     return {
         "artifacts": {
             _STUB_ARTIFACT: {
@@ -241,7 +243,7 @@ def _model(
                             "shaders": [],
                         },
                         "target_sdk": 36,
-                    },
+                    } | variant_only,
                 },
             },
         },
@@ -352,6 +354,17 @@ def android_packaging_settings_test_suite(name):
         variant = "debug",
     )
 
+    # `androidComponents` set another list for the variant than the `android` block holds.
+    android_model_app(
+        name = "_ps_variant_app",
+        abis = ["arm64-v8a"],
+        hub = hub,
+        info = _INFO,
+        model = _model(no_compress = ["model"], variant_no_compress = ["model", "vmodel"]),
+        tags = ["manual"],
+        variant = "debug",
+    )
+
     tests = []
 
     _action_args_test(
@@ -414,6 +427,14 @@ def android_packaging_settings_test_suite(name):
         expected_tokens = ["-0", ".model", "model", ""],
         mnemonic = "RdfAapt2Link",
         target_under_test = ":_ps_dbg_app_res",
+    )
+    _action_args_test(
+        name = name + "_variant_res_test",
+        size = "small",
+        expected_seq = ["-0", "vmodel"],
+        expected_tokens = ["model"],
+        mnemonic = "RdfAapt2Link",
+        target_under_test = ":_ps_variant_app_res",
     )
     _action_args_test(
         name = name + "_app_abi_res_test",
@@ -489,6 +510,7 @@ def android_packaging_settings_test_suite(name):
         ":" + name + "_direct_native_symbols_test",
         ":" + name + "_direct_native_dir_test",
         ":" + name + "_app_res_test",
+        ":" + name + "_variant_res_test",
         ":" + name + "_app_abi_res_test",
         ":" + name + "_app_proto_res_test",
         ":" + name + "_app_assets_zip_test",

@@ -1005,6 +1005,9 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
         }
         vj.minify = rdfTry({ bt?.minifyEnabled }, false)
         vj.shrink_resources = rdfTry({ bt?.shrinkResources }, false)
+        // The variant's own answer, where `androidComponents` changed what the block above says.
+        def vnc = rdfTry({ v.androidResources.noCompress.get().findAll { it != null }.collect { it.toString() }.sort().unique() })
+        if (vnc != null && vnc != (pj.no_compress ?: [])) vj.no_compress = vnc
         // App bundles: which dimensions Play may split the base module by.
         vj.bundle = new TreeMap([
           abi_split: rdfTry({ a.bundle.abi.enableSplit }, true),
@@ -1014,7 +1017,7 @@ def rdfWriteModel(Object g, Object app, Map rdfVariants) {
           // What bundletool leaves uncompressed, as AGP computes it from androidResources.noCompress.
           uncompressed_globs: rdfTry({
             p.plugins.findPlugin('com.android.application').class.classLoader.loadClass('com.android.builder.packaging.PackagingUtils')
-                .getMethod('getNoCompressGlobsForBundle', Collection).invoke(null, rdfTry({ a.androidResources.noCompress.toList() }, [])).toList() }, []),
+                .getMethod('getNoCompressGlobsForBundle', Collection).invoke(null, vnc != null ? vnc : rdfTry({ a.androidResources.noCompress.toList() }, [])).toList() }, []),
         ])
         // Bundle metadata AGP writes besides: the dependency report (dependenciesInfo.includeInBundle,
         // read from the task AGP registered for the variant), and what it extracts from the native
