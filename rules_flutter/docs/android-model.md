@@ -559,6 +559,26 @@ common --credential_helper=maven.example.com=%workspace%/tools/maven_credentials
 [Private servers and tokens](../../rules_dart/docs/pub.md#private-servers-and-tokens) has a helper that
 takes the token from the environment, which is also the way for a CI.
 
+Without a helper for the server, the login your `~/.netrc` has for it is used (or the file `NETRC`
+names; on Windows `.netrc` in `%USERPROFILE%`):
+
+```
+machine maven.example.com login ci password <token>
+```
+
+- A server gets a login only when the file names it. An entry `default` is not used.
+- The login goes over `https` only, and over `http` to `localhost` and `127.0.0.1`. Gradle takes an
+  `http` server only with `isAllowInsecureProtocol = true`, and then sends its login over it; Bazel
+  needs a helper there.
+- When the server sends the download on to another host, that host gets no login, neither the one of
+  the file nor the one of a helper.
+- A helper goes before the file, for these downloads as for every one Bazel makes. Pub packages take
+  a helper only.
+- Neither the file nor a digest of it is recorded, so a changed password fetches nothing again. An
+  artifact that is there stays, and a fetch that failed for its login works at the next build.
+
+Bazel records no login: none is in the pin, `MODULE.bazel.lock`, an action or a log.
+
 The pin is checked in, so an address may not hold a login: `bazel run //:android_pin` fails on
 `https://user:password@...`, on an address with a query (`?token=...`) and on a `dl.cloudsmith.io`
 address with its token in the path (use `/basic/` there and a login). It names the repository and the
