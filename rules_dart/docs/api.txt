@@ -362,6 +362,7 @@
 @rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains function
 @rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param cross_targets default=()
 @rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param dart mandatory
+@rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param exec_compatible_with default=None
 @rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param module_compiler_sources default=None [experimental]
 @rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param prebuilt_snapshot_tools default=None
 @rules_dart//dart:repositories.bzl declare_dart_sdk_toolchains param prebuilt_tools default=None
@@ -401,6 +402,7 @@
 @rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains function
 @rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param cross_targets default=()
 @rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param dart mandatory
+@rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param exec_compatible_with default=None
 @rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param module_compiler_sources default=None [experimental]
 @rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param prebuilt_snapshot_tools default=None
 @rules_dart//dart:toolchain.bzl declare_dart_sdk_toolchains param prebuilt_tools default=None

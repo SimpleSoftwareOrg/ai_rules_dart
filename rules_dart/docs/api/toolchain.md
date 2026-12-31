@@ -96,7 +96,7 @@ Information about the Dart SDK provided by the toolchain.
 ```starlark
 load("@rules_dart//dart:toolchain.bzl", "declare_dart_sdk_toolchains")
 
-declare_dart_sdk_toolchains(version, dart, prefix = "", sdk_root_name = "sdk_root", cross_targets = (), prebuilt_tools = None, module_compiler_sources = None, prebuilt_snapshot_tools = None)
+declare_dart_sdk_toolchains(version, dart, prefix = "", sdk_root_name = "sdk_root", cross_targets = (), prebuilt_tools = None, module_compiler_sources = None, prebuilt_snapshot_tools = None, exec_compatible_with = None)
 ```
 
 Declares SDK filegroups and `dart_toolchain` targets over an extracted Dart SDK.
@@ -113,3 +113,4 @@ Declares SDK filegroups and `dart_toolchain` targets over an extracted Dart SDK.
 | `prebuilt_tools` | No | `None` | Label (`@<repo>`) of the repository holding a release's prebuilt tools for this SDK's version and host platform (see `//dart/private:prebuilt_tools.bzl`). The toolchain then uses its module compiler instead of building `:module_compiler`, whose sources are not fetched, and carries its AOT snapshot tools. None builds them from source. |
 | `module_compiler_sources` | No | `None` | Experimental. Label of the `:sources` target of a `dart_module_compiler_sources` repository (`//dart:repositories.bzl`): the source closure of the module compiler for a `version` that `MODULE_COMPILER_SOURCES` does not list. A row of that table wins: this is used only for a version without one. None: an unlisted version has no module compiler. |
 | `prebuilt_snapshot_tools` | No | `None` | The AOT snapshot tools the `prebuilt_tools` archive carries (`//dart:prebuilt_tools.bzl`). None means `SNAPSHOT_TOOLS`, which every archive carries; an archive that also carries `OPTIONAL_SNAPSHOT_TOOLS` passes `ALL_SNAPSHOT_TOOLS`. A tool the toolchain does not carry is built from source. |
+| `exec_compatible_with` | No | `None` | The constraints of the machine this SDK runs on. The targets that run the SDK's own programs then run them there, also when a build prefers a machine of another kind. None: any machine. |
