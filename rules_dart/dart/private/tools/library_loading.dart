@@ -146,7 +146,7 @@ void loadLibrary(
       context.load(targetLibrary: library, performance: performance);
     }
   } on Object catch (exception, stackTrace) {
-    // What it was recording, with fine-grained dependencies, as it threw.
+    // Drop any in-progress requirements state recorded while linking threw.
     globalResultRequirements = null;
     Error.throwWithStackTrace(
       LinkFailure(
@@ -269,10 +269,9 @@ final class _Unreadable extends UnifyingAstVisitor2<void> {
         type: invalid.type,
       );
     }
-    // Only the type counts in a constant, and that is written well. What tells
-    // one constant from another for fine-grained dependencies are its words and
-    // the elements it names, so the return type, which nothing evaluates, holds
-    // those of the whole type.
+    // Only the type counts in a constant, and that is written well. Keep the
+    // elements it names in the return type (which nothing evaluates) so the
+    // analyzer's representation stays deterministic across reloads.
     for (final GenericFunctionTypeImpl node in genericTypes) {
       final parts = _TypeParts();
       node.accept2(parts);

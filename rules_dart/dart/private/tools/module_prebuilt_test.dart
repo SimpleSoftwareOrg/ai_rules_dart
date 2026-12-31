@@ -401,10 +401,6 @@ void main(List<String> args) {
         '--group-kb=0',
         '--bundle-min-kernels=0',
         '--bundle-kernels=1',
-        '--dep-edit-seed',
-        '--dep-edit-rule=used',
-        '--dep-edit-closure-percent=50',
-        '--verify-dep-edit',
         '--persistent_worker',
         '--new-flag',
         // Names that only look like the ones that do not count.

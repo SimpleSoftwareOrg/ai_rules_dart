@@ -64,8 +64,6 @@ import 'package:analyzer/src/dart/element/class_hierarchy.dart';
 import 'package:analyzer/src/dart/element/element.dart'
     show InterfaceElementImpl, LibraryElementImpl;
 import 'package:analyzer/src/dart/element/type.dart' show InterfaceTypeImpl;
-import 'package:analyzer/src/fine/library_manifest.dart'
-    show LibraryManifestHandle;
 import 'package:analyzer/src/fine/requirements.dart'
     show globalResultRequirements;
 // ignore: implementation_imports
@@ -97,10 +95,8 @@ import 'analysis_plugins.dart';
 import 'analyzed_files.dart';
 import 'analyzer_summary_lints.dart';
 import 'api_signatures.dart';
-import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
 import 'library_loading.dart';
-import 'library_requirements.dart';
 import 'project_layout.dart';
 import 'sent_files.dart';
 import 'summary_offsets.dart';
@@ -1430,21 +1426,14 @@ Future<int> _summarizeFromSession(
     }
     files.forEach(driver.changeFile);
     // The analyzer unloads the libraries that depend on the changed files;
-    // they are linked again, and the rest stay as linked. With fine-grained
-    // dependencies those whose requirements still hold are read back as this
-    // session linked them (the store holds no other's). The dependency
+    // they are linked again, and the rest stay as linked. The dependency
     // libraries any link of this session read are in [_SummaryOpened.loaded],
     // so the unused-inputs list names no input a link used, and may name
     // fewer than a new collection's would: an input only listed as used makes
     // Bazel run the action when it changes.
     await driver.applyPendingFileChanges();
     _indexClassHierarchy(driver);
-    if (driver.withFineDependencies) {
-      _giveSummaryManifests(driver);
-      session.opened.store?.reads = CacheReads.all;
-    } else {
-      session.opened.store?.reads = CacheReads.unlinkedOnly;
-    }
+    session.opened.store?.reads = CacheReads.unlinkedOnly;
     cache.timing
       ?..lap('session')
       ..fact('session', 'hit')
@@ -1891,7 +1880,6 @@ Future<int> _summarizeStaged(
 }) async {
   final ({_SummaryOpened? opened, int code}) open = _openStagedSummary(
     args,
-    fineDependencies: keep != null && (cache.cache?.fineDependencies ?? false),
     errSink: errSink,
     resourceProvider: resourceProvider,
     cache: cache,
@@ -1934,15 +1922,11 @@ typedef _SummaryOpened = ({
 });
 
 /// Checks and opens a staged summarize request; on a refusal, the code.
-///
-/// With [fineDependencies], a later request of the same collection links
-/// again only what an edit reaches.
 ({_SummaryOpened? opened, int code}) _openStagedSummary(
   AnalyzerArgs args, {
   required StringSink errSink,
   required fs.ResourceProvider resourceProvider,
   required _RequestCache cache,
-  bool fineDependencies = false,
 }) {
   final List<String> sources = args.all('source');
   final List<String> uris = args.all('uri');
@@ -2024,9 +2008,7 @@ typedef _SummaryOpened = ({
             inputDigests: cache.inputDigests,
           ),
           reads: CacheReads.unlinkedOnly,
-          requirementEntries: fineDependencies ? {} : null,
         );
-  final bool fine = fineDependencies && store != null;
   final Map<String, PackageBundleReader> bundles = _readSummaryBundles(
     boundedProvider,
     summaryPaths,
@@ -2048,7 +2030,6 @@ typedef _SummaryOpened = ({
     byteStore: store,
     fileContentCache: signatures.contents,
     unlinkedUnitStore: signatures.units,
-    withFineDependencies: fine,
   );
   _installFileAwareSummaryResolver(
     collection,
@@ -2062,29 +2043,6 @@ typedef _SummaryOpened = ({
   );
   preReadSummariesOf[driver] = _withSdkBundle(driver, bundles, sdkSummaryPath);
   _recordOpenedBundles(collection, bundles);
-  if (fine) {
-    store.correctsLinked = ({required was, required now}) => correctLinked(
-      [driver.libraryContext.elementFactory],
-      was: was,
-      now: now,
-    );
-    // Building them loads every library, and the unused-inputs list tells
-    // what a link used by what it loaded: so it is done apart.
-    _summaryManifestsOf[driver] = _buildManifestsApart(
-      () => AnalysisContextCollectionImpl(
-        resourceProvider: boundedProvider,
-        includedPaths: [normSources.first],
-        sdkPath: sdkPath,
-        sdkSummaryPath: sdkSummaryPath,
-        packageConfigFile: packagesPath,
-        librarySummaryPaths: summaryPaths,
-        withFineDependencies: true,
-      ),
-      boundedProvider,
-      [sdkSummaryPath, ...summaryPaths],
-    );
-    _giveSummaryManifests(driver);
-  }
   cache.timing?.lap('open');
   return (
     opened: (
@@ -2098,48 +2056,6 @@ typedef _SummaryOpened = ({
     ),
     code: 0,
   );
-}
-
-/// The manifests of the libraries in the summary bundles at [paths], which
-/// [open] gives a collection of its own to build them in.
-Map<Uri, LibraryManifestHandle> _buildManifestsApart(
-  AnalysisContextCollectionImpl Function() open,
-  BoundedResourceProvider provider,
-  List<String> paths,
-) {
-  final AnalysisContextCollectionImpl apart = open();
-  try {
-    final AnalysisDriver driver = apart.contexts.single.driver;
-    _indexClassHierarchy(driver);
-    final manifests = BundleManifests(
-      uris: _bundleLibraryUris(provider, paths),
-      store: null,
-    )..attach(driver.libraryContext.elementFactory);
-    return manifests.handles;
-  } finally {
-    unawaited(disposeContextCollection(apart));
-  }
-}
-
-/// The manifest of each library a summary session's driver with fine-grained
-/// dependencies reads from a bundle.
-final Expando<Map<Uri, LibraryManifestHandle>> _summaryManifestsOf = Expando(
-  'summary manifests',
-);
-
-/// Gives [driver]'s bundle libraries their manifests, unless its library
-/// context has them, without loading any library.
-void _giveSummaryManifests(AnalysisDriver driver) {
-  _indexClassHierarchy(driver);
-  final LinkedElementFactory factory = driver.libraryContext.elementFactory;
-  if (factory.libraryManifests.isNotEmpty) return;
-  final Map<Uri, LibraryManifestHandle> manifests =
-      _summaryManifestsOf[driver]!;
-  readSummariesWithOffsets(driver, manifests: manifests);
-  for (final LibraryElementImpl library in _loadedLibraries(factory)) {
-    library.manifest ??= manifests[library.uri];
-  }
-  factory.libraryManifests.addAll(manifests);
 }
 
 /// Summarizes what [opened] holds and writes the outputs.
@@ -2237,7 +2153,6 @@ Future<int> _finishStagedSummary(
     summaryArgs: args.all('summary'),
     summaryProvider: boundedProvider,
     loaded: loaded,
-    links: store?.requirementEntries,
     timing: cache.timing,
     dispose: dispose,
   );
@@ -2388,7 +2303,6 @@ Future<Uint8List> _buildBundle(
   List<String> summaryArgs = const [],
   fs.ResourceProvider? summaryProvider,
   Set<String>? loaded,
-  Map<String, Uint8List>? links,
   WorkerTiming? timing,
   bool dispose = true,
 }) async {
@@ -2399,9 +2313,8 @@ Future<Uint8List> _buildBundle(
     );
     timing?.lap('link');
     if (digestOut != null) {
-      File(digestOut).writeAsStringSync(
-        await libraryDigests(driver, libraryUris, links: links),
-      );
+      File(digestOut)
+          .writeAsStringSync(await libraryDigests(driver, libraryUris));
       timing?.lap('digests');
     }
     if (unusedOut != null) {
@@ -2537,52 +2450,23 @@ bool _hasUnresolvedDirective(LibraryElement library) {
 /// without function bodies. It changes when the library's summary does and only
 /// then, so a body edit leaves it alone. A URI that resolves to no library is
 /// left out, as `buildPackageBundle` leaves it out of the summary.
-///
-/// [links] are the linked cycles a session with fine-grained dependencies
-/// keeps, by the analyzer's key: a library read back from the link it had
-/// has the digest it had, whatever its dependencies became.
 Future<String> libraryDigests(
   AnalysisDriver driver,
-  List<String> libraryUris, {
-  Map<String, Uint8List>? links,
-}) async {
+  List<String> libraryUris,
+) async {
   final lines = <String>[];
   for (final String uri in libraryUris.toList()..sort()) {
     final SomeLibraryElementResult result = await driver.getLibraryByUri(uri);
     if (result is! LibraryElementResult) continue;
     final element = result.element as LibraryElementImpl;
-    final Map<String, String>? known = links == null
-        ? null
-        : _knownDigests(driver, element, links);
-    final String digest = _digestOf[element] ??=
-        known?[uri] ??
-        () {
-          final writer = BundleWriter()..writeLibraryElement(element);
-          return sha256.convert(writer.finish().resolutionBytes).toString();
-        }();
-    known?[uri] = digest;
+    final String digest = _digestOf[element] ??= () {
+      final writer = BundleWriter()..writeLibraryElement(element);
+      return sha256.convert(writer.finish().resolutionBytes).toString();
+    }();
     lines.add('$uri\t$digest\n');
   }
   return lines.join();
 }
-
-/// The digests [libraryDigests] wrote for the libraries of [library]'s cycle
-/// as [links] holds it now, by URI; null when it holds none.
-Map<String, String>? _knownDigests(
-  AnalysisDriver driver,
-  LibraryElementImpl library,
-  Map<String, Uint8List> links,
-) {
-  final FileKind? kind = driver.fsState
-      .getExistingFromPath(library.firstFragment.source.fullName)
-      ?.kind;
-  if (kind is! LibraryFileKind) return null;
-  final Uint8List? link = links[kind.libraryCycle.linkedKey];
-  return link == null ? null : _digestsOfLink[link] ??= {};
-}
-
-final Expando<Map<String, String>> _digestsOfLink =
-    Expando<Map<String, String>>('digests of link');
 
 /// The digest [libraryDigests] wrote for a library element. A summary
 /// session keeps the elements of the libraries an edit does not reach and
@@ -2904,32 +2788,12 @@ Future<int?> _analyzeOnce(
   // again only what changed.
   final FileContentCache contents =
       knownContents ?? FileContentCache(boundedProvider);
-  // Without a session every request would build the manifests of the SDK's and
-  // the dependencies' libraries again, which costs a small package more than
-  // its whole check.
-  final bool fine = keep != null && (cache.cache?.fineDependencies ?? false);
-  String salt({bool summaryDigests = true}) => _analyzeSalt(
-    args,
-    project,
-    cache.inputDigests,
-    fine: fine,
-    summaryDigests: summaryDigests,
-  );
   final SaltedByteStore? store = cache.cache == null
       ? null
       : SaltedByteStore(
           cache.cache!.store,
-          salt(),
-          // With fine-grained dependencies, the entries the analyzer checks
-          // against the manifests of the summaries' libraries outlive a
-          // dependency's edit: those whose requirements the edit does not
-          // touch are still used.
-          requirementsSalt: fine ? salt(summaryDigests: false) : null,
+          _analyzeSalt(args, project, cache.inputDigests),
         );
-  final LibraryRequirements? requirements = fine && store != null
-      ? LibraryRequirements(store)
-      : null;
-  store?.sawRequirements = requirements?.sawEntry;
   // The libraries earlier requests with this salt read, whose entries this one
   // may be given: with those, what it would have read itself.
   final Set<String>? readBefore = store == null
@@ -2946,7 +2810,6 @@ Future<int?> _analyzeOnce(
     summaryPaths: summaryPaths,
     byteStore: store,
     fileContentCache: contents,
-    fineDependencies: store != null && fine,
   );
   cache.timing?.lap('open');
   var kept = false;
@@ -2959,8 +2822,6 @@ Future<int?> _analyzeOnce(
     // The cycles that are linked: none is loaded again only for that.
     final linked = <LibraryCycle>{};
     final LettingGo? lettingGo = _lettingGo(cache.cache, store, () {
-      // They are all kept once loading ends, but only of what is loaded.
-      if (loading) requirements?.keepHashes(context.driver);
       for (final DriverBasedAnalysisContext ctx in collection.contexts) {
         final LibraryContext gone = ctx.driver.libraryContext;
         if (loading) linked.addAll(gone.loadedBundles);
@@ -3025,9 +2886,6 @@ Future<int?> _analyzeOnce(
         _replaceLibraryContext(ctx.driver);
       }
     }
-    requirements
-      ?..keepHashes(context.driver)
-      ..useReplaced(context.driver);
     loading = false;
     cache.timing?.lap('load');
     final byFile = <String, List<AnalysisFinding>>{};
@@ -3040,7 +2898,6 @@ Future<int?> _analyzeOnce(
       errSink: errors,
       byFile: byFile,
       store: store,
-      requirements: requirements,
       lettingGo: lettingGo,
     );
     cache.timing?.lap('analyze');
@@ -3095,7 +2952,6 @@ Future<int?> _analyzeOnce(
         provider: boundedProvider,
         contents: contents,
         store: store,
-        requirements: requirements,
         analyzed: analyzed,
         roots: projectStagedRoots(project),
         prepared: prepared,
@@ -3251,35 +3107,23 @@ Future<String?> _unusedAnalyzeInputs(
   );
 }
 
-/// The salt of an analyze request's store entries (see [requestSalt]); with
-/// [summaryDigests] false, of the entries the analyzer checks against the
-/// manifests of the summaries' libraries, which outlive a dependency's edit.
+/// The salt of an analyze request's store entries (see [requestSalt]).
 String _analyzeSalt(
   AnalyzerArgs args,
   String project,
-  Map<String, Uint8List> inputDigests, {
-  required bool fine,
-  bool summaryDigests = true,
-}) {
+  Map<String, Uint8List> inputDigests,
+) {
   final String base = requestSalt(
     sdkPath: p.normalize(p.absolute(args.single('sdk'))),
     sdkSummaryPath: _absNorm(args.single('sdk-summary')),
     summaryPaths: [for (final s in args.all('summary')) _absNorm(s)],
     packageConfigPath: p.normalize(p.join(project, _packageConfig)),
     inputDigests: inputDigests,
-    summaryDigests: summaryDigests,
   );
-  // Entries written with fine-grained dependencies carry the requirements
-  // they were checked against; kept apart. The 2: entries of earlier versions
-  // do not say all they depend on (see `_InterfacesOfChecked`). The 3: older
-  // entries may hold stale findings from single-pass manifest invalidation.
-  // The 4: or from what no manifest says (see `_Unsaid`).
-  // The 5: or from what a constant is made of (see `_Unsaid`), and a mixin
-  // application's or a generic class's constructor.
   // Those of versions before /analyze3 depend on the order the files were
   // checked in (see `restoreDefaultValues`); those before /analyze4 may be of
   // a linked cycle that loses an error (see `CycleLoading`).
-  return '$base/analyze4${fine ? '/fine5' : ''}';
+  return '$base/analyze4';
 }
 
 /// What an analyze request opened, for a session to keep.
@@ -3289,7 +3133,6 @@ typedef _Opened = ({
   BoundedResourceProvider provider,
   FileContentCache contents,
   SaltedByteStore store,
-  LibraryRequirements? requirements,
   List<String> analyzed,
   List<String> roots,
   _Prepared prepared,
@@ -3324,7 +3167,6 @@ final class _AnalyzeSession implements AnalysisSession {
     required this.staged,
     required this.linked,
     required this.bundleUris,
-    required this.libraryDigests,
     required this.ownPaths,
     required this.closurePackages,
     required this.stubPackages,
@@ -3353,7 +3195,6 @@ final class _AnalyzeSession implements AnalysisSession {
   final Map<String, List<String>> bundleUris;
 
   /// The digests of the bundles' libraries, as the context last read them.
-  _LibraryDigests libraryDigests;
 
   /// Normalized paths of `manifest.own`, which summary-mode pubspec stubs
   /// scan for `package:` mentions.
@@ -3731,7 +3572,6 @@ Future<int> _openSession(
       staged: staged,
       linked: linked,
       bundleUris: _summaryBundleUris(parsed, kept.provider),
-      libraryDigests: _sessionLibraryDigests(parsed, kept),
       ownPaths: {for (final LayoutFile f in manifest.own) _absNorm(f.path)},
       closurePackages: {
         for (final LayoutPackage pkg in manifest.packages)
@@ -3811,7 +3651,6 @@ Future<int> _relinkSession(
           staged: session.staged,
           linked: session.linked,
           bundleUris: _summaryBundleUris(parsed, kept.provider),
-          libraryDigests: _sessionLibraryDigests(parsed, kept),
           ownPaths: session.ownPaths,
           closurePackages: session.closurePackages,
           stubPackages: session.stubPackages,
@@ -3879,10 +3718,7 @@ bool _swapSummaries(
       continue;
     }
     final List<String>? uris = session.bundleUris[e.key];
-    if (uris == null) {
-      if (session.libraryDigests.files.containsKey(e.key)) continue;
-      return false;
-    }
+    if (uris == null) return false;
     final Uint8List bytes;
     try {
       bytes = session.opened.provider.getFile(e.key).readAsBytesSync();
@@ -3899,110 +3735,14 @@ bool _swapSummaries(
   if (bundles.isEmpty) return false;
   final AnalysisDriver driver = session.opened.context.driver;
   session.opened.store.resalt(
-    _analyzeSalt(
-      parsed,
-      session.opened.prepared.project,
-      now,
-      fine: driver.withFineDependencies,
-    ),
+    _analyzeSalt(parsed, session.opened.prepared.project, now),
   );
   librariesRead?.of(session.opened.store.salt).add(_unrecorded);
   driver.clearLibraryContext();
   // Nothing is loaded yet: it reads the bundles as they are now.
   _prepareLibraryContext(driver);
   session.swappedInto = driver.libraryContext;
-  if (driver.withFineDependencies) {
-    timing?.lap('swap');
-    final Set<Uri> changed = _changedLibraries(session, bundles, now);
-    _ensureBundleManifests(driver, changed: changed);
-    timing
-      ?..lap('manifests')
-      ..fact('changed_libs', changed.length)
-      ..fact('built_manifests', bundleManifestsOf[driver]!.lastBuilt);
-  }
   return true;
-}
-
-/// The libraries of the swapped [bundles] whose own declarations may differ
-/// from those [session] last read: all those whose digest (see
-/// [libraryDigests]) is another, or not known before or after.
-Set<Uri> _changedLibraries(
-  _AnalyzeSession session,
-  Iterable<String> bundles,
-  Map<String, Uint8List> now,
-) {
-  final _LibraryDigests was = session.libraryDigests;
-  final _LibraryDigests digests = _readLibraryDigests(
-    session.opened.provider,
-    was.files.keys,
-    known: {
-      for (final MapEntry(key: path, value: lines) in was.files.entries)
-        if (now[path] != null &&
-            _sameDigest(session.digests[path]!, now[path]!))
-          path: lines,
-    },
-  );
-  session.libraryDigests = digests;
-  return {
-    for (final path in bundles)
-      for (final String uri in session.bundleUris[path]!)
-        if (uri.startsWith(_libraryUri))
-          if (uri.substring(_libraryUri.length) case final String library)
-            if (digests.of[library] == null ||
-                digests.of[library] != was.of[library])
-              Uri.parse(library),
-  };
-}
-
-/// The digest of each library of the dependency summaries that have a
-/// digest file, and the same by that file's normalized path.
-typedef _LibraryDigests = ({
-  Map<String, String> of,
-  Map<String, Map<String, String>> files,
-});
-
-/// The digests of [args]' `--summary-digest` files, which only fine-grained
-/// dependencies read.
-_LibraryDigests _sessionLibraryDigests(AnalyzerArgs args, _Opened opened) =>
-    _readLibraryDigests(opened.provider, [
-      if (opened.context.driver.withFineDependencies)
-        for (final String path in args.all('summary-digest')) _absNorm(path),
-    ]);
-
-/// Reads the digest files at [paths], but those [known] already.
-_LibraryDigests _readLibraryDigests(
-  BoundedResourceProvider provider,
-  Iterable<String> paths, {
-  Map<String, Map<String, String>> known = const {},
-}) {
-  final files = <String, Map<String, String>>{};
-  for (final path in paths) {
-    files[path] = known[path] ?? _parseLibraryDigests(provider, path);
-  }
-  return (
-    of: {for (final Map<String, String> digests in files.values) ...digests},
-    files: files,
-  );
-}
-
-Map<String, String> _parseLibraryDigests(
-  BoundedResourceProvider provider,
-  String path,
-) {
-  final digests = <String, String>{};
-  final String text;
-  try {
-    // Past the bounds, as a summary is read.
-    text = provider._delegate.getFile(path).readAsStringSync();
-  } on Object {
-    // Its libraries have no known digest, so they count as changed.
-    return digests;
-  }
-  for (final String line in const LineSplitter().convert(text)) {
-    final int tab = line.indexOf('\t');
-    if (tab > 0) digests[line.substring(0, tab)] = line.substring(tab + 1);
-  }
-  return digests;
 }
 
 /// Called in a session's answer before it checks for a library context
@@ -4084,7 +3824,6 @@ Future<int?> _answerFromSession(
     final List<String> affected = await driver.applyPendingFileChanges();
     // Applying changes gives the element factory a new session.
     _prepareLibraryContext(driver);
-    if (driver.withFineDependencies) _ensureBundleManifests(driver);
     session.digests = digests;
     final LettingGo? lettingGo = _lettingGo(cache.cache, o.store, () {
       // One the driver made since [_swapSummaries] is found below.
@@ -4133,36 +3872,7 @@ Future<int?> _answerFromSession(
         for (final library in edited)
           for (final file in library.files) file.path,
       ]);
-    if (o.requirements case final LibraryRequirements requirements?
-        when reloadAll || apiChanged) {
-      final Set<String> reached = await requirements.reachedBy(
-        driver,
-        changed: reloadAll ? bundleManifestsOf[driver]!.lastChanged : const {},
-        edited: apiChanged ? edited : const {},
-      );
-      if (!reloadAll) {
-        // Those whose requirements are not known are among them, but an edit
-        // of a source reaches only the libraries that depend on it.
-        final Set<String> dependents = {
-          for (final path in affected)
-            for (final FileState file
-                in driver.fsState
-                        .getExistingFromPath(path)
-                        ?.kind
-                        .library
-                        ?.files ??
-                    const <FileState>[])
-              file.path,
-        };
-        reached.retainWhere(dependents.contains);
-      }
-      session.dirty.addAll(reached);
-      timing
-        ?..lap('load')
-        ..fact('checked', requirements.lastChecked)
-        ..fact('loaded', requirements.lastLoaded)
-        ..fact('affected', session.dirty.length);
-    } else if (reloadAll) {
+    if (reloadAll) {
       await _loadLibraries(o.analyzed, (_) => driver, lettingGo);
       session.dirty.addAll(o.analyzed);
       timing?.lap('load');
@@ -4200,7 +3910,6 @@ Future<int?> _answerFromSession(
       errSink: errSink,
       byFile: o.byFile,
       store: o.store,
-      requirements: o.requirements,
       lettingGo: lettingGo,
       reuse: (String path) {
         if (session.dirty.contains(path) ||
@@ -4285,7 +3994,6 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
   required List<String> summaryPaths,
   ByteStore? byteStore,
   FileContentCache? fileContentCache,
-  bool fineDependencies = false,
 }) {
   final Map<String, PackageBundleReader> bundles = _readSummaryBundles(
     boundedProvider,
@@ -4310,7 +4018,6 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     // analyzer's library context would build a BundleReader for the SDK
     // summary that readSummariesWithOffsets replaces at once. The resolver of
     // the summaries' URIs is put in by _installFileAwareSummaryResolver instead.
-    withFineDependencies: fineDependencies,
   );
   _installFileAwareSummaryResolver(
     collection,
@@ -4330,54 +4037,8 @@ AnalysisContextCollectionImpl _openAnalyzeCollection({
     );
     _prepareLibraryContext(context.driver);
   }
-  if (fineDependencies) {
-    if (byteStore is SaltedByteStore) {
-      byteStore.correctsLinked = ({required was, required now}) =>
-          correctLinked(
-            collection.contexts.map(
-              (context) => context.driver.libraryContext.elementFactory,
-            ),
-            was: was,
-            now: now,
-          );
-    }
-    final List<Uri> uris = _bundleLibraryUris(boundedProvider, [
-      sdkSummaryPath,
-      ...summaryPaths,
-    ]);
-    for (final DriverBasedAnalysisContext context in collection.contexts) {
-      bundleManifestsOf[context.driver] = BundleManifests(
-        uris: uris,
-        store: byteStore,
-      );
-      _ensureBundleManifests(context.driver);
-    }
-  }
   return collection;
 }
-
-List<Uri> _bundleLibraryUris(
-  BoundedResourceProvider provider,
-  List<String> paths,
-) => [
-  for (final PackageBundleReader bundle in _readSummaryBundles(
-    provider,
-    paths,
-  ).values)
-    for (final library in bundle.libraries) Uri.parse(library.uriStr),
-];
-
-/// Gives the libraries [driver] reads from summary bundles (the SDK's and
-/// the dependencies') their API manifests, unless its library context has
-/// them: one the driver makes anew has none, so every request in a session
-/// asks again. [changed] are those whose own declarations may have changed.
-void _ensureBundleManifests(
-  AnalysisDriver driver, {
-  Set<Uri> changed = const {},
-}) => bundleManifestsOf[driver]!.attach(
-  driver.libraryContext.elementFactory,
-  changed: changed,
-);
 
 /// Gives [driver]'s library context what the analyzer's lacks, unless it has
 /// it: one the driver makes anew has not.
@@ -4390,10 +4051,7 @@ void _prepareLibraryContext(AnalysisDriver driver) {
 ///
 /// The linker forgets a library's class hierarchies after linking each
 /// cycle (`LibraryBuilder.setDefaultSupertypes`), and the analyzer's
-/// [ClassHierarchy] does it by walking every class it holds. With
-/// fine-grained dependencies building each cycle's manifest walks the
-/// hierarchy of every class it declares, so it holds every class linked so
-/// far, and linking 20,000 libraries took 6.9 s of walks.
+/// [ClassHierarchy] does it by walking every class it holds.
 void _indexClassHierarchy(AnalysisDriver driver) {
   if (!classHierarchyByLibrary) return;
   final AnalysisSessionImpl session =
@@ -4462,12 +4120,6 @@ final class _LibraryClassHierarchy extends ClassHierarchy {
       ? super.implementedInterfaces(element)
       : _index.implementedInterfaces(element);
 }
-
-/// The manifests of the bundle libraries of each driver with fine-grained
-/// dependencies.
-final Expando<BundleManifests> bundleManifestsOf = Expando<BundleManifests>(
-  'bundle manifests',
-);
 
 /// What an analyze request checks: the staged project and its settings.
 typedef _Prepared = ({
@@ -4723,7 +4375,6 @@ Future<_Findings?> _collectAnalyzeFindings({
   Map<String, List<AnalysisFinding>>? byFile,
   bool Function(String path)? reuse,
   SaltedByteStore? store,
-  LibraryRequirements? requirements,
   LettingGo? lettingGo,
 }) async {
   final findings = <AnalysisFinding>[];
@@ -4774,13 +4425,7 @@ Future<_Findings?> _collectAnalyzeFindings({
     try {
       loadLibrary(driver, path, toResolve: true);
       final int? puts = store?.puts;
-      result = requirements == null
-          ? await driver.getErrors(path)
-          : await requirements.diagnosticsOf(
-              path,
-              driver,
-              () => driver.getErrors(path),
-            );
+      result = await driver.getErrors(path);
       // It stores what it found when it checked the library, and else reads it.
       if (store == null || store.puts != puts) {
         restoreDefaultValues(driver, path);
@@ -4868,17 +4513,11 @@ void _replaceLibraryContext(AnalysisDriver driver) {
   globalResultRequirements = null;
   driver.clearLibraryContext();
   _prepareLibraryContext(driver);
-  if (driver.withFineDependencies) _ensureBundleManifests(driver);
 }
 
 /// Has [driver] read back what it needs from now on.
 void _letGoOfContext(AnalysisDriver driver) {
   _replaceLibraryContext(driver);
-  if (driver.withFineDependencies) {
-    driver.currentSession.inheritanceManager = SameRequirements(
-      driver.libraryContext.elementFactory,
-    );
-  }
 }
 
 /// The libraries of a project the analyzer threw an exception on, each
