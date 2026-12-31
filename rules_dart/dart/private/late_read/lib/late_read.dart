@@ -65,6 +65,15 @@ final class WorkerAction {
       ],
   ];
 
+  /// The request arguments that the rule passes.
+  List<String> get requestArguments => _args.last;
+
+  /// The outputs declared by the rule, by path and whether each is a folder.
+  Map<String, bool> get outputs => _outputs;
+
+  /// The input paths declared by the rule in the execution root.
+  Iterable<String> get inputPaths => _inputs.keys;
+
   /// Each input's path in Bazel's execution root and in the runfiles.
   late final Map<String, String> _inputs = {
     for (final String line in File('$_stem.inputs').readAsLinesSync())
@@ -191,6 +200,15 @@ final class Replay {
               : _digests[name] ??= _digest(file),
   };
 
+  /// The digests of the static inputs of [action] (those not in
+  /// `action.sources`), cached across requests.
+  Map<String, Uint8List> staticDigests() => {
+    for (final path in action._inputs.keys)
+      if (!path.endsWith('.runfiles') && !action.sources.contains(path))
+        for (final (String name, File file) in _filesAt(path))
+          name: _digests[name] ??= _digest(file),
+  };
+
   /// Has the worker answer, told that its inputs are [seen].
   Future<Answer> ask([Map<String, Uint8List>? seen]) async =>
       await _answer(await _kept, seen ?? look());
@@ -219,6 +237,12 @@ final class Replay {
       );
 
   Map<String, bool> _lastOutputs = const {};
+  final Set<String> _cancelledOutputs = {};
+
+  /// Records [paths] as outputs belonging to cancelled requests that may
+  /// still finish writing in the background on a multiplexed worker.
+  void allowCancelledOutputs(Iterable<String> paths) =>
+      _cancelledOutputs.addAll(paths);
 
   /// Has [worker] answer a request with these [arguments], told that its inputs
   /// are [seen]. The [outputs], by path, are folders where they say so.
@@ -246,7 +270,9 @@ final class Replay {
     final Set<String> before = _files();
     final (int exitCode, String log) = await worker.request(arguments, seen);
     for (final String path in _files().difference(before)) {
-      final Iterable<String> named = outputs.keys.followedBy(_ownFolders);
+      final Iterable<String> named = outputs.keys
+          .followedBy(_ownFolders)
+          .followedBy(_cancelledOutputs);
       if (named.every((e) => path != e && !path.startsWith('$e/'))) {
         throw StateError('$path is written, but the request does not name it');
       }
@@ -275,14 +301,35 @@ final class Replay {
   ];
 
   /// The paths in [root], without what links lead to.
-  Set<String> _files() => {
-    for (final FileSystemEntity entry in root.listSync(
-      recursive: true,
-      followLinks: false,
-    ))
-      if (entry is! Directory)
-        entry.path.substring(root.path.length + 1).replaceAll(r'\', '/'),
-  };
+  Set<String> _files() {
+    final found = <String>{};
+    void walk(Directory dir) {
+      final List<FileSystemEntity> entries;
+      try {
+        entries = dir.listSync(followLinks: false);
+      } on PathNotFoundException {
+        // A cancelled request on a multiplexed worker may remove its temp
+        // layout directory while this walk runs.
+        return;
+      }
+      for (final entry in entries) {
+        final String rel = entry.path
+            .substring(root.path.length + 1)
+            .replaceAll(r'\', '/');
+        if (_cancelledOutputs.any((c) => rel == c || rel.startsWith('$c/'))) {
+          continue;
+        }
+        if (entry is Directory) {
+          walk(entry);
+        } else {
+          found.add(rel);
+        }
+      }
+    }
+
+    walk(root);
+    return found;
+  }
 
   Iterable<(String, File)> _filesAt(String path) sync* {
     final at = '${root.path}/$path';
@@ -359,20 +406,61 @@ final class WorkerProcess {
         _logGrows.add(null);
       });
   final StreamController<void> _logGrows = StreamController.broadcast();
-  late final StreamIterator<(int, String)> _answers = StreamIterator(
-    _json
+  final Map<int, Completer<(int, String, bool)>> _pending = {};
+  int _nextRequestId = 1;
+  bool _reading = false;
+  (Object, StackTrace)? _streamError;
+
+  void _ensureReading() {
+    if (_reading) return;
+    _reading = true;
+    final Stream<(int, String, int, bool)> stream = _json
         ? _process.stdout
               .transform(utf8.decoder)
               .transform(const LineSplitter())
               .map(_readJson)
-        : WorkerFrames(_process.stdout).map(_readProto),
-  );
+        : WorkerFrames(_process.stdout).map(_readProto);
+    stream.listen(
+      (response) {
+        final (exitCode, output, requestId, wasCancelled) = response;
+        _pending.remove(requestId)?.complete((exitCode, output, wasCancelled));
+      },
+      onError: (Object error, StackTrace stack) {
+        _streamError = (error, stack);
+        final List<Completer<(int, String, bool)>> waiters = _pending.values
+            .toList();
+        _pending.clear();
+        for (final waiter in waiters) {
+          waiter.completeError(error, stack);
+        }
+      },
+      onDone: () async {
+        await _logEnds;
+        final int code = await _process.exitCode;
+        final error = StateError(
+          'the worker ended with $code: ${log.join('\n')}',
+        );
+        final StackTrace stack = StackTrace.current;
+        _streamError = (error, stack);
+        final List<Completer<(int, String, bool)>> waiters = _pending.values
+            .toList();
+        _pending.clear();
+        for (final waiter in waiters) {
+          waiter.completeError(error, stack);
+        }
+      },
+    );
+  }
 
   /// The first line of [log] with [text], once there is one.
-  Future<String> logged(String text) async {
+  Future<String> logged(String text) =>
+      loggedWhere((line) => line.contains(text));
+
+  /// The first line of [log] matching [test], once there is one.
+  Future<String> loggedWhere(bool Function(String line) test) async {
     while (true) {
-      for (final String line in log) {
-        if (line.contains(text)) return line;
+      for (final String line in log.toList()) {
+        if (test(line)) return line;
       }
       await _logGrows.stream.first.timeout(const Duration(minutes: 1));
     }
@@ -384,7 +472,45 @@ final class WorkerProcess {
     List<String> arguments,
     Map<String, Uint8List> inputs,
   ) async {
+    final (int exitCode, String output, _) = await _send(
+      0,
+      arguments,
+      inputs,
+      cancelAfterSend: false,
+    );
+    return (exitCode, output);
+  }
+
+  /// Sends a request with these [arguments] and [inputs], immediately followed
+  /// by a cancel frame for the same request id. Returns whether the worker
+  /// answered it as cancelled (or completed it before the cancel arrived).
+  Future<({int exitCode, String output, bool wasCancelled})> requestCancelled(
+    List<String> arguments,
+    Map<String, Uint8List> inputs,
+  ) async {
+    final int id = _nextRequestId++;
+    final (int exitCode, String output, bool wasCancelled) = await _send(
+      id,
+      arguments,
+      inputs,
+      cancelAfterSend: true,
+    );
+    return (exitCode: exitCode, output: output, wasCancelled: wasCancelled);
+  }
+
+  Future<(int, String, bool)> _send(
+    int requestId,
+    List<String> arguments,
+    Map<String, Uint8List> inputs, {
+    required bool cancelAfterSend,
+  }) async {
     unawaited(_logEnds);
+    _ensureReading();
+    if (_streamError case (final Object error, final StackTrace stack)) {
+      Error.throwWithStackTrace(error, stack);
+    }
+    final completer = Completer<(int, String, bool)>();
+    _pending[requestId] = completer;
     if (_json) {
       _process.stdin.writeln(
         json.encode({
@@ -393,27 +519,42 @@ final class WorkerProcess {
             for (final MapEntry(key: path, value: digest) in inputs.entries)
               {'path': path, 'digest': base64.encode(digest)},
           ],
+          if (requestId != 0) 'requestId': requestId,
         }),
       );
+      if (cancelAfterSend) {
+        _process.stdin.writeln(
+          json.encode({'requestId': requestId, 'cancel': true}),
+        );
+      }
     } else {
       final Uint8List request = _message([
         for (final argument in arguments) (1, utf8.encode(argument)),
         for (final MapEntry(key: path, value: digest) in inputs.entries)
           (2, _message([(1, utf8.encode(path)), (2, digest)])),
-      ]);
+      ], requestId: requestId);
       _process.stdin.add(
         (WorkerWriter()
               ..varint(request.length)
               ..raw(request))
             .takeBytes(),
       );
+      if (cancelAfterSend) {
+        final Uint8List cancel = _message(
+          const [],
+          requestId: requestId,
+          cancel: true,
+        );
+        _process.stdin.add(
+          (WorkerWriter()
+                ..varint(cancel.length)
+                ..raw(cancel))
+              .takeBytes(),
+        );
+      }
     }
     await _process.stdin.flush();
-    if (await _answers.moveNext()) return _answers.current;
-    await _logEnds;
-    throw StateError(
-      'the worker ended with ${await _process.exitCode}: ${log.join('\n')}',
-    );
+    return await completer.future;
   }
 
   /// Ends the worker and returns what it logged.
@@ -431,20 +572,30 @@ final class WorkerProcess {
     await _process.exitCode;
   }
 
-  static (int, String) _readJson(String line) => switch (json.decode(line)) {
-    {'exitCode': final int code, 'output': final String output} => (
-      code,
-      output,
-    ),
-    final Object? other => throw FormatException('no response: $other'),
-  };
+  static (int, String, int, bool) _readJson(String line) =>
+      switch (json.decode(line)) {
+        {'exitCode': final int code, 'output': final String output} &&
+            final Map<String, Object?> map =>
+          (
+            code,
+            output,
+            switch (map['requestId']) {
+              final int id => id,
+              _ => 0,
+            },
+            map['wasCancelled'] == true,
+          ),
+        final Object? other => throw FormatException('no response: $other'),
+      };
 
-  static (int, String) _readProto(Uint8List frame) =>
+  static (int, String, int, bool) _readProto(Uint8List frame) =>
       _readFields(WorkerReader(frame));
 
-  static (int, String) _readFields(WorkerReader reader) {
+  static (int, String, int, bool) _readFields(WorkerReader reader) {
     var exitCode = 0;
     var output = '';
+    var requestId = 0;
+    var wasCancelled = false;
     while (!reader.isDone) {
       final int tag = reader.varint();
       switch (tag >> 3) {
@@ -452,21 +603,41 @@ final class WorkerProcess {
           exitCode = reader.varint();
         case 2:
           output = reader.string();
+        case 3:
+          requestId = reader.varint();
+        case 4:
+          wasCancelled = reader.varint() != 0;
         default:
           reader.skip(tag & 7);
       }
     }
-    return (exitCode, output);
+    return (exitCode, output, requestId, wasCancelled);
   }
 
-  /// A protobuf message of length-delimited [fields].
-  static Uint8List _message(List<(int, List<int>)> fields) => fields
-      .fold(
-        WorkerWriter(),
-        (writer, field) => writer
-          ..varint((field.$1 << 3) | 2)
-          ..varint(field.$2.length)
-          ..raw(field.$2),
-      )
-      .takeBytes();
+  /// A protobuf message of length-delimited [fields], with optional
+  /// `request_id` (field 3) and `cancel` (field 4) varints.
+  static Uint8List _message(
+    List<(int, List<int>)> fields, {
+    int requestId = 0,
+    bool cancel = false,
+  }) {
+    final WorkerWriter writer = fields.fold(
+      WorkerWriter(),
+      (writer, field) => writer
+        ..varint((field.$1 << 3) | 2)
+        ..varint(field.$2.length)
+        ..raw(field.$2),
+    );
+    if (requestId != 0) {
+      writer
+        ..varint((3 << 3) | 0)
+        ..varint(requestId);
+    }
+    if (cancel) {
+      writer
+        ..varint((4 << 3) | 0)
+        ..varint(1);
+    }
+    return writer.takeBytes();
+  }
 }

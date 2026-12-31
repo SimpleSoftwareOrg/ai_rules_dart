@@ -38,6 +38,13 @@ base class _Around implements KeptWorker {
   Future<void> idle() => _worker.idle();
 
   @override
+  Future<void> cancel(Request request, {Request? seen}) =>
+      _worker.cancel(request, seen: seen);
+
+  @override
+  Future<void> kill() => _worker.kill();
+
+  @override
   Future<void> restart() => _worker.restart();
 
   @override

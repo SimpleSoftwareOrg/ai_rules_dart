@@ -1862,6 +1862,31 @@ dart_test(
 )
 
 dart_test(
+    name = "format_kept_state_evict_test",
+    size = "small",
+    srcs = [
+        "format_memory.dart",
+        "format_options.dart",
+        "format_runner.dart",
+        "lib/worker_timing.dart",
+        "private_home.dart",
+        "project_layout.dart",
+    ],
+    main = "format_kept_state_evict_test.dart",
+    deps = [
+        ":worker_protocol",
+        ":worker_tool_fs",
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:dart_style",
+        "@ext_pub_deps//:package_config",
+        "@ext_pub_deps//:path",
+        "@ext_pub_deps//:pub_semver",
+        "@ext_pub_deps//:test",
+        "@ext_pub_deps//:yaml",
+    ],
+)
+
+dart_test(
     name = "format_runner_test",
     size = "medium",
     srcs = [

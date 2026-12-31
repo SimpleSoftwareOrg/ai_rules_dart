@@ -100,6 +100,12 @@ enum _Fault {
   /// Does not end when it is told to.
   survives,
 
+  /// Keeps what a cancelled request read.
+  lateOnCancel,
+
+  /// Keeps state across a sudden kill.
+  survivesKill,
+
   /// Ends in the middle of a request.
   dies,
 
@@ -119,6 +125,7 @@ final class _Fake implements KeptWorker {
   bool _old = false;
   bool _isFirst = true;
   bool _isAfterIdle = false;
+  bool _inCancel = false;
 
   @override
   int served = 0;
@@ -142,6 +149,7 @@ final class _Fake implements KeptWorker {
       if (text == digest ||
           !old && _fault == _Fault.late ||
           old && _fault == _Fault.lateUnseen ||
+          _inCancel && _fault == _Fault.lateOnCancel ||
           _isFirst && _fault == _Fault.lateAtStart ||
           _isAfterIdle && _fault == _Fault.lateAfterIdle) {
         _kept[path] = (digest: digest, text: text);
@@ -187,6 +195,25 @@ final class _Fake implements KeptWorker {
   }
 
   @override
+  Future<void> cancel(Request request, {Request? seen}) async {
+    if (_fault == _Fault.lateOnCancel) {
+      _inCancel = true;
+      try {
+        await ask(request, seen: seen);
+      } finally {
+        _inCancel = false;
+      }
+    }
+  }
+
+  @override
+  Future<void> kill() async {
+    if (_fault == _Fault.survivesKill) return;
+    _kept.clear();
+    _isFirst = true;
+  }
+
+  @override
   Future<void> restart() async {
     if (_fault == _Fault.survives) return;
     _kept.clear();
@@ -205,11 +232,15 @@ Future<void> _run(
   Edits Function()? edits,
   Duration shorten = const Duration(minutes: 1),
   int steps = 40,
+  bool cancels = false,
+  bool dies = false,
 }) => sameAsFresh(
   start: () async => _Fake(fault),
   edits: edits ?? () => _Numbers(_start),
   seed: 1,
   steps: steps,
+  cancels: cancels,
+  dies: dies,
   shorten: shorten,
 );
 
@@ -245,6 +276,20 @@ void main() {
       () => expect(_run(fault, steps: 120), _fails(why)),
     );
   }
+
+  test('finds lateOnCancel', () {
+    expect(
+      _run(_Fault.lateOnCancel, steps: 120, cancels: true),
+      _fails('cancel: '),
+    );
+  });
+
+  test('finds survivesKill', () {
+    expect(
+      _run(_Fault.survivesKill, steps: 120, dies: true),
+      _fails('still has what it kept before its restart'),
+    );
+  });
 
   test('a series that changes nothing proves nothing', () {
     expect(
