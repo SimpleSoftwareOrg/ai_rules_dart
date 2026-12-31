@@ -134,7 +134,7 @@ def owner_fields(owner):
         language_version = parts[4],
     )
 
-def closure_facts(label, packages, resources, dep_infos, dep_labels):
+def closure_facts(label, packages, resources, dep_infos, dep_labels, src_count = 0):
     """Merges a target's own facts with its dependencies' facts.
 
     Args:
@@ -143,6 +143,7 @@ def closure_facts(label, packages, resources, dep_infos, dep_labels):
       resources: The target's own non-Dart `lib/` files.
       dep_infos: The `DartInfo` of each dependency merged in.
       dep_labels: The label of each of those dependencies, as strings.
+      src_count: The number of this target's own Dart source files.
 
     Returns:
       The facts struct, or None when a dependency carries no facts.
@@ -191,9 +192,16 @@ def closure_facts(label, packages, resources, dep_infos, dep_labels):
         native_assets = native_assets or facts.native_assets
         hook_errors = hook_errors or facts.hook_errors
 
+    all_have_counts = all([getattr(f, "src_counts", None) != None for f in dep_facts])
+    src_counts = depset(
+        direct = [(label_str, src_count)] if label_str and src_count else [],
+        transitive = [f.src_counts for f in dep_facts],
+    ) if all_have_counts else None
+
     return struct(
         owners = depset(entries, transitive = [f.owners for f in dep_facts]),
         owner_keys = depset(keys, transitive = [f.owner_keys for f in dep_facts]),
+        src_counts = src_counts,
         # Two names are enough to say "more than one root package".
         root_names = tuple(sorted(root_names.keys())[:2]),
         embedders = tuple(sorted(embedders.keys())),
@@ -248,9 +256,18 @@ def extend_closure_facts(base_facts, extra_infos, extra_labels):
         native_assets = native_assets or facts.native_assets
         hook_errors = hook_errors or facts.hook_errors
 
+    all_have_counts = (
+        getattr(base_facts, "src_counts", None) != None and
+        all([getattr(f, "src_counts", None) != None for f in extra_facts])
+    )
+    src_counts = depset(
+        transitive = [base_facts.src_counts] + [f.src_counts for f in extra_facts],
+    ) if all_have_counts else None
+
     return struct(
         owners = depset(transitive = [base_facts.owners] + [f.owners for f in extra_facts]),
         owner_keys = depset(transitive = [base_facts.owner_keys] + [f.owner_keys for f in extra_facts]),
+        src_counts = src_counts,
         root_names = tuple(sorted(root_names.keys())[:2]),
         embedders = tuple(sorted(embedders.keys())),
         sky_engines = tuple(sorted(sky_engines.keys())),
@@ -270,6 +287,34 @@ def facts_of(info):
       The facts struct, or None.
     """
     return getattr(info, "closure_facts", None)
+
+def source_count_of(facts, exclude_label = None):
+    """The total Dart source count across a closure, or None when unavailable.
+
+    Sums one `(label, count)` entry per target from `facts.src_counts`, so
+    diamonds are deduplicated without flattening `transitive_srcs`.
+    `exclude_label` lets a binary drop its own entry before adding
+    `len(own_files)` (so own `lib/` files are not counted twice).
+
+    Args:
+      facts: A facts struct from `facts_of`, or None.
+      exclude_label: Optional label string to skip while summing.
+
+    Returns:
+      The summed source count int, or None when `facts` or `src_counts` is absent.
+    """
+    if facts == None:
+        return None
+    src_counts = getattr(facts, "src_counts", None)
+    if src_counts == None:
+        return None
+    total = 0
+
+    # lint-allow: depset-flatten terminal executable sums one (label, count) entry per library instead of flattening transitive_srcs
+    for label, count in src_counts.to_list():
+        if label != exclude_label:
+            total += count
+    return total
 
 def owner_keys(facts):
     """The closure's owner keys, one per distinct name and root, if each has one owner.

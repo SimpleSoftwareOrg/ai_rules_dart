@@ -10,6 +10,11 @@ load(
     "writable_home_env",
 )
 load(
+    "//dart/private:compile_memory.bzl",
+    "dart_aot_resource_set",
+    "dart_compile_cli_resource_set",
+)
+load(
     "//dart/private:kernel_front_end.bzl",
     "kernel_action",
     "linked_kernel_action",
@@ -505,6 +510,9 @@ def _compile_aot_wrapper(ctx, dart_sdk_info, st, compile_main, compile_main_path
         mnemonic = "DartCompile",
         progress_message = "Compiling Dart %s %s" % (st.compile_mode, ctx.label),
         env = writable_home_env(dart_bin, st.output),
+        resource_set = (
+            (dart_compile_cli_resource_set(st.source_count) if st.compile_mode == "jit-snapshot" or st.recorded_uses != None else dart_aot_resource_set(st.source_count)) if st.source_count != None else None
+        ),
         toolchain = st.toolchain_type,
     )
     return True
@@ -547,6 +555,7 @@ def _compile_dart_compile(ctx, dart_sdk_info, st, compile_main, compile_main_pat
         mnemonic = "DartCompile",
         progress_message = "Compiling Dart %s %s" % (st.compile_mode, ctx.label),
         env = env,
+        resource_set = dart_compile_cli_resource_set(st.source_count) if st.source_count != None else None,
         toolchain = st.toolchain_type,
     )
 
@@ -571,9 +580,13 @@ def _compile_state(ctx, dart_sdk_info, cfg, front_end_flags, backend_flags, tool
         "--enable-asserts" in backend_flags
     )
     is_cross = bool(cfg.target_os) or bool(cfg.target_arch)
+    source_count = getattr(cfg, "source_count", None)
+    if source_count == None and cfg.srcs:
+        source_count = len(cfg.srcs)
     return struct(
         main = cfg.main,
         srcs = cfg.srcs,
+        source_count = source_count,
         package_config = cfg.package_config,
         output = cfg.output,
         compile_mode = cfg.compile_mode,
@@ -621,7 +634,10 @@ def dart_compile_action(ctx, dart_sdk_info, cfg, toolchain_type = None):
             to action inputs (usually the entrypoint `.dart` File; an
             assembled directory when `main_path` points inside it). `srcs` is
             the list of all source Files needed for compilation (direct +
-            transitive). `package_config` is the package_config.json File, or
+            transitive). `source_count` is the optional count of Dart sources
+            behind the compile (used to book `DartCompile` memory when `srcs`
+            is empty on the linked-kernel path; defaults to `len(srcs)` when
+            non-empty). `package_config` is the package_config.json File, or
             None when `main` is a pre-built kernel. `output` is the output
             File to produce. `compile_mode` is the compilation mode ("exe",
             "aot-snapshot", "kernel", "jit-snapshot"). `target_os` is the
