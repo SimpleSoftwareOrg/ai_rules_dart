@@ -47,10 +47,12 @@ cannot write there.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@flutter_pub_hubs//:hubs.bzl", "PUB_HUBS")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load(
     "@rules_dart//dart:utils.bzl",
     "collect_transitive_srcs",
+    "dart_info_no_package",
     "derive_lib_root",
 )
 
@@ -87,9 +89,11 @@ load(
 load(
     "//flutter/private:flutter_bundle.bzl",
     "BUNDLE_ATTRS",
+    "FlutterPubPackagesInfo",
     "app_version",
     "app_version_outputs",
     "flutter_bundle",
+    "hub_packages_of_deps",
 )
 load("//flutter/private:flutter_defines_files.bzl", "apart_modules_transition", "defines_transition", "test_modules_transition")
 load(
@@ -297,6 +301,12 @@ def _flutter_test_assets(ctx, flutter_sdk_info, native_assets):
     # code assets' manifest goes beside it, where flutter_tester looks for it,
     # on a line whose tester does (`test_bundle_native_assets_manifest`).
     flutter_assets = declare_flutter_assets_dir(ctx)
+    explicit_pub_packages = bool(ctx.attr.pub_packages) and not ctx.attr.pub_packages_defaulted
+    include_hub_packages = bool(
+        ctx.file.pubspec or
+        explicit_pub_packages or
+        ctx.attr._test_bundle_hub_packages[BuildSettingInfo].value,
+    )
     flutter_bundle(
         ctx,
         flutter_sdk_info,
@@ -306,6 +316,7 @@ def _flutter_test_assets(ctx, flutter_sdk_info, native_assets):
         native_assets_manifest = native_assets.manifest if native_assets.any and flutter_sdk_info.line.test_bundle_native_assets_manifest else None,
         # The framework's shaders, compiled once for every test (#370).
         framework_shaders = ctx.file._tester_shaders,
+        include_hub_packages = include_hub_packages,
     )
     return flutter_assets
 
@@ -609,6 +620,9 @@ def _flutter_test_impl(ctx):
 # flutter_tester via `--flutter-assets-dir`. Platform-runner-specific
 # attrs (engines, plugin libs) are intentionally omitted — flutter_tester
 # is a self-contained host engine.
+def _hub_packages_of_deps_only(deps):
+    return hub_packages_of_deps(PUB_HUBS, deps)
+
 _TEST_ATTRS = {
     k: v
     for k, v in FLUTTER_APPLICATION_ATTRS.items()
@@ -623,6 +637,12 @@ _TEST_ATTRS = {
         "track_widget_creation",
     )
 } | BUNDLE_ATTRS
+
+# Drop `_hub_packages`: `_flutter_test_initializer` gates the hub on
+# `//flutter:test_bundle_hub_packages` for pubspec-less tests so the hub is not
+# a dependency when the flag is off. For `deps = select(...)` without a single
+# enclosing lock hub, the macro declares `_flutter_test_hub_packages` instead.
+_TEST_ATTRS.pop("_hub_packages")
 _TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],
@@ -710,6 +730,34 @@ _TEST_ATTRS["_test_assets"] = attr.label(
     doc = "The shared `flutter_assets/` tree (`//flutter:test_assets`), used by a test " +
           "with nothing of its own to bundle.",
     default = Label("//flutter:test_assets"),
+)
+
+_TEST_ATTRS["_test_bundle_hub_packages"] = attr.label(
+    doc = "The //flutter:test_bundle_hub_packages build setting: whether a " +
+          "pubspec-less `flutter_test` without an explicit `pub_packages` " +
+          "still bundles every regular dependency of its hub.",
+    default = Label("//flutter:test_bundle_hub_packages"),
+    providers = [BuildSettingInfo],
+)
+
+_TEST_ATTRS["hub_packages_default"] = attr.label(
+    doc = "The project's `packages:main` target (or helper target for " +
+          "`deps = select(...)` without an enclosing lock hub), passed by the " +
+          "macro for tests without a plain `pub_packages` (pubspec-less tests, " +
+          "or `pubspec` tests with `deps = select(...)`). Kept in target " +
+          "config so `deps = select(...)` resolves against the test's own " +
+          "configuration. For `pubspec == None` and `pub_packages == None`, " +
+          "plain hub targets move to `pub_packages` wrapped in `select()`; " +
+          "for `pubspec != None` and `type(pub_packages) == \"select\"`, plain " +
+          "hub targets stay here. Leave it unset.",
+    providers = [DartInfo],
+)
+
+_TEST_ATTRS["pub_packages_defaulted"] = attr.bool(
+    doc = "Whether the macro defaulted `pub_packages` for a `select()` " +
+          "`pubspec`, so a branch that resolves to `None` respects " +
+          "`//flutter:test_bundle_hub_packages`. Set by the macro; leave it unset.",
+    default = False,
 )
 
 _TEST_ATTRS["_tester_shaders"] = attr.label(
@@ -875,28 +923,92 @@ flutter_test_deps = rule(
           "it takes this target. The module aspects see through it.",
 )
 
-def _flutter_test_initializer(name = None, deps = None, module_deps = None, track_widget_creation = None, **_kwargs):
+def _flutter_test_hub_packages_impl(ctx):
+    hub = ctx.attr._hub_packages
+    if hub == None:
+        return [dart_info_no_package()]
+    providers = [hub[DartInfo]]
+    if FlutterPubPackagesInfo in hub:
+        providers.append(hub[FlutterPubPackagesInfo])
+    return providers
+
+flutter_test_hub_packages = rule(
+    implementation = _flutter_test_hub_packages_impl,
+    attrs = {
+        # No `defines_transition`: this helper only reads `PUB_HUBS` from `deps`
+        # labels (with `defines` set, `deps` is analyzed once more here).
+        "deps": attr.label_list(doc = "The `deps` of the test.", providers = [DartInfo]),
+        "_hub_packages": attr.label(
+            doc = "The `packages:main` of the hub of the first dependency from one.",
+            default = _hub_packages_of_deps_only,
+            providers = [DartInfo],
+            cfg = "exec",
+        ),
+    },
+    doc = "Internal helper forwarding the `packages:main` target of a " +
+          "`flutter_test`'s `select()` `deps` when no enclosing lock hub applies.",
+)
+
+def _flutter_test_initializer(
+        name = None,
+        deps = None,
+        module_deps = None,
+        track_widget_creation = None,
+        pubspec = None,
+        pub_packages = None,
+        hub_packages_default = None,
+        pub_packages_defaulted = False,
+        **_kwargs):
     problem = track_widget_creation_problem(track_widget_creation)
     if problem:
         fail("flutter_test %s: %s" % (name, problem))
+
+    hub_flag = Label("//flutter/private/settings:test_bundle_hub_packages_on")
+    out = {}
+    fallback = hub_packages_default
+    if fallback == None and type(deps) == "list":
+        fallback = hub_packages_of_deps(PUB_HUBS, deps)
+    is_helper = fallback != None and str(fallback).endswith(".hub_packages")
+    if pubspec == None and pub_packages == None and fallback != None:
+        if is_helper:
+            out["hub_packages_default"] = select({hub_flag: fallback, "//conditions:default": None})
+        else:
+            out["pub_packages"] = select({hub_flag: fallback, "//conditions:default": None})
+            if hub_packages_default != None:
+                out["hub_packages_default"] = None
+    elif pubspec == None and type(pub_packages) == "select" and fallback != None:
+        out["hub_packages_default"] = select({hub_flag: fallback, "//conditions:default": None})
+    elif pubspec != None and pub_packages == None and fallback != None:
+        if is_helper:
+            out["hub_packages_default"] = fallback
+        else:
+            out["pub_packages"] = fallback
+            if hub_packages_default != None:
+                out["hub_packages_default"] = None
+        if type(pubspec) == "select" and not pub_packages_defaulted:
+            out["pub_packages_defaulted"] = True
+    elif pubspec != None and type(pub_packages) == "select" and fallback != None:
+        out["hub_packages_default"] = fallback
 
     # A tracked test compiles its modules on `module_deps`, `deps` on the edge of `test_modules_transition`; an
     # untracked one on `untracked_module_deps`, configured as `deps`. The other edge stays empty, so that only one
     # of the two module aspects visits the closure.
     if track_widget_creation != None:
-        return {
+        out.update({
             "module_deps": deps if track_widget_creation else None,
             "tracked": track_widget_creation,
             "untracked_module_deps": None if track_widget_creation else deps,
-        }
+        })
+        return out
     edge = module_deps or deps or []
     flag = Label("//flutter/private/settings:tests_track_widget_creation")
-    return {
+    out.update({
         "module_deps": select({flag: edge, "//conditions:default": []}),
         "module_deps_apart": bool(module_deps),
         "tracked": select({flag: True, "//conditions:default": False}),
         "untracked_module_deps": select({flag: [], "//conditions:default": edge}),
-    }
+    })
+    return out
 
 flutter_test = rule(
     implementation = _flutter_test_impl,

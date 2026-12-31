@@ -60,7 +60,7 @@ artifacts:
 load("@flutter_projects//:index.bzl", "PROJECTS")
 load("//flutter/private:flutter_aot_target.bzl", _flutter_aot_target = "flutter_aot_target")
 load("//flutter/private:flutter_application.bzl", "flutter_application_error", _flutter_application = "flutter_application")
-load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
+load("//flutter/private:flutter_bundle.bzl", "project_pub_packages", "test_project_pub_packages", _flutter_pub_packages = "flutter_pub_packages")
 load("//flutter/private:flutter_bundle_info.bzl", _flutter_bundle_info = "flutter_bundle_info")
 load("//flutter/private:flutter_defines_files.bzl", _dart_defines = "dart_defines")
 load("//flutter/private:flutter_desktop_export.bzl", _flutter_desktop_export = "flutter_desktop_export")
@@ -74,7 +74,7 @@ load("//flutter/private:flutter_plist_values.bzl", _flutter_apple_plist_values =
 load("//flutter/private:flutter_plugin.bzl", _flutter_plugin = "flutter_plugin")
 load("//flutter/private:flutter_prebuilt_test.bzl", _flutter_prebuilt_test = "flutter_prebuilt_test")
 load("//flutter/private:flutter_symbols_archive.bzl", _flutter_symbols_archive = "flutter_symbols_archive")
-load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test", _flutter_test_deps = "flutter_test_deps")
+load("//flutter/private:flutter_test.bzl", _flutter_test = "flutter_test", _flutter_test_deps = "flutter_test_deps", _flutter_test_hub_packages = "flutter_test_hub_packages")
 load("//flutter/private:flutter_test_assets.bzl", "project_test_assets", _flutter_test_assets = "flutter_test_assets")
 load("//flutter/private:flutter_test_group.bzl", _flutter_group_test = "flutter_group_test", _same_package_rule_name = "same_package_rule_name")
 
@@ -219,7 +219,15 @@ def flutter_test(name, **kwargs):
     automatically (whose `NOTICES` holds the project's `pub_packages`, as stock
     `flutter test` does, rather than each test's `deps` closure). Set
     `test_assets` to name a `flutter_test_assets` target, or `test_assets = False`
-    to keep the test's own per-test bundle.
+    to keep the test's own per-test bundle. Without a `pubspec` or an explicit
+    `pub_packages` (default from 1.18.0), the test bundles only the packages its
+    `deps` reach (plus `sky_engine` in the package config for `NOTICES`, not in
+    synthesized `pubspec.yaml`'s `dependencies:`). Set `pubspec = "pubspec.yaml"`
+    (with `pubspec_srcs` for any assets/fonts/shaders it lists, and
+    `pub_packages = "@<hub>//packages"` for dev-only licences in `NOTICES`),
+    pass `pub_packages = "@<hub>//packages:main"`, or pass
+    `--@rules_flutter//flutter:test_bundle_hub_packages=true` to include the
+    hub's regular dependencies.
 
     A legacy macro over the `flutter_test` rule (the kind `bazel query`
     reports): its arguments are the rule's attributes, listed in the README
@@ -235,11 +243,26 @@ def flutter_test(name, **kwargs):
     l10n_attach(name, kwargs, PROJECTS, always = True)
     project_license(kwargs, PROJECTS)
     project_test_data(kwargs, PROJECTS)
-    project_pub_packages(kwargs)
-    project_test_assets(name, kwargs, PROJECTS)
-    for internal in ("module_deps", "module_deps_apart", "tracked", "tracks_modules", "untracked_module_deps"):
+    for internal in ("module_deps", "module_deps_apart", "tracked", "tracks_modules", "untracked_module_deps", "hub_packages_default", "pub_packages_defaulted"):
         if internal in kwargs:
             fail("%s: `%s` is internal and cannot be set" % (name, internal))
+    project_hub_pkgs, pub_packages_defaulted = test_project_pub_packages(kwargs)
+    if (
+        project_hub_pkgs == None and
+        type(kwargs.get("deps")) == "select" and
+        (kwargs.get("pub_packages") == None or type(kwargs.get("pub_packages")) == "select")
+    ):
+        hub_helper = name + ".hub_packages"
+        _flutter_test_hub_packages(
+            name = hub_helper,
+            testonly = True if kwargs.get("testonly") == None else kwargs["testonly"],
+            tags = ["manual"],
+            target_compatible_with = kwargs.get("target_compatible_with"),
+            visibility = ["//visibility:private"],
+            deps = kwargs["deps"],
+        )
+        project_hub_pkgs = ":" + hub_helper
+    project_test_assets(name, kwargs, PROJECTS)
 
     # They are internal: the rule's initializer sets them. Naming them next to a copy of `kwargs` keeps them out of
     # the public API (`docs/public_api_test.py` excludes such keywords).
@@ -262,7 +285,7 @@ def flutter_test(name, **kwargs):
             visibility = ["//visibility:private"],
             deps = kwargs["deps"],
         )
-    _flutter_test(name = name, module_deps = edge, module_deps_apart = None, tracked = None, tracks_modules = None, untracked_module_deps = None, **rule_kwargs)
+    _flutter_test(name = name, hub_packages_default = project_hub_pkgs, module_deps = edge, module_deps_apart = None, pub_packages_defaulted = pub_packages_defaulted, tracked = None, tracks_modules = None, untracked_module_deps = None, **rule_kwargs)
 
 def flutter_test_group(name, **kwargs):
     """Experimental. Runs the files of several `flutter_test` targets in one `flutter_tester` process.

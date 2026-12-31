@@ -11,7 +11,10 @@ legacy_dart_library(
     # Also the `language_version` suite's `flutter_test` fixture: the rule
     # refuses deps exposing neither `package:flutter_test` nor
     # `package:test_api`, and this is the root workspace's only stand-in.
-    visibility = ["//flutter/tests:__subpackages__"],
+    visibility = [
+        "//flutter/tests:__subpackages__",
+        "//tools/tool_deps/hub_test_fixture:__pkg__",
+    ],
 )
 
 exports_files(

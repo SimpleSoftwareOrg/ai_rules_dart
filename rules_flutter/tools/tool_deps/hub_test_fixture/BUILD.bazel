@@ -1,0 +1,20 @@
+load("//flutter:defs.bzl", "flutter_test")
+
+package(default_visibility = ["//flutter/tests:__pkg__"])
+
+flutter_test(
+    name = "plain_in_hub",
+    package_name = "tool_deps_hub_fixture",
+    main = "main.dart",
+    tags = ["manual"],
+    deps = ["//flutter/tests/flutter_test_analyze_fixture/fake_test_api"],
+)
+
+flutter_test(
+    name = "select_pubspec_none_in_hub",
+    package_name = "tool_deps_hub_fixture",
+    main = "main.dart",
+    pubspec = select({"//conditions:default": None}),
+    tags = ["manual"],
+    deps = ["//flutter/tests/flutter_test_analyze_fixture/fake_test_api"],
+)

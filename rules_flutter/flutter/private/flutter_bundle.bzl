@@ -111,6 +111,46 @@ def project_pub_packages(kwargs):  # buildifier: disable=unnamed-macro (a helper
     if packages:
         kwargs["pub_packages"] = packages
 
+def test_project_pub_packages(kwargs, hub_packages = None):  # buildifier: disable=unnamed-macro (a helper that sets arguments of its caller's target; it declares nothing)
+    """Defaults `pub_packages` for the `flutter_test` macro.
+
+    When `pub_packages` is a plain label (not a `select(...)`), leaves it alone
+    and returns `(None, False)`. When `pub_packages` is a `select(...)`, leaves
+    it alone and returns `(packages, False)` so a branch resolving to `None`
+    keeps its 1.x hub fallback when `//flutter:test_bundle_hub_packages` is
+    `True` (or when `pubspec` is set). When `pubspec` is a `select(...)`, sets
+    `pub_packages` to the project hub and returns `(None, True)` so a branch
+    resolving to `None` omits the hub when `//flutter:test_bundle_hub_packages`
+    is `False`. When `pubspec` is a plain label, sets `pub_packages` to the
+    project hub and returns `(None, False)`. When `pubspec` is unset (`None`),
+    leaves `pub_packages` unset and returns `(packages, False)` for
+    `hub_packages_default`.
+
+    Args:
+      kwargs: The target's arguments; changed in place.
+      hub_packages: Optional override of `project_hub_packages()`, for tests.
+
+    Returns:
+      `(hub_packages_default, pub_packages_defaulted)`.
+    """
+    packages = hub_packages if hub_packages != None else project_hub_packages()
+    pub_pkgs = kwargs.get("pub_packages")
+    if pub_pkgs != None:
+        if type(pub_pkgs) == "select":
+            return packages, False
+        return None, False
+    pubspec = kwargs.get("pubspec")
+    if type(pubspec) == "select":
+        if packages != None:
+            kwargs["pub_packages"] = packages
+            return None, True
+        return None, False
+    if pubspec != None:
+        if packages != None:
+            kwargs["pub_packages"] = packages
+        return None, False
+    return packages, False
+
 BUNDLE_ATTRS = {
     "pubspec": attr.label(
         doc = "The app's `pubspec.yaml`, which says what is bundled, as it does for " +
@@ -131,6 +171,9 @@ BUNDLE_ATTRS = {
               "dependencies reach, of the `flutter.pub` hub whose lock is in the target's " +
               "package or the nearest enclosing one; failing that, of the hub the first of " +
               "`deps` that comes from one belongs to; without a hub, the packages of `deps`. " +
+              "For a `flutter_test` without a `pubspec` or explicit `pub_packages`, " +
+              "`--@rules_flutter//flutter:test_bundle_hub_packages=false` omits the hub " +
+              "and leaves only `deps` (plus `sky_engine`). " +
               "`@<hub>//packages` is every package of the lock, dev dependencies too, as " +
               "`pub get` writes the package config, for their licences in `NOTICES`.",
         providers = [DartInfo],
@@ -322,7 +365,7 @@ def _tool_sdk_rel(f, marker):
     return f.path[i:] if i >= 0 else None
 
 def _pub_packages(ctx):
-    return ctx.attr.pub_packages or ctx.attr._hub_packages
+    return ctx.attr.pub_packages or getattr(ctx.attr, "_hub_packages", None) or getattr(ctx.attr, "hub_packages_default", None)
 
 def lock_android_plugins(ctx):
     """The Android plugins of the app's own pub lock, or None when its packages come from another.
@@ -348,29 +391,29 @@ def lock_android_plugins(ctx):
     info = pub[FlutterPubPackagesInfo]
     return struct(plugins = info.android_plugins, left_out = info.left_out, packages = info.packages)
 
-def _bundle_infos(ctx):
+def _bundle_infos(ctx, include_hub_packages = True):
     infos = [d[DartInfo] for d in ctx.attr.deps if DartInfo in d]
-    if _pub_packages(ctx):
+    if include_hub_packages and _pub_packages(ctx):
         infos.append(_pub_packages(ctx)[DartInfo])
     infos.append(ctx.attr._bundle_sky_engine[DartInfo])
     return infos
 
-def _bundle_pubspec(ctx, package_name):
+def _bundle_pubspec(ctx, package_name, include_hub_packages = True):
     """The pubspec, and the directory it is the project of.
 
     Without a pubspec, the synthesized project lists every package of the
-    target's dependencies (and `pub_packages`) in `dependencies`, as a real
-    pubspec the target depends on would: the Flutter tool walks the project's
-    dependency graph to find each package's declared assets, fonts and
-    shaders, so a pubspec-less test or app would otherwise bundle none of
-    them.
+    target's dependencies (and `pub_packages`, when `include_hub_packages` is
+    True) in `dependencies`, as a real pubspec the target depends on would: the
+    Flutter tool walks the project's dependency graph to find each package's
+    declared assets, fonts and shaders, so a pubspec-less test or app would
+    otherwise bundle none of them.
     """
     if ctx.file.pubspec:
         return ctx.file.pubspec
     pubspec = ctx.actions.declare_file(ctx.label.name + "_bundle/pubspec.yaml")
 
     packages = {}
-    for info in _bundle_infos(ctx):
+    for info in _bundle_infos(ctx, include_hub_packages = include_hub_packages):
         # lint-allow: depset-flatten a bundle is a leaf target: one pass over its packages to name them in the synthesized pubspec
         records = info.transitive_packages.to_list()
         for record in records:
@@ -387,14 +430,14 @@ def _bundle_pubspec(ctx, package_name):
 def _sanitized(name):
     return "".join([c if c.isalnum() or c == "_" else "_" for c in name.elems()]).lower()
 
-def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs, extra_project_files = {}):
+def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs, extra_project_files = {}, include_hub_packages = True):
     """The arguments and inputs every command shares.
 
     `version` is the app's `app_version`, or None for the rule's own
     `build_name` and `build_number`.
     """
     package_name = getattr(ctx.attr, "package_name", "") or _sanitized(ctx.label.name)
-    pubspec = _bundle_pubspec(ctx, package_name)
+    pubspec = _bundle_pubspec(ctx, package_name, include_hub_packages = include_hub_packages)
     project = _dir_short_path(pubspec)
     args.add("--project", pubspec.dirname)
     args.add("--label", str(ctx.label))
@@ -423,7 +466,7 @@ def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, input
         args.add("--project-file", rel + "=" + f.path)
         inputs.append(f)
 
-    infos = _bundle_infos(ctx)
+    infos = _bundle_infos(ctx, include_hub_packages = include_hub_packages)
 
     # Expanded at execution; the tool keeps the first entry of a name.
     args.add_all(
@@ -437,7 +480,7 @@ def _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, input
     # spelled `packages/<name>/<path>` is read from `lib/<path>` of package
     # `<name>`, whichever pubspec names it.
     package_files = depset(transitive = [getattr(i, "transitive_package_files", depset()) for i in infos] + [i.transitive_resources for i in infos])
-    pub = _pub_packages(ctx)
+    pub = _pub_packages(ctx) if include_hub_packages else None
     graph = pub[FlutterPubPackagesInfo].package_graph if pub and FlutterPubPackagesInfo in pub else None
     if graph:
         args.add("--package-graph", graph.path)
@@ -536,7 +579,8 @@ def flutter_bundle(
         data_assets = None,
         native_assets_manifest = None,
         deferred_components = False,
-        framework_shaders = None):
+        framework_shaders = None,
+        include_hub_packages = True):
     """Writes `flutter_assets/` as `flutter build` does for `target_platform`.
 
     Args:
@@ -558,6 +602,9 @@ def flutter_bundle(
       framework_shaders: A `flutter_assets/` tree bundled from the same SDK for
         the same `target_platform`, or None. The framework's own shaders are
         copied from it instead of compiled again: the same bytes.
+      include_hub_packages: Whether `_pub_packages(ctx)` (and its package
+        graph) joins `deps` in the synthesized pubspec, package config, and
+        inputs. False scopes a pubspec-less `flutter_test` to its `deps`.
 
     Returns:
       `output_dir`.
@@ -569,7 +616,7 @@ def flutter_bundle(
     inputs = []
     args.add("--out", output_dir.path)
     args.add("--platform", _TOOL_PLATFORMS[target_platform])
-    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs)
+    package_files, tools = _common_args(ctx, tool, flutter_sdk_info, mode, flavor, version, args, inputs, include_hub_packages = include_hub_packages)
     transitive = [package_files] + _icon_tree_shaking(ctx, flutter_sdk_info, mode, recorded_uses != None, recorded_uses, args, inputs)
     if data_assets:
         # lint-allow: depset-flatten each hook data asset's file is an input and its package and name an argument; a link hook yields a handful

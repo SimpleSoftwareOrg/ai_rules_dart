@@ -82,8 +82,8 @@ From 1.0.0, each module follows [Semantic Versioning](https://semver.org/):
 - **Patch** (1.x.y): fixes only. No public name, attribute, default or flag changes.
 
 A new default of public API is a breaking change. A minor release may still change a default that changes no result, and
-two defaults that do, each named below: the meaning of a build without `-c`, and whether a `flutter_test` tracks widget
-creation.
+three defaults that do, each named below: the meaning of a build without `-c`, whether a `flutter_test` tracks widget
+creation, and whether a pubspec-less `flutter_test` bundles every regular dependency of its hub.
 
 ### Defaults that change no result
 
@@ -127,6 +127,24 @@ alone:
   `track_widget_creation = False` on one test. A test that says `True` or `False` is not affected.
 
 `docs/api_release_check.py` accepts this new default of the flag and no other value of it.
+
+### Pubspec-less tests bundle only their dependencies (rules_flutter 1.18.0)
+
+From 1.18.0 on a `flutter_test` without a `pubspec` or an explicit `pub_packages` bundles only the packages its `deps`
+reach (plus `sky_engine` in the package config for `NOTICES`), instead of every regular dependency of its hub
+(`@<hub>//packages:main`). This can change what a test sees, so by the rule above it belongs in 2.0.0. It is the third
+exception, decided by the owner for this default alone:
+
+- **What changes:** a pubspec-less `flutter_test` that loads an asset, font, shader, or licence from a hub package
+  outside its `deps` fails with `Unable to load asset: "packages/<pkg>/<path>".` (or, for an undeclared font package,
+  draws fallback glyphs in a golden). Adding an unrelated package to `pubspec.lock` no longer enters the bundle or
+  invalidates it.
+- **Why now:** every pubspec-less test paid in its own `FlutterAssets` action to bundle unrelated hub packages (often
+  hundreds of locale files, fonts, or shaders) and reran when an unrelated package was added to the lock.
+- **The way back**, for all of 1.x: `test --@rules_flutter//flutter:test_bundle_hub_packages=true` in `.bazelrc`,
+  `pub_packages = "@<hub>//packages:main"` on one test, or `pubspec = "pubspec.yaml"` (with `pubspec_srcs` for its
+  assets, and `pub_packages = "@<hub>//packages"` for dev-only licences in `NOTICES.Z`). Tests with a `pubspec` or
+  explicit plain `pub_packages` and all apps are not affected.
 
 ### Breaking changes
 
