@@ -212,7 +212,7 @@ class ModuleEdits {
       _edited.add(id);
       return true;
     }
-    final bool secondEdit = _recent == id;
+    final secondEdit = _recent == id;
     _recent = id;
     if (onSecondEdit && !secondEdit) return false;
     final bool evicted = _evicted.contains(id);
