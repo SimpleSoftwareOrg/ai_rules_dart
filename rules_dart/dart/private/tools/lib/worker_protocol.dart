@@ -1055,6 +1055,10 @@ final class WorkerSandbox {
     return WorkerSandbox._(folder.statSync().modified);
   }
 
+  /// A sandbox with a fixed [sentAfter] timestamp, for tests.
+  factory WorkerSandbox.atTime(DateTime sentAfter) =>
+      WorkerSandbox._(sentAfter);
+
   /// The sandbox this program was started in, if any.
   factory WorkerSandbox.current() => WorkerSandbox.at(Directory.current);
 
@@ -1070,10 +1074,39 @@ final class WorkerSandbox {
   }
 }
 
-/// The time, to compare with the times of files. It is never written to an
-/// output.
+/// Wall-clock time, to compare with the times of files. It is never written to
+/// an output.
 // ignore: no_wall_clock_in_actions
-DateTime _now() => DateTime.now();
+DateTime wallNow() => DateTime.now();
+
+/// The start option with which a test sets a worker's clock ahead.
+const workerClockOffsetFlag = '--worker-clock-offset-ms-for-test=';
+
+/// Removes every [workerClockOffsetFlag] from [args] and returns the last
+/// offset in milliseconds, or [Duration.zero].
+///
+/// Only the test driver in `//dart/private/late_read` passes this flag; no
+/// Starlark rule passes it.
+Duration takeWorkerClockOffset(List<String> args) {
+  Duration offset = Duration.zero;
+  args.removeWhere((String arg) {
+    if (!arg.startsWith(workerClockOffsetFlag)) return false;
+    final String raw = arg.substring(workerClockOffsetFlag.length);
+    final int? milliseconds = int.tryParse(raw);
+    if (milliseconds == null || milliseconds < 0) {
+      throw FormatException(
+        '$arg: $workerClockOffsetFlag takes a non-negative integer.',
+      );
+    }
+    offset = Duration(milliseconds: milliseconds);
+    return true;
+  });
+  return offset;
+}
+
+/// Returns a clock shifted by [offset] from [wallNow].
+DateTime Function() workerClock(Duration offset) =>
+    offset == Duration.zero ? wallNow : () => wallNow().add(offset);
 
 /// The `request_id` and `cancel` fields of a raw `WorkRequest` payload, read
 /// without decoding the other fields (a request with thousands of inputs is
@@ -1295,7 +1328,11 @@ Future<void> serveWorker({
   WorkerSandbox? sandbox,
   Duration idleDelay = idleCompactDelay,
   void Function() onIdle = compactHeap,
+  Duration clockOffset = Duration.zero,
+  Timer Function(Duration duration, void Function() callback) startTimer =
+      Timer.new,
 }) async {
+  final DateTime Function() now = workerClock(clockOffset);
   final Duration pause = shorterIdleDelay(idleDelay);
   final jobs = <int, _Job>{};
   final running = <Future<void>>{};
@@ -1304,7 +1341,8 @@ Future<void> serveWorker({
   final _Slots slots = _createSlots(maxConcurrent);
   final Future<void> Function(WorkerResponse) write = _serialWriter(output);
   Future<void> send(WorkerResponse response) {
-    place.answering(_now());
+    // Must stay on the unshifted wall clock so sentAfter never moves ahead of a late file.
+    place.answering(wallNow());
     return write(response);
   }
 
@@ -1316,11 +1354,11 @@ Future<void> serveWorker({
     await send(response);
     if (reading && jobs.isEmpty && pause > Duration.zero) {
       idle?.cancel();
-      idle = Timer(pause, () {
+      idle = startTimer(pause, () {
         if (jobs.isNotEmpty) return;
-        arrivals.begin(_now());
+        arrivals.begin(now());
         onIdle();
-        arrivals.end(_now());
+        arrivals.end(now());
         if (pause < idleDelay) stderr.writeln('worker: idle step');
       });
     }
@@ -1339,7 +1377,7 @@ Future<void> serveWorker({
       slots.release();
       return;
     }
-    arrivals.begin(_now());
+    arrivals.begin(now());
     final Future<WorkResult> work = _guarded(
       handle,
       frame,
@@ -1366,7 +1404,7 @@ Future<void> serveWorker({
       // keeps running, and the next request may not run beside it.
       unawaited(
         work.whenComplete(() {
-          arrivals.end(_now());
+          arrivals.end(now());
           slots.release();
         }),
       );
@@ -1379,7 +1417,7 @@ Future<void> serveWorker({
   }
 
   await for (final Uint8List frame in WorkerFrames(input)) {
-    final DateTime arrival = place.sentAfter ?? arrivals.seen(_now());
+    final DateTime arrival = place.sentAfter ?? arrivals.seen(now());
     idle?.cancel();
     final _Header header = _peekHeader(frame);
     if (header.error != null) {

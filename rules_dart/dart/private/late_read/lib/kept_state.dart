@@ -30,7 +30,13 @@ abstract interface class KeptWorker {
   ///
   /// With [old], a file that differs from [seen] was saved clearly before the
   /// worker looks at the request: its time does not give it away.
-  Future<Answer> ask(Request request, {Request? seen, bool old = false});
+  /// With [aged], files matching [seen] are dated clearly before the request.
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  });
 
   /// Has a new process answer that knows of nothing stored.
   Future<Answer> fresh(Request request);
@@ -457,12 +463,8 @@ Future<_Difference?> _run(
           if (stays) state = late;
         case Event.none || Event.again || Event.undo:
       }
-      // Else no file is ever clearly older than the request that reads it.
-      if (random.nextBool()) {
-        await Future<void>.delayed(const Duration(milliseconds: 30));
-      }
-
-      kept = await worker.ask(state.now);
+      // Make half of requests have files clearly older than the request clock.
+      kept = await worker.ask(state.now, aged: random.nextBool());
       final int served = worker.served;
       fresh = await worker.fresh(state.now);
       final bool used = served > worker.served;

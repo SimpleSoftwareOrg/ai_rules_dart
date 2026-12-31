@@ -48,20 +48,28 @@ const _argvBudget = 8000;
 
 Future<void> main(List<String> rawArgs) async {
   final List<String> args = expandParamFiles(rawArgs);
+  final Duration clockOffset = takeWorkerClockOffset(args);
   if (args.contains('--persistent_worker')) {
-    await _runPersistentWorker(timed: takeWorkerTiming(args));
+    await _runPersistentWorker(
+      timed: takeWorkerTiming(args),
+      clockOffset: clockOffset,
+    );
     exit(0);
   }
   final int rc = await runFormatRequest(args, outSink: stdout, errSink: stderr);
   if (rc != 0) exit(rc);
 }
 
-Future<void> _runPersistentWorker({required bool timed}) async {
+Future<void> _runPersistentWorker({
+  required bool timed,
+  required Duration clockOffset,
+}) async {
   final memory = FormatMemory();
   await serveWorker(
     input: stdin,
     output: stdout,
     maxConcurrent: 4,
+    clockOffset: clockOffset,
     handle: (Uint8List bytes, _, _) async {
       final request = WorkerRequest.read(bytes, copyDigests: false);
       final output = StringBuffer();

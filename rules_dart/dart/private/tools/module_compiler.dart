@@ -6654,9 +6654,9 @@ int? _moduleBudgetFromEnvironment() {
 }
 
 Future<void> main(List<String> argv) async {
-  // Compared with the times of files, never written to an output.
-  // ignore: no_wall_clock_in_actions
-  final started = DateTime.now();
+  final args = argv.toList();
+  final Duration clockOffset = takeWorkerClockOffset(args);
+  final DateTime started = workerClock(clockOffset)();
   int? maxRssMb;
   int? evictOthersAboveMb;
   int? keptRssCapMb;
@@ -6674,7 +6674,6 @@ Future<void> main(List<String> argv) async {
   int freeOldStateFromBytes = Compiler.defaultFreeOldStateFromMb << 20;
   var persistent = false;
   final rest = <String>[];
-  final args = argv.toList();
   final bool timing = takeWorkerTiming(args);
   for (final String arg in args) {
     if (arg == '--persistent_worker') {
@@ -6787,6 +6786,7 @@ Future<void> main(List<String> argv) async {
         compactHeap(report: timing);
       },
       started: started,
+      clockOffset: clockOffset,
       handle: (Uint8List frame, _, DateTime arrival) async {
         final request = WorkerRequest.read(frame);
         final log = StringBuffer();

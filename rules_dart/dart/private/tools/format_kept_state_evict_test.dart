@@ -231,7 +231,12 @@ final class _InProcessFormatWorker implements KeptWorker {
   }
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) async {
     final FormatMemory inner = _memory.inner;
     final int before = inner.evictions;
     final Answer answer = await _run(request, seen ?? request, inner);

@@ -131,7 +131,12 @@ final class _Fake implements KeptWorker {
   int served = 0;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) async {
     served = 0;
     if (_fault == _Fault.dies && int.parse(request.files['a']!) > 800) {
       throw StateError('ended with 3');
