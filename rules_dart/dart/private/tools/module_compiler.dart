@@ -994,15 +994,9 @@ class _DeclaredFileSystem implements FileSystem {
   final NamedFiles named;
   final Set<Uri> read = {};
 
-  /// Files that exist in memory only (the kernels of a seed).
-  final Map<Uri, Uint8List> memory = {};
-
   @override
   FileSystemEntity entityForUri(Uri uri) {
     final Uri canonical = _collapseSlashes(uri);
-    if (memory[canonical] case final Uint8List bytes) {
-      return _MemoryEntity(uri, bytes);
-    }
     if (!declared.contains(canonical)) return MissingFileSystemEntity(uri);
     read.add(canonical);
     final FileSystemEntity entity = fe.StandardFileSystem.instance.entityForUri(
@@ -1058,29 +1052,6 @@ class _NamedEntity implements FileSystemEntity {
 
   @override
   Future<String> readAsString() async => utf8.decode(await readAsBytes());
-}
-
-class _MemoryEntity implements FileSystemEntity {
-  _MemoryEntity(this.uri, this.bytes);
-
-  @override
-  final Uri uri;
-  final Uint8List bytes;
-
-  @override
-  Future<bool> exists() async => true;
-
-  @override
-  Future<bool> existsAsyncIfPossible() async => true;
-
-  @override
-  Future<Uint8List> readAsBytes() async => bytes;
-
-  @override
-  Future<Uint8List> readAsBytesAsyncIfPossible() async => bytes;
-
-  @override
-  Future<String> readAsString() async => utf8.decode(bytes);
 }
 
 /// Notes every file the compiler asks [_files] for, found or not, and the
@@ -1147,10 +1118,6 @@ class Compiler {
     this.evictOthersAboveMb,
     this.keptRssCapMb = 0,
     this.timing = false,
-    this.depEditSeed = false,
-    this.verifyDepEdit = false,
-    this.depEditRule = 'used',
-    this.depEditClosurePercent = 50,
     this.keepModuleMinSources = defaultKeepModuleMinSources,
     this.keepEditedMinSources = defaultKeepEditedMinSources,
     this.keepLargeFromFirst = false,
@@ -1325,39 +1292,6 @@ class Compiler {
 
   /// Whether each request writes its timing line to stderr.
   final bool timing;
-
-  /// Whether a kept module whose only change is a dependency outline (and
-  /// perhaps some of its own sources) compiles from a seed of its last
-  /// kernels, in a front-end state of its own, instead of starting over:
-  /// only the libraries a dependency edit can reach, and what imports them,
-  /// are compiled again (`--dep-edit-seed`, off by default; see
-  /// `ai-docs/performance/dep-edit-seed.md`). Whatever the seed cannot decide
-  /// (see [_seedModule]) falls back to the compile that starts over, with the
-  /// reason in the timing line.
-  final bool depEditSeed;
-
-  /// Whether a request compiled from a seed is also compiled from scratch,
-  /// by a worker of its own, and fails when any output differs
-  /// (`--verify-dep-edit`).
-  final bool verifyDepEdit;
-
-  /// The outputs of the request in hand, when it was compiled from a seed, and
-  /// what the seed did, for [verifyDepEdit] to report.
-  String? _seedReport;
-
-  /// Which libraries the seed invalidates: `used` (the default: one that
-  /// refers to a declaration that changed or went away, or has an identifier
-  /// that names a declaration that changed, went away or was added, or
-  /// exports a library whose exported names changed), `used-no-negative` (the
-  /// same without the names that were added: a known hole, to show the
-  /// series finds it) or `direct` (one that names or imports a library whose
-  /// outline changed: another, it misses a constant folded through a
-  /// barrel).
-  final String depEditRule;
-
-  /// The share of a module's libraries, in percent, that the importer closure
-  /// of the invalidated ones may reach before the seed gives up.
-  final int depEditClosurePercent;
 
   /// The timing of the request being compiled, when [timing] is on.
   WorkerTiming? _timing;
@@ -2072,13 +2006,6 @@ class Compiler {
         return 1;
       }
     }
-    if (code == 0 && verifyDepEdit && _seedReport != null) {
-      final String? difference = await _verifySeeded(request, digests);
-      if (difference != null) {
-        log.writeln(difference);
-        return 1;
-      }
-    }
     if (code == 0) {
       if (request.envRecord case final String path) {
         _envReads.write(
@@ -2175,73 +2102,6 @@ class Compiler {
       );
     }
     return code;
-  }
-
-  /// Compiles [request], which was compiled from a seed, once more from
-  /// scratch in a worker that keeps nothing, into a directory beside its
-  /// output, and compares every file of both. Null when they are the same;
-  /// else what differs, the seed and the dependency libraries that changed.
-  Future<String?> _verifySeeded(
-    Request request,
-    Map<String, Uint8List> digests,
-  ) async {
-    final String scratch = '${request.output}.verify';
-    if (Directory(scratch).existsSync()) {
-      Directory(scratch).deleteSync(recursive: true);
-    }
-    const outputs = {
-      '--output',
-      '--output-outline',
-      '--excluded-output',
-      '--unused-inputs-list',
-      '--output-library-digests',
-      '--output-texts',
-    };
-    final args = <String>[];
-    final pairs = <(String, String)>[];
-    for (final (int i, String arg) in request.arguments.indexed) {
-      if (i > 0 && outputs.contains(request.arguments[i - 1])) {
-        final String copy = '$scratch/${pairs.length}';
-        pairs.add((arg, copy));
-        args.add(copy);
-      } else {
-        args.add(arg);
-      }
-    }
-    final log = StringBuffer();
-    final int code = await Compiler(
-      timing: false,
-      keepModuleMinSources: keepModuleMinSources,
-    )._attempt(_requestOf(args, digests), digests, log);
-    if (code != 0) {
-      return '$_tool: --verify-dep-edit: the compile from scratch of '
-          '${request.output} failed (exit $code) where the seeded one '
-          'succeeded.\n$log  $_seedReport';
-    }
-    final differ = <String>[];
-    for (final (String original, String copy) in pairs) {
-      final Map<String, Uint8List> was = _filesBelow(original);
-      final Map<String, Uint8List> now = _filesBelow(copy);
-      for (final String name in {...was.keys, ...now.keys}.toList()..sort()) {
-        final Uint8List? a = was[name];
-        final Uint8List? b = now[name];
-        if (a == null || b == null || !_sameObjects(a, b)) {
-          differ.add(
-            '$original${name.isEmpty ? '' : '/$name'} '
-            '(${a == null ? 'missing' : '${a.length} bytes'} seeded, '
-            '${b == null ? 'missing' : '${b.length} bytes'} from scratch)',
-          );
-        }
-      }
-    }
-    if (differ.isEmpty) {
-      Directory(scratch).deleteSync(recursive: true);
-      return null;
-    }
-    return '$_tool: --verify-dep-edit: the compile of ${request.output} from '
-        'a seed differs from a compile from scratch (kept in $scratch):\n'
-        '  ${differ.join('\n  ')}\n  $_seedReport\n'
-        '  the request: ${request.arguments.join(' ')}';
   }
 
   /// The files at [path], by their path below it (a file by itself is `''`).
@@ -2487,9 +2347,6 @@ class Compiler {
         ? r.output!
         : null;
     String? moduleKey;
-    String? ownKey;
-    _ModuleState? seedFrom;
-    final seedChanged = <Uri>{};
     Map<String, String>? sourceDigests;
     _ModuleState? module;
     var moduleBytes = 0;
@@ -2506,7 +2363,6 @@ class Compiler {
     if (moduleId != null) {
       final List<int> packagesDigest = _digest(r.packages!, digests);
       moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
-      ownKey = _ownKey(r, inputDigests[platform]!, packagesDigest);
       if (_unkeepable[moduleId] == moduleKey ||
           !_worthKeeping(moduleId, moduleKey, r, large: keepLarge)) {
         moduleId = null;
@@ -2572,20 +2428,6 @@ class Compiler {
               !previous.continuesWith(uris, sourceDigests))) {
         why = sameLeftOut ? _inputsReason : _leftOutReason;
         moduleBytes = 0;
-        if (depEditSeed && previous.ownKey != ownKey) {
-          timing?.fact('seedskip', 'own-key: the module itself changed');
-        } else if (depEditSeed && previous.leftOut.isNotEmpty) {
-          // The dependency may have what a library was left out for.
-          timing?.fact('seedskip', 'left-out: the module leaves libraries out');
-        } else if (depEditSeed) {
-          seedFrom = previous;
-          for (final MapEntry(key: String path, value: String digest)
-              in sourceDigests.entries) {
-            if (previous.sources[path] == digest) continue;
-            addChangedPath(path, seedChanged);
-          }
-          await addChangedLibraryUris(previous, seedChanged);
-        }
       } else if (previous != null) {
         // A new source is one that changed: the state may know another file by
         // its URI, of another root.
@@ -2607,10 +2449,7 @@ class Compiler {
           module = previous;
         }
       }
-      if (_keptAtNewKey &&
-          previous != null &&
-          module == null &&
-          seedFrom == null) {
+      if (_keptAtNewKey && previous != null && module == null) {
         freed =
             _isLarge(r, freeOldStateFromBytes) || _isLarge(r, groupFromBytes);
         if (!freed) {
@@ -2651,9 +2490,7 @@ class Compiler {
         }
       }
     }
-    if (module == null &&
-        seedFrom == null &&
-        _makeRoom(r, moduleId == null ? stateKey : null)) {
+    if (module == null && _makeRoom(r, moduleId == null ? stateKey : null)) {
       rssBefore = ProcessInfo.currentRss;
       timing?.lap('drop');
     }
@@ -2661,10 +2498,7 @@ class Compiler {
     final bool holdsModule = _served[stateKey]?.contains(r.output) ?? false;
     if (keepLarge) {
       final bool dropShared =
-          moduleId != null &&
-          module == null &&
-          seedFrom == null &&
-          _states.containsKey(stateKey);
+          moduleId != null && module == null && _states.containsKey(stateKey);
       final List<String> uneditedIds = [
         for (final String id in _modules.uneditedKeys)
           if (id != moduleId) id,
@@ -2688,7 +2522,6 @@ class Compiler {
       }
     } else if (moduleId != null &&
         module == null &&
-        seedFrom == null &&
         (freed || holdsModule && _isLarge(r, groupFromBytes))) {
       // When a module is much, its old state and the shared state that holds it
       // go before it is compiled into a state of its own, not after.
@@ -2732,35 +2565,11 @@ class Compiler {
       }
     }
     timing?.fact('outlines', outlines.length);
-    _seedReport = null;
-    if (seedFrom != null) {
-      module = await _seedModule(
-        r,
-        seedFrom,
-        platform,
-        packages,
-        outlines,
-        inputDigests,
-        files,
-        fileSystem,
-        newTarget,
-        seedChanged,
-        moduleKey!,
-        ownKey!,
-        sourceDigests!,
-      );
-      timing?.lap('seed');
-    }
     _keptErrors = module == null ? null : {};
     final sourceSet = r.sources.map(_collapseSlashes).toSet();
     final leftOut = <Uri, _LeftOut>{...?module?.leftOut};
-    // The libraries a seed holds come from kernels, which know nothing of
-    // their parts: a part is no entry point of them, the library is.
     var entryPoints = r.entry
         ? r.sources
-        : module != null && module.seeded
-        ? ([for (final Library library in module.libraries) library.importUri]
-            ..sort((a, b) => '$a'.compareTo('$b')))
         : (r.sources.toList()..sort((a, b) => '$a'.compareTo('$b')));
     // The files of what the module leaves out, but for those that a library it
     // keeps has too: `web.dart` can say `part 'other.dart'` of a library.
@@ -2783,10 +2592,7 @@ class Compiler {
     var grouped = false;
     var checked = false;
     final bool unedited =
-        keepLarge &&
-            module == null &&
-            seedFrom == null &&
-            !_lastModuleEdited ||
+        keepLarge && module == null && !_lastModuleEdited ||
         module == null && _edits.keptAlone;
     final bool stripAll = keepLarge && unedited && !keepCycleBodies;
     final Map<Library, List<String>>? cachedCond =
@@ -3774,13 +3580,8 @@ class Compiler {
             finalUses ?? const {},
             EnvReads()..add(_envReads),
             stateKey: stateKey,
-            ownKey: ownKey ?? '',
             leftOut: leftOut,
             stripped: finalStripped,
-            seeded: module?.seeded ?? false,
-            inputs: {
-              for (final Uri dill in outlines) dill: inputDigests[dill]!,
-            },
           ),
           cost,
           unedited: unedited,
@@ -4191,610 +3992,6 @@ class Compiler {
     return at as Library?;
   }
 
-  /// The module [from] was, compiled for [r] from a seed: its last kernels,
-  /// loaded as modules beside the new dependency outlines in a front-end
-  /// state of their own, with the libraries a dependency edit can reach (see
-  /// [_probeAffected]) invalidated, so the front end compiles those and what
-  /// imports them from source and leaves the rest as the kernels hold them.
-  /// The caller finishes the request on that state as on a kept module's: the
-  /// libraries of the kernels are the ones it reuses, and write the bytes they
-  /// were written with.
-  ///
-  /// Null when the seed cannot decide, and the request starts over; the
-  /// timing line says why (`seedskip`, `seedfail`).
-  Future<_ModuleState?> _seedModule(
-    Request r,
-    _ModuleState from,
-    Uri platform,
-    Uri packages,
-    List<Uri> outlines,
-    Map<Uri, List<int>> inputDigests,
-    _DeclaredFileSystem files,
-    FileSystem fileSystem,
-    Target Function() newTarget,
-    Set<Uri> changedFiles,
-    String moduleKey,
-    String ownKey,
-    Map<String, String> sourceDigests,
-  ) async {
-    final WorkerTiming? timing = _timing;
-    final started = Stopwatch()..start();
-    final _Written? last = from.written;
-    if (last == null ||
-        last.groups.isEmpty ||
-        last.groups.values.any((_Kept kept) => kept.bytes == null) ||
-        last.groups.values.fold(0, (n, kept) => n + kept.libraries.length) !=
-            from.libraries.length) {
-      timing?.fact('seedskip', 'no-kernels: the last compile kept none');
-      return null;
-    }
-    if (from.uses.length != from.libraries.length ||
-        from.uses.values.any((_LibraryUses uses) => !uses.scanned)) {
-      timing?.fact('seedskip', 'no-used-sets: a library was never scanned');
-      return null;
-    }
-    final seeds = <Uri>[];
-    final digests = {...inputDigests};
-    // Only an outline whose digest changed can hold a library that did.
-    final List<Uri> edited = [
-      for (final Uri dill in outlines)
-        if (!_sameObjects(from.inputs[dill], inputDigests[dill])) dill,
-    ];
-    final Map<Uri, Library> oldDeps = {
-      for (final Uri dill in edited)
-        if (from.state.workerInputCache![dill] case final input?)
-          for (final Library library in input.component.libraries)
-            library.importUri: library,
-    };
-    final Map<Uri, String> oldHash = {
-      for (final MapEntry(key: Uri uri, value: Library library)
-          in oldDeps.entries)
-        uri: _outlineHash(library),
-    };
-    try {
-      // The decision first, on the new outlines alone: what the seeds cost to
-      // load (a kernel each, digested and read) is not spent on a module the
-      // closure sends back to start over.
-      final fe.InitializedCompilerState decision = await fe
-          .initializeIncrementalCompiler(
-            null,
-            {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
-            platform,
-            packages,
-            null,
-            outlines,
-            inputDigests,
-            newTarget(),
-            fileSystem,
-            r.experiments,
-            false,
-            RecordingDefines(r.defines),
-            trackNeededDillLibraries: true,
-          );
-      final cache = decision.workerInputCache!;
-      final changed = <Uri>{};
-      // The libraries of [changed], and those whose classes only moved in
-      // their source: what is copied out of them (a mixin's members, with
-      // their offsets) is different too.
-      final copied = <Uri>{};
-      final newUris = <Uri>{};
-      for (final Uri dill in edited) {
-        for (final Library library in cache[dill]!.component.libraries) {
-          newUris.add(library.importUri);
-          if (oldHash[library.importUri] != _outlineHash(library)) {
-            changed.add(library.importUri);
-          }
-          final Library? before = oldDeps[library.importUri];
-          if (before == null || offsetsOf(before) != offsetsOf(library)) {
-            copied.add(library.importUri);
-          }
-        }
-      }
-      changed.addAll(oldDeps.keys.where((Uri uri) => !newUris.contains(uri)));
-      copied.addAll(changed);
-      final Uri Function(Uri) fileOf = await _fileOf(decision);
-      final Set<Uri> affected = await _probeAffected(
-        from,
-        oldDeps,
-        cache,
-        outlines,
-        changed,
-        copied,
-        changedFiles,
-        fileSystem,
-        fileOf,
-      );
-      // A library that keeps its offsets (it declares a class that can be
-      // mixed in) is written from the compile that made it.
-      for (final Library library in from.libraries) {
-        if (library.classes.any(canBeMixedIn)) affected.add(library.importUri);
-      }
-      // A named mixin application (`class A = B with M;`) of a changed
-      // dependency's mixin is written with the canonical names the compile
-      // that made it had loaded, which a state started from a seed has not
-      // (the kernels differ in that table alone): start over.
-      for (final Library library in from.libraries) {
-        for (final Class declared in library.classes) {
-          final Class? mixin = declared.isAnonymousMixin
-              ? null
-              : _appliedMixin(declared);
-          if (mixin != null &&
-              copied.contains(mixin.enclosingLibrary.importUri)) {
-            timing?.fact(
-              'seedskip',
-              'mixin-application: ${declared.name} of ${library.importUri}',
-            );
-            return null;
-          }
-        }
-      }
-      final Set<Uri> closure = _importerClosure(from.libraries, affected);
-      timing
-        ?..fact('seedclosure', '${closure.length}/${from.libraries.length}')
-        ..fact('seedaffected', affected.length)
-        ..fact('seedchanged', changed.length);
-      if (closure.length * 100 >
-          depEditClosurePercent * from.libraries.length) {
-        // What imports an affected library compiles again: past that share
-        // of the module, starting over costs about what the seed does.
-        timing?.fact('seedskip', 'closure: over $depEditClosurePercent%');
-        return null;
-      }
-      // A kernel has a library as it was compiled, not as it was written.
-      final target = from.state.options.target! as _ReusedAsWritten;
-      if (r.trackWidgetCreation ||
-          from.libraries.any(
-            (library) =>
-                !closure.contains(library.importUri) &&
-                target.hasWrittenDefaults(library),
-          )) {
-        timing?.fact('seedskip', 'as-written: a kernel lacks what was written');
-        return null;
-      }
-      timing?.fact('seeddecide', '${started.elapsedMilliseconds}ms');
-      for (final (int i, _Kept kept) in last.groups.values.indexed) {
-        final seed = Uri.parse('file:///rdf-seed/$i.dill');
-        seeds.add(seed);
-        files.memory[seed] = kept.bytes!;
-        files.declared.add(seed);
-        digests[seed] = sha256Of(kept.bytes!);
-      }
-      final fe.InitializedCompilerState state = await fe
-          .initializeIncrementalCompiler(
-            null,
-            {'target=${r.target}', 'track=${r.trackWidgetCreation}'},
-            platform,
-            packages,
-            null,
-            [...outlines, ...seeds],
-            digests,
-            newTarget(),
-            fileSystem,
-            r.experiments,
-            false,
-            RecordingDefines(r.defines),
-            trackNeededDillLibraries: true,
-          );
-      _keepOneOutlinePerLibrary(state, [platform, ...outlines, ...seeds]);
-      final compiler = state.incrementalCompiler!;
-      final List<Uri> entries = [
-        // The libraries, not the sources: a part file is not an entry.
-        for (final Library library in from.libraries) library.importUri,
-      ]..sort((a, b) => '$a'.compareTo('$b'));
-      // The front end decides what to reuse before it loads the modules it
-      // is given, so the first compile only loads the seed, and the second
-      // one invalidates (as a hot reload does).
-      await compiler.computeDelta(
-        entryPoints: entries,
-        fullComponent: true,
-        trackNeededDillLibraries: true,
-      );
-      timing?.fact('seedload', '${started.elapsedMilliseconds}ms');
-      affected.forEach(compiler.invalidate);
-      (state.options.target! as _ReusedAsWritten).keepsLibraries = true;
-      final errors = <fe.CfeDiagnosticMessage>[];
-      state.options.onDiagnostic = (fe.CfeDiagnosticMessage message) {
-        if (message.severity == fe.CfeSeverity.error) errors.add(message);
-      };
-      final IncrementalCompilerResult result;
-      try {
-        result = await compiler.computeDelta(
-          entryPoints: entries,
-          fullComponent: true,
-          trackNeededDillLibraries: true,
-        );
-      } finally {
-        state.options.onDiagnostic = null;
-      }
-      final Component component = result.component;
-      if (r.checkDummyParentsForTest) {
-        _weakComponentsForTest.add(WeakReference(component));
-        for (final WorkerInputComponent input
-            in state.workerInputCache?.values ?? const []) {
-          _weakComponentsForTest.add(WeakReference(input.component));
-        }
-        _mutateDummyParameterListsForTest(component);
-      }
-      final Set<Uri> ownUris = {
-        for (final Library library in from.libraries) library.importUri,
-      };
-      final List<Library> own = [
-        for (final Library library in component.libraries)
-          if (ownUris.contains(library.importUri)) library,
-      ];
-      if (errors.isNotEmpty || own.length != ownUris.length) {
-        // The request compiles from scratch and reports what is wrong, as it
-        // would without the seed.
-        timing?.fact(
-          'seedskip',
-          'errors: the seed compile ${errors.isNotEmpty ? 'failed' : 'lost a library'}',
-        );
-        return null;
-      }
-      final Set<Library> seedNodes = Set.identity()
-        ..addAll([
-          for (final Uri seed in seeds)
-            ...state.workerInputCache![seed]!.component.libraries,
-        ]);
-      final Set<Library> unaffected = Set.identity()
-        ..addAll(own.where(seedNodes.contains));
-      timing
-        ?..fact('seedlibs', '${own.length}/${ownUris.length}')
-        ..fact('seedrecompiled', own.length - unaffected.length);
-      // What the last compile wrote and found of each library the seed
-      // keeps, by its new node.
-      final _Written written = _Written(component);
-      final uses = Map<Library, _LibraryUses>.identity();
-      final byUri = {
-        for (final Library library in own) library.importUri: library,
-      };
-      for (final Library old in from.libraries) {
-        final Library? now = byUri[old.importUri];
-        if (now == null || !unaffected.contains(now)) continue;
-        final _LibraryUses before = from.uses[old]!;
-        // Its constant classes name nodes of the old outlines: found again.
-        uses[now] = _LibraryUses()
-          ..scanned = true
-          ..names = before.names;
-        if (last.digests[old] case final _Kept kept?) {
-          written.digests[now] = _Kept(
-            [now],
-            const [],
-            digest: kept.digest,
-            whole: kept.whole,
-          );
-        }
-      }
-      for (final _Kept kept in last.groups.values) {
-        // In the order the kernel holds them, by file: [_makeStable] puts
-        // the module's libraries in that order before each write, and
-        // [_write] looks a group up by the first and compares the order. The
-        // seed's component is not sorted yet, so its order is no guide.
-        final List<Library> now = [
-          for (final Library library in kept.libraries)
-            byUri[library.importUri]!,
-        ];
-        if (!now.every(unaffected.contains)) continue;
-        written.groups[now.first] = _Kept(now, const [], bytes: kept.bytes);
-      }
-      final Set<Uri?> needed = {
-        for (final Uri? dill in from.needed)
-          if (dill != null && outlines.contains(dill)) dill,
-        for (final Library library in result.neededDillLibraries!)
-          if (state.libraryToInputDill![library.importUri] case final Uri dill
-              when outlines.contains(dill))
-            dill,
-      };
-      _seedReport =
-          'seed: ${affected.length} affected of ${own.length} libraries '
-          '(${[...affected.map((Uri u) => u.pathSegments.last)].take(8).join(', ')}), '
-          'dependency libraries changed: '
-          '${[...changed.map((Uri u) => '$u')].take(8).join(', ')}';
-      timing?.fact('seed', depEditRule);
-      return _ModuleState(
-        moduleKey,
-        state,
-        r.sources.toSet(),
-        sourceDigests,
-        Set.identity()..addAll(own),
-        needed,
-        Map.of(component.metadata),
-        written,
-        uses,
-        EnvReads()..add(from.env),
-        ownKey: ownKey,
-        seeded: true,
-        inputs: {for (final Uri dill in outlines) dill: inputDigests[dill]!},
-      );
-    } on Object catch (error) {
-      timing?.fact('seedskip', 'failed: ${error.runtimeType}');
-      return null;
-    } finally {
-      timing?.fact('seedms', '${started.elapsedMilliseconds}ms');
-      for (final Uri seed in seeds) {
-        files.memory.remove(seed);
-        files.declared.remove(seed);
-      }
-    }
-  }
-
-  /// The libraries of [from] a request invalidates under [depEditRule], of
-  /// the dependency libraries in [changed] (by import URI, with their older
-  /// outlines in [oldDeps] and the ones [outlines] load in [cache]) and the
-  /// sources in [changedFiles].
-  Future<Set<Uri>> _probeAffected(
-    _ModuleState from,
-    Map<Uri, Library> oldDeps,
-    Map<Uri, WorkerInputComponent> cache,
-    List<Uri> outlines,
-    Set<Uri> changed,
-    Set<Uri> copied,
-    Set<Uri> changedFiles,
-    FileSystem fileSystem,
-    Uri Function(Uri) fileOf,
-  ) async {
-    final affected = <Uri>{
-      for (final Library library in from.libraries)
-        if (_filesOf(
-          library,
-          fileOf,
-        ).any((Uri u) => changedFiles.contains(_collapseSlashes(u))))
-          library.importUri,
-    };
-    if (depEditRule == 'direct') {
-      for (final Library library in from.libraries) {
-        final named = _NamedLibraries()..collect(library);
-        if (named.libraries.any((l) => changed.contains(l.importUri)) ||
-            library.dependencies.any(
-              (d) => changed.contains(d.targetLibrary.importUri),
-            )) {
-          affected.add(library.importUri);
-        }
-      }
-      return affected;
-    }
-    if (depEditRule != 'used' && depEditRule != 'used-no-negative') {
-      throw ArgumentError('unknown --dep-edit-rule=$depEditRule');
-    }
-    final newDeps = <Uri, Library>{
-      for (final Uri dill in outlines)
-        for (final Library library in cache[dill]!.component.libraries)
-          library.importUri: library,
-    };
-    final changedDecls = <String>{};
-    final gone = <String>{}; // names of declarations that changed or went
-    final added = <String>{};
-    final renamed = <Uri>{}; // libraries whose exported names changed
-    final interfaces = InterfaceChanges();
-    for (final Uri uri in changed) {
-      final Library? before = oldDeps[uri];
-      final Library? after = newDeps[uri];
-      interfaces.compare(uri, before, after);
-      final Map<String, String> was = before == null
-          ? {}
-          : declarationTexts(before);
-      final Map<String, String> now = after == null
-          ? {}
-          : declarationTexts(after);
-      for (final String key in {...was.keys, ...now.keys}) {
-        if (was[key] == now[key]) continue;
-        changedDecls.add('$uri|$key');
-        final String name = key.substring(key.lastIndexOf(' ') + 1);
-        (was.containsKey(key) ? gone : added).add(name);
-        if (key.startsWith('extension ') && !key.startsWith('extension type')) {
-          for (final Library? library in [before, after]) {
-            for (final Extension extension
-                in library?.extensions ?? <Extension>[]) {
-              if ('extension ${extension.name}' != key) continue;
-              for (final ExtensionMemberDescriptor member
-                  in extension.memberDescriptors) {
-                (was.containsKey(key) ? gone : added).add(member.name.text);
-              }
-            }
-          }
-        }
-      }
-      final oldNames = <String>{
-        for (final ExportedName e
-            in before == null ? [] : exportedNames(before))
-          '${e.name} ${e.kind} ${e.declaring}',
-      };
-      final newNames = <String>{
-        for (final ExportedName e in after == null ? [] : exportedNames(after))
-          '${e.name} ${e.kind} ${e.declaring}',
-      };
-      for (final String entry in oldNames.difference(newNames)) {
-        gone.add(entry.split(' ').first);
-      }
-      for (final String entry in newNames.difference(oldNames)) {
-        added.add(entry.split(' ').first);
-      }
-      if (oldNames.length != newNames.length ||
-          !oldNames.containsAll(newNames)) {
-        renamed.add(uri);
-      }
-    }
-    if (interfaces.any) {
-      interfaces.follow([...newDeps.values, ...oldDeps.values]);
-      changedDecls.addAll(interfaces.reached);
-    }
-    final Set<String> names = depEditRule == 'used'
-        ? {...gone, ...added, ...interfaces.memberNames}
-        : gone;
-    _timing
-      ?..fact('seeddecls', changedDecls.length)
-      ..fact('seednames', '+${added.length}-${gone.length}');
-    // The names of a library reach another through an import, and through
-    // the exports of the libraries between them: only a library with an
-    // import or an export of one of [seen] can find a name that is new or
-    // gone, so only those are read for the names they look up.
-    final Set<Uri> seen = {...changed};
-    final exporters = <Uri, List<Uri>>{};
-    final importers = <Uri, List<Uri>>{};
-    for (final Library library in [
-      ...from.libraries,
-      ...newDeps.values,
-      ...oldDeps.values,
-    ]) {
-      for (final LibraryDependency dependency in library.dependencies) {
-        (importers[dependency.targetLibrary.importUri] ??= []).add(
-          library.importUri,
-        );
-        if (dependency.isExport) {
-          (exporters[dependency.targetLibrary.importUri] ??= []).add(
-            library.importUri,
-          );
-        }
-      }
-    }
-    final List<Uri> queue = [...seen];
-    while (queue.isNotEmpty) {
-      for (final Uri exporter in exporters[queue.removeLast()] ?? <Uri>[]) {
-        if (seen.add(exporter)) queue.add(exporter);
-      }
-    }
-    // A type reaches a library through the signatures of what it imports, so
-    // a changed interface can be met by any library that imports its library,
-    // again and again. A changed header (a supertype, a bound) or a member
-    // that is used without its name changes what a library infers from a type
-    // it never names: those libraries are all compiled again.
-    final Set<Uri> typeSeen = _importersOf(interfaces.libraries, importers);
-    final Set<Uri> wide = interfaces.implicitChanged
-        ? typeSeen
-        : _importersOf({
-            for (final String key in interfaces.headersReached)
-              Uri.parse(key.substring(0, key.indexOf('|'))),
-          }, importers);
-    _timing?.fact('seedtypes', '${typeSeen.length}/${wide.length}');
-    final refsWatch = Stopwatch();
-    final scanWatch = Stopwatch();
-    for (final Library library in from.libraries) {
-      if (affected.contains(library.importUri)) continue;
-      if (wide.contains(library.importUri) || _copiesFrom(library, copied)) {
-        affected.add(library.importUri);
-        continue;
-      }
-      // What a library exports of another's names changes with them.
-      if (library.dependencies.any(
-        (d) => d.isExport && renamed.contains(d.targetLibrary.importUri),
-      )) {
-        affected.add(library.importUri);
-        continue;
-      }
-      refsWatch.start();
-      final refs = _ReferencedDecls()..collect(library);
-      final bool refers = refs.keys.any(changedDecls.contains);
-      refsWatch.stop();
-      if (refers) {
-        affected.add(library.importUri);
-        continue;
-      }
-      if (!typeSeen.contains(library.importUri) &&
-          !library.dependencies.any(
-            (d) => seen.contains(d.targetLibrary.importUri),
-          )) {
-        continue;
-      }
-      scanWatch.start();
-      final sources = <Uri, Uint8List>{
-        for (final Uri file in _filesOf(library, fileOf))
-          file: await fileSystem.entityForUri(file).readAsBytes(),
-      };
-      final Set<String>? identifiers = identifiersOf(
-        _filesOf(library, fileOf),
-        (file) => sources[file],
-      );
-      scanWatch.stop();
-      if (identifiers == null || identifiers.any(names.contains)) {
-        affected.add(library.importUri);
-      }
-    }
-    _timing
-      ?..fact('seedrefs', '${refsWatch.elapsedMilliseconds}ms')
-      ..fact('seedscan', '${scanWatch.elapsedMilliseconds}ms');
-    return affected;
-  }
-
-  /// The mixin [declared] applies, if it does.
-  Class? _appliedMixin(Class declared) =>
-      declared.mixedInClass ??
-      (declared.isEliminatedMixin && declared.implementedTypes.isNotEmpty
-          ? declared.implementedTypes.last.classNode
-          : null);
-
-  /// Whether a class of [library] holds a copy of something a library of
-  /// [changed] declares, with its file offsets, whatever else changed: a mixin
-  /// applied in its chain of superclasses (the front end copies the mixin's
-  /// members into the application class), or a superclass of that chain that
-  /// declares a constructor with a default value (a forwarding constructor
-  /// or a super parameter copies it). Such a library names nothing that
-  /// changed, so only its kernel says so.
-  bool _copiesFrom(Library library, Set<Uri> changed) {
-    for (final Class declared in library.classes) {
-      for (Class? at = declared; at != null; at = at.superclass) {
-        final Class? mixin = _appliedMixin(at);
-        if (mixin != null &&
-            changed.contains(mixin.enclosingLibrary.importUri)) {
-          return true;
-        }
-        final Class? parent = at.superclass;
-        if (parent != null &&
-            changed.contains(parent.enclosingLibrary.importUri) &&
-            parent.constructors.any(
-              (Constructor constructor) =>
-                  declaresDefaultValue(constructor.function),
-            )) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /// [seeds] and every library that imports or exports one of them, again and
-  /// again, by the map [importers] of a library to those that do.
-  Set<Uri> _importersOf(Set<Uri> seeds, Map<Uri, List<Uri>> importers) {
-    final reached = {...seeds};
-    final List<Uri> queue = [...seeds];
-    while (queue.isNotEmpty) {
-      for (final Uri importer in importers[queue.removeLast()] ?? <Uri>[]) {
-        if (reached.add(importer)) queue.add(importer);
-      }
-    }
-    return reached;
-  }
-
-  /// [affected] and every library of [own] that imports or exports one of
-  /// them, again and again: what the front end compiles again.
-  Set<Uri> _importerClosure(Iterable<Library> own, Set<Uri> affected) {
-    final importers = <Uri, List<Uri>>{};
-    for (final Library library in own) {
-      for (final LibraryDependency dependency in library.dependencies) {
-        (importers[dependency.targetLibrary.importUri] ??= []).add(
-          library.importUri,
-        );
-      }
-    }
-    final closure = {...affected};
-    final List<Uri> queue = [...affected];
-    while (queue.isNotEmpty) {
-      for (final Uri importer in importers[queue.removeLast()] ?? <Uri>[]) {
-        if (closure.add(importer)) queue.add(importer);
-      }
-    }
-    return closure;
-  }
-
-  /// The digest of [library]'s outline by itself: its kernel without
-  /// offsets or sources.
-  String _outlineHash(Library library) {
-    final Component? component = library.parent as Component?;
-    if (component == null) return '';
-    final Uint8List bytes = _serializeGroup(component, [library], whole: false);
-    library.parent = component;
-    return _hex(sha256Of(bytes));
-  }
-
   /// [state], a kept module's, set up for the module's next request, whose
   /// platform, options and dependency outlines are the same (the module's
   /// key says so): as `initializeIncrementalCompiler` in the SDK's
@@ -4925,7 +4122,7 @@ class Compiler {
       keepAtNewKey: large
           ? null
           : () => _keptAtNewKey =
-                !depEditSeed && _modules[id]?.stateKey == r.stateKey ||
+                _modules[id]?.stateKey == r.stateKey ||
                 _isLarge(r, groupFromBytes),
       alone: large ? false : null,
     );
@@ -6133,8 +5330,7 @@ class Compiler {
       }) {
         Uint8List? text = component.uriToSource[file]?.source;
         if (text == null || text.isEmpty) {
-          // Left out, or taken over from the module's last kernels (a seed),
-          // which hold no text: its file has not changed since.
+          // Left out, which holds no text: its file has not changed since.
           final FileSystemEntity entity = fileSystem.entityForUri(file);
           if (!await entity.exists()) continue;
           text = await entity.readAsBytes();
@@ -6650,57 +5846,6 @@ class _NamedLibraries extends RecursiveVisitor {
   @override
   void defaultConstantReference(Constant constant) {
     if (_seen.add(constant)) constant.visitChildren(this);
-  }
-}
-
-/// Collects, by `<library import URI>|<declaration key>`, every top-level
-/// declaration the trees it visits refer to (see [declarationKey]), the
-/// classes of constants and their super classes included.
-class _ReferencedDecls extends RecursiveVisitor {
-  final Set<String> keys = {};
-  final Set<Constant> _seen = Set.identity();
-
-  void collect(Library library) => library.visitChildren(this);
-
-  void _add(TreeNode node, Library library) {
-    if (declarationKey(node) case final String key) {
-      keys.add('${library.importUri}|$key');
-    }
-  }
-
-  @override
-  void defaultMemberReference(Member node) => _add(node, node.enclosingLibrary);
-
-  @override
-  void visitClassReference(Class node) => _add(node, node.enclosingLibrary);
-
-  @override
-  void visitTypedefReference(Typedef node) => _add(node, node.enclosingLibrary);
-
-  @override
-  void visitExtensionReference(Extension node) =>
-      _add(node, node.enclosingLibrary);
-
-  @override
-  void visitExtensionTypeDeclarationReference(ExtensionTypeDeclaration node) =>
-      _add(node, node.enclosingLibrary);
-
-  @override
-  void defaultConstantReference(Constant constant) {
-    if (!_seen.add(constant)) return;
-    if (constant is InstanceConstant) {
-      for (Class? c = constant.classNode; c != null; c = c.superclass) {
-        _add(c, c.enclosingLibrary);
-        if (c.mixedInClass case final Class mixin) {
-          _add(mixin, mixin.enclosingLibrary);
-        }
-        if (c.isEliminatedMixin && c.implementedTypes.isNotEmpty) {
-          final Class mixin = c.implementedTypes.last.classNode;
-          _add(mixin, mixin.enclosingLibrary);
-        }
-      }
-    }
-    constant.visitChildren(this);
   }
 }
 
@@ -7500,26 +6645,21 @@ Future<void> main(List<String> argv) async {
   int groupBytes = Compiler.defaultGroupKb << 10;
   int freeOldStateFromBytes = Compiler.defaultFreeOldStateFromMb << 20;
   var persistent = false;
-  var depEditSeed = false;
-  var verifyDepEdit = false;
-  var depEditRule = 'used';
-  var depEditClosurePercent = 50;
   final rest = <String>[];
   final args = argv.toList();
   final bool timing = takeWorkerTiming(args);
   for (final String arg in args) {
     if (arg == '--persistent_worker') {
       persistent = true;
-    } else if (arg == '--dep-edit-seed') {
-      depEditSeed = true;
-    } else if (arg == '--verify-dep-edit') {
-      verifyDepEdit = true;
-    } else if (arg.startsWith('--dep-edit-closure-percent=')) {
-      depEditClosurePercent = int.parse(
-        arg.substring('--dep-edit-closure-percent='.length),
+    } else if (arg == '--dep-edit-seed' ||
+        arg == '--verify-dep-edit' ||
+        arg.startsWith('--dep-edit-closure-percent=') ||
+        arg.startsWith('--dep-edit-rule=')) {
+      stderr.writeln(
+        '$_tool: $arg was removed (the dependency-edit seed experiment is '
+        'gone; remove it from --worker_extra_flag).',
       );
-    } else if (arg.startsWith('--dep-edit-rule=')) {
-      depEditRule = arg.substring('--dep-edit-rule='.length);
+      exit(2);
     } else if (arg.startsWith('--max-rss-mb=')) {
       maxRssMb = _megabytes(arg);
     } else if (arg.startsWith('--evict-others-above-mb=')) {
@@ -7595,10 +6735,6 @@ Future<void> main(List<String> argv) async {
     evictOthersAboveMb: evictOthersAboveMb,
     keptRssCapMb: keptRssCapMb,
     timing: timing,
-    depEditSeed: depEditSeed,
-    verifyDepEdit: verifyDepEdit,
-    depEditRule: depEditRule,
-    depEditClosurePercent: depEditClosurePercent,
     keepModuleMinSources: keepModuleMinSources,
     keepEditedMinSources: keepEditedMinSources,
     keepLargeFromFirst: keepLargeFromFirst,
@@ -7756,21 +6892,9 @@ class _ModuleState {
     this.uses,
     this.env, {
     this.stateKey = '',
-    this.ownKey = '',
     this.leftOut = const {},
     this.stripped = const {},
-    this.seeded = false,
-    this.inputs = const {},
   });
-
-  /// The digest of each dependency outline the compile read, by its URI: a
-  /// seed looks at the outlines whose digest changed, and no others.
-  final Map<Uri, List<int>> inputs;
-
-  /// Whether the state was made from a seed (see [Compiler._seedModule]): the
-  /// libraries it holds from kernels are entry points by their library, not
-  /// by each source.
-  final bool seeded;
 
   /// What the module's compile depends on but its own sources, and which they
   /// are.
@@ -7778,10 +6902,6 @@ class _ModuleState {
 
   /// The [Request.stateKey] of the module's compiles.
   final String stateKey;
-
-  /// [key] without the dependency outlines, with the list of sources (see
-  /// [_ownKey]).
-  final String ownKey;
 
   /// The URI of each of the module's sources.
   final Set<Uri> uris;
@@ -7809,12 +6929,9 @@ class _ModuleState {
   /// Whether the state can compile the module of the sources [uris], in the
   /// files [digests] names. It can with a source more, which is one that
   /// changed. It cannot with one less: the front end still has the library, and
-  /// whoever imports it compiles. Nor, if [seeded], with another list, as its
-  /// entry points are the libraries it had.
+  /// whoever imports it compiles.
   bool continuesWith(Set<Uri> uris, Map<String, String> digests) =>
-      uris.containsAll(this.uris) &&
-      sources.keys.every(digests.containsKey) &&
-      (!seeded || uris.length == this.uris.length);
+      uris.containsAll(this.uris) && sources.keys.every(digests.containsKey);
 
   /// The metadata the last compile wrote its libraries with (see
   /// [_carryMetadata]).
@@ -7964,36 +7081,6 @@ String _moduleKey(
   }
   add('indexes');
   indexes.forEach(add);
-  add('packages');
-  add(_hex(packagesDigest));
-  return _hex(sha256Of(utf8.encode('$text')));
-}
-
-/// The key of a kept module without what its dependencies are: the arguments,
-/// the sources and their files, the state key, the platform and the package
-/// config. The same [_moduleKey] and this one mean that only the dependency
-/// outlines (and the indexes that name them) changed.
-String _ownKey(Request r, List<int> platformDigest, List<int> packagesDigest) {
-  final text = StringBuffer();
-  void add(Object value) => text
-    ..write(value)
-    ..write('\u0000');
-  for (var i = 0; i < r.arguments.length; i++) {
-    if (r.arguments[i] == '--drop-written-for-test') continue;
-    if (r.arguments[i] == '--rss-mb-for-test') {
-      i++;
-      continue;
-    }
-    add(_posix(r.arguments[i]));
-  }
-  add('sources');
-  r.sources.forEach(add);
-  add('files');
-  r.inputSources.map(_posix).forEach(add);
-  add('state');
-  add(r.stateKey);
-  add('platform');
-  add(_hex(platformDigest));
   add('packages');
   add(_hex(packagesDigest));
   return _hex(sha256Of(utf8.encode('$text')));

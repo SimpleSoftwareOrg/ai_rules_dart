@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:analyzer/file_system/file_system.dart' as fs;
 import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
@@ -31,12 +30,11 @@ Uint8List _digest(String path) =>
 
 /// A worker: what it keeps, and the summaries it reads.
 final class _Worker {
-  _Worker({required bool fine, required int summaryBytes})
+  _Worker({required int summaryBytes})
     : cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
         storeMinInputs: 0,
-        fineDependencies: fine,
       ),
       summaries = SummaryByteCache(maxCacheBytes: summaryBytes);
 
@@ -236,7 +234,7 @@ void main() {
     ('lint', _lint),
     ('summary', _summary),
   ]) {
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       for (final (String what, String seen, String late, String file) in [
         ('breaks what uses it', _int, _string, 'dep.sum'),
         ('hides an error', _string, _int, 'dep.sum'),
@@ -256,7 +254,7 @@ void main() {
           // no room for them; for the first request, and for a later one.
           for (final int summaryBytes in [0, 16 << 20]) {
             for (final opening in [true, false]) {
-              final worker = _Worker(fine: fine, summaryBytes: summaryBytes);
+              final worker = _Worker(summaryBytes: summaryBytes);
               if (!opening) {
                 await write(_otherInt);
                 await worker.ask(request(dep.path, ''));
@@ -379,73 +377,6 @@ void main() {
         await sink.close();
       }, timeout: longTest);
     }
-  }
-
-  for (final gone in [false, true]) {
-    test(
-      'lint with fine dependencies: a summary ${gone ? 'removed' : 'written '
-                'again'} before any read of it',
-      () async {
-        final dep = Directory(p.join(tmp.path, 'dep'));
-        final sum = File(p.join(dep.path, 'dep.sum'));
-        await summarizeLibraries(dep, {'d.dart': _string});
-        final Uint8List wrong = sum.readAsBytesSync();
-        await summarizeLibraries(dep, {'d.dart': _otherInt});
-        final Uint8List earlier = sum.readAsBytesSync();
-        await summarizeLibraries(dep, {'d.dart': _int});
-        final Uint8List right = sum.readAsBytesSync();
-        for (final opening in [true, false]) {
-          for (var turn = 1; ; turn++) {
-            final worker = _Worker(fine: true, summaryBytes: 0);
-            if (!opening) {
-              sum.writeAsBytesSync(earlier);
-              await worker.ask(_lint(dep.path, ''));
-              sum.writeAsBytesSync(right);
-            }
-            final _Request asked = _lint(dep.path, '');
-            _reads = 0;
-            _rewrite = (
-              path: sum.path,
-              turn: turn,
-              change: () =>
-                  gone ? sum.deleteSync() : sum.writeAsBytesSync(wrong),
-            );
-            _Answer? during;
-            try {
-              during = await worker.ask(asked);
-            } on fs.PathNotFoundException {
-              // As a new worker does, for the summary stays away.
-              expect(gone, isTrue);
-            }
-            _rewrite = null;
-            final bool turned = _reads >= turn;
-            expect(during == null, gone && turned, reason: 'read $turn');
-            if (turned && !gone) {
-              expect(
-                during?.timing,
-                contains('late=summary'),
-                reason: 'read $turn',
-              );
-            }
-            sum.writeAsBytesSync(right);
-            for (final b in ['', 'int b = 1;\n']) {
-              final _Request next = _lint(dep.path, b);
-              final _Answer kept = await worker.ask(next);
-              final _Answer fresh = await _ask(next);
-              expect(kept.printed, fresh.printed, reason: 'read $turn, "$b"');
-              expect(kept.code, fresh.code, reason: 'read $turn, "$b"');
-            }
-            await worker.cache.clear();
-            if (!turned) {
-              expect(turn, greaterThan(2));
-              break;
-            }
-            expect(turn, lessThan(50));
-          }
-        }
-      },
-      timeout: longTest,
-    );
   }
 
   group('SummaryByteCache', () {

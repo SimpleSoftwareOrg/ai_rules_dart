@@ -80,7 +80,7 @@ alternate. `off` is `--analysis-cache-mb=0` on every analyzer pool: no store, no
 The Xeon is about five times slower than the M6 per request: the `api_models` edit's relink is 24.8 s in the worker
 (11.3 s loading, 12.6 s resolving) against 4.9 s (2.4 s, 2.3 s). That flow is the one the default mode cannot cut: a
 dependency's summary is in the store's salt, so every entry of the 18,182 libraries that reach it misses (36,364
-misses). [Fine-grained dependencies](#fine-grained-dependencies) take it from the salt; on the M6 that edit is 4.3 s
+misses). Fine-grained dependencies (since removed) took it from the salt; on the M6 that edit was 4.3 s
 with them, against 6.0 s by default. The peak resident memory the bench recorded was 3.7-5.4 GB in both arms.
 
 Run 48906079343 (commit 6f8758f2) put the default against `--analysis-fine-dependencies`, three runs each:
@@ -123,8 +123,7 @@ this; the answer in the worker 5.0-5.5 s (manifests 2.7-3.0 s, load 1.6-1.9 s, a
 API edit 0.95 s against 0.73 s, a body edit 0.73 s against 0.71 s.
 
 Those runs built every bundle manifest, linked every cycle of `api_models` and loaded every library of `core_big`
-again. [Asking only what an edit reaches](#asking-only-what-an-edit-reaches) says what replaced that; the Xeon has not
-measured it yet.
+again. What replaced that has since been removed with the experiment.
 
 A leaf API edit is 0.1-0.2 s slower with fine-grained dependencies (0.95 s against 0.73 s on the Xeon): loading the
 edited library's two dependents is 110-140 ms against 14-29 ms (35-47 ms on the Mac), the analyzer building the
@@ -204,199 +203,6 @@ library's bundle is written and hashed again (0.28 s to 0.02 s). A session is ma
 they came and its working directory, not on a digest of the rewritten and parsed arguments (0.15 s to 0.06 s). A leaf
 API edit in `core_big` went from 1.9 s to 0.4 s in the worker (2.4 s to 0.89 s for the build), most of it the
 analyzer linking (0.17 s); an API edit to the file 18,000 files depend on still relinks them all (2.0 s).
-
-### Fine-grained dependencies
-
-With fine-grained dependencies (`withFineDependencies`), a library whose files did not change keeps its diagnostics,
-and a cycle its link, while the declarations it uses did not change, not only while its dependencies' API signature
-did not. In analyzer 14.5 they crash with summaries: `LibraryManifestBuilder` takes the `LibraryFileKind`s of a cycle
-being linked, so only libraries linked from source get a manifest, and a library read from a bundle (the SDK's
-`dart:core` included) keeps none, which the requirement checks read with `manifest!`. The worker builds them itself:
-when an analyze session opens it loads every library of the SDK summary and the dependency summaries and builds their
-manifests as one cycle (a builder subclass that supplies the elements; 9,266 libraries in 0.65 s), and each request
-checks they are still there, since a library context the driver makes anew has none. Its entries are salted apart.
-
-`--analysis-fine-dependencies` (analyze requests only), `core_big`, same machine, back to back:
-
-| Edit, lint `core_big`                  | Default   | Fine-grained  |
-| -------------------------------------- | --------- | ------------- |
-| Open the session (cold)                | 16.2 s    | 27.0 s        |
-| The same, class hierarchy by library   | 8.5 s     | 10.2 s        |
-| Body edit                              | 0.71 s    | 0.63 s        |
-| Add a function to the file 18,000 use  | 5.3-5.4 s | **1.2-1.4 s** |
-| Change its return type (18,000 errors) | 6.5 s     | 5.1 s         |
-| Rename it (18,000 errors)              | 5.3 s     | 5.0 s         |
-| Undo either                            | 1.2-1.9 s | 1.4-1.5 s     |
-| API edit in a leaf file                | 0.25 s    | 0.27 s        |
-| Add a method to `api_models` (Xeon's)  | 6.0 s     | **4.3 s**     |
-
-`--verify-analysis-cache` (the uncached run without fine-grained dependencies) came back the same at 61k for all of
-these and for an added declaration that makes another library's import ambiguous. The cold open was the
-analyzer linking 20,000 libraries while building their manifests and recording requirements, 27 s. A CPU profile of
-it (the request run in-process under the JIT, `vm_service` CPU samples) put 6.9 s of the 7.9 s of `buildOutlines` in
-`ClassHierarchy.removeOfLibraries`: the linker forgets a library's class hierarchies after linking each cycle
-(`LibraryBuilder.setDefaultSupertypes`), and `ClassHierarchy` does it with a `removeWhere` over every class it holds.
-Building a cycle's manifest computes the hierarchy of every class it declares, so with fine-grained dependencies the
-map holds every class linked so far and linking is quadratic. Drivers now get a `ClassHierarchy` kept by library (one
-per library holds its classes and asks the index for its supertypes'), which takes the cold open from 17.3 s to
-10.2 s in the worker, against 8.5 s for the default. Against the analyzer's own hierarchy the 61k findings with the
-hub broken (18,180 lines) are the same in both modes, and so is the `api_models` summary, byte for byte.
-
-Up to 1.10.0 `consumer_big_module.bazelrc` turned fine-grained dependencies on for `DartAnalyzeBig`. From 1.11.0 on the
-flag above does nothing, as a warm worker could report outdated findings (#1718); the behaviour is behind
-`--experimental-analysis-fine-dependencies`, for tests and measurements. Measured with it, same
-machine, the default against fine-grained: a body edit 0.30 s and 0.30 s; adding a function to the file 18,000 use
-4.7-5.0 s and **1.3-1.6 s**; a method added to `api_models` 6.2 s and **4.1 s**; the hub's return type changed
-(18,000 errors) 4.1 s and 4.9 s; the first lint after `bazel shutdown` with `--analysis-cache-dir` 9.5 s and 15.1 s
-(it reads twice the entries, 452 MB against 228 MB on disk); the analyze worker's resident memory after the same
-edits 1,144 MB and 1,140 MB. The tool's own default stays off: a package that is analyzed once and not edited pays
-the slower open and gets nothing back. The flag stays experimental. It can help one package of 1,024 files or more
-with a large import cycle, and takes effect only where the worker keeps a session: a smaller package built the
-manifests of the SDK and of all its dependencies again in every lint, which made a clean lint of many small packages
-about eleven times as expensive.
-
-A new worker reuses an earlier one's entries through the disk tier only if two things hold. The analyzer's keys for
-fine-grained dependencies name file paths (`LibraryCycle.manifestSignature`, the diagnostics key), where the
-default's name URIs, and sessions laid projects out under `rules_dart_analyze.<pid>.<n>`: a new worker found none of
-them (55 s after `bazel shutdown`, the disk queue drained first, against 27 s with an empty store). A project's
-session directory is now `rules_dart_analyze/<hash of workspace and project>.<slot>`, the first slot whose lock file
-the worker can lock (the lock goes with the process; this also ends the directories killed workers left behind,
-495 of them on the bench machine). And the bundle manifests' IDs must match the requirements the entries recorded:
-they are kept in the store and given back to the builder as input manifests, which keeps the IDs of unchanged
-declarations. With both, the first lint after `bazel shutdown` is 14.4 s (96,362 hits, 3 misses) against 9.5 s for
-the default, and a hub API edit after it 1.6 s; verified the same.
-
-A dependency's API edit used to cost fine-grained dependencies the most (15.6 s against 6.0 s): the store's salt
-names the digest of every summary, so a changed summary left every entry behind, and the new context built every
-manifest and requirement again. The entries the analyzer checks against manifests before use (a cycle's link, a
-library's diagnostics, the digest of either, and the kept bundle manifests) now take a salt that names the summaries
-but not their digests. The bundle manifests built for the new summaries keep the IDs of the declarations that did not
-change, so the entries whose requirements the edit did not touch are used, and the others fail their requirements and
-are made again. A file's resolved unit (`.resolved`), which the analyzer reads when a library's diagnostics fail
-their requirements, is keyed by API signatures that do not cover summaries, and keeps the full salt. At 61k a method
-added to `api_models` relinks with no misses (4.3 s; 3.1 s in the worker, 1.2 s of it opening the new context), and a
-changed return type `core_big` calls re-analyzes the one library that calls it (`misses=1`, two errors); verified the
-same, and so are their reverts.
-
-A relink also read every one of the project's 20,000 files again: the analyzer's default content cache keeps nothing,
-and the new context has a new one. A session now keeps one content cache for its contexts, and a relink drops from it
-only the staged files of the inputs whose digests changed (the analyzer drops a file it is told changed itself). A
-CPU profile of the relink put 0.3 s in reading and hashing them. Measured A/B at 61k, three edit-and-revert cycles of
-the `api_models` method each: the relink in the worker 2.92-3.06 s to **2.49-2.55 s** (load 1.45-1.55 s to 1.02-1.11
-s), wall 4.1 s to **3.4-3.7 s**. The sources stay in memory, 11 MB for `core_big`. A relink also keeps the
-session's resource provider, whose bounds the same arguments give: built anew, the allowed paths of 20,000 files took
-0.13 s (relink 2.33-2.48 s; wall 3.3-3.7 s). Giving the new context the old one's bundle manifests in place of the
-stored ones saved nothing: they are read as lazily as the store's.
-
-A new context also builds its file states, parsed units and library cycles again, none of which a summary changes.
-A kept driver that drops only its library context answered in 1.5 s against the relink's 2.4 s (load 0.4 s against
-1.0-1.1 s). The driver keeps its summary store private, but the element factory of a new library context takes a
-bundle's library readers by URI, and none is read before the first request. A session now swaps instead of relinking
-when only `--summary` bundles and staged Dart files changed and each bundle has the library and part URIs the session
-opened with: the store takes the new salt, the driver a new library context, and the new bundles replace the old
-there; every library is loaded and checked again. A bundle that gained or lost a library or part, the SDK summary or
-any other input still opens a new context. A library context the driver would make by itself (after an exception in
-the analyzer) reads the bundles it was opened with, so a request that finds one at its end writes nothing, drops the
-session and is answered by a new one. At 61k the `api_models` method edit: **1.45-1.55 s** in the worker (no misses),
-wall **2.3-2.7 s**, against 2.3-2.5 s and 3.3-3.7 s relinking; the same as an uncached run in verify mode.
-
-The SDK summary does not change in a swap (it opens a new context), and its libraries refer only to each other, so
-their manifests are kept from the library context before, set on the new context's SDK library elements, and the
-other bundles' are built against them: the swap's manifests 0.89-0.95 s to 0.66-0.77 s, the answer **1.24-1.41 s**,
-wall **2.1-2.6 s**; verified the same. A swap that throws part way drops the session and opens a new one. What is
-left is the manifests of `api_models`' 9,166 libraries, the project's 18,000 libraries loaded with their requirements
-checked (0.4 s), and the summary relinking `api_models` (0.7-1.0 s).
-
-### Asking only what an edit reaches
-
-After the swap, a dependency's API edit still did work for every library three times. Each now does it for those the
-edit reaches.
-
-**Bundle manifests** (`bundle_manifests.dart`). The summary action writes a digest of each library it summarized
-(`.summary.digest`), and the analyze action now takes those files. After a swap the worker builds the manifests of the
-libraries whose digest changed, then goes on from each whose hash is another: to the libraries with a class whose
-supertype is declared there, and to those that name a declaration whose ID is gone (found in the manifest's ID and
-string tables). It builds all of them, as before, when the ID of a type itself is gone (its supertypes, type parameters
-or modifiers changed), when a library declares a name twice, when a digest is unknown, or when the edit reaches more
-than half. Random edits compare the result with building all.
-
-**Loading and checking the project** (`library_requirements.dart`). The analyzer stores with each linked cycle and each
-library's diagnostics the manifest hash of every library they used, and takes them again while those hashes hold. The
-session keeps the sets of libraries, so after an edit it looks only at the cycles and diagnostics that used a library
-whose hash changed. It reads their stored requirements and checks those of the changed libraries, as the analyzer
-does, without loading them: the rest held before. It loads the cycles whose requirements fail, goes on from the
-libraries whose own hash changed by that, and asks for the diagnostics whose requirements fail. The others are the
-findings it printed before. Diagnostics that used something requirements do not record are asked for each time. A
-digest is kept only if it holds when the diagnostics are asked for: the analyzer may
-answer from a file's `.resolved` entry and leave the digest of another state behind.
-
-**Links of the summary** (`--analysis-fine-dependencies` for `DartAnalyzerSummaryBig`). A summary session links again
-only the cycles whose requirements do not hold, and writes the digest of a library whose link it kept as it was. The
-unused-inputs list must name no summary that shaped the output, and a link read back does not load what it was made
-from. So a session reads back only links it made itself, kept apart from the shared store, and counts as used every
-summary any of its links loaded.
-
-`core_big`, M6, the config of `consumer_big_module.bazelrc`, the build before this and after, back to back, medians
-of 3:
-
-| Edit, lint `core_big`                           | Before | After       |
-| ----------------------------------------------- | ------ | ----------- |
-| Add a method to `api_models`                    | 2.45 s | **1.08 s**  |
-| Change a field's type in it                     | 2.50 s | **1.09 s**  |
-| Undo that                                       | 2.48 s | **1.14 s**  |
-| Add a function to the file 18,000 use           | 1.41 s | **0.93 s**  |
-| API edit in a leaf file                         | 0.21 s | 0.22 s      |
-| Body edit                                       | 0.23 s | 0.18 s      |
-| `api_models` and the hub's type (18,000 errors) | 6.6 s  | 6.0 s       |
-| New workers (the whole build)                   | 16.4 s | 18.1-19.6 s |
-
-The analyze worker answers the `api_models` edit in 0.2 s, from 1.3 s: 1 manifest built of 9,266 and no library of
-`core_big` loaded. The summary worker takes 0.76 s, from 1.0 s, with 1 cycle of 9,166 linked. New workers are slower
-for the summary worker's requirements (3.7-4.5 s against 2.9 s), which holds 560-610 MB, from 450-470 MB; the analyze
-worker is as it was. `--verify-analysis-cache` in both workers came back the same for all 18 edits tried, those of
-both packages at once among them.
-
-What is left of it:
-
-- The summary worker, 0.76 s: reading every library of `api_models` back (0.6 s with writing them). The bundle has one
-  table of strings and references for all its libraries, so it cannot be put together from kept parts and stay the
-  bytes an uncached run writes.
-- Bazel itself and the staging of the two actions, about 0.1 s.
-
-And of the others:
-
-- An edit of the hub reads and checks the requirements of its 18,000 users (0.5 s; loading them first took 1.2 s), and
-  the analyzer forgets what it had of them (0.2 s). The hash is the whole library's, so it cannot tell more.
-- An edit that breaks them resolves all 18,000 again (5 s): they are other findings.
-
-Random edits of a dependency's and a project's libraries, compared with an uncached run after each, also found an
-older error, with fine-grained dependencies and without: a library that includes a file that is no part of it kept
-the message for what that file was before it changed from another library's part to a library, or back. No key of the
-analyzer tells the two apart; the store's now does.
-
-### Breaking edits undone
-
-The analyzer keys a linked cycle and a library's diagnostics by the files they are of, not by what those use. So an
-edit that breaks the hub's users replaces their findings, and undoing it did not bring them back: it gave the hub's
-declarations new IDs, the findings came from the entries kept by content, which carry no requirements, and the next
-dependency edit resolved all 18,000 again. The session now keeps the last three entries each key had, in memory and
-within the store's budget. When the analyzer asks for one whose digest does not hold, it is given an older one whose
-requirements do, which it then checks like any other. A link is exchanged only for the cycle the session is loading:
-a part without a library the analyzer loads twice, and the second time it must find the link it just made.
-
-`core_big`, M6, `main` before this and after, one run each in this order:
-
-| Edit                                         | Before | After      |
-| -------------------------------------------- | ------ | ---------- |
-| Change the hub's return type                 | 5.14 s | 5.30 s     |
-| Rename it instead                            | 5.19 s | 5.45 s     |
-| Undo both                                    | 1.44 s | 1.49 s     |
-| Add a method to `api_models`                 | 5.12 s | **1.04 s** |
-| Change the return type and `api_models`      | 6.14 s | **2.38 s** |
-| Undo both, then add a method to `api_models` | 5.20 s | **1.09 s** |
-
-With one entry kept instead of three, two breaking edits in a row lose the good one, and the first edit of
-`api_models` takes 5.4 s again.
 
 ### Summary replay
 
@@ -481,7 +287,7 @@ Decides: how much of a `core_big` edit is summary vs analysis vs format, and how
    threshold, as `DartKernelBig` does, so the same process sees every request for `core_big` (F6).
 4. A `--verify-analysis-cache` flag that analyzes each request both ways and fails on any difference in findings or
    summary bytes, and a randomized edit-series test. Default-on only after a clean verify run at 61k: the
-   `--dep-edit-seed` lesson (27 wrong groups found only at 61k) applies here.
+   `--dep-edit-seed` lesson (since removed; 27 wrong groups found only at 61k) applies here.
 
 Expected: a body edit in `core_big` re-parses and re-resolves the edited file; every other file's linked bundle and
 diagnostics come from the store. The summary action likewise re-links only cycles whose API signature moved (none for

@@ -22,29 +22,26 @@ void main() {
 
   // What the check of a class finds of its supertypes, which it does not ask
   // for by name: where they are, and how they get to it.
-  for (final fine in [false, true]) {
+  for (final fine in [false]) {
     for (final (bool fromDep, _Below below) in [
       for (final fromDep in [false, true])
         for (final _Below below in _Below.values) (fromDep, below),
     ]) {
       test(
         'finds what an edit of a supertype means for the classes below it '
-        '(fine-grained dependencies: $fine, in a dependency: $fromDep, '
-        '${below.name})',
+        '(in a dependency: $fromDep, ${below.name})',
         timeout: longTest,
         () async {
           final cache = AnalysisCache(
             maxBytes: 256 << 20,
             sessionMinFiles: 1,
             storeMinInputs: 0,
-            fineDependencies: fine,
           );
           addTearDown(cache.clear);
           final goingCache = AnalysisCache(
             maxBytes: 256 << 20,
             sessionMinFiles: 1,
             storeMinInputs: 0,
-            fineDependencies: fine,
           );
           addTearDown(goingCache.clear);
           addTearDown(() => letGoForTesting = null);
