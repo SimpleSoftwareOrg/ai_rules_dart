@@ -229,11 +229,12 @@
   "moduleExtensions": {
     "//:red.bzl%red": {
       "general": {
-        "bzlTransitiveDigest": "1h1KDwZE/C5xvowJFjc/ISSStDcV4uhnLBNTX8avV0E=",
+        "bzlTransitiveDigest": "u3hynZX0mwGWvZyFkhfZOkLBNGOPBPBh37Qy8plh44E=",
         "usagesDigest": "Xftq0veSVV36IpjRFZmNEQPN1bcMC+PAkJIF6/K3jyw=",
         "recordedInputs": [
           "REPO_MAPPING:,rules_dart ai_rules_dart+",
-          "REPO_MAPPING:ai_rules_dart+,dart_pub_scanner ai_rules_dart++dart+dart_pub_scanner"
+          "REPO_MAPPING:ai_rules_dart+,dart_pub_scanner ai_rules_dart++dart+dart_pub_scanner",
+          "REPO_MAPPING:ai_rules_dart+,dart_yaml2json ai_rules_dart++dart+dart_yaml2json"
         ],
         "generatedRepoSpecs": {
           "bad_package": {

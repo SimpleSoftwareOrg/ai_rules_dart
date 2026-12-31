@@ -229,15 +229,27 @@
   "moduleExtensions": {
     "//:red.bzl%red": {
       "general": {
-        "bzlTransitiveDigest": "9jzyjXbp/giZaEVYyO/2MDCYHmXPJjOoXiPFUhlmd1Q=",
+        "bzlTransitiveDigest": "1koFdOFiqToe3smDvwe2N2S5UhtpxR8zse9bJ2k8abk=",
         "usagesDigest": "Ep/+EX6v19fdPj7qFhBbV4/VR6FMewlellf3qhUeXCI=",
         "recordedInputs": [
           "REPO_MAPPING:,rules_dart ai_rules_dart+",
-          "REPO_MAPPING:ai_rules_dart+,dart_pub_scanner ai_rules_dart++dart+dart_pub_scanner"
+          "REPO_MAPPING:ai_rules_dart+,bazel_skylib bazel_skylib+",
+          "REPO_MAPPING:ai_rules_dart+,dart_pub_scanner ai_rules_dart++dart+dart_pub_scanner",
+          "REPO_MAPPING:ai_rules_dart+,rules_cc rules_cc+",
+          "REPO_MAPPING:ai_rules_dart+,rules_dart_tools ai_rules_dart++dart+rules_dart_tools",
+          "REPO_MAPPING:bazel_features+,bazel_features_globals bazel_features++version_extension+bazel_features_globals",
+          "REPO_MAPPING:bazel_features+,bazel_features_version bazel_features++version_extension+bazel_features_version",
+          "REPO_MAPPING:rules_cc+,bazel_features bazel_features+",
+          "REPO_MAPPING:rules_cc+,bazel_skylib bazel_skylib+",
+          "REPO_MAPPING:rules_cc+,bazel_tools bazel_tools",
+          "REPO_MAPPING:rules_cc+,cc_compatibility_proxy rules_cc++compatibility_proxy+cc_compatibility_proxy",
+          "REPO_MAPPING:rules_cc+,platforms platforms",
+          "REPO_MAPPING:rules_cc+,rules_cc rules_cc+",
+          "REPO_MAPPING:rules_cc++compatibility_proxy+cc_compatibility_proxy,rules_cc rules_cc+"
         ],
         "generatedRepoSpecs": {
           "bad_scc": {
-            "repoRuleId": "@@ai_rules_dart+//dart/pub:pub_lock_scc.bzl%pub_lock_scc_package",
+            "repoRuleId": "@@ai_rules_dart+//dart/pub/internal:pub_lock_scc.bzl%pub_lock_scc_package",
             "attributes": {
               "repo_name": "bad_scc",
               "members_json": "[{\"source\": \"hosted\", \"name\": \"collection\", \"version\": \"1.18.0\", \"sha256\": \"\", \"url\": \"https://pub.dev/api/archives/collection-1.18.0.tar.gz\", \"code_assets\": []}]"
