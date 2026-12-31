@@ -14,6 +14,7 @@ import 'macho_fat.dart' show parsePackedVersion, parsePlatform;
 import 'macho_parse.dart'
     show
         LoadCommand,
+        Segment64Spec,
         buildLcBuildVersion,
         buildLcDysymtab,
         buildLcIdDylib,
@@ -227,8 +228,9 @@ List<LoadCommand> _stubCommands({
   required int fileType,
   required int pageSize,
 }) {
-  // LC_SEGMENT_64 (__TEXT) - 72 bytes (0 sections).
-  final LoadCommand textSeg = buildLcSegment64((
+  // LC_SEGMENT_64 (__TEXT) with an empty __text, as every linker writes it: signing
+  // tools take the room for their load command from the first section's offset.
+  final LoadCommand textSeg = _withEmptyText(pageSize, (
     segname: '__TEXT',
     vmaddr: 0,
     vmsize: pageSize,
@@ -236,7 +238,7 @@ List<LoadCommand> _stubCommands({
     filesize: pageSize,
     maxprot: 5, // VM_PROT_READ | VM_PROT_EXECUTE
     initprot: 5, // VM_PROT_READ | VM_PROT_EXECUTE
-    nsects: 0,
+    nsects: 1,
     flags: 0,
   ));
 
@@ -283,6 +285,24 @@ List<LoadCommand> _stubCommands({
         buildLcRpath('@executable_path/../Frameworks'),
     ],
   ];
+}
+
+/// The `__TEXT` segment [spec] followed by a `__text` section of no bytes at its [end].
+LoadCommand _withEmptyText(int end, Segment64Spec spec) {
+  const segmentSize = 72;
+  const sectionSize = 80;
+  const pureInstructions = 0x80000400;
+  final buf = Uint8List(segmentSize + sectionSize)
+    ..setAll(0, buildLcSegment64(spec).bytes)
+    ..setAll(segmentSize, '__text'.codeUnits)
+    ..setAll(segmentSize + 16, '__TEXT'.codeUnits);
+  ByteData.sublistView(buf)
+    ..setUint32(4, buf.length, Endian.little)
+    ..setUint64(segmentSize + 32, end, Endian.little)
+    ..setUint32(segmentSize + 48, end, Endian.little)
+    ..setUint32(segmentSize + 52, 2, Endian.little)
+    ..setUint32(segmentSize + 64, pureInstructions, Endian.little);
+  return LoadCommand(lcSegment64, buf);
 }
 
 /// The Mach-O header fields written over a synthesized stub binary. Grouped

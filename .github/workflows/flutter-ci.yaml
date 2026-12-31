@@ -991,6 +991,11 @@ jobs:
         uses: ./rules_flutter/.github/actions/disk-report
         with:
           label: after e2e/ffi_example
+      - name: With Linux and Mac machines in one build, each SDK's programs run on its own machine (e2e/ios_pods)
+        timeout-minutes: 15
+        if: matrix.leg == 'apple'
+        working-directory: rules_flutter/e2e/ios_pods
+        run: ./check_machines.sh --config=linux_and_mac -c dbg //:app
       # The Apple model on Linux (docs/ios-pods-from-model.md): nothing Apple builds here, but the
       # whole graph of e2e/ios_pods analyses with a macOS execution platform and a declared Xcode,
       # the debug apps and the device apps in release and profile, on both Flutter lines; the
@@ -1004,6 +1009,9 @@ jobs:
         run: >
           .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_pods --bazel=bazel
           "--command=the app and every pod analyse on Linux"
+          "--command=the app analyses with Linux and a Mac as execution platforms"
+          "--command=the device app analyses with Linux and a Mac as execution platforms, in release"
+          "--command=the apps without storyboards analyse on Linux"
           "--command=the device apps analyse on Linux, in release"
           "--command=the device apps analyse on Linux, in profile"
           "--command=the app's Dart program compiles on Linux, in release"

@@ -1246,6 +1246,15 @@ jobs:
             stage "C4 FAILED $(cat "$out/app_static.verdict")"
             exit 1
           fi
+      - name: C5 the apps without storyboards, which the container of dev/ios_container builds too (e2e/ios_pods)
+        if: contains(matrix.named, ' ios_pods ') && contains(env.POD_SHAPES, ' app ')
+        working-directory: rules_flutter/e2e/ios_pods
+        continue-on-error: true
+        run: |
+          # shellcheck source=/dev/null
+          . "$RUNNER_TEMP/report.sh"
+          # shellcheck disable=SC2086
+          if bazel build $SIM //container:plain //container:pods; then stage "C5 ok"; else stage "C5 FAILED"; exit 1; fi
 
       # ---- ios_pods D: launch
       - name: D launch the stock app and the Bazel apps on a simulator (e2e/ios_pods)

@@ -735,6 +735,25 @@ void main() {
   });
 
   group('generateStubMachO', () {
+    test('has an empty __text at the end of its page', () {
+      final Uint8List bytes = macho.generateStubMachO(
+        arch: 'arm64',
+        platform: 7,
+        minOs: 0x000f0000,
+        sdkVersion: 0x000f0000,
+        installName: '@rpath/App.framework/App',
+      );
+      final bd = ByteData.sublistView(bytes);
+      const int segment = macho.mhHeaderSize64;
+      expect(bd.getUint32(segment + 4, Endian.little), 152, reason: 'cmdsize');
+      expect(bd.getUint32(segment + 64, Endian.little), 1, reason: 'nsects');
+      const int section = segment + 72;
+      expect(String.fromCharCodes(bytes, section, section + 6), '__text');
+      expect(String.fromCharCodes(bytes, section + 16, section + 22), '__TEXT');
+      expect(bd.getUint64(section + 40, Endian.little), 0, reason: 'size');
+      expect(bd.getUint32(section + 48, Endian.little), 0x4000);
+    });
+
     test('synthesizes well-formed arm64 iOS stub dylib with segments, symtab, UUID, and flags', () {
       final Uint8List bytes = macho.generateStubMachO(
         arch: 'arm64',
@@ -1437,7 +1456,7 @@ void main() {
       );
       expect(
         _hex(macho.sha256(patched)),
-        '36506d4d5d9e1190abc535e120d81b15cb5bb74f8f801412e159ef83428a7cc3',
+        '6d47fab2bf2f178dd5d1511fd67817c0c9ef1ab8ab15aedb0ca5553a537b605d',
       );
     });
 

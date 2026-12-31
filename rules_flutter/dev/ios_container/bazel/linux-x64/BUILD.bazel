@@ -1,0 +1,6 @@
+load("//dev/ios_container/bazel:defs.bzl", "container_toolchains")
+
+container_toolchains(
+    name = "container",
+    host = "linux-x64",
+)
