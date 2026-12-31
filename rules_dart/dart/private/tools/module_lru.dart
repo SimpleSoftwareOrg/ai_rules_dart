@@ -134,6 +134,9 @@ class ModuleEdits {
 
   /// The modules edited since their key last changed.
   final Set<String> _edited = {};
+
+  /// The module last edited or kept, for `onSecondEdit`.
+  String? _recent;
   int _requests = 0;
 
   /// Whether the last [request] was kept because it arrived alone (unconfirmed
@@ -171,7 +174,9 @@ class ModuleEdits {
   ///
   /// Where [keepAtNewKey] says so, a module kept because it was being edited is
   /// also worth keeping when its key changes, once: somebody is likely to go on
-  /// editing it. A second new key without an edit between says otherwise.
+  /// editing it. A second new key without an edit between says otherwise. With
+  /// [onSecondEdit], a module not yet in [kept] waits for a second edit in a
+  /// row, with no other module asked for in between.
   bool request(
     String id,
     String key,
@@ -180,6 +185,7 @@ class ModuleEdits {
     List<String> dropped, {
     bool Function()? keepAtNewKey,
     bool? alone,
+    bool onSecondEdit = false,
   }) {
     _keptAlone = false;
     final ({int at, int bytes, String key})? before = _last.remove(id);
@@ -190,17 +196,25 @@ class ModuleEdits {
       _last.remove(oldest);
       _evicted.remove(oldest);
       _edited.remove(oldest);
+      if (_recent == oldest) _recent = null;
     }
     final bool firstAlone = before == null && (alone ?? _alone);
     if (!firstAlone && (before == null || before.key != key)) {
-      return _edited.remove(id) &&
+      final bool keeps =
+          _edited.remove(id) &&
           kept.contains(id) &&
           (keepAtNewKey?.call() ?? false);
+      _recent = keeps ? id : null;
+      return keeps;
     }
     if (kept.contains(id)) {
+      _recent = id;
       _edited.add(id);
       return true;
     }
+    final secondEdit = _recent == id;
+    _recent = id;
+    if (onSecondEdit && !secondEdit) return false;
     final bool evicted = _evicted.contains(id);
     final cost = bytes > 0 ? bytes : estimate;
     final goes = <String>[];

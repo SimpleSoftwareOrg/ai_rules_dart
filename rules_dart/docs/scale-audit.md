@@ -285,10 +285,12 @@ Notes on the table.
   the change. One worker passing 3 GB on a 10k-file package predates it.
   `--keep-module-min-sources=N` (default 256; 0 turns it off) sets the
   threshold. Smaller modules (`--keep-edited-min-sources=N`, default 100) get
-  a state of their own on their first request when it arrives alone (cold
-  worker or after 2 seconds idle; at most one unconfirmed module per worker,
-  dropped first at every limit with no cap protection until a second request
-  with the same key confirms it), or else on their second request in a row.
+  a state of their own from their second edit in a row in a worker between 100
+  and 199 sources, and from 200 sources on already on an alone first request
+  (cold worker or after 2 seconds idle; at most one unconfirmed module per
+  worker, dropped first at every limit with no cap protection until a second
+  request with the same key confirms it) or on a second request after a batch
+  compile.
 - Batch 7 (#43): the numbers were taken before two later changes (all
   libraries stripped up front; kept kernels read once before the loop) and
   are being re-measured. They are not final.
