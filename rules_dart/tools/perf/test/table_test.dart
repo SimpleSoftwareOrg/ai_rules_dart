@@ -1,5 +1,5 @@
+import 'package:perf/bench.dart';
 import 'package:perf/src/flows/catalogue.dart';
-import 'package:perf/src/ledger.dart';
 import 'package:perf/src/table.dart';
 import 'package:test/test.dart';
 
@@ -274,4 +274,165 @@ void main() {
     expect(md, contains('app edit (build only, 500 libraries)'));
     expect(md, contains(RegExp(r'tree artifacts: 1\.1\d* s')));
   });
+
+  test(
+    'instructions table lists instructions first, memory next, time last',
+    () {
+      final md = instructionsTable([
+        Row(
+          date: '',
+          tool: 'rules_dart',
+          sdk: '',
+          corpus: '',
+          flow: '',
+          state: '',
+          id: 'dart.body.small.rules',
+          unit: 's',
+          runs: [1.5],
+          notes: '',
+          extra: {
+            'instructions': [123456],
+            'instructions_status': ['counted'],
+            'instructions_by_role': [
+              {'DartKernel': 100000, 'bazel_server': 23456},
+            ],
+            'peak_pss_mb': [48.2],
+          },
+        ),
+        Row(
+          date: '',
+          tool: 'rules_dart',
+          sdk: '',
+          corpus: '',
+          flow: '',
+          state: '',
+          id: 'dart.other.rules',
+          unit: 's',
+          runs: [2.0],
+          notes: '',
+          extra: {
+            'instructions': [null],
+            'instructions_status': ['not counted'],
+            'instructions_reason': ['macos'],
+          },
+        ),
+      ]);
+      expect(
+        md,
+        contains(
+          '| Flow | Instructions (total) | Instructions by role | Peak PSS (MB) | Wall (s) |',
+        ),
+      );
+      expect(
+        md,
+        contains(
+          '| dart.body.small.rules | 123,456 | DartKernel 100,000, bazel_server 23,456; roles cover 100 % | 48.2 | 1.50 |',
+        ),
+      );
+      expect(
+        md,
+        contains(
+          '| dart.other.rules | not counted (macos) | not counted | - | 2.00 |',
+        ),
+      );
+    },
+  );
+
+  test('pairedTable labels seconds as faster and instructions as fewer', () {
+    final secMd = pairedTable([
+      _r('f.rules', [1.0, 1.0], arm: 'a'),
+      _r('f.rules', [1.05, 1.05], arm: 'b'),
+    ]);
+    expect(secMd, contains('below 1 is faster than the first arm.'));
+    expect(secMd, isNot(contains('fewer instructions')));
+
+    final insnMd = pairedTable([
+      Row(
+        date: '',
+        tool: 'rules_dart',
+        sdk: '',
+        corpus: '',
+        flow: '',
+        state: '',
+        id: 'f.rules',
+        unit: 'instructions',
+        runs: [1000, 1000],
+        notes: '',
+        arm: 'a',
+      ),
+      Row(
+        date: '',
+        tool: 'rules_dart',
+        sdk: '',
+        corpus: '',
+        flow: '',
+        state: '',
+        id: 'f.rules',
+        unit: 'instructions',
+        runs: [950, 950],
+        notes: '',
+        arm: 'b',
+      ),
+    ]);
+    expect(insnMd, contains('below 1 means fewer instructions'));
+
+    final mixedMd = pairedTable([
+      _r('f1.rules', [1.0, 1.0], arm: 'a'),
+      _r('f1.rules', [1.05, 1.05], arm: 'b'),
+      Row(
+        date: '',
+        tool: 'rules_dart',
+        sdk: '',
+        corpus: '',
+        flow: '',
+        state: '',
+        id: 'f2.rules',
+        unit: 'instructions',
+        runs: [1000, 1000],
+        notes: '',
+        arm: 'a',
+      ),
+      Row(
+        date: '',
+        tool: 'rules_dart',
+        sdk: '',
+        corpus: '',
+        flow: '',
+        state: '',
+        id: 'f2.rules',
+        unit: 'instructions',
+        runs: [950, 950],
+        notes: '',
+        arm: 'b',
+      ),
+    ]);
+    expect(mixedMd, contains('below 1 is lower than the first arm.'));
+  });
+
+  test(
+    'renderTables puts a blank line between attribution and plan tables',
+    () {
+      final md = renderTables([
+        Row(
+          date: '',
+          tool: 'rules_dart',
+          sdk: '',
+          corpus: '',
+          flow: '',
+          state: '',
+          id: 'dart.body.small.rules',
+          unit: 's',
+          runs: [1.0],
+          notes: '',
+          extra: {
+            'critical_path_s': [
+              {'DartKernel': 0.5},
+            ],
+          },
+        ),
+      ]);
+      expect(md, contains('\n\n| Flow | Target | Stock | Rules today |'));
+      expect(md, isNot(contains('\n\n\n')));
+    },
+  );
 }

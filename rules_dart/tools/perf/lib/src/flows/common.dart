@@ -7,6 +7,7 @@ import 'dart:io';
 import '../bazel.dart';
 import '../flow.dart';
 import '../host.dart';
+import '../insn.dart';
 import '../proc.dart';
 import '../server_heap.dart';
 import '../workspace.dart';
@@ -208,7 +209,26 @@ final class BazelFlow extends Flow {
     _ws = await workspace(c);
     _commandFlags = c.commandFlags;
     final b = _bazel = c.bazelIn(_ws, id);
-    if (_wantsMemory(c)) _outputBase = await b.outputBase();
+    if (_wantsMemory(c) ||
+        (c.countInstructions &&
+            (warmUp ||
+                setUpSteps.isNotEmpty ||
+                c.rootInsn?.active == true ||
+                c.preExistingServerPids.isNotEmpty))) {
+      _outputBase = await b.outputBase();
+      final spid = serverPid(_outputBase!, host: c.host);
+      if (c.countInstructions &&
+          c.rootInsn != null &&
+          c.rootInsn!.active &&
+          spid != null &&
+          c.preExistingServerPids.contains(spid)) {
+        throw StateError(
+          'a Bazel server (pid $spid) for $_outputBase was already running '
+          'before the instruction counter opened; shut it down or use a fresh '
+          '--output_base so no partial count is recorded',
+        );
+      }
+    }
     for (final step in setUpSteps) {
       await b.must(step);
     }
@@ -268,12 +288,41 @@ final class BazelFlow extends Flow {
     if (c.profile) rmrf(profile);
     // Asked for in set-up: asking now would start a stopped server.
     final ob = _wantsMemory(c) ? _outputBase : null;
+    final insnOb = _outputBase;
+    final spid = insnOb == null ? null : serverPid(insnOb, host: c.host);
     final rss = ob == null
         ? null
         : (RssSampler(() => serverPid(ob, host: c.host), host: c.host)
             ..start());
+    final root = c.countInstructions ? c.rootInsn : null;
+    final preExisting =
+        c.countInstructions &&
+        spid != null &&
+        c.preExistingServerPids.contains(spid);
+    final missingRootForLiveServer =
+        c.countInstructions && root == null && spid != null;
+    if (preExisting && root != null && root.active) {
+      throw StateError(
+        'a Bazel server (pid $spid) for $insnOb was already running before the '
+        'instruction counter opened; shut it down or use a fresh --output_base',
+      );
+    }
+    final roleSampler =
+        c.countInstructions && root != null && root.active && spid != null
+        ? (RoleInsnSampler(opener: c.perfOpener)..attachTree(spid, c.host))
+        : null;
+    final owned =
+        c.countInstructions &&
+            root == null &&
+            !preExisting &&
+            !missingRootForLiveServer
+        ? RootInsnCounter.open(opener: c.perfOpener)
+        : null;
+    final counter = c.countInstructions ? (root ?? owned) : null;
+    final beforeInsn = counter?.read();
     final Done done;
     MemorySummary? memory;
+    InsnSummary? instructions;
     try {
       done = await _bazel!.run([
         ...command,
@@ -285,7 +334,31 @@ final class BazelFlow extends Flow {
         ...targets,
       ]);
     } finally {
+      final afterInsn = counter?.read();
+      final roles = roleSampler?.stop();
+      owned?.close();
       memory = rss?.stopSummary();
+      if (root != null && !root.active) {
+        instructions = root.read();
+      } else if (preExisting) {
+        instructions = const InsnSummary.notCounted(
+          'Bazel server already running before counter opened',
+        );
+      } else if (missingRootForLiveServer) {
+        instructions = const InsnSummary.notCounted(
+          'no root counter opened before Bazel server started',
+        );
+      } else if (beforeInsn != null && afterInsn != null) {
+        instructions = !afterInsn.counted
+            ? afterInsn
+            : !beforeInsn.counted
+            ? beforeInsn
+            : InsnSummary.counted(
+                total: afterInsn.total! - beforeInsn.total!,
+                byRole: roles?.byRole ?? const {},
+                unreadRoles: roles?.unreadRoles ?? const {},
+              );
+      }
     }
     if (!done.ok) {
       throw StateError('run ${run + 1} failed: ${done.tail()}');
@@ -295,6 +368,11 @@ final class BazelFlow extends Flow {
       elapsedSeconds(done.stderr) ?? done.seconds,
       mnemonics: mnemonicsOfFile(execLog),
       extra: {
+        if (instructions != null) ...instructions.toExtra(),
+        if (memory != null) ...memory.toExtra(),
+        if (heap != null) ...heap.toExtra(),
+        if (c.profile) ...profileExtra(profile),
+        if (c.profile) 'linked_bytes': linkedBytes(_ws, targets),
         'client_wall_s': double.parse(done.seconds.toStringAsFixed(3)),
         // The set-up build of a workspace made fresh is its clean build.
         if (run == 0 && _setUpBuildSeconds != null)
@@ -302,10 +380,6 @@ final class BazelFlow extends Flow {
         if (run == 0 && _setUpMemory != null)
           ..._setUpMemory!.toExtra(setup: true),
         if (run == 0 && _setUpHeap != null) ..._setUpHeap!.toExtra(setup: true),
-        if (memory != null) ...memory.toExtra(),
-        if (heap != null) ...heap.toExtra(),
-        if (c.profile) ...profileExtra(profile),
-        if (c.profile) 'linked_bytes': linkedBytes(_ws, targets),
       },
     );
   }
@@ -497,7 +571,7 @@ final class StockFlow extends Flow {
     'stock environment of --stock-env; time: wall clock of the command',
   ].join('; ');
 
-  Future<Done> _run(Ctx c, List<String> a) {
+  Future<Done> _run(Ctx c, List<String> a, {bool count = false}) {
     String sub(String s) => s.replaceAll('{scratch}', c.scratch);
     return runCmd(
       c.stock(
@@ -506,6 +580,9 @@ final class StockFlow extends Flow {
         env: env.map((k, v) => MapEntry(k, sub(v))),
       ),
       log: c.log(id),
+      countInstructions: count && c.countInstructions,
+      rootInsn: c.rootInsn,
+      perfOpener: c.perfOpener,
     );
   }
 
@@ -535,9 +612,12 @@ final class StockFlow extends Flow {
 
   @override
   Future<Measured> measure(Ctx c, int run) async {
-    final d = await _run(c, argv);
+    final d = await _run(c, argv, count: true);
     if (!d.ok) throw StateError('run ${run + 1} failed: ${d.tail()}');
-    return Measured(d.seconds);
+    return Measured(
+      d.seconds,
+      extra: {if (d.instructions != null) ...d.instructions!.toExtra()},
+    );
   }
 
   @override

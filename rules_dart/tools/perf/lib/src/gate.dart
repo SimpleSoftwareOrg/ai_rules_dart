@@ -202,12 +202,6 @@ final class FlowVerdict {
       : now! / baseline! - 1;
 }
 
-/// Median absolute deviation of [values], scaled to a standard deviation.
-double robustSigma(List<double> values) {
-  final m = medianOf(values);
-  return 1.4826 * medianOf([for (final v in values) (v - m).abs()]);
-}
-
 String _kind(String mnemonic) => mnemonic.endsWith(' (cached)')
     ? mnemonic.substring(0, mnemonic.length - ' (cached)'.length)
     : mnemonic;

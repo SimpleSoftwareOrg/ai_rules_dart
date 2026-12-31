@@ -5,6 +5,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'insn.dart';
+
 /// A command line with where and how it runs.
 final class Cmd {
   /// A command [argv] run in [cwd] with [env] added to the environment.
@@ -33,7 +35,14 @@ final class Cmd {
 /// What one command did.
 final class Done {
   /// A finished command.
-  const Done(this.cmd, this.exitCode, this.seconds, this.stdout, this.stderr);
+  const Done(
+    this.cmd,
+    this.exitCode,
+    this.seconds,
+    this.stdout,
+    this.stderr, {
+    this.instructions,
+  });
 
   /// The command.
   final Cmd cmd;
@@ -49,6 +58,9 @@ final class Done {
 
   /// Everything it wrote to stderr.
   final String stderr;
+
+  /// Retired user-space instruction count when measured, or null.
+  final InsnSummary? instructions;
 
   /// Whether it exited with 0.
   bool get ok => exitCode == 0;
@@ -153,9 +165,25 @@ Future<Done> runCmd(
   void Function(int pid)? started,
   File? log,
   Duration? timeout,
+  bool countInstructions = false,
+  RootInsnCounter? rootInsn,
+  PerfOpener? perfOpener,
+  Future<Process> Function(
+    String executable,
+    List<String> arguments, {
+    String? workingDirectory,
+    Map<String, String>? environment,
+  })?
+  startProcess,
 }) async {
+  final owned = countInstructions && rootInsn == null
+      ? RootInsnCounter.open(opener: perfOpener)
+      : null;
+  final counter = countInstructions ? (rootInsn ?? owned) : null;
+  final before = counter?.read();
   final watch = Stopwatch()..start();
-  final p = await Process.start(
+  final starter = startProcess ?? Process.start;
+  final p = await starter(
     cmd.argv.first,
     cmd.argv.skip(1).toList(),
     workingDirectory: cmd.cwd,
@@ -168,17 +196,31 @@ Future<Done> runCmd(
   final b = p.stderr.transform(utf8.decoder).listen(err.write).asFuture<void>();
   final limit = timeout ?? commandLimit;
   var exceeded = false;
-  final code = limit == null
-      ? await p.exitCode
-      : await p.exitCode.timeout(
-          limit,
-          onTimeout: () {
-            exceeded = true;
-            killTree(p.pid);
-            return p.exitCode;
-          },
-        );
-  await Future.wait([a, b]);
+  final int code;
+  final InsnSummary? instructions;
+  try {
+    code = limit == null
+        ? await p.exitCode
+        : await p.exitCode.timeout(
+            limit,
+            onTimeout: () {
+              exceeded = true;
+              killTree(p.pid);
+              return p.exitCode;
+            },
+          );
+    await Future.wait([a, b]);
+  } finally {
+    final after = counter?.read();
+    instructions = before == null || after == null
+        ? null
+        : (!after.counted
+              ? after
+              : !before.counted
+              ? before
+              : InsnSummary.counted(total: after.total! - before.total!));
+    owned?.close();
+  }
   watch.stop();
   final done = Done(
     cmd,
@@ -186,10 +228,13 @@ Future<Done> runCmd(
     watch.elapsedMicroseconds / 1e6,
     out.toString(),
     err.toString(),
+    instructions: instructions,
   );
   log?.writeAsStringSync(
     '\$ (cd ${cmd.cwd} && ${cmd.display})\n'
-    '# exit ${done.exitCode} after ${done.seconds.toStringAsFixed(3)} s\n'
+    '# exit ${done.exitCode}'
+    '${instructions == null ? '' : ', ${instructions.display}'}'
+    ' after ${done.seconds.toStringAsFixed(3)} s\n'
     '${done.stdout}${done.stderr}\n',
     mode: FileMode.append,
   );

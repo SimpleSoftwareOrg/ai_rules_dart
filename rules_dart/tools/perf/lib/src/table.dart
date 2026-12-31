@@ -3,6 +3,7 @@
 library;
 
 import 'growth_fit.dart';
+import 'insn.dart';
 import 'ledger.dart';
 import 'stats.dart';
 
@@ -398,12 +399,18 @@ String pairedTable(List<Row> rows) {
       );
     }
   }
+  final units = {for (final r in groups.values.expand((g) => g)) r.unit};
+  final meaning = units.length == 1 && units.first == 'instructions'
+      ? 'below 1 means fewer instructions than the first arm.'
+      : units.length == 1 && units.first == 's'
+      ? 'below 1 is faster than the first arm.'
+      : 'below 1 is lower than the first arm.';
   b
     ..writeln()
     ..writeln(
       'The paired ratio is the geometric mean of arm / first arm over the '
       'repeats, the arms alternating their order from repeat to repeat; '
-      'below 1 is faster than the first arm.',
+      '$meaning',
     );
   return b.toString();
 }
@@ -439,6 +446,56 @@ String _split(Map<String, double> m, {int digits = 1, int top = 3}) {
             .take(top)
             .map((e) => '${e.key} ${e.value.toStringAsFixed(digits)}')
             .join(', ');
+}
+
+/// Instructions (total and by role) first, peak PSS memory next, and wall
+/// time last (for rows that carry instructions or memory). Empty when no row
+/// has instruction or memory figures.
+String instructionsTable(List<Row> rows) {
+  final shown = byId(rows).values
+      .where(
+        (r) =>
+            r.status == 'ok' &&
+            (r.extra.containsKey('instructions') ||
+                r.extra.containsKey('instructions_status') ||
+                r.extra.containsKey('peak_pss_mb')),
+      )
+      .toList();
+  if (shown.isEmpty) return '';
+  final b = StringBuffer()
+    ..writeln(
+      '| Flow | Instructions (total) | Instructions by role | Peak PSS (MB) | Wall (s) |',
+    )
+    ..writeln('|---|---|---|---|---|');
+  for (final r in shown) {
+    final insn = InsnSummary.fromExtra(r.extra);
+    final total = insn.counted && insn.total != null
+        ? formatInsn(insn.total)
+        : formatInsn(null, reason: insn.reason);
+    final pct = insn.roleCoveragePct;
+    final roleParts = [
+      if (insn.counted && insn.byRole.isNotEmpty)
+        insn.byRole.entries
+            .map((e) => '${e.key} ${formatInsn(e.value)}')
+            .join(', '),
+      if (pct != null) 'roles cover ${pct.toStringAsFixed(0)} %',
+      if (insn.unreadRoles.isNotEmpty)
+        'unread: ${insn.unreadRoles.keys.join(', ')}',
+    ];
+    final roles = !insn.counted
+        ? 'not counted'
+        : roleParts.isEmpty
+        ? '-'
+        : roleParts.join('; ');
+    final pss = _numbers(r.extra['peak_pss_mb']).where((v) => v > 0).toList();
+    final wall = r.unit == 's' && r.median != null ? _n(r.median!) : '-';
+    b.writeln(
+      '| ${r.id} | $total | $roles | '
+      '${pss.isEmpty ? '-' : medianOf(pss).toStringAsFixed(1)} | $wall |',
+    );
+  }
+  b.writeln();
+  return b.toString();
 }
 
 /// The profile attribution of the rows that carry it: the critical path by

@@ -59,6 +59,18 @@ List<double> pairedRatios(List<double> a, List<double> b) {
   ];
 }
 
+/// Median absolute deviation of [values], scaled to a standard deviation.
+double robustSigma(List<double> values) {
+  final m = medianOf(values);
+  return 1.4826 * medianOf([for (final v in values) (v - m).abs()]);
+}
+
+/// The measured spread of [values] for regression limits: `3 * robustSigma`,
+/// which is outlier-resistant and derived strictly from the measured rounds.
+/// Returns `0` for fewer than two values.
+double measuredSpread(List<double> values) =>
+    values.length < 2 ? 0.0 : 3.0 * robustSigma(values);
+
 /// The geometric mean of [values], all of which must be positive.
 double geomean(List<double> values) {
   if (values.isEmpty) throw ArgumentError('no values');
