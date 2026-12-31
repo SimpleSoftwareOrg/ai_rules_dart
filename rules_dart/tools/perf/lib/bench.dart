@@ -30,6 +30,9 @@ import 'src/flows/common.dart';
 import 'src/flows/device.dart';
 import 'src/gate.dart';
 import 'src/generate.dart';
+import 'src/history.dart';
+import 'src/host.dart';
+import 'src/insn.dart';
 import 'src/ledger.dart';
 import 'src/pair.dart';
 import 'src/proc.dart';
@@ -40,6 +43,8 @@ import 'src/table.dart';
 export 'src/check.dart';
 export 'src/gate.dart';
 export 'src/flow.dart';
+export 'src/history.dart';
+export 'src/insn.dart';
 export 'src/ledger.dart';
 export 'src/pair.dart';
 export 'src/stats.dart';
@@ -61,7 +66,9 @@ commands:
             value over the rows; prints each figure's spread
   agree     compare two passes of the same flows, --a=FILE --b=FILE or
             --rows=FILE (exit 1 when one disagrees)
-  table     write the plan's table from rows
+  history   print the last --last=10 entries of a history JSONL file (--file=FILE)
+            (--per-key keeps --last per (flow, role)) and mark steps > spread
+  table     write the report tables from rows (instructions first, memory next, time last)
   generate  write a generated graph workspace (and its stock twin)
             (--libraries=N --shape=deep|wide --lines=N --flutter --package-test
             --binary --out=DIR [--twin=DIR] [--repo=DIR]), or
@@ -157,6 +164,7 @@ run and check options:
   --keep-servers         leave the Bazel servers of the scratch workspaces
                          running (they are shut down at the end otherwise)
   --out=FILE             append the rows here
+  --history=FILE         append one JSON line per (run, role) to this history file
   --ledger=FILE          also append the rows to this ledger, holding
   --ledger-lock=FILE     this lock with flock
 pair options (also --scratch, which must hold no earlier pair, --flows,
@@ -184,6 +192,18 @@ check options:
                          file that does not parse is left out with a warning
   --rows=FILE[,FILE]     check these rows instead of measuring
 ''';
+
+/// Joins all report tables with blank lines (instructions first, time last).
+String renderTables(List<Row> rows) {
+  final plain = rows.where((r) => r.arm == null).toList();
+  return [
+        instructionsTable(rows),
+        pairedTable(rows),
+        attributionTable(rows),
+        if (plain.isNotEmpty || rows.isEmpty) planTable(rows),
+      ].map((s) => s.trim()).where((s) => s.isNotEmpty).join('\n\n') +
+      '\n';
+}
 
 /// Runs the harness with [args]; returns the exit code.
 Future<int> bench(List<String> args) async {
@@ -214,15 +234,13 @@ Future<int> bench(List<String> args) async {
         return _calibrate(opts);
       case 'agree':
         return _agree(opts);
+      case 'history':
+        return _history(opts);
       case 'table':
         final rows = [
           for (final p in opts.required('rows').split(',')) ...readRows(p),
         ];
-        final plain = rows.where((r) => r.arm == null).toList();
-        final md =
-            (plain.isNotEmpty || rows.isEmpty ? planTable(rows) : '') +
-            pairedTable(rows) +
-            attributionTable(rows);
+        final md = renderTables(rows);
         final out = opts['out'];
         if (out == null) {
           stdout.write(md);
@@ -333,7 +351,12 @@ Future<String> _sdk(Map<String, String> env) async {
   return 'unknown';
 }
 
-Future<Ctx> _ctx(_Opts o, {_Side? side}) async {
+Future<Ctx> _ctx(
+  _Opts o, {
+  _Side? side,
+  RootInsnCounter? rootInsn,
+  Set<int> preExistingServerPids = const {},
+}) async {
   final stockEnv = await _stockEnv(o['stock-env']);
   final scratch = side?.scratch ?? o.required('scratch');
   Directory(scratch).createSync(recursive: true);
@@ -392,6 +415,8 @@ Future<Ctx> _ctx(_Opts o, {_Side? side}) async {
     commandFlags: side == null
         ? const []
         : const ['--disk_cache=', '--remote_cache='],
+    rootInsn: rootInsn,
+    preExistingServerPids: preExistingServerPids,
   );
 }
 
@@ -428,8 +453,20 @@ Future<int> _pair(_Opts o) async {
       throw UsageError('`pair` needs Bazel build or test flows, not ${f.id}');
     }
   }
-  final base = await _ctx(o, side: sides[0]);
-  final head = await _ctx(o, side: sides[1]);
+  final preExisting = const Host().bazelServers().keys.toSet();
+  final rootInsn = RootInsnCounter.open();
+  final base = await _ctx(
+    o,
+    side: sides[0],
+    rootInsn: rootInsn,
+    preExistingServerPids: preExisting,
+  );
+  final head = await _ctx(
+    o,
+    side: sides[1],
+    rootInsn: rootInsn,
+    preExistingServerPids: preExisting,
+  );
   final results = <PairResult>[];
   try {
     for (final (i, flow) in baseFlows.indexed) {
@@ -464,6 +501,7 @@ Future<int> _pair(_Opts o) async {
         );
       }
     }
+    rootInsn.close();
   }
   return results.every((r) => r.error == null) ? 0 : 1;
 }
@@ -490,7 +528,13 @@ Future<Map<String, String>> _stockEnv(String? file) async {
 }
 
 Future<List<Row>> _measure(_Opts o) async {
-  final c = await _ctx(o);
+  final preExisting = const Host().bazelServers().keys.toSet();
+  final rootInsn = RootInsnCounter.open();
+  final c = await _ctx(
+    o,
+    rootInsn: rootInsn,
+    preExistingServerPids: preExisting,
+  );
   final flows = selectFlows(catalogue(), o.required('flows'));
   for (final f in flows) {
     if (c.arms.isNotEmpty && !f.takesArms) {
@@ -511,14 +555,19 @@ Future<List<Row>> _measure(_Opts o) async {
       rows.addAll(got);
       for (final row in got) {
         stdout.writeln(
-          '${f.id}${row.arm == null ? '' : ' [${row.arm}]'}: ${row.status}${row.median == null ? '' : ', median ${row.median} ${row.unit}, '
-                    'range ${row.runs.reduce((a, b) => a < b ? a : b)}-${row.runs.reduce((a, b) => a > b ? a : b)}'}'
+          '${f.id}${row.arm == null ? '' : ' [${row.arm}]'}: ${row.status}'
           '${row.noisy ? ' (noisy)' : ''}',
         );
-        _printMemorySummary(row);
+        _printFlowSummary(row);
       }
       final out = o['out'];
       if (out != null) appendRows(out, got);
+      final history = o['history'];
+      if (history != null) {
+        appendHistory(history, [
+          for (final r in got) ...historyEntriesFromRow(r),
+        ]);
+      }
       final ledger = o['ledger'];
       if (ledger != null) {
         await appendToLedger(ledger, o.required('ledger-lock'), got, c.scratch);
@@ -532,8 +581,58 @@ Future<List<Row>> _measure(_Opts o) async {
         await runCmd(Cmd([...c.bazel, 'shutdown'], cwd: ws, env: c.stockEnv));
       }
     }
+    rootInsn.close();
   }
   return rows;
+}
+
+void _printFlowSummary(Row row) {
+  final hasInsn =
+      row.extra.containsKey('instructions') ||
+      row.extra.containsKey('instructions_status');
+  if (hasInsn) {
+    final insn = InsnSummary.fromExtra(row.extra);
+    final pct = insn.roleCoveragePct;
+    final cov = pct == null ? '' : ' (roles cover ${pct.toStringAsFixed(0)} %)';
+    stdout.writeln('  instructions: ${insn.display}$cov');
+    if (insn.counted) {
+      for (final e in insn.byRole.entries) {
+        stdout.writeln('    ${e.key}: ${formatInsn(e.value)} instructions');
+      }
+      for (final e in insn.unreadRoles.entries) {
+        stdout.writeln('    ${e.key}: unread (${e.value})');
+      }
+    }
+  }
+  _printMemorySummary(row);
+  if (row.median != null) {
+    stdout.writeln(
+      '  time: median ${row.median} ${row.unit}, '
+      'range ${row.runs.reduce((a, b) => a < b ? a : b)}-'
+      '${row.runs.reduce((a, b) => a > b ? a : b)}',
+    );
+  }
+}
+
+int _history(_Opts o) {
+  final file = o.required('file');
+  final last = int.tryParse(o['last'] ?? '10');
+  if (last == null || last < 1) {
+    throw const UsageError('--last must be at least 1');
+  }
+  final entries = File(file).existsSync()
+      ? readHistory(file)
+      : <HistoryEntry>[];
+  stdout.write(
+    formatHistoryLast(
+      entries,
+      count: last,
+      flow: o['flow'],
+      role: o['role'],
+      perKey: o['per-key'] != null,
+    ),
+  );
+  return 0;
 }
 
 void _printMemorySummary(Row row) {

@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'bazel.dart';
 import 'host.dart';
+import 'insn.dart';
 import 'ledger.dart';
 import 'proc.dart';
 import 'stats.dart';
@@ -120,6 +121,10 @@ final class Ctx {
     this.profile = true,
     this.outputBases,
     this.commandFlags = const [],
+    this.countInstructions = true,
+    this.rootInsn,
+    this.preExistingServerPids = const {},
+    this.perfOpener,
   });
 
   /// The repository root, holding `rules_dart/` and `rules_flutter/`.
@@ -189,6 +194,18 @@ final class Ctx {
 
   /// Flags every build and test command of a Bazel flow adds.
   final List<String> commandFlags;
+
+  /// Whether to count retired user-space instructions with `perf_event_open`.
+  final bool countInstructions;
+
+  /// One `inherit=1` counter opened on `pid=0` before the first child starts.
+  final RootInsnCounter? rootInsn;
+
+  /// PIDs of Bazel servers running before [rootInsn] was opened.
+  final Set<int> preExistingServerPids;
+
+  /// Optional counter opener for tests and best-effort role sampling.
+  final PerfOpener? perfOpener;
 
   /// The Bazel command for [workspace].
   List<String> bazelFor(String workspace) => [

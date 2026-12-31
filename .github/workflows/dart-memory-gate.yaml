@@ -55,6 +55,9 @@ jobs:
           for id in $ids; do
             if gh run download "$id" --name dart-memory-gate --dir "$RUNNER_TEMP/run-$id"; then
               cp "$RUNNER_TEMP/run-$id/rows.jsonl" "nights/$id.jsonl" || echo "::warning::run $id has no rows: judged without it"
+              if [ -f "$RUNNER_TEMP/run-$id/history.jsonl" ]; then
+                cp "$RUNNER_TEMP/run-$id/history.jsonl" "nights/history-$id.jsonl"
+              fi
             else
               echo "::warning::no rows from run $id: judged without it"
             fi
@@ -127,7 +130,8 @@ jobs:
               --repo="$GITHUB_WORKSPACE/rules-head" \
               --scratch="$RUNNER_TEMP/bench" \
               --bazel="bazel --output_user_root=$root --output_base=$root/base" \
-              --out="$GITHUB_WORKSPACE/mem-out/rows.jsonl") || status=1
+              --out="$GITHUB_WORKSPACE/mem-out/rows.jsonl" \
+              --history="$GITHUB_WORKSPACE/mem-out/history.jsonl") || status=1
             chmod -R u+w "$root" 2>/dev/null || true
             df -h "$RUNNER_TEMP" | tail -n 1
             rm -rf "$root"
@@ -148,13 +152,26 @@ jobs:
           ENFORCE: ${{ vars.MEMGATE_ENFORCE == 'true' || inputs.enforce == true }}
         run: |
           status=0
-          nights=$(find "$RUNNER_TEMP/nights" -name '*.jsonl' 2>/dev/null | sort | paste -sd, -)
+          nights=$(find "$RUNNER_TEMP/nights" -name '[0-9]*.jsonl' 2>/dev/null | sort | paste -sd, -)
+          shopt -s nullglob
+          : > "$RUNNER_TEMP/all-history.jsonl"
+          for hf in "$RUNNER_TEMP/nights"/history-*.jsonl; do
+            cat "$hf" >> "$RUNNER_TEMP/all-history.jsonl"
+          done
+          if [ -f "$GITHUB_WORKSPACE/mem-out/history.jsonl" ]; then
+            cat "$GITHUB_WORKSPACE/mem-out/history.jsonl" >> "$RUNNER_TEMP/all-history.jsonl"
+          fi
           (cd tools-src/rules_dart/tools && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/tooling-outbase" run //perf:bench -- check \
             --rows="$GITHUB_WORKSPACE/mem-out/rows.jsonl" \
             ${nights:+--memory-history="$nights"} \
             --memory-budgets="$GITHUB_WORKSPACE/tools-src/rules_dart/tools/perf/data/memgate.budgets.json" \
             --memory-report="$GITHUB_WORKSPACE/mem-out/report.md") || status=$?
           cat "$GITHUB_WORKSPACE/mem-out/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -s "$RUNNER_TEMP/all-history.jsonl" ]; then
+            printf '\n## History\n\n' >> "$GITHUB_STEP_SUMMARY"
+            (cd tools-src/rules_dart/tools && bazel --max_idle_secs=60 --output_base="$RUNNER_TEMP/tooling-outbase" run //perf:bench -- history \
+              --file="$RUNNER_TEMP/all-history.jsonl" --last=10 --per-key) >> "$GITHUB_STEP_SUMMARY" || true
+          fi
           if [ "$status" -ne 0 ] && [ "$ENFORCE" != "true" ]; then
             echo "::warning::memory gate: over budget or not measured (exit $status); report-only until MEMGATE_ENFORCE is 'true'"
             exit 0
