@@ -400,6 +400,23 @@ def _sdk_toolchain_macro_dict_cross_test_impl(ctx):
     asserts.equals(env, None, sdk_info.quiet_vm, "an SDK without dartvm has no quiet VM")
     return analysistest.end(env)
 
+_ExecCompatInfo = provider(
+    doc = "The `exec_compatible_with` of a target.",
+    fields = {"values": "list[str]: its constraints, as labels."},
+)
+
+def _exec_compat_aspect_impl(_target, ctx):
+    return [_ExecCompatInfo(values = [str(v.label) for v in ctx.rule.attr.exec_compatible_with])]
+
+_exec_compat_aspect = aspect(implementation = _exec_compat_aspect_impl)
+
+def _sdk_toolchain_exec_compatible_test_impl(ctx):
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    asserts.equals(env, "0.0.0-test", target[platform_common.ToolchainInfo].dart_sdk_info.version)
+    asserts.equals(env, sorted([str(Label(c)) for c in ctx.attr.constraints]), sorted(target[_ExecCompatInfo].values))
+    return analysistest.end(env)
+
 def _sdk_toolchain_narrow_runtime_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
@@ -419,6 +436,11 @@ def _sdk_toolchain_narrow_runtime_test_impl(ctx):
     return analysistest.end(env)
 
 sdk_toolchain_narrow_runtime_test = analysistest.make(_sdk_toolchain_narrow_runtime_test_impl)
+sdk_toolchain_exec_compatible_test = analysistest.make(
+    _sdk_toolchain_exec_compatible_test_impl,
+    attrs = {"constraints": attr.string_list(doc = "The constraints the target must have.", mandatory = True)},
+    extra_target_under_test_aspects = [_exec_compat_aspect],
+)
 sdk_toolchain_macro_native_test = analysistest.make(_sdk_toolchain_macro_native_test_impl)
 sdk_toolchain_macro_cross_test = analysistest.make(_sdk_toolchain_macro_cross_test_impl)
 sdk_toolchain_macro_alias_test = analysistest.make(_sdk_toolchain_macro_alias_test_impl)
