@@ -53,6 +53,22 @@ flutter_application(
   its licence; a test bundles the assets of the dev dependencies its `deps`
   name. `pub_packages = "@<hub>//packages"` gives every package of the lock,
   as `pub get` writes the package config, for stock's `NOTICES`.
+  From `rules_flutter` 1.18.0 (`//flutter:test_bundle_hub_packages` defaults
+  to `False`), a `flutter_test` without a `pubspec` or explicit `pub_packages`
+  drops the `@<hub>//packages:main` dependency edge (and its package graph) and
+  bundles only what its `deps` reach (`sky_engine` joins the package config for
+  `NOTICES`, not the synthesized `pubspec.yaml`'s `dependencies:`). When
+  `pubspec` is a `select(...)` resolving to `None`, the bundle still omits the
+  hub, though the macro-defaulted `pub_packages` edge remains in `cquery` (or
+  `hub_packages_default` in target config when `pub_packages` is also a
+  `select(...)` resolving to `None`). If such a test loads an asset from a hub package outside its `deps`, Flutter
+  reports `Unable to load asset: "packages/<pkg>/<path>".`
+  To find the missing dependency, read `<pkg>` from that `packages/<pkg>/...`
+  asset key and add `@<hub>//:<pkg>` to `deps` (or set `pubspec = "pubspec.yaml"`
+  with `pubspec_srcs` for its assets, pass `pub_packages = "@<hub>//packages:main"`,
+  or pass `--@rules_flutter//flutter:test_bundle_hub_packages=true`). A golden
+  test using an undeclared font package can draw fallback glyphs instead of
+  throwing an asset error.
   The package graph the tool reads is the hub's (pub's resolution), with the
   project's own package, the members of its workspace, hand-written packages
   and the Flutter SDK's packages added from their pubspecs.

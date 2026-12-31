@@ -176,6 +176,26 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Whether a `flutter_test` without a `pubspec` or an explicit `pub_packages`
+# bundles the assets, fonts, shaders and `NOTICES` of every regular dependency
+# of its `flutter.pub` hub. Off by default from rules_flutter 1.18.0: by
+# default only the packages the test's `deps` reach (plus `sky_engine` in the
+# package config for `NOTICES`) are bundled and the hub dependency edge is
+# dropped (when `pubspec` is a `select(...)` resolving to `None`, the bundle
+# omits the hub, though the macro-defaulted `pub_packages` edge stays in
+# `cquery`, or `hub_packages_default` when `pub_packages` is also a `select(...)`
+# resolving to `None`). Set to `true` to restore the pre-1.18.0 behaviour:
+#
+#   test --@rules_flutter//flutter:test_bundle_hub_packages=true
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+bool_flag(
+    name = "test_bundle_hub_packages",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # Whether the modules of a debug Android, iOS or macOS application compile for the
 # platform that builds, so that tests and the apps of every platform share them.
 # A library below the app whose `srcs` or `deps` are a `select()` on the platform

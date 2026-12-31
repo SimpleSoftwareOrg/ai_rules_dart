@@ -58,6 +58,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_flutter/`.
 | `@rules_flutter//flutter:share_platform_modules` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:swiftpm_swift_version_check` | `string_flag` | `"warn"` | stable |
 | `@rules_flutter//flutter:test_assets` | `label_flag` | `"//flutter/private:no_test_assets"` | stable |
+| `@rules_flutter//flutter:test_bundle_hub_packages` | `bool_flag` | `False` | stable |
 | `@rules_flutter//flutter:test_snapshot` | `bool_flag` | `True` | stable |
 | `@rules_flutter//flutter:test_snapshot_kind` | `string_flag` | `"auto"` | stable |
 | `@rules_flutter//flutter:test_track_widget_creation` | `bool_flag` | `True` | stable |

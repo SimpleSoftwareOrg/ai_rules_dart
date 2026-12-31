@@ -53,6 +53,14 @@ config_setting(
     visibility = ["//visibility:public"],
 )
 
+# On for pubspec-less `flutter_test` targets that opt back into bundling every
+# regular dependency of the project's `flutter.pub` hub.
+config_setting(
+    name = "test_bundle_hub_packages_on",
+    flag_values = {"//flutter:test_bundle_hub_packages": "true"},
+    visibility = ["//visibility:public"],
+)
+
 config_setting(
     name = "plugins_from_model_on",
     flag_values = {":plugins_from_model": "true"},
