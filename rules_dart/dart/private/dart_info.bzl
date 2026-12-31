@@ -626,5 +626,12 @@ def _merged_dart_info(
         # Optional for readers, like the two fields above: a dependency built
         # without it leaves this target without it, and readers then take
         # their precise path. See `closure_facts.bzl`.
-        closure_facts = closure_facts(label, packages, resources, dep_infos, [str(dep.label) for dep in deps]),
+        closure_facts = closure_facts(
+            label,
+            packages,
+            resources,
+            dep_infos,
+            [str(dep.label) for dep in deps],
+            src_count = len(srcs),
+        ),
     )

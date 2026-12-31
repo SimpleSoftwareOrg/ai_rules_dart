@@ -21,6 +21,7 @@ load(
     "owner_index",
     "owners_unique",
     "roots_containing",
+    "source_count_of",
 )
 load("//dart/private:dart_analyzer_summary.bzl", "own_lib_sources", "unbacked_embedder_in_closure")
 load("//dart/private:dart_kernel.bzl", "shared_source_scan_needed")
@@ -43,7 +44,7 @@ def _file(short_path):
     """A fake source or resource `File`."""
     return struct(short_path = short_path, extension = short_path.rpartition(".")[2], is_directory = False)
 
-def _lib(label, records, deps = [], resources = []):
+def _lib(label, records, deps = [], resources = [], src_count = 0):
     """A fake `DartInfo` owning `records`, merged over `deps` as `dart_info()` merges."""
     return struct(
         package_name = records[0].package_name if len(records) == 1 else "",
@@ -56,6 +57,7 @@ def _lib(label, records, deps = [], resources = []):
             resources,
             deps,
             [d.label for d in deps],
+            src_count = src_count,
         ),
         label = label,
     )
@@ -245,8 +247,8 @@ _shared_source_scan_test = unittest.make(_shared_source_scan_test_impl)
 def _extend_facts_parity_test_impl(ctx):
     """`extend_closure_facts` matches rebuilding `closure_facts` over `deps + extra`."""
     env = unittest.begin(ctx)
-    dep = _lib("//dep", [_rec("dep", "dep", native_assets = ("dep.hook",))])
-    sky = _lib("//sky", [_rec("sky_engine", "third_party/sky")], resources = [_file("third_party/sky/lib/_embedder.yaml")])
+    dep = _lib("//dep", [_rec("dep", "dep", native_assets = ("dep.hook",))], src_count = 7)
+    sky = _lib("//sky", [_rec("sky_engine", "third_party/sky")], resources = [_file("third_party/sky/lib/_embedder.yaml")], src_count = 3)
     own_pkg = [_rec("app", "app")]
     own_res = [_file("app/lib/data.txt")]
 
@@ -263,6 +265,8 @@ def _extend_facts_parity_test_impl(ctx):
     asserts.equals(env, expected.merged, actual.merged)
     asserts.equals(env, sorted(expected.owners.to_list()), sorted(actual.owners.to_list()))
     asserts.equals(env, sorted(expected.owner_keys.to_list()), sorted(actual.owner_keys.to_list()))
+    asserts.equals(env, sorted(expected.src_counts.to_list()), sorted(actual.src_counts.to_list()))
+    asserts.equals(env, 10, source_count_of(actual))
 
     asserts.equals(env, None, extend_closure_facts(None, [sky], ["//sky"]))
     bare = struct(transitive_packages = depset(), transitive_resources = depset())
@@ -271,6 +275,35 @@ def _extend_facts_parity_test_impl(ctx):
     return unittest.end(env)
 
 _extend_facts_parity_test = unittest.make(_extend_facts_parity_test_impl)
+
+def _source_count_test_impl(ctx):
+    env = unittest.begin(ctx)
+    base = struct(closure_facts = closure_facts("//base", [], [], [], [], src_count = 10))
+    left = struct(closure_facts = closure_facts("//left", [], [], [base], ["//base"], src_count = 3))
+    right = struct(closure_facts = closure_facts("//right", [], [], [base], ["//base"], src_count = 5))
+    top = closure_facts("//top", [], [], [left, right], ["//left", "//right"], src_count = 2)
+    asserts.equals(env, 20, source_count_of(top))
+    asserts.equals(env, 18, source_count_of(top, exclude_label = "//top"))
+    asserts.equals(env, None, source_count_of(None))
+    asserts.equals(env, None, source_count_of(struct()))
+
+    # A legacy dep lacking `src_counts` yields None instead of under-counting as 0.
+    legacy = struct(closure_facts = struct(
+        owners = depset(),
+        owner_keys = depset(),
+        root_names = (),
+        embedders = (),
+        sky_engines = (),
+        nested_roots = False,
+        native_assets = False,
+        hook_errors = False,
+        merged = (),
+    ))
+    with_legacy = closure_facts("//top", [], [], [legacy], ["//legacy"], src_count = 2)
+    asserts.equals(env, None, source_count_of(with_legacy))
+    return unittest.end(env)
+
+_source_count_test = unittest.make(_source_count_test_impl)
 
 def closure_facts_test_suite(name):
     """Declares the closure facts unit tests and their `test_suite`.
@@ -288,4 +321,5 @@ def closure_facts_test_suite(name):
         _index_test,
         _shared_source_scan_test,
         _extend_facts_parity_test,
+        _source_count_test,
     )

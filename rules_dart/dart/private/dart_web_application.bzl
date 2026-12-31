@@ -11,6 +11,7 @@ load("//dart:providers.bzl", "DartInfo")
 load("//dart/private:aot_tool.bzl", "aot_tool_launch")
 load("//dart/private:build_settings.bzl", "EXTRA_DART_DEFINES_ATTR", "merge_dart_defines")
 load("//dart/private:common.bzl", "STABLE_SCHEME", "collect_transitive_resources", "collect_transitive_srcs", "writable_home_env")
+load("//dart/private:compile_memory.bzl", "dart_web_resource_set")
 load("//dart/private:executable_package.bzl", "EXECUTABLE_PACKAGE_ATTRS", "executable_package", "executable_packages")
 load("//dart/private:project_staging.bzl", "stage_dart_project")
 load("//dart/private:source_set.bzl", "COPY_TO_DIRECTORY_TOOLCHAINS")
@@ -87,9 +88,12 @@ def dart_web_compile_action(
     # analyzer's: a package staged without them is not the package. They are
     # not compile inputs — `dart compile js|wasm` reads `main` and follows
     # imports — but the tree they are staged into has to be complete.
+    # lint-allow: depset-flatten terminal web compile already stages every transitive source
+    dep_srcs = collect_transitive_srcs(ctx.attr.deps).to_list()
     all_srcs = (list(own_srcs) +
-                collect_transitive_srcs(ctx.attr.deps).to_list() +
+                dep_srcs +
                 collect_transitive_resources(ctx.attr.deps).to_list())
+    source_count = len(own_srcs) + len(dep_srcs)
     staged = stage_dart_project(
         ctx,
         packages,
@@ -164,6 +168,7 @@ def dart_web_compile_action(
         mnemonic = "DartCompileWeb",
         progress_message = "Compiling Dart %s %s" % (compile_mode, ctx.label),
         env = env,
+        resource_set = dart_web_resource_set(compile_mode, source_count),
         toolchain = _EXEC_TOOLS_TOOLCHAIN,
     )
     return output_dir

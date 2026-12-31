@@ -10,6 +10,7 @@ load(
     "stable_entry_path",
     "writable_home_env",
 )
+load("//dart/private:compile_memory.bzl", "dart_kernel_resource_set")
 load("//dart/private/tools:compile_wrapper.bzl", "wrapper_launch")
 
 visibility(["//dart/..."])
@@ -158,10 +159,11 @@ def _kernel_run_wrapper(ctx, dart_sdk_info, st, tools, args, outputs, gen_snapsh
         mnemonic = "DartKernel",
         progress_message = "Compiling Dart kernel %s" % ctx.label,
         env = writable_home_env(dart_sdk_info.dart, outputs[0]),
+        resource_set = dart_kernel_resource_set(st.source_count) if getattr(st, "source_count", None) != None else None,
         toolchain = st.toolchain_type,
     )
 
-def _kernel_run_direct(ctx, dart_sdk_info, tools, args, direct, outputs, toolchain_type):
+def _kernel_run_direct(ctx, dart_sdk_info, tools, args, direct, outputs, toolchain_type, source_count = None):
     """Runs `gen_kernel` directly via `dartaotruntime`; the action names `toolchain_type`."""
     ctx.actions.run(
         executable = tools.dartaotruntime,
@@ -174,6 +176,7 @@ def _kernel_run_direct(ctx, dart_sdk_info, tools, args, direct, outputs, toolcha
         mnemonic = "DartKernel",
         progress_message = "Compiling Dart kernel %s" % ctx.label,
         env = writable_home_env(dart_sdk_info.dart, outputs[0]),
+        resource_set = dart_kernel_resource_set(source_count) if source_count != None else None,
         toolchain = toolchain_type,
     )
 
@@ -227,7 +230,7 @@ def kernel_action(ctx, dart_sdk_info, st, aot, enable_asserts, extra_flags, prod
     direct = [st.main, st.package_config] + st.srcs
     if st.native_assets_yaml != None:
         direct.append(st.native_assets_yaml)
-    _kernel_run_direct(ctx, dart_sdk_info, tools, args, direct, outputs, st.toolchain_type)
+    _kernel_run_direct(ctx, dart_sdk_info, tools, args, direct, outputs, st.toolchain_type, source_count = getattr(st, "source_count", None))
 
 def linked_kernel_action(ctx, dart_sdk_info, st, output):
     """Runs the AOT front end over a linked kernel instead of sources.
@@ -264,4 +267,7 @@ def linked_kernel_action(ctx, dart_sdk_info, st, output):
     args.add(st.linked_kernel, format = "--from-dill=%s")
     args.add("-o", output)
     args.add(st.linked_kernel)
-    _kernel_run_direct(ctx, dart_sdk_info, tools, args, [st.linked_kernel], [output], st.toolchain_type)
+
+    # `gen_kernel_aot --from-dill --aot --tfa` runs full TFA over the linked
+    # kernel and measured within about 50 MB of from-sources `gen_kernel_aot`.
+    _kernel_run_direct(ctx, dart_sdk_info, tools, args, [st.linked_kernel], [output], st.toolchain_type, source_count = getattr(st, "source_count", None))

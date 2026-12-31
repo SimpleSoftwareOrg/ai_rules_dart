@@ -3,6 +3,7 @@
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("//dart/private:build_hooks.bzl", "native_assets_manifest")
 load("//dart/private:build_settings.bzl", "binary_link_modules", "merge_dart_defines")
+load("//dart/private:closure_facts.bzl", "facts_of", "source_count_of")
 load(
     "//dart/private:common.bzl",
     "collect_transitive_srcs",
@@ -130,6 +131,7 @@ def _compile_cfg(ctx, run, inputs):
     return struct(
         main = inputs.main,
         srcs = inputs.srcs,
+        source_count = getattr(inputs, "source_count", None),
         package_config = inputs.package_config,
         output = run.output,
         compile_mode = run.compile_mode,
@@ -181,6 +183,7 @@ def _source_compile(ctx, run):
         cfg = _compile_cfg(ctx, run, struct(
             main = inputs.main_input,
             srcs = inputs.srcs,
+            source_count = len(inputs.srcs),
             package_config = package_config,
             main_path = inputs.main_arg,
             defines = defines,
@@ -200,6 +203,14 @@ def _source_compile(ctx, run):
             embed_sources = DartTestRunnerMainInfo not in ctx.attr.main,
         )
     return code_asset_libs, recipe
+
+def _linked_source_count(ctx, run):
+    """Returns the closure's Dart source count from `closure_facts`, or None if unavailable."""
+    facts = facts_of(run.own.analyzable.dart_info)
+    dep_count = source_count_of(facts, exclude_label = str(ctx.label))
+    if dep_count == None:
+        return None
+    return dep_count + len(run.own_files)
 
 def _linked_compile(ctx, run, kernel_tools):
     """Links the modules with the platform, then runs the AOT steps over that kernel.
@@ -230,12 +241,15 @@ def _linked_compile(ctx, run, kernel_tools):
         kernel_link_options(platform_dill = find_sdk_kernel_tools(run.dart_sdk_info).product_platform_dill),
         own_defines = ctx.attr.defines,
     )
+
+    source_count = _linked_source_count(ctx, run)
     dart_compile_action(
         ctx = ctx,
         dart_sdk_info = run.dart_sdk_info,
         cfg = _compile_cfg(ctx, run, struct(
             main = linked,
             srcs = [],
+            source_count = source_count,
             package_config = None,
             main_path = None,
             defines = [],
@@ -269,12 +283,15 @@ def _linked_jit_compile(ctx, run, kernel_tools):
         kernel_link_options(),
         own_defines = ctx.attr.defines,
     )
+
+    source_count = _linked_source_count(ctx, run)
     dart_compile_action(
         ctx = ctx,
         dart_sdk_info = run.dart_sdk_info,
         cfg = _compile_cfg(ctx, run, struct(
             main = linked,
             srcs = [],
+            source_count = source_count,
             package_config = None,
             main_path = None,
             defines = [],
