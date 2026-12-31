@@ -576,6 +576,27 @@ The lines with `Target:` name the apps. An empty answer means none, an error mea
 
 **Do not put `test --build_tests_only` in `.bazelrc` for this** if it also turns on [static analysis](#static-analysis). The `dart_analyze` aspect checks the targets that the command builds by name, so with that flag it checks the tests alone: a finding in a library no longer fails `bazel test //...`, and nothing says so. A `manual` target is not analysed either, unless it is a member of a test group that the command builds, so keep the app's code in a `flutter_library`.
 
+#### Code that makes a release compile need much memory
+
+The step that writes the machine code (`gen_snapshot`) normally needs memory in proportion to the app. Two patterns of generated code break that when thousands of classes use them: twice as many classes then need three to four times the memory. Peak memory of `gen_snapshot`, measured with Dart 3.14.0 on Linux, one library for each class, code in the form that the generators write:
+
+| Pattern | 1,000 classes | 2,000 | 4,000 |
+| --- | ---: | ---: | ---: |
+| `freezed` union, read with `switch` | 287 MB | 496 MB | 936 MB |
+| `freezed` union, read with `.when` | 343 MB | 849 MB | 2,516 MB |
+| `json_serializable`, plain | 169 MB | 220 MB | 383 MB |
+| `json_serializable` with `genericArgumentFactories: true` | 401 MB | 1,005 MB | 3,799 MB |
+
+- Read `freezed` unions with a Dart `switch`. The methods `.when` and `.map` cost nothing as long as nobody calls them.
+- Set `genericArgumentFactories: true` only on the generic classes that need it.
+
+The rules book memory for this step by the number of source files, which cannot see such code. To book more, so that Bazel starts fewer large steps beside it:
+
+```text
+# .bazelrc
+common --modify_execution_info=FlutterAot(Elf|Macho)=+resources:memory:6000
+```
+
 ### `package:flutter` compiled in advance
 
 The prebuilt tools carry `package:flutter` already compiled, so a first build of a `flutter_test` or of a debug app does not compile it (11 to 12 s faster on GitHub's Linux runners). Nothing has to be set up. It is used when all of these hold:
