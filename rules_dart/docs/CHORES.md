@@ -93,8 +93,9 @@ Change them only when the version they name leaves the table.
    version stays unlisted until it builds on every listed SDK. CI runs only
    the oldest and the default line, so check here that the new version's VM
    accepts the workers' fixed VM flags (`AOT_WORKER_VM_FLAGS` in
-   `dart/private/aot_tool.bzl`, used in full by `DartAnalyze*` workers and
-   without `--new_gen_semi_max_size=` by `DartKernel*` workers): a VM that does
+   `dart/private/aot_tool.bzl`, used in full by `DartAnalyze*` and
+   `DartKernelLink` workers and without `--new_gen_semi_max_size=` by
+   `DartKernel*` workers): a VM that does
    not know one refuses to start every worker that passes it. From the new SDK's directory,
    `bin/dartaotruntime <each flag> bin/snapshots/frontend_server_aot.dart.snapshot --help 2>&1 | grep 'Setting VM flags failed'`
    must print nothing. A flag the new line rejects stays only for the lines

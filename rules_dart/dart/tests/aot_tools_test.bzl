@@ -56,10 +56,11 @@ def _actions_run_aot_test_impl(env, target):
         _check_action(env, action)
 
 def _link_stages_no_vm_test_impl(env, target):
-    """Asserts that an AOT link takes `dartaotruntime` as an input but not the VM or its snapshots."""
+    """Asserts that an AOT link passes `AOT_WORKER_VM_FLAGS` and takes `dartaotruntime` without the VM or its snapshots."""
     found = [a for a in target.actions if a.mnemonic == "DartKernelLink"]
     env.expect.that_int(len(found)).is_greater_than(0)
     for action in found:
+        _assert_aot_worker_vm_flags(env, action, "kernel_link.aot")
         names = [f.basename.removesuffix(".exe") for f in action.inputs.to_list()]
         env.expect.that_bool("dartaotruntime" in names).equals(True)
         for unwanted in ["dartvm", "kernel-service.dart.snapshot", "dartdevc.dart.snapshot", "dartdev_aot.dart.snapshot"]:
@@ -114,12 +115,15 @@ def _assert_non_aot_keeps_sdk_inputs(env, action):
     env.expect.that_bool("vm_platform_strong.dill" in names).equals(True)
     env.expect.that_bool(_has_sdk_core_dart(inputs)).equals(True)
 
-def _assert_analysis_worker_vm_flags(env, action):
-    """Asserts `AOT_WORKER_VM_FLAGS` lead the action, with no old-generation heap cap, then the snapshot."""
+def _assert_aot_worker_vm_flags(env, action, snapshot):
+    """Asserts `AOT_WORKER_VM_FLAGS` lead the action, with no old-generation heap cap, then `snapshot`."""
     env.expect.that_bool(any([a.startswith("--old_gen_heap_size") for a in action.argv])).equals(False)
     for i in range(len(AOT_WORKER_VM_FLAGS)):
         env.expect.that_str(action.argv[1 + i]).equals(AOT_WORKER_VM_FLAGS[i])
-    env.expect.that_str(action.argv[1 + len(AOT_WORKER_VM_FLAGS)]).contains("analyzer_summary.aot")
+    env.expect.that_str(action.argv[1 + len(AOT_WORKER_VM_FLAGS)]).contains(snapshot)
+
+def _assert_analysis_worker_vm_flags(env, action):
+    _assert_aot_worker_vm_flags(env, action, "analyzer_summary.aot")
 
 def _summary_and_analyze_omit_sdk_inputs_test_impl(env, target):
     """Asserts default AOT `DartAnalyzerSummary` and `DartAnalyze` omit SDK `lib/` and runtime files."""
