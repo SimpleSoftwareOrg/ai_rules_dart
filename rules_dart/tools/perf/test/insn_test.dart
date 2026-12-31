@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
@@ -20,6 +21,53 @@ Uint8List _sampleBytes(int value, int enabled, int running) {
 
 PerfHandle _constHandle(PerfSample s, {void Function()? onClose}) =>
     (read: () => s, close: onClose ?? () {});
+
+final class _FakeProcess implements Process {
+  @override
+  int get pid => 1234;
+  @override
+  Future<int> get exitCode async => 0;
+  @override
+  Stream<List<int>> get stdout => const Stream.empty();
+  @override
+  Stream<List<int>> get stderr => const Stream.empty();
+  @override
+  IOSink get stdin => throw UnimplementedError();
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
+}
+
+List<String> _fakeBazel(
+  Directory tmp,
+  String infoOut, {
+  bool infoOnly = false,
+}) {
+  if (Platform.isWindows) {
+    final bat = File('${tmp.path}/fake_bazel.bat')
+      ..writeAsStringSync(
+        infoOnly
+            ? '@echo off\r\necho $infoOut\r\n'
+            : '@echo off\r\n'
+                  'if "%1"=="info" (\r\n'
+                  '  echo $infoOut\r\n'
+                  '  exit /b 0\r\n'
+                  ')\r\n'
+                  'echo INFO: Elapsed time: 0.1s 1>&2\r\n',
+      );
+    // cmd takes a slash in the command for an option.
+    return ['cmd', '/c', bat.path.replaceAll('/', r'\')];
+  }
+  final sh = File('${tmp.path}/fake_bazel.sh')
+    ..writeAsStringSync(
+      infoOnly
+          ? '#!/bin/sh\necho "$infoOut"\n'
+          : '#!/bin/sh\n'
+                'if [ "\$1" = "info" ]; then echo "$infoOut"; exit 0; fi\n'
+                'echo "INFO: Elapsed time: 0.1s" >&2\n',
+    );
+  Process.runSync('chmod', ['+x', sh.path]);
+  return [sh.path];
+}
 
 void main() {
   group('perf_event_attr & parser', () {
@@ -168,7 +216,7 @@ void main() {
       },
     );
 
-    test('runCmd reads before starting (both rootInsn and owned)', () async {
+    test('runCmd reads before starting (rootInsn)', () async {
       final events = <String>[];
       final values = [1000, 1450];
       var i = 0;
@@ -187,27 +235,25 @@ void main() {
         },
       );
       final done = await runCmd(
-        const Cmd(['true'], cwd: '/'),
+        const Cmd(['fake'], cwd: '.'),
         countInstructions: true,
         rootInsn: root,
-        startProcess: (exe, args, {workingDirectory, environment}) {
+        startProcess: (exe, args, {workingDirectory, environment}) async {
           events.add('spawn');
-          return Process.start(
-            exe,
-            args,
-            workingDirectory: workingDirectory,
-            environment: environment,
-          );
+          return _FakeProcess();
         },
         started: (_) => events.add('started'),
       );
       expect(events, ['open:0', 'read:0', 'spawn', 'started', 'read:1']);
       expect(done.instructions?.total, 450);
+    });
 
-      events.clear();
-      i = 0;
+    test('runCmd reads before starting (owned)', () async {
+      final events = <String>[];
+      final values = [1000, 1450];
+      var i = 0;
       final ownedDone = await runCmd(
-        const Cmd(['true'], cwd: '/'),
+        const Cmd(['fake'], cwd: '.'),
         countInstructions: true,
         perfOpener: (pid, {onExec = false}) {
           events.add('open:$pid');
@@ -220,14 +266,9 @@ void main() {
             close: () => events.add('close:$pid'),
           );
         },
-        startProcess: (exe, args, {workingDirectory, environment}) {
+        startProcess: (exe, args, {workingDirectory, environment}) async {
           events.add('spawn');
-          return Process.start(
-            exe,
-            args,
-            workingDirectory: workingDirectory,
-            environment: environment,
-          );
+          return _FakeProcess();
         },
         started: (_) => events.add('started'),
       );
@@ -240,7 +281,7 @@ void main() {
         'close:0',
       ]);
       expect(ownedDone.instructions?.total, 450);
-    });
+    }, skip: !Platform.isLinux ? 'linux' : null);
   });
 
   group('RoleInsnSampler', () {
@@ -322,7 +363,7 @@ void main() {
       final res = s.stop();
       expect(res.byRole, isEmpty);
       expect(res.unreadRoles.keys, containsAll(['bazel_server', 'DartKernel']));
-    });
+    }, skip: Platform.isWindows ? 'chmod' : null);
   });
 
   group('BazelFlow instructions with profile=false', () {
@@ -334,12 +375,22 @@ void main() {
         final realOb = Directory('${tmp.path}/real_ob/server')
           ..createSync(recursive: true);
         File('${realOb.path}/server.pid.txt').writeAsStringSync('42\n');
-        final linkOb = Link('${tmp.path}/link_ob')
-          ..createSync('${tmp.path}/real_ob');
+        var obOut = '${tmp.path}/real_ob';
+        if (!Platform.isWindows) {
+          final linkOb = Link('${tmp.path}/link_ob')
+            ..createSync('${tmp.path}/real_ob');
+          obOut = linkOb.path;
+        } else {
+          try {
+            final linkOb = Link('${tmp.path}/link_ob')
+              ..createSync('${tmp.path}/real_ob');
+            obOut = linkOb.path;
+          } on FileSystemException {
+            // Symlinks need privilege on some Windows hosts; still test PID check.
+          }
+        }
         Directory('${tmp.path}/proc/42').createSync(recursive: true);
-        final fakeBazel = File('${tmp.path}/fake_bazel.sh')
-          ..writeAsStringSync('#!/bin/sh\necho "${linkOb.path}"\n');
-        Process.runSync('chmod', ['+x', fakeBazel.path]);
+        final fakeBazel = _fakeBazel(tmp, obOut, infoOnly: true);
         final root = RootInsnCounter.open(
           os: 'linux',
           opener: (_, {onExec = false}) =>
@@ -348,7 +399,7 @@ void main() {
         final ctx = Ctx(
           repo: tmp.path,
           scratch: '${tmp.path}/scratch',
-          bazel: [fakeBazel.path],
+          bazel: fakeBazel,
           stockEnv: const {},
           runs: 1,
           noisyLoad: 10,
@@ -390,17 +441,11 @@ void main() {
         ..createSync(recursive: true);
       File('${ob.path}/server.pid.txt').writeAsStringSync('10\n');
       Directory('${tmp.path}/proc/10').createSync(recursive: true);
-      final fakeBazel = File('${tmp.path}/fake_bazel.sh')
-        ..writeAsStringSync(
-          '#!/bin/sh\n'
-          'if [ "\$1" = "info" ]; then echo "${tmp.path}/ob"; exit 0; fi\n'
-          'echo "INFO: Elapsed time: 0.1s" >&2\n',
-        );
-      Process.runSync('chmod', ['+x', fakeBazel.path]);
+      final fakeBazel = _fakeBazel(tmp, '${tmp.path}/ob');
       final ctx = Ctx(
         repo: tmp.path,
         scratch: '${tmp.path}/scratch',
-        bazel: [fakeBazel.path],
+        bazel: fakeBazel,
         stockEnv: const {},
         runs: 1,
         noisyLoad: 10,
@@ -438,17 +483,11 @@ void main() {
           ..createSync(recursive: true);
         File('${ob.path}/server.pid.txt').writeAsStringSync('10\n');
         Directory('${tmp.path}/proc/10').createSync(recursive: true);
-        final fakeBazel = File('${tmp.path}/fake_bazel.sh')
-          ..writeAsStringSync(
-            '#!/bin/sh\n'
-            'if [ "\$1" = "info" ]; then echo "${tmp.path}/ob"; exit 0; fi\n'
-            'echo "INFO: Elapsed time: 0.1s" >&2\n',
-          );
-        Process.runSync('chmod', ['+x', fakeBazel.path]);
+        final fakeBazel = _fakeBazel(tmp, '${tmp.path}/ob');
         final ctx = Ctx(
           repo: tmp.path,
           scratch: '${tmp.path}/scratch',
-          bazel: [fakeBazel.path],
+          bazel: fakeBazel,
           stockEnv: const {},
           runs: 1,
           noisyLoad: 10,
@@ -488,17 +527,11 @@ void main() {
         ..createSync(recursive: true);
       File('${ob.path}/server.pid.txt').writeAsStringSync('42\n');
       Directory('${tmp.path}/proc/42').createSync(recursive: true);
-      final fakeBazel = File('${tmp.path}/fake_bazel.sh')
-        ..writeAsStringSync(
-          '#!/bin/sh\n'
-          'if [ "\$1" = "info" ]; then echo "${tmp.path}/ob"; exit 0; fi\n'
-          'echo "INFO: Elapsed time: 0.1s" >&2\n',
-        );
-      Process.runSync('chmod', ['+x', fakeBazel.path]);
+      final fakeBazel = _fakeBazel(tmp, '${tmp.path}/ob');
       final ctx = Ctx(
         repo: tmp.path,
         scratch: '${tmp.path}/scratch',
-        bazel: [fakeBazel.path],
+        bazel: fakeBazel,
         stockEnv: const {},
         runs: 1,
         noisyLoad: 10,
@@ -546,13 +579,7 @@ void main() {
 
         addProc(10, 1, ['bazel(ws)', '-jar', '/ob/A-server.jar']);
         addProc(20, 10, ['dartaotruntime', 'module_compiler.aot']);
-        final fakeBazel = File('${tmp.path}/fake_bazel.sh')
-          ..writeAsStringSync(
-            '#!/bin/sh\n'
-            'if [ "\$1" = "info" ]; then echo "${tmp.path}/ob"; exit 0; fi\n'
-            'echo "INFO: Elapsed time: 0.1s" >&2\n',
-          );
-        Process.runSync('chmod', ['+x', fakeBazel.path]);
+        final fakeBazel = _fakeBazel(tmp, '${tmp.path}/ob');
         var rootRead = 0;
         final rootVals = [1000, 96000];
         final root = RootInsnCounter.open(
@@ -566,7 +593,7 @@ void main() {
         final ctx = Ctx(
           repo: tmp.path,
           scratch: '${tmp.path}/scratch',
-          bazel: [fakeBazel.path],
+          bazel: fakeBazel,
           stockEnv: const {},
           runs: 1,
           noisyLoad: 10,
