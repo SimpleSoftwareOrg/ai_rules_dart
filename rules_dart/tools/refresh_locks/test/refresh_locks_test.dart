@@ -374,14 +374,38 @@ void main() {
   test('runPool keeps within its limit and keeps the order', () async {
     var running = 0;
     var peak = 0;
-    final results = await runPool<int, int>(List.generate(7, (i) => i), 3, (
-      i,
-    ) async {
-      peak = peak < ++running ? running : peak;
-      await Future<void>.delayed(Duration(milliseconds: 5 * (7 - i)));
-      running--;
-      return i * 2;
-    });
+    final gates = List.generate(7, (_) => Completer<void>());
+    final started = List.generate(7, (_) => Completer<void>());
+    final Future<List<int>> pending = runPool<int, int>(
+      List.generate(7, (i) => i),
+      3,
+      (i) async {
+        peak = peak < ++running ? running : peak;
+        started[i].complete();
+        await gates[i].future;
+        running--;
+        return i * 2;
+      },
+    );
+    await Future.wait([
+      started[0].future,
+      started[1].future,
+      started[2].future,
+    ]);
+    expect(started[3].isCompleted, isFalse);
+    // Complete in reverse order to verify output order matches input order.
+    gates[2].complete();
+    await started[3].future;
+    gates[1].complete();
+    await started[4].future;
+    gates[0].complete();
+    await started[5].future;
+    gates[3].complete();
+    await started[6].future;
+    for (var i = 4; i < 7; i++) {
+      gates[i].complete();
+    }
+    final results = await pending;
     expect(peak, 3);
     expect(results, [0, 2, 4, 6, 8, 10, 12]);
   });

@@ -1728,18 +1728,30 @@ void main() {
         await output.close();
       });
       int simRssBytes = 50 << 20;
-      final Future<void> done = runPersistentWorker(
-        [
-          '--persistent_worker',
-          '--analysis-store-min-inputs=0',
-          '--analysis-session-min-files=1',
-          '--analysis-max-rss-mb=100',
-        ],
-        input: input.stream,
-        output: outSink,
-        sessionTempDir: sessionTmp.path,
-        currentRssBytes: () => simRssBytes,
-        idleTrimDelay: const Duration(milliseconds: 30),
+      final printed = <String>[];
+      final idleDone = Completer<void>();
+      final Future<void> done = IOOverrides.runZoned(
+        () => runPersistentWorker(
+          [
+            '--persistent_worker',
+            '--analysis-store-min-inputs=0',
+            '--analysis-session-min-files=1',
+            '--analysis-max-rss-mb=100',
+          ],
+          input: input.stream,
+          output: outSink,
+          sessionTempDir: sessionTmp.path,
+          currentRssBytes: () => simRssBytes,
+          idleTrimDelay: const Duration(milliseconds: 30),
+        ),
+        stderr: () => _Log(
+          printed,
+          onLine: (line) {
+            if (line == 'worker: idle step' && !idleDone.isCompleted) {
+              idleDone.complete();
+            }
+          },
+        ),
       );
 
       // 1st request below RSS budget opens a session cleanly.
@@ -1752,8 +1764,8 @@ void main() {
       );
       expect(Directory(analyzeRoot).listSync(), hasLength(1));
 
-      // Let idle timer fire cleanly between requests.
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      // Wait for the worker's own idle step between requests.
+      await idleDone.future.timeout(const Duration(seconds: 30));
 
       // 2nd request exceeds simulated RSS (150 MB > 100 MB), triggering eviction.
       simRssBytes = 150 << 20;
@@ -2507,11 +2519,24 @@ final class _TimedWorker {
         currentRssBytes: currentRssBytes,
         idleTrimDelay: _idleTrimDelay,
       ),
-      stderr: () => _Log(printed),
+      stderr: () => _Log(
+        printed,
+        onLine: (line) {
+          if (line == 'worker: idle step') {
+            _idleSteps++;
+            final Completer<void>? waiter = _idleWaiter;
+            if (waiter != null && !waiter.isCompleted) waiter.complete();
+          }
+        },
+      ),
     );
   }
 
   static const _idleTrimDelay = Duration(milliseconds: 500);
+
+  int _idleSteps = 0;
+  int _idleStepsAtAnswer = 0;
+  Completer<void>? _idleWaiter;
 
   final _input = StreamController<List<int>>();
   final _output = StreamController<List<int>>();
@@ -2541,6 +2566,7 @@ final class _TimedWorker {
       ),
     );
     expect(await _answers.moveNext(), isTrue);
+    _idleStepsAtAnswer = _idleSteps;
     final ({int exitCode, String output}) answer = _decodeWorkResponse(
       _answers.current,
     );
@@ -2566,8 +2592,14 @@ final class _TimedWorker {
     return line;
   }
 
-  /// Waits until the worker trimmed what it keeps.
-  Future<void> idled() => Future.delayed(_idleTrimDelay * 3);
+  /// Waits until the worker emits an idle step after the last answer.
+  Future<void> idled() async {
+    while (_idleSteps <= _idleStepsAtAnswer) {
+      final waiter = Completer<void>();
+      _idleWaiter = waiter;
+      await waiter.future.timeout(const Duration(seconds: 30));
+    }
+  }
 
   Future<void> close() async {
     await _input.close();
@@ -2618,12 +2650,17 @@ final class _TimedWorker {
 
 /// The lines written to it as a process's stderr.
 final class _Log implements Stdout {
-  _Log(this._lines);
+  _Log(this._lines, {this.onLine});
 
   final List<String> _lines;
+  final void Function(String line)? onLine;
 
   @override
-  void writeln([Object? object = '']) => _lines.add('$object');
+  void writeln([Object? object = '']) {
+    final line = '$object';
+    _lines.add(line);
+    onLine?.call(line);
+  }
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

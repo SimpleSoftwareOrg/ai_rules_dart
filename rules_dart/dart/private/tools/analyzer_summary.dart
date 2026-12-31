@@ -193,6 +193,8 @@ Future<void> runPersistentWorker(
   final Stream<List<int>> inStream = input ?? stdin;
   final Map<String, String> env = environment ?? Platform.environment;
   final flags = [...startupArgs]..remove('--persistent_worker');
+  final Duration clockOffset = takeWorkerClockOffset(flags);
+  final DateTime Function() now = workerClock(clockOffset);
   final bool timing = takeWorkerTiming(flags);
   // Bazel writes a worker's stderr to its log, not to the build's output.
   if (flags.contains(ignoredFineDependenciesFlag)) {
@@ -248,17 +250,15 @@ Future<void> runPersistentWorker(
   Timer? idleTimer;
   final sandbox = WorkerSandbox.current();
   void answer(WorkerResponse response) {
-    // Only compared with the times of files.
-    // ignore: no_wall_clock_in_actions
-    sandbox.answering(DateTime.now());
+    // Must stay on the unshifted wall clock so sentAfter never moves ahead of a late file.
+    sandbox.answering(wallNow());
     (output ?? stdout).add(response.write());
   }
 
   try {
     await for (final bytes in WorkerFrames(inStream)) {
       // Files that a next build writes are later (see [SummaryByteCache]).
-      // ignore: no_wall_clock_in_actions
-      final DateTime arrival = sandbox.sentAfter ?? DateTime.now();
+      final DateTime arrival = sandbox.sentAfter ?? now();
       final request = WorkerRequest.read(bytes);
       if (request.cancel) {
         continue;
@@ -362,7 +362,7 @@ Future<void> runPersistentWorker(
       if (effectiveIdleDelay > Duration.zero) {
         idleTimer = Timer(effectiveIdleDelay, () {
           _trimIdleCaches(summaryCache, analysisCache, report: timing);
-          if (effectiveIdleDelay < baseIdleDelay) {
+          if (effectiveIdleDelay < baseIdleDelay || idleTrimDelay != null) {
             stderr.writeln('worker: idle step');
           }
         });

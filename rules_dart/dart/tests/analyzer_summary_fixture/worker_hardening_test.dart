@@ -262,10 +262,14 @@ void main(List<String> args) {
 
     // 3. Update pkg_dep to V2 (adding bar()), re-summarize, and re-analyze
     // with empty digest -> must re-stat and pass (exit 0)
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    File('${tmp.path}/pkg_dep/lib/dep.dart').writeAsStringSync(
-      'int foo() => 1;\nint bar() => 2;\nString extra() => "v2";\n',
-    );
+    final depFile = File('${tmp.path}/pkg_dep/lib/dep.dart');
+    depFile
+      ..writeAsStringSync(
+        'int foo() => 1;\nint bar() => 2;\nString extra() => "v2";\n',
+      )
+      ..setLastModifiedSync(
+        depFile.lastModifiedSync().add(const Duration(seconds: 2)),
+      );
     res = await send([
       'summarize',
       '--sdk',

@@ -25,8 +25,12 @@ base class _Around implements KeptWorker {
   final KeptWorker _worker;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) =>
-      _worker.ask(request, seen: seen, old: old);
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) => _worker.ask(request, seen: seen, old: old, aged: aged);
 
   @override
   Future<Answer> fresh(Request request) => _worker.fresh(request);
@@ -56,9 +60,14 @@ final class _Forgets extends _Around {
   _Forgets(super._worker);
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) async {
     await _worker.restart();
-    return await super.ask(request, seen: seen, old: old);
+    return await super.ask(request, seen: seen, old: old, aged: aged);
   }
 }
 
@@ -69,7 +78,12 @@ final class _OldDigests extends _Around {
   Request? _before;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) {
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) {
     final Map<String, String>? old = _before?.files;
     _before = request;
     return _worker.ask(
@@ -80,6 +94,7 @@ final class _OldDigests extends _Around {
         outputs: request.outputs,
         unusedInputs: request.unusedInputs,
       ),
+      aged: aged,
     );
   }
 }
@@ -94,7 +109,6 @@ void main(List<String> arguments) {
     int large = 1,
     int atLeast = 3,
     List<String> flags = const [],
-    Duration? realPause,
     KeptWorker Function(KeptWorker worker)? as,
     void Function(String line)? onTiming,
     bool inSandbox = false,
@@ -105,7 +119,6 @@ void main(List<String> arguments) {
         action,
         servedIn: RegExp(r' hits=(\d+)'),
         flags: flags,
-        realPause: realPause,
         onTiming: onTiming,
         inSandbox: inSandbox,
       );
@@ -151,10 +164,8 @@ void main(List<String> arguments) {
       test('seed $seed, with room for few kernels', () {
         return runCrowded(seed, steps: 400);
       });
-      // Fifteen or more of them, each longer than the 30 seconds that the worker waits.
-      test('after real pauses', () {
-        return run(9, realPause: const Duration(seconds: 40));
-      });
+      // Waits for the worker's own 'worker: idle step' event instead of 40 s.
+      test('after idle steps', () => run(9));
     }, timeout: const Timeout(Duration(minutes: 25)));
     return;
   }

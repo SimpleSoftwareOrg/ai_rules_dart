@@ -882,16 +882,17 @@ Future<bool> _hasWorkingPty() async {
 /// One launcher run: collects its output and reads the VM's pid and port.
 class _Run {
   _Run(this.process) {
-    process.stdout.transform(utf8.decoder).listen((String text) {
+    _stdoutDone = process.stdout.transform(utf8.decoder).listen((String text) {
       _buffer.write(text);
       final String? line = _firstLine(_buffer.toString());
       if (line != null && !_first.isCompleted) _first.complete(line);
-    });
+    }).asFuture<void>();
   }
 
   final Process process;
   final StringBuffer _buffer = StringBuffer();
   final Completer<String> _first = Completer<String>();
+  late final Future<void> _stdoutDone;
 
   static String? _firstLine(String text) {
     final int end = text.indexOf('\n');
@@ -907,7 +908,7 @@ class _Run {
   /// All the output, once the launcher has exited.
   Future<String> get output async {
     await process.exitCode;
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await _stdoutDone;
     return _buffer.toString();
   }
 }

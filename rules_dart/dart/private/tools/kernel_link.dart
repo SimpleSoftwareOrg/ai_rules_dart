@@ -554,17 +554,21 @@ class KernelLinkCache {
 }
 
 Future<void> main(List<String> args) async {
-  // Compared with the times of files, never written to an output.
-  // ignore: no_wall_clock_in_actions
-  final started = DateTime.now();
   final List<String> expanded = expandParamFiles(args);
+  final Duration clockOffset = takeWorkerClockOffset(expanded);
+  final DateTime started = workerClock(clockOffset)();
   final bool timing = takeWorkerTiming(expanded);
   final int? maxCacheMb = takeMaxCacheMb(expanded);
   final cache = maxCacheMb == null
       ? KernelLinkCache()
       : KernelLinkCache(maxCacheBytes: maxCacheMb << 20);
   if (expanded.contains('--persistent_worker')) {
-    await _runPersistentWorker(cache, started, timing: timing);
+    await _runPersistentWorker(
+      cache,
+      started,
+      timing: timing,
+      clockOffset: clockOffset,
+    );
     return;
   }
   final WorkerTiming? timed = timing ? WorkerTiming(_tool) : null;
@@ -634,6 +638,7 @@ Future<void> _runPersistentWorker(
   KernelLinkCache cache,
   DateTime started, {
   required bool timing,
+  required Duration clockOffset,
 }) async {
   var served = 0;
   await serveWorker(
@@ -641,6 +646,7 @@ Future<void> _runPersistentWorker(
     output: stdout,
     maxConcurrent: 4,
     started: started,
+    clockOffset: clockOffset,
     handle: (Uint8List bytes, _, DateTime arrival) async {
       cache.arrival = arrival;
       final request = WorkerRequest.read(bytes, copyDigests: false);

@@ -16,8 +16,12 @@ base class _Around implements KeptWorker {
   final KeptWorker _worker;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) =>
-      _worker.ask(request, seen: seen, old: old);
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) => _worker.ask(request, seen: seen, old: old, aged: aged);
 
   @override
   Future<Answer> fresh(Request request) => _worker.fresh(request);
@@ -47,9 +51,14 @@ final class _Forgets extends _Around {
   _Forgets(super._worker);
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) async {
     await _worker.restart();
-    return await super.ask(request, seen: seen, old: old);
+    return await super.ask(request, seen: seen, old: old, aged: aged);
   }
 }
 
@@ -60,7 +69,12 @@ final class _OldDigests extends _Around {
   Request? _before;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) {
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) {
     final Map<String, String>? prev = _before?.files;
     _before = request;
     return _worker.ask(
@@ -71,6 +85,7 @@ final class _OldDigests extends _Around {
         outputs: request.outputs,
         unusedInputs: request.unusedInputs,
       ),
+      aged: aged,
     );
   }
 }
@@ -92,7 +107,9 @@ final class _NormalizedWorker extends _Around {
     Request request, {
     Request? seen,
     bool old = false,
-  }) async => _strip(await super.ask(request, seen: seen, old: old));
+    bool aged = false,
+  }) async =>
+      _strip(await super.ask(request, seen: seen, old: old, aged: aged));
 
   @override
   Future<Answer> fresh(Request request) async =>

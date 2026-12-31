@@ -117,11 +117,18 @@ _Rig _createRig(
   Duration idleDelay = Duration.zero,
   void Function()? onWrite,
   void Function() onIdle = _noIdleStep,
+  Duration clockOffset = Duration.zero,
 }) {
   final input = StreamController<List<int>>();
   final output = StreamController<List<int>>();
+  final outputGrew = StreamController<void>.broadcast();
   final bytes = <int>[];
-  output.stream.listen(bytes.addAll);
+  var version = 0;
+  output.stream.listen((chunk) {
+    bytes.addAll(chunk);
+    version++;
+    outputGrew.add(null);
+  });
   final Future<void> done = serveWorker(
     input: input.stream,
     output: onWrite == null
@@ -133,6 +140,7 @@ _Rig _createRig(
     sandbox: sandbox,
     idleDelay: idleDelay,
     onIdle: onIdle,
+    clockOffset: clockOffset,
   );
   Future<List<_Answer>> answers() =>
       WorkerFrames(Stream<List<int>>.value(List<int>.of(bytes)))
@@ -141,20 +149,38 @@ _Rig _createRig(
   return (
     send: input.add,
     waitForAnswers: (int count) async {
-      while ((await answers()).length < count) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
+      while (true) {
+        final before = version;
+        if ((await answers()).length >= count) return;
+        if (version == before) await outputGrew.stream.first;
       }
     },
     finish: () async {
       await input.close();
       await done;
       await output.close();
+      await outputGrew.close();
       return await answers();
     },
   );
 }
 
 void _noIdleStep() {}
+
+final class _FakeTimer implements Timer {
+  bool cancelled = false;
+
+  @override
+  void cancel() {
+    cancelled = true;
+  }
+
+  @override
+  bool get isActive => !cancelled;
+
+  @override
+  int get tick => 0;
+}
 
 /// Calls [_onWrite] when an answer is written, before it is.
 final class _WatchedSink implements IOSink {
@@ -262,6 +288,37 @@ void _registerSandboxTests() {
 }
 
 void _registerIdleTests() {
+  test('default idle delay is idleCompactDelay without waiting', () async {
+    final input = StreamController<List<int>>();
+    final output = StreamController<List<int>>();
+    final answered = Completer<void>();
+    output.stream.listen((_) {
+      if (!answered.isCompleted) answered.complete();
+    });
+    final delays = <Duration>[];
+    var idleSteps = 0;
+    final Future<void> done = serveWorker(
+      input: input.stream,
+      output: IOSink(output),
+      handle: (_, _, _) async => (exitCode: 0, output: ''),
+      maxConcurrent: 1,
+      onIdle: () => idleSteps++,
+      startTimer: (Duration delay, void Function() callback) {
+        delays.add(delay);
+        callback();
+        return _FakeTimer();
+      },
+    );
+    input.add(_request(1, ['first']));
+    await answered.future;
+    await input.close();
+    await done;
+    await output.close();
+    expect(delays, [idleCompactDelay]);
+    expect(idleCompactDelay, const Duration(seconds: 30));
+    expect(idleSteps, 1);
+  });
+
   test('the environment can only shorten the wait for the idle step', () {
     Duration delay(String? value, {Duration of = idleCompactDelay}) =>
         shorterIdleDelay(
@@ -308,6 +365,25 @@ void _registerIdleTests() {
     expect(idleSteps, 1, reason: 'no second step without a new request');
     await rig.finish();
   });
+
+  test(
+    'in a sandbox serveWorker uses sentAfter rather than the clock',
+    () async {
+      final fixed = DateTime.utc(2020, 6, 2);
+      final arrivals = <DateTime>[];
+      final _Rig rig = _createRig(
+        (_, _, DateTime arrival) async {
+          arrivals.add(arrival);
+          return (exitCode: 0, output: '');
+        },
+        sandbox: WorkerSandbox.atTime(fixed),
+        clockOffset: const Duration(hours: 1),
+      );
+      rig.send(_request(1, ['first']));
+      await rig.finish();
+      expect(arrivals, [fixed]);
+    },
+  );
 
   test('a request sent during the idle step came at its begin', () async {
     final arrivals = <DateTime>[];
@@ -412,13 +488,15 @@ void _registerMultiplexInMemoryTests() {
 
 void _registerBadFrameInMemoryTests() {
   test('a truncated varint is answered, a running request kept', () async {
+    final entered = Completer<void>();
     final release = Completer<void>();
     final _Rig rig = _createRig((Uint8List frame, _, _) async {
+      entered.complete();
       await release.future;
       return (exitCode: 0, output: 'out-${_argumentOf(frame)}');
     });
     rig.send(_request(11, ['slow']));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await entered.future;
     rig.send(_framedPayload([0x18, 0x07, 0x18, 0x80]));
     await rig.waitForAnswers(1);
     release.complete();
@@ -474,17 +552,19 @@ void _registerBadFrameInMemoryTests() {
 
 void _registerCancelInMemoryTests() {
   test('a cancelled running request is answered as cancelled once', () async {
+    final entered = Completer<void>();
     final never = Completer<void>();
     final _Rig rig = _createRig((
       Uint8List frame,
       Future<void> cancelled,
       _,
     ) async {
+      entered.complete();
       await Future.any([never.future, cancelled]);
       return (exitCode: 0, output: 'late');
     });
     rig.send(_request(5, ['stuck']));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await entered.future;
     rig.send(_request(5, const [], cancel: true));
     await rig.waitForAnswers(1);
     never.complete();
@@ -498,6 +578,7 @@ void _registerCancelInMemoryTests() {
   test(
     'a cancelled request keeps its slot until its handler returns',
     () async {
+      final firstEntered = Completer<void>();
       final release = Completer<void>();
       final ran = <String>[];
       var running = 0;
@@ -512,12 +593,15 @@ void _registerCancelInMemoryTests() {
         running++;
         if (running > mostAtOnce) mostAtOnce = running;
         // A handler that does not stop on cancel, as the module compiler's.
-        if (name == 'first') await release.future;
+        if (name == 'first') {
+          firstEntered.complete();
+          await release.future;
+        }
         running--;
         return (exitCode: 0, output: name);
       });
       rig.send(_request(1, ['first']));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await firstEntered.future;
       rig.send(_request(1, const [], cancel: true));
       await rig.waitForAnswers(1);
       rig.send(_request(2, ['second']));
@@ -567,6 +651,7 @@ void _registerCancelInMemoryTests() {
   });
 
   test('a cancelled queued request never runs', () async {
+    final firstEntered = Completer<void>();
     final release = Completer<void>();
     final ran = <String>[];
     final _Rig rig = _createRig(maxConcurrent: 1, (
@@ -576,12 +661,15 @@ void _registerCancelInMemoryTests() {
     ) async {
       final String name = _argumentOf(frame);
       ran.add(name);
-      if (name == 'first') await release.future;
+      if (name == 'first') {
+        firstEntered.complete();
+        await release.future;
+      }
       return (exitCode: 0, output: name);
     });
     rig.send(_request(1, ['first']));
     rig.send(_request(2, ['queued']));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await firstEntered.future;
     rig.send(_request(2, const [], cancel: true));
     await rig.waitForAnswers(1);
     release.complete();
