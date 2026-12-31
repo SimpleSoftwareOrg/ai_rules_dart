@@ -97,10 +97,9 @@
 //
 // A module of enough sources gets a state of its own, on which its next
 // request compiles only the sources that changed: from its first request with
-// `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` on its
-// first request when it arrives alone (unconfirmed until its next request with
-// the same key; at most one per worker, dropped first at every limit) or once
-// two requests in a row differ in its own sources only (see `ModuleEdits`).
+// `--keep-module-min-sources=N`, and with `--keep-edited-min-sources=N` once it
+// is being edited (from its first edit at 200 sources or more by default, and
+// from its second edit in a row between 100 and 199; see `ModuleEdits`).
 // One that is being edited keeps its place when another input changes, and is
 // compiled whole: on what its old state has of the inputs, or, with
 // `--free-old-state-from-mb=N` megabytes of source or more (default 8), after
@@ -1120,6 +1119,7 @@ class Compiler {
     this.timing = false,
     this.keepModuleMinSources = defaultKeepModuleMinSources,
     this.keepEditedMinSources = defaultKeepEditedMinSources,
+    this.keepFirstEditMinSources = defaultKeepFirstEditMinSources,
     this.keepLargeFromFirst = false,
     Duration aloneAfter = ModuleEdits.defaultAloneAfter,
     int? moduleBudgetMb,
@@ -1202,15 +1202,24 @@ class Compiler {
   static const defaultKeepModuleMinSources = 256;
 
   /// The fewest sources a smaller library module has for the worker to keep it
-  /// once it is being edited (`--keep-edited-min-sources=N`; 0 keeps none):
-  /// on its first request when it arrives alone (unconfirmed until its next
-  /// request with the same key; at most one per worker, dropped first at every
-  /// limit), or from the second of two requests that differ in the module's own
-  /// sources alone. See [ModuleEdits]. A state of a Flutter module's own costs
-  /// about 100 MB and 0.3 to 0.4 s once, whatever its size: at 60 sources each
-  /// later edit saved 0.07 s, at 300 it saved 0.35 s.
+  /// once it is being edited (`--keep-edited-min-sources=N`; 0 keeps none), and
+  /// [keepFirstEditMinSources], from how many sources on its first edit already
+  /// keeps it (on an alone first request, unconfirmed until the next request
+  /// with the same key, or on the second request after a batch compile) rather
+  /// than its second edit in a row in this worker. See [ModuleEdits].
+  ///
+  /// A state of a Flutter module's own costs about 200 MB and 6 to 9 G
+  /// instructions once. At 100 to 150 sources, keeping from the first edit cost
+  /// 57 to 63 % more worker instructions across one edit each in six modules
+  /// than waiting for a second edit in a row (32.3 vs 19.9 G at 100; 45.2 vs
+  /// 28.8 G at 150) and 539 to 554 MB higher single-worker RSS, while keeping
+  /// on the second edit cut eight edits of one 150-source module by 50 % over
+  /// never keeping (38.2 to 19.2 G). From 200 sources on, keeping from the
+  /// first edit saved 43 to 53 % over four edits (62 % at 488 on DevTools).
   final int keepEditedMinSources;
   static const defaultKeepEditedMinSources = 100;
+  final int keepFirstEditMinSources;
+  static const defaultKeepFirstEditMinSources = 200;
 
   /// Whether a large module (`--group-from-mb`) is kept from its first compile
   /// as outline-only state (`--keep-large-from-first`).
@@ -4142,6 +4151,7 @@ class Compiler {
                 _modules[id]?.stateKey == r.stateKey ||
                 _isLarge(r, groupFromBytes),
       alone: large ? false : null,
+      onSecondEdit: !large && r.sources.length < keepFirstEditMinSources,
     );
     _lastModuleEdited = edited;
     for (final other in dropped) {
@@ -6652,6 +6662,7 @@ Future<void> main(List<String> argv) async {
   int? keptRssCapMb;
   int keepModuleMinSources = Compiler.defaultKeepModuleMinSources;
   int keepEditedMinSources = Compiler.defaultKeepEditedMinSources;
+  int keepFirstEditMinSources = Compiler.defaultKeepFirstEditMinSources;
   var keepLargeFromFirst = false;
   Duration aloneAfter = ModuleEdits.defaultAloneAfter;
   int? moduleBudgetMb = _moduleBudgetFromEnvironment();
@@ -6687,7 +6698,9 @@ Future<void> main(List<String> argv) async {
     } else if (arg.startsWith('--keep-module-min-sources=')) {
       keepModuleMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
     } else if (arg.startsWith('--keep-edited-min-sources=')) {
-      keepEditedMinSources = int.parse(arg.substring(arg.indexOf('=') + 1));
+      keepFirstEditMinSources = keepEditedMinSources = int.parse(
+        arg.substring(arg.indexOf('=') + 1),
+      );
     } else if (arg == '--keep-large-from-first') {
       keepLargeFromFirst = true;
     } else if (arg.startsWith('--alone-after-ms-for-test=')) {
@@ -6754,6 +6767,7 @@ Future<void> main(List<String> argv) async {
     timing: timing,
     keepModuleMinSources: keepModuleMinSources,
     keepEditedMinSources: keepEditedMinSources,
+    keepFirstEditMinSources: keepFirstEditMinSources,
     keepLargeFromFirst: keepLargeFromFirst,
     aloneAfter: aloneAfter,
     moduleBudgetMb: moduleBudgetMb,
@@ -6829,8 +6843,10 @@ enum _Mode { auto, shared }
 /// recompiles the whole package. A module of at least
 /// `--keep-module-min-sources` sources (the default is
 /// [Compiler.defaultKeepModuleMinSources]), or of `--keep-edited-min-sources`
-/// sources when it arrives alone (unconfirmed until the next request with the
-/// same key) or is being edited (see [ModuleEdits]), is compiled on a state of
+/// sources once it is being edited (from its first edit at
+/// [Compiler.defaultKeepFirstEditMinSources] sources or more by default, and
+/// from its second edit in a row below that; see [ModuleEdits]), is compiled on
+/// a state of
 /// its own instead, and kept after the request: the next request for the module
 /// compiles only the sources that changed (by the digests Bazel sends), the
 /// libraries that import them, and, for an edit that leaves a library's

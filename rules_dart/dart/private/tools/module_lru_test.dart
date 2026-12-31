@@ -311,5 +311,76 @@ void main() {
       expect(ask('c'), isFalse);
       expect(kept.keys, ['a', 'b']);
     });
+
+    test('from its second edit in a row when onSecondEdit is set', () {
+      var now = 0;
+      const s = 1000000;
+      const ms = 1000;
+      final edits = ModuleEdits(clock: () => now);
+      final kept = ModuleLru<String>(300 * mb);
+      String ask(String id, {bool second = true}) {
+        edits.beginRequest();
+        final bool had = kept.contains(id);
+        final bool worth = edits.request(
+          id,
+          'k',
+          100 * mb,
+          kept,
+          [],
+          onSecondEdit: second,
+        );
+        if (worth) {
+          kept.put(id, id, 100 * mb, unedited: edits.keptAlone);
+          edits.setCost(id, 100 * mb);
+        }
+        edits.endRequest();
+        return !worth ? '-' : (had ? '+' : '*');
+      }
+
+      // First alone edit is remembered only; second in a row keeps confirmed.
+      expect(ask('a'), '-');
+      now += 3 * s;
+      expect(ask('a'), '*');
+      expect(edits.keptAlone, isFalse);
+      expect(kept.isUnedited('a'), isFalse);
+      now += 3 * s;
+      expect(ask('a'), '+');
+
+      // Taking turns between unkept modules keeps neither; two in a row keeps.
+      now += 3 * s;
+      expect(ask('b'), '-');
+      now += 3 * s;
+      expect(ask('c'), '-');
+      now += 3 * s;
+      expect(ask('b'), '-');
+      now += 3 * s;
+      expect(ask('b'), '*');
+
+      // A batch compile clears the remembered module before the next edit.
+      final batchEdits = ModuleEdits(clock: () => now);
+      final batchKept = ModuleLru<String>(300 * mb);
+      String batchAsk(String id) {
+        batchEdits.beginRequest();
+        final bool worth = batchEdits.request(
+          id,
+          'k',
+          100 * mb,
+          batchKept,
+          [],
+          onSecondEdit: true,
+        );
+        if (worth) batchKept.put(id, id, 100 * mb);
+        batchEdits.endRequest();
+        return worth ? '*' : '-';
+      }
+
+      expect(batchAsk('a'), '-');
+      now += 10 * ms;
+      expect(batchAsk('b'), '-');
+      now += 3 * s;
+      expect(batchAsk('b'), '-');
+      now += 3 * s;
+      expect(batchAsk('b'), '*');
+    });
   });
 }

@@ -1738,13 +1738,17 @@ Both run as persistent workers that keep state between requests:
   needs its second line (`--worker_extra_flag=DartKernelBig=--worker-timing`);
   the worker's log is `worker-<n>-DartKernelBig.log`.
 - A smaller module runs as `DartKernel`, whose workers keep a library module of
-  100 sources or more only while you edit it. When a module's first request in
-  a worker arrives alone (the first request of the worker, or after 2 seconds
-  idle), it gets a state of its own right away, so from the second edit on it
-  compiles only what changed, new files included. Otherwise, the first compile
-  is a compile of the whole; so is the second, which also gives the module a
-  state of its own (0.1 s more in a Dart package, 0.3 to 0.4 s in a Flutter
-  one); from the third on it compiles only what changed. A changed option, or
+  100 sources or more only while you edit it. From 200 sources on, a module's
+  first request in a worker that arrives alone (the first request of the worker,
+  or after 2 seconds idle) gets a state of its own right away, so from the
+  second edit on it compiles only what changed, new files included; otherwise
+  its second request with the same inputs gives it that state (0.1 s more in a
+  Dart package, 0.3 to 0.4 s in a Flutter one), and from the third on it
+  compiles only what changed. Between 100 and 199 sources, the first edit uses
+  the shared state and only remembers the module; a second edit of the same
+  module in a row in that worker (with no other module of 100 sources or more
+  edited in between) gives it a state of its own, and the third compiles only
+  what changed. A changed option, or
   a file that is gone or renamed, starts that over; a build that compiles
   every module once, one after the other, keeps at most one unconfirmed module
   per worker: a new alone request replaces it, and it goes first at every limit
@@ -1780,8 +1784,9 @@ Both run as persistent workers that keep state between requests:
   ends in `Please report it`. Such a line is a bug of these rules; find it with
   `grep "Please report it" "$(bazel info output_base)"/bazel-workers/*.log` and
   open an issue with it.
-  `--worker_extra_flag=DartKernel=--keep-edited-min-sources=N` sets another
-  size (`0` keeps none, as `consumer_low_ram.bazelrc` does), and
+  `--worker_extra_flag=DartKernel=--keep-edited-min-sources=N` keeps modules of
+  `N` or more sources from their first edit (`0` keeps none, as
+  `consumer_low_ram.bazelrc` does), and
   `--worker_extra_flag=DartKernel=--module-budget-mb=N` another budget.
   `--worker_extra_flag=DartKernel=--keep-module-min-sources=N` keeps modules of
   `N` or more sources from their first compile, which a clean build pays for.
