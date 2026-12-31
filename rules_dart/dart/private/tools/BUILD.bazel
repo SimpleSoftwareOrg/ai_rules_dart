@@ -176,7 +176,8 @@ dart_test(
     args = ["$(rlocationpath :module_compiler_tools)"],
     data = [":module_compiler_tools"],
     main = "module_compiler_test.dart",
-    shard_count = 4,
+    # Shard 2 p95 reached 562 s of its 900 s limit in the nightly sweep (#1986).
+    shard_count = 8,
     deps = [
         "//dart/runfiles",
         "@ext_pub_deps//:test",
@@ -686,7 +687,8 @@ dart_test(
 
 dart_test(
     name = "test_runner_coverage_test",
-    size = "small",
+    # About 30 s on a hosted runner (spawns real Dart VMs): over half of small's 60 s (#1987).
+    size = "medium",
     srcs = [
         "test_runner_coverage.dart",
         "test_runner_coverage_vm.dart",
@@ -1175,6 +1177,8 @@ dart_test(
     ],
     data = ["//dart/private:dart_sdk_analyze_files"],
     main = "analysis_cache_test.dart",
+    # Unsharded p95 reached 148 s in the nightly sweep, over 120 s (#1985).
+    shard_count = 2,
     deps = [
         ":worker_protocol",
         ":worker_tool_fs",
