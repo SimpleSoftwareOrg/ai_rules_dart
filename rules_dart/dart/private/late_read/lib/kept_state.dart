@@ -42,6 +42,14 @@ abstract interface class KeptWorker {
   /// Returns once the worker did what it does after a pause.
   Future<void> idle();
 
+  /// Sends [request] and cancels it right away. When [seen] is given, Bazel
+  /// saw that one before somebody saved the files of [request].
+  Future<void> cancel(Request request, {Request? seen});
+
+  /// Ends the worker's process without a clean shutdown; the next [ask] starts
+  /// a new one with the same store.
+  Future<void> kill();
+
   /// Ends the worker's process and starts another one with the same store.
   Future<void> restart();
 
@@ -86,6 +94,12 @@ enum Event {
 
   /// The worker ends, and another one starts.
   restart,
+
+  /// A request is sent and cancelled right away.
+  cancel,
+
+  /// The worker process is killed without closing cleanly.
+  die,
 
   /// No edit: the same request again.
   again,
@@ -156,12 +170,24 @@ Future<void> sameAsFresh({
   int atLeast = 3,
   bool stores = false,
   bool restarts = true,
+  bool cancels = false,
+  bool dies = false,
+  bool allowUnused = false,
+  int maxFailPercent = 25,
+  int minServedPercent = 33,
+  bool dropsOnLate = false,
+  bool dropsOnCancel = false,
+  Set<String> freshEdits = const {},
   Duration shorten = const Duration(minutes: 1),
 }) async {
   final random = Random(seed);
   final _Deck<Event> events = _Deck([
     for (final MapEntry(key: event, value: count) in _events.entries)
       for (var i = 0; i < count; i++) event,
+    if (cancels)
+      for (var i = 0; i < 4; i++) Event.cancel,
+    if (dies)
+      for (var i = 0; i < 2; i++) Event.die,
   ], random);
   final Edits first = edits();
   final _Deck<String> kinds = _Deck(first.edits, random);
@@ -169,7 +195,9 @@ Future<void> sameAsFresh({
     final Event event = events.draw();
     return (
       seed: random.nextInt(1 << 32),
-      event: event == Event.restart && !restarts ? Event.none : event,
+      event: (event == Event.restart || event == Event.die) && !restarts
+          ? Event.none
+          : event,
       edits: [
         if (event != Event.again && event != Event.undo)
           for (int left = 1 + random.nextInt(3); left > 0; left--) kinds.draw(),
@@ -187,12 +215,21 @@ Future<void> sameAsFresh({
     counts,
     stores: stores,
     restarts: restarts,
+    allowUnused: allowUnused,
   );
   if (found == null) {
     // For the log of the test.
     // ignore: avoid_print
     print('seed $seed: $counts');
-    final String? little = counts.tooLittle(atLeast);
+    final String? little = counts.tooLittle(
+      atLeast,
+      cancels: cancels,
+      maxFailPercent: maxFailPercent,
+      minServedPercent: minServedPercent,
+      dropsOnLate: dropsOnLate,
+      dropsOnCancel: dropsOnCancel,
+      freshEdits: freshEdits,
+    );
     if (little == null) return;
     throw KeptStateFailure('seed $seed: this series proves nothing: $little');
   }
@@ -211,6 +248,7 @@ Future<void> sameAsFresh({
         _Counts(first),
         stores: stores,
         restarts: restarts,
+        allowUnused: allowUnused,
       );
       if (still == null) {
         at += size;
@@ -251,6 +289,7 @@ final class _Counts {
   /// How often each kind came where the answer changed and the worker used what
   /// it keeps. An edit that leaves the request as it was is none.
   final Map<String, int> edits;
+  final Map<String, int> changedEdits = {};
   final Map<String, int> requests;
 
   int steps = 0;
@@ -260,20 +299,31 @@ final class _Counts {
   final Map<Event, int> servedAfter = {};
 
   /// Why these counts prove too little, or null when they do not.
-  String? tooLittle(int atLeast) {
-    if (failed * 4 > steps) return '$failed of $steps requests fail';
+  String? tooLittle(
+    int atLeast, {
+    bool cancels = false,
+    int maxFailPercent = 25,
+    int minServedPercent = 33,
+    bool dropsOnLate = false,
+    bool dropsOnCancel = false,
+    Set<String> freshEdits = const {},
+  }) {
+    if (failed * 100 > steps * maxFailPercent) {
+      return '$failed of $steps requests fail';
+    }
     if (changed * 3 < steps) {
       return 'only $changed of $steps steps changed the answer';
     }
     if (served == 0) return 'what the worker keeps was never used';
-    if (served * 3 < changed) {
+    if (served * 100 < changed * minServedPercent) {
       return 'what the worker keeps was used in $served of $changed steps '
           'that changed the answer';
     }
-    for (final Event event in const [
+    for (final Event event in [
       Event.idle,
-      Event.late,
-      Event.lateUnseen,
+      if (!dropsOnLate) Event.late,
+      if (!dropsOnLate) Event.lateUnseen,
+      if (cancels && !dropsOnCancel) Event.cancel,
     ]) {
       final int count = servedAfter[event] ?? 0;
       if (count < atLeast) {
@@ -286,6 +336,15 @@ final class _Counts {
       ('edit', edits),
     ]) {
       for (final MapEntry(key: kind, value: count) in kinds.entries) {
+        if (what == 'edit' && freshEdits.contains(kind)) {
+          final int seen = changedEdits[kind] ?? 0;
+          if (seen < atLeast) {
+            return 'the edit "$kind" changed the answer $seen times, not '
+                '$atLeast. That says nothing about the worker: take another '
+                'seed or more steps, or have this kind come more often';
+          }
+          continue;
+        }
         if (count < atLeast) {
           return 'the $what "$kind" changed the answer $count times where the '
               'worker used what it keeps, not $atLeast. That says nothing '
@@ -319,6 +378,7 @@ Future<_Difference?> _run(
   _Counts counts, {
   required bool stores,
   required bool restarts,
+  required bool allowUnused,
 }) async {
   final KeptWorker worker = await start();
   final steps = <String>['first request'];
@@ -359,6 +419,21 @@ Future<_Difference?> _run(
           await worker.idle();
         case Event.restart:
           await worker.restart();
+        case Event.die:
+          await worker.kill();
+        case Event.cancel:
+          final Edits? late = random.nextBool()
+              ? _savedLate(before, state, random)
+              : null;
+          if (late != null) {
+            steps.add('  with late save: ${late.what}');
+            await worker.cancel(
+              _with(state.now, late.now.files),
+              seen: state.now,
+            );
+          } else {
+            await worker.cancel(state.now);
+          }
         case Event.late || Event.lateUnseen:
           final Edits? late = _savedLate(before, state, random);
           if (late == null) {
@@ -392,12 +467,17 @@ Future<_Difference?> _run(
       fresh = await worker.fresh(state.now);
       final bool used = served > worker.served;
       wrong = _difference(kept, fresh);
-      if (used && event == Event.restart && !stores) {
+      if (used &&
+          (event == Event.restart || event == Event.die) &&
+          !stores) {
         wrong ??= 'the worker still has what it kept before its restart';
       }
       if (fresh.exitCode != 0) counts.failed++;
       final changed = _difference(lastAnswer, fresh, except: unused) != null;
-      if (changed && wrong == null && _isSkipped(asked, state.now, skipped)) {
+      if (changed &&
+          wrong == null &&
+          !allowUnused &&
+          _isSkipped(asked, state.now, skipped)) {
         wrong =
             'Bazel would not even ask: the list of unused inputs of the '
             'request before names every file that this step changed.';
@@ -405,6 +485,9 @@ Future<_Difference?> _run(
       counts.steps++;
       if (!changed) continue;
       counts.changed++;
+      for (final kind in kinds) {
+        _count(counts.changedEdits, kind);
+      }
       if (!used) continue;
       counts.served++;
       _count(counts.servedAfter, event);

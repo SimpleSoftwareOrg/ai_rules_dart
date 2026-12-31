@@ -4,7 +4,38 @@ load("//dart/private/late_read:worker_requests.bzl", "worker_requests")
 worker_requests(
     name = "requests",
     testonly = True,
-    targets = {"//dart/tests/late_read/fixture:main": "DartKernelLink"},
+    targets = {
+        "//dart/tests/late_read/fixture:main": "DartKernelLink",
+        "//dart/tests/late_read/fixture:small": "DartFormat DartKernel",
+    },
+)
+
+dart_test(
+    name = "format_kept_state_test",
+    size = "medium",
+    srcs = ["format_edits.dart"],
+    args = ["$(rlocationpath :requests)"],
+    data = [":requests"],
+    main = "format_kept_state_test.dart",
+    shard_count = 4,
+    deps = [
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "module_kept_state_test",
+    size = "medium",
+    srcs = ["module_edits.dart"],
+    args = ["$(rlocationpath :requests)"],
+    data = [":requests"],
+    main = "module_kept_state_test.dart",
+    shard_count = 6,
+    deps = [
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:test",
+    ],
 )
 
 dart_test(

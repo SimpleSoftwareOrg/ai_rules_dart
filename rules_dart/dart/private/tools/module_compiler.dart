@@ -2452,6 +2452,13 @@ class Compiler {
     // Not the platform: it is a file of the SDK, which does not change during a
     // build, and larger than most modules.
     if (persistent) {
+      if (digests[r.packages!] case final Uint8List digest) {
+        final Uri file = _collapseSlashes(packages);
+        _named.digests[file] = digest;
+        if (r.packages!.startsWith('bazel-out/')) {
+          _named.outputs[file] = r.packages!;
+        }
+      }
       for (final (int i, Uri dill) in outlines.indexed) {
         final Uri file = _collapseSlashes(dill);
         _named
