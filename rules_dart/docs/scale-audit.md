@@ -284,7 +284,7 @@ Notes on the table.
 - P10 (#39): peak worker memory 3.3 to 6.8 GB on main and 3.8 to 6.4 GB with
   the change. One worker passing 3 GB on a 10k-file package predates it.
   `--keep-module-min-sources=N` (default 256; 0 turns it off) sets the
-  threshold. Smaller modules (`--keep-edited-min-sources=N`, default 100) get
+  threshold. Smaller modules (`--keep-edited-min-sources=N`, default 200) get
   a state of their own on their first request when it arrives alone (cold
   worker or after 2 seconds idle; at most one unconfirmed module per worker,
   dropped first at every limit with no cap protection until a second request

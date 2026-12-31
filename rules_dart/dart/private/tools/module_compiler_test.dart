@@ -6945,9 +6945,38 @@ base class User with Sized {}
           RegExp(' state=([^ ]*)').firstMatch(line)![1]!,
     ];
 
+    test('keeps it from 200 sources on by default, and not at 199', () async {
+      writeAll(EditSeries(1, 1).dependency());
+      _compile(_digestArgs('kdep'));
+      final files = <String, String>{
+        for (var i = 0; i < 200; i++) 'kedit/lib/f$i.dart': 'int f$i = $i;\n',
+      };
+      writeAll(files);
+      Future<List<String>> statesFor(Iterable<String> sources) async {
+        final _Worker worker = await _Worker.start(
+          flags: const [
+            '--worker-timing',
+            '--keep-module-min-sources=0',
+            '--alone-after-ms-for-test=600000',
+          ],
+        );
+        for (var i = 0; i < 2; i++) {
+          final ({int exitCode, String output}) result = await worker.request(
+            request('kept', sources),
+          );
+          expect(result.exitCode, 0, reason: result.output);
+        }
+        expect(await worker.close(), 0);
+        return states(worker);
+      }
+
+      expect(await statesFor(files.keys.take(199)), ['fresh', 'kept']);
+      expect(await statesFor(files.keys), ['module-fresh', 'module-kept']);
+    });
+
     test('keeps it from the second request that changes only its own '
         'sources, and lets go when another input changes', () async {
-      final series = EditSeries(1, 90);
+      final series = EditSeries(1, 170);
       writeAll(series.dependency());
       _compile(_digestArgs('kdep'));
       final Map<String, String> files = series.sources();

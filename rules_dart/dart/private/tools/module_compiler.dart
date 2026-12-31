@@ -1207,10 +1207,12 @@ class Compiler {
   /// request with the same key; at most one per worker, dropped first at every
   /// limit), or from the second of two requests that differ in the module's own
   /// sources alone. See [ModuleEdits]. A state of a Flutter module's own costs
-  /// about 100 MB and 0.3 to 0.4 s once, whatever its size: at 60 sources each
-  /// later edit saved 0.07 s, at 300 it saved 0.35 s.
+  /// about 200 MB and 6 to 9 G instructions once: below 200 sources, one edit
+  /// each across six modules cost 35 to 39 % more worker instructions and over
+  /// 500 MB more memory than the shared state; from 200 sources on, four edits
+  /// of one module saved 43 to 53 % (62 % at 488 on DevTools).
   final int keepEditedMinSources;
-  static const defaultKeepEditedMinSources = 100;
+  static const defaultKeepEditedMinSources = 200;
 
   /// Whether a large module (`--group-from-mb`) is kept from its first compile
   /// as outline-only state (`--keep-large-from-first`).

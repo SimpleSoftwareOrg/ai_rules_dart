@@ -1738,7 +1738,7 @@ Both run as persistent workers that keep state between requests:
   needs its second line (`--worker_extra_flag=DartKernelBig=--worker-timing`);
   the worker's log is `worker-<n>-DartKernelBig.log`.
 - A smaller module runs as `DartKernel`, whose workers keep a library module of
-  100 sources or more only while you edit it. When a module's first request in
+  200 sources or more only while you edit it. When a module's first request in
   a worker arrives alone (the first request of the worker, or after 2 seconds
   idle), it gets a state of its own right away, so from the second edit on it
   compiles only what changed, new files included. Otherwise, the first compile
