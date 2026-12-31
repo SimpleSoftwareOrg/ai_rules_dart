@@ -6945,33 +6945,77 @@ base class User with Sized {}
           RegExp(' state=([^ ]*)').firstMatch(line)![1]!,
     ];
 
-    test('keeps it from 200 sources on by default, and not at 199', () async {
+    test('keeps 100 to 199 sources from the second edit in a row, 200 from the '
+        'first, and 99 never', () async {
       writeAll(EditSeries(1, 1).dependency());
       _compile(_digestArgs('kdep'));
       final files = <String, String>{
         for (var i = 0; i < 200; i++) 'kedit/lib/f$i.dart': 'int f$i = $i;\n',
       };
       writeAll(files);
-      Future<List<String>> statesFor(Iterable<String> sources) async {
+      var edit = 0;
+      Future<void> ask(_Worker worker, String out, int count) async {
+        _write('kedit/lib/f0.dart', 'int f0 = ${++edit};\n');
+        final ({int exitCode, String output}) result = await worker.request(
+          request(out, files.keys.take(count)),
+        );
+        expect(result.exitCode, 0, reason: result.output);
+      }
+
+      Future<List<String>> threeEditsAt(int count) async {
         final _Worker worker = await _Worker.start(
           flags: const [
             '--worker-timing',
             '--keep-module-min-sources=0',
-            '--alone-after-ms-for-test=600000',
+            '--alone-after-ms-for-test=0',
           ],
         );
-        for (var i = 0; i < 2; i++) {
-          final ({int exitCode, String output}) result = await worker.request(
-            request('kept', sources),
-          );
-          expect(result.exitCode, 0, reason: result.output);
+        for (var i = 0; i < 3; i++) {
+          await ask(worker, 'kept', count);
         }
         expect(await worker.close(), 0);
         return states(worker);
       }
 
-      expect(await statesFor(files.keys.take(199)), ['fresh', 'kept']);
-      expect(await statesFor(files.keys), ['module-fresh', 'module-kept']);
+      expect(await threeEditsAt(99), ['fresh', 'kept', 'kept']);
+      expect(await threeEditsAt(100), ['fresh', 'module-fresh', 'module-kept']);
+      expect(await threeEditsAt(199), ['fresh', 'module-fresh', 'module-kept']);
+      expect(await threeEditsAt(200), [
+        'module-fresh',
+        'module-kept',
+        'module-kept',
+      ]);
+
+      // A batch compile primes nothing; another 100-source module edited in
+      // between resets the streak, while a 99-source module does not.
+      final _Worker turns = await _Worker.start(
+        flags: const [
+          '--worker-timing',
+          '--keep-module-min-sources=0',
+          '--alone-after-ms-for-test=600000',
+        ],
+      );
+      await ask(turns, 'small', 99);
+      await ask(turns, 'one', 100);
+      await ask(turns, 'two', 100);
+      await ask(turns, 'two', 100);
+      await ask(turns, 'one', 100);
+      await ask(turns, 'two', 100);
+      await ask(turns, 'small', 99);
+      await ask(turns, 'two', 100);
+      await ask(turns, 'two', 100);
+      expect(await turns.close(), 0);
+      expect(states(turns), [
+        'fresh',
+        'kept',
+        'kept',
+        'kept',
+        'kept',
+        'kept',
+        'kept',
+        'module-fresh',
+        'module-kept',
+      ]);
     });
 
     test('keeps it from the second request that changes only its own '
