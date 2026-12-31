@@ -240,7 +240,11 @@ Future<void> runPersistentWorker(
       ? AnalyzeShortDir(tempDir: sessionTempDir)
       : null;
   final AnalyzeShortDir shortDir = analysisCache?.shortDir ?? fallbackShortDir!;
-  final Duration effectiveIdleDelay = idleTrimDelay ?? defaultIdleTrimDelay;
+  final Duration baseIdleDelay = idleTrimDelay ?? defaultIdleTrimDelay;
+  final Duration effectiveIdleDelay = shorterIdleDelay(
+    baseIdleDelay,
+    environment: env,
+  );
   Timer? idleTimer;
   final sandbox = WorkerSandbox.current();
   void answer(WorkerResponse response) {
@@ -356,10 +360,12 @@ Future<void> runPersistentWorker(
       );
       await (output ?? stdout).flush();
       if (effectiveIdleDelay > Duration.zero) {
-        idleTimer = Timer(
-          effectiveIdleDelay,
-          () => _trimIdleCaches(summaryCache, analysisCache, report: timing),
-        );
+        idleTimer = Timer(effectiveIdleDelay, () {
+          _trimIdleCaches(summaryCache, analysisCache, report: timing);
+          if (effectiveIdleDelay < baseIdleDelay) {
+            stderr.writeln('worker: idle step');
+          }
+        });
       }
     }
   } finally {

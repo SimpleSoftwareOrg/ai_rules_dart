@@ -6,7 +6,7 @@ worker_requests(
     testonly = True,
     targets = {
         "//dart/tests/late_read/fixture:main": "DartKernelLink",
-        "//dart/tests/late_read/fixture:small": "DartFormat DartKernel",
+        "//dart/tests/late_read/fixture:small": "DartAnalyze DartAnalyzerSummary DartFormat DartKernel",
     },
 )
 
@@ -17,6 +17,20 @@ dart_test(
     args = ["$(rlocationpath :requests)"],
     data = [":requests"],
     main = "format_kept_state_test.dart",
+    shard_count = 4,
+    deps = [
+        "//dart/private/late_read:late_read_driver",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+dart_test(
+    name = "analyzer_kept_state_test",
+    size = "medium",
+    srcs = ["analyzer_edits.dart"],
+    args = ["$(rlocationpath :requests)"],
+    data = [":requests"],
+    main = "analyzer_kept_state_test.dart",
     shard_count = 4,
     deps = [
         "//dart/private/late_read:late_read_driver",

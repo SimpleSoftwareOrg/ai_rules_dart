@@ -63,7 +63,10 @@ final class ProcessWorker implements KeptWorker {
 
   Future<WorkerProcess> _start() => WorkerProcess.start(
     _replay,
-    _replay.flags,
+    [
+      for (final flag in _replay.flags)
+        flag.replaceFirst('{root}', _replay.root.path),
+    ],
     environment: {if (_pause == null) 'RULES_DART_WORKER_IDLE_MS': '250'},
   );
 

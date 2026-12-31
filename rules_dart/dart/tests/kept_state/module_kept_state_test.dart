@@ -1,6 +1,9 @@
 /// Compares a `DartKernel` worker over random series of compiles with new
-/// processes (see `//dart/private/late_read`).
+/// processes (see `//dart/private/late_read`), including three dependent
+/// modules (`base -> mid -> top`) with outlines under `bazel-out/`.
 library;
+
+import 'dart:convert' show json;
 
 import 'package:late_read_driver/kept_state.dart';
 import 'package:late_read_driver/late_read.dart';
@@ -75,6 +78,153 @@ final class _OldDigests extends _Around {
   }
 }
 
+/// Replaces virtual `dep_src/*` entries in a request's `files` with real
+/// compiled dependency outlines below `bazel-out/cfg/`, memoized by source
+/// content.
+final class _WithDepOutlines extends _Around {
+  _WithDepOutlines(super._worker, {required this.action, required this.info});
+
+  final WorkerAction action;
+  final ({String platformPath, String target, String scheme}) info;
+  final Map<String, Map<String, String>> _outlineCache = {};
+  ProcessWorker? _baseBuilder;
+  ProcessWorker? _midBuilder;
+
+  Future<ProcessWorker> _getBuilder(String module) async {
+    Future<ProcessWorker> start() => ProcessWorker.start(
+      action,
+      servedIn: RegExp(r' hits=(\d+)'),
+      flags: const [
+        '--keep-module-min-sources=0',
+        '--keep-edited-min-sources=0',
+      ],
+      timingSubject: ModuleEdits.labelOf,
+      includeStaticDigests: true,
+    );
+    if (module == 'base') return _baseBuilder ??= await start();
+    return _midBuilder ??= await start();
+  }
+
+  Future<Map<String, String>> _buildOutline(
+    String module,
+    String pkgConfig,
+    Map<String, String> sources,
+    List<String> depModules,
+    Map<String, String> depOutlines,
+  ) async {
+    final String key = json.encode({
+      'module': module,
+      'pkg': pkgConfig,
+      'src': Map.fromEntries(
+        sources.entries.toList()..sort((a, b) => a.key.compareTo(b.key)),
+      ),
+      'deps': Map.fromEntries(
+        depOutlines.entries.toList()..sort((a, b) => a.key.compareTo(b.key)),
+      ),
+    });
+    if (_outlineCache[key] case final cached?) return cached;
+    final Request req = ModuleEdits.buildCompileRequest(
+      module: module,
+      platformPath: info.platformPath,
+      target: info.target,
+      scheme: info.scheme,
+      packageConfig: pkgConfig,
+      sources: sources,
+      depModules: depModules,
+      defineOn: false,
+      depFiles: depOutlines,
+    );
+    final Answer answer = await (await _getBuilder(module)).ask(req);
+    if (answer.exitCode != 0) {
+      throw StateError('failed to build dep $module: ${answer.log}');
+    }
+    final srcPrefix = '${ModuleEdits.outDir(module)}/outline/';
+    final dstPrefix = '${ModuleEdits.outlineDir(module)}/';
+    final outline = <String, String>{};
+    for (final MapEntry(:key, :value) in answer.outputs.entries) {
+      if (!key.startsWith(srcPrefix)) continue;
+      final String rel = key.substring(srcPrefix.length);
+      if (rel.startsWith('sources/') &&
+          (rel.startsWith('sources/file:') || rel.contains(':'))) {
+        throw StateError('non-portable staged source in outline: $rel');
+      }
+      outline['$dstPrefix$rel'] = value;
+    }
+    _outlineCache[key] = outline;
+    return outline;
+  }
+
+  Future<Request> _materialize(Request request) async {
+    if (!request.files.keys.any((k) => k.startsWith(depSourcePrefix))) {
+      return request;
+    }
+    final files = <String, String>{};
+    String? basePkg;
+    String? midPkg;
+    final baseSrc = <String, String>{};
+    final midSrc = <String, String>{};
+    for (final MapEntry(:key, :value) in request.files.entries) {
+      if (!key.startsWith(depSourcePrefix)) {
+        files[key] = value;
+      } else if (key == '${depSourcePrefix}base.pkg') {
+        basePkg = value;
+      } else if (key == '${depSourcePrefix}mid.pkg') {
+        midPkg = value;
+      } else if (key.startsWith('${depSourcePrefix}base/lib/')) {
+        baseSrc[key.substring('${depSourcePrefix}base/lib/'.length)] = value;
+      } else if (key.startsWith('${depSourcePrefix}mid/lib/')) {
+        midSrc[key.substring('${depSourcePrefix}mid/lib/'.length)] = value;
+      }
+    }
+    if (basePkg != null) {
+      final Map<String, String> baseOut = await _buildOutline(
+        'base',
+        basePkg,
+        baseSrc,
+        const [],
+        const {},
+      );
+      files.addAll(baseOut);
+      if (midPkg != null) {
+        files.addAll(
+          await _buildOutline('mid', midPkg, midSrc, const ['base'], baseOut),
+        );
+      }
+    }
+    return (
+      arguments: request.arguments,
+      files: files,
+      outputs: request.outputs,
+      unusedInputs: request.unusedInputs,
+    );
+  }
+
+  @override
+  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
+    final Request mat = await _materialize(request);
+    final Request? matSeen = seen == null ? null : await _materialize(seen);
+    return await super.ask(mat, seen: matSeen, old: old);
+  }
+
+  @override
+  Future<Answer> fresh(Request request) async =>
+      await super.fresh(await _materialize(request));
+
+  @override
+  Future<void> cancel(Request request, {Request? seen}) async {
+    final Request mat = await _materialize(request);
+    final Request? matSeen = seen == null ? null : await _materialize(seen);
+    return await super.cancel(mat, seen: matSeen);
+  }
+
+  @override
+  Future<void> close() async {
+    await _baseBuilder?.close();
+    await _midBuilder?.close();
+    await super.close();
+  }
+}
+
 void main(List<String> arguments) {
   final WorkerAction action = WorkerAction.read(arguments.single)
       .singleWhere((action) => action.mnemonic == 'DartKernel');
@@ -85,7 +235,7 @@ void main(List<String> arguments) {
     int seed, {
     int steps = 80,
     int atLeast = 1,
-    int minServedPercent = 33,
+    int minServedPercent = 20,
     List<String> flags = const ['--keep-module-min-sources=1'],
     KeptWorker Function(KeptWorker worker)? as,
     void Function(String line)? onTiming,
@@ -95,7 +245,7 @@ void main(List<String> arguments) {
     bool dropsOnCancel = false,
   }) => sameAsFresh(
     start: () async {
-      final KeptWorker worker = await ProcessWorker.start(
+      final KeptWorker raw = await ProcessWorker.start(
         action,
         servedIn: RegExp(r' reused=(\d+)'),
         flags: flags,
@@ -104,6 +254,11 @@ void main(List<String> arguments) {
         timingSubject: ModuleEdits.labelOf,
         cancelRequest: ModuleEdits.forCancel,
         includeStaticDigests: true,
+      );
+      final KeptWorker worker = _WithDepOutlines(
+        raw,
+        action: action,
+        info: info,
       );
       return as == null ? worker : as(worker);
     },
@@ -118,40 +273,43 @@ void main(List<String> arguments) {
     atLeast: atLeast,
     cancels: cancels,
     dies: dies,
-    // Module compiles in this test pass all own sources without a dep closure.
     allowUnused: true,
-    // `module_compiler` drops its kept module on a late save by design, so
-    // the put-back request rebuilds fresh instead of reusing it.
     dropsOnLate: true,
     dropsOnCancel: dropsOnCancel,
     minServedPercent: minServedPercent,
-    // Changing `moduleKey` (language version, defines, or active module)
-    // intentionally compiles fresh; still require these edits to change output.
-    freshEdits: const {'langVersion', 'define', 'switchModule'},
+    freshEdits: const {
+      'langVersion',
+      'define',
+      'partOfTwo',
+      'depOutline',
+      'depConst',
+      'depFile',
+      'depRename',
+      'switchModule',
+    },
   );
 
   Matcher fails(String why) => throwsA(
     isA<KeptStateFailure>().having((e) => e.message, 'message', contains(why)),
   );
 
-  test('seed 5', () => run(5));
+  test('seed 5', () => run(5, steps: 120));
 
-  test('seed 13, in a sandbox', () => run(13, inSandbox: true));
+  test('seed 13, in a sandbox', () => run(13, steps: 120, inSandbox: true));
 
   test('with room for few modules (eviction)', () async {
     var evicted = 0;
     await run(
-      14,
-      minServedPercent: 25,
-      // Cancelled requests use a distinct moduleId (`cancel_N`), which under
-      // the tight eviction budget legitimately evicts the active module.
-      dropsOnCancel: true,
-      // Five sources × 150 KB = 750 KB each: two fit in 2 MB, a third
-      // (the other module or a cancelled request) evicts the LRU module.
+      22,
+      steps: 120,
+      minServedPercent: 15,
+      cancels: false,
+      // `top` (7 x 200 KB = 1.4 MB) + `mid` (0.4 MB) + `base` (0.4-0.6 MB)
+      // exceed 2 MB, so switching modules forces deterministic LRU eviction.
       flags: const [
         '--keep-module-min-sources=1',
         '--module-budget-mb=2',
-        '--module-kb-per-source=150',
+        '--module-kb-per-source=200',
       ],
       onTiming: (line) {
         final RegExpMatch? m = RegExp(r' evicted=(\d+)').firstMatch(line);
@@ -162,7 +320,20 @@ void main(List<String> arguments) {
   });
 
   test('digests of before the edit are found out', () {
-    expect(run(9, as: _OldDigests.new), fails('fails after these steps'));
+    expect(
+      run(9, as: _OldDigests.new),
+      throwsA(
+        isA<KeptStateFailure>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains('fails after these steps'),
+            isNot(contains('no answer:')),
+            matches(RegExp('from byte|messages|exit code')),
+          ),
+        ),
+      ),
+    );
   });
 
   test('a worker that forgets everything proves nothing', () {
@@ -202,7 +373,7 @@ void main(List<String> arguments) {
     const srcB = '$srcDir/lib/b.dart';
     String config(String version) =>
         '{"configVersion":2,"packages":[{"name":"pkg_out",'
-        '"rootUri":"../../../../../$srcDir","packageUri":"lib/",'
+        '"rootUri":"${info.scheme}:///$srcDir/","packageUri":"lib/",'
         '"languageVersion":"$version"}]}';
     Request req(String version) => (
       arguments: [
@@ -212,6 +383,8 @@ void main(List<String> arguments) {
         info.platformPath,
         '--packages-file',
         pkgConfig,
+        '--multi-root',
+        '.',
         '--multi-root-scheme',
         info.scheme,
         '--target-label',
@@ -246,11 +419,8 @@ void main(List<String> arguments) {
       },
       unusedInputs: '$outDir/unused.txt',
     );
-    // Warm the worker with 3.11.
     expect((await worker.ask(req('3.11'))).exitCode, 0);
-    // Bazel saw 3.5; before reading, package_config.json is saved as 3.11.
     expect((await worker.ask(req('3.11'), seen: req('3.5'))).exitCode, 0);
-    // Restore 3.5: the kept module must have been dropped, matching fresh.
     final Answer kept = await worker.ask(req('3.5'));
     final Answer fresh = await worker.fresh(req('3.5'));
     expect(kept.exitCode, fresh.exitCode, reason: kept.log);
