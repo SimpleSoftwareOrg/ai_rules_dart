@@ -10,3 +10,8 @@ try-import %workspace%/.bazelrc.user
 common:linux_analysis --extra_execution_platforms=@apple_support//platforms:macos_arm64
 common:linux_analysis --platforms=@apple_support//platforms:ios_sim_arm64
 common:linux_analysis --xcode_version_config=//linux_analysis:xcodes
+
+# Both kinds of machines available: Linux is preferred, a Mac only where a toolchain asks for it.
+common:linux_and_mac --extra_execution_platforms=@platforms//host,@apple_support//platforms:macos_arm64
+common:linux_and_mac --platforms=@apple_support//platforms:ios_sim_arm64
+common:linux_and_mac --xcode_version_config=//linux_analysis:xcodes

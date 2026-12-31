@@ -156,7 +156,7 @@ WORKFLOWS = {
         "unrun": {
             ("e2e/hello_world", "macos"): (2, "they need the commands before them, of which the leg hello_world runs a part; they run on Linux"),
             ("e2e/ios_path_plugin", "macos"): (4, "the stages of its legs build and start the same apps with other flags"),
-            ("e2e/ios_pods", "macos"): (7, "the stages of its legs build and start the same apps with other flags; the refusal runs on Linux"),
+            ("e2e/ios_pods", "macos"): (8, "the stages of its legs build and start the same apps with other flags; the refusal runs on Linux"),
         },
         "folders": {"e2e-linux-android": (None, None), "e2e-linux-small": (None, None)},
         "elsewhere": {

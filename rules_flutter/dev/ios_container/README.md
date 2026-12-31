@@ -55,9 +55,13 @@ Run everything from `rules_flutter/dev/ios_container` on the Mac:
    ./s6.sh               # Mac: simctl installs, launches, screenshot shows red
    ./box.sh bash s7.sh   # container: Flutter framework + Bazel kernel/assets
    ./s8.sh               # Mac: simctl launches, Flutter first frame is reported
+   ./box.sh bash s9.sh   # container: rules_flutter and rules_apple build an app without plugins
+   ./s10.sh              # Mac: that app draws its first frame
+   ./box.sh bash s11.sh  # container: the same with eight plugins and their CocoaPods
+   ./s12.sh              # Mac: that app draws its first frame
    ```
 
-   `s1`-`s5` and `s7` refuse to run outside `box.sh`; `s6` and `s8` refuse to
+   `s1`-`s5`, `s7`, `s9` and `s11` refuse to run outside `box.sh`; `s6`, `s8`, `s10` and `s12` refuse to
    run on anything but macOS. `box.sh` refuses a non-Mac host and the container
    guard refuses anything whose `/proc/cpuinfo` has no `CPU implementer : 0x61`
    line (Apple's implementer code).
@@ -94,6 +98,31 @@ sharing (or set the Podman machine volumes) and rerun `./doctor.sh`.
 | s6 | `simctl` reinstalls cleanly, launches it, and the screenshot's centre is red | simulator runtime, `sips`, fresh app marker |
 | s7 | Flutter's debug `Flutter.xcframework`, Bazel-built Dart kernel/assets and a Swift runner form an `.app` | `@flutter_ios_engine`, Bazel, framework embedding, codesign stand-in |
 | s8 | the Flutter runner launches cleanly, reports its first rendered frame, and its screenshot is not one flat colour | `FlutterViewController.setFlutterViewDidRenderCallback`, `simctl`, `sips` |
+| s9 | `rules_flutter` and `rules_apple`, unchanged, build `//container:plain` of `e2e/ios_pods` | `mac_tools/`, `bazel/` (next section) |
+| s10 | that app reports its first frame, as in s8 | `simctl` |
+| s11 | the same for `//container:pods`: Objective-C, Swift, resources and frameworks of eight plugins | as s9 |
+| s12 | that app reports its first frame | `simctl` |
+
+## How Bazel builds in the container (s9 to s12)
+
+`rules_apple`, `rules_swift` and `apple_support` plan their steps for a Mac and call macOS's and Xcode's commands. The
+container therefore looks like a Mac to them, and stays Linux to everything else:
+
+- `mac_tools/mac_tool.py` is installed as `/usr/bin/xcrun`, `codesign`, `plutil` and so on. It answers the calls of a
+  debug build for the simulator with open tools (clang, `ld64.lld`, LLVM, xtool) and stops with a message at any other:
+  a device build, a certificate, a storyboard. `MAC_TOOL_LOG=/out/calls` writes every call to a file.
+- `bazel/container.bazelrc` (in the image: `/opt/ios_container.bazelrc`) adds a Mac execution platform whose steps run
+  in the container, and keeps every step's result out of remote caches.
+- `bazel/defs.bzl` gives those steps the Linux programs of the Dart and Flutter SDKs and of Python.
+- `bazel/BUILD.bazel` declares the Xcode version. s9 stops when another one is installed; change the numbers there.
+
+The programs that the Apple rules compile for themselves (`wrapped_clang`, the Swift worker) become Linux programs.
+`mac_tools/mac_tool_test.py` tests all this in the image without anything of Apple; `test-bazel.sh` builds
+both apps without Xcode and fails when anything but a compile that misses Apple's files stops. `test-image.sh` runs
+both tests.
+
+An app needs no storyboard: `UILaunchScreen` in `Info.plist`, and a window made in `SceneDelegate.swift`
+(`e2e/ios_pods/container/ios/Runner`).
 
 ## What a failure means and what to try next
 
@@ -177,6 +206,14 @@ All logs are in `out/<step>/<step>.log` unless stated otherwise.
   `Runner.app/Frameworks/App.framework/flutter_assets/kernel_blob.bin` and the
   asset files exist and that the framework was signed. If `simctl install`
   rejects the app, read the codesign line in `out/s7/s7.log`.
+- **s9/s11: `mac_tool: ... is not answered`** — a call that the Linux trials did not see. Add it to
+  `mac_tools/mac_tool.py` with a test, and build the image again.
+- **s9/s11: a compile error in Apple's headers or modules** — compare the flags with those of s3 to s5, which work by
+  hand: `--subcommands` in `bazel_app.sh` prints them.
+- **s9/s11: undefined symbols at a link** — compare the libraries with `clang -###`; `clang()` in `mac_tool.py` adds the
+  linker and Xcode's `libclang_rt.iossim.a`.
+- **s10/s12: no first frame although s8 is ok** — compare the bundle with the one `rules_apple` builds on the same Mac:
+  `bazel build -c dbg --ios_multi_cpus=sim_arm64 //container:plain` in `e2e/ios_pods`.
 
 ## What to send back
 

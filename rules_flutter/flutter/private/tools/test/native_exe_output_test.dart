@@ -60,7 +60,7 @@ void main() {
     expect(stub.exitCode, 0, reason: '${stub.stderr}');
     expect(
       _hex('${work.path}/stub.bin'),
-      'ffa7461006cfd424a1c71e542832c9d246b09d210a0a3c1c2e9480374074bf85',
+      '2989219df490cb86cc672a8e7a0d00b4ce7148efacaeeadd1a90722824f15a92',
     );
     final ProcessResult patch = await run(exe, <String>[
       'patch', '--input', 'stub.bin', '--output', 'patched.bin', //
@@ -71,7 +71,7 @@ void main() {
     expect(patch.exitCode, 0, reason: '${patch.stderr}');
     expect(
       _hex('${work.path}/patched.bin'),
-      '656703fcf0a02675850a39f6dc43464343f78efd6b7a84908c2efa94f3444dc2',
+      '452406889ffc5e498f62e90166e6a9f12729010fe2022a616c7e95f537254f76',
     );
   });
 

@@ -1,0 +1,21 @@
+# The Xcode that the container builds against (box.sh mounts the Mac's own). rules_apple asks for its
+# versions when it plans the build; steps s9 and s11 stop when the installed one is another.
+load("@apple_support//xcode:xcode_config.bzl", "xcode_config")
+load("@apple_support//xcode:xcode_version.bzl", "xcode_version")
+
+xcode_version(
+    name = "xcode_27_3",
+    default_ios_sdk_version = "27.2",
+    default_macos_sdk_version = "27.2",
+    default_tvos_sdk_version = "27.2",
+    default_visionos_sdk_version = "27.2",
+    default_watchos_sdk_version = "27.2",
+    version = "27.3",
+)
+
+xcode_config(
+    name = "xcodes",
+    default = ":xcode_27_3",
+    versions = [":xcode_27_3"],
+    visibility = ["//visibility:public"],
+)

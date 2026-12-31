@@ -24,6 +24,9 @@ printf '== tools in %s\n' "$PLATFORM"
 "$ENGINE" run --rm --platform "$PLATFORM" "$IMAGE" bash -c \
   'set -eux; swiftc --version; ld64.lld --version; xtool --version; bazel version; echo "SELF-CONTROL-CPU: $(grep -m1 "CPU implementer" /proc/cpuinfo || true)"'
 
+printf '== mac_tools\n'
+"$ENGINE" run --rm --platform "$PLATFORM" "$IMAGE" python3 /opt/mac_tools/mac_tool_test.py
+
 if [ "$SKIP_PAYLOAD" != 1 ]; then
   printf '== s7 Bazel payload\n'
   mkdir -p "$SCRIPT_DIR/out/test"
@@ -39,6 +42,15 @@ if [ "$SKIP_PAYLOAD" != 1 ]; then
     -e OUT=/out \
     -e BAZEL_REPO_CACHE=/root/.cache/bazel-repo \
     "$IMAGE" bash /workspace/rules_flutter/dev/ios_container/flutter_payload.sh
+  printf '== Bazel without Xcode\n'
+  "$ENGINE" run --rm --platform "$PLATFORM" \
+    -v "$REPO:/workspace" \
+    -v "$SCRIPT_DIR/out/test:/out" \
+    -v ios-container-test-bazel-output:/root/.cache/bazel \
+    -v ios-container-test-bazel-repo:/root/.cache/bazel-repo \
+    -e OUT=/out \
+    -e BAZEL_REPO_CACHE=/root/.cache/bazel-repo \
+    "$IMAGE" bash /workspace/rules_flutter/dev/ios_container/test-bazel.sh
   lock_after=$(sha256sum "$LOCK" | awk '{print $1}')
   links_after=$(cd "$E2E" && for p in bazel-*; do if [ -e "$p" ] || [ -L "$p" ]; then printf '%s\n' "$p"; fi; done | sort)
   [ "$lock_before" = "$lock_after" ] || { echo "test-image.sh: MODULE.bazel.lock changed" >&2; exit 1; }

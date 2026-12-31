@@ -1,0 +1,20 @@
+# `bazel --bazelrc=/opt/ios_container.bazelrc build --config=ios_container_arm64 -c dbg //:app`, in the container only.
+# A Mac to the Apple rules, Linux to everything else; the commands of Xcode are mac_tools/mac_tool.py.
+common:ios_container --platforms=@apple_support//platforms:ios_sim_arm64
+common:ios_container --extra_execution_platforms=@platforms//host,@apple_support//platforms:macos_arm64
+common:ios_container --xcode_version_config=@rules_flutter//dev/ios_container/bazel:xcodes
+# Those steps run here; what they read of Xcode and what they make of it stays on this computer.
+common:ios_container --modify_execution_info=.*=-requires-darwin,.*=+no-remote-cache,.*=+no-remote-exec
+common:ios_container --spawn_strategy=local
+common:ios_container --action_env=PATH=/opt/mac_tools/bin:/usr/local/bin:/usr/bin:/bin
+common:ios_container --host_action_env=PATH=/opt/mac_tools/bin:/usr/local/bin:/usr/bin:/bin
+common:ios_container --action_env=DEVELOPER_DIR=/opt/Xcode.app/Contents/Developer
+common:ios_container --host_action_env=DEVELOPER_DIR=/opt/Xcode.app/Contents/Developer
+common:ios_container --action_env=SDKROOT=/opt/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk
+# The rules want a value for their own tools too; mac_tool.py builds those for Linux and leaves it out.
+common:ios_container --host_action_env=SDKROOT=/
+common:ios_container --action_env=MAC_OS_BUILD
+common:ios_container_arm64 --config=ios_container
+common:ios_container_arm64 --extra_toolchains=@rules_flutter//dev/ios_container/bazel/linux-arm64:all
+common:ios_container_x64 --config=ios_container
+common:ios_container_x64 --extra_toolchains=@rules_flutter//dev/ios_container/bazel/linux-x64:all

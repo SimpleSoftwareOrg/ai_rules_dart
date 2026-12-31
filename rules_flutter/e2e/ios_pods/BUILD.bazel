@@ -24,6 +24,7 @@ flutter_application(
     main = "lib/main.dart",
     pub_packages = "@deps//packages",
     tags = ["manual"],
+    visibility = ["//container:__pkg__"],
     deps = [
         "@deps//:firebase_core",
         "@deps//:firebase_messaging",

@@ -61,5 +61,6 @@ exec "$ENGINE" run --rm --platform linux/arm64 \
   -e OUT=/out \
   -e BAZEL_REPO_CACHE=/root/.cache/bazel-repo \
   -e IN_IOS_CONTAINER=1 \
+  -e MAC_OS_BUILD="$(sw_vers -buildVersion)" \
   -w /workspace/rules_flutter/dev/ios_container \
   "$IMAGE" bash /workspace/rules_flutter/dev/ios_container/container-guard.sh "$@"

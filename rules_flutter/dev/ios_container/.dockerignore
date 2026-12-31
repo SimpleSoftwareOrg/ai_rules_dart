@@ -1,1 +1,6 @@
-out/
+*
+!mac_tools
+!mac_tools/*.py
+!mac_tools/*.h
+!bazel
+!bazel/container.bazelrc
