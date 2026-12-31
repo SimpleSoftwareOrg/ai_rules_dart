@@ -432,8 +432,7 @@ experimental flag (off by default) turns the part on for `dart_test` and
 - It does not apply (a test is linked as without the flag) on Windows, when it
   runs without `package:test`, and when no library in its dependency chain has
   64 or more sources of its own built with a part (`package:test` and its base
-  packages do not pass a part on, and targets without `DartKernelInfo` under
-  `dart_test_module_aspect` make none). When a direct dependency has one, that
+  packages do not pass a part on). When a direct dependency has one, that
   part wins over any inherited part, even a larger one. A test that does not
   use the large package's shared files waits for its part without gain. The
   same holds for a dependency built for another configuration than the test, as
@@ -544,18 +543,6 @@ in `.bazelrc` to skip registering VM module actions and `DartKernelInfo` on
 the modules they need, on demand: each library's module once, however many
 executables reach it, and with the same unused-inputs pruning of rebuilds as
 by default.
-
-A `dart_test` compiles its closure with `dart.vm.product = false`, as `dart
-test` runs on the non-product VM. By default it does so by moving its whole
-closure to a configuration of its own, so a library below a test and a binary
-is analyzed, import-checked and linted twice. Experimental: `common
---@rules_dart//dart:test_module_aspect` in `.bazelrc` keeps the closure in the
-binaries' configuration and compiles only the test's modules once more, under
-`_test_vm/` (`dart_test_module_aspect`), so the rest is done once. With it on,
-build a custom `package:test` runner with `dart_test_runner_binary`
-(`@rules_dart//dart:utils.bzl`), which takes the attributes of `dart_binary`:
-a `dart_binary` runner links product modules. The runners that `dart_pub`
-generates already use it.
 
 ### Running snapshots and split debug info
 

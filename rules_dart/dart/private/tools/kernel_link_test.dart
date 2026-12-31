@@ -1142,33 +1142,6 @@ void main(List<String> args) {
         },
       );
 
-      test('prints the path without guessing under _test_vm', () async {
-        for (final name in [
-          'pkg/_test_vm/a',
-          '_test_vm/a',
-          'pkg/_test_vm/sub/a',
-        ]) {
-          final String e = entry(['lib/a.dart']);
-          final (_, String said) = await link([
-            e,
-            module('$plain/$name.kmod', 'lib/a.dart', 'plain'),
-            module('$opt/$name.kmod', 'lib/a.dart', 'opti!'),
-          ]);
-          expect(said, contains('\n  $name.kmod\n'), reason: name);
-          expect(
-            said,
-            contains('in the program: the build in $plain'),
-            reason: name,
-          );
-          expect(
-            said,
-            contains('left out:       the build in $opt'),
-            reason: name,
-          );
-          expect(said, isNot(contains('bazel cquery')), reason: name);
-        }
-      });
-
       test('are compared by the digests of a request that has them', () async {
         final String e = entry(['lib/a.dart']);
         final String a = module('$plain/lib/a.kmod', 'lib/a.dart', 'plain');

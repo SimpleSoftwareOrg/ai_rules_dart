@@ -34,7 +34,6 @@ load(
     "MODULAR_KERNEL_ATTRS",
     "MODULAR_KERNEL_TOOLCHAINS",
     "dart_kernel_module_aspect",
-    "dart_test_module_aspect",
     "entry_source_uri",
     "entry_sources",
     "linked_kernels",
@@ -630,18 +629,13 @@ import '{import_path}' as test;
 """
 
 _VM_PRODUCT = "//dart/private:vm_product"
-_TEST_MODULE_ASPECT = "//dart:test_module_aspect"
 
-def _test_vm_transition_impl(settings, _attr):
-    # With `//dart:test_module_aspect` on, the closure stays in the configuration binaries use, and
-    # `dart_test_module_aspect` compiles the test's `dart.vm.product = false` modules beside the library's own.
-    if settings[_TEST_MODULE_ASPECT]:
-        return {_VM_PRODUCT: settings[_VM_PRODUCT]}
+def _test_vm_transition_impl(_settings, _attr):
     return {_VM_PRODUCT: False}
 
 test_vm_transition = transition(
     implementation = _test_vm_transition_impl,
-    inputs = [_TEST_MODULE_ASPECT, _VM_PRODUCT],
+    inputs = [],
     outputs = [_VM_PRODUCT],
 )
 
@@ -703,7 +697,7 @@ _DART_TEST_ATTRS = _SHARED_TEST_ATTRS | {
     "deps": attr.label_list(
         doc = "`dart_library` targets this test depends on. The test's `defines` are the environment every module of this closure compiles with, so two tests with equal `defines` share every module.",
         providers = [DartInfo],
-        aspects = [dart_kernel_module_aspect, dart_test_module_aspect, dart_import_check_aspect],
+        aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
         cfg = executable_defines_transition,
     ),
     "env": attr.string_dict(
@@ -791,7 +785,7 @@ dart_test_kernel = rule(
         "deps": attr.label_list(
             doc = "`dart_library` targets this test depends on, compiled with the test's `defines` as for `dart_test`.",
             providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect, dart_test_module_aspect],
+            aspects = [dart_kernel_module_aspect],
             cfg = executable_defines_transition,
         ),
     },

@@ -179,28 +179,6 @@ void main() {
       expect(noLabelMsg, contains('$entryOut: its dependencies hold'));
       expect(noLabelMsg, contains('  //modes:lib'));
       expect(noLabelMsg, isNot(contains('bazel cquery')));
-
-      // Under `_test_vm`, the label is ambiguous: prints the folders and no
-      // guessed label or cquery line.
-      for (final rel in [
-        'pkg/_test_vm/a',
-        '_test_vm/a',
-        'pkg/_test_vm/sub/a',
-      ]) {
-        final a = 'bazel-out/k8-fastbuild/bin/$rel.koutline';
-        final b = 'bazel-out/k8-fastbuild-ST-abc/bin/$rel.koutline';
-        expect(moduleLocationOf(a, flutter: false), isNull, reason: rel);
-        final String vmMsg = formatTwoBuildsError(
-          label: '//app:app',
-          output: 'bazel-out/k8-fastbuild/bin/app/app.entry.kmod',
-          firstDir: a,
-          secondDir: b,
-          flutter: false,
-        );
-        expect(vmMsg, contains('    $a'), reason: rel);
-        expect(vmMsg, contains('    $b'), reason: rel);
-        expect(vmMsg, isNot(contains('bazel cquery')), reason: rel);
-      }
     });
   });
 

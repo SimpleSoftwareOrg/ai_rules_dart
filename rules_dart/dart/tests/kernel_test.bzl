@@ -16,7 +16,6 @@ load(
     "KEEP_MODULE_MIN_SOURCES",
     "STABLE_SCHEME",
     "dart_kernel_module_aspect",
-    "dart_test_kernel",
     "dart_test_runner_binary",
     "declare_library_digests",
     "duplicated_source",
@@ -65,7 +64,6 @@ load(
     "add_module_source_args",
     "clean_entry_needs_scan",
     "closure_config",
-    "dart_test_module_aspect",
     "find_kernel_module_tools",
     "lib_kernel_sources",
     "library_module_source",
@@ -77,7 +75,6 @@ load(
 load("//dart/private:dart_test_runner.bzl", "dart_test_runner_main")
 load(
     "//dart/private:kernel_library_state.bzl",
-    "DartTestModuleInfo",
     "lib_kernel_closures",
     "library_module_inputs",
 )
@@ -1910,9 +1907,6 @@ _test_modular_product_test = analysistest.make(
     config_settings = pruned_inputs_settings(),
 )
 
-# `//dart:test_module_aspect` on: the test's closure stays in the binaries' configuration.
-_TEST_MODULE_ASPECT_ON = {str(Label("//dart:test_module_aspect")): True}
-
 def _dep_module_paths(actions):
     """The dependency `.koutline` inputs of the entry module and the `.kmod` inputs of the link."""
     kernel_actions = [a for a in actions if a.mnemonic == "DartKernel"]
@@ -1934,12 +1928,6 @@ def _links_test_modules_impl(ctx):
     return analysistest.end(env)
 
 _LINKS_TEST_MODULES_ATTRS = {"expect_test_vm": attr.bool(mandatory = True), "expect_product_false": attr.bool()}
-
-_links_test_modules_test = analysistest.make(
-    _links_test_modules_impl,
-    attrs = _LINKS_TEST_MODULES_ATTRS,
-    config_settings = pruned_inputs_settings(_TEST_MODULE_ASPECT_ON),
-)
 
 _links_test_modules_off_test = analysistest.make(
     _links_test_modules_impl,
@@ -1971,7 +1959,6 @@ def _collect_closure_actions(target, ctx):
                 kernels.append(struct(
                     label = str(target.label),
                     is_test_vm = any(["/_test_vm/" in p for p in kmods]),
-                    has_test_module_info = DartTestModuleInfo in target,
                     product_true = "-Ddart.vm.product=true" in a.argv,
                     product_false = "-Ddart.vm.product=false" in a.argv,
                 ))
@@ -1989,7 +1976,7 @@ _binary_closure_aspect = aspect(
 _test_closure_aspect = aspect(
     implementation = _collect_closure_actions,
     attr_aspects = ["deps", "library"],
-    requires = [dart_test_module_aspect, dart_import_check_aspect],
+    requires = [dart_import_check_aspect],
 )
 
 _PairActionsInfo = provider(
@@ -2021,30 +2008,12 @@ def _shared_config_test_impl(ctx):
     env = analysistest.begin(ctx)
     pair = analysistest.target_under_test(env)[_PairActionsInfo]
     asserts.true(env, pair.test.import_checks != [], "closure has DartImportCheck outputs")
-    if not ctx.attr.shared:
-        asserts.false(env, pair.binary.import_checks == pair.test.import_checks, "off: the test checks its closure in a configuration of its own")
-        asserts.false(env, any([k.is_test_vm or k.has_test_module_info for k in pair.test.kernels]), "off: no _test_vm/ module, no DartTestModuleInfo")
-        return analysistest.end(env)
-    asserts.equals(env, pair.binary.import_checks, pair.test.import_checks, "dart_test and dart_binary check the same library configuration")
-    asserts.false(env, any([k.is_test_vm or k.has_test_module_info for k in pair.binary.kernels]), "the binary's closure registers no test module")
-    own = [k for k in pair.binary.kernels if not k.is_test_vm]
-    asserts.true(env, len(own) == 3 and all([k.product_true for k in own]), "the binary's libraries compile with dart.vm.product=true: %s" % own)
-    test_vm = [k for k in pair.test.kernels if k.is_test_vm]
-    asserts.equals(env, 3, len(test_vm), "one _test_vm/ module per library of the test: %s" % test_vm)
-    for k in test_vm:
-        asserts.true(env, k.has_test_module_info, "%s provides DartTestModuleInfo" % k.label)
-        asserts.true(env, k.product_false and not k.product_true, "%s test module compiles with dart.vm.product=false" % k.label)
+    asserts.false(env, pair.binary.import_checks == pair.test.import_checks, "the test checks its closure in a configuration of its own")
+    asserts.false(env, any([k.is_test_vm for k in pair.test.kernels]), "no _test_vm/ module")
     return analysistest.end(env)
-
-_shared_config_test = analysistest.make(
-    _shared_config_test_impl,
-    attrs = {"shared": attr.bool(default = True)},
-    config_settings = pruned_inputs_settings(_TEST_MODULE_ASPECT_ON),
-)
 
 _unshared_config_test = analysistest.make(
     _shared_config_test_impl,
-    attrs = {"shared": attr.bool(default = False)},
     config_settings = pruned_inputs_settings(),
 )
 
@@ -2850,13 +2819,6 @@ def kernel_test_suite(name):
         expect_product = True,
         size = "small",
     )
-    _links_test_modules_test(
-        name = name + "_test_links_test_modules_test",
-        target_under_test = ":" + name + "_dart_test_fixture",
-        expect_test_vm = True,
-        expect_product_false = True,
-        size = "small",
-    )
     _links_test_modules_off_test(
         name = name + "_test_links_own_modules_test",
         target_under_test = ":" + name + "_dart_test_fixture",
@@ -2871,35 +2833,16 @@ def kernel_test_suite(name):
         deps = ["//dart/tests/shape_fixture:shape_fixture_lib"],
         tags = ["manual"],
     )
-    _links_test_modules_test(
-        name = name + "_runner_binary_links_test_modules_test",
-        target_under_test = ":" + name + "_runner_binary_fixture",
-        expect_test_vm = True,
-        size = "small",
-    )
     _links_test_modules_off_test(
         name = name + "_runner_binary_off_links_own_modules_test",
         target_under_test = ":" + name + "_runner_binary_fixture",
         expect_test_vm = False,
         size = "small",
     )
-    _links_test_modules_test(
+    _links_test_modules_off_test(
         name = name + "_binary_links_product_modules_test",
         target_under_test = ":" + name + "_modular_binary_fixture",
         expect_test_vm = False,
-        size = "small",
-    )
-    dart_test_kernel(
-        name = name + "_test_kernel_fixture",
-        main = ":" + name + "_binary_main",
-        deps = ["//dart/tests/shape_fixture:shape_fixture_lib"],
-        tags = ["manual"],
-    )
-    _links_test_modules_test(
-        name = name + "_test_kernel_links_test_modules_test",
-        target_under_test = ":" + name + "_test_kernel_fixture",
-        expect_test_vm = True,
-        expect_product_false = True,
         size = "small",
     )
     dart_test(
@@ -2914,11 +2857,6 @@ def kernel_test_suite(name):
         binary = ":" + name + "_two_src_clean_binary",
         testonly = True,
         tags = ["manual"],
-    )
-    _shared_config_test(
-        name = name + "_shared_config_test",
-        target_under_test = ":" + name + "_pair_actions_fixture",
-        size = "small",
     )
     _unshared_config_test(
         name = name + "_unshared_config_test",
@@ -3071,13 +3009,9 @@ def kernel_test_suite(name):
             ":" + name + "_library_in_test_product_test",
             ":" + name + "_binary_whole_program_product_test",
             ":" + name + "_test_modular_product_test",
-            ":" + name + "_test_links_test_modules_test",
             ":" + name + "_test_links_own_modules_test",
-            ":" + name + "_runner_binary_links_test_modules_test",
             ":" + name + "_runner_binary_off_links_own_modules_test",
             ":" + name + "_binary_links_product_modules_test",
-            ":" + name + "_test_kernel_links_test_modules_test",
-            ":" + name + "_shared_config_test",
             ":" + name + "_unshared_config_test",
             ":" + name + "_user_test_runner_embeds_sources_test",
             ":" + name + "_generated_test_runner_omits_sources_test",

@@ -1360,7 +1360,7 @@ void _warnOfTwoBuilds(
 
 /// Where a module lies: the output folder of its build
 /// (`bazel-out/k8-opt/bin`), its path in there, and its target when it can be
-/// read without ambiguity (`label` and `pattern` are null under `_test_vm`).
+/// read without ambiguity.
 typedef _Module = ({
   String folder,
   String path,
@@ -1376,14 +1376,6 @@ final _modulePath = RegExp(
 /// program's add nothing.
 final _flutterVariant = RegExp(r'((?:\.app_debug)?(?:\.tracked)?)\.flutter$');
 
-/// Whether [package] contains a `_test_vm` segment, which cannot be told apart
-/// from a module emitted by `dart_test_module_aspect`.
-bool _hasTestVmSegment(String package) =>
-    package == '_test_vm' ||
-    package.startsWith('_test_vm/') ||
-    package.endsWith('/_test_vm') ||
-    package.contains('/_test_vm/');
-
 /// The module of [kernel], null where its directory has another form.
 /// [flutter] says that a Flutter program links it.
 _Module? _moduleOf(_Kernel kernel, {required bool flutter}) {
@@ -1393,9 +1385,6 @@ _Module? _moduleOf(_Kernel kernel, {required bool flutter}) {
   if (match == null) return null;
   final repo = match[3] == null ? '' : '@@${match[3]}';
   final String package = match[4] ?? '';
-  if (_hasTestVmSegment(package)) {
-    return (folder: match[1]!, path: match[2]!, label: null, pattern: null);
-  }
   final Match? variant = flutter ? _flutterVariant.firstMatch(match[5]!) : null;
   final String name = match[5]!.substring(0, variant?.start);
   // The name of a target can end like a variant.

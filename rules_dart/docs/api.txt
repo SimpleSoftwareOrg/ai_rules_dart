@@ -821,7 +821,6 @@ flag @rules_dart//dart:library_vm_modules bool_flag default=True
 flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
 flag @rules_dart//dart:shared_test_part bool_flag default=False [experimental]
-flag @rules_dart//dart:test_module_aspect bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
 flag @rules_dart//dart:test_suite_host bool_flag default=True
 flag @rules_dart//dart:vm_options repeatable_string_flag default=[]

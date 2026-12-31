@@ -44,7 +44,6 @@ load(
     "EXEC_TOOLS_TOOLCHAIN",
     "MODULAR_KERNEL_TOOLCHAINS",
     "dart_kernel_module_aspect",
-    "dart_test_module_aspect",
 )
 load("//dart/private:dart_link_check.bzl", "LINK_MODULES_ATTRS", "link_modules_check")
 load("//dart/private:dart_test_runner.bzl", "DartTestRunnerMainInfo")
@@ -848,9 +847,8 @@ dart_binary_from_pubspec = rule(
     doc = _DART_BINARY_DOC,
 )
 
-# The `package:test` runner of `dart_test`: a `dart_binary` whose `deps` also carry `dart_test_module_aspect`, so
-# with `//dart:test_module_aspect` on it links the test modules (`dart.vm.product` false) its tests link. Off, it
-# is a `dart_binary`.
+# Compatibility alias of `dart_binary` kept after `//dart:test_module_aspect`
+# was removed.
 dart_test_runner_binary = rule(
     implementation = _dart_binary_impl,
     cfg = exec_tool_reset,
@@ -864,13 +862,13 @@ dart_test_runner_binary = rule(
             doc = "Dart environment declarations (`key=value`) of the runner, as on `dart_binary`: each becomes a `-Dkey=value` flag.",
         ),
         "deps": attr.label_list(
-            doc = "`dart_library` targets the runner depends on (`package:test`), as for `dart_binary`. With `//dart:test_module_aspect` on, it links their test modules, the ones its tests link.",
+            doc = "`dart_library` targets the runner depends on (`package:test`), as for `dart_binary`.",
             providers = [DartInfo],
-            aspects = [dart_kernel_module_aspect, dart_test_module_aspect, dart_import_check_aspect],
+            aspects = [dart_kernel_module_aspect, dart_import_check_aspect],
             cfg = _binary_defines_transition,
         ),
     },
     executable = True,
     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS,
-    doc = "A `package:test` runner: `dart_binary` (same attributes) that links the modules `dart_test` links. Build a custom `package:test` runner with it when `//dart:test_module_aspect` is on.",
+    doc = "A `package:test` runner: `dart_binary` (same attributes). Kept for compatibility after `//dart:test_module_aspect` was removed.",
 )
