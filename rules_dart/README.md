@@ -1350,9 +1350,10 @@ the pair stops the swapping, not that it is faster.
 The rules also set Dart VM flags for their long-lived workers, which no bazelrc
 can reach (they come before the worker's snapshot), and which no setting turns
 off. `dartaotruntime` starts each module compiler (`DartKernel`,
-`DartKernelBig`, Dart and Flutter modules alike) and each analyzer
-(`DartAnalyze`, `DartAnalyzeBig`, `DartAnalyzerSummary`,
-`DartAnalyzerSummaryBig`) with no old-generation cap: the VM grows the old
+`DartKernelBig`, Dart and Flutter modules alike), the kernel linker
+(`DartKernelLink`), and each analyzer (`DartAnalyze`, `DartAnalyzeBig`,
+`DartAnalyzerSummary`, `DartAnalyzerSummaryBig`) with no old-generation cap:
+the VM grows the old
 generation as the work needs, as plain `dart` does. An old-generation cap
 (1,536 MB, or 3,072 MB in the `Big` pools) made the VM stop with an
 out-of-memory error (`Exhausted heap space`) on large modules in 1.2.0. The
@@ -1371,8 +1372,9 @@ and the workers held 8 % less memory 120 s after a build
 ([#1351](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1351)),
 with every timed step unchanged. `DartKernel` and `DartKernelBig` now drop
 `--new_gen_semi_max_size=8` and use the VM's 32 MB default (at most
-`2 * (32 - 8) = 48 MB` more per worker at peak), while analyzer workers keep
-`8`: on two `DartKernel` workers on DevTools (not `DartKernelBig`, not next
+`2 * (32 - 8) = 48 MB` more per worker at peak), while analyzer and
+`DartKernelLink` workers keep `8`: on two `DartKernel` workers on DevTools
+(not `DartKernelBig`, not next
 to analyzers), clean `DartKernel` instructions dropped 4.1 % for +4.8 %
 cgroup peak (+5.8 % two-worker sum, +5.5 % single worker). The 8 % is a Linux
 figure: macOS frees those pages lazily (`MADV_FREE`), so its RSS may only drop

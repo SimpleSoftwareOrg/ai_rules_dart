@@ -1232,7 +1232,7 @@ def kernel_worker_vm_flags():
 
     The VM has no old-generation heap cap here, so it grows the old generation
     as the work needs, as plain `dart` does. The young-generation cap of
-    `AOT_WORKER_VM_FLAGS` stays on analyzer workers only: dropping it lets
+    `AOT_WORKER_VM_FLAGS` stays on analyzer and link workers: dropping it lets
     `DartKernel` and `DartKernelBig` use the VM's 32 MB default (at most 48 MB
     more per worker at peak). On two `DartKernel` workers on DevTools (not
     `DartKernelBig`, not next to analyzers), clean `DartKernel` instructions
@@ -1631,7 +1631,8 @@ def kernel_link_action(
         direct_inputs.append(launch.tool)
         link_tools.extend(launch.inputs)
         executable = launch.executable
-        arguments = launch.prefix + [args]
+        vm_flags = AOT_WORKER_VM_FLAGS if launch.executable != exec_sdk.dart else []
+        arguments = vm_flags + launch.prefix + [args]
 
         # Only the kernel-form fallback runs `dart`, which needs the VM and its snapshots; an AOT
         # link runs on `dartaotruntime`, which `launch.inputs` already carries.

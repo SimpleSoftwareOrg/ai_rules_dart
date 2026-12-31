@@ -13,7 +13,7 @@ Verifies on real Bazel actions (without `--experimental_output_paths=strip`) tha
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//dart:providers.bzl", "DartInfo", "DartKernelInfo")
 load("//dart:utils.bzl", "dart_info")
-load("//dart/private:aot_tool.bzl", "aot_tool_launch")
+load("//dart/private:aot_tool.bzl", "AOT_WORKER_VM_FLAGS", "aot_tool_launch")
 load("//dart/private:dart_analyze_aspect.bzl", "dart_analyze")
 load("//dart/private:dart_analyzer_summary.bzl", "dart_analyzer_summary")
 load("//dart/private:dart_import_check.bzl", "dart_import_check_aspect", "library_import_check")
@@ -371,8 +371,10 @@ def _dart_kernel_link_path_mapping_test_impl(ctx):
     asserts.true(env, linker != None, "kernel_link.aot is an input")
     if runtime != None:
         asserts.equals(env, runtime.path, argv[0], "argv[0] is dartaotruntime path")
+    asserts.false(env, any([a.startswith("--old_gen_heap_size") for a in argv]), "DartKernelLink has no old-generation heap cap")
+    asserts.equals(env, AOT_WORKER_VM_FLAGS, argv[1:3], "argv[1:3] are the worker VM flags")
     if linker != None:
-        asserts.equals(env, linker.path, argv[1], "argv[1] is kernel_link.aot path")
+        asserts.equals(env, linker.path, argv[3], "argv[3] is kernel_link.aot path")
 
     out = _output_by_suffix(action, ".dill")
     seed = _input_by_suffix(action, "_seed.kmod")
