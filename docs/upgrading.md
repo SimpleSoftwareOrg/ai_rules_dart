@@ -56,6 +56,14 @@ one file each. They come to this page with their release.
 
 ## Breaking changes
 
+### 1.19.0: `declare_dart_sdk_toolchains` accepts `exec_compatible_with` (rules_dart)
+
+**Who is affected:** repository rules and rule sets that call `declare_dart_sdk_toolchains` and build with execution platforms of more than one kind.
+
+**Before / after:** the new optional `exec_compatible_with` pins the targets that run the SDK's own programs (the native and cross `dart_toolchain` targets and the module compiler) to the SDK host platform. Omitted or `None`, the targets stay unconstrained as before.
+
+**What to do:** pass the SDK host platform's constraint labels to `exec_compatible_with` when the SDK repository can be selected beside execution platforms of another kind; existing calls need no change.
+
 ### 1.18.0: `@rules_dart//dart:test_module_aspect` is removed (rules_dart)
 
 **Who is affected:** builds that set `--@rules_dart//dart:test_module_aspect` in `.bazelrc` or on the command line.
