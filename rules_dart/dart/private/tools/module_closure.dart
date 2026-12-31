@@ -181,8 +181,7 @@ int _shortStart(String path) {
 
 /// A module's parsed location: its output folder (`bazel-out/k8-opt/bin`),
 /// its path below that folder, its estimated target label, and a `filter`
-/// pattern for `bazel cquery` (when the package has no ambiguous `_test_vm`
-/// segment).
+/// pattern for `bazel cquery`.
 typedef ModuleLocation = ({
   String folder,
   String path,
@@ -196,24 +195,14 @@ final _modulePath = RegExp(
 
 final _flutterVariant = RegExp(r'((?:\.app_debug)?(?:\.tracked)?)\.flutter$');
 
-/// Whether [package] contains a `_test_vm` segment, which cannot be told apart
-/// from a module emitted by `dart_test_module_aspect`.
-bool _hasTestVmSegment(String package) =>
-    package == '_test_vm' ||
-    package.startsWith('_test_vm/') ||
-    package.endsWith('/_test_vm') ||
-    package.contains('/_test_vm/');
-
 /// Parses a module directory or output path [dir] (`.koutline` or `.kmod`),
-/// returning null when it does not live below `bazel-out/<config>/<kind>/` or
-/// when its label cannot be determined cleanly (for example under `_test_vm`).
+/// returning null when it does not live below `bazel-out/<config>/<kind>/`.
 /// [flutter] strips Flutter variant suffixes.
 ModuleLocation? moduleLocationOf(String dir, {required bool flutter}) {
   final Match? match = _modulePath.firstMatch(_posix(dir));
   if (match == null) return null;
   final repo = match[3] == null ? '' : '@@${match[3]}';
   final String package = match[4] ?? '';
-  if (_hasTestVmSegment(package)) return null;
   final String rawName = match[5]!;
   final Match? variant = flutter ? _flutterVariant.firstMatch(rawName) : null;
   final String name = rawName.substring(0, variant?.start);

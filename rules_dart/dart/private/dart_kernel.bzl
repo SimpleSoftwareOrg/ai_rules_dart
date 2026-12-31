@@ -80,7 +80,6 @@ load("//dart/private:kernel_exec_link.bzl", "exec_base_dill", "exec_link_closure
 load(
     "//dart/private:kernel_library_state.bzl",
     "DartKernelCycleInfo",
-    "DartTestModuleInfo",
     "LAYERING_FEATURE",
     "LIBRARY_DIGESTS_FEATURE",
     "add_package_records",
@@ -857,11 +856,6 @@ def dep_kernels_or_none(deps):
         out.append(dep[DartKernelInfo])
     return out
 
-def _linked_kernel(dep):
-    if DartTestModuleInfo in dep:
-        return dep[DartTestModuleInfo].kernel
-    return dep[DartKernelInfo] if DartKernelInfo in dep else None
-
 def linked_kernels(deps):
     """The `DartKernelInfo` an executable links for each dependency.
 
@@ -869,11 +863,9 @@ def linked_kernels(deps):
       deps: The executable's dependencies, each with a `DartKernelInfo`.
 
     Returns:
-      For each, its test modules (`DartTestModuleInfo`, from
-      `dart_test_module_aspect` while `//dart:test_module_aspect` is on), else
-      the library's own `DartKernelInfo`.
+      Each dependency's `DartKernelInfo`, or None when it carries none.
     """
-    return [_linked_kernel(dep) for dep in deps]
+    return [dep[DartKernelInfo] if DartKernelInfo in dep else None for dep in deps]
 
 def no_kernel_module(reason = None):
     """The `DartKernelInfo` of a library that compiles no module and is not modular.
@@ -2264,7 +2256,7 @@ def _kmod_pkg_name(kmod):
             return name[:-len(suffix)]
     return name
 
-def _lib_kernel_gate(ctx, opaque, rule_deps, test_vm = False):
+def _lib_kernel_gate(ctx, opaque, rule_deps):
     """Returns (tools, deps, dep_kernels, env), or a reason string when no module is built.
 
     `env` is `struct(defines, define_file)`: the environment of the executable
@@ -2286,11 +2278,9 @@ def _lib_kernel_gate(ctx, opaque, rule_deps, test_vm = False):
             fail(no_module_compiler_error(ctx.label, exec_tc.dart_sdk_info))
         return "%s compiles no module: the build registers no exec tools toolchain (`@rules_dart//dart:exec_tools_toolchain_type`)" % ctx.label
     deps = rule_deps if rule_deps != None else ctx.attr.deps
-
-    # A test module compiles against its dependencies' test modules.
-    dep_kernels = linked_kernels(deps) if test_vm else dep_kernels_or_none(deps)
-    if dep_kernels == None or None in dep_kernels:
-        missing = [str(dep.label) for dep in deps if DartKernelInfo not in dep and DartTestModuleInfo not in dep]
+    dep_kernels = dep_kernels_or_none(deps)
+    if dep_kernels == None:
+        missing = [str(dep.label) for dep in deps if DartKernelInfo not in dep]
         return "%s compiles no module: its dependencies %s provide none (`DartKernelInfo`)" % (ctx.label, ", ".join(missing))
     return tools, deps, dep_kernels, env
 
@@ -2474,10 +2464,8 @@ def library_kernel_info(ctx, library, compile, options):
       A `DartKernelInfo`.
     """
 
-    # A test's module (`dart.vm.product` false, from `dart_test_module_aspect`) sits beside the library's own.
-    test_vm = options.test_vm
-    name = ("_test_vm/" if test_vm else "") + ctx.label.name
-    gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps, test_vm)
+    name = ctx.label.name
+    gated = _lib_kernel_gate(ctx, options.opaque, options.rule_deps)
     if type(gated) == "string":
         return no_kernel_module(gated)
     tools, deps, dep_kernels, env = gated
@@ -2676,14 +2664,11 @@ dart_library_module_aspect = aspect(
     doc = "Compiles each `dart_library`'s own module once, for every `dart_kernel_module_aspect` evaluation, when `//dart:library_vm_modules` is off. It has no parameters, so executables with different `compile_mode` or `link_modules` share it.",
 )
 
-def _aspect_module(target, ctx, product, test_vm):
+def _aspect_module(target, ctx, product):
     """Compiles the module of the library `target` from an aspect. Returns its `DartKernelInfo` and `has_cross`."""
     inputs = library_module_inputs(ctx.rule.attr, ctx.rule.files, target[DartInfo])
     single = inputs.package_name if len(inputs.own_records) == 1 else ""
-
-    # A library's test module is registered once, by the one parameterless aspect, as its own module is by the rule.
-    own_module = test_vm and DartKernelInfo in target
-    non_standalone = not own_module and _has_no_analyze_tag(ctx)
+    non_standalone = _has_no_analyze_tag(ctx)
     info = library_kernel_info(
         ctx,
         library_kernel_sources(
@@ -2697,9 +2682,8 @@ def _aspect_module(target, ctx, product, test_vm):
         library_kernel_options(
             opaque = inputs.opaque_reason,
             rule_deps = inputs.rule_deps,
-            unused_inputs = own_module,
+            unused_inputs = False,
             non_standalone = non_standalone,
-            test_vm = test_vm,
             env_keys = getattr(ctx.rule.attr, "env_keys", ["*"]),
         ),
     )
@@ -2719,7 +2703,7 @@ def _dart_kernel_module_aspect_impl(target, ctx):
     library = getattr(ctx.rule.attr, "library", None)
     if library != None and DartKernelInfo in library:
         return [library[provider] for provider in (DartKernelInfo, DartKernelCycleInfo) if provider in library]
-    info, has_cross = _aspect_module(target, ctx, product = ctx.attr._vm_product[BuildSettingInfo].value, test_vm = False)
+    info, has_cross = _aspect_module(target, ctx, product = ctx.attr._vm_product[BuildSettingInfo].value)
     return [info, DartKernelCycleInfo(has_cross = has_cross)]
 
 dart_kernel_module_aspect = aspect(
@@ -2750,41 +2734,6 @@ dart_kernel_module_aspect = aspect(
     },
     toolchains = MODULAR_KERNEL_TOOLCHAINS,
     doc = "Compiles each `dart_library` in a modular executable's or test's closure to a `.kmod` directory.",
-)
-
-def _dart_test_module_aspect_impl(target, ctx):
-    if DartInfo not in target or not ctx.attr._test_module_aspect[BuildSettingInfo].value:
-        return []
-    library = getattr(ctx.rule.attr, "library", None)
-    if library != None and (DartKernelInfo in library or DartTestModuleInfo in library):
-        # A target that forwards a library, with its `DartKernelInfo` or without.
-        return [library[DartTestModuleInfo]] if DartTestModuleInfo in library else []
-    if DartKernelInfo in target:
-        kmod = target[DartKernelInfo].kmod
-        if library != None or (kmod != None and kmod.owner != ctx.label):
-            return []  # It forwards a library this aspect does not reach, whose own module serves the test.
-    info, has_cross = _aspect_module(target, ctx, product = False, test_vm = True)
-    return [DartTestModuleInfo(kernel = info, has_cross = has_cross)]
-
-# Parameterless: an aspect with parameters evaluates once for each way a rule
-# states them, and a module that writes an unused-inputs list can only be
-# registered once. It returns only `DartTestModuleInfo`, beside the
-# `dart_kernel_module_aspect` of the same edge, which keeps the `DartKernelInfo`
-# of a library without a module of its own.
-dart_test_module_aspect = aspect(
-    implementation = _dart_test_module_aspect_impl,
-    attr_aspects = ["deps", "library"],
-    # With `//dart:library_vm_modules` off, the library's own module comes from this aspect.
-    requires = [dart_library_module_aspect],
-    attrs = KERNEL_MODULE_ATTRS | DART_TEST_PART_ATTR | EXTRA_DART_DEFINES_ATTR | {
-        "_test_module_aspect": attr.label(
-            doc = "The `//dart:test_module_aspect` setting: off, this aspect registers nothing.",
-            default = Label("//dart:test_module_aspect"),
-            providers = [BuildSettingInfo],
-        ),
-    },
-    toolchains = MODULAR_KERNEL_TOOLCHAINS,
-    doc = "While `//dart:test_module_aspect` is on, compiles each `dart_library` in a test's closure (through `deps` and `library`) once more, with `dart.vm.product` false, under `_test_vm/`. A library registers its own module alone, so one that no test reaches pays nothing.",
 )
 
 def _dir_lib(f):

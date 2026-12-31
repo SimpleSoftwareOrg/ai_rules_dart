@@ -338,9 +338,8 @@ def library_kernel_options(
         fallback compile, where several evaluations register it.
       non_standalone: True when the target carries the `no-dart-analyze` tag.
         The aspect computes this from its host; the rule passes nothing.
-      test_vm: True for a test's module (`dart_test_module_aspect`): it
-        compiles against the dependencies' test modules and its outputs sit
-        under `_test_vm/`, beside the library's own module.
+      test_vm: Unused; kept for compatibility after `//dart:test_module_aspect`
+        was removed.
       env_keys: Experimental. Declared `env_keys` of the library (`["*"]` when
         unchecked).
 

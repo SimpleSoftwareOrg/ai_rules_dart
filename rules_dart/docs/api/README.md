@@ -49,7 +49,6 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | `@rules_dart//dart:link_modules` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:refused_dart_libraries` | `refused_dart_libraries_flag` | `[]` | stable |
 | `@rules_dart//dart:shared_test_part` | `bool_flag` | `False` | experimental |
-| `@rules_dart//dart:test_module_aspect` | `bool_flag` | `False` | experimental |
 | `@rules_dart//dart:test_runner_snapshot` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:test_suite_host` | `bool_flag` | `True` | stable |
 | `@rules_dart//dart:vm_options` | `repeatable_string_flag` | `[]` | stable |
@@ -119,7 +118,7 @@ Regenerate with `bazel run //docs:render_api_docs` inside `rules_dart/`.
 | [`dart_test_group`](defs.md#dart_test_group) | macro (experimental) | `@rules_dart//dart:defs.bzl` | Runs the files of several `dart_test` targets in one `package:test` process. |
 | [`dart_test_kernel`](utils.md#dart_test_kernel) | rule | `@rules_dart//dart:utils.bzl` | Compiles a test to the kernel that `dart_test` runs under the `package:test` runner, without a runner of its own. |
 | [`dart_test_package`](utils.md#dart_test_package) | rule | `@rules_dart//dart:utils.bzl` | `package:test` as a dependency, carrying the runner built from it. |
-| [`dart_test_runner_binary`](utils.md#dart_test_runner_binary) | executable rule | `@rules_dart//dart:utils.bzl` | A `package:test` runner: `dart_binary` (same attributes) that links the modules `dart_test` links. |
+| [`dart_test_runner_binary`](utils.md#dart_test_runner_binary) | executable rule | `@rules_dart//dart:utils.bzl` | A `package:test` runner: `dart_binary` (same attributes). |
 | [`dart_test_runner_main`](utils.md#dart_test_runner_main) | rule | `@rules_dart//dart:utils.bzl` | Writes the entrypoint the `package:test` runner is compiled from. |
 | [`dart_test_runner_snapshot`](utils.md#dart_test_runner_snapshot) | rule | `@rules_dart//dart:utils.bzl` | Runs one training test under the `package:test` runner and keeps the app-JIT snapshot that run writes. |
 | [`dart_toolchain`](toolchain.md#dart_toolchain) | rule | `@rules_dart//dart:toolchain.bzl` | Defines a Dart SDK toolchain. |
