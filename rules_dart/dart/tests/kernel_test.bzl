@@ -67,6 +67,7 @@ load(
     "closure_config",
     "dart_test_module_aspect",
     "find_kernel_module_tools",
+    "kernel_link_supports_part_ref",
     "lib_kernel_sources",
     "library_module_source",
     "package_of_indexed_source",
@@ -1037,6 +1038,25 @@ def _worker_execution_requirements_test_impl(ctx):
             part_output = rooted("t.part", "bazel-out/k8-fastbuild/bin"),
         )
         asserts.false(env, "supports-path-mapping" in runs[-1]["execution_requirements"], "path mapping with a part in " + part_root)
+        kernel_link_action(
+            ctx = fake_ctx,
+            dep_kmods = depset(),
+            entry = kmod,
+            output = rooted("t.dill", "bazel-out/k8-fastbuild/bin"),
+            part = struct(dill = rooted("lib.part.dill", part_root), keys = rooted("lib.part.keys", part_root), src_count = 64),
+            part_ref_output = rooted("t.part_ref", "bazel-out/k8-fastbuild/bin"),
+        )
+        asserts.false(env, "supports-path-mapping" in runs[-1]["execution_requirements"], "path mapping with a part_ref in " + part_root)
+        asserts.false(
+            env,
+            any([f.basename == "lib.part.dill" for f in runs[-1]["inputs"].to_list()]),
+            "part_ref_output link must not declare part.dill as a link input",
+        )
+        asserts.true(
+            env,
+            any([f.basename == "lib.part.keys" for f in runs[-1]["inputs"].to_list()]),
+            "part_ref_output link must declare part.keys as a link input",
+        )
     kernel_link_action(
         ctx = fake_ctx,
         dep_kmods = depset(),
@@ -1094,6 +1114,12 @@ def _kernel_link_label_abi_test_impl(ctx):
     asserts.equals(
         env,
         ["--label=//app:app"],
+        _run_with({PrebuiltToolAbiInfo: PrebuiltToolAbiInfo(abi = 1)}),
+        "ABI 1 prebuilt kernel_link (e.g. rules_flutter 1.17.0) must still receive --label=",
+    )
+    asserts.equals(
+        env,
+        ["--label=//app:app"],
         _run_with({PrebuiltToolAbiInfo: PrebuiltToolAbiInfo(abi = PREBUILT_TOOL_ABI["kernel_link"])}),
         "current-ABI prebuilt kernel_link must receive --label=",
     )
@@ -1102,6 +1128,26 @@ def _kernel_link_label_abi_test_impl(ctx):
         ["--label=//app:app"],
         _run_with({}),
         "source-built kernel_link (no PrebuiltToolAbiInfo) must receive --label=",
+    )
+    asserts.false(
+        env,
+        kernel_link_supports_part_ref(struct(attr = struct(_kernel_link = {PrebuiltToolAbiInfo: PrebuiltToolAbiInfo(abi = 0)}))),
+        "ABI 0 prebuilt kernel_link does not support --part-ref-output",
+    )
+    asserts.false(
+        env,
+        kernel_link_supports_part_ref(struct(attr = struct(_kernel_link = {PrebuiltToolAbiInfo: PrebuiltToolAbiInfo(abi = 1)}))),
+        "ABI 1 prebuilt kernel_link does not support --part-ref-output",
+    )
+    asserts.true(
+        env,
+        kernel_link_supports_part_ref(struct(attr = struct(_kernel_link = {PrebuiltToolAbiInfo: PrebuiltToolAbiInfo(abi = 2)}))),
+        "ABI 2 prebuilt kernel_link supports --part-ref-output",
+    )
+    asserts.true(
+        env,
+        kernel_link_supports_part_ref(struct(attr = struct(_kernel_link = {}))),
+        "source-built kernel_link supports --part-ref-output",
     )
     return unittest.end(env)
 

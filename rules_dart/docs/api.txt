@@ -653,6 +653,7 @@
 @rules_dart//dart:utils.bzl kernel_link_action param part_keys_out default=None
 @rules_dart//dart:utils.bzl kernel_link_action param part_of default=None
 @rules_dart//dart:utils.bzl kernel_link_action param part_output default=None
+@rules_dart//dart:utils.bzl kernel_link_action param part_ref_output default=None
 @rules_dart//dart:utils.bzl kernel_link_action param part_skip_packages default=None
 @rules_dart//dart:utils.bzl kernel_link_action param platform_dill default=None
 @rules_dart//dart:utils.bzl kernel_link_action param seed_modules default=[]
@@ -738,6 +739,7 @@
 @rules_dart//dart:utils.bzl modular_executable_kernel param own_defines default=[]
 @rules_dart//dart:utils.bzl modular_executable_kernel param packages mandatory
 @rules_dart//dart:utils.bzl modular_executable_kernel param part_output default=None
+@rules_dart//dart:utils.bzl modular_executable_kernel param part_ref_output default=None
 @rules_dart//dart:utils.bzl modular_executable_kernel param sources mandatory
 @rules_dart//dart:utils.bzl modular_executable_kernel param tools mandatory
 @rules_dart//dart:utils.bzl modular_executable_tools function

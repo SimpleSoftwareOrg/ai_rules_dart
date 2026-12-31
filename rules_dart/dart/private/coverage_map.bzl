@@ -167,7 +167,7 @@ def _maybe_program(f):
 def _maybe_program_symlink(entry):
     return _maybe_program(entry.target_file)
 
-def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, data = None, scheme = _DEFAULT_SCHEME):
+def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, data = None, scheme = _DEFAULT_SCHEME, part_ref = None, part_dill = None):
     """Writes `<name>.coverage_map.json` and `<name>.coverage_ignores.json` with one action.
 
     The sources reach the action as lazily expanded records of a params file, so
@@ -196,10 +196,16 @@ def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, d
         read is listed as such, and the launcher fails when the test reports it.
       scheme: Multi-root URI scheme for files without a `package:` URI; defaults
         to `"org-dartlang-root"`.
+      part_ref: Optional `<name>.part_ref` manifest File naming `part_dill` when
+        the test uses a shared part (empty when unused).
+      part_dill: Optional shared part `.dill` File paired with `part_ref`, read
+        for held sources only when `part_ref` is non-empty.
 
     Returns:
       `struct(map, ignores)`: the two JSON Files; `ignores` is None without `kernels`.
     """
+    if (part_ref != None) != (part_dill != None):
+        fail("write_coverage_files: `part_ref` and `part_dill` must be passed together.")
     out = ctx.actions.declare_file(ctx.label.name + ".coverage_map.json")
     unused_inputs = ctx.actions.declare_file(ctx.label.name + ".coverage_map.unused_inputs")
     ignores = None
@@ -219,6 +225,7 @@ def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, d
     for srcs in [dep_srcs, own_files]:
         args.add_all(srcs, map_each = _dir_record, expand_directories = False)
         args.add_all(srcs, map_each = _file_record, expand_directories = True)
+    part_inputs = []
     if kernels != None:
         ignores = ctx.actions.declare_file(ctx.label.name + ".coverage_ignores.json")
         args.add("--ignores-out")
@@ -228,13 +235,18 @@ def write_coverage_files(ctx, targets, dep_srcs, own_files, packages, kernels, d
             for links in [data.symlinks, data.root_symlinks]:
                 args.add_all(links, map_each = _maybe_program_symlink, expand_directories = False, uniquify = True)
         args.add_all(kernels, before_each = "--kernel")
+        if part_ref != None:
+            args.add("--part-ref")
+            args.add(part_ref.path)
+            args.add(part_dill.path)
+            part_inputs = [part_ref, part_dill]
         args.add_all(origins.sources, before_each = "--instrumented")
     copy_tc = ctx.toolchains[_COPY_TOOLCHAIN_TYPE]
     ctx.actions.run(
         executable = copy_tc.launch.executable,
         arguments = copy_tc.launch.prefix + [args],
         inputs = depset(
-            direct = copy_tc.launch.inputs + own_files + (kernels or []),
+            direct = copy_tc.launch.inputs + own_files + (kernels or []) + part_inputs,
             transitive = [copy_tc.launch.sdk_inputs, maps, dep_srcs] + ([origins.sources] if kernels != None else []),
         ),
         tools = depset(

@@ -161,16 +161,15 @@ Future<void> main(List<String> args) async {
       ),
     );
   }
-  final String? partKey = env['RULES_DART_PART'];
-  String? part;
-  if (partKey != null && partKey.isNotEmpty) {
-    final String? located = r.tryRlocation(partKey);
-    if (located == null) {
-      stderr.writeln('dart_test: part dill not found ($partKey)');
-      exit(1);
-    }
-    part = File(located).absolute.path;
-  }
+  final ({String? part, bool ok, String? partKey}) resolvedPart =
+      resolveSuitePart(
+        runfiles: r,
+        partRefKey: env['RULES_DART_PART_REF'],
+        partKey: env['RULES_DART_PART'],
+        caller: 'dart_test',
+      );
+  if (!resolvedPart.ok) exit(1);
+  final String? part = resolvedPart.part;
   final String? baseDillKey = env['RULES_DART_BASE_DILL'];
   String? baseDill;
   if (baseDillKey != null && baseDillKey.isNotEmpty) {
@@ -193,6 +192,7 @@ Future<void> main(List<String> args) async {
   final _SuiteSource suiteSource = (
     dill: dill,
     part: part,
+    partKey: resolvedPart.partKey,
     baseDill: baseDill,
     suiteHost: suiteHost,
     testSource: File(r.rlocation(env['RULES_DART_TEST_MAIN']!)).absolute.path,
@@ -495,11 +495,60 @@ typedef _SuiteVm = ({String dart, String runner});
 typedef _SuiteSource = ({
   String dill,
   String? part,
+  String? partKey,
   String? baseDill,
   String? suiteHost,
   String testSource,
   String testPath,
 });
+
+/// Resolves the shared part kernel path for a suite, or `null` when unused.
+///
+/// When [partRefKey] is non-empty, reads the `<test>.part_ref` manifest: an
+/// empty manifest means the link omitted no shared part; otherwise the trimmed
+/// line names the runfiles key of the shared `.part.dill`. When [partRefKey] is
+/// unset or empty, falls back to legacy [partKey] (`<test>.part`).
+({String? part, bool ok, String? partKey}) resolveSuitePart({
+  required Runfiles runfiles,
+  required String? partRefKey,
+  required String? partKey,
+  required String caller,
+  StringSink? errSink,
+}) {
+  final StringSink err = errSink ?? stderr;
+  if (partRefKey != null && partRefKey.isNotEmpty) {
+    final String? refPath = runfiles.tryRlocation(partRefKey);
+    if (refPath == null || !File(refPath).existsSync()) {
+      err.writeln('$caller: part ref not found ($partRefKey)');
+      return (part: null, ok: false, partKey: null);
+    }
+    final String targetKey;
+    try {
+      targetKey = File(refPath).readAsStringSync().trim();
+    } on FileSystemException catch (e) {
+      err.writeln('$caller: cannot read part ref ($partRefKey): ${e.message}');
+      return (part: null, ok: false, partKey: null);
+    }
+    if (targetKey.isEmpty) {
+      return (part: null, ok: true, partKey: partKey);
+    }
+    final String? located = runfiles.tryRlocation(targetKey);
+    if (located == null || !File(located).existsSync()) {
+      err.writeln('$caller: part dill not found ($targetKey)');
+      return (part: null, ok: false, partKey: targetKey);
+    }
+    return (part: File(located).absolute.path, ok: true, partKey: targetKey);
+  }
+  if (partKey != null && partKey.isNotEmpty) {
+    final String? located = runfiles.tryRlocation(partKey);
+    if (located == null || !File(located).existsSync()) {
+      err.writeln('$caller: part dill not found ($partKey)');
+      return (part: null, ok: false, partKey: partKey);
+    }
+    return (part: File(located).absolute.path, ok: true, partKey: partKey);
+  }
+  return (part: null, ok: true, partKey: null);
+}
 
 /// The runfiles context a suite runs in: the manifest file, its pre-read
 /// lines, and the workspace name, each null outside Bazel.
@@ -564,6 +613,12 @@ Future<int> _runUnderRunner({
     manifestLines: workspace.manifestLines,
     workspace: workspace.workspace,
     tmp: tmp,
+    except: {
+      if (env['RULES_DART_PART'] case final String p when p.isNotEmpty) p,
+      if (env['RULES_DART_PART_REF'] case final String pr when pr.isNotEmpty)
+        pr,
+      ?source.partKey,
+    },
   );
   final String report = staging.joinPaths(tmp.path, 'results.json');
   // Opened before the run: a test that empties `TEST_TMPDIR` removes the name,
@@ -725,18 +780,28 @@ Future<int> _runGroup(List<String> args, String specKey) async {
   final Directory tmp = _createScratch(env);
   final String precompiled = staging.joinPaths(tmp.path, 'precompiled');
   final kernels = <File>[];
+  final excludedKeys = <String>{};
   for (final GroupSuite suite in spec.suites) {
     final kernel = File(
       staging.joinPaths(precompiled, '${suite.path}.vm_test.vm.app.dill'),
     );
-    final String? partPath = suite.part.isNotEmpty ? located(suite.part) : null;
-    if (partPath != null && !File(partPath).existsSync()) {
-      stderr.writeln('dart_test_group: part dill not found: $partPath');
-      return 1;
+    if (suite.part.isNotEmpty) excludedKeys.add(suite.part);
+    if (suite.partRef.isNotEmpty) excludedKeys.add(suite.partRef);
+    final ({String? part, bool ok, String? partKey}) resolved =
+        resolveSuitePart(
+          runfiles: r,
+          partRefKey: suite.partRef,
+          partKey: suite.part,
+          caller: 'dart_test_group',
+        );
+    if (!resolved.ok) return 1;
+    if (resolved.partKey case final String pk when pk.isNotEmpty) {
+      excludedKeys.add(pk);
     }
+    final String? partPath = resolved.part;
     concatenateFiles(kernel, [
       File(located(suite.dill)),
-      if (partPath != null) File(partPath),
+      if (partPath != null && File(partPath).lengthSync() > 0) File(partPath),
       if (suite.baseDill.isNotEmpty) File(located(suite.baseDill)),
     ]);
     kernels.add(kernel);
@@ -764,6 +829,7 @@ Future<int> _runGroup(List<String> args, String specKey) async {
     manifestLines: manifestLines,
     workspace: workspace,
     tmp: tmp,
+    except: excludedKeys,
   );
   final String report = staging.joinPaths(tmp.path, 'results.json');
   final RandomAccessFile written = (File(report)..createSync()).openSync();
@@ -916,7 +982,11 @@ _Precompiled _preparePrecompiled({
     final String original = dill.substring(0, dill.length - suffix.length);
     final assets = Directory('$original/native_assets');
     if (assets.existsSync()) {
-      Link('$precompiled/native_assets').createSync(assets.absolute.path);
+      try {
+        Link('$precompiled/native_assets').createSync(assets.absolute.path);
+      } on FileSystemException {
+        staging.copyDirectory(assets, Directory('$precompiled/native_assets'));
+      }
     }
   }
   return (precompiled: precompiled, combined: combined);
@@ -1019,6 +1089,7 @@ bool _stageSuiteWorkspace({
   required List<String>? manifestLines,
   required String? workspace,
   required Directory tmp,
+  Set<String> except = const {},
 }) {
   final String project =
       Platform.environment['RULES_DART_TEST_PROJECT_DIR'] ?? '';
@@ -1037,6 +1108,7 @@ bool _stageSuiteWorkspace({
       manifest: manifest,
       manifestLines: manifestLines,
       workspace: workspace,
+      except: except,
     ),
   );
   if (!inPlace) {
@@ -1050,6 +1122,7 @@ bool _stageSuiteWorkspace({
         manifest: lines,
         workspace: workspace,
         into: tmp.path,
+        except: except,
       );
     }
     for (final source in staged) {

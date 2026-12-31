@@ -95,6 +95,7 @@ load(
     _has_cross_pkg_cycle = "has_cross_pkg_cycle",
     _kernel_keep_args = "kernel_keep_args",
     _kernel_link_action = "kernel_link_action",
+    _kernel_link_supports_part_ref = "kernel_link_supports_part_ref",
     _kernel_mnemonic = "kernel_mnemonic",
     _kernel_module_action = "kernel_module_action",
     _kernel_package_config = "kernel_package_config",
@@ -195,6 +196,7 @@ dep_kernels_or_none = _dep_kernels_or_none
 no_kernel_module = _no_kernel_module
 kernel_module_action = _kernel_module_action
 kernel_link_action = _kernel_link_action
+kernel_link_supports_part_ref = _kernel_link_supports_part_ref
 write_closure_file = _write_closure_file
 library_kernel_info = _library_kernel_info
 modular_executable_kernel = _modular_executable_kernel

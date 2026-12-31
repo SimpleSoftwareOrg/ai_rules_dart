@@ -501,6 +501,117 @@ void main(List<String> args) {
         expect(File(missOut).readAsStringSync(), 'E2LEAF');
       }, skip: Platform.isWindows ? 'no part is linked there' : null);
 
+      test('writes a regular .part_ref manifest without symlinks on every platform', () async {
+        final root = '${_tmp.path}/part_ref_manifest';
+        final lib = '$root/lib.kmod';
+        final hitEntry = '$root/hit_entry.kmod';
+        final missEntry = '$root/miss_entry.kmod';
+        writeModule(lib, [
+          (
+            dill: 'core.dill',
+            defines: ['pkg/core.dart'],
+            imports: <String>[],
+            bytes: 'CORE',
+          ),
+          (
+            dill: 'o1.dill',
+            defines: ['pkg/o1.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O1',
+          ),
+          (
+            dill: 'o2.dill',
+            defines: ['pkg/o2.dart'],
+            imports: ['pkg/core.dart'],
+            bytes: 'O2',
+          ),
+          (
+            dill: 'leaf.dill',
+            defines: ['pkg/leaf.dart'],
+            imports: <String>[],
+            bytes: 'LEAF',
+          ),
+        ]);
+        writeModule(hitEntry, [
+          (
+            dill: 'e1.dill',
+            defines: <String>[],
+            imports: ['pkg/o1.dart'],
+            bytes: 'E1',
+          ),
+        ]);
+        writeModule(missEntry, [
+          (
+            dill: 'e2.dill',
+            defines: <String>[],
+            imports: ['pkg/leaf.dart'],
+            bytes: 'E2',
+          ),
+        ]);
+
+        final partOut = '$root/out/lib.part.dill';
+        final keysOut = '$root/out/lib.part.keys';
+        Directory('$root/out').createSync(recursive: true);
+        expect(
+          (await runLink([
+            '--part-of',
+            lib,
+            '--part-keys-out',
+            keysOut,
+            '--seed-module',
+            lib,
+            partOut,
+            lib,
+          ])).exitCode,
+          0,
+        );
+
+        Directory('$root/tests').createSync(recursive: true);
+        final splitOut = '$root/tests/split.dill';
+        final splitRef = '$root/tests/split.part_ref';
+        final missOut = '$root/tests/miss.dill';
+        final missRef = '$root/tests/miss.part_ref';
+
+        final ProcessResult hitRes = await runLink([
+          '--part-keys',
+          keysOut,
+          '--part-ref',
+          '_main/out/lib.part.dill',
+          '--part-ref-output',
+          splitRef,
+          splitOut,
+          hitEntry,
+          lib,
+        ]);
+        expect(hitRes.exitCode, 0, reason: '${hitRes.stderr}');
+        expect(
+          FileSystemEntity.typeSync(splitRef, followLinks: false),
+          FileSystemEntityType.file,
+        );
+        expect(File(splitRef).readAsStringSync(), '_main/out/lib.part.dill\n');
+        expect(File(splitOut).readAsStringSync(), 'E1O1');
+        expect(File(partOut).readAsStringSync(), 'CORE');
+
+        final ProcessResult missRes = await runLink([
+          '--part-keys',
+          keysOut,
+          '--part-ref',
+          '_main/out/lib.part.dill',
+          '--part-ref-output',
+          missRef,
+          missOut,
+          missEntry,
+          lib,
+        ]);
+        expect(missRes.exitCode, 0, reason: '${missRes.stderr}');
+        expect(
+          FileSystemEntity.typeSync(missRef, followLinks: false),
+          FileSystemEntityType.file,
+        );
+        expect(File(missRef).readAsBytesSync(), isEmpty);
+        expect(File(missOut).readAsStringSync(), 'E2LEAF');
+      });
+
       for (final folder in ['k8-opt', 'cfg']) {
         test('takes no part whose keys name the folder $folder', () async {
           final root = '${_tmp.path}/other_folder_$folder';
@@ -682,6 +793,19 @@ void main(List<String> args) {
         ]);
         expect(missingPart.exitCode, 1);
         expect('${missingPart.stderr}', contains('--part-output requires'));
+
+        final ProcessResult missingPartRef = await runLink([
+          '--part-ref-output',
+          '$root/out.part_ref',
+          '$root/out3.dill',
+          entry,
+          lib,
+        ]);
+        expect(missingPartRef.exitCode, 1);
+        expect(
+          '${missingPartRef.stderr}',
+          contains('--part-ref-output requires'),
+        );
       });
     },
   );

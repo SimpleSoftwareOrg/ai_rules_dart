@@ -103,9 +103,9 @@ def _prebuilt_tools_table_test_impl(ctx):
     )
     asserts.equals(
         env,
-        1,
+        2,
         PREBUILT_TOOL_ABI.get("kernel_link"),
-        "PREBUILT_TOOL_ABI must track kernel_link ABI version 1",
+        "PREBUILT_TOOL_ABI must track kernel_link ABI version 2",
     )
     return unittest.end(env)
 

@@ -58,6 +58,7 @@ bool workspaceInPlace({
   String? manifest,
   List<String>? manifestLines,
   String? workspace,
+  Set<String> except = const {},
 }) {
   if (testPath != null && !File(testPath).existsSync()) {
     return false;
@@ -69,7 +70,11 @@ bool workspaceInPlace({
   final List<String> lines = manifestLines ?? File(manifest!).readAsLinesSync();
   for (final line in lines) {
     final ({String path, String real})? entry = parseManifestLine(line);
-    if (entry == null || !entry.path.startsWith(prefix)) continue;
+    if (entry == null ||
+        !entry.path.startsWith(prefix) ||
+        except.contains(entry.path)) {
+      continue;
+    }
     final String relative = entry.path.substring(prefix.length);
     final String real = entry.real;
     if (Directory(real).existsSync()) {
@@ -92,11 +97,16 @@ void materializeWorkspace({
   required List<String> manifest,
   required String workspace,
   required String into,
+  Set<String> except = const {},
 }) {
   final prefix = '$workspace/';
   for (final line in manifest) {
     final ({String path, String real})? entry = parseManifestLine(line);
-    if (entry == null || !entry.path.startsWith(prefix)) continue;
+    if (entry == null ||
+        !entry.path.startsWith(prefix) ||
+        except.contains(entry.path)) {
+      continue;
+    }
     final String relative = entry.path.substring(prefix.length);
     final String real = entry.real;
     final String destination = joinPaths(into, relative);

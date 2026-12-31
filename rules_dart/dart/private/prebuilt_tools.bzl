@@ -60,7 +60,7 @@ MODULE_COMPILER_ABI = 5
 # flags that the older snapshot does not implement yet.
 PREBUILT_TOOL_ABI = {
     "analyzer_summary": 3,
-    "kernel_link": 1,
+    "kernel_link": 2,
 }
 
 PrebuiltToolAbiInfo = provider(

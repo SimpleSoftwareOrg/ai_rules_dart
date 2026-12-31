@@ -414,8 +414,9 @@ test's own isolate group instead, for example when the host misbehaves.
 **Shared test part.** When many tests depend on a package whose files import
 each other, the program of every test holds the same large part of that package
 and of what it uses. On by default, that part is written once, and a `dart_test`
-that uses it has a small program of its own and a link to the part. A test that
-does not keeps its whole program. To turn it off, put
+that uses it has a small program of its own, a `<name>.part_ref` manifest naming
+the part, and the part itself in its runfiles. A test that does not keeps its
+whole program. To turn it off, put
 `common --@rules_dart//dart:dart_test_part=false` in `.bazelrc` and remove
 `common --@rules_dart//dart:shared_test_part` if it is there: that older,
 experimental flag (off by default) turns the part on for `dart_test` and
@@ -425,11 +426,7 @@ experimental flag (off by default) turns the part on for `dart_test` and
   time without a disk cache and 53 to 66 % less with one, and the disk cache
   grew by 0.05 instead of 10.3 GB (three machines with 4 cores, workflow run
   51700273068). Clean builds are not measured.
-- With a disk or remote cache, Bazel sometimes stores that link as a full copy
-  of the part ([#1955](https://github.com/SimpleSoftwareOrg/ai_rules_dart/issues/1955)).
-  This costs disk space, never results; `--noremote_cache_async` prevents it at
-  the price that every step waits for its upload.
-- It does not apply (a test is linked as without the flag) on Windows, when it
+- It does not apply (a test is linked as without the flag) when it
   runs without `package:test`, and when no library in its dependency chain has
   64 or more sources of its own built with a part (`package:test` and its base
   packages do not pass a part on, and targets without `DartKernelInfo` under

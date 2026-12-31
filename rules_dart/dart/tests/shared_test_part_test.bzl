@@ -13,13 +13,8 @@ visibility(["//dart/tests/..."])
 _FLAG = str(Label("//dart:shared_test_part"))
 _NEW_FLAG = str(Label("//dart:dart_test_part"))
 _PART_ENV = "RULES_DART_PART"
+_PART_REF_ENV = "RULES_DART_PART_REF"
 _TEST_DEP = "@ext_pub_deps//:test"
-
-# Windows tests keep a whole program because symlinks require elevated rights.
-_POSIX_ONLY = select({
-    "@platforms//os:windows": ["@platforms//:incompatible"],
-    "//conditions:default": [],
-})
 
 def _link_actions(env):
     return [a for a in analysistest.target_actions(env) if a.mnemonic == "DartKernelLink"]
@@ -42,13 +37,15 @@ def _flag_off_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     asserts.equals(env, None, target[RunEnvironmentInfo].environment.get(_PART_ENV), "flag off sets no RULES_DART_PART")
+    asserts.equals(env, None, target[RunEnvironmentInfo].environment.get(_PART_REF_ENV), "flag off sets no RULES_DART_PART_REF")
     asserts.equals(env, None, target[DartTestSuiteInfo].part, "flag off leaves DartTestSuiteInfo.part as None")
+    asserts.equals(env, None, target[DartTestSuiteInfo].part_ref, "flag off leaves DartTestSuiteInfo.part_ref as None")
     links = _link_actions(env)
     asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
     for arg in _arg_values(links[0]):
         asserts.false(env, arg.startswith("--part"), "flag off passes no --part* arg: %s" % arg)
-    part_outs = [f.basename for f in links[0].outputs.to_list() if f.basename.endswith(".part")]
-    asserts.equals(env, [], part_outs, "flag off declares no .part output")
+    part_outs = [f.basename for f in links[0].outputs.to_list() if f.basename.endswith(".part") or f.basename.endswith(".part_ref")]
+    asserts.equals(env, [], part_outs, "flag off declares no .part or .part_ref output")
     return analysistest.end(env)
 
 _flag_off_dart_test = analysistest.make(_flag_off_test_impl, config_settings = {_FLAG: False, _NEW_FLAG: False})
@@ -85,14 +82,24 @@ _legacy_on_lib_test = analysistest.make(_big_lib_has_part_impl, config_settings 
 def _picks_largest_dep_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
+    part_ref_env = target[RunEnvironmentInfo].environment.get(_PART_REF_ENV)
     part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
-    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets RULES_DART_PART: %r" % part_env)
-    asserts.true(env, target[DartTestSuiteInfo].part != None, "DartTestSuiteInfo carries the part")
+    asserts.true(env, part_ref_env != None and part_ref_env.endswith(".part_ref"), "test sets RULES_DART_PART_REF: %r" % part_ref_env)
+    asserts.true(env, part_env != None and part_env.endswith("big70.part.dill"), "test sets RULES_DART_PART to direct part dill: %r" % part_env)
+    asserts.true(env, target[DartTestSuiteInfo].part != None, "DartTestSuiteInfo carries the part dill")
+    asserts.true(env, target[DartTestSuiteInfo].part_ref != None, "DartTestSuiteInfo carries the part_ref")
     links = _link_actions(env)
     asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
+    outputs = [f.basename for f in links[0].outputs.to_list()]
+    asserts.true(env, any([n.endswith(".part_ref") for n in outputs]), "link declares .part_ref output: %s" % outputs)
+    asserts.false(env, any([n.endswith(".part") for n in outputs]), "link declares no .part symlink output: %s" % outputs)
     inputs = [f.basename for f in links[0].inputs.to_list()]
-    asserts.true(env, any([n.endswith("big70.part.dill") for n in inputs]), "test must pick the larger 70-source dep's part, got inputs: %s" % inputs)
-    asserts.false(env, any([n.endswith("big64.part.dill") for n in inputs]), "test must not pick the smaller 64-source dep's part, got inputs: %s" % inputs)
+    asserts.true(env, any([n.endswith("big70.part.keys") for n in inputs]), "test must pick the larger 70-source dep's part keys, got inputs: %s" % inputs)
+    asserts.false(env, any([n.endswith("big70.part.dill") for n in inputs]), "link must not read part.dill directly when emitting .part_ref: %s" % inputs)
+    asserts.false(env, any([n.endswith("big64.part.keys") or n.endswith("big64.part.dill") for n in inputs]), "test must not pick the smaller 64-source dep's part, got inputs: %s" % inputs)
+    runfiles = [f.basename for f in target[DefaultInfo].default_runfiles.files.to_list()]
+    asserts.true(env, any([n.endswith("big70.part.dill") for n in runfiles]), "test stages part.dill directly in runfiles: %s" % runfiles)
+    asserts.true(env, any([n.endswith(".part_ref") for n in runfiles]), "test stages .part_ref in runfiles: %s" % runfiles)
     return analysistest.end(env)
 
 _picks_largest_dep_test = analysistest.make(_picks_largest_dep_impl, config_settings = {_FLAG: True})
@@ -123,13 +130,18 @@ _no_dep_part_test = analysistest.make(_no_dep_part_impl, config_settings = {_FLA
 def _direct_beats_dep_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
+    part_ref_env = target[RunEnvironmentInfo].environment.get(_PART_REF_ENV)
     part_env = target[RunEnvironmentInfo].environment.get(_PART_ENV)
-    asserts.true(env, part_env != None and part_env.endswith(".part"), "test sets RULES_DART_PART: %r" % part_env)
+    asserts.true(env, part_ref_env != None and part_ref_env.endswith(".part_ref"), "test sets RULES_DART_PART_REF: %r" % part_ref_env)
+    asserts.true(env, part_env != None and part_env.endswith("big64.part.dill"), "test sets RULES_DART_PART to direct 64-source part: %r" % part_env)
     links = _link_actions(env)
     asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
     inputs = [f.basename for f in links[0].inputs.to_list()]
-    asserts.true(env, any([n.endswith("big64.part.dill") for n in inputs]), "direct 64-source part must win over bigger inherited 70-source dep_part, got: %s" % inputs)
-    asserts.false(env, any([n.endswith("big70.part.dill") for n in inputs]), "bigger inherited dep_part must not beat direct part, got: %s" % inputs)
+    asserts.true(env, any([n.endswith("big64.part.keys") for n in inputs]), "direct 64-source part must win over bigger inherited 70-source dep_part, got: %s" % inputs)
+    asserts.false(env, any([n.endswith("big70.part.keys") for n in inputs]), "bigger inherited dep_part must not beat direct part, got: %s" % inputs)
+    runfiles = [f.basename for f in target[DefaultInfo].default_runfiles.files.to_list()]
+    asserts.true(env, any([n.endswith("big64.part.dill") for n in runfiles]), "direct 64-source part.dill must be in runfiles: %s" % runfiles)
+    asserts.false(env, any([n.endswith("big70.part.dill") for n in runfiles]), "bigger inherited part.dill must not be in runfiles: %s" % runfiles)
     return analysistest.end(env)
 
 _direct_beats_dep_test = analysistest.make(_direct_beats_dep_impl, config_settings = {_FLAG: True})
@@ -199,7 +211,9 @@ def _no_part_test_impl(ctx):
     env = analysistest.begin(ctx)
     target = analysistest.target_under_test(env)
     asserts.equals(env, None, target[RunEnvironmentInfo].environment.get(_PART_ENV), "test gets no RULES_DART_PART")
+    asserts.equals(env, None, target[RunEnvironmentInfo].environment.get(_PART_REF_ENV), "test gets no RULES_DART_PART_REF")
     asserts.equals(env, None, target[DartTestSuiteInfo].part, "test gets no DartTestSuiteInfo.part")
+    asserts.equals(env, None, target[DartTestSuiteInfo].part_ref, "test gets no DartTestSuiteInfo.part_ref")
     links = _link_actions(env)
     asserts.equals(env, 1, len(links), "expected one DartKernelLink action")
     for arg in _arg_values(links[0]):
@@ -222,7 +236,9 @@ def _group_carries_part_impl(ctx):
     env = analysistest.begin(ctx)
     spec_actions = [a for a in analysistest.target_actions(env) if any([o.basename.endswith(".suites.json") for o in a.outputs.to_list()])]
     asserts.equals(env, 1, len(spec_actions), "expected one suites.json write action")
-    asserts.true(env, '"part":' in (spec_actions[0].content or ""), "suites.json must carry member part path: %s" % spec_actions[0].content)
+    content = spec_actions[0].content or ""
+    asserts.true(env, '"part":' in content, "suites.json must carry member part dill path: %s" % content)
+    asserts.true(env, '"partRef":' in content, "suites.json must carry member partRef path: %s" % content)
     return analysistest.end(env)
 
 _group_carries_part_test = analysistest.make(_group_carries_part_impl, config_settings = {_FLAG: True})
@@ -232,7 +248,10 @@ def _coverage_includes_part_impl(ctx):
     cov_actions = [a for a in analysistest.target_actions(env) if a.mnemonic == "DartCoverageMap"]
     asserts.equals(env, 1, len(cov_actions), "expected one DartCoverageMap action")
     inputs = [f.basename for f in cov_actions[0].inputs.to_list()]
-    asserts.true(env, any([n.endswith(".part") for n in inputs]), "coverage map action must read the test's .part file, got: %s" % inputs)
+    asserts.true(env, any([n.endswith(".part_ref") for n in inputs]), "coverage map action must read the test's .part_ref file, got: %s" % inputs)
+    asserts.true(env, any([n.endswith("big70.part.dill") for n in inputs]), "coverage map action must read the shared .part.dill file, got: %s" % inputs)
+    asserts.false(env, any([n.endswith(".part") for n in inputs]), "coverage map action must not read a .part symlink, got: %s" % inputs)
+    asserts.true(env, "--part-ref" in cov_actions[0].argv, "coverage map action must pass --part-ref: %s" % cov_actions[0].argv)
     return analysistest.end(env)
 
 _coverage_includes_part_test = analysistest.make(
@@ -509,22 +528,18 @@ def shared_test_part_test_suite(name):
     )
     _picks_largest_dep_test(
         name = name + "_wrap1_test_uses_dep_part",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_wrap1_subject",
     )
     _picks_largest_dep_test(
         name = name + "_wrap2_test_uses_dep_part",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_wrap2_subject",
     )
     _picks_largest_dep_test(
         name = name + "_facade_test_uses_dep_part",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_facade_subject",
     )
     _direct_beats_dep_test(
         name = name + "_direct_beats_dep",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_direct_beats_dep_subject",
     )
     _defines_no_part_test(
@@ -553,12 +568,10 @@ def shared_test_part_test_suite(name):
     )
     _default_on_dart_test(
         name = name + "_default_on_test",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_subject",
     )
     _legacy_on_dart_test(
         name = name + "_legacy_on_test",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_subject",
     )
     _small_lib_no_part_test(
@@ -587,7 +600,6 @@ def shared_test_part_test_suite(name):
     )
     _picks_largest_dep_test(
         name = name + "_picks_largest_dep",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_subject",
     )
     _defines_no_part_test(
@@ -600,12 +612,10 @@ def shared_test_part_test_suite(name):
     )
     _group_carries_part_test(
         name = name + "_group_carries_part",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_group_subject",
     )
     _coverage_includes_part_test(
         name = name + "_coverage_includes_part",
-        target_compatible_with = _POSIX_ONLY,
         target_under_test = ":" + name + "_subject",
     )
     custom_skip_stems = (

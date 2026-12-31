@@ -20,6 +20,7 @@ import 'test_runner.dart'
         parseLauncherArgs,
         precompiledWithPackageConfig,
         reportedFailures,
+        resolveSuitePart,
         silentMembersMessage,
         suiteCommand,
         suiteHostFor,
@@ -30,6 +31,7 @@ import 'test_runner.dart'
         withEarlyExitGroupErrors;
 import 'test_runner_group.dart';
 import 'test_runner_packages.dart';
+import 'test_runner_workspace.dart' as staging;
 import 'vm_options.dart'
     show debugPlainMainVmFlags, debugVmServiceFlags, vmServiceListeningLine;
 
@@ -2049,6 +2051,116 @@ void _packageConfigTests() {
         '{"configVersion":2,"packages":[]}',
       );
     });
+
+    test(
+      'resolveSuitePart handles used, empty, and missing .part_ref manifests',
+      () {
+        final ws = Directory('${tree.path}/part_ref_ws/_main')
+          ..createSync(recursive: true);
+        final partDill = File('${ws.path}/big/big.part.dill')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('PART');
+        File('${ws.path}/used.part_ref')
+            .writeAsStringSync('_main/big/big.part.dill\n');
+        File('${ws.path}/empty.part_ref').writeAsStringSync('');
+        File('${ws.path}/broken.part_ref')
+            .writeAsStringSync('_main/big/missing.part.dill\n');
+
+        final r = Runfiles.fromState(
+          manifest: {
+            '_main/big/big.part.dill': partDill.path,
+            '_main/used.part_ref': '${ws.path}/used.part_ref',
+            '_main/empty.part_ref': '${ws.path}/empty.part_ref',
+            '_main/broken.part_ref': '${ws.path}/broken.part_ref',
+          },
+        );
+
+        final err = StringBuffer();
+        final ({String? part, bool ok, String? partKey}) used =
+            resolveSuitePart(
+              runfiles: r,
+              partRefKey: '_main/used.part_ref',
+              partKey: '_main/big/big.part.dill',
+              caller: 'dart_test',
+              errSink: err,
+            );
+        expect(used.ok, isTrue, reason: '$err');
+        expect(used.part, partDill.absolute.path);
+        expect(used.partKey, '_main/big/big.part.dill');
+
+        final ({String? part, bool ok, String? partKey}) unused =
+            resolveSuitePart(
+              runfiles: r,
+              partRefKey: '_main/empty.part_ref',
+              partKey: '_main/big/big.part.dill',
+              caller: 'dart_test',
+              errSink: err,
+            );
+        expect(unused.ok, isTrue, reason: '$err');
+        expect(unused.part, isNull);
+        expect(unused.partKey, '_main/big/big.part.dill');
+
+        err.clear();
+        final ({String? part, bool ok, String? partKey}) missingRef =
+            resolveSuitePart(
+              runfiles: r,
+              partRefKey: '_main/no_such.part_ref',
+              partKey: '_main/big/big.part.dill',
+              caller: 'dart_test',
+              errSink: err,
+            );
+        expect(missingRef.ok, isFalse);
+        expect(
+          '$err',
+          contains('dart_test: part ref not found (_main/no_such.part_ref)'),
+        );
+
+        err.clear();
+        final ({String? part, bool ok, String? partKey}) missingDill =
+            resolveSuitePart(
+              runfiles: r,
+              partRefKey: '_main/broken.part_ref',
+              partKey: '_main/big/big.part.dill',
+              caller: 'dart_test',
+              errSink: err,
+            );
+        expect(missingDill.ok, isFalse);
+        expect(
+          '$err',
+          contains(
+            'dart_test: part dill not found (_main/big/missing.part.dill)',
+          ),
+        );
+      },
+    );
+
+    test(
+      'materializeWorkspace omits excluded part files while copying data',
+      () {
+        final src = Directory('${tree.path}/mat_src')..createSync();
+        final dataFile = File('${src.path}/data.txt')..writeAsStringSync('ok');
+        final partFile = File('${src.path}/big.part.dill')
+          ..writeAsStringSync('BIG');
+        final refFile = File('${src.path}/t.part_ref')
+          ..writeAsStringSync('_main/big/big.part.dill\n');
+        final into = Directory('${tree.path}/mat_into')..createSync();
+
+        staging.materializeWorkspace(
+          manifest: [
+            '_main/data.txt ${dataFile.path}',
+            '_main/big/big.part.dill ${partFile.path}',
+            '_main/t.part_ref ${refFile.path}',
+          ],
+          workspace: '_main',
+          into: into.path,
+          except: {'_main/big/big.part.dill', '_main/t.part_ref'},
+        );
+
+        expect(File('${into.path}/data.txt').readAsStringSync(), 'ok');
+        expect(File('${into.path}/big/big.part.dill').existsSync(), isFalse);
+        expect(File('${into.path}/t.part_ref').existsSync(), isFalse);
+      },
+    );
   });
 }
 

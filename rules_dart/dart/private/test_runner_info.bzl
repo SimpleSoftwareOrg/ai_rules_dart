@@ -36,7 +36,8 @@ DartTestSuiteInfo = provider(
     fields = {
         "dill": "File: the linked kernel of the test.",
         "base_dill": "File or None: the shared kernel `dill` is a delta against.",
-        "part": "File or None: the shared part of a dependency that `dill` leaves out, or an empty file when `dill` does not reach it. None when the test uses no shared part.",
+        "part": "File or None: the shared part `.part.dill` of a dependency (paired with `part_ref`), or legacy `<name>.part` when `part_ref` is None. None when the test has no candidate shared part.",
+        "part_ref": "File or None: `<name>.part_ref` manifest naming `part` when `dill` omits it, or empty when `dill` keeps a whole program. None when no shared part is configured.",
         "test_path": "str: the test's path as the runner names it.",
         "main": "File: the test's source, which the runner reads for its annotations.",
         "package_roots": "File: the packages of the runtime package config.",

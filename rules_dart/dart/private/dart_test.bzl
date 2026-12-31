@@ -37,6 +37,7 @@ load(
     "dart_test_module_aspect",
     "entry_source_uri",
     "entry_sources",
+    "kernel_link_supports_part_ref",
     "linked_kernels",
     "modular_executable_kernel",
     "modular_executable_tools",
@@ -146,7 +147,11 @@ def _dart_test_impl(ctx):
         runner_files = [runner, ctx.file.main] + (
             [kernel.base_dill] if kernel.base_dill != None else []
         )
-        if kernel.part != None:
+        if kernel.part_ref != None:
+            env["RULES_DART_PART_REF"] = runfiles_path(kernel.part_ref, workspace_name)
+            env["RULES_DART_PART"] = runfiles_path(kernel.part, workspace_name)
+            runner_files.extend([kernel.part_ref, kernel.part])
+        elif kernel.part != None:
             env["RULES_DART_PART"] = runfiles_path(kernel.part, workspace_name)
             runner_files.append(kernel.part)
         if kernel.suite_host != None:
@@ -199,6 +204,7 @@ def _dart_test_impl(ctx):
             dill = dill,
             base_dill = kernel.base_dill,
             part = kernel.part,
+            part_ref = kernel.part_ref,
             test_path = _test_path(ctx),
             main = ctx.file.main,
             package_roots = package_roots,
@@ -273,6 +279,18 @@ def _coverage_files(ctx, packages, kernel, data):
     Returns:
       The struct `write_coverage_files` returns.
     """
+    if kernel.part_ref != None:
+        return write_coverage_files(
+            ctx,
+            ctx.attr.deps,
+            collect_transitive_srcs(ctx.attr.deps),
+            [ctx.file.main] + ctx.files.srcs,
+            packages,
+            [kernel.dill] + ([kernel.base_dill] if kernel.base_dill != None else []),
+            data = data,
+            part_ref = kernel.part_ref,
+            part_dill = kernel.part,
+        )
     return write_coverage_files(
         ctx,
         ctx.attr.deps,
@@ -341,10 +359,11 @@ def _compile_test_kernel(ctx, own, bootstrap, use_base_dill = False, append_base
         joins the part back in; `dart_test_kernel` keeps a whole program.
 
     Returns:
-      `struct(dill, base_dill, part, runtime_libs, suite_host)`: the kernel
-      `.dill` File, the shared `base_dill` File (or `None`), the shared part
-      File (or `None`), the code-asset libraries that ship in runfiles beside
-      it, and the `suite_host` it runs in (or `None`).
+      `struct(dill, base_dill, part, part_ref, runtime_libs, suite_host)`: the
+      kernel `.dill` File, the shared `base_dill` File (or `None`), the shared
+      part File (or `None`), the `<name>.part_ref` manifest File (or `None`),
+      the code-asset libraries that ship in runfiles beside it, and the
+      `suite_host` it runs in (or `None`).
     """
     if ctx.attr.code_assets_from_deps:
         hook_err = executable_hook_error(ctx.label, own)
@@ -458,13 +477,14 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, link
     else:
         entry_files = [ctx.file.main]
 
-    # On Windows symlinks require elevated rights that many users lack, so tests
-    # keep a whole program there.
+    cand_part = shared_test_part(ctx, linked_kernels(ctx.attr.deps)) if allow_part and bootstrap else None
+    use_part_ref = cand_part != None and kernel_link_supports_part_ref(ctx)
     is_windows = ctx.target_platform_has_constraint(
         ctx.attr._windows_constraint[platform_common.ConstraintValueInfo],
     )
+    part_ref = ctx.actions.declare_file(ctx.label.name + ".part_ref") if use_part_ref else None
     part_output = (
-        ctx.actions.declare_file(ctx.label.name + ".part") if allow_part and bootstrap and not is_windows and shared_test_part(ctx, linked_kernels(ctx.attr.deps)) != None else None
+        ctx.actions.declare_file(ctx.label.name + ".part") if cand_part != None and not use_part_ref and not is_windows else None
     )
     base_dill = modular_executable_kernel(
         ctx,
@@ -478,11 +498,13 @@ def _compile_modular_test_kernel(ctx, own, bootstrap, tools, native_assets, link
         own_defines = ctx.attr.defines,
         native_assets = native_assets_yaml,
         part_output = part_output,
+        part_ref_output = part_ref,
     )
     return struct(
         dill = dill,
         base_dill = base_dill,
-        part = part_output,
+        part = cand_part.dill if part_ref != None else part_output,
+        part_ref = part_ref,
         runtime_libs = runtime_libs,
         suite_host = suite_host,
     )

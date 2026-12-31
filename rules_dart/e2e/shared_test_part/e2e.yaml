@@ -6,10 +6,23 @@ commands:
   - name: defines side by side and a test outside the cycle pass
     run: bazel test --test_output=errors //:fit_plain //:fit_red //:fit_blue //:fit_base_name //:fit_wrap //:fit_diamond //:leaf_test //:leaf_wrap_test
     min_tests_executed: 8
-  - name: tests in reach of the part link to it and leaf tests keep their whole program
+  - name: tests in reach of the part reference it and leaf tests keep their whole program
     os: [linux, macos]
-    # A cache may hold a copy of the part in place of the link (#1955), so the links are made here.
-    run: bazel run --modify_execution_info=TestRunner=+no-cache,DartKernelLink=+no-cache //:check_part
+    run: bazel run //:check_part
+  - name: group and sharded tests with shared part pass
+    run: bazel test --test_output=errors //:fit_group //:fit_sharded
+    min_tests_executed: 2
+  - name: tests under -c dbg pass under path mapping and write regular part_ref manifests
+    os: [linux, macos]
+    run: bazel test -c dbg --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:leaf_test
+    min_tests_executed: 2
+  - name: tests under -c opt pass under path mapping and write regular part_ref manifests
+    os: [linux, macos]
+    run: bazel test -c opt --test_output=errors --nocache_test_results --experimental_output_paths=strip //:fit_plain //:leaf_test
+    min_tests_executed: 2
+  - name: mode outputs hold regular part_ref manifests and no .part symlinks
+    os: [linux, macos]
+    run: bazel run //:check_part_modes
   # Path mapping needs a sandbox, which Windows does not have.
   - name: defines side by side under path mapping pass
     os: [linux, macos]

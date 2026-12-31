@@ -793,6 +793,8 @@ typedef _LinkArgs = ({
   String? partPath,
   String? partKeys,
   String? partOutput,
+  String? partRef,
+  String? partRefOutput,
   List<String> seedModules,
   List<String> texts,
   List<String> paths,
@@ -1021,8 +1023,8 @@ String _relativeLinkTarget(String fromFile, String toFile) {
   return [for (final _ in at) '..', ...to].join('/');
 }
 
-/// Links the shared part beside the program when the program holds all of its
-/// keys, else writes an empty file. Returns the member keys omitted from the
+/// Records or links the shared part when the program holds all of its keys,
+/// else writes an empty file. Returns the member keys omitted from the
 /// program, or `null` on error.
 Set<String>? _placePart(
   _LinkArgs parsed,
@@ -1030,18 +1032,31 @@ Set<String>? _placePart(
   StringSink errSink,
 ) {
   final String? output = parsed.partOutput;
-  if (output == null) {
-    if (parsed.partPath != null || parsed.partKeys != null) {
+  final String? refOutput = parsed.partRefOutput;
+  if (output == null && refOutput == null) {
+    if (parsed.partPath != null ||
+        parsed.partKeys != null ||
+        parsed.partRef != null) {
       errSink.writeln(
-        'kernel_link: --part and --part-keys require --part-output.',
+        'kernel_link: --part, --part-keys, and --part-ref require '
+        '--part-output or --part-ref-output.',
       );
       return null;
     }
     return const <String>{};
   }
-  if (parsed.partPath == null || parsed.partKeys == null) {
+  if (output != null && (parsed.partPath == null || parsed.partKeys == null)) {
     errSink.writeln(
       'kernel_link: --part-output requires --part and --part-keys.',
+    );
+    return null;
+  }
+  if (refOutput != null &&
+      (parsed.partKeys == null ||
+          parsed.partRef == null ||
+          parsed.partRef!.isEmpty)) {
+    errSink.writeln(
+      'kernel_link: --part-ref-output requires --part-keys and --part-ref.',
     );
     return null;
   }
@@ -1049,10 +1064,16 @@ Set<String>? _placePart(
   if (keys == null) return null;
   final Set<String> held = {for (final _Kernel k in walker.order) k.key};
   if (keys.isEmpty || !keys.every(held.contains)) {
-    File(output).writeAsBytesSync(const []);
+    if (output != null) File(output).writeAsBytesSync(const []);
+    if (refOutput != null) File(refOutput).writeAsBytesSync(const []);
     return const <String>{};
   }
-  Link(output).createSync(_relativeLinkTarget(output, parsed.partPath!));
+  if (output != null) {
+    Link(output).createSync(_relativeLinkTarget(output, parsed.partPath!));
+  }
+  if (refOutput != null) {
+    File(refOutput).writeAsStringSync('${parsed.partRef!}\n');
+  }
   return keys.skip(1).toSet();
 }
 
@@ -1069,6 +1090,8 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
   String? partPath;
   String? partKeys;
   String? partOutput;
+  String? partRef;
+  String? partRefOutput;
   final seedModules = <String>[];
   final texts = <String>[];
   final paths = <String>[];
@@ -1104,6 +1127,10 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
       partKeys = nextValue(++i, arg);
     } else if (arg == '--part-output') {
       partOutput = nextValue(++i, arg);
+    } else if (arg == '--part-ref') {
+      partRef = nextValue(++i, arg);
+    } else if (arg == '--part-ref-output') {
+      partRefOutput = nextValue(++i, arg);
     } else if (arg == '--texts') {
       texts.add(nextValue(++i, arg));
     } else if (arg == '--seed-module') {
@@ -1128,6 +1155,8 @@ _LinkArgs _parseLinkArgs(List<String> rawArgs) {
     partPath: partPath,
     partKeys: partKeys,
     partOutput: partOutput,
+    partRef: partRef,
+    partRefOutput: partRefOutput,
     seedModules: seedModules,
     texts: texts,
     paths: paths,

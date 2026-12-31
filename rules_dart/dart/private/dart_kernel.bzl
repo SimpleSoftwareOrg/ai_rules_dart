@@ -70,6 +70,7 @@ load(
     "collect_transitive_srcs",
     "generate_stable_package_config",
     "owned_package_records",
+    "runfiles_path",
     "sdk_path_from_dart",
     "stable_path",
     "writable_home_env",
@@ -113,7 +114,7 @@ load(
     "library_vm_product",
     "shared_test_part_enabled",
 )
-load("//dart/private:prebuilt_tools.bzl", "PREBUILT_TOOL_ABI", "PrebuiltToolAbiInfo")
+load("//dart/private:prebuilt_tools.bzl", "PrebuiltToolAbiInfo")
 load("//dart/private:worker_requirements.bzl", "worker_requirements")
 
 visibility(["//dart/..."])
@@ -1521,7 +1522,8 @@ def kernel_link_action(
         part_skip_packages = None,
         part = None,
         part_output = None,
-        texts = None):
+        texts = None,
+        part_ref_output = None):
     """Links an executable's or base module's kernel from reachable module kernels.
 
     `kernel_link` reads each module's `index.json`, and writes the kernels reachable
@@ -1554,18 +1556,21 @@ def kernel_link_action(
         packages (`_TEST_API_BASE_PACKAGES`).
       part: Optional `struct(dill, keys, src_count)` naming a dependency's shared
         part; when the linked program reaches its root and holds every key in
-        `part.keys`, `part_output` becomes a relative symlink to `part.dill` and
-        those kernels are left out of `output`.
+        `part.keys`, those kernels are left out of `output` and recorded in
+        `part_ref_output` (or `part_output`).
       part_output: Optional File receiving the relative symlink to `part.dill`, or
-        an empty file when the linked program does not use the part.
+        an empty file when the linked program does not use the part. Kept for
+        compatibility with released `rules_flutter` callers.
       texts: Optional depset of source text Files (`--output-texts` of the module compiler) the link puts
         into the kernels, for a program a debugger attaches to.
+      part_ref_output: Optional File receiving the runfiles path of `part.dill`
+        when the linked program uses `part`, or an empty file when it does not.
     """
 
     if (part_of != None) != (part_keys_out != None):
         fail("kernel_link_action: `part_of` and `part_keys_out` must be passed together.")
-    if (part != None) != (part_output != None):
-        fail("kernel_link_action: `part` and `part_output` must be passed together.")
+    if (part != None) != (part_output != None or part_ref_output != None):
+        fail("kernel_link_action: `part` and `part_output` (or `part_ref_output`) must be passed together.")
 
     # The module list can run long, and a Windows command line has a length limit,
     # so the arguments go in a params file. The tool expands it.
@@ -1591,9 +1596,14 @@ def kernel_link_action(
         args.add_joined("--part-skip", dep_kmods, map_each = skipped, allow_closure = True, join_with = ",", expand_directories = False)
         args.add_all(["--seed-module", part_of], expand_directories = False)
     if part != None:
-        args.add("--part", part.dill)
         args.add("--part-keys", part.keys)
-        args.add("--part-output", part_output)
+        if part_output != None:
+            args.add("--part", part.dill)
+            args.add("--part-output", part_output)
+        if part_ref_output != None:
+            workspace_name = getattr(ctx, "workspace_name", "") or "_main"
+            args.add("--part-ref", runfiles_path(part.dill, workspace_name))
+            args.add("--part-ref-output", part_ref_output)
     if seed_modules:
         args.add_all(seed_modules, before_each = "--seed-module", expand_directories = False)
     if platform_dill != None:
@@ -1604,7 +1614,7 @@ def kernel_link_action(
     supports_label = (
         link_tool == None or
         PrebuiltToolAbiInfo not in link_tool or
-        link_tool[PrebuiltToolAbiInfo].abi >= PREBUILT_TOOL_ABI["kernel_link"]
+        link_tool[PrebuiltToolAbiInfo].abi >= 1
     )
     if entry != None and supports_label:
         # What a message calls the program: `//pkg:name` in the main repository.
@@ -1627,9 +1637,12 @@ def kernel_link_action(
     if platform_dill != None:
         direct_inputs.append(platform_dill)
 
-    outputs = [output] + [f for f in (write_keys, part_keys_out, part_output) if f != None]
+    outputs = [output] + [f for f in (write_keys, part_keys_out, part_output, part_ref_output) if f != None]
     if part != None:
-        direct_inputs.extend([part.dill, part.keys])
+        if part_output != None:
+            direct_inputs.extend([part.dill, part.keys])
+        else:
+            direct_inputs.append(part.keys)
 
     exec_tc = ctx.toolchains[EXEC_TOOLS_TOOLCHAIN] if EXEC_TOOLS_TOOLCHAIN in ctx.toolchains else None
     exec_sdk = exec_tc.dart_sdk_info if exec_tc != None else None
@@ -1667,6 +1680,23 @@ def kernel_link_action(
         execution_requirements = worker_requirements("DartKernelLink", path_mapping = part == None and part_of == None),
         # Without the exec SDK the executable is the implicit `_kernel_link`.
         toolchain = EXEC_TOOLS_TOOLCHAIN if exec_sdk != None else None,
+    )
+
+def kernel_link_supports_part_ref(ctx):
+    """Whether `ctx`'s `_kernel_link` tool supports `--part-ref` and `--part-ref-output`.
+
+    Args:
+      ctx: A rule context that may declare `_kernel_link`.
+
+    Returns:
+      True for source-built tools and prebuilt tools at ABI 2 or newer; False
+      for older prebuilt `kernel_link` snapshots (ABI 0 or 1).
+    """
+    link_tool = getattr(ctx.attr, "_kernel_link", None)
+    return (
+        link_tool == None or
+        PrebuiltToolAbiInfo not in link_tool or
+        link_tool[PrebuiltToolAbiInfo].abi >= 2
     )
 
 def entry_sources(files, scheme = STABLE_SCHEME):
@@ -2043,7 +2073,8 @@ def modular_executable_kernel(
         link,
         own_defines = [],
         native_assets = None,
-        part_output = None):
+        part_output = None,
+        part_ref_output = None):
     """Compiles an executable's entry module, then links it to `output`.
 
     The entry compiles from source whatever it reaches that no dependency module
@@ -2074,8 +2105,9 @@ def modular_executable_kernel(
         embeds, or None. The VM resolves each `@Native` asset of the linked
         program through it, as through a whole program's `--native-assets`.
       part_output: Optional File receiving a relative symlink to the chosen
-        shared part of a dependency (or an empty file when unused), or None to
-        link a whole program.
+        shared part of a dependency (or an empty file when unused), or None.
+      part_ref_output: Optional File receiving the runfiles path of the chosen
+        shared part of a dependency (or an empty file when unused), or None.
 
     Returns:
       The shared `base_dill` File if `link.use_base_dill` is True and a dependency
@@ -2144,7 +2176,7 @@ def modular_executable_kernel(
     if link.use_base_dill:
         base_dill, base_keys, base_kmods = exec_base_dill(dep_kernels)
     link_dep_closure = exec_link_closure(dep_closure, base_dill, base_keys, base_kmods)
-    part = shared_test_part(ctx, dep_kernels) if part_output != None else None
+    part = shared_test_part(ctx, dep_kernels) if (part_output != None or part_ref_output != None) else None
     kernel_link_action(
         ctx,
         link_dep_closure,
@@ -2153,6 +2185,7 @@ def modular_executable_kernel(
         base_keys = base_keys,
         part = part,
         part_output = part_output if part != None else None,
+        part_ref_output = part_ref_output if part != None else None,
         platform_dill = link.platform_dill,
         append_base = base_dill if link.append_base else None,
     )

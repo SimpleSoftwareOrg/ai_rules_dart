@@ -662,4 +662,71 @@ void _testIgnores() {
       input: {'1': '// coverage:ignore-file'},
     });
   });
+
+  test(
+    '--part-ref reads part dill only when the ref manifest is non-empty',
+    () {
+      final String partSrc = source(
+        'in_part.dart',
+        '// coverage:ignore-file\n',
+      );
+      final String ownSrc = source('own.dart', '// coverage:ignore-line\n');
+      final String partDill = kernel('lib.part.dill', [
+        'org-dartlang-root:///p/lib/in_part.dart',
+      ]);
+      final String ownDill = kernel('own.dill', [
+        'org-dartlang-root:///p/lib/own.dart',
+      ]);
+      final String usedRef = source('used.part_ref', '_main/lib.part.dill\n');
+      final String emptyRef = source('empty.part_ref', '');
+
+      for (final (String label, String refFile, bool expectPartRead) in [
+        ('used', usedRef, true),
+        ('empty', emptyRef, false),
+      ]) {
+        final out = '${tmp.path}/part_ref_$label.json';
+        writeCoverageMap([
+          out,
+          '--unused-inputs-out',
+          '$out.unused',
+          '--package',
+          'pkg',
+          'p/lib/',
+          'p',
+          '--file',
+          partSrc,
+          'p/lib/in_part.dart',
+          '--file',
+          ownSrc,
+          'p/lib/own.dart',
+          '--ignores-out',
+          '$out.ignores',
+          '--kernel',
+          ownDill,
+          '--part-ref',
+          refFile,
+          partDill,
+          '--instrumented',
+          partSrc,
+          '--instrumented',
+          ownSrc,
+        ]);
+        final ignores = jsonDecode(
+          File('$out.ignores').readAsStringSync(),
+        ) as Map<String, dynamic>;
+        final Set<String> unused = File('$out.unused')
+            .readAsLinesSync()
+            .where((l) => l.isNotEmpty)
+            .toSet();
+        expect(ignores[ownSrc], {'1': '// coverage:ignore-line'});
+        if (expectPartRead) {
+          expect(ignores[partSrc], {'1': '// coverage:ignore-file'});
+          expect(unused, isEmpty);
+        } else {
+          expect(ignores[partSrc], isNull);
+          expect(unused, {partSrc});
+        }
+      }
+    },
+  );
 }

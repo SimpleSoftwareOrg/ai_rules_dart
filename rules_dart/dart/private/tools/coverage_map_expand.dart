@@ -20,6 +20,8 @@
 //   --ignores-out <file>                   optional; where to write the
 //                                          `// coverage:ignore-*` lines
 //   --kernel <file>                        a kernel the test runs from
+//   --part-ref <ref> <dill>                a shared part manifest and dill;
+//                                          <dill> counts when <ref> is non-empty
 //   --instrumented <path>                  a source the instrumentation filter selects
 //   --every-source                         read the instrumented sources that no kernel holds too
 //
@@ -101,6 +103,7 @@ class CoverageMapRequest {
     this.scheme = defaultScheme,
     this.ignoresOut,
     this.kernels = const [],
+    this.partRefs = const [],
     this.instrumented = const [],
     this.everySource = false,
   });
@@ -122,6 +125,9 @@ class CoverageMapRequest {
 
   /// The kernels the test runs from.
   final List<String> kernels;
+
+  /// Shared part `(ref, dill)` pairs; `dill` is read only when `ref` is non-empty.
+  final List<({String ref, String dill})> partRefs;
 
   /// The exec paths of the sources the instrumentation filter selects.
   final List<String> instrumented;
@@ -159,6 +165,7 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
   final files = <MemberFile>[];
   String? ignoresOut;
   final kernels = <String>[];
+  final partRefs = <({String ref, String dill})>[];
   final instrumented = <String>[];
   var everySource = false;
   while (i < lines.length) {
@@ -190,6 +197,8 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
         ignoresOut = next();
       case '--kernel':
         kernels.add(next());
+      case '--part-ref':
+        partRefs.add((ref: next(), dill: next()));
       case '--instrumented':
         instrumented.add(_slash(next()));
       case '--every-source':
@@ -208,6 +217,7 @@ CoverageMapRequest parseCoverageMapRequest(List<String> lines) {
     scheme: scheme,
     ignoresOut: ignoresOut,
     kernels: kernels,
+    partRefs: partRefs,
     instrumented: instrumented,
     everySource: everySource,
   );
@@ -399,9 +409,14 @@ Set<String> _writeIgnores(
 ) {
   final String? out = request.ignoresOut;
   if (out == null) return const {};
+  final activeKernels = <String>[
+    ...request.kernels,
+    for (final ({String ref, String dill}) part in request.partRefs)
+      if (_partRefUsed(part.ref)) part.dill,
+  ];
   final Set<String>? held = request.everySource
       ? null
-      : heldSources(request.kernels, entries, scheme: request.scheme);
+      : heldSources(activeKernels, entries, scheme: request.scheme);
   final Set<String> opened = request.instrumented.toSet();
   if (held != null) opened.retainAll(held);
   // A source that is not read is there with null, so that the launcher can tell
@@ -415,6 +430,14 @@ Set<String> _writeIgnores(
   }
   File(out).writeAsStringSync(jsonEncode(ignores));
   return opened;
+}
+
+bool _partRefUsed(String path) {
+  try {
+    return File(path).readAsStringSync().trim().isNotEmpty;
+  } on FileSystemException catch (e) {
+    throw CoverageMapError('cannot read $path: ${e.message}');
+  }
 }
 
 /// The exec paths of the sources that [kernels] hold, part files included, or
