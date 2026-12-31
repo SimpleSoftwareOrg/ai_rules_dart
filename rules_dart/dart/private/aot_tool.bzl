@@ -10,16 +10,18 @@ load("//dart:providers.bzl", "DartCompileInfo")
 load("//dart/private:common.bzl", "kernel_sdk_mismatch_error")
 
 # VM flags of the long-lived workers that `dartaotruntime` runs. The analyzer
-# workers pass the full list; `kernel_worker_vm_flags()` in `dart_kernel.bzl`
-# strips `--new_gen_semi_max_size=8` so `DartKernel` and `DartKernelBig` use
-# the VM's 32 MB default (at most 48 MB more per worker at peak). The workers
-# have no old-generation heap cap: the VM grows the old generation as the work
-# needs, as plain `dart` does. Measured at 12,810 files with both kernel and
-# analyzer workers capped:
+# and kernel-link (`DartKernelLink`) workers pass the full list;
+# `kernel_worker_vm_flags()` in `dart_kernel.bzl` strips
+# `--new_gen_semi_max_size=8` so `DartKernel` and `DartKernelBig` use the VM's
+# 32 MB default (at most 48 MB more per worker at peak). The workers have no
+# old-generation heap cap: the VM grows the old generation as the work needs,
+# as plain `dart` does. Measured at 12,810 files with both kernel and analyzer
+# workers capped:
 # - `--new_gen_semi_max_size=8`: a young generation of at most 8 MB per
 #   semispace, instead of the VM's 32 MB; with every worker busy at once, an
 #   edit's peak is where they add up. Body-edit peak -9 %, the workers' peak
-#   -9 to -12 %, idle and timed steps unchanged (#1350). Now analyzer-only.
+#   -9 to -12 %, idle and timed steps unchanged (#1350). Now analyzer and
+#   linker workers.
 # - `--dontneed_on_sweep`: the sweeper hands the free space inside partly used
 #   old-generation pages back to the OS (`madvise`: MADV_DONTNEED on Linux,
 #   MADV_FREE on macOS, which the kernel reclaims lazily; a no-op on Windows).
