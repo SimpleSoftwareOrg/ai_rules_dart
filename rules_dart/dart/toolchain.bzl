@@ -601,7 +601,7 @@ def _normalize_cross_items(cross_targets):
         for entry in cross_targets
     ]
 
-def _declare_cross_toolchains(cross_items, dart, sdk_root_label, version):
+def _declare_cross_toolchains(cross_items, dart, sdk_root_label, version, exec_compatible_with):
     """Declares one `dart_toolchain_cross_<platform>` target per normalized item."""
     for target_platform, target_os, target_arch, cross_gen_snapshot, cross_dartaotruntime in cross_items:
         dart_toolchain(
@@ -611,6 +611,7 @@ def _declare_cross_toolchains(cross_items, dart, sdk_root_label, version):
             cross_dartaotruntime = cross_dartaotruntime,
             cross_gen_snapshot = cross_gen_snapshot,
             dart = dart,
+            exec_compatible_with = exec_compatible_with,
             runtime_files = ":runtime_files",
             sdk_root = sdk_root_label,
             target_arch = target_arch,
@@ -674,7 +675,8 @@ def declare_dart_sdk_toolchains(
         cross_targets = (),
         prebuilt_tools = None,
         module_compiler_sources = None,
-        prebuilt_snapshot_tools = None):
+        prebuilt_snapshot_tools = None,
+        exec_compatible_with = None):
     """Declares SDK filegroups and `dart_toolchain` targets over an extracted Dart SDK.
 
     Args:
@@ -707,6 +709,9 @@ def declare_dart_sdk_toolchains(
             `SNAPSHOT_TOOLS`, which every archive carries; an archive that
             also carries `OPTIONAL_SNAPSHOT_TOOLS` passes `ALL_SNAPSHOT_TOOLS`.
             A tool the toolchain does not carry is built from source.
+        exec_compatible_with: The constraints of the machine this SDK runs on. The
+            targets that run the SDK's own programs then run them there, also when
+            a build prefers a machine of another kind. None: any machine.
     """
     if prefix and not prefix.endswith("/"):
         prefix = prefix + "/"
@@ -727,6 +732,7 @@ def declare_dart_sdk_toolchains(
             name = "module_compiler",
             compile_files = ":compile_files",
             dart = dart,
+            exec_compatible_with = exec_compatible_with,
             macho = select({
                 "@platforms//os:macos": True,
                 "//conditions:default": False,
@@ -740,6 +746,7 @@ def declare_dart_sdk_toolchains(
         analyze_files = ":analyze_files",
         compile_files = ":compile_files",
         dart = dart,
+        exec_compatible_with = exec_compatible_with,
         module_compiler = module_compiler,
         prebuilt_tools = prebuilt.tools if prebuilt else {},
         runtime_files = ":runtime_files",
@@ -748,4 +755,10 @@ def declare_dart_sdk_toolchains(
         visibility = ["//visibility:public"],
     )
 
-    _declare_cross_toolchains(_normalize_cross_items(cross_targets), dart, sdk_root_label, version)
+    _declare_cross_toolchains(
+        _normalize_cross_items(cross_targets),
+        dart,
+        sdk_root_label,
+        version,
+        exec_compatible_with = exec_compatible_with,
+    )

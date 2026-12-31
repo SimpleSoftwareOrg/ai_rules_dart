@@ -1,0 +1,31 @@
+"""Fixture for `declare_dart_sdk_toolchains(exec_compatible_with = ...)`."""
+
+load("@platforms//host:constraints.bzl", "HOST_CONSTRAINTS")
+load("//dart:toolchain.bzl", "declare_dart_sdk_toolchains")
+load("//dart/tests:toolchains_test.bzl", "sdk_toolchain_exec_compatible_test")
+
+# The host's own constraints: an execution platform matches them on every machine, so these targets
+# also analyse when a wildcard names them.
+declare_dart_sdk_toolchains(
+    cross_targets = [
+        ("linux-arm64", "linux", "arm64"),
+    ],
+    dart = "dart-sdk/bin/dart",
+    exec_compatible_with = HOST_CONSTRAINTS,
+    prefix = "dart-sdk/",
+    version = "0.0.0-test",
+)
+
+sdk_toolchain_exec_compatible_test(
+    name = "dart_toolchain_test",
+    size = "small",
+    constraints = HOST_CONSTRAINTS,
+    target_under_test = ":dart_toolchain",
+)
+
+sdk_toolchain_exec_compatible_test(
+    name = "dart_toolchain_cross_test",
+    size = "small",
+    constraints = HOST_CONSTRAINTS,
+    target_under_test = ":dart_toolchain_cross_linux-arm64",
+)

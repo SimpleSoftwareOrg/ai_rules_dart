@@ -394,6 +394,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `prebuilt_tools` (parameter)
   - `module_compiler_sources` (parameter) **experimental**
   - `prebuilt_snapshot_tools` (parameter)
+  - `exec_compatible_with` (parameter)
 
 ### `@rules_dart//dart:toolchain.bzl`
 
@@ -436,6 +437,7 @@ until it updates this file, so the diff of this file is the API change of the pu
   - `prebuilt_tools` (parameter)
   - `module_compiler_sources` (parameter) **experimental**
   - `prebuilt_snapshot_tools` (parameter)
+  - `exec_compatible_with` (parameter)
 - `module_compiler_sources` (rule)
   - `packages` (attribute)
   - `revision` (attribute)
