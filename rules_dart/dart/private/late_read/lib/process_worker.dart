@@ -17,6 +17,9 @@ final class ProcessWorker implements KeptWorker {
     this._pause,
     this._onTiming,
     this._inSandbox,
+    this._timingSubject,
+    this._cancelRequest,
+    this._includeStaticDigests,
   );
 
   /// Starts the program of [action], with the [flags] beside those of the rule.
@@ -25,6 +28,12 @@ final class ProcessWorker implements KeptWorker {
   /// what the worker keeps. The pause before the idle step is short, unless
   /// [realPause] says to wait as long as it takes without the driver.
   /// [onTiming] gets the timing line of each request to the kept worker.
+  /// [timingSubject] returns the subject substring in `: timing <subject> ` to
+  /// match when a cancelled request may emit its own line out of order.
+  /// [cancelRequest] builds a variant of a request to cancel (for workers that
+  /// run several requests at once and need distinct output paths).
+  /// [includeStaticDigests] includes the digests of [action]'s non-source
+  /// runfile inputs (such as SDK and tool files) in every request.
   ///
   /// Outside of a sandbox, unless [inSandbox], no file is saved late and looks
   /// older than the request: Bazel ends a worker whose request it gives up.
@@ -35,9 +44,21 @@ final class ProcessWorker implements KeptWorker {
     Duration? realPause,
     void Function(String line)? onTiming,
     bool inSandbox = false,
+    String Function(Request request)? timingSubject,
+    Request Function(Request request, int id)? cancelRequest,
+    bool includeStaticDigests = false,
   }) async {
     final replay = Replay(action, flags: flags, inSandbox: inSandbox);
-    return ProcessWorker._(replay, servedIn, realPause, onTiming, inSandbox);
+    return ProcessWorker._(
+      replay,
+      servedIn,
+      realPause,
+      onTiming,
+      inSandbox,
+      timingSubject,
+      cancelRequest,
+      includeStaticDigests,
+    );
   }
 
   Future<WorkerProcess> _start() => WorkerProcess.start(
@@ -51,6 +72,13 @@ final class ProcessWorker implements KeptWorker {
   final Duration? _pause;
   final void Function(String line)? _onTiming;
   final bool _inSandbox;
+  final String Function(Request request)? _timingSubject;
+  final Request Function(Request request, int id)? _cancelRequest;
+  final bool _includeStaticDigests;
+  int _cancelCount = 0;
+
+  /// The static digests of the action's runfile inputs, computed once.
+  late final Map<String, Uint8List> _staticDigests = _replay.staticDigests();
 
   /// Null until its first request. A file that is late for that one may have
   /// been saved before the program was up.
@@ -71,10 +99,44 @@ final class ProcessWorker implements KeptWorker {
     final WorkerProcess process = _process ??= await _start();
     process.log.clear();
     final Answer answer = await _answer(process, request, seen ?? request);
-    final String line = await process.logged(': timing ');
+    final String? subject = _timingSubject?.call(request);
+    final String line = subject == null
+        ? await process.logged(': timing ')
+        : await process.loggedWhere(
+            (l) => l.contains(': timing ') && l.contains(subject),
+          );
     _onTiming?.call(line);
     served = _servedOf(line);
     return answer;
+  }
+
+  @override
+  Future<void> cancel(Request request, {Request? seen}) async {
+    final Request target = _cancelRequest == null
+        ? request
+        : _cancelRequest(request, ++_cancelCount);
+    final Request effectiveSeen = seen == null
+        ? target
+        : (
+            arguments: target.arguments,
+            files: {...target.files, ...seen.files},
+            outputs: target.outputs,
+            unusedInputs: target.unusedInputs,
+          );
+    _save(target.files, effectiveSeen.files);
+    // Only exempt outputs that do not belong to the caller's normal request,
+    // so a caller without `cancelRequest` keeps undeclared-output checking.
+    _replay.allowCancelledOutputs(
+      target.outputs.keys.where((p) => !request.outputs.containsKey(p)),
+    );
+    final WorkerProcess process = _process ??= await _start();
+    await process
+        .requestCancelled(target.arguments, _inputDigests(effectiveSeen))
+        .timeout(
+          const Duration(minutes: 1),
+          onTimeout: () =>
+              throw StateError('a minute: ${process.log.join('\n')}'),
+        );
   }
 
   @override
@@ -94,15 +156,18 @@ final class ProcessWorker implements KeptWorker {
   int _servedOf(String line) =>
       int.parse(_servedIn.firstMatch(line)?[1] ?? '0');
 
+  Map<String, Uint8List> _inputDigests(Request seen) => {
+    if (_includeStaticDigests) ..._staticDigests,
+    for (final MapEntry(key: path, value: text) in seen.files.entries)
+      path: _digestOf(path, text),
+  };
+
   Future<Answer> _answer(
     WorkerProcess process,
     Request request,
     Request seen,
   ) => _replay
-      .answer(process, request.arguments, {
-        for (final MapEntry(key: path, value: text) in seen.files.entries)
-          path: _digestOf(path, text),
-      }, request.outputs)
+      .answer(process, request.arguments, _inputDigests(seen), request.outputs)
       .timeout(
         const Duration(minutes: 1),
         onTimeout: () =>
@@ -156,6 +221,12 @@ final class ProcessWorker implements KeptWorker {
     } else {
       await _process!.logged('worker: idle step');
     }
+  }
+
+  @override
+  Future<void> kill() async {
+    await _process?.kill();
+    _process = null;
   }
 
   @override

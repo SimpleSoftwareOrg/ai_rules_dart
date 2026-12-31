@@ -44,6 +44,10 @@ final class FormatMemory {
 
   int get length => _entries.length;
 
+  /// How many entries were dropped to make room for others.
+  int get evictions => _evictions;
+  int _evictions = 0;
+
   /// Whether the file at [path] was clean with the bytes that [digest] names,
   /// in the same [setting] or with the same [options]. Null says that the caller
   /// does not know, and matches nothing.
@@ -71,6 +75,7 @@ final class FormatMemory {
     if (maxEntries <= 0 || (setting == null && options == null)) return;
     while (_entries.length >= maxEntries) {
       _entries.remove(_entries.keys.first);
+      _evictions++;
     }
     // A copy: the one that Bazel sent holds on to the whole request.
     _entries[path] = (
