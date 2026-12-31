@@ -120,8 +120,14 @@ _Rig _createRig(
 }) {
   final input = StreamController<List<int>>();
   final output = StreamController<List<int>>();
+  final outputGrew = StreamController<void>.broadcast();
   final bytes = <int>[];
-  output.stream.listen(bytes.addAll);
+  var version = 0;
+  output.stream.listen((chunk) {
+    bytes.addAll(chunk);
+    version++;
+    outputGrew.add(null);
+  });
   final Future<void> done = serveWorker(
     input: input.stream,
     output: onWrite == null
@@ -141,14 +147,17 @@ _Rig _createRig(
   return (
     send: input.add,
     waitForAnswers: (int count) async {
-      while ((await answers()).length < count) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
+      while (true) {
+        final before = version;
+        if ((await answers()).length >= count) return;
+        if (version == before) await outputGrew.stream.first;
       }
     },
     finish: () async {
       await input.close();
       await done;
       await output.close();
+      await outputGrew.close();
       return await answers();
     },
   );
@@ -412,13 +421,15 @@ void _registerMultiplexInMemoryTests() {
 
 void _registerBadFrameInMemoryTests() {
   test('a truncated varint is answered, a running request kept', () async {
+    final entered = Completer<void>();
     final release = Completer<void>();
     final _Rig rig = _createRig((Uint8List frame, _, _) async {
+      entered.complete();
       await release.future;
       return (exitCode: 0, output: 'out-${_argumentOf(frame)}');
     });
     rig.send(_request(11, ['slow']));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await entered.future;
     rig.send(_framedPayload([0x18, 0x07, 0x18, 0x80]));
     await rig.waitForAnswers(1);
     release.complete();
@@ -474,17 +485,19 @@ void _registerBadFrameInMemoryTests() {
 
 void _registerCancelInMemoryTests() {
   test('a cancelled running request is answered as cancelled once', () async {
+    final entered = Completer<void>();
     final never = Completer<void>();
     final _Rig rig = _createRig((
       Uint8List frame,
       Future<void> cancelled,
       _,
     ) async {
+      entered.complete();
       await Future.any([never.future, cancelled]);
       return (exitCode: 0, output: 'late');
     });
     rig.send(_request(5, ['stuck']));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await entered.future;
     rig.send(_request(5, const [], cancel: true));
     await rig.waitForAnswers(1);
     never.complete();
@@ -498,6 +511,7 @@ void _registerCancelInMemoryTests() {
   test(
     'a cancelled request keeps its slot until its handler returns',
     () async {
+      final firstEntered = Completer<void>();
       final release = Completer<void>();
       final ran = <String>[];
       var running = 0;
@@ -512,12 +526,15 @@ void _registerCancelInMemoryTests() {
         running++;
         if (running > mostAtOnce) mostAtOnce = running;
         // A handler that does not stop on cancel, as the module compiler's.
-        if (name == 'first') await release.future;
+        if (name == 'first') {
+          firstEntered.complete();
+          await release.future;
+        }
         running--;
         return (exitCode: 0, output: name);
       });
       rig.send(_request(1, ['first']));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await firstEntered.future;
       rig.send(_request(1, const [], cancel: true));
       await rig.waitForAnswers(1);
       rig.send(_request(2, ['second']));
@@ -567,6 +584,7 @@ void _registerCancelInMemoryTests() {
   });
 
   test('a cancelled queued request never runs', () async {
+    final firstEntered = Completer<void>();
     final release = Completer<void>();
     final ran = <String>[];
     final _Rig rig = _createRig(maxConcurrent: 1, (
@@ -576,12 +594,15 @@ void _registerCancelInMemoryTests() {
     ) async {
       final String name = _argumentOf(frame);
       ran.add(name);
-      if (name == 'first') await release.future;
+      if (name == 'first') {
+        firstEntered.complete();
+        await release.future;
+      }
       return (exitCode: 0, output: name);
     });
     rig.send(_request(1, ['first']));
     rig.send(_request(2, ['queued']));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await firstEntered.future;
     rig.send(_request(2, const [], cancel: true));
     await rig.waitForAnswers(1);
     release.complete();

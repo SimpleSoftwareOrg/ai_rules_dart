@@ -14,7 +14,6 @@ final class ProcessWorker implements KeptWorker {
   ProcessWorker._(
     this._replay,
     this._servedIn,
-    this._pause,
     this._onTiming,
     this._inSandbox,
     this._timingSubject,
@@ -25,8 +24,7 @@ final class ProcessWorker implements KeptWorker {
   /// Starts the program of [action], with the [flags] beside those of the rule.
   ///
   /// [servedIn] finds in the timing line of a request how much of it came from
-  /// what the worker keeps. The pause before the idle step is short, unless
-  /// [realPause] says to wait as long as it takes without the driver.
+  /// what the worker keeps.
   /// [onTiming] gets the timing line of each request to the kept worker.
   /// [timingSubject] returns the subject substring in `: timing <subject> ` to
   /// match when a cancelled request may emit its own line out of order.
@@ -41,7 +39,6 @@ final class ProcessWorker implements KeptWorker {
     WorkerAction action, {
     required RegExp servedIn,
     List<String> flags = const [],
-    Duration? realPause,
     void Function(String line)? onTiming,
     bool inSandbox = false,
     String Function(Request request)? timingSubject,
@@ -52,7 +49,6 @@ final class ProcessWorker implements KeptWorker {
     return ProcessWorker._(
       replay,
       servedIn,
-      realPause,
       onTiming,
       inSandbox,
       timingSubject,
@@ -67,12 +63,14 @@ final class ProcessWorker implements KeptWorker {
       for (final flag in _replay.flags)
         flag.replaceFirst('{root}', _replay.root.path),
     ],
-    environment: {if (_pause == null) 'RULES_DART_WORKER_IDLE_MS': '250'},
+    environment: const {
+      'RULES_DART_WORKER_IDLE_MS': '250',
+      'RULES_DART_WORKER_CLOCK_OFFSET_MS': '10000',
+    },
   );
 
   final Replay _replay;
   final RegExp _servedIn;
-  final Duration? _pause;
   final void Function(String line)? _onTiming;
   final bool _inSandbox;
   final String Function(Request request)? _timingSubject;
@@ -94,11 +92,19 @@ final class ProcessWorker implements KeptWorker {
   int served = 0;
 
   @override
-  Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
+  Future<Answer> ask(
+    Request request, {
+    Request? seen,
+    bool old = false,
+    bool aged = false,
+  }) async {
     final bool looksOld = old && _inSandbox;
-    _save(request.files, seen?.files ?? request.files, looksOld: looksOld);
-    // The time of a file's last change of any kind cannot be set.
-    if (looksOld) await Future<void>.delayed(const Duration(milliseconds: 60));
+    _save(
+      request.files,
+      seen?.files ?? request.files,
+      looksOld: looksOld,
+      aged: aged,
+    );
     final WorkerProcess process = _process ??= await _start();
     process.log.clear();
     final Answer answer = await _answer(process, request, seen ?? request);
@@ -192,10 +198,13 @@ final class ProcessWorker implements KeptWorker {
   /// saved after Bazel sent the request, so its time says that, too: workers
   /// trust an output of an action that is older than the request. When it
   /// [looksOld], it was saved before the worker looked at the request.
+  static final DateTime _oldTime = DateTime.utc(2020, 1, 1, 0, 0, 0, 500);
+
   void _save(
     Map<String, String> files,
     Map<String, String> seen, {
     bool looksOld = false,
+    bool aged = false,
   }) {
     for (final String path in _saved.keys) {
       if (!files.containsKey(path)) {
@@ -212,19 +221,21 @@ final class ProcessWorker implements KeptWorker {
         // ignore: no_wall_clock_in_actions
         final DateTime later = DateTime.now().add(const Duration(hours: 1));
         File('${_replay.root.path}/$path').setLastModifiedSync(later);
+      } else if ((looksOld && seen[path] != text) ||
+          (aged && path.startsWith('bazel-out/'))) {
+        File('${_replay.root.path}/$path').setLastModifiedSync(_oldTime);
+      } else if (path.startsWith('bazel-out/')) {
+        // A file's time, not an output's.
+        // ignore: no_wall_clock_in_actions
+        final DateTime later = DateTime.now().add(const Duration(hours: 1));
+        File('${_replay.root.path}/$path').setLastModifiedSync(later);
       }
     });
     _saved = files;
   }
 
   @override
-  Future<void> idle() async {
-    if (_pause case final Duration pause) {
-      await Future<void>.delayed(pause);
-    } else {
-      await _process!.logged('worker: idle step');
-    }
-  }
+  Future<void> idle() => _process!.logged('worker: idle step');
 
   @override
   Future<void> kill() async {

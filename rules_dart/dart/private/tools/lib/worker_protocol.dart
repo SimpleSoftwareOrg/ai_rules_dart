@@ -1073,7 +1073,24 @@ final class WorkerSandbox {
 /// The time, to compare with the times of files. It is never written to an
 /// output.
 // ignore: no_wall_clock_in_actions
-DateTime _now() => DateTime.now();
+DateTime _wallNow() => DateTime.now();
+
+const _clockOffsetVariable = 'RULES_DART_WORKER_CLOCK_OFFSET_MS';
+
+/// Only the driver in `//dart/private/late_read` sets [_clockOffsetVariable],
+/// so its tests do not wait for file times to fall behind the worker's clock.
+final Duration _clockOffset = () {
+  final String? value = Platform.environment[_clockOffsetVariable];
+  final int? milliseconds = value == null ? null : int.tryParse(value);
+  return milliseconds == null || milliseconds <= 0
+      ? Duration.zero
+      : Duration(milliseconds: milliseconds);
+}();
+
+/// The worker's request clock, shifted only when [_clockOffsetVariable] is set.
+DateTime workerNow() => _wallNow().add(_clockOffset);
+
+DateTime _now() => workerNow();
 
 /// The `request_id` and `cancel` fields of a raw `WorkRequest` payload, read
 /// without decoding the other fields (a request with thousands of inputs is
@@ -1304,7 +1321,7 @@ Future<void> serveWorker({
   final _Slots slots = _createSlots(maxConcurrent);
   final Future<void> Function(WorkerResponse) write = _serialWriter(output);
   Future<void> send(WorkerResponse response) {
-    place.answering(_now());
+    place.answering(_wallNow());
     return write(response);
   }
 

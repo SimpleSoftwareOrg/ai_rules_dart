@@ -257,8 +257,7 @@ Future<void> runPersistentWorker(
   try {
     await for (final bytes in WorkerFrames(inStream)) {
       // Files that a next build writes are later (see [SummaryByteCache]).
-      // ignore: no_wall_clock_in_actions
-      final DateTime arrival = sandbox.sentAfter ?? DateTime.now();
+      final DateTime arrival = sandbox.sentAfter ?? workerNow();
       final request = WorkerRequest.read(bytes);
       if (request.cancel) {
         continue;
@@ -362,7 +361,7 @@ Future<void> runPersistentWorker(
       if (effectiveIdleDelay > Duration.zero) {
         idleTimer = Timer(effectiveIdleDelay, () {
           _trimIdleCaches(summaryCache, analysisCache, report: timing);
-          if (effectiveIdleDelay < baseIdleDelay) {
+          if (effectiveIdleDelay < baseIdleDelay || idleTrimDelay != null) {
             stderr.writeln('worker: idle step');
           }
         });
