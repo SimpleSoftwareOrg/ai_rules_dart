@@ -3187,7 +3187,12 @@ class UsesM with M {}
             int.parse(RegExp(r' hashed=(\d+) ').firstMatch(line)![1]!),
         ],
         [
-          sources - 1 + size('out/kdep.koutline/outline.dill'),
+          // The package list too: the front end must have read the bytes that
+          // name the module.
+          sources -
+              1 +
+              size('out/kdep.koutline/outline.dill') +
+              size('kept/kbig.package_config.json'),
           0,
           // The front end reads a changed file twice, to compare outlines.
           size('kbig/lib/src/f3.dart'),
