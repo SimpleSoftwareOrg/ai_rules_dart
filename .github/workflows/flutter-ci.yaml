@@ -1004,6 +1004,8 @@ jobs:
         run: >
           .github/scripts/with_resource_sampler.sh .github/scripts/e2e_with_fetch_retry.sh bazel run //tools/e2e_runner -- --workspace=e2e/ios_pods --bazel=bazel
           "--command=the app and every pod analyse on Linux"
+          "--command=the app analyses with Linux and a Mac as execution platforms"
+          "--command=the device app analyses with Linux and a Mac as execution platforms, in release"
           "--command=the device apps analyse on Linux, in release"
           "--command=the device apps analyse on Linux, in profile"
           "--command=the app's Dart program compiles on Linux, in release"

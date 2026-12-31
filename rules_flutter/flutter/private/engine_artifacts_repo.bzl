@@ -707,6 +707,7 @@ def _write_engine_artifacts_build(
         engine_revision = engine_revision,
         dart_bin = dart_bin,
         dart_version = dart_version,
+        exec_compatible_with = HOST_PLATFORMS[platform].compatible_with,
         dartdev_aot_snapshot = "dart-sdk/bin/snapshots/dartdev_aot.dart.snapshot",
         dartaotruntime_bin = dartaotruntime_bin,
         engine_aliases = engine_aliases,
@@ -750,6 +751,7 @@ load("@rules_flutter//flutter/internal:toolchain.bzl", "flutter_assets_tool")
 declare_dart_sdk_toolchains(
     version = "{dart_version}",
     dart = "dart-sdk/bin/{dart_bin}",
+    exec_compatible_with = {exec_compatible_with},
     prefix = "dart-sdk/",
     sdk_root_name = "dart_sdk_files",
     prebuilt_tools = {prebuilt_tools},
@@ -867,6 +869,7 @@ filegroup(
 # by the bundled Dart SDK.
 flutter_assets_tool(
     name = "assets_tool",
+    exec_compatible_with = {exec_compatible_with},
     compile_files = ":compile_files",
     dart = "dart-sdk/bin/{dart_bin}",
     macho = {assets_tool_macho},
@@ -878,6 +881,7 @@ flutter_assets_tool(
 
 flutter_toolchain(
     name = "flutter_toolchain",
+    exec_compatible_with = {exec_compatible_with},
 {const_finder_attr}    dart = "dart-sdk/bin/{dart_bin}",
     dart_sdk = ":dart_sdk_files",
     dart_vm_files = ":dart_vm_files",

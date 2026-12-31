@@ -1,6 +1,7 @@
 schema: mivr-e2e-spec/1
 # Nothing Apple runs on Linux, so each command names the hosts it runs on. On Linux the app and
-# its pods are analysed under `--config=linux_analysis`, which declares an Xcode version; on a Mac
+# its pods are analysed under `--config=linux_analysis` (a Mac execution platform only) or
+# `--config=linux_and_mac` (Linux and a Mac, Linux preferred), which declare an Xcode version; on a Mac
 # the same targets are analysed against the host's own Xcode instead (rules_swift picks a Mac's
 # system modules by its exact Xcode version, so the declared one matches nothing there), and then
 # built for the simulator and, unsigned, for a device. The device apps' analyses and the "Dart
@@ -16,6 +17,12 @@ commands:
   - name: the app and every pod analyse on Linux
     os: [linux]
     run: bazel build --nobuild --config=linux_analysis -c dbg //:app //:app_signed //:app_stock_registrant //:app_static //:pods
+  - name: the app analyses with Linux and a Mac as execution platforms
+    os: [linux]
+    run: bazel build --nobuild --config=linux_and_mac -c dbg //:app
+  - name: the device app analyses with Linux and a Mac as execution platforms, in release
+    os: [linux]
+    run: bazel build --nobuild --config=linux_and_mac --ios_multi_cpus=arm64 -c opt //:app_device
   - name: the app and every pod analyse against the host's Xcode
     os: [macos]
     run: bazel build --nobuild -c dbg --platforms=@apple_support//platforms:ios_sim_arm64 //:app //:app_signed //:app_stock_registrant //:app_static //:pods
