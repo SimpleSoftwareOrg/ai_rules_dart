@@ -1,7 +1,10 @@
-/// Random compiles for `DartKernel`: two small modules (`m0`, `m1`), each with
-/// four libraries covering body edits, signature edits, compile errors,
-/// `package_config.json` language-version switches, `part of` conflicts,
-/// mixin member ordering, extension applicability, and defines.
+/// Random compiles for `DartKernel`: three modules (`base`, `mid`, `top`)
+/// where `mid` depends on `base` and `top` depends on `mid` and `base`.
+/// Covers body edits, signature/outline edits, constants, added/removed files,
+/// renamed classes, dependency outlines under `bazel-out/`, late dependency
+/// saves, environment defines and `--output-env-record`, `package_config.json`
+/// language versions, `part of` conflicts, mixin member ordering, and
+/// extension applicability.
 library;
 
 import 'dart:convert' show json;
@@ -12,70 +15,111 @@ import 'package:late_read_driver/kept_state.dart';
 const _bin = 'bazel-out/cfg/bin';
 const _root = 'dart/tests/kept_state/mod';
 
+/// Prefix for dependency source files carried inside a request's `files` so
+/// `sameAsFresh` can pick them for late saves. The test wrapper compiles them
+/// into real `outline/` inputs below `bazel-out/cfg/` before calling the
+/// worker.
+const depSourcePrefix = 'dep_src/';
+
 enum _Edit {
-  /// Change a function body inside a library (incremental recompile).
+  /// Change a function body inside the active module (incremental recompile).
   body,
 
-  /// Change a constant or return type that another library reads.
+  /// Change a return type that another library reads.
   signature,
 
-  /// Introduce or clear a compile error in `b.dart`.
+  /// Introduce or clear a compile error in `top/lib/b.dart`.
   error,
 
   /// Toggle `languageVersion` in `package_config.json` (catches `fbb3f659d`).
   langVersion,
 
-  /// Toggle a second library declaring `part 'p.dart';` (catches `34990cf45`).
+  /// Toggle `a.dart` declaring `part 'p.dart';` too (catches `34990cf45`).
   partOfTwo,
 
-  /// Edit a class applying a mixin + interface (catches `fa7a120d7`).
+  /// Edit `Applied` in `c.dart` applying `Mix` (catches `fa7a120d7`).
   mixinBody,
 
-  /// Toggle whether `P1 extends P0` so an extension applies (catches `932af4d85`).
+  /// Toggle whether `P1 extends P0` so an extension applies.
   extensionApply,
 
-  /// Toggle a `-D` define (changes `_stateKey`).
+  /// Toggle reading `MOD_FLAG` vs `dart:js_interop` in `d.dart` (`b94043920`).
+  envRead,
+
+  /// Toggle a `-DMOD_FLAG` define (changes `stateKey`).
   define,
 
-  /// Switch between modules `m0` and `m1` (exercises multi-module cache/LRU).
+  /// Body-only edit inside dependency `base`.
+  depBody,
+
+  /// Signature/outline edit inside dependency `base`.
+  depOutline,
+
+  /// Constant value edit inside dependency `base`.
+  depConst,
+
+  /// Add or remove `base/lib/base_extra.dart` (also edits `base` `index.json`).
+  depFile,
+
+  /// Rename the class exported by `mid` (and update `top`'s import usage).
+  depRename,
+
+  /// Switch between compiling `base`, `mid`, and `top`.
   switchModule,
 }
 
-final class _ModuleData {
-  _ModuleData(this.name, Random random)
+final class _State {
+  _State(Random random)
     : bodyA = random.nextInt(5),
       bodyB = random.nextInt(5),
       bodyC = random.nextInt(5),
-      bodyD = random.nextInt(5);
+      bodyD = random.nextInt(5),
+      baseBody = random.nextInt(5),
+      midBody = random.nextInt(5);
 
-  final String name;
   int bodyA;
   int bodyB;
   int bodyC;
   int bodyD;
+  int baseBody;
+  int midBody;
   bool sigIsString = false;
   bool hasError = false;
   bool newLangVersion = true;
   bool partOfTwo = false;
   bool mixinFlipped = false;
   bool extApplies = false;
+  bool envRead = true;
   bool defineOn = false;
+  bool depSigIsString = false;
+  int depConst = 1;
+  bool depHasExtra = false;
+  bool depClassRenamed = false;
+  String active = 'top';
 
-  _ModuleData copy() => _ModuleData(name, Random(0))
+  _State copy() => _State(Random(0))
     ..bodyA = bodyA
     ..bodyB = bodyB
     ..bodyC = bodyC
     ..bodyD = bodyD
+    ..baseBody = baseBody
+    ..midBody = midBody
     ..sigIsString = sigIsString
     ..hasError = hasError
     ..newLangVersion = newLangVersion
     ..partOfTwo = partOfTwo
     ..mixinFlipped = mixinFlipped
     ..extApplies = extApplies
-    ..defineOn = defineOn;
+    ..envRead = envRead
+    ..defineOn = defineOn
+    ..depSigIsString = depSigIsString
+    ..depConst = depConst
+    ..depHasExtra = depHasExtra
+    ..depClassRenamed = depClassRenamed
+    ..active = active;
 }
 
-/// The inputs of a `DartKernel` request over two four-library modules.
+/// The inputs of a `DartKernel` request over `base -> mid -> top`.
 final class ModuleEdits implements Edits {
   ModuleEdits(
     this._seed, {
@@ -85,8 +129,7 @@ final class ModuleEdits implements Edits {
     this._steps = const [],
   }) {
     final random = Random(_seed);
-    _modules['m0'] = _ModuleData('m0', random);
-    _modules['m1'] = _ModuleData('m1', random);
+    _s = _State(random);
     for (final (int seed, _Edit kind) in _steps) {
       _apply(Random(seed), kind);
     }
@@ -98,29 +141,39 @@ final class ModuleEdits implements Edits {
   final String scheme;
   final List<(int, _Edit)> _steps;
 
-  final Map<String, _ModuleData> _modules = {};
-  String _active = 'm0';
-
-  _ModuleData get _mod => _modules[_active]!;
+  late final _State _s;
 
   @override
   List<String> get edits => [
-    for (var i = 0; i < 10; i++) _Edit.body.name,
+    for (var i = 0; i < 24; i++) _Edit.body.name,
     _Edit.signature.name,
+    _Edit.signature.name,
+    _Edit.error.name,
     _Edit.error.name,
     _Edit.langVersion.name,
     _Edit.partOfTwo.name,
     _Edit.mixinBody.name,
+    _Edit.mixinBody.name,
     _Edit.extensionApply.name,
+    _Edit.extensionApply.name,
+    _Edit.envRead.name,
+    _Edit.envRead.name,
     _Edit.define.name,
+    _Edit.depBody.name,
+    _Edit.depBody.name,
+    _Edit.depOutline.name,
+    _Edit.depConst.name,
+    _Edit.depFile.name,
+    _Edit.depRename.name,
+    _Edit.switchModule.name,
     _Edit.switchModule.name,
   ];
 
   @override
-  List<String> get requests => const ['m0', 'm1'];
+  List<String> get requests => const ['base', 'mid', 'top'];
 
   @override
-  String get request => _active;
+  String get request => _s.active;
 
   @override
   String get edit => _last.name;
@@ -129,27 +182,82 @@ final class ModuleEdits implements Edits {
   @override
   String what = 'start';
 
-  String _pkgPath(String name) => '$_root/$name';
-  String _outDir(String name) => '$_bin/kept_state/$name';
+  static String pkgPath(String name) => '$_root/$name';
+  static String outDir(String name) => '$_bin/kept_state/own_$name';
+  static String outlineDir(String name) => '$_bin/kept_state/dep_$name/outline';
 
-  String _packageConfig(_ModuleData m) => json.encode({
-    'configVersion': 2,
-    'packages': [
-      {
-        'name': 'mod_${m.name}',
-        'rootUri': '../',
-        'packageUri': 'lib/',
-        'languageVersion': m.newLangVersion ? '3.11' : '3.5',
-      },
-    ],
-  });
+  String _packageConfig() {
+    final version = _s.newLangVersion ? '3.11' : '3.5';
+    return json.encode({
+      'configVersion': 2,
+      'packages': [
+        for (final name in const ['base', 'mid', 'top'])
+          {
+            'name': 'mod_$name',
+            'rootUri': '../../$name/',
+            'packageUri': 'lib/',
+            'languageVersion': version,
+          },
+      ],
+    });
+  }
 
-  String _sourceA(_ModuleData m) {
-    final sigType = m.sigIsString ? 'String' : 'int';
-    final sigVal = m.sigIsString ? "'s${m.bodyA}'" : '${m.bodyA}';
-    final p1Header = m.extApplies ? 'class P1 extends P0 {}' : 'class P1 {}';
-    final partLine = m.partOfTwo ? "part 'p.dart';\n" : '';
-    return '''
+  String _midClassName() => _s.depClassRenamed ? 'MidHolder' : 'MidBox';
+
+  Map<String, String> _baseSources() {
+    final sigType = _s.depSigIsString ? 'String' : 'int';
+    final sigVal = _s.depSigIsString ? "'db'" : '1';
+    return {
+      'base.dart':
+          '''
+const int kBase = ${_s.depConst};
+$sigType baseVal() => $sigVal;
+''',
+      'base_util.dart': 'int baseUtil() => ${_s.baseBody};\n',
+      if (_s.depHasExtra)
+        'base_extra.dart': "import 'dart:js_interop';\nint webOnly() => 1;\n",
+    };
+  }
+
+  Map<String, String> _midSources() {
+    final String cls = _midClassName();
+    return {
+      'mid.dart':
+          '''
+import 'package:mod_base/base.dart';
+
+class $cls {
+  const $cls(this.value);
+  final int value;
+  int read() => value + kBase;
+  String label() => '\${baseVal()}-\$value';
+}
+''',
+      'mid_helper.dart': 'int midHelper() => ${_s.midBody};\n',
+    };
+  }
+
+  Map<String, String> _topSources() {
+    final sigType = _s.sigIsString ? 'String' : 'int';
+    final sigVal = _s.sigIsString ? "'s${_s.bodyA}'" : '${_s.bodyA}';
+    final p1Header = _s.extApplies ? 'class P1 extends P0 {}' : 'class P1 {}';
+    final partLine = _s.partOfTwo ? "part 'p.dart';\n" : '';
+    final errLine = _s.hasError ? 'final int bad = "oops";' : '';
+    final String cls = _midClassName();
+    final extraImport = _s.depHasExtra
+        ? "import 'package:mod_base/base_extra.dart';\n"
+        : '';
+    final extraUse = _s.depHasExtra ? 'int useWeb() => webOnly();\n' : '';
+    final envLine = _s.envRead
+        ? "const bool envRead = bool.fromEnvironment('MOD_FLAG');"
+        : "import 'dart:js_interop';\nconst bool envRead = false;";
+    final bodyVal = _s.mixinFlipped
+        ? 'final x = ${_s.bodyC} + 1; return x;'
+        : 'return ${_s.bodyC};';
+    return {
+      'a.dart':
+          '''
+library names;
 $partLine
 $sigType valueA() => $sigVal;
 
@@ -165,66 +273,83 @@ extension E1 on void Function(P1) {
 }
 
 String callExt(void Function(P1) f) => f.extCall();
-''';
-  }
-
-  String _sourceB(_ModuleData m) {
-    final errLine = m.hasError ? 'final int bad = "oops";' : '';
-    return '''
+''',
+      'b.dart':
+          '''
+import 'package:mod_base/base.dart';
+import 'package:mod_mid/mid.dart';
 import 'a.dart';
-
-String valueB() => '\${valueA()}-b${m.bodyB}';
+$extraImport
+const int topConst = kBase + 1;
+String valueB() => '\${valueA()}-\${$cls(topConst).label()}-b${_s.bodyB}';
+$extraUse
 $errLine
-''';
-  }
+''',
+      'face.dart': '''
+abstract interface class Face<R> {
+  R first(R it);
+  R second(R it);
+  R third(R it);
+}
+''',
+      'mix.dart': '''
+import 'face.dart';
 
-  String _sourceC(_ModuleData m) {
-    final bodyVal = m.mixinFlipped
-        ? 'final x = ${m.bodyC} + 1; return x;'
-        : 'return ${m.bodyC};';
-    return '''
+mixin Mix<R> implements Face<R> {
+  R any(R it) => it;
+  @override
+  R first(R it) => any(it);
+  @override
+  R second(R it) => any(it);
+  @override
+  R third(R it) => any(it);
+}
+''',
+      'c.dart':
+          '''
+library names;
+import 'mix.dart';
 part 'p.dart';
 
-abstract interface class I {
-  int first();
-  int second();
-}
-
-mixin M implements I {
-  @override
-  int first() => 1;
-  @override
-  int second() => 2;
-}
-
-class Impl with M {
-  int own() {
+class Applied<R> extends Object with Mix<R> {
+  int body() {
     $bodyVal
   }
 }
-''';
+''',
+      'd.dart':
+          '''
+import 'c.dart';
+$envLine
+
+final int asked = Applied<int>().third(${_s.bodyD});
+final int next = Applied<int>().second(asked);
+''',
+      'p.dart':
+          '''
+part of names;
+int partHelper() => ${_s.bodyC};
+''',
+    };
   }
 
-  String _sourceD(_ModuleData m) => 'int valueD() => ${m.bodyD};\n';
-
-  String _sourceP(_ModuleData m) =>
-      "part of 'c.dart';\nint partHelper() => ${m.bodyC};\n";
-
-  @override
-  Request get now {
-    final _ModuleData m = _mod;
-    final String dir = _pkgPath(m.name);
-    final String out = _outDir(m.name);
+  /// Builds a real compile request for [module] (`base`, `mid`, or `top`) with
+  /// [sources] and [packageConfig].
+  static Request buildCompileRequest({
+    required String module,
+    required String platformPath,
+    required String target,
+    required String scheme,
+    required String packageConfig,
+    required Map<String, String> sources,
+    required List<String> depModules,
+    required bool defineOn,
+    Map<String, String> depFiles = const {},
+  }) {
+    final String dir = pkgPath(module);
+    final String out = outDir(module);
     final pkgConfig = '$dir/.dart_tool/package_config.json';
-    final files = <String, String>{
-      pkgConfig: _packageConfig(m),
-      '$dir/lib/a.dart': _sourceA(m),
-      '$dir/lib/b.dart': _sourceB(m),
-      '$dir/lib/c.dart': _sourceC(m),
-      '$dir/lib/d.dart': _sourceD(m),
-      '$dir/lib/p.dart': _sourceP(m),
-    };
-    final sources = ['a.dart', 'b.dart', 'c.dart', 'd.dart', 'p.dart'];
+    final List<String> names = sources.keys.toList()..sort();
     return (
       arguments: [
         '--target',
@@ -233,16 +358,19 @@ class Impl with M {
         platformPath,
         '--packages-file',
         pkgConfig,
+        '--multi-root',
+        '.',
         '--multi-root-scheme',
         scheme,
         '--target-label',
-        '//dart/tests/kept_state:${m.name}',
-        if (m.defineOn) '-DMOD_FLAG=on',
-        for (final file in sources) ...[
+        '//dart/tests/kept_state:$module',
+        if (defineOn) '-DMOD_FLAG=true',
+        for (final dep in depModules) ...['--input-kmod', outlineDir(dep)],
+        for (final name in names) ...[
           '--source',
-          'package:mod_${m.name}/$file',
+          'package:mod_$module/$name',
           '--input-source',
-          '$dir/lib/$file',
+          '$dir/lib/$name',
         ],
         '--output',
         '$out/kmod',
@@ -252,15 +380,62 @@ class Impl with M {
         '$out/excluded.txt',
         '--unused-inputs-list',
         '$out/unused.txt',
+        '--output-env-record',
+        '$out/env.txt',
       ],
-      files: files,
+      files: {
+        pkgConfig: packageConfig,
+        for (final MapEntry(:key, :value) in sources.entries)
+          '$dir/lib/$key': value,
+        ...depFiles,
+      },
       outputs: {
         '$out/kmod': true,
         '$out/outline': true,
         '$out/excluded.txt': false,
         '$out/unused.txt': false,
+        '$out/env.txt': false,
       },
       unusedInputs: '$out/unused.txt',
+    );
+  }
+
+  @override
+  Request get now {
+    final String pkgConfig = _packageConfig();
+    final Map<String, String> base = _baseSources();
+    final Map<String, String> mid = _midSources();
+    final Map<String, String> top = _topSources();
+    final depFiles = <String, String>{
+      if (_s.active != 'base') ...{
+        '${depSourcePrefix}base.pkg': pkgConfig,
+        for (final MapEntry(:key, :value) in base.entries)
+          '${depSourcePrefix}base/lib/$key': value,
+      },
+      if (_s.active == 'top') ...{
+        '${depSourcePrefix}mid.pkg': pkgConfig,
+        for (final MapEntry(:key, :value) in mid.entries)
+          '${depSourcePrefix}mid/lib/$key': value,
+      },
+    };
+    return buildCompileRequest(
+      module: _s.active,
+      platformPath: platformPath,
+      target: target,
+      scheme: scheme,
+      packageConfig: pkgConfig,
+      sources: switch (_s.active) {
+        'base' => base,
+        'mid' => mid,
+        _ => top,
+      },
+      depModules: switch (_s.active) {
+        'base' => const [],
+        'mid' => const ['base'],
+        _ => const ['base', 'mid'],
+      },
+      defineOn: _s.defineOn,
+      depFiles: depFiles,
     );
   }
 
@@ -279,6 +454,8 @@ class Impl with M {
           args[i + 1] = '$cancelOut/excluded.txt';
         case '--unused-inputs-list':
           args[i + 1] = '$cancelOut/unused.txt';
+        case '--output-env-record':
+          args[i + 1] = '$cancelOut/env.txt';
         case '--target-label':
           args[i + 1] = '//dart/tests/kept_state:cancel_$id';
       }
@@ -291,6 +468,7 @@ class Impl with M {
         '$cancelOut/outline': true,
         '$cancelOut/excluded.txt': false,
         '$cancelOut/unused.txt': false,
+        '$cancelOut/env.txt': false,
       },
       unusedInputs: '$cancelOut/unused.txt',
     );
@@ -330,53 +508,95 @@ class Impl with M {
 
   void _apply(Random random, _Edit kind) {
     _last = kind;
-    final _ModuleData m = _mod;
     // Clear rare failing states on the next edit so >75% of requests succeed.
-    if (kind != _Edit.error) m.hasError = false;
-    if (kind != _Edit.partOfTwo) m.partOfTwo = false;
+    if (kind != _Edit.error) _s.hasError = false;
+    if (kind != _Edit.partOfTwo) _s.partOfTwo = false;
     switch (kind) {
       case _Edit.body:
-        switch (random.nextInt(4)) {
-          case 0:
-            m.bodyA = (m.bodyA + 1 + random.nextInt(4)) % 10;
-            what = '${m.name}/a.dart body ${m.bodyA}';
-          case 1:
-            m.bodyB = (m.bodyB + 1 + random.nextInt(4)) % 10;
-            what = '${m.name}/b.dart body ${m.bodyB}';
-          case 2:
-            m.bodyC = (m.bodyC + 1 + random.nextInt(4)) % 10;
-            what = '${m.name}/c.dart body ${m.bodyC}';
+        switch (_s.active) {
+          case 'base':
+            _s.baseBody = (_s.baseBody + 1 + random.nextInt(4)) % 10;
+            what = 'base/base.dart body ${_s.baseBody}';
+          case 'mid':
+            _s.midBody = (_s.midBody + 1 + random.nextInt(4)) % 10;
+            what = 'mid/mid.dart body ${_s.midBody}';
           default:
-            m.bodyD = (m.bodyD + 1 + random.nextInt(4)) % 10;
-            what = '${m.name}/d.dart body ${m.bodyD}';
+            switch (random.nextInt(4)) {
+              case 0:
+                _s.bodyA = (_s.bodyA + 1 + random.nextInt(4)) % 10;
+                what = 'top/a.dart body ${_s.bodyA}';
+              case 1:
+                _s.bodyB = (_s.bodyB + 1 + random.nextInt(4)) % 10;
+                what = 'top/b.dart body ${_s.bodyB}';
+              case 2:
+                _s.bodyC = (_s.bodyC + 1 + random.nextInt(4)) % 10;
+                what = 'top/c.dart body ${_s.bodyC}';
+              default:
+                _s.bodyD = (_s.bodyD + 1 + random.nextInt(4)) % 10;
+                what = 'top/d.dart body ${_s.bodyD}';
+            }
         }
       case _Edit.signature:
-        m.sigIsString = !m.sigIsString;
-        final type = m.sigIsString ? 'String' : 'int';
-        what = '${m.name}/a.dart signature is $type';
+        _s.sigIsString = !_s.sigIsString;
+        _s.active = 'top';
+        final type = _s.sigIsString ? 'String' : 'int';
+        what = 'top/a.dart signature is $type';
       case _Edit.error:
-        m.hasError = !m.hasError;
-        what = '${m.name}/b.dart error is ${m.hasError}';
+        _s.hasError = !_s.hasError;
+        _s.active = 'top';
+        what = 'top/b.dart error is ${_s.hasError}';
       case _Edit.langVersion:
-        m.newLangVersion = !m.newLangVersion;
-        final version = m.newLangVersion ? '3.11' : '3.5';
-        what = '${m.name} languageVersion is $version';
+        _s.newLangVersion = !_s.newLangVersion;
+        final version = _s.newLangVersion ? '3.11' : '3.5';
+        what = 'languageVersion is $version';
       case _Edit.partOfTwo:
-        m.partOfTwo = !m.partOfTwo;
-        what = '${m.name} partOfTwo is ${m.partOfTwo}';
+        _s.partOfTwo = !_s.partOfTwo;
+        _s.active = 'top';
+        what = 'top partOfTwo is ${_s.partOfTwo}';
       case _Edit.mixinBody:
-        m.mixinFlipped = !m.mixinFlipped;
-        m.bodyC = (m.bodyC + 1) % 10;
-        what = '${m.name}/c.dart mixin body ${m.mixinFlipped}';
+        _s.mixinFlipped = !_s.mixinFlipped;
+        _s.bodyC = (_s.bodyC + 1) % 10;
+        _s.active = 'top';
+        what = 'top/c.dart mixin body ${_s.mixinFlipped}';
       case _Edit.extensionApply:
-        m.extApplies = !m.extApplies;
-        what = '${m.name}/a.dart extApplies is ${m.extApplies}';
+        _s.extApplies = !_s.extApplies;
+        _s.active = 'top';
+        what = 'top/a.dart extApplies is ${_s.extApplies}';
+      case _Edit.envRead:
+        _s.envRead = !_s.envRead;
+        _s.active = 'top';
+        what = 'top/d.dart envRead is ${_s.envRead}';
       case _Edit.define:
-        m.defineOn = !m.defineOn;
-        what = '${m.name} define is ${m.defineOn}';
+        _s.defineOn = !_s.defineOn;
+        what = 'define MOD_FLAG is ${_s.defineOn}';
+      case _Edit.depBody:
+        _s.baseBody = (_s.baseBody + 1 + random.nextInt(4)) % 10;
+        _s.active = 'base';
+        what = 'base/base.dart body ${_s.baseBody}';
+      case _Edit.depOutline:
+        _s.depSigIsString = !_s.depSigIsString;
+        _s.active = 'top';
+        final type = _s.depSigIsString ? 'String' : 'int';
+        what = 'base/base.dart outline is $type';
+      case _Edit.depConst:
+        _s.depConst = (_s.depConst + 1) % 5;
+        _s.active = 'top';
+        what = 'base/base.dart kBase is ${_s.depConst}';
+      case _Edit.depFile:
+        _s.depHasExtra = !_s.depHasExtra;
+        _s.active = 'top';
+        what = 'base/base_extra.dart present is ${_s.depHasExtra}';
+      case _Edit.depRename:
+        _s.depClassRenamed = !_s.depClassRenamed;
+        _s.active = 'top';
+        what = 'mid class is ${_midClassName()}';
       case _Edit.switchModule:
-        _active = _active == 'm0' ? 'm1' : 'm0';
-        what = 'switches to $_active';
+        _s.active = switch (_s.active) {
+          'top' => 'mid',
+          'mid' => 'base',
+          _ => 'top',
+        };
+        what = 'switches to ${_s.active}';
     }
   }
 }
