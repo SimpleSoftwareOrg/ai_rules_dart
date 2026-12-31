@@ -194,7 +194,7 @@ final class ModuleEdits implements Edits {
         for (final name in const ['base', 'mid', 'top'])
           {
             'name': 'mod_$name',
-            'rootUri': '../../$name/',
+            'rootUri': '$scheme:///$_root/$name/',
             'packageUri': 'lib/',
             'languageVersion': version,
           },
@@ -516,10 +516,10 @@ int partHelper() => ${_s.bodyC};
         switch (_s.active) {
           case 'base':
             _s.baseBody = (_s.baseBody + 1 + random.nextInt(4)) % 10;
-            what = 'base/base.dart body ${_s.baseBody}';
+            what = 'base/base_util.dart body ${_s.baseBody}';
           case 'mid':
             _s.midBody = (_s.midBody + 1 + random.nextInt(4)) % 10;
-            what = 'mid/mid.dart body ${_s.midBody}';
+            what = 'mid/mid_helper.dart body ${_s.midBody}';
           default:
             switch (random.nextInt(4)) {
               case 0:
@@ -572,7 +572,7 @@ int partHelper() => ${_s.bodyC};
       case _Edit.depBody:
         _s.baseBody = (_s.baseBody + 1 + random.nextInt(4)) % 10;
         _s.active = 'base';
-        what = 'base/base.dart body ${_s.baseBody}';
+        what = 'base/base_util.dart body ${_s.baseBody}';
       case _Edit.depOutline:
         _s.depSigIsString = !_s.depSigIsString;
         _s.active = 'top';

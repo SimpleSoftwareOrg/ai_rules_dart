@@ -28,7 +28,7 @@ enum _Edit {
   /// Change a return type in `app/lib/a.dart`.
   signature,
 
-  /// Change a final field initializer of a primary const constructor (`#1719`).
+  /// Change a final field initializer of a member const constructor.
   constField,
 
   /// Introduce or clear a lint warning / compile error in `app/lib/b.dart`.
@@ -37,7 +37,7 @@ enum _Edit {
   /// Toggle `prefer_single_quotes` in `analysis_options.yaml` (analyze mode).
   options,
 
-  /// Toggle language version between `3.13` and `3.5`.
+  /// Toggle language version between `3.11` and `3.5`.
   langVersion,
 
   /// Add or remove `app/lib/extra.dart`.

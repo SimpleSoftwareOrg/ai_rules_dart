@@ -257,7 +257,8 @@ void main(List<String> arguments) {
       seed: seed,
       steps: steps,
       atLeast: atLeast,
-      // Both workers persist state when `--analysis-cache-dir` is given.
+      // Allow disk-store reuse across restart/die when `--analysis-cache-dir`
+      // is given.
       stores: stores,
       dies: true,
       allowUnused: true,
@@ -279,7 +280,20 @@ void main(List<String> arguments) {
       test('seed 5', () => run(5));
       test('seed 13, in a sandbox', () => run(13, inSandbox: true));
       test('digests of before the edit are found out', () {
-        expect(run(9, as: _OldDigests.new), fails('fails after these steps'));
+        expect(
+          run(9, as: _OldDigests.new),
+          throwsA(
+            isA<KeptStateFailure>().having(
+              (e) => e.message,
+              'message',
+              allOf(
+                contains('fails after these steps'),
+                isNot(contains('no answer:')),
+                matches(RegExp('from byte|messages|exit code')),
+              ),
+            ),
+          ),
+        );
       });
       test('a worker that forgets everything proves nothing', () {
         expect(

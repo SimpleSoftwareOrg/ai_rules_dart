@@ -140,12 +140,16 @@ final class _WithDepOutlines extends _Around {
     }
     final srcPrefix = '${ModuleEdits.outDir(module)}/outline/';
     final dstPrefix = '${ModuleEdits.outlineDir(module)}/';
-    final outline = <String, String>{
-      for (final MapEntry(:key, :value) in answer.outputs.entries)
-        if (key.startsWith(srcPrefix) &&
-            !key.substring(srcPrefix.length).startsWith('sources/'))
-          '$dstPrefix${key.substring(srcPrefix.length)}': value,
-    };
+    final outline = <String, String>{};
+    for (final MapEntry(:key, :value) in answer.outputs.entries) {
+      if (!key.startsWith(srcPrefix)) continue;
+      final String rel = key.substring(srcPrefix.length);
+      if (rel.startsWith('sources/') &&
+          (rel.startsWith('sources/file:') || rel.contains(':'))) {
+        throw StateError('non-portable staged source in outline: $rel');
+      }
+      outline['$dstPrefix$rel'] = value;
+    }
     _outlineCache[key] = outline;
     return outline;
   }
@@ -316,7 +320,20 @@ void main(List<String> arguments) {
   });
 
   test('digests of before the edit are found out', () {
-    expect(run(9, as: _OldDigests.new), fails('fails after these steps'));
+    expect(
+      run(9, as: _OldDigests.new),
+      throwsA(
+        isA<KeptStateFailure>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains('fails after these steps'),
+            isNot(contains('no answer:')),
+            matches(RegExp('from byte|messages|exit code')),
+          ),
+        ),
+      ),
+    );
   });
 
   test('a worker that forgets everything proves nothing', () {
@@ -356,7 +373,7 @@ void main(List<String> arguments) {
     const srcB = '$srcDir/lib/b.dart';
     String config(String version) =>
         '{"configVersion":2,"packages":[{"name":"pkg_out",'
-        '"rootUri":"../../../../../$srcDir","packageUri":"lib/",'
+        '"rootUri":"${info.scheme}:///$srcDir/","packageUri":"lib/",'
         '"languageVersion":"$version"}]}';
     Request req(String version) => (
       arguments: [
@@ -366,6 +383,8 @@ void main(List<String> arguments) {
         info.platformPath,
         '--packages-file',
         pkgConfig,
+        '--multi-root',
+        '.',
         '--multi-root-scheme',
         info.scheme,
         '--target-label',
