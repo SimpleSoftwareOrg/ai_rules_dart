@@ -229,7 +229,7 @@
   "moduleExtensions": {
     "//:red.bzl%red": {
       "general": {
-        "bzlTransitiveDigest": "RzDsVyMio7qKGjzQLOqDr8IHIqVw2SuVst8eBo7JV7o=",
+        "bzlTransitiveDigest": "WXoG+fR3Tt5mtTXVLH+YcByKeoDcIfZ0PqOMv/mn5+M=",
         "usagesDigest": "mLD3JB5l7hcP4JpRkjMr17f8sD9ZpGg8933jNUKD+mg=",
         "recordedInputs": [
           "REPO_MAPPING:,rules_dart ai_rules_dart+",
