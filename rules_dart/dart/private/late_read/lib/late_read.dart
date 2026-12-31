@@ -377,12 +377,18 @@ final class WorkerProcess {
       ))
         ...part,
     ];
+    final String? tempDir = Platform.environment['TEST_TMPDIR'];
     return WorkerProcess._(
       await Process.start(
         '${replay.root.path}/$executable',
         [...arguments, '--persistent_worker', ...flags],
         workingDirectory: replay.root.path,
         environment: {
+          if (tempDir != null && tempDir.isNotEmpty) ...{
+            'TMP': tempDir,
+            'TEMP': tempDir,
+            'TMPDIR': tempDir,
+          },
           ...replay.action._env,
           'RULES_DART_WORKER_TIMING': '1',
           ...environment,
