@@ -232,10 +232,12 @@ final class _InProcessFormatWorker implements KeptWorker {
 
   @override
   Future<Answer> ask(Request request, {Request? seen, bool old = false}) async {
-    final int before = _memory.inner.length;
+    final bool wasFull = _memory.inner.length >= _memory.maxEntries;
+    final int beforeLen = _memory.inner.length;
     final Answer answer = await _run(request, seen ?? request, _memory.inner);
-    if (before >= _memory.maxEntries &&
-        _memory.inner.length <= _memory.maxEntries) {
+    if (wasFull && _memory.inner.length <= _memory.maxEntries && served == 0) {
+      _memory.evicted++;
+    } else if (wasFull && _memory.inner.length < beforeLen) {
       _memory.evicted++;
     }
     return answer;

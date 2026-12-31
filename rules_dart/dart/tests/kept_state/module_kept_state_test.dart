@@ -184,4 +184,76 @@ void main(List<String> arguments) {
       fails('what the worker keeps was never used'),
     );
   });
+
+  test('a bazel-out package_config.json saved late is not kept', () async {
+    final KeptWorker worker = await ProcessWorker.start(
+      action,
+      servedIn: RegExp(r' reused=(\d+)'),
+      flags: const ['--keep-module-min-sources=1'],
+      timingSubject: ModuleEdits.labelOf,
+      cancelRequest: ModuleEdits.forCancel,
+      includeStaticDigests: true,
+    );
+    addTearDown(worker.close);
+    const outDir = 'bazel-out/cfg/bin/kept_state/pkg_out';
+    const srcDir = 'dart/tests/kept_state/pkg_out';
+    const pkgConfig = '$outDir/package_config.json';
+    const srcA = '$srcDir/lib/a.dart';
+    const srcB = '$srcDir/lib/b.dart';
+    String config(String version) =>
+        '{"configVersion":2,"packages":[{"name":"pkg_out",'
+        '"rootUri":"../../../../../$srcDir","packageUri":"lib/",'
+        '"languageVersion":"$version"}]}';
+    Request req(String version) => (
+      arguments: [
+        '--target',
+        info.target,
+        '--dart-sdk-summary',
+        info.platformPath,
+        '--packages-file',
+        pkgConfig,
+        '--multi-root-scheme',
+        info.scheme,
+        '--target-label',
+        '//dart/tests/kept_state:pkg_out',
+        '--source',
+        'package:pkg_out/a.dart',
+        '--input-source',
+        srcA,
+        '--source',
+        'package:pkg_out/b.dart',
+        '--input-source',
+        srcB,
+        '--output',
+        '$outDir/kmod',
+        '--output-outline',
+        '$outDir/outline',
+        '--excluded-output',
+        '$outDir/excluded.txt',
+        '--unused-inputs-list',
+        '$outDir/unused.txt',
+      ],
+      files: {
+        pkgConfig: config(version),
+        srcA: 'int valueA() => 1;\n',
+        srcB: "import 'a.dart';\nint valueB() => valueA() + 1;\n",
+      },
+      outputs: const {
+        '$outDir/kmod': true,
+        '$outDir/outline': true,
+        '$outDir/excluded.txt': false,
+        '$outDir/unused.txt': false,
+      },
+      unusedInputs: '$outDir/unused.txt',
+    );
+    // Warm the worker with 3.11.
+    expect((await worker.ask(req('3.11'))).exitCode, 0);
+    // Bazel saw 3.5; before reading, package_config.json is saved as 3.11.
+    expect((await worker.ask(req('3.11'), seen: req('3.5'))).exitCode, 0);
+    // Restore 3.5: the kept module must have been dropped, matching fresh.
+    final Answer kept = await worker.ask(req('3.5'));
+    final Answer fresh = await worker.fresh(req('3.5'));
+    expect(kept.exitCode, fresh.exitCode, reason: kept.log);
+    expect(kept.outputs, fresh.outputs);
+  });
 }

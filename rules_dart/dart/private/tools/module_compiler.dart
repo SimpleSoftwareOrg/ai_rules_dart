@@ -2311,13 +2311,18 @@ class Compiler {
     final files = _DeclaredFileSystem(declared, _named);
     // Not the platform: it is a file of the SDK, which does not change during a
     // build, and larger than most modules.
+    final List<int>? packagesDigest = persistent
+        ? _digest(r.packages!, digests)
+        : null;
     if (persistent) {
-      if (digests[r.packages!] case final Uint8List digest) {
-        final Uri file = _collapseSlashes(packages);
-        _named.digests[file] = digest;
-        if (r.packages!.startsWith('bazel-out/')) {
-          _named.outputs[file] = r.packages!;
-        }
+      final Uri file = _collapseSlashes(packages);
+      final String pkgPath = _posix(r.packages!);
+      _named.digests[file] = packagesDigest!;
+      // Only trust `isTimely` when Bazel sent a digest under this exact path;
+      // with stripped paths or `materializePackageConfig`, `_digest` hashed
+      // disk bytes above and `_named` must compare the front end's read.
+      if (pkgPath.startsWith('bazel-out/') && digests.containsKey(r.packages!)) {
+        _named.outputs[file] = r.packages!;
       }
       for (final (int i, Uri dill) in outlines.indexed) {
         final Uri file = _collapseSlashes(dill);
@@ -2368,8 +2373,12 @@ class Compiler {
     final changed = <Uri>{};
     var changedSources = 0;
     if (moduleId != null) {
-      final List<int> packagesDigest = _digest(r.packages!, digests);
-      moduleKey = _moduleKey(r, inputDigests, indexes, packagesDigest);
+      moduleKey = _moduleKey(
+        r,
+        inputDigests,
+        indexes,
+        packagesDigest ?? _digest(r.packages!, digests),
+      );
       if (_unkeepable[moduleId] == moduleKey ||
           !_worthKeeping(moduleId, moduleKey, r, large: keepLarge)) {
         moduleId = null;

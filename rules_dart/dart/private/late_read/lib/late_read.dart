@@ -312,7 +312,7 @@ final class Replay {
         // layout directory while this walk runs.
         return;
       }
-      for (final FileSystemEntity entry in entries) {
+      for (final entry in entries) {
         final String rel = entry.path
             .substring(root.path.length + 1)
             .replaceAll(r'\', '/');
@@ -408,7 +408,7 @@ final class WorkerProcess {
   final Map<int, Completer<(int, String, bool)>> _pending = {};
   int _nextRequestId = 1;
   bool _reading = false;
-  Object? _streamError;
+  (Object, StackTrace)? _streamError;
 
   void _ensureReading() {
     if (_reading) return;
@@ -421,12 +421,11 @@ final class WorkerProcess {
         : WorkerFrames(_process.stdout).map(_readProto);
     stream.listen(
       (response) {
-        final (int exitCode, String output, int requestId, bool wasCancelled) =
-            response;
+        final (exitCode, output, requestId, wasCancelled) = response;
         _pending.remove(requestId)?.complete((exitCode, output, wasCancelled));
       },
       onError: (Object error, StackTrace stack) {
-        _streamError = error;
+        _streamError = (error, stack);
         final List<Completer<(int, String, bool)>> waiters = _pending.values
             .toList();
         _pending.clear();
@@ -440,12 +439,13 @@ final class WorkerProcess {
         final error = StateError(
           'the worker ended with $code: ${log.join('\n')}',
         );
-        _streamError = error;
+        final StackTrace stack = StackTrace.current;
+        _streamError = (error, stack);
         final List<Completer<(int, String, bool)>> waiters = _pending.values
             .toList();
         _pending.clear();
         for (final waiter in waiters) {
-          waiter.completeError(error);
+          waiter.completeError(error, stack);
         }
       },
     );
@@ -505,7 +505,9 @@ final class WorkerProcess {
   }) async {
     unawaited(_logEnds);
     _ensureReading();
-    if (_streamError case final Object error) throw error;
+    if (_streamError case (final Object error, final StackTrace stack)) {
+      Error.throwWithStackTrace(error, stack);
+    }
     final completer = Completer<(int, String, bool)>();
     _pending[requestId] = completer;
     if (_json) {
@@ -574,14 +576,15 @@ final class WorkerProcess {
 
   static (int, String, int, bool) _readJson(String line) =>
       switch (json.decode(line)) {
-        {
-          'exitCode': final int code,
-          'output': final String output,
-        } => (
+        {'exitCode': final int code, 'output': final String output} &&
+            final Map<String, Object?> map => (
           code,
           output,
-          0,
-          false,
+          switch (map['requestId']) {
+            final int id => id,
+            _ => 0,
+          },
+          map['wasCancelled'] == true,
         ),
         final Object? other => throw FormatException('no response: $other'),
       };
@@ -619,7 +622,7 @@ final class WorkerProcess {
     int requestId = 0,
     bool cancel = false,
   }) {
-    final writer = fields.fold(
+    final WorkerWriter writer = fields.fold(
       WorkerWriter(),
       (writer, field) => writer
         ..varint((field.$1 << 3) | 2)

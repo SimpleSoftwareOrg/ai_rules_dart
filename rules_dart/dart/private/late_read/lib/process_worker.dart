@@ -119,15 +119,16 @@ final class ProcessWorker implements KeptWorker {
         ? target
         : (
             arguments: target.arguments,
-            files: {
-              ...target.files,
-              ...seen.files,
-            },
+            files: {...target.files, ...seen.files},
             outputs: target.outputs,
             unusedInputs: target.unusedInputs,
           );
     _save(target.files, effectiveSeen.files);
-    _replay.allowCancelledOutputs(target.outputs.keys);
+    // Only exempt outputs that do not belong to the caller's normal request,
+    // so a caller without `cancelRequest` keeps undeclared-output checking.
+    _replay.allowCancelledOutputs(
+      target.outputs.keys.where((p) => !request.outputs.containsKey(p)),
+    );
     final WorkerProcess process = _process ??= await _start();
     await process
         .requestCancelled(target.arguments, _inputDigests(effectiveSeen))

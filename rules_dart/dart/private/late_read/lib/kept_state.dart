@@ -467,9 +467,7 @@ Future<_Difference?> _run(
       fresh = await worker.fresh(state.now);
       final bool used = served > worker.served;
       wrong = _difference(kept, fresh);
-      if (used &&
-          (event == Event.restart || event == Event.die) &&
-          !stores) {
+      if (used && (event == Event.restart || event == Event.die) && !stores) {
         wrong ??= 'the worker still has what it kept before its restart';
       }
       if (fresh.exitCode != 0) counts.failed++;
