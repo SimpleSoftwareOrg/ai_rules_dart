@@ -82,7 +82,6 @@ void main() {
     }
 
     ({AnalysisCache going, AnalysisCache staying}) newCaches({
-      required bool fine,
       DiskTier? disk,
       int sessionMinFiles = 1,
     }) {
@@ -91,7 +90,6 @@ void main() {
           maxBytes: 256 << 20,
           sessionMinFiles: sessionMinFiles,
           storeMinInputs: 0,
-          fineDependencies: fine,
           disk: disk,
         );
         addTearDown(cache.clear);
@@ -101,7 +99,7 @@ void main() {
       return (going: cache(disk), staying: cache(null));
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test(
         'finds what an edit reaches (fine-grained dependencies: $fine)',
         timeout: longTest,
@@ -150,7 +148,7 @@ void main() {
             })
             ..summaries.add(p.join(dep.path, 'dep.sum'));
           final ({AnalysisCache going, AnalysisCache staying}) caches =
-              newCaches(fine: fine);
+              newCaches();
           final RequestRun opened = await runLettingGo(t, caches);
           expect(opened.code, 0, reason: opened.printed);
           // While loading, at the end of that, and while checking.
@@ -219,7 +217,7 @@ void main() {
       );
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test(
         'finds what an edit means for a constant that names an import prefix '
         '(fine-grained dependencies: $fine)',
@@ -231,7 +229,7 @@ void main() {
                 key: value[0],
             });
           final ({AnalysisCache going, AnalysisCache staying}) caches =
-              newCaches(fine: fine);
+              newCaches();
           await runLettingGo(t, caches, exact: false);
           final printed = <String>{};
           // Answered once more without the store, it has no session after that.
@@ -274,8 +272,6 @@ void main() {
     for (final (bool fine, bool even) in const [
       (false, false),
       (false, true),
-      (true, false),
-      (true, true),
     ]) {
       test(
         'finds what a constant that is an error means elsewhere, where only '
@@ -304,7 +300,7 @@ void main() {
             maxBytes: 256 << 20,
           );
           final ({AnalysisCache going, AnalysisCache staying}) caches =
-              newCaches(fine: fine, disk: disk);
+              newCaches(disk: disk);
           Future<void> check(String step) async {
             printOnFailure(step);
             final RequestRun r = await runLettingGo(
@@ -319,7 +315,7 @@ void main() {
             }
             // Another worker finds the same with what this one stored.
             await disk.flush();
-            final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+            final AnalysisCache other = newCaches(disk: disk).going;
             expect((await run(t, cache: other)).printed, r.printed);
           }
 
@@ -341,7 +337,7 @@ void main() {
       );
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test(
         'finds the same where a default value that is an error is used, '
         'whatever was checked before (fine-grained dependencies: $fine)',
@@ -365,7 +361,7 @@ void main() {
             maxBytes: 256 << 20,
           );
           final ({AnalysisCache going, AnalysisCache staying}) caches =
-              newCaches(fine: fine, disk: disk);
+              newCaches(disk: disk);
           Future<void> check(String step) async {
             printOnFailure(step);
             final RequestRun r = await runLettingGo(
@@ -385,7 +381,7 @@ void main() {
               expect(of('a'), contains(contains('/m$i.dart')));
             }
             await disk.flush();
-            final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+            final AnalysisCache other = newCaches(disk: disk).going;
             expect((await run(t, cache: other)).printed, r.printed);
           }
 
@@ -396,14 +392,14 @@ void main() {
           }
           // Those that declare the default values are not checked again.
           await disk.flush();
-          final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+          final AnalysisCache other = newCaches(disk: disk).going;
           expect((await run(t, cache: other)).printed, (await run(t)).printed);
           await check('users edited');
         },
       );
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test(
         'finds the same where the check of a library has constants evaluated '
         'that use a default value that is an error, whatever was checked '
@@ -426,7 +422,7 @@ void main() {
             maxBytes: 256 << 20,
           );
           final ({AnalysisCache going, AnalysisCache staying}) caches =
-              newCaches(fine: fine, disk: disk);
+              newCaches(disk: disk);
           Future<void> check(String step) async {
             printOnFailure(step);
             final RequestRun r = await runLettingGo(
@@ -448,7 +444,7 @@ void main() {
               expect(found.first, contains(contains(finding)));
             }
             await disk.flush();
-            final AnalysisCache other = newCaches(fine: fine, disk: disk).going;
+            final AnalysisCache other = newCaches(disk: disk).going;
             expect((await run(t, cache: other)).printed, r.printed);
           }
 
@@ -499,7 +495,7 @@ void main() {
       timeout: longTest,
     );
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test(
         'finds the same without the generated files, with a part of the '
         'package in another target (fine-grained dependencies: $fine)',
@@ -537,7 +533,7 @@ const list = [shown];
               },
             });
           final ({AnalysisCache going, AnalysisCache staying}) caches =
-              newCaches(fine: fine);
+              newCaches();
           final printed = <String>{};
           Future<void> check(String step) async {
             printOnFailure(step);
@@ -613,7 +609,6 @@ const list = [shown];
             ..unusedOut = list;
           final ({AnalysisCache going, AnalysisCache staying}) caches =
               newCaches(
-                fine: false,
                 sessionMinFiles: 100,
                 disk: disk
                     ? _diskTier(
@@ -643,7 +638,7 @@ const list = [shown];
       );
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test('finds a type alias that refers to itself each time '
           '(fine-grained dependencies: $fine)', () async {
         final RequestTarget t = target('galias$fine')
@@ -673,7 +668,7 @@ const list = [shown];
         );
         for (final edited in ['', 'user.dart', 'function.dart', 'far1.dart']) {
           final ({AnalysisCache going, AnalysisCache staying}) caches =
-              newCaches(fine: fine, disk: disk);
+              newCaches(disk: disk);
           // A new worker, and then edits.
           for (final comment in ['', '// One.\n', '// Two.\n']) {
             for (final String name in t.files.keys.toList()) {
@@ -697,7 +692,6 @@ const list = [shown];
         final RequestTarget t = target('gdisk$fine')
           ..files.addAll(chain('w', 20));
         final ({AnalysisCache going, AnalysisCache staying}) caches = newCaches(
-          fine: fine,
           disk: _diskTier(
             p.join(tmp.path, 'gdisk_store$fine'),
             maxBytes: 64 << 20,
@@ -724,9 +718,8 @@ const list = [shown];
             'big.dart':
                 'enum Big { ${[for (var i = 0; i < 400; i++) 'v$i'].join(', ')} }\n',
           });
-        final ({AnalysisCache going, AnalysisCache staying}) caches = newCaches(
-          fine: fine,
-        );
+        final ({AnalysisCache going, AnalysisCache staying}) caches =
+            newCaches();
         bool lose() {
           caches.going.store.clear();
           return true;
@@ -846,7 +839,7 @@ const list = [shown];
       expect(r.printed, contains('u.dart'));
     });
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       for (final seed in [1, 2, 3]) {
         test(
           'finds what any edits reach (fine-grained dependencies: $fine, '
@@ -877,7 +870,6 @@ const list = [shown];
               ..digests.add(p.join(dep.path, 'dep.digest'));
             final ({AnalysisCache going, AnalysisCache staying}) caches =
                 newCaches(
-                  fine: fine,
                   disk: seed == 3
                       ? _diskTier(
                           p.join(tmp.path, 'grandom_disk$fine'),

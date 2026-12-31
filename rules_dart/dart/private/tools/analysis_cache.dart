@@ -21,12 +21,6 @@
 // API signature of every source linked from source and recorded its list
 // ([SummarizeMemo]); otherwise it links from source and records it.
 //
-// With fine-grained dependencies a summary session links again only the
-// cycles whose requirements an edit breaks and reads the others from the
-// store. It may then use only links it made itself, kept apart from every
-// other request's: the libraries those read stay recorded with the session,
-// and the list names no summary that holds one.
-//
 // A summarize request whose sources differ from an earlier request of the
 // same target only in text that leaves every API signature alone writes what
 // that request wrote ([SummaryRecords]): a summary is a function of the API
@@ -79,16 +73,8 @@ const int defaultMaxSummaryRecordsBytes = 128 * 1024 * 1024;
 /// the store, and fails the request when the two differ.
 const String verifyAnalysisCacheFlag = '--verify-analysis-cache';
 
-/// The startup flag that turns on the analyzer's fine-grained dependencies
-/// in the sessions of analyze and summarize requests: a library whose files
-/// did not change keeps its diagnostics, and a cycle its link, while the API
-/// it uses did not change, not only while its dependencies' API did not.
-///
-/// Experimental, for tests and measurements. It can help one package of 1,024
-/// files or more (see [analysisSessionMinFilesFlag]) with a large import
-/// cycle; a smaller one keeps no session and is checked as without the flag.
-/// An ambiguous name in a dependency can fail every lint that depends on it
-/// (#1738).
+/// The removed startup flag for the analyzer's fine-grained dependencies
+/// experiment; passing it now fails cleanly with a [FormatException].
 const String analysisFineDependenciesFlag =
     '--experimental-analysis-fine-dependencies';
 
@@ -154,10 +140,10 @@ const String _unlinkedFormat = 'rules_dart-unlinked-3';
 /// An LRU byte store bounded by the total length of its values, backed by a
 /// [DiskTier] when one is given.
 ///
-/// When [disk] is set, RAM keeps a split working set: hot fine-dependency
-/// digests and bundle manifests up to [defaultDiskHotRamBytes], and a small cold
-/// working set for `.unlinked2`/`.resolved`/`.linked` up to
-/// [defaultDiskColdRamBytes], while all puts spill to [disk].
+/// When [disk] is set, RAM keeps a split working set: hot `.digest` entries up
+/// to [defaultDiskHotRamBytes], and a small cold working set for
+/// `.unlinked2`/`.resolved`/`.linked` up to [defaultDiskColdRamBytes], while
+/// all puts spill to [disk].
 final class AnalysisByteCache {
   AnalysisByteCache({
     required this.maxBytes,
@@ -171,8 +157,7 @@ final class AnalysisByteCache {
            ? maxBytes
            : min(maxBytes, coldRamBytes ?? defaultDiskColdRamBytes);
 
-  /// Default in-memory cap for hot `.digest` and manifest keys when backed by
-  /// [DiskTier].
+  /// Default in-memory cap for hot `.digest` keys when backed by [DiskTier].
   static const int defaultDiskHotRamBytes = 64 * 1024 * 1024;
 
   /// Default in-memory working-set cap for cold entries (`.unlinked2`,
@@ -205,13 +190,7 @@ final class AnalysisByteCache {
   /// The number of stored entries in RAM.
   int get length => _entries.length + _coldEntries.length;
 
-  static bool _isHotKey(String key) =>
-      key.endsWith('.digest') ||
-      key.contains('.digest~') ||
-      key == bundleManifestsKey ||
-      key == bundleManifestChangesKey ||
-      key.endsWith('/$bundleManifestsKey') ||
-      key.endsWith('/$bundleManifestChangesKey');
+  static bool _isHotKey(String key) => key.endsWith('.digest');
 
   bool _usesColdTier(String key) => disk != null && !_isHotKey(key);
 
@@ -241,9 +220,6 @@ final class AnalysisByteCache {
     if (value != null) map[key] = value;
     return value;
   }
-
-  /// Stores [value] in memory only.
-  void keep(String key, Uint8List value) => _keep(key, value);
 
   void _keep(String key, Uint8List value) {
     if (_usesColdTier(key)) {
@@ -577,24 +553,11 @@ abstract interface class CycleLoading {
 
 /// One request's view of an [AnalysisByteCache]: its keys under its salt.
 final class SaltedByteStore implements ByteStore {
-  SaltedByteStore(
-    this._cache,
-    String salt, {
-    this.reads = CacheReads.all,
-    String? requirementsSalt,
-    this.requirementEntries,
-  }) : _salt = salt,
-       _prefix = '$salt/',
-       _requirementsPrefix = requirementsSalt == null
-           ? null
-           : '$requirementsSalt/';
+  SaltedByteStore(this._cache, String salt, {this.reads = CacheReads.all})
+    : _salt = salt,
+      _prefix = '$salt/';
 
   final AnalysisByteCache _cache;
-
-  /// Where the entries that carry requirements (see [checksRequirements])
-  /// are kept instead of in the shared cache, for a session that may use
-  /// only those it wrote itself.
-  final Map<String, Uint8List>? requirementEntries;
 
   /// The request's salt (see [requestSalt]).
   String get salt => _salt;
@@ -608,37 +571,6 @@ final class SaltedByteStore implements ByteStore {
     _prefix = '$salt/';
   }
 
-  /// The prefix of the keys whose entries carry the fine-grained
-  /// requirements the analyzer checks them against before use (see
-  /// [checksRequirements]), when it is not [_prefix].
-  final String? _requirementsPrefix;
-
-  /// Told of every entry that carries requirements [get] finds or [putGet]
-  /// stores.
-  void Function(String key, Uint8List bytes)? sawRequirements;
-
-  /// Whether the analyzer should be given the entry that [StoredEntry] `was`
-  /// is, which another replaced, instead of that one, `now`.
-  ///
-  /// The analyzer keys a linked cycle and a library's diagnostics by the
-  /// files they are of, not by what those use, so an edit elsewhere replaces
-  /// them. Once it is undone those it replaced hold again, and an entry the
-  /// analyzer is given it checks like any other.
-  ///
-  /// While this is set, the entries [putGet] replaces are kept in memory,
-  /// the last few of each key.
-  bool Function(
-    String key, {
-    required StoredEntry was,
-    required StoredEntry now,
-  })?
-  takesReplaced;
-
-  /// Gives what to store of a cycle the analyzer linked instead of `now`, when
-  /// that is not right: `was` is what it was given before, if anything.
-  Uint8List? Function({required Uint8List? was, required Uint8List now})?
-  correctsLinked;
-
   /// Given each parsed unit before it is stored, and may change its bytes; see
   /// `api_signatures.dart`.
   void Function(String key, Uint8List bytes)? completesUnlinked;
@@ -649,9 +581,6 @@ final class SaltedByteStore implements ByteStore {
   /// The cycles linked with this store that are not in the cache, as reading
   /// them back would lose something (see [CycleLoading.losesWhenStored]).
   final Map<String, Uint8List> _notStored = {};
-
-  /// The linked cycle [get] gave last.
-  (String, Uint8List)? _lastLinked;
 
   /// What [get] may return; may change during the request.
   CacheReads reads;
@@ -690,15 +619,10 @@ final class SaltedByteStore implements ByteStore {
 
   String _key(String key) {
     if (key.endsWith(_unlinkedSuffix)) return '$_unlinkedFormat/$key';
-    final String? requirements = _requirementsPrefix;
-    final String prefix = requirements != null && checksRequirements(key)
-        ? requirements
-        : _prefix;
-    if (library.isNotEmpty &&
-        (key.endsWith(_resolvedSuffix) || key.contains(_diagnosticsSuffix))) {
-      return '$prefix$key/$library';
+    if (library.isNotEmpty && key.endsWith(_resolvedSuffix)) {
+      return '$_prefix$key/$library';
     }
-    return '$prefix$key';
+    return '$_prefix$key';
   }
 
   @override
@@ -710,30 +634,15 @@ final class SaltedByteStore implements ByteStore {
     if (_notStored[key] case final Uint8List linked?) {
       if (loading?.hasElements() ?? true) return linked;
     }
-    _chooseEntry(key);
-    return getChosen(key);
-  }
-
-  /// The entry of [key] as [get] gives it, but never the one it replaced.
-  Uint8List? getChosen(String key) {
-    final Map<String, Uint8List>? own = requirementEntries;
-    final Uint8List? value = own != null && checksRequirements(key)
-        ? own[key]
-        : _cache.get(_key(key));
+    final Uint8List? value = _cache.get(_key(key));
     if (value == null) {
       misses++;
     } else {
       hits++;
       if (!key.endsWith(_unlinkedSuffix)) resultHits++;
-      if (checksRequirements(key)) sawRequirements?.call(key, value);
-      if (correctsLinked != null && key.endsWith('.linked')) {
-        _lastLinked = (key, value);
-      }
     }
     return value;
   }
-
-  int get _maxReplacedKept => _cache.disk != null ? 1 : _replacedKept;
 
   @override
   Uint8List putGet(String key, Uint8List given) {
@@ -743,122 +652,19 @@ final class SaltedByteStore implements ByteStore {
         when key.endsWith('.linked') && !linked.add(key)) {
       linkedAgain += given.length;
     }
-    var bytes = given;
-    if (correctsLinked case final correct? when key.endsWith('.linked')) {
-      final (String, Uint8List)? last = _lastLinked;
-      _lastLinked = null;
-      final Uint8List? was = last?.$1 == key ? last!.$2 : null;
-      bytes = correct(was: was, now: given) ?? given;
-    }
     if (key.endsWith('.linked')) {
       _notStored.remove(key);
-      if (loading?.losesWhenStored() ?? false) return _notStored[key] = bytes;
+      if (loading?.losesWhenStored() ?? false) return _notStored[key] = given;
     }
-    if (takesReplaced != null && _replaceable(key)) {
-      final StoredEntry? was = _kept(_key(key), _key('$key.digest'));
-      if (was != null) {
-        for (int back = _maxReplacedKept; back > 1; back--) {
-          final StoredEntry? older = _keptReplaced(key, back - 1);
-          if (older != null) _keepReplaced(key, back, older);
-        }
-        _keepReplaced(key, 1, was);
-      }
-    }
-    if (checksRequirements(key)) sawRequirements?.call(key, bytes);
-    final Map<String, Uint8List>? own = requirementEntries;
-    if (own != null && checksRequirements(key)) {
-      own[key] = bytes;
-    } else {
-      _cache.put(_key(key), bytes);
-    }
-    return bytes;
-  }
-
-  static bool _replaceable(String key) =>
-      key.endsWith('.linked') || key.endsWith(_diagnosticsSuffix);
-
-  StoredEntry? _kept(String entryKey, String digestKey) {
-    final Uint8List? entry = _cache.getKept(entryKey);
-    final Uint8List? digest = entry == null ? null : _cache.getKept(digestKey);
-    return digest == null ? null : (entry: entry!, digest: digest);
-  }
-
-  /// The entry of [key] that [back] others replaced since, the last one 1.
-  StoredEntry? _keptReplaced(String key, int back) =>
-      _kept('${_key(key)}~$back', '${_key('$key.digest')}~$back');
-
-  void _keepReplaced(String key, int back, StoredEntry was) => _cache
-    ..keep('${_key(key)}~$back', was.entry)
-    ..keep('${_key('$key.digest')}~$back', was.digest);
-
-  /// Exchanges the entry of [key] and one it replaced, when
-  /// [takesReplaced] says so.
-  void _chooseEntry(String key) {
-    final bool Function(
-      String, {
-      required StoredEntry was,
-      required StoredEntry now,
-    })?
-    takes = takesReplaced;
-    if (takes == null || !_replaceable(key)) return;
-    final String entryKey = _key(key);
-    final String digestKey = _key('$key.digest');
-    StoredEntry? now;
-    for (var back = 1; back <= _maxReplacedKept; back++) {
-      final StoredEntry? was = _keptReplaced(key, back);
-      if (was == null) return;
-      now ??= _kept(entryKey, digestKey);
-      if (now == null) return;
-      if (!takes(key, was: was, now: now)) continue;
-      _keepReplaced(key, back, now);
-      _cache
-        ..put(entryKey, was.entry)
-        ..put(digestKey, was.digest);
-      return;
-    }
+    _cache.put(_key(key), given);
+    return given;
   }
 
   @override
   void release(Iterable<String> keys) {}
 }
 
-/// What the analyzer stored under a key, and its digest.
-typedef StoredEntry = ({Uint8List entry, Uint8List digest});
-
-/// How many of the entries a key had are kept once replaced: an edit that
-/// breaks its users is often followed by others before it is undone.
-const int _replacedKept = 3;
-
 const String _resolvedSuffix = '.resolved';
-
-/// Ends the key of a library's diagnostics found with fine-grained
-/// dependencies, and is in that of their digest.
-const String _diagnosticsSuffix = '.resolved2';
-
-/// The key the bundle libraries' manifests are kept under, so that a new
-/// context gives the declarations that did not change their old IDs.
-const String bundleManifestsKey = 'rules_dart.bundle_manifests.2';
-
-/// The key of the manifests that replaced some of [bundleManifestsKey]'s
-/// since, after dependency summaries changed under a session.
-const String bundleManifestChangesKey = 'rules_dart.bundle_manifests.2.changes';
-
-/// Whether the analyzer with fine-grained dependencies uses the entry of
-/// [key] only once the requirements it carries are met by the manifests of
-/// the libraries it was resolved against (the bundle libraries' among
-/// them): a linked library cycle, a library's diagnostics, the digest of
-/// either, and [bundleManifestsKey] and [bundleManifestChangesKey], whose
-/// entries only give IDs back.
-///
-/// A file's resolved unit (`.resolved`), which such an analyzer still reads
-/// when a library's diagnostics do not meet their requirements, is keyed by
-/// API signatures that do not cover summaries, so it is not one.
-bool checksRequirements(String key) =>
-    key.endsWith('.linked') ||
-    key.endsWith('.resolved2') ||
-    key.endsWith('.digest') ||
-    key == bundleManifestsKey ||
-    key == bundleManifestChangesKey;
 
 /// The salt of the diagnostics of a library of [files], each a path and a
 /// content hash: empty for a library of one file. Those it includes with a
@@ -966,12 +772,9 @@ final class AnalysisSessions {
 
   /// The directory a session of request project [project] lays it out in.
   ///
-  /// The same for the next worker: the analyzer's keys for fine-grained
-  /// dependencies name file paths, so a project laid out at a new path
-  /// would find none of an earlier worker's entries. A project takes the
-  /// first slot of its own whose lock file this worker can lock; the lock
-  /// goes with the process, so two live workers never share one, and a
-  /// dead worker's slot is taken again, not left behind.
+  /// A project takes the first slot of its own whose lock file this worker can
+  /// lock; the lock goes with the process, so two live workers never share
+  /// one, and a dead worker's slot is taken again, not left behind.
   String projectDir(String project) {
     if (!_cleaned) {
       _cleaned = true;
@@ -1756,7 +1559,6 @@ final class AnalysisCache {
   AnalysisCache({
     required int maxBytes,
     this.verify = false,
-    this.fineDependencies = false,
     int sessionFiles = defaultAnalysisSessionFiles,
     int sessionMinFiles = defaultAnalysisSessionMinFiles,
     this.storeMinInputs = defaultAnalysisStoreMinInputs,
@@ -1801,10 +1603,6 @@ final class AnalysisCache {
 
   /// Whether every cached request is checked against an uncached run.
   final bool verify;
-
-  /// Whether sessions track fine-grained dependencies (see
-  /// [analysisFineDependenciesFlag]).
-  final bool fineDependencies;
 
   /// The fewest non-summary inputs for which a request uses the store; `0`
   /// disables gating.
@@ -1988,13 +1786,15 @@ AnalysisCache? takeAnalysisCacheFlags(
   int dirMb = defaultAnalysisCacheDirMb;
   String? dir;
   var verify = false;
-  var fineDependencies = false;
   final rest = <String>[];
   for (final arg in args) {
     if (arg == verifyAnalysisCacheFlag) {
       verify = true;
     } else if (arg == analysisFineDependenciesFlag) {
-      fineDependencies = true;
+      throw const FormatException(
+        '$analysisFineDependenciesFlag was removed (the fine-grained '
+        'dependencies experiment is gone; remove it from --worker_extra_flag).',
+      );
     } else if (arg == ignoredFineDependenciesFlag) {
       continue;
     } else if (arg.startsWith('$analysisCacheMbFlag=')) {
@@ -2065,7 +1865,6 @@ AnalysisCache? takeAnalysisCacheFlags(
   return AnalysisCache(
     maxBytes: mb * 1024 * 1024,
     verify: verify,
-    fineDependencies: fineDependencies,
     sessionFiles: sessionFiles,
     sessionMinFiles: sessionMinFiles,
     storeMinInputs: storeMinInputs,

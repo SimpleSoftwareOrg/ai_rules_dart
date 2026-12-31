@@ -1,43 +1,15 @@
 // The `analyzer_summary` worker's analyze sessions (`analysis_cache.dart`): a
 // request a session answers prints, exits and writes exactly what one without
 // it does, and a change the session cannot follow opens a new one.
-//
-// It sets a hook of the analyzer meant for tests, which the analyzer knows by
-// their directory.
-// ignore_for_file: invalid_use_of_visible_for_testing_member
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:analyzer/dart/analysis/results.dart'
-    show LibraryElementResult, SomeLibraryElementResult;
-import 'package:analyzer/dart/ast/ast.dart' show ConstructorInitializer;
-import 'package:analyzer/dart/element/element.dart'
-    show ElementAnnotation, Metadata;
 import 'package:analyzer/file_system/file_system.dart' as fs;
 import 'package:analyzer/file_system/physical_file_system.dart';
-import 'package:analyzer/src/binary/binary_reader.dart' show BinaryReader;
-import 'package:analyzer/src/binary/binary_writer.dart' show BinaryWriter;
-import 'package:analyzer/src/dart/analysis/analysis_context_collection.dart'
-    show AnalysisContextCollectionImpl;
-import 'package:analyzer/src/dart/analysis/driver.dart'
-    show AnalysisDriver, testFineAfterLibraryAnalyzerHook;
-import 'package:analyzer/src/dart/element/element.dart'
-    show
-        ConstructorFragmentImpl,
-        FragmentImpl,
-        LibraryElementImpl,
-        LibraryExportImpl,
-        LibraryFragmentImpl,
-        LibraryImportImpl,
-        PartIncludeImpl,
-        TypeAliasFragmentImpl,
-        VariableFragmentImpl;
-import 'package:analyzer/src/fine/library_manifest.dart' show LibraryManifest;
-import 'package:analyzer/src/fine/manifest_id.dart'
-    show ManifestIdTableBuilder, ManifestItemId;
+import 'package:analyzer/src/dart/analysis/driver.dart' show AnalysisDriver;
 import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:path/path.dart' as p;
 import 'package:rules_dart_worker/worker_protocol.dart';
@@ -48,20 +20,11 @@ import 'analysis_cache.dart';
 import 'analysis_session_test_support.dart';
 import 'analyzer_summary.dart';
 import 'api_edit_variants.dart';
-import 'bundle_manifests.dart';
 import 'lib/worker_timing.dart';
 import 'summary_offsets.dart';
 
 /// The texts of a dependency's libraries and of a target's files.
 typedef _Sources = ({Map<String, String> libraries, Map<String, String> files});
-
-/// A request after edits of some libraries of its dependency and [files].
-typedef _Ask = Future<RequestRun> Function({
-  String? libP,
-  String? libQ,
-  String? libX,
-  Map<String, String> files,
-});
 
 /// Where a constant may stand, for [_randomConstant] in place of each `#`.
 const _constantPlaces = [
@@ -276,225 +239,33 @@ void main() {
       'on', () async {
     giveSummaryOffsets = false;
     addTearDown(() => giveSummaryOffsets = true);
-    for (final fine in [false, true]) {
-      for (final throwing in [
-        // As it analyzes the library, and as it links it.
-        'int f(ArgumentError e) => e.name == null ? 0 : e.name.length;',
-        'final f = (ArgumentError e) => e.name == null ? 0 : e.name.length;',
-      ]) {
-        final cache = AnalysisCache(
-          maxBytes: 256 << 20,
-          sessionMinFiles: 1,
-          storeMinInputs: 0,
-          fineDependencies: fine,
-        );
-        addTearDown(cache.clear);
-        final RequestTarget t = target('throws')..files.addAll(chain('h', 5));
-        expect((await runBoth(t, cache)).code, 0);
-
-        final String clean = t.files['f2.dart']!;
-        t.files['f2.dart'] = '$clean\n$throwing\n';
-        final RequestRun broken = await run(t, cache: cache);
-        expect(broken.code, isNot(0));
-        expect(broken.printed, contains('the analyzer failed on '));
-        expect(broken.timing, contains('reopen=stale'));
-
-        t.files['f2.dart'] = clean;
-        expect((await runBoth(t, cache)).code, 0);
-      }
-    }
-  });
-
-  test('with fine-grained dependencies, a session answers API edits as an '
-      'uncached run does', () async {
-    final cache = AnalysisCache(
-      maxBytes: 256 << 20,
-      sessionMinFiles: 1,
-      storeMinInputs: 0,
-      fineDependencies: true,
-    );
-    addTearDown(cache.clear);
-    final RequestTarget t = target('fine')
-      ..files.addAll(chain('d', 6))
-      ..files['f6.dart'] =
-          "import 'f0.dart';\nimport 'f1.dart';\n"
-          'int dF6() => dF1() + dF0();\n';
-    expect((await runBoth(t, cache)).code, 0);
-    final String first = t.files['f0.dart']!;
-
-    // An added declaration no other library uses.
-    t.files['f0.dart'] = '$first\nint unused() => 1;\n';
-    final RequestRun added = await runBoth(t, cache);
-    expect(added.code, 0, reason: added.printed);
-    expect(added.timing, contains('session=hit'));
-
-    // A changed return type the others use.
-    t.files['f0.dart'] = first.replaceFirst(
-      'int dF0()',
-      "String dF0() => '1';\nint dG0()",
-    );
-    final RequestRun retyped = await runBoth(t, cache);
-    expect(retyped.code, isNot(0));
-    expect(retyped.printed, contains('f1.dart'));
-
-    // A renamed declaration the others use.
-    t.files['f0.dart'] = first.replaceFirst('dF0()', 'dH0()');
-    final RequestRun renamed = await runBoth(t, cache);
-    expect(renamed.code, isNot(0));
-    expect(renamed.printed, contains('f6.dart'));
-
-    // An added declaration that makes another library's import ambiguous.
-    t.files['f0.dart'] = '$first\nint dF1() => 0;\n';
-    final RequestRun ambiguous = await runBoth(t, cache);
-    expect(ambiguous.code, isNot(0));
-    expect(ambiguous.printed, contains('ambiguous_import'));
-
-    t.files['f0.dart'] = first;
-    final RequestRun back = await runBoth(t, cache);
-    expect(back.code, 0, reason: back.printed);
-    expect(back.timing, contains('session=hit'));
-  });
-
-  test("with fine-grained dependencies, a session answers a dependency's "
-      'API edits as an uncached run does, and keeps what they did not '
-      'reach', () async {
-    final cache = AnalysisCache(
-      maxBytes: 256 << 20,
-      sessionMinFiles: 1,
-      storeMinInputs: 0,
-      fineDependencies: true,
-    );
-    addTearDown(cache.clear);
-    final dep = Directory(p.join(tmp.path, 'fdep'))
-      ..createSync(recursive: true);
-    const first =
-        'int answer() => 42;\n'
-        'class Box {\n  int get v => 1;\n}\n';
-    await summarizeDep(dep, first);
-    final RequestTarget t = target('fuser')
-      ..files.addAll(chain('n', 12))
-      ..files['u0.dart'] =
-          "import 'package:dep/d.dart';\nint uAnswer() => answer();\n"
-      ..files['u1.dart'] =
-          "import 'package:dep/d.dart';\nint uBox() => Box().v;\n"
-      ..files['own.dart'] = 'int other() => 0;\n'
-      ..files['u2.dart'] =
-          "import 'package:dep/d.dart';\nimport 'own.dart';\n"
-          'int uOther() => other() + answer();\n'
-      ..summaries.add(p.join(dep.path, 'dep.sum'));
-    expect((await runBoth(t, cache)).code, 0);
-
-    // An added declaration no library uses: no library is linked or
-    // analyzed again, those that import the dependency included.
-    await summarizeDep(dep, '${first}int unused() => 1;\n');
-    final RequestRun added = await runBoth(t, cache);
-    expect(added.code, 0, reason: added.printed);
-    expect(added.timing, contains('session=swapped'));
-    expect(timingCount(added.timing, 'misses'), 0, reason: added.timing);
-
-    // A changed return type a library uses.
-    await summarizeDep(
-      dep,
-      first.replaceFirst('int answer() => 42', "String answer() => '42'"),
-    );
-    final RequestRun retyped = await runBoth(t, cache);
-    expect(retyped.code, isNot(0));
-    expect(retyped.printed, contains('u0.dart'));
-
-    // A renamed member a library uses.
-    await summarizeDep(dep, first.replaceFirst('get v', 'get w'));
-    final RequestRun renamed = await runBoth(t, cache);
-    expect(renamed.code, isNot(0));
-    expect(renamed.printed, contains('u1.dart'));
-
-    // An added declaration that makes a library's imports ambiguous.
-    await summarizeDep(dep, '${first}int other() => 1;\n');
-    final RequestRun ambiguous = await runBoth(t, cache);
-    expect(ambiguous.code, isNot(0));
-    expect(ambiguous.printed, contains('ambiguous_import'));
-
-    await summarizeDep(dep, first);
-    final RequestRun back = await runBoth(t, cache);
-    expect(back.code, 0, reason: back.printed);
-  });
-
-  for (final seed in [1, 2, 3]) {
-    test('after a dependency edit, the manifests built again and those kept '
-        'are the ones building all gives (seed $seed)', () async {
+    for (final throwing in [
+      // As it analyzes the library, and as it links it.
+      'int f(ArgumentError e) => e.name == null ? 0 : e.name.length;',
+      'final f = (ArgumentError e) => e.name == null ? 0 : e.name.length;',
+    ]) {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
         storeMinInputs: 0,
-        fineDependencies: true,
       );
       addTearDown(cache.clear);
-      final dep = Directory(p.join(tmp.path, 'mdep$seed'))
-        ..createSync(recursive: true);
-      final Map<String, String> now = {
-        for (final MapEntry(:key, :value) in apiEditVariants.entries)
-          key: value[0],
-        // Libraries no edit reaches, so that few of all are.
-        for (var i = 0; i < 24; i++) 'z$i.dart': 'class Z$i {}\n',
-      };
-      await summarizeLibraries(dep, now);
-      final RequestTarget t = target('muser$seed')
-        ..files['u.dart'] = _variantsUser
-        ..summaries.add(p.join(dep.path, 'dep.sum'))
-        ..digests.add(p.join(dep.path, 'dep.digest'));
+      final RequestTarget t = target('throws')..files.addAll(chain('h', 5));
+      expect((await runBoth(t, cache)).code, 0);
 
-      Map<Uri, Uint8List>? before;
-      var digestBefore = '';
-      var partial = 0;
-      var full = 0;
-      beforeSwapCheckForTesting = (AnalysisDriver driver) {
-        final BundleManifests? manifests = bundleManifestsOf[driver];
-        if (manifests == null) return;
-        final Map<Uri, Uint8List> after = manifests.bytesForTesting;
-        final String digest = File(t.digests.single).readAsStringSync();
-        if (before case final Map<Uri, Uint8List> from?) {
-          if (digest == digestBefore) {
-            expect(after, from);
-            return;
-          }
-          final int built = manifests.lastBuilt;
-          built < apiEditVariants.length + 24 ? partial++ : full++;
-          _expectSameManifests(
-            from,
-            after,
-            manifests.buildAllForTesting(
-              driver.libraryContext.elementFactory,
-              from,
-            ),
-          );
-        }
-        before = after;
-        digestBefore = digest;
-      };
-      addTearDown(() => beforeSwapCheckForTesting = null);
-      await runBoth(t, cache);
+      final String clean = t.files['f2.dart']!;
+      t.files['f2.dart'] = '$clean\n$throwing\n';
+      final RequestRun broken = await run(t, cache: cache);
+      expect(broken.code, isNot(0));
+      expect(broken.printed, contains('the analyzer failed on '));
+      expect(broken.timing, contains('reopen=stale'));
 
-      final random = Random(seed);
-      final List<String> names = apiEditVariants.keys.toList();
-      for (var step = 0; step < 30; step++) {
-        final edits = <String>[];
-        // While it declares a name twice, all are built.
-        now['clash.dart'] = apiEditVariants['clash.dart']!.first;
-        for (var n = random.nextInt(4) == 0 ? 2 : 1; n > 0; n--) {
-          final String name = names[random.nextInt(names.length)];
-          final List<String> variants = apiEditVariants[name]!;
-          now[name] = variants[random.nextInt(variants.length)];
-          edits.add('$name: ${now[name]}');
-        }
-        await summarizeLibraries(dep, now);
-        printOnFailure('step $step\n${edits.join('\n')}');
-        await runBoth(t, cache);
-      }
-      expect(partial, greaterThan(5));
-      expect(full, greaterThan(0));
-    });
-  }
+      t.files['f2.dart'] = clean;
+      expect((await runBoth(t, cache)).code, 0);
+    }
+  });
 
-  for (final fine in [false, true]) {
+  for (final fine in [false]) {
     for (final seed in [1, 2]) {
       test('after edits of a dependency and of the sources, a session finds '
           'what an uncached run does (fine-grained dependencies: $fine, '
@@ -503,7 +274,6 @@ void main() {
           maxBytes: 256 << 20,
           sessionMinFiles: 1,
           storeMinInputs: 0,
-          fineDependencies: fine,
         );
         addTearDown(cache.clear);
         final dep = Directory(p.join(tmp.path, 'sdep$fine$seed'))
@@ -576,14 +346,13 @@ void main() {
     }
   }
 
-  for (final fine in [false, true]) {
+  for (final fine in [false]) {
     test("the class hierarchy kept by library answers as the analyzer's "
         '(fine-grained dependencies: $fine)', () async {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
         storeMinInputs: 0,
-        fineDependencies: fine,
       );
       addTearDown(cache.clear);
       addTearDown(() => classHierarchyByLibrary = true);
@@ -701,154 +470,13 @@ void main() {
     expect(unused.timing, contains('session=hit'));
   });
 
-  /// Runs a target of [files] in a session with fine-grained dependencies,
-  /// after the edits each call gives: of them, or of package `dep`'s `p.dart`
-  /// and `q.dart`, each a class with a method `m`, and `x.dart`, whose getter
-  /// `o` gives one of the two.
-  _Ask indirect(String name, Map<String, String> files) {
-    final cache = AnalysisCache(
-      maxBytes: 256 << 20,
-      sessionMinFiles: 1,
-      storeMinInputs: 0,
-      fineDependencies: true,
-    );
-    addTearDown(cache.clear);
-    final dep = Directory(p.join(tmp.path, '${name}dep'))
-      ..createSync(recursive: true);
-    final Map<String, String> libraries = {
-      'p.dart': 'class P {\n  int m() => 1;\n}\n',
-      'q.dart': 'class Q {\n  int m() => 1;\n}\n',
-      'x.dart': _getterOf('P'),
-    };
-    final RequestTarget t = target(name)
-      ..files.addAll(files)
-      ..summaries.add(p.join(dep.path, 'dep.sum'))
-      ..digests.add(p.join(dep.path, 'dep.digest'));
-    return ({libP, libQ, libX, files = const {}}) async {
-      libraries.addAll({'p.dart': ?libP, 'q.dart': ?libQ, 'x.dart': ?libX});
-      t.files.addAll(files);
-      await summarizeLibraries(dep, libraries);
-      return await runBoth(t, cache);
-    };
-  }
-
-  test('after an edit that broke its users is undone, the next one asks for '
-      'none of them', () async {
-    const hub = 'int h() => 1;\n';
-    final _Ask ask = indirect('undone', {
-      'h.dart': hub,
-      for (var i = 0; i < 4; i++)
-        'u$i.dart':
-            "import 'h.dart';\nimport 'package:dep/x.dart';\n"
-            'int u$i() => h() + o.m();\n',
-    });
-    expect((await ask()).code, 0);
-    expect((await ask(files: {'h.dart': "String h() => '';\n"})).code, 1);
-    expect((await ask(files: {'h.dart': hub})).code, 0);
-    RequestRun asked = await ask(files: {'h.dart': '${hub}int more() => 1;\n'});
-    expect(timingCount(asked.timing, 'affected'), 1);
-
-    // Also when another library they use changed before it was undone.
-    const more = '${hub}int more() => 1;\n';
-    expect((await ask(files: {'h.dart': 'bool h() => true;\n'})).code, 1);
-    expect((await ask(files: {'h.dart': 'num? h() => 1;\n'})).code, 1);
-    await ask(libP: 'class P {\n  int m() => 1;\n}\nint unused() => 1;\n');
-    final RequestRun undone = await ask(files: {'h.dart': more});
-    expect(undone.code, 0);
-    expect(timingCount(undone.timing, 'misses'), 0);
-    asked = await ask(files: {'h.dart': '${hub}int other() => 1;\n'});
-    expect(timingCount(asked.timing, 'affected'), 1);
-  });
-
-  test('a session answers when a library becomes a part of one that does not '
-      'include it, and one again', () async {
-    const library = 'int part() => 1;\n';
-    const part = "part of 'own.dart';\nint part() => 1;\n";
-    final _Ask ask = indirect('lonely', {
-      'own.dart': 'int own() => 1;\n',
-      'part.dart': library,
-    });
-    expect((await ask()).code, 0);
-    for (var i = 0; i < 2; i++) {
-      await ask(files: {'part.dart': part});
-      expect((await ask(files: {'part.dart': library})).code, 0);
-    }
-  });
-
-  test('a session asks again for findings made from what requirements do '
-      'not say', () async {
-    final _Ask ask = indirect('opaque', {
-      'u.dart': "import 'package:dep/x.dart';\nint u() => o.m();\n",
-    });
-    expect((await ask()).code, 0);
-    const unused = 'class P {\n  int m() => 1;\n}\nint unused() => 1;\n';
-    // What it uses is the same, so it is not asked.
-    expect(timingCount((await ask(libP: unused)).timing, 'affected'), 0);
-
-    // As a lint would that reads the fragments of a declaration.
-    testFineAfterLibraryAnalyzerHook = (units) {
-      for (final unit in units) {
-        for (final LibraryImportImpl import
-            in unit.declaredFragment!.libraryImports) {
-          import.importedLibrary!.getGetter('o')?.firstFragment;
-        }
-      }
-    };
-    addTearDown(() => testFineAfterLibraryAnalyzerHook = null);
-    const user = "import 'package:dep/x.dart';\nint u() => o.m() + 1;\n";
-    await ask(files: {'u.dart': user});
-    final RequestRun asked = await ask(libP: 'class P {\n  int m() => 1;\n}\n');
-    expect(timingCount(asked.timing, 'affected'), 1);
-  });
-
-  test('a session asks again for findings the analyzer gave back from an '
-      'earlier state of the dependency', () async {
-    final _Ask ask = indirect('again', {
-      'u.dart': "import 'package:dep/x.dart';\nint u() => o.m();\n",
-    });
-    expect((await ask()).code, 0);
-    expect((await ask(libX: _getterOf('Q'))).code, 0);
-    // The findings of the first request, by their old key, while the
-    // requirements stored last are those of the second.
-    expect((await ask(libX: _getterOf('P'))).code, 0);
-    final RequestRun broken = await ask(
-      libP: 'class P {\n  num m() => 1;\n}\n',
-    );
-    expect(broken.printed, contains('return_of_invalid_type'));
-  });
-
-  test('a session links again a cycle that an edit made what it was before a '
-      "dependency's", () async {
-    const alone = 'int a() => 1;\n';
-    final _Ask ask = indirect('ring', {
-      'a.dart': alone,
-      'b.dart':
-          // Without using it, or b.dart would be asked after a.dart's edits.
-          "import 'package:dep/x.dart';\n"
-          '// ignore: unused_import\n'
-          "import 'a.dart' as a;\n"
-          'final v = o.m();\nint b() => 1;\n',
-      'u.dart': "import 'b.dart';\nint u() => v;\n",
-    });
-    expect((await ask()).code, 0);
-    const ring = "import 'b.dart';\nint a() => 1;\nint c() => b();\n";
-    expect((await ask(files: {'a.dart': ring})).code, 0);
-    expect((await ask(libX: _getterOf('Q'))).code, 0);
-    expect((await ask(files: {'a.dart': alone})).code, 0);
-    final RequestRun broken = await ask(
-      libQ: 'class Q {\n  num m() => 1;\n}\n',
-    );
-    expect(broken.printed, contains('return_of_invalid_type'));
-  });
-
-  for (final fine in [false, true]) {
+  for (final fine in [false]) {
     test('a part is asked again when an edit reaches its library '
         '(fine-grained dependencies: $fine)', () async {
       final cache = AnalysisCache(
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
         storeMinInputs: 0,
-        fineDependencies: fine,
       );
       addTearDown(cache.clear);
       final RequestTarget t = target('reached$fine')
@@ -865,7 +493,7 @@ void main() {
     });
   }
 
-  for (final fine in [false, true]) {
+  for (final fine in [false]) {
     test('a library that includes a file that is no part of it is asked again '
         'when that file changes what it is (fine-grained dependencies: '
         '$fine)', () async {
@@ -873,7 +501,6 @@ void main() {
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
         storeMinInputs: 0,
-        fineDependencies: fine,
       );
       addTearDown(cache.clear);
       const other = "part of 'own.dart';\n\nint f() => 1;\n";
@@ -1372,14 +999,13 @@ void main() {
     }
   }, timeout: longTest);
 
-  for (final fine in [false, true]) {
+  for (final fine in [false]) {
     test('sees an edited constant of any form of class, fine: $fine', () async {
       for (final (int i, ConstantShape shape) in constantShapes.indexed) {
         final cache = AnalysisCache(
           maxBytes: 256 << 20,
           sessionMinFiles: 1,
           storeMinInputs: 0,
-          fineDependencies: fine,
         );
         final RequestTarget t = target('constant_${fine}_$i')
           ..files.addAll(constantUsers(shape));
@@ -1520,24 +1146,22 @@ void main() {
             .storeMinInputs,
         0,
       );
-      expect(takeAnalysisCacheFlags([])!.fineDependencies, isFalse);
       expect(
-        takeAnalysisCacheFlags(['--experimental-analysis-fine-dependencies'])!
-            .fineDependencies,
-        isTrue,
+        () => takeAnalysisCacheFlags([
+          '--experimental-analysis-fine-dependencies',
+        ]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('was removed'),
+          ),
+        ),
       );
-      // Fine-grained dependencies keep the disk tier too.
       final String dir = Directory.systemTemp.createTempSync('fine').path;
       addTearDown(() => Directory(dir).deleteSync(recursive: true));
       expect(
         takeAnalysisCacheFlags(['--analysis-cache-dir=$dir'])!.store.disk,
-        isNotNull,
-      );
-      expect(
-        takeAnalysisCacheFlags([
-          '--analysis-cache-dir=$dir',
-          '--experimental-analysis-fine-dependencies',
-        ])!.store.disk,
         isNotNull,
       );
       expect(
@@ -2066,40 +1690,6 @@ void main() {
       await _stopLockHolder(worker1);
     });
 
-    test('BundleManifests attaches dart:* handles without retaining duplicate SDK bytes', () async {
-      final String depDir = p.join(tmp.path, 'sdk_dedup_dep');
-      final String sumPath = p.join(depDir, 'dep.sum');
-      await summarizeLibraries(Directory(depDir), {
-        'lib.dart': 'int value() => 1;\n',
-      });
-      final RequestTarget userTarget = target('sdk_dedup_user')
-        ..files['u.dart'] =
-            "import 'package:dep/lib.dart';\nint f() => value();\n"
-        ..summaries.add(sumPath);
-      final cache = AnalysisCache(
-        maxBytes: 64 << 20,
-        sessionMinFiles: 1,
-        storeMinInputs: 0,
-        fineDependencies: true,
-      );
-      addTearDown(cache.clear);
-      BundleManifests? captured;
-      beforeSwapCheckForTesting = (AnalysisDriver driver) {
-        captured = bundleManifestsOf[driver];
-      };
-      addTearDown(() => beforeSwapCheckForTesting = null);
-      await runBoth(userTarget, cache);
-      userTarget.files['u.dart'] =
-          "import 'package:dep/lib.dart';\nint f() => value() + 1;\n";
-      await runBoth(userTarget, cache);
-      expect(captured, isNotNull);
-      expect(captured!.handles.keys.any((Uri u) => u.isScheme('dart')), isTrue);
-      expect(
-        captured!.bytesForTesting.keys.any((Uri u) => u.isScheme('dart')),
-        isFalse,
-      );
-    });
-
     test('runPersistentWorker evicts over --analysis-max-rss-mb and cancels idle timer on exit', () async {
       final Directory sessionTmp = tmp.createTempSync('rss_worker');
       final String analyzeRoot = p.join(sessionTmp.path, 'rules_dart_analyze');
@@ -2470,33 +2060,18 @@ void main() {
       });
     }
 
-    test(
-      'a worker reads no entry of the store that was found with it',
-      () async {
-        final RequestTarget t = target('ignored_store')
-          ..files.addAll({...constant(valid: true), ...users('r.dart')});
-        Future<int> putsAfter(List<String> flags) async {
-          final String dir = p.join(tmp.path, 'store_${flags.length}');
-          final AnalysisCache before = start(dir, flags);
-          await runBoth(t, before);
-          await stop(before);
-          final AnalysisCache cache = start(dir, [old]);
-          final RequestRun answer = await runBoth(t, cache);
-          await stop(cache);
-          return timingCount(answer.timing, 'puts');
-        }
-
-        expect(
-          await putsAfter([]),
-          0,
-          reason: 'one without the flag wrote them',
-        );
-        expect(
-          await putsAfter(['--experimental-analysis-fine-dependencies']),
-          greaterThan(0),
-        );
-      },
-    );
+    test('a worker reuses entries of the store written without it', () async {
+      final RequestTarget t = target('ignored_store')
+        ..files.addAll({...constant(valid: true), ...users('r.dart')});
+      final String dir = p.join(tmp.path, 'store_without_flag');
+      final AnalysisCache before = start(dir, []);
+      await runBoth(t, before);
+      await stop(before);
+      final AnalysisCache cache = start(dir, [old]);
+      final RequestRun answer = await runBoth(t, cache);
+      await stop(cache);
+      expect(timingCount(answer.timing, 'puts'), 0);
+    });
 
     test('a worker accepts it and says so once, in its log', () async {
       final ({List<String> args, Map<String, Uint8List> digests}) r = (target(
@@ -2530,1019 +2105,36 @@ void main() {
     });
   });
 
-  group('fine-grained dependencies, changes several libraries away', () {
-    const steps = [
-      'first',
-      'edit',
-      'again',
-      'new worker',
-      'undone',
-      'edit2',
-      'undone, new worker',
-      'edit3',
-    ];
-    const useDep =
-        "import 'package:dep/d.dart';\n"
-        'Future<void> f() async {\n'
-        '  int x = await a();\n'
-        '  g(x);\n'
-        '}\n'
-        'void g(Object x) {}\n';
-    String fut(String type) => 'abstract class C implements Future<$type> {}\n';
-
-    Future<void> runSteps(
-      String id,
-      Future<RequestTarget> Function(String step) prepare,
-    ) async {
-      final String diskDir = p.join(tmp.path, 'chain_$id');
-      AnalysisCache make() => AnalysisCache(
-        maxBytes: 256 << 20,
-        sessionMinFiles: 1,
-        storeMinInputs: 0,
-        fineDependencies: true,
-        disk: DiskTier(diskDir, maxBytes: 64 << 20),
-      );
-      slotInstanceForTesting = 0;
-      AnalysisCache cache = make();
-      Map<String, String>? dirs;
-      try {
-        for (final step in steps) {
-          if (step.endsWith('new worker')) {
-            await cache.store.disk?.flush();
-            dirs = cache.sessions!.dirsForTesting;
-            await cache.clear();
-            cache = make();
-          }
-          final RequestTarget t = await prepare(step);
-          printOnFailure('step $step');
-          await runBoth(t, cache);
-          // Elsewhere it would find nothing, and be right without a check.
-          if (dirs != null) expect(cache.sessions!.dirsForTesting, dirs);
-        }
-      } finally {
-        slotInstanceForTesting = null;
-        await cache.store.disk?.flush();
-        await cache.clear();
-      }
-    }
-
-    test('a new worker finds all that an earlier one stored', () async {
-      final RequestTarget t = target('chain_found')
-        ..files.addAll(chain('d', 10));
-      AnalysisCache make() => AnalysisCache(
-        maxBytes: 256 << 20,
-        sessionMinFiles: 1,
-        storeMinInputs: 0,
-        fineDependencies: true,
-        disk: DiskTier(p.join(tmp.path, 'chain_found'), maxBytes: 64 << 20),
-      );
-      slotInstanceForTesting = 0;
-      addTearDown(() => slotInstanceForTesting = null);
-      final AnalysisCache first = make();
-      final RequestRun was = await run(t, cache: first);
-      await first.store.disk!.flush();
-      await first.clear();
-      final AnalysisCache second = make();
-      final RequestRun now = await run(t, cache: second);
-      await second.clear();
-      expect(now.printed, was.printed);
-      expect(now.timing, contains(' misses=1 '));
-    });
-
-    Future<void> checkDep(
-      String id, {
-      required Map<String, String> before,
-      required Map<String, String> change,
-      required Map<String, String> users,
-    }) async {
-      final dep = Directory(p.join(tmp.path, 'chain_dep_$id'))
-        ..createSync(recursive: true);
-      final RequestTarget t = target('chain_u_$id')
-        ..files.addAll(severalUsers(users))
-        ..summaries.add(p.join(dep.path, 'dep.sum'))
-        ..digests.add(p.join(dep.path, 'dep.digest'));
-      await runSteps(id, (step) async {
-        final bool edited = step != 'first' && !step.startsWith('undone');
-        await summarizeLibraries(dep, {...before, if (edited) ...change});
-        return t;
-      });
-    }
-
-    Future<void> checkOwn(
-      String id, {
-      required Map<String, String> before,
-      required Map<String, String> change,
-    }) async {
-      final RequestTarget t = target('chain_o_$id');
-      await runSteps(id, (step) async {
-        final bool edited = step != 'first' && !step.startsWith('undone');
-        t.files.addAll({...before, if (edited) ...change});
-        return t;
-      });
-    }
-
-    test('follows a supertype change in a dependency summary in both file '
-        'orders', () async {
-      await checkDep(
-        'asc',
-        before: {
-          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
-          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
-          'f.dart': fut('int'),
-        },
-        change: {'f.dart': fut('String')},
-        users: {'m.dart': useDep},
-      );
-      await checkDep(
-        'desc',
-        before: {
-          'z.dart': "import 'y.dart';\nB a() => throw 1;\n",
-          'y.dart': "import 'x.dart';\nabstract class B implements C {}\n",
-          'x.dart': fut('int'),
-        },
-        change: {'x.dart': fut('String')},
-        users: {'m.dart': useDep.replaceAll('d.dart', 'z.dart')},
-      );
-    }, timeout: longTest);
-
-    // Each has the texts of k.dart and b.dart before and after.
-    const kIsI = "import 'i.dart';\nclass K implements I {}\n";
-    const kAlone = 'class K {}\n';
-    const field =
-        "import 'i.dart';\nimport 'k.dart';\nclass Base {\n"
-        '  final Object i = const <K>[] as List<I>;\n  const Base();\n}\n';
-    // Neither is a list of I, which the first of them reports.
-    String twoFields(List<String> fields) =>
-        "import 'i.dart';\nimport 'k.dart';\nclass Base {\n"
-        '${fields.join()}  const Base();\n}\n';
-    const cast = '  final Object a = const <K>[] as List<I>;\n';
-    const typed = '  final List<I> b = const <K>[] as dynamic;\n';
-    const constructor =
-        "import 'i.dart';\nimport 'k.dart';\nclass Base {\n  final Object i;\n"
-        '  const Base() : i = const <K>[] as List<I>;\n}\n';
-    String generic(String of) => of.replaceFirst('class Base', 'class Base<T>');
-    const noField = 'class Base {\n  const Base();\n}\n';
-    for (final (String what, List<String> before, List<String> after) in [
-      ('a type a field names', [kIsI, field], [kAlone, field]),
-      ('a type a field names, and back', [kAlone, field], [kIsI, field]),
-      (
-        'an initializer of a field',
-        [kAlone, field],
-        [kAlone, field.replaceFirst('const <K>', 'const <I>')],
-      ),
-      (
-        'an initializer of a field of a generic class',
-        [kAlone, generic(field)],
-        [kAlone, generic(field).replaceFirst('const <K>', 'const <I>')],
-      ),
-      (
-        'an initializer in the constructor of a generic class',
-        [kAlone, generic(constructor)],
-        [kAlone, generic(constructor).replaceFirst('const <K>', 'const <I>')],
-      ),
-      (
-        'an initializer in the constructor',
-        [kAlone, constructor],
-        [kAlone, constructor.replaceFirst('const <K>', 'const <I>')],
-      ),
-      (
-        'the order of the fields',
-        [
-          kAlone,
-          twoFields([cast, typed]),
-        ],
-        [
-          kAlone,
-          twoFields([typed, cast]),
-        ],
-      ),
-      ('a field that is gone', [kAlone, field], [kAlone, noField]),
-      ('a field that is new', [kAlone, noField], [kAlone, field]),
-    ]) {
-      final String id = what.replaceAll(RegExp(r'\W+'), '_');
-      // The constant of App has a library of its own: its ID is new whenever its
-      // manifest is built, and would have the others checked with it.
-      Map<String, String> made(List<String> texts) => {
-        'i.dart': 'abstract class I {}\n',
-        'k.dart': texts[0],
-        'b.dart': texts[1],
-        'sub.dart':
-            "import 'b.dart';\nclass Sub extends Base {\n  const Sub();\n}\n",
-        'app.dart': "import 'b.dart';\nmixin M {}\nclass App = Base with M;\n",
-        'r.dart': "import 'b.dart';\nconst Object r = Base();\n",
-        's.dart': "import 'sub.dart';\nconst Object s = Sub();\n",
-        'a.dart': "import 'app.dart';\nconst Object a = App();\n",
-      };
-      Map<String, String> users(String dep) => {
-        for (final name in ['r', 's', 'a'])
-          'm_$name.dart':
-              "import '$dep$name.dart';\nconst z = {$name: 1, $name: 2};\n",
-      };
-
-      test(
-        "follows what a dependency's constant is made from: $what",
-        () async {
-          await checkDep(
-            'made_$id',
-            before: made(before),
-            change: made(after),
-            users: users('package:dep/'),
-          );
-        },
-        timeout: longTest,
-      );
-
-      test(
-        'follows what a constant in own files is made from: $what',
-        () async {
-          await checkOwn(
-            'made_$id',
-            before: {...severalUsers(users('')), ...made(before)},
-            change: made(after),
-          );
-        },
-        timeout: longTest,
-      );
-    }
-
-    // The constant is `r` of r.dart, in each a value before and an error after.
-    const impl =
-        "import 'f.dart';\nimport 'k.dart';\nclass Impl<T> implements F {\n"
-        '  final Object o;\n'
-        '  const Impl([Object p = const <K>[]]) : o = p as List<T>;\n}\n';
-    const ofK =
-        "import 'g.dart';\nimport 'k.dart';\nabstract class F {\n"
-        '  const factory F() = Impl<K>;\n}\n';
-    const old = "import 'k.dart';\nconst Object c = K() == K();\n";
-    const two =
-        "import 'g.dart';\nimport 'k.dart';\nconst Object c = Two(<K>[]);\n";
-    for (final (
-          String what,
-          Map<String, String> before,
-          Map<String, String> after,
-        )
-        in [
-          (
-            'the type argument a factory redirects with',
-            {
-              'i.dart': 'class I {}\n',
-              'k.dart': kAlone,
-              'g.dart': impl,
-              'f.dart': ofK,
-              'r.dart': "import 'f.dart';\nconst Object r = F();\n",
-            },
-            {
-              'f.dart': ofK
-                  .replaceFirst("'k.dart'", "'i.dart'")
-                  .replaceFirst('<K>', '<I>'),
-            },
-          ),
-          (
-            'the supertype of a type a factory redirects with',
-            {
-              'i.dart': 'class I {}\n',
-              'k.dart': kIsI,
-              'g.dart':
-                  "import 'f.dart';\nclass Impl<T> implements F {\n"
-                  '  const Impl();\n}\n',
-              'f.dart': ofK,
-              'd.dart': "import 'f.dart';\nconst dynamic d = F();\n",
-              'r.dart':
-                  "import 'd.dart';\nimport 'g.dart';\nimport 'i.dart';\n"
-                  'const Object r = d as Impl<I>;\n',
-            },
-            {'k.dart': kAlone},
-          ),
-          (
-            'the language version of its library',
-            {
-              'k.dart': 'class K {\n  const K();\n}\n',
-              'c.dart': '// @dart=3.10\n$old',
-              'r.dart': "import 'c.dart';\nconst Object r = c;\n",
-            },
-            {'c.dart': '// @dart=2.19\n$old'},
-          ),
-          (
-            'the language version its type arguments are inferred with',
-            {
-              'k.dart': kAlone,
-              'g.dart': 'class Two<X extends Iterable<Y>, Y> {\n  const Two(X x);\n}\n',
-              'c.dart': '// @dart=3.7\n$two',
-              'r.dart':
-                  "import 'c.dart';\nimport 'g.dart';\nimport 'k.dart';\n"
-                  'const Object r = c as Two<List<K>, K>;\n',
-            },
-            {'c.dart': '// @dart=3.6\n$two'},
-          ),
-        ]) {
-      final String id = what.replaceAll(RegExp(r'\W+'), '_');
-      Map<String, String> users(String dep) => {
-        'm_r.dart': "import '${dep}r.dart';\nconst z = {r: 1, r: 2};\n",
-      };
-      for (final (String way, Map<String, String> from, Map<String, String> to)
-          in [
-            ('', before, after),
-            (
-              ', and back',
-              {...before, ...after},
-              {for (final String name in after.keys) name: before[name]!},
-            ),
-          ]) {
-        final name = '${way.isEmpty ? '' : 'back_'}$id';
-        test(
-          "follows what a dependency's constant is made from: $what$way",
-          () async {
-            await checkDep(
-              'made_$name',
-              before: from,
-              change: to,
-              users: users('package:dep/'),
-            );
-          },
-          timeout: longTest,
-        );
-
-        test(
-          'follows what a constant in own files is made from: $what$way',
-          () async {
-            await checkOwn(
-              'made_$name',
-              before: {...severalUsers(users('')), ...from},
-              change: to,
-            );
-          },
-          timeout: longTest,
-        );
-      }
-    }
-
-    test('follows a supertype change in own files with and without an import '
-        'cycle', () async {
-      await checkOwn(
-        'nocycle',
-        before: {
-          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
-          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
-          'f.dart': fut('int'),
-          'm.dart': useDep.replaceAll('package:dep/', ''),
-        },
-        change: {'f.dart': fut('String')},
-      );
-      await checkOwn(
-        'cycle_asc',
-        before: {
-          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
-          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
-          'f.dart':
-              "import 'd.dart';\n"
-              '// ignore: unused_element\n'
-              'void _u() => a();\n'
-              '${fut('int')}',
-          'm.dart': useDep.replaceAll('package:dep/', ''),
-        },
-        change: {
-          'f.dart':
-              "import 'd.dart';\n"
-              '// ignore: unused_element\n'
-              'void _u() => a();\n'
-              '${fut('String')}',
-        },
-      );
-      await checkOwn(
-        'cycle_desc',
-        before: {
-          'z.dart': "import 'y.dart';\nB a() => throw 1;\n",
-          'y.dart': "import 'x.dart';\nabstract class B implements C {}\n",
-          'x.dart':
-              "import 'z.dart';\n"
-              '// ignore: unused_element\n'
-              'void _u() => a();\n'
-              '${fut('int')}',
-          'zz.dart': useDep.replaceAll('package:dep/d.dart', 'z.dart'),
-        },
-        change: {
-          'x.dart':
-              "import 'z.dart';\n"
-              '// ignore: unused_element\n'
-              'void _u() => a();\n'
-              '${fut('String')}',
-        },
-      );
-    });
-
-    const a = "import 'b.dart'; A a() => throw 1; typedef A = B;\n";
-    const b = "import 'c.dart'; abstract class B implements Cc {}\n";
-    const shapes = <(String, String, String, String)>[
-      (
-        'await_assigned',
-        'abstract class Cc implements Future<int> {}\n',
-        'abstract class Cc implements Future<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Future<void> main() async { int x = await a(); print(x); }\n',
-      ),
-      (
-        'await_assigned_reverse',
-        'abstract class Cc implements Future<String> {}\n',
-        'abstract class Cc implements Future<int> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Future<void> main() async { int x = await a(); print(x); }\n',
-      ),
-      (
-        'no_longer_future',
-        'abstract class Cc implements Future<int> {}\n',
-        'abstract class Cc {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Future<void> main() async { int x = await a(); print(x); }\n',
-      ),
-      (
-        'becomes_future',
-        'abstract class Cc {}\n',
-        'abstract class Cc implements Future<int> {}\n',
-        "import 'package:dep/a.dart';\nvoid main() { a(); }\n",
-      ),
-      (
-        'becomes_future_async',
-        'abstract class Cc {}\n',
-        'abstract class Cc implements Future<int> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Future<void> main() async { a(); }\n',
-      ),
-      (
-        'return_in_async',
-        'abstract class Cc implements Future<int> {}\n',
-        'abstract class Cc implements Future<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Future<int> f() async => a();\nvoid main() { f(); }\n',
-      ),
-      (
-        'assigned_to_future',
-        'abstract class Cc implements Future<int> {}\n',
-        'abstract class Cc implements Future<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'void main() { Future<int> x = a(); print(x); }\n',
-      ),
-      (
-        'for_in',
-        'abstract class Cc implements Iterable<int> {}\n',
-        'abstract class Cc implements Iterable<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'void main() { for (int x in a()) { print(x); } }\n',
-      ),
-      (
-        'spread_list',
-        'abstract class Cc implements Iterable<int> {}\n',
-        'abstract class Cc implements Iterable<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'void main() { List<int> x = [...a()]; print(x); }\n',
-      ),
-      (
-        'spread_map',
-        'abstract class Cc implements Map<int, int> {}\n',
-        'abstract class Cc implements Map<int, String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'void main() { Map<int, int> x = {...a()}; print(x); }\n',
-      ),
-      (
-        'await_for',
-        'abstract class Cc implements Stream<int> {}\n',
-        'abstract class Cc implements Stream<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Future<void> main() async { await for (int x in a()) { print(x); } }\n',
-      ),
-      (
-        'yield_star',
-        'abstract class Cc implements Iterable<int> {}\n',
-        'abstract class Cc implements Iterable<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Iterable<int> f() sync* { yield* a(); }\nvoid main() { print(f()); }\n',
-      ),
-      (
-        'throw_exception',
-        'abstract class Cc implements Exception {}\n',
-        'abstract class Cc {}\n',
-        "import 'package:dep/a.dart';\nvoid main() { throw a(); }\n",
-      ),
-      (
-        'comparable_assignment',
-        'abstract class Cc implements Comparable<int> {}\n',
-        'abstract class Cc implements Comparable<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'void main() { Comparable<int> x = a(); print(x); }\n',
-      ),
-      (
-        'generic_inferred',
-        'abstract class Cc implements List<int> {}\n',
-        'abstract class Cc implements List<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'T f<T>(List<T> l) => l.first;\n'
-            'void main() { int x = f(a()); print(x); }\n',
-      ),
-      (
-        'future_wait',
-        'abstract class Cc implements Future<int> {}\n',
-        'abstract class Cc implements Future<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'Future<void> main() async { List<int> x = await Future.wait([a()]); print(x); }\n',
-      ),
-      (
-        'future_then',
-        'abstract class Cc implements Future<int> {}\n',
-        'abstract class Cc implements Future<String> {}\n',
-        "import 'package:dep/a.dart';\n"
-            'void main() { a().then((int x) => print(x)); }\n',
-      ),
-      (
-        'future_or',
-        'abstract class Cc implements Future<int> {}\n',
-        'abstract class Cc implements Future<String> {}\n',
-        "import 'dart:async';\nimport 'package:dep/a.dart';\n"
-            'void main() { FutureOr<int> x = a(); print(x); }\n',
-      ),
-    ];
-    for (final (name, beforeC, afterC, user) in shapes) {
-      test(
-        'follows a supertype change in a dependency summary, shape $name',
-        () async {
-          await checkDep(
-            name,
-            before: {'a.dart': a, 'b.dart': b, 'c.dart': beforeC},
-            change: {'c.dart': afterC},
-            users: {'m.dart': user},
-          );
-        },
-        timeout: longTest,
-      );
-    }
-
-    test('follows an edit that closes, opens or widens a loop of '
-        'inheritance', () async {
-      const member = '{\n  @override\n  int m() => 1;\n}';
-      // What three files that import each other declare, with the loop open
-      // and closed.
-      const loops = <String, (List<String>, List<String>)>{
-        'two': (
-          ['class A extends B {}', 'class B {}', ''],
-          ['class A extends B {}', 'class B extends A {}', ''],
-        ),
-        'back': (
-          ['class A {}', 'class B extends A {}', ''],
-          ['class A extends B {}', 'class B extends A {}', ''],
-        ),
-        'three': (
-          ['class A extends B {}', 'class B extends C {}', 'class C {}'],
-          [
-            'class A extends B {}',
-            'class B extends C {}',
-            'class C extends A {}',
-          ],
-        ),
-        'implements': (
-          [
-            'class A implements B $member',
-            'class B implements C $member',
-            'class C {\n  int m() => 1;\n}',
-          ],
-          [
-            'class A implements B $member',
-            'class B implements C $member',
-            'class C implements A {\n  int m() => 1;\n}',
-          ],
-        ),
-        'mixins': (
-          ['mixin A on B {}', 'mixin B on C {}', 'mixin C {}'],
-          ['mixin A on B {}', 'mixin B on C {}', 'mixin C on A {}'],
-        ),
-        'extension_types': (
-          [
-            'extension type A(int i) implements B {}',
-            'extension type B(int i) {}',
-            '',
-          ],
-          [
-            'extension type A(int i) implements B {}',
-            'extension type B(int i) implements A {}',
-            '',
-          ],
-        ),
-        'alias': (
-          ['class A extends B {}', 'typedef B = C;', 'class C {}'],
-          ['class A extends B {}', 'typedef B = C;', 'class C extends A {}'],
-        ),
-        'private': (
-          ['class A extends _A {}\nclass _A extends B {}', 'class B {}', ''],
-          [
-            'class A extends _A {}\nclass _A extends B {}',
-            'class B extends A {}',
-            '',
-          ],
-        ),
-        // From a loop of two to one of three.
-        'wider': (
-          [
-            'class A extends B {}',
-            'class B extends A implements C {}',
-            'class C {}',
-          ],
-          [
-            'class A extends B {}',
-            'class B extends A implements C {}',
-            'class C extends A {}',
-          ],
-        ),
-        'below': (
-          ['class A {}', 'class B {}', 'class C extends B $member'],
-          [
-            'class A extends B {}',
-            'class B extends A {}',
-            'class C extends B $member',
-          ],
-        ),
-      };
-      Map<String, String> files({required bool closed}) => {
-        for (final MapEntry(key: id, value: (opened, looped)) in loops.entries)
-          for (final (int i, String text) in (closed ? looped : opened).indexed)
-            '${id}_$i.dart': [
-              // The package's language version has no extension types.
-              if (id == 'extension_types') '// @dart=3.3',
-              for (var other = 0; other < 3; other++)
-                if (other != i) "import '${id}_$other.dart';",
-              '$text\n',
-            ].join('\n'),
-      };
-      final Map<String, String> opened = files(closed: false);
-      final Map<String, String> closed = files(closed: true);
-      await checkOwn('loop_closed', before: opened, change: closed);
-      await checkOwn('loop_opened', before: closed, change: opened);
-    }, timeout: longTest);
-
-    test(
-      'follows an edit of a type alias that refers to itself, or did',
-      () async {
-        const use = "import 'a.dart';\nint use(A a) => a;\n";
-        const looped = {
-          'a.dart': "import 'b.dart';\ntypedef A = B Function();\n",
-          'b.dart': "import 'a.dart';\ntypedef B = A;\n",
-        };
-        final opened = {
-          ...looped,
-          'b.dart': "import 'a.dart';\ntypedef B = int;\n",
-        };
-        final Map<String, String> commented = {
-          for (final MapEntry(:key, :value) in looped.entries)
-            key: '// A comment.\n$value',
-        };
-        await checkOwn(
-          'alias_comment',
-          before: {...looped, 'u.dart': use},
-          change: commented,
-        );
-        await checkOwn(
-          'alias_user',
-          before: {...looped, 'u.dart': use},
-          change: {'u.dart': '// Edited.\n$use'},
-        );
-        await checkOwn(
-          'alias_closed',
-          before: {...opened, 'u.dart': use},
-          change: looped,
-        );
-        await checkOwn(
-          'alias_opened',
-          before: {...looped, 'u.dart': use},
-          change: opened,
-        );
-      },
-      timeout: longTest,
+  test('persistent worker rejects removed '
+      '--experimental-analysis-fine-dependencies cleanly', () async {
+    final output = StreamController<List<int>>();
+    final sink = IOSink(output.sink);
+    final Future<List<Uint8List>> answers = WorkerFrames(output.stream)
+        .toList();
+    await runPersistentWorker(
+      ['--persistent_worker', '--experimental-analysis-fine-dependencies'],
+      input: Stream.fromIterable([
+        _encodeWorkRequest(1, ['analyze'], {}),
+      ]),
+      output: sink,
+      sessionTempDir: tmp.path,
+      idleTrimDelay: Duration.zero,
     );
+    await sink.close();
+    await output.close();
+    final List<({int exitCode, String output})> decoded = (await answers)
+        .map(_decodeWorkResponse)
+        .toList();
+    expect(decoded, hasLength(1));
+    expect(decoded.single.exitCode, 64);
+    expect(
+      decoded.single.output,
+      contains('--experimental-analysis-fine-dependencies was removed'),
+    );
+  });
 
-    test('follows an import that becomes deferred, and one that stops '
-        'being', () async {
-      const u =
-          'const y = 1;\nclass U {\n  const U();\n  static const s = 1;\n}\n';
-      const twice = 'const m = {v: 1, v: 2};';
-      const equal = 'const m = {v: 1, 1: 2};';
-      // What a library with the import declares, and a user of it.
-      const uses = <String, (String, String)>{
-        'constant': ('const Object v = p.y;', equal),
-        'constant_of_one': (
-          'const Object w = p.y;\nconst Object v = w;',
-          equal,
-        ),
-        'static_field': ('const Object v = p.U.s;', equal),
-        'creation': ('const Object v = p.U();', twice),
-        'type': ('const Object v = p.U;', twice),
-        'type_argument': ('const Object v = <p.U>[];', twice),
-        'default_value': (
-          'class C {\n  const C([this.o = p.y]);\n  final Object o;\n}',
-          'const Object m = C();',
-        ),
-        'super_parameter': (
-          'class C {\n  const C([this.o = p.y]);\n  final Object o;\n}',
-          'class D extends C {\n  const D([super.o]);\n}\nconst Object m = D();',
-        ),
-        'initializer': (
-          'class C {\n  const C() : o = p.y;\n  final Object o;\n}',
-          'const Object m = C();',
-        ),
-        'field': (
-          'class C {\n  const C();\n  final Object o = p.y;\n}',
-          'const Object m = C();',
-        ),
-        'static_constant': (
-          'class C {\n  static const Object v = p.y;\n}',
-          'const m = {C.v: 1, 1: 2};',
-        ),
-        'enum_argument': (
-          'enum C {\n  x(p.y);\n\n  const C(this.o);\n  final Object o;\n}',
-          'const Object m = C.x;',
-        ),
-      };
-      Map<String, String> declared({required bool deferred}) => {
-        'u.dart': u,
-        for (final MapEntry(key: id, value: (text, _)) in uses.entries)
-          'c_$id.dart':
-              "import 'u.dart' ${deferred ? 'deferred ' : ''}as p;\n$text\n",
-      };
-      Map<String, String> users(String from) => {
-        for (final MapEntry(key: id, value: (_, text)) in uses.entries) ...{
-          'a_$id.dart': "import '${from}c_$id.dart';\n$text\n",
-          'b_$id.dart': "import 'a_$id.dart';\nconst Object b = m;\n",
-        },
-      };
-      for (final deferred in [true, false]) {
-        final Map<String, String> before = declared(deferred: !deferred);
-        final Map<String, String> change = declared(deferred: deferred);
-        await checkOwn(
-          'own_deferred_$deferred',
-          before: {...before, ...users('')},
-          change: change,
-        );
-        await checkDep(
-          'dep_deferred_$deferred',
-          before: before,
-          change: change,
-          users: users('package:dep/'),
-        );
-      }
-    }, timeout: longTest);
-
-    test('gives an error in a constant of a summary the same place each '
-        'time', () async {
-      const classes = {
-        'field': 'final Object o = p.y;\n  const C();',
-        'redirect':
-            'final Object o;\n  const C.a(this.o);\n  const C() : this.a(p.y);',
-        'type': "final int o = 'x' as dynamic;\n  const C();",
-      };
-      final dep = Directory(p.join(tmp.path, 'dep_place'))..createSync();
-      await summarizeLibraries(dep, {
-        'u.dart': 'const y = 1;\n',
-        for (final MapEntry(key: id, value: members) in classes.entries)
-          '$id.dart':
-              "import 'u.dart' deferred as p;\nclass C {\n  $members\n}\n",
-      });
-      final RequestTarget t = target('place')
-        ..files.addAll({
-          for (final id in classes.keys)
-            'a_$id.dart': "import 'package:dep/$id.dart';\n\nconst m = C();\n",
-        })
-        ..summaries.add(p.join(dep.path, 'dep.sum'))
-        ..digests.add(p.join(dep.path, 'dep.digest'));
-      // The summary has no offsets.
-      final String printed = (await run(t)).printed;
-      expect(
-        RegExp(r'a_\w+\.dart:\S+').allMatches(printed).map((e) => e[0]).toSet(),
-        {for (final id in classes.keys) 'a_$id.dart:1:1'},
-      );
-      await runSteps('place', (step) async => t);
-    }, timeout: longTest);
-
-    // The analyzer (14.5.0) writes such a name to a summary, reads it back as
-    // null and throws.
-    test('a call of a name that two imports of a dependency declare, or an '
-        'await, is no error of its users (#1738)', () async {
-      const constants = {
-        'variable': 'const Object c = X(1);\n',
-        'function': 'const Object c = [f()];\n',
-        'field':
-            'class C {\n  final Object o = X(1);\n  const C();\n}\n'
-            'const Object c = C();\n',
-        'initializer':
-            'class C {\n  final Object o;\n  const C() : o = X(1);\n}\n'
-            'const Object c = C();\n',
-        'default_value':
-            'class C {\n  final Object o;\n  const C([this.o = const X(1)]);\n}\n'
-            'const Object c = C();\n',
-        'annotation':
-            'class C {\n  const C(Object o);\n}\n'
-            '@C(X(1))\nconst Object c = 1;\n',
-        'awaited':
-            'class C {\n  const C() : assert(await f() == 1);\n}\n'
-            'const Object c = C();\n',
-      };
-      const declared =
-          'class X {\n  const X(int i);\n}\n'
-          'int f() => 1;\n';
-      final dep = Directory(p.join(tmp.path, 'dep_ambiguous'))..createSync();
-      await summarizeLibraries(dep, {
-        'a.dart': declared,
-        'b.dart': declared,
-        for (final MapEntry(:key, :value) in constants.entries)
-          '$key.dart': "import 'a.dart';\nimport 'b.dart';\n$value",
-      });
-      for (final uses in [true, false]) {
-        final RequestTarget t = target('ambiguous_$uses')
-          ..files.addAll({
-            for (final id in constants.keys)
-              'u_$id.dart': uses
-                  ? "import 'package:dep/$id.dart';\n\n"
-                        'const Object d = [c];\nfinal Object e = c;\n'
-                  : "export 'package:dep/$id.dart';\n",
-          })
-          ..summaries.add(p.join(dep.path, 'dep.sum'))
-          ..digests.add(p.join(dep.path, 'dep.digest'));
-        final RequestRun fresh = await run(t);
-        expect(fresh.code, 0, reason: fresh.printed);
-        expect(fresh.printed, isEmpty);
-        await runSteps('ambiguous_$uses', (step) async => t);
-      }
-    }, timeout: longTest);
-
-    test('the package that calls an ambiguous name is told of it, whatever its '
-        'summary leaves out', () async {
-      const declared = 'class X {\n  const X(int i);\n}\n';
-      const calls =
-          "import 'a.dart';\nimport 'b.dart';\n\n"
-          'class C {\n  const C(Object o);\n}\n\n'
-          '@C(X(1))\nconst Object c = X(2);\n';
-      const files = {'a.dart': declared, 'b.dart': declared, 'c.dart': calls};
-      final dep = Directory(p.join(tmp.path, 'dep_told'))..createSync();
-      await summarizeLibraries(dep, files);
-      final RequestTarget t = target('told')..files.addAll(files);
-      await runSteps('told', (step) async {
-        final RequestRun fresh = await run(t);
-        expect(fresh.code, 1);
-        for (final place in ['c.dart:8:4', 'c.dart:9:18']) {
-          expect(
-            fresh.printed,
-            matches('${RegExp.escape(place)}.*ambiguous_import'),
-          );
-        }
-        return t;
-      });
-    }, timeout: longTest);
-
-    test('a summary holds every call of an ambiguous name and every await so '
-        'that it can be read back', () async {
-      const text = '''
-@A(X(1))
-library;
-
-@A(X(2))
-import 'a.dart';
-import 'b.dart';
-@A(X(3))
-export 'dart:async' show Timer;
-@A(X(4))
-part 'p.dart';
-
-class A {
-  const A(Object o);
-}
-
-@A(X(5))
-typedef T<@A(X(6)) S> = List<S>;
-
-@A(X(7))
-extension E<@A(X(8)) S> on int {
-  @A(X(9))
-  int m<@A(X(10)) U>(@A(X(11)) int i, [Object o = const X(12)]) => 1;
-}
-
-@A(X(13))
-enum N {
-  @A(X(14))
-  a(X(15));
-
-  @A(X(16))
-  const N(Object o);
-}
-
-@A(X(17))
-mixin M<@A(X(18)) S> {
-  @A(X(19))
-  int get g => 1;
-  @A(X(20))
-  set g(@A(X(21)) int v) {}
-}
-
-@A(X(22))
-class C<@A(X(23)) S> extends A {
-  @A(X(24))
-  final Object o = X(25);
-  final Object q;
-  static const Object s = [X(26)];
-
-  @A(X(27))
-  const C([Object p = await X(28), Object r = const X(46)])
-    : q = [await X(29), await await X(47)],
-      assert(await X(30) == 1),
-      super(await X(31));
-  const C.redirects() : this(X(32));
-}
-
-@A(X(33))
-extension type const Y(@A(X(34)) int i) {}
-
-@A(X(35))
-int f<@A(X(36)) S>(@A(X(37)) int i, {Object o = const X(38)}) => 1;
-
-@A(await X(39))
-const Object v = {1: A(await X(40)), 2: await X(48)};
-
-@A(await X(49))
-const Object j = 1, k = X(50);
-
-@A(X(41))
-int get h => 1;
-
-@A(X(42))
-set h(@A(X(43)) int i) {}
-''';
-      const declared = 'class X {\n  const X(int i);\n}\n';
-      final dep = Directory(p.join(tmp.path, 'dep_ambiguous_all'))
-        ..createSync();
-      await summarizeLibraries(dep, {
-        'a.dart': declared,
-        'b.dart': declared,
-        'c.dart': text,
-        'p.dart':
-            "part of 'c.dart';\n\n@A(X(44))\nconst Object w = await X(45);\n",
-      });
-      final collection = AnalysisContextCollectionImpl(
-        includedPaths: [p.normalize(dep.absolute.path)],
-        sdkPath: p.normalize(sdkDir.absolute.path),
-        sdkSummaryPath: p.normalize(sdkSummary.absolute.path),
-        librarySummaryPaths: [p.normalize(p.join(dep.path, 'dep.sum'))],
-      );
-      final read = <String>[];
-      void annotations(Metadata metadata) => read.addAll([
-        for (final ElementAnnotation annotation in metadata.annotations)
-          annotation.toSource(),
-      ]);
-      void visit(FragmentImpl fragment) {
-        annotations(fragment.metadata);
-        if (fragment case final VariableFragmentImpl variable) {
-          read.add('${variable.constantInitializer2?.toSource()}');
-        }
-        if (fragment case final ConstructorFragmentImpl constructor) {
-          read.addAll([
-            for (final ConstructorInitializer initializer
-                in constructor.constantInitializers)
-              initializer.toSource(),
-          ]);
-        }
-        fragment.children.forEach(visit);
-        if (fragment case final TypeAliasFragmentImpl alias) {
-          alias.typeParameters.forEach(visit);
-        }
-      }
-
-      try {
-        final SomeLibraryElementResult result = await collection
-            .contexts
-            .single
-            .driver
-            .getLibraryByUri('package:dep/c.dart');
-        final library =
-            (result as LibraryElementResult).element as LibraryElementImpl;
-        annotations(library.metadata);
-        for (final LibraryFragmentImpl unit in library.fragments) {
-          for (final LibraryImportImpl import in unit.libraryImports) {
-            annotations(import.metadata);
-          }
-          for (final LibraryExportImpl export in unit.libraryExports) {
-            annotations(export.metadata);
-          }
-          for (final PartIncludeImpl part in unit.parts) {
-            annotations(part.metadata);
-          }
-          unit.children.forEach(visit);
-        }
-      } finally {
-        await collection.dispose();
-      }
-      final List<int> found =
-          RegExp(r'X\((\d+)\)')
-              .allMatches(read.join('\n'))
-              .map((match) => int.parse(match[1]!))
-              .toSet()
-              .toList()
-            ..sort();
-      expect(found, [for (var i = 1; i <= 50; i++) i]);
-    });
-
-    for (final fine in [false, true]) {
+  group('constants across edits and new workers', () {
+    for (final fine in [false]) {
       test('a function type with type parameters in a constant is the same '
           'read back (fine-grained dependencies: $fine)', () async {
         const own = 'int Function<T>(T)';
@@ -3571,7 +2163,6 @@ set h(@A(X(43)) int i) {}
           maxBytes: 64 << 20,
           sessionMinFiles: 1,
           storeMinInputs: 0,
-          fineDependencies: fine,
         );
         addTearDown(cache.clear);
         for (final (String type, Set<String> wrong) in [
@@ -3598,7 +2189,7 @@ set h(@A(X(43)) int i) {}
       });
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test('an edit of a function type with type parameters in a constant '
           'reaches who uses it through another library '
           '(fine-grained dependencies: $fine)', () async {
@@ -3621,7 +2212,6 @@ set h(@A(X(43)) int i) {}
           maxBytes: 64 << 20,
           sessionMinFiles: 1,
           storeMinInputs: 0,
-          fineDependencies: fine,
         );
         addTearDown(cache.clear);
         for (final (String type, String from, bool wrong) in [
@@ -3640,7 +2230,7 @@ set h(@A(X(43)) int i) {}
       });
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test('a new worker finds a wrong constant where it stands '
           '(fine-grained dependencies: $fine)', () async {
         // Each in a library of its own: one is enough to link it again.
@@ -3670,7 +2260,6 @@ set h(@A(X(43)) int i) {}
             maxBytes: 64 << 20,
             sessionMinFiles: 1,
             storeMinInputs: 0,
-            fineDependencies: fine,
             disk: DiskTier(p.join(tmp.path, 'stands$fine'), maxBytes: 64 << 20),
           );
           final RequestRun r = await runBoth(t, cache);
@@ -3690,7 +2279,7 @@ set h(@A(X(43)) int i) {}
       });
     }
 
-    for (final fine in [false, true]) {
+    for (final fine in [false]) {
       test('random constants are found the same again by a new worker '
           '(fine-grained dependencies: $fine)', () async {
         final random = Random(4);
@@ -3738,7 +2327,6 @@ set h(@A(X(43)) int i) {}
             maxBytes: 64 << 20,
             sessionMinFiles: 1,
             storeMinInputs: 0,
-            fineDependencies: fine,
             disk: DiskTier(p.join(tmp.path, 'random$fine'), maxBytes: 64 << 20),
           );
           for (final t in [own, other]) {
@@ -3759,37 +2347,6 @@ set h(@A(X(43)) int i) {}
       }, timeout: longTest);
     }
 
-    test('plain body edit runs no second manifest pass', () async {
-      final cache = AnalysisCache(
-        maxBytes: 256 << 20,
-        sessionMinFiles: 1,
-        storeMinInputs: 0,
-        fineDependencies: true,
-      );
-      addTearDown(cache.clear);
-      final RequestTarget t = target('body_cost')
-        ..files.addAll({
-          'd.dart': "import 'e.dart';\nB a() => throw 1;\n",
-          'e.dart': "import 'f.dart';\nabstract class B implements C {}\n",
-          'f.dart':
-              "import 'd.dart';\n"
-              '// ignore: unused_element\n'
-              'void _u() => a();\n'
-              'abstract class C implements Future<int> {}\n',
-          'm.dart': useDep.replaceAll('package:dep/', ''),
-        });
-      expect((await runBoth(t, cache)).code, 0);
-      manifestSecondPassRunsForTesting = 0;
-      manifestMissedCountForTesting = 0;
-      t.files['f.dart'] = t.files['f.dart']!.replaceFirst(
-        '=> a();',
-        '=> a(); // x',
-      );
-      expect((await runBoth(t, cache)).code, 0);
-      expect(manifestSecondPassRunsForTesting, 0);
-      expect(manifestMissedCountForTesting, 0);
-    });
-
     test('summarize session follows a supertype change in an import '
         'cycle', () async {
       final dir = Directory(p.join(tmp.path, 'sum_cycle'))
@@ -3802,7 +2359,6 @@ set h(@A(X(43)) int i) {}
         maxBytes: 256 << 20,
         sessionMinFiles: 1,
         storeMinInputs: 0,
-        fineDependencies: true,
       );
       addTearDown(cache.clear);
 
@@ -3926,57 +2482,6 @@ final class _Fake implements AnalysisSession {
 
   @override
   Future<void> dispose() async => disposed = true;
-}
-
-/// Checks that [partial] and [all], each built from [before], differ only in
-/// what the new IDs are: both keep the same old ones, and where one has a
-/// new ID so has the other, the same one wherever the first repeats it.
-void _expectSameManifests(
-  Map<Uri, Uint8List> before,
-  Map<Uri, Uint8List> partial,
-  Map<Uri, Uint8List> all,
-) {
-  final Set<ManifestItemId> old = {
-    for (final Uint8List bytes in before.values) ..._manifestParts(bytes).ids,
-  };
-  final paired = <ManifestItemId, ManifestItemId>{};
-  for (final MapEntry(key: uri, value: bytes) in all.entries) {
-    final ({List<int> body, List<ManifestItemId> ids}) want = _manifestParts(
-      bytes,
-    );
-    final ({List<int> body, List<ManifestItemId> ids}) got = _manifestParts(
-      partial[uri]!,
-    );
-    expect(got.body, want.body, reason: 'the manifest of $uri');
-    expect(got.ids, hasLength(want.ids.length), reason: '$uri');
-    for (var i = 0; i < want.ids.length; i++) {
-      final ManifestItemId wanted = want.ids[i];
-      final ManifestItemId id = got.ids[i];
-      if (old.contains(wanted) || old.contains(id)) {
-        expect(id, wanted, reason: 'an ID of $uri');
-      } else {
-        expect(paired[id] ??= wanted, wanted, reason: 'a new ID of $uri');
-      }
-    }
-  }
-}
-
-/// A manifest's bytes but for its hash, which the IDs change, and its IDs in
-/// the order the bytes name them.
-({List<int> body, List<ManifestItemId> ids}) _manifestParts(Uint8List bytes) {
-  final reader = BinaryReader(bytes)..initFromTableTrailer();
-  final int idsAt = ByteData.sublistView(bytes).getUint32(bytes.length - 8);
-  reader.offset = idsAt;
-  final List<ManifestItemId> ids = ManifestIdTableBuilder.readTable(reader);
-  final hash = BinaryWriter();
-  LibraryManifest.fromBytes(bytes).hashForRequirements.write(hash);
-  return (
-    body: [
-      ...bytes.sublist(0, idsAt - hash.takeBytes().length),
-      ...bytes.sublist(reader.offset, bytes.length - 8),
-    ],
-    ids: ids,
-  );
 }
 
 /// A worker that is asked for summaries and tells of each request.
@@ -4277,35 +2782,6 @@ Future<void> _stopLockHolder(Process proc) async {
     },
   );
 }
-
-/// A library of package `dep` with a getter `o` of [type], from the library
-/// of that name.
-String _getterOf(String type) =>
-    "import '${type.toLowerCase()}.dart';\n$type get o => $type();\n";
-
-/// A library that uses what [apiEditVariants] declare.
-const String _variantsUser = """
-import 'package:dep/alias.dart';
-import 'package:dep/barrel2.dart';
-import 'package:dep/clashed.dart';
-import 'package:dep/deep.dart';
-import 'package:dep/etype.dart';
-import 'package:dep/leaf.dart';
-import 'package:dep/mix.dart';
-import 'package:dep/sealed.dart';
-import 'package:dep/uses.dart';
-
-int useLeaf(Leaf l) => l.m();
-num useBoth(Both b) => b.m();
-int useBase(Base b) => b.e;
-int useMix(App v) => v.x();
-int useConst(K k) => a + b + d;
-int useType(Et t) => t.m();
-int useSealed(S s) => switch (s) { S1() => 1 };
-Leaf useAlias(Leaf l) => fn!(l);
-int useClashed(Clashed c) => c.m();
-void useDefault() => f();
-""";
 
 final class _SessionCountingProvider implements fs.ResourceProvider {
   _SessionCountingProvider(this._delegate);

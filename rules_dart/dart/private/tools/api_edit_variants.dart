@@ -1,9 +1,8 @@
-/// The libraries the tests of `analyzer_summary`'s fine-grained dependencies
-/// edit at random.
+/// Libraries that `analyzer_summary` tests edit at random.
 library;
 
-/// Libraries that depend on each other in every way a manifest records,
-/// each with the texts an edit may give it.
+/// Libraries that depend on each other in varied API shapes, each with the
+/// texts an edit may give it.
 const Map<String, List<String>> apiEditVariants = {
   'base.dart': [
     'class Base {\n  int m() => 1;\n  num get g => 1;\n}\n',

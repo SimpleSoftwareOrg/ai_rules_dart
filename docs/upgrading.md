@@ -56,6 +56,94 @@ one file each. They come to this page with their release.
 
 ## Breaking changes
 
+### 1.17.0: Android: files that come from jars follow `noCompress` (rules_flutter)
+
+**Who is affected:** an Android app with a library whose jar holds files that are no classes, for example a picture
+or a model, if
+
+- the file has an ending that Gradle never compresses, such as `.png`, `.webp`, `.mp3`, `.mp4` or `.tflite`; or
+- its name ends in an entry of `androidResources.noCompress` in the app's Gradle file.
+
+**Before / after:** these files were compressed in the APK. Now they are stored, as Gradle does it. The app reads the
+same bytes as before. A stored file takes its full size, so the APK can become larger. App bundles do not change.
+
+**What to do:** nothing, if you want the APK that Gradle makes. A test that compares the size of the APK with a fixed
+number may need a new number.
+
+### 1.17.0: `bazel run //:android_pin` refuses a login in the address of a Maven repository (rules_flutter)
+
+**Who is affected:** Android apps with a repository in a Gradle file whose address holds a login:
+`https://user:password@...`, a query such as `?token=...`, or `dl.cloudsmith.io` with its token in the path. A pin
+that exists goes on building; the next run of `bazel run //:android_pin` stops and names the repository.
+
+**The password is in your repository:** the pin took over the address as it was, so the login is in
+`android_model.json` and in the history of the repository. Change the password or the token on the server; a new pin
+alone does not take it out of the history. A key in the path is known for `dl.cloudsmith.io` only: for any other
+server, look at `repositories` in `android_model.json` yourself.
+
+**Before / after:** the login leaves the address, and Gradle gets it from the environment or from
+`~/.gradle/gradle.properties`:
+
+```kotlin
+maven { url = uri("https://user:password@maven.example.com/releases") }  // before
+
+maven {                                                                  // after
+    url = uri("https://maven.example.com/releases")
+    credentials {
+        username = providers.environmentVariable("MAVEN_USER").get()
+        password = providers.environmentVariable("MAVEN_PASSWORD").get()
+    }
+}
+```
+
+**What to do:** change the Gradle file as above, give the same login to Bazel with a credential helper in `.bazelrc`,
+and pin again:
+
+```
+common --credential_helper=maven.example.com=%workspace%/tools/maven_credentials
+```
+
+[Private repositories](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#private-repositories)
+says what the helper is and has the link to one that takes the token from the environment. A login in `~/.netrc`
+works too.
+
+### 1.17.0: `bazel run //:android_pin` refuses Ivy (non-Maven) and `flatDir` artifacts that Bazel fetches (rules_flutter)
+
+**Who is affected:** Android apps whose Gradle build resolves an artifact that Bazel must fetch from an Ivy repository
+without `layout("maven")`, or from a `flatDir` repository. An existing pin keeps building; the next run of
+`bazel run //:android_pin` stops and names the repository. Compile-only and annotation-processor dependencies of
+`gradle_fallback` projects and unreachable library variants are allowed.
+
+**Before / after:** `android_pin` previously wrote wrong Maven addresses (or other repositories' addresses) for
+artifacts from pattern-only Ivy and `flatDir` repositories. Now it refuses those repositories because Bazel fetches
+only from the Maven layout.
+
+**What to do:** move the artifact to a Maven repository, switch an Ivy repository to `ivy { layout("maven") }`, or, for
+a local `.jar`/`.aar` file inside the workspace, reference it with `files(...)` or `fileTree(...)`. See
+[Private repositories](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md#private-repositories)
+and [Local `.jar` and `.aar` files](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/rules_flutter/docs/android-model.md).
+
+### 1.15.0: A program with two builds of one library prints a warning (rules_dart)
+
+**Who is affected:** a `dart_binary`, `dart_test`, or Flutter program whose dependency graph reaches the same library
+in two configurations with the same outline but different code (for example, when a transition changes an option on one
+path to the library). Programs from sources, web programs, and libraries in the shared base of tests are not covered.
+
+**Before / after:** the linker kept the build that came first in `deps` and dropped the other without saying anything.
+Now it compares the two builds and prints a warning naming the library, the folder of each build, and a `bazel cquery`
+command to find the path that changes the options:
+
+```text
+WARNING: //app:main uses a library in two builds that are not the same. A program can hold only one of the two; the order of `deps` decides which.
+```
+
+The linked program does not change yet. A later minor release turns this warning into an error. Equal builds stay
+silent.
+
+**What to do:** run the `bazel cquery` command printed by the warning to find the target or attribute that changes the
+options on one path, and set the option for the whole program (or remove the extra transition). More on version rules is
+in [API stability](https://github.com/SimpleSoftwareOrg/ai_rules_dart/blob/main/docs/API-STABILITY.md).
+
 ### 1.16.0: Android: hidden files in the asset folders stay out of the app (rules_flutter)
 
 **Who is affected:**
