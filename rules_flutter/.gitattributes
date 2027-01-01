@@ -39,6 +39,7 @@
 /tools/pod_source_fixture/ export-ignore
 /tools/module_pack_fixture/ export-ignore
 /tools/ios_bundle/ export-ignore
+/tools/flutter_container/test/ export-ignore
 /tools/real_apps/ export-ignore
 /tools/repo_contents_cache/ export-ignore
 /tools/update_flutter_version/ export-ignore

@@ -1246,7 +1246,7 @@ jobs:
             stage "C4 FAILED $(cat "$out/app_static.verdict")"
             exit 1
           fi
-      - name: C5 the apps without storyboards, which the container of dev/ios_container builds too (e2e/ios_pods)
+      - name: C5 the apps without storyboards, which the container of tools/flutter_container builds too (e2e/ios_pods)
         if: contains(matrix.named, ' ios_pods ') && contains(env.POD_SHAPES, ' app ')
         working-directory: rules_flutter/e2e/ios_pods
         continue-on-error: true

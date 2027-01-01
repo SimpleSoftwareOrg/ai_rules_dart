@@ -1,0 +1,176 @@
+#!/bin/bash
+# Builds and tests a Flutter project with Bazel in a Linux container on a Mac, and runs its iOS app in the simulator.
+# The guide is rules_flutter/docs/flutter-container.md. This file needs nothing else of the rules. Keep it
+# outside the project: what the container can write must not run on the Mac.
+set -euo pipefail
+
+IMAGE=${FLUTTER_CONTAINER_IMAGE:-ghcr.io/simplesoftwareorg/rules-flutter-container:1.0.0}
+
+usage() {
+  cat <<'U'
+usage: flutter-container COMMAND
+
+  build LABEL [FLAGS]      build an iOS app for the simulator, into build/flutter_container
+  run LABEL [FLAGS]        build it, then install and start it in the simulator of this Mac
+  test LABELS [FLAGS]      bazel test, on the container's Linux
+  bazel ARGS               any other Bazel command, in the container
+  shell                    a shell in the container
+  storyboards              compile the storyboards that a build asked for, with this Mac's Xcode
+  stop                     stop this project's container; the next command starts one
+  clean                    stop it and delete its downloads and build results
+
+environment:
+  FLUTTER_CONTAINER_IMAGE      another image
+  FLUTTER_CONTAINER_ROOT       mount this folder in place of the Bazel workspace (one that holds it)
+  FLUTTER_CONTAINER_ENGINE     docker (default) or podman
+  FLUTTER_CONTAINER_RUN_ARGS   more arguments for `docker run`, split at spaces (such as --memory=8g)
+  FLUTTER_CONTAINER_DEVICE     the simulator for `run`: a name or UDID (default: the one that is on, else an iPhone)
+  FLUTTER_CONTAINER_CACHE      another volume for downloads and build results (default: one for each project)
+  XCODE_APP                another Xcode than the selected one
+U
+}
+
+die() {
+  printf 'flutter-container: %s\n' "$1" >&2
+  exit 1
+}
+
+[ "$#" -gt 0 ] || { usage >&2; exit 2; }
+case "$1" in help | -h | --help) usage; exit 0 ;; esac
+[ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ] || die "this needs a Mac with an Apple chip"
+
+# This folder and no other is the project. A search upwards, or a link, would let the container choose what is mounted
+# next: it can delete the project's MODULE.bazel and put a link in the place of a folder.
+project=$(pwd -P)
+[ "$project" = "$PWD" ] || die "$PWD is reached through a link: run it in $project, if that is your project"
+[ -f "$project/MODULE.bazel" ] || die "no MODULE.bazel in $project: run it in the folder that holds the project's"
+root=$(cd "${FLUTTER_CONTAINER_ROOT:-$project}" && pwd -P)
+case "$project/" in "$root"/*) ;; *) die "$root does not hold the project $project" ;; esac
+[ "$root" != / ] && [ "$root" != "$(cd "$HOME" && pwd -P)" ] || die "$root is too much to give to a container: put the project in a folder of its own"
+case "$root" in *:* | *,*) die "the container cannot mount a folder with \":\" or \",\" in its name: $root" ;; esac
+
+engine=${FLUTTER_CONTAINER_ENGINE:-docker}
+name=flutter-container-$(printf '%s' "$root|$project" | shasum -a 256 | cut -c1-12)
+cache=${FLUTTER_CONTAINER_CACHE:-$name}
+
+xcode_app() {
+  if [ -n "${XCODE_APP:-}" ]; then
+    (cd "$XCODE_APP" && pwd -P)
+  else
+    (cd "$(xcode-select -p)/../.." && pwd -P)
+  fi
+}
+
+# Starts the project's container, unless the one that runs is as this command wants it.
+start() {
+  command -v "$engine" >/dev/null || die "$engine is not installed: get Docker Desktop, OrbStack or Colima"
+  "$engine" info >/dev/null 2>&1 || die "$engine does not run: start Docker Desktop, OrbStack or Colima (colima start)"
+  local xcode build wanted
+  xcode=$(xcode_app) || die "no Xcode: install it, then sudo xcode-select -s /Applications/Xcode.app"
+  build=$(plutil -extract ProductBuildVersion raw "$xcode/Contents/version.plist" 2>/dev/null) || die "$xcode is not Xcode (the command line tools are not enough): set XCODE_APP"
+  "$engine" image inspect "$IMAGE" >/dev/null 2>&1 || "$engine" pull --platform linux/arm64 "$IMAGE" >&2 || die "cannot get $IMAGE"
+  wanted=$(printf '%s|' "$xcode" "$build" "$("$engine" image inspect -f '{{.Id}}' "$IMAGE")" "${FLUTTER_CONTAINER_RUN_ARGS:-}" "$(id -u)" "$cache" | shasum -a 256 | cut -c1-16)
+  if [ "$("$engine" container inspect -f '{{.State.Running}} {{index .Config.Labels "flutter-container"}}' "$name" 2>/dev/null)" = "true $wanted" ]; then
+    return
+  fi
+  "$engine" rm -f "$name" >/dev/null 2>&1 || true
+  # The container runs as this user, without privileges. It sees the project and Xcode, which it cannot change; its
+  # cache is a volume of the engine, which no other project
+  # uses: who can write to it decides what Bazel runs.
+  # shellcheck disable=SC2086 # split at spaces, as documented
+  "$engine" run -d --init --name "$name" --label "flutter-container=$wanted" --platform linux/arm64 \
+    --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
+    -v "$xcode:/opt/Xcode.app:ro" -v "$root:$root" -v "$cache:/cache" \
+    -e "FLUTTER_CONTAINER_PROJECT=$project" -e "MAC_OS_BUILD=$(sw_vers -buildVersion)" -w "$project" \
+    ${FLUTTER_CONTAINER_RUN_ARGS:-} "$IMAGE" sleep infinity >/dev/null || die "the container does not start"
+  if ! "$engine" exec "$name" container setup; then
+    "$engine" rm -f "$name" >/dev/null
+    exit 1
+  fi
+}
+
+inside() {
+  local tty=-i
+  if [ -t 0 ] && [ -t 1 ]; then tty=-it; fi
+  "$engine" exec "$tty" -w "$project" "$name" "$@"
+}
+
+run_app() {
+  local out=$project/build/flutter_container app id device app_window
+  [ ! -L "$project/build" ] && [ ! -L "$out" ] || die "$out is a link: remove it"
+  app=$(head -n 1 "$out/app")
+  case "$app" in */* | .* | '') die "no app in $out" ;; *.app) ;; *) die "no app in $out" ;; esac
+  [ -d "$out/$app" ] && [ ! -L "$out/$app" ] || die "no app in $out"
+  id=$(plutil -extract CFBundleIdentifier raw "$out/$app/Info.plist")
+  device=${FLUTTER_CONTAINER_DEVICE:-}
+  if [ -z "$device" ]; then
+    device=$(xcrun simctl list devices booted | sed -nE 's/.*\(([0-9A-F-]{36})\).*/\1/p' | head -n 1)
+  fi
+  if [ -z "$device" ]; then
+    device=$(xcrun simctl list devices available | sed -nE 's/^ +iPhone.*\(([0-9A-F-]{36})\).*/\1/p' | head -n 1)
+  fi
+  [ -n "$device" ] || die "no iPhone simulator: add one in Xcode (Settings, Components)"
+  xcrun simctl bootstatus "$device" -b >/dev/null || die "the simulator $device does not start"
+  # Its window, which Xcode 27 calls DeviceHub. The app runs without it.
+  for app_window in Applications/DeviceHub.app Developer/Applications/Simulator.app; do
+    if [ -d "$(xcode_app)/Contents/$app_window" ]; then
+      open "$(xcode_app)/Contents/$app_window" || true
+      break
+    fi
+  done
+  xcrun simctl install "$device" "$out/$app"
+  xcrun simctl launch --terminate-running-process "$device" "$id"
+}
+
+# The Mac opens no file of the project here: a link that the container puts in the way could lead anywhere. The container,
+# which can reach nothing else, hands over what a build asked for and writes the results.
+storyboards() {
+  local wanted=build/flutter_container/storyboards made=.flutter_container/storyboards list key file flag text count=0 args
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  list=$("$engine" exec -w "$project" "$name" container storyboards)
+  while IFS=/ read -r key file; do
+    [ -n "$key" ] || continue
+    [[ "$key" =~ ^[0-9a-f]{32}$ ]] || die "the container names a strange storyboard: $key"
+    case "$file" in -* | .* | */*) die "the container names a strange storyboard: $file" ;; *.storyboard | *.xib) ;; *) die "the container names a strange storyboard: $file" ;; esac
+    rm -rf "$work/in" "$work/out"
+    mkdir "$work/in" "$work/out"
+    "$engine" exec -w "$project" "$name" cat "$wanted/$key/$file" </dev/null >"$work/in/$file"
+    "$engine" exec -w "$project" "$name" cat "$wanted/$key/flags" </dev/null >"$work/flags"
+    args=(--errors --warnings --output-format human-readable-text)
+    while read -r flag && read -r text; do
+      case "$flag" in --minimum-deployment-target | --target-device | --module) ;; *) die "a strange flag for $file: $flag" ;; esac
+      [[ "$text" =~ ^[A-Za-z0-9_][A-Za-z0-9_.]*$ ]] || die "a strange flag for $file: $flag $text"
+      args+=("$flag" "$text")
+    done <"$work/flags"
+    case "$file" in
+      *.storyboard) args+=(--auto-activate-custom-fonts --compilation-directory "$work/out") ;;
+      *) args+=(--compile "$work/out/${file%.xib}.nib") ;;
+    esac
+    xcrun ibtool "${args[@]}" "$work/in/$file" </dev/null || die "ibtool cannot compile $file"
+    # shellcheck disable=SC2016 # the container's shell expands them
+    COPYFILE_DISABLE=1 tar --format ustar -C "$work/out" -cf - . | "$engine" exec -i -w "$project" "$name" \
+      sh -euc 'rm -rf "$1"; mkdir -p "$1"; tar -xf - -C "$1"; rm -rf "$2"' - "$made/$key" "$wanted/$key"
+    printf 'flutter-container: compiled %s\n' "$file"
+    count=$((count + 1))
+  done <<<"$list"
+  [ "$count" -gt 0 ] || die "no build asked for a storyboard: build the app first"
+  printf 'flutter-container: commit %s\n' "$made"
+}
+
+command=$1
+shift
+case "$command" in
+  build) [ "$#" -gt 0 ] || die "build what? flutter-container build //:app_ios"; start; inside container build "$@" ;;
+  run) [ "$#" -gt 0 ] || die "run what? flutter-container run //:app_ios"; start; inside container build "$@"; run_app ;;
+  test) start; inside bazel test "$@" ;;
+  bazel) start; inside bazel "$@" ;;
+  shell) start; inside bash ;;
+  storyboards) start; storyboards ;;
+  stop) "$engine" rm -f "$name" >/dev/null && printf 'flutter-container: stopped\n' ;;
+  clean)
+    "$engine" rm -f "$name" >/dev/null 2>&1 || true
+    "$engine" volume rm "$cache" >/dev/null && printf 'flutter-container: deleted %s\n' "$cache"
+    ;;
+  *) usage >&2; exit 2 ;;
+esac

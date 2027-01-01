@@ -25,6 +25,9 @@ bazel build --repo_env="ANDROID_HOME=$ANDROID_HOME" //:app_android
 # Build the iOS app for the simulator (requires macOS + Xcode)
 # A real iPhone needs `-c dbg` or `-c opt`, `--ios_multi_cpus=arm64` and a `provisioning_profile`
 bazel build //:app_ios
+
+# The same in a Linux container on the Mac (rules_flutter/docs/flutter-container.md)
+flutter-container run //:app_ios
 ```
 
 ## What to change first

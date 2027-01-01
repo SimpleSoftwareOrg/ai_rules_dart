@@ -1,4 +1,4 @@
-# Two apps that the container of dev/ios_container builds (steps s9 to s12 there), without storyboards: Info.plist
+# Two apps that the container of tools/flutter_container builds (test/image_test.py there), without storyboards: Info.plist
 # names a `UILaunchScreen` and SceneDelegate.swift makes the window. Nothing else differs from a stock app, and
 # rules_apple builds them on a Mac as well.
 load("@apple_model//:defs.bzl", flutter_ios_pods_app = "flutter_ios_app")

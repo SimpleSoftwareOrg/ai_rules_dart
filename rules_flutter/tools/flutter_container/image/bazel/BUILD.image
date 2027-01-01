@@ -1,0 +1,3 @@
+load(":toolchains.bzl", "container_toolchains")
+
+container_toolchains(name = "toolchains")

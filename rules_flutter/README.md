@@ -1162,6 +1162,8 @@ See [docs/swiftpm-user-guide.md](docs/swiftpm-user-guide.md#macos-plugins).
 
 ### iOS
 
+To keep builds (or an agent that builds) away from the rest of your Mac, build debug apps for the simulator in a container, with no change to the project: [`docs/flutter-container.md`](docs/flutter-container.md).
+
 Requires Xcode. Run `flutter create --platforms=ios .` first so `ios/Runner/` exists, and add `flutter_ios_engine` to `use_repo`. Moving an existing Xcode project? See [Migrating an iOS or macOS Xcode project](docs/migrate-ios.md) for where each Xcode setting, flavor, capability, and resource goes in `flutter_ios_app` and `flutter_macos_app`.
 
 Plugins whose iOS code needs other native packages get them from a pinned model, the way stock Flutter gets them from CocoaPods or SwiftPM. Pick by what your app's pubspec turns on:
@@ -2271,7 +2273,7 @@ The gap is desktop-to-desktop and non-macOS-to-Apple AOT:
 - **Debug bundles across desktops:** macOS to Linux x64 works, with the toolchains of the `llvm` module as in `e2e/cross_compile_example`. There is no toolchain for Linux arm64 from another host. For the other pairs the `flutter_application` builds in debug, but the app's C++ runner does not: the runner of a Windows app gets MSVC flags (`/D_WIN32_WINNT=0x0A00`), which `clang++` takes for file names, and the Linux toolchain of `llvm` 0.8.19 does not build on Windows (`unistd.h` is missing).
 - **C build hooks:** a macOS debug kernel on a Linux or Windows host needs an Apple C++ toolchain as soon as a package of the app compiles C in a build hook. Without one the build stops with `No matching toolchains found` for `@bazel_tools//tools/cpp:toolchain_type`.
 - **Linux arm64 and macOS x64 hosts:** debug apps, web apps and tests work. Release and profile apps do not; see [Hosts](../docs/SUPPORT.md#hosts).
-- **iOS and macOS apps build on a Mac only.** `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (debug kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
+- **iOS and macOS apps build on a Mac only.** On a Mac, debug apps for the iOS simulator also build in a Linux container, with the Mac's own Xcode: see [iOS simulator apps from a container](docs/flutter-container.md). `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (debug kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
 
 ### Release builds and permissions
 
