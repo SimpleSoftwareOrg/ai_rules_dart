@@ -20,18 +20,16 @@
 # its Full workflow. Proven for one workflow means:
 #   - its newest push run and its newest nightly run on the commit both passed, where it has them,
 #     and it has at least one of the two (a cancelled run counts as none);
-#   - when no nightly ran on the commit itself: the last nightly before it and the first one after
-#     it both passed. The four nightlies start hours apart and main moves between them, so one
-#     commit rarely has a nightly of both workflows. A red nightly so rules out every commit since
-#     the last green one, and no commit is released before a nightly has seen it;
+#   - the first nightly on it or after it passed, when there is one. A red nightly so rules out every
+#     commit since the last green one. No release waits for a nightly that has not run;
 #   - it is newer than every commit whose cold dispatch failed or was cancelled (the tag workflow gets a cold run of the
 #     commit before it tags). So a red one is not tried again, and the next proven commit of main is.
 #
 # The order: rules_dart X, the floor commit for X, rules_flutter with the floor X, the next rules_dart.
-#   - rules_dart waits until some rules_flutter release has the floor X.
-#   - rules_flutter is released only from a commit whose floor is X. When a release with that floor
-#     exists already, it lets an unreleased change of rules_dart go first.
-#   - Both waits end after WAIT_DAYS, so a module that stays red does not stop the other one.
+#   - rules_flutter is released only from a commit whose floor is the newest rules_dart.
+#   - When both could be released, the one whose turn it is goes first. A module that cannot be released
+#     now never holds the other one back.
+# Nothing here waits for a time: every CI and Full run that ends asks again, and what is ready goes.
 #
 # Only this repository's own releases count (release_check.sh). When the newest release of a module is
 # not one, or its newest tag is not on main, nothing at all is done until a person has looked: the
@@ -46,8 +44,7 @@ set -o errexit -o nounset -o pipefail
 export LC_ALL=C
 : "${REPO:?auto_release: REPO is required}"
 
-WAIT_DAYS=3
-OVERDUE_DAYS=5 # a release of each module in turn, and their nightlies, fit in
+OVERDUE_DAYS=5 # only tells a person; nothing waits for it
 MAX_FAILURES=3
 REGISTRY=bazelbuild/bazel-central-registry
 FORK_OWNER=Mivr # owns the registry fork (dart-publish.yaml) and opens the pull requests there
@@ -137,11 +134,8 @@ proven() {
         | group_by([.sha, .event]) | map(max_by(.at) | .place = $place[.sha] | .ok = (.conclusion == "success"));
       def proves($sha): . as $runs
         | [$runs[] | select(.sha == $sha)] as $own
-        | ([$runs[] | select(.event == "schedule" and .status == "completed")]) as $nights
-        | ($own | length > 0 and all(.ok))
-          and (any($own[]; .event == "schedule")
-            or (([$nights[] | select(.place < $place[$sha])] | max_by(.place) | .ok) == true
-              and ([$nights[] | select(.place > $place[$sha])] | min_by(.place) | .ok) == true));
+        | [$runs[] | select(.event == "schedule" and .status == "completed" and .place <= $place[$sha])] as $nights
+        | ($own | length > 0 and all(.ok)) and ($nights | max_by(.place) | . == null or .ok);
       # The place of the newest commit without a green cold dispatch whose newest one ended.
       def red: map(select($place[.sha] != null)) | group_by(.sha)
         | map(select(all(.conclusion != "success") and (max_by(.at) | .status == "completed")) | $place[.[0].sha]);
@@ -161,24 +155,20 @@ candidate() {
   ! held "${m#rules_}" "$m" || return 0
   last="$(newest_tag "$m")"
   at="$(tag_date "$m-v$last")"
-  if [ "$(days_since "$at")" -le 0 ]; then
-    say "$m: v$last was tagged today, one release a day"
-    return 0
-  fi
   # A release takes up to 7 hours and may cross midnight; one that a person started is not in
   # this workflow's concurrency group.
   if [ $((now - at)) -lt 28800 ] && ! grep -Fqx "$m-v$last" "$tmp/published"; then
     say "$m: the release of v$last may still run"
     return 0
   fi
-  why="no commit since v$last passed CI and Full with their nightlies"
+  why="no commit since v$last passed CI and Full"
   proven "$m" "$last" >"$tmp/proven"
   sha="$(head -n 1 "$tmp/proven")"
   if [ -z "$sha" ]; then
     say "$m: $why"
     return 0
   fi
-  why="no commit that has them passed CI and Full with their nightlies"
+  why="no commit that has them passed CI and Full"
   version="$(next_version "$m" "$sha")"
   [ -n "$version" ] || say "$m: no unreleased Changelog entry up to ${sha:0:9}"
 }
@@ -201,10 +191,6 @@ if [ "$trusted" = false ]; then
   output attention "$attention"
   exit 0
 fi
-dart_at="$(tag_date "rules_dart-v$dart")"
-flutter_at="$(tag_date "rules_flutter-v$flutter")"
-dart_age="$(days_since "$dart_at")"
-flutter_age="$(days_since "$flutter_at")"
 flutter_floor="$(floor_at "refs/tags/rules_flutter-v$flutter")"
 main_floor="$(floor_at refs/remotes/origin/main)"
 # rules_flutter's turn: no release of it has the floor of the newest rules_dart yet.
@@ -224,11 +210,6 @@ overdue() {
 
 module=""
 for m in "${order[@]}"; do
-  if [ "${order[0]}" = rules_flutter ] && [ "$m" = rules_dart ] && [ "$dart_age" -lt "$WAIT_DAYS" ]; then
-    say "rules_dart: waits for a rules_flutter release with the floor $dart (day $dart_age of $WAIT_DAYS)"
-    overdue "$m" "it waits for rules_flutter"
-    continue
-  fi
   candidate "$m"
   if [ -z "$version" ]; then
     overdue "$m" "$why"
@@ -238,16 +219,8 @@ for m in "${order[@]}"; do
     floor="$(floor_at "$sha")"
     if [ "$floor" != "$dart" ]; then
       say "rules_flutter: the newest proven commit ${sha:0:9} has the floor $floor, not $dart"
-      overdue "$m" "no commit with the floor $dart passed CI and Full with their nightlies"
+      overdue "$m" "no commit with the floor $dart passed CI and Full"
       continue
-    fi
-    if [ "${order[0]}" = rules_dart ] && [ "$flutter_age" -lt "$WAIT_DAYS" ]; then
-      unreleased="$(next_version rules_dart "$sha")"
-      if [ -n "$unreleased" ]; then
-        say "rules_flutter: an unreleased change of rules_dart goes first (day $flutter_age of $WAIT_DAYS)"
-        overdue "$m" "it waits for rules_dart"
-        continue
-      fi
     fi
   fi
   module="$m"

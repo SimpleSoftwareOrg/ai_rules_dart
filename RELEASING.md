@@ -36,20 +36,18 @@ Publishing `dart/runfiles` to pub.dev was removed from the release workflow on 2
 
 ## Automatic releases
 
-`auto-release.yaml` runs after every CI and Full run on `main` and every four hours, asks
+`auto-release.yaml` runs after every CI and Full run on `main` (and every four hours, should one be missed), asks
 `.github/workflows/auto_release.sh` for the next step, and does it. The script works the step out from the tags, the
 releases, `main` and the registry and keeps no state, so a run that failed half way or ran twice changes nothing.
 
-- **When.** At most one release per module and (UTC) day, when a commit since the last one has a `Changelog:` entry
-  other than `skip`. It is cut from the newest commit that CI and Full passed on *with their nightlies*: the nightly
-  ran on that commit, or the nightlies before and after it are both green (a nightly sees only one commit a day, and
-  those of CI and Full often not the same one). The tag workflow then gets a cold run of CI and of Full on that very
-  commit, and only then tags it (see "Before the first tag"). When one of them fails or is cancelled, there is no tag
-  and no version number is used: that commit and those before it are not tried again, the next proven commit is. A
-  release by hand may take a commit without the nightlies around it, but not without the cold runs.
-- **Order.** `rules_dart`, its floor pull request, then `rules_flutter` from a proven commit that has that floor; the
-  next `rules_dart` waits until `rules_flutter` has had its turn, and `rules_flutter` lets unreleased changes of
-  `rules_dart` go first. Either waits at most 3 days for the other.
+- **When.** As soon as a commit since the last release is ready, several times a day too: nothing waits for a time. It
+  has a `Changelog:` entry other than `skip`, and it is the newest commit that CI and Full passed on. A nightly that has
+  not run yet holds nothing back; a red one rules out every commit it covers, back to the last green one. The tag
+  workflow then gets a cold run of CI and of Full on that very commit, and only then tags it (see "Before the first
+  tag"). When one of them fails or is cancelled, there is no tag and no version number is used: that commit and those
+  before it are not tried again, the next proven commit is.
+- **Order.** `rules_dart`, its floor pull request, then `rules_flutter` from a proven commit that has that floor.
+  When both are ready, the one whose turn it is goes first; one that is not ready never holds the other back.
 - **The floor pull request** (step 7) is merged by the workflow once it is proven.
 - **The registry.** The newest release of each module gets a pull request there, one open at a time per module, and
   `rules_flutter` only when the registry serves the `ai_rules_dart` its floor names. It is opened as a draft and waits
@@ -187,8 +185,7 @@ version that its `decide` job names.
 5. The second gate (the job `gate` of the release) ends in about a minute. It says `cold run passed` with the links of the
    same two runs, and never `dispatched`.
 6. The release is there with its files and attestations. After one of `rules_dart` the floor pull request opens and merges
-   by itself. `rules_flutter` usually follows about a day later: it waits for green nightlies on a commit with the new
-   floor. That wait is no fault and no reason to turn anything off.
+   by itself. `rules_flutter` follows when CI and Full have passed on a commit with the new floor.
 
 If one of these is different, turn it off (`gh variable set AUTO_RELEASE_ENABLED --body false`) and see "Stop or undo".
 
@@ -335,7 +332,7 @@ one of Full that are green:
     `uncached`.
   - *`proof` cannot make the tag `cold/…`* although its log names no run: somebody made a tag named just `cold`, and git
     cannot have both. Delete it (`git push origin :refs/tags/cold`) and rerun the failed jobs.
-  - *An automatic release that nobody looks after* goes on with the next proven commit, usually a day later. After 3
+  - *An automatic release that nobody looks after* goes on with the next proven commit. After 3
     failures in a row it stops until its issue is closed.
 - The tag job and the gate do not look at macOS or Windows: reading those jobs is a person's step.
 

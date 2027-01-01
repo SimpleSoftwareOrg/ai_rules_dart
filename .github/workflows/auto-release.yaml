@@ -1,10 +1,10 @@
-# The automatic releases of rules_dart and rules_flutter: at most one a day of each, the floor
+# The automatic releases of rules_dart and rules_flutter: each as soon as a commit is proven, the floor
 # commit between them, and their registry pull requests. RELEASING.md, "Automatic releases", says
 # what it waits for; the header of auto_release.sh has the rules.
 #
 # Each run asks auto_release.sh what is next, worked out from the tags, the releases, main and the
 # registry, and does that. It keeps no state, so it may run at any time and as often as it likes:
-# a CI or Full run that ends starts it, and the schedule does when none has ended for a while.
+# a CI or Full run that ends starts it. The schedule only catches up after an event that was missed.
 # Nothing of the event is used.
 #
 # Off until both repository variables RELEASES_ENABLED and AUTO_RELEASE_ENABLED are `true`; the
