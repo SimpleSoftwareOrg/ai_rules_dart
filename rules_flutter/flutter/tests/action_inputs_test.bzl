@@ -342,8 +342,28 @@ def _kernel_target_aot_dbg_test_impl(ctx):
     return analysistest.end(env)
 
 def _web_inputs_test_impl(ctx):
-    """`FlutterDart2Wasm` and `FlutterDart2JS` stage only their own compiler inputs."""
+    """`FlutterDart2Wasm`, `FlutterWasmOpt` and `FlutterDart2JS` stage only their own compiler inputs."""
     env = analysistest.begin(ctx)
+
+    opt_paths = _input_paths(_find_action(env, ["FlutterWasmOpt"]))
+    _assert_some_path_contains(
+        env,
+        opt_paths,
+        [
+            "_wasm_unoptimized/main.dart.wasm",
+            "dart-sdk/bin/dart",
+            "dart-sdk/bin/dartvm",
+            "dart-sdk/bin/snapshots/dart2wasm",
+            "dart-sdk/bin/utils/wasm-opt",
+        ],
+        "FlutterWasmOpt",
+    )
+    _assert_no_path_contains(
+        env,
+        opt_paths,
+        ["/patched-sdk/", "/web-sdk/", "dart2js", "package_config", ".sym"],
+        "FlutterWasmOpt",
+    )
 
     wasm_action = _find_action(env, ["FlutterDart2Wasm"])
     wasm_paths = _input_paths(wasm_action)
@@ -819,7 +839,7 @@ def _reverse_toolchain_web_test_impl(ctx):
     """When `@rules_dart`'s SDK resolves first, `dart2wasm` and `dart2js` use Flutter's `dart-sdk/`."""
     env = analysistest.begin(ctx)
 
-    for mnemonic in ["FlutterDart2Wasm", "FlutterDart2JS"]:
+    for mnemonic in ["FlutterDart2Wasm", "FlutterWasmOpt", "FlutterDart2JS"]:
         action = _find_action(env, [mnemonic])
         paths = _input_paths(action)
         _assert_some_path_contains(

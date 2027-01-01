@@ -2089,6 +2089,7 @@ bzl_library(
     srcs = ["flutter_web_compile.bzl"],
     visibility = ["//visibility:public"],
     deps = [
+        ":aot_memory",
         ":app_entrypoint",
         ":common",
     ],
