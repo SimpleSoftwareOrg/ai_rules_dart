@@ -14,7 +14,7 @@ XCODE = {
     "version.plist": {"CFBundleShortVersionString": "27.3", "ProductBuildVersion": "27C47"},
     "Developer/Platforms/iPhoneSimulator.platform/Info.plist": {"DefaultProperties": {"DEFAULT_COMPILER": "a.b"}},
     "Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk/System/Library/CoreServices/SystemVersion.plist": {
-        "ProductVersion": "27.2", "ProductBuildVersion": "24C1"},
+        "ProductVersion": "27.3", "ProductBuildVersion": "24C60"},
 }
 # Enough of libSystem to link: the name that every program needs. Written for this test.
 TBD = """--- !tapi-tbd
@@ -152,11 +152,11 @@ class MacToolTest(unittest.TestCase):
         self.run_tool("/usr/bin/plutil", "-convert", "binary1", "bad.strings", refused="entry 1")
 
     def test_versions(self):
-        root = self.run_tool("/usr/bin/xcrun", "--sdk", "iphonesimulator27.2", "--show-sdk-platform-path").strip()
+        root = self.run_tool("/usr/bin/xcrun", "--sdk", "iphonesimulator27.3", "--show-sdk-platform-path").strip()
         self.assertEqual(self.run_tool("/usr/libexec/PlistBuddy", "-c", "Print :DefaultProperties:DEFAULT_COMPILER", root + "/Info.plist"), "a.b\n")
         self.assertEqual(self.run_tool("/usr/bin/xcrun", "xcodebuild", "-version"), "Xcode 27.3\nBuild version 27C47\n")
-        sdk = self.run_tool("/usr/bin/xcrun", "xcodebuild", "-version", "-sdk", "iphonesimulator27.2")
-        self.assertEqual(re.findall(r": (\S+)", sdk), ["27.2", "24C1"])
+        sdk = self.run_tool("/usr/bin/xcrun", "xcodebuild", "-version", "-sdk", "iphonesimulator27.3")
+        self.assertEqual(re.findall(r": (\S+)", sdk), ["27.3", "24C60"])
         self.assertEqual(self.run_tool("/usr/bin/sw_vers", "-buildVersion"), "26E1\n")
         self.run_tool("/usr/libexec/PlistBuddy", "-c", "Add :A string x y", "-c", "Add :B string ", "n.plist")
         self.assertEqual(plistlib.loads(self.read("n.plist")), {"A": "x y", "B": ""})

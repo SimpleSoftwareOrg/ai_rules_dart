@@ -75,14 +75,14 @@ RUN set -eux; \
     xtool --version; \
     bazel --version
 
-# The commands of macOS and Xcode that the Apple rules call (mac_tools/mac_tool.py). Python from Ubuntu's snapshot of one day
+# The commands of macOS and Xcode that the Apple rules call (mac_tools/mac_tool.py), and the zip that packs the .ipa. Python and zip from Ubuntu's snapshot of one day
 # (named as a source: the ARM mirror does not know apt's --snapshot).
 RUN set -eux; \
     s=https://snapshot.ubuntu.com/ubuntu/20261215T000000Z; k=/usr/share/keyrings/ubuntu-archive-keyring.gpg; \
     for d in noble noble-updates noble-security; do echo "deb [signed-by=$k] $s $d main"; done > /tmp/day.list; \
     apt="apt-get -o Dir::Etc::sourcelist=/tmp/day.list -o Dir::Etc::sourceparts=- -o Acquire::Check-Valid-Until=false"; \
     $apt update; \
-    $apt install -y --no-install-recommends python3-minimal libpython3-stdlib; \
+    $apt install -y --no-install-recommends python3-minimal libpython3-stdlib zip; \
     rm -rf /var/lib/apt/lists/* /tmp/day.list
 COPY bazel/container.bazelrc /opt/ios_container.bazelrc
 COPY mac_tools /opt/mac_tools

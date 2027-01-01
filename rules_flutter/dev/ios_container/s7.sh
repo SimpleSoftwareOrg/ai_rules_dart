@@ -55,6 +55,8 @@ cp -R "$ASSETS_DIR"/. "$APP_FRAMEWORK/flutter_assets/"
 cp "$KERNEL_DILL" "$APP_FRAMEWORK/flutter_assets/kernel_blob.bin"
 cp "$VM_SNAPSHOT" "$APP_FRAMEWORK/flutter_assets/vm_snapshot_data"
 cp "$ISOLATE_SNAPSHOT" "$APP_FRAMEWORK/flutter_assets/isolate_snapshot_data"
+# Bazel's folders are read-only: simctl cannot install such a copy, and the next run cannot delete it.
+chmod -R u+w "$APP"
 
 cat > "$STEP_DIR/stub.c" <<'EOF'
 __attribute__((visibility("default"))) int flutter_app_stub(void) {
@@ -109,6 +111,7 @@ run swiftc \
   -Xfrontend -enable-cross-import-overlays \
   -external-plugin-path "$TOOLCHAIN_DIR/plugins#$TOOLCHAIN_DIR/bin/OpenAppleMacrosServer" \
   -Rmodule-loading \
+  -parse-as-library \
   -module-name Runner \
   -F "$APP/Frameworks" \
   -framework Flutter \

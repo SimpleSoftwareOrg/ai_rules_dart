@@ -208,10 +208,7 @@ check_flutter_bundle() {
     BUNDLE_ERR="kernel_blob.bin is empty"
     return 1
   fi
-  if [ ! -s "$app/Frameworks/App.framework/flutter_assets/vm_snapshot_data" ]; then
-    BUNDLE_ERR="vm_snapshot_data is empty"
-    return 1
-  fi
+  # vm_snapshot_data only has to be there: Flutter itself ships it with 0 bytes.
   if [ ! -s "$app/Frameworks/App.framework/flutter_assets/isolate_snapshot_data" ]; then
     BUNDLE_ERR="isolate_snapshot_data is empty"
     return 1
@@ -416,6 +413,13 @@ PLIST
 
 sim_find_device() {
   local dev
+  if [ -n "${SIM_DEVICE:-}" ]; then
+    # A name or a UDID; simctl itself takes both, but the steps compare UDIDs.
+    dev=$(xcrun simctl list devices available 2>/dev/null | grep -F -e "    $SIM_DEVICE (" -e "($SIM_DEVICE)" | sed -En 's/.*\(([0-9A-F-]{36})\) \((Booted|Shutdown)\).*/\1/p' | head -n 1 || true)
+    [ -n "$dev" ] || return 1
+    printf '%s\n' "$dev"
+    return 0
+  fi
   dev=$(xcrun simctl list devices booted 2>/dev/null | grep 'iPhone' | sed -En 's/.*\(([0-9A-F-]{36})\) \((Booted|Shutdown)\).*/\1/p' | head -n 1 || true)
   if [ -z "$dev" ]; then
     dev=$(xcrun simctl list devices available 2>/dev/null | grep 'iPhone' | sed -En 's/.*\(([0-9A-F-]{36})\) \((Booted|Shutdown)\).*/\1/p' | head -n 1 || true)

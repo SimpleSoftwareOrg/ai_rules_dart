@@ -16,6 +16,9 @@ case "$XCODE" in
   "Xcode $DECLARED"*) ;;
   *) die "Xcode is $(printf '%s' "$XCODE" | head -n 1), but bazel/BUILD.bazel declares $DECLARED: change it there" ;;
 esac
+SDK=$(DEVELOPER_DIR="$XCODE_APP/Contents/Developer" xcrun --sdk iphonesimulator --show-sdk-version) || die "cannot read the version of the simulator SDK in $XCODE_APP"
+DECLARED_SDK=$(sed -n 's/^    default_ios_sdk_version = "\(.*\)",$/\1/p' "$KIT/bazel/BUILD.bazel")
+[ "$SDK" = "$DECLARED_SDK" ] || die "the simulator SDK is $SDK, but bazel/BUILD.bazel declares $DECLARED_SDK: change it there"
 
 case "$(uname -m)" in aarch64) config=ios_container_arm64 ;; *) config=ios_container_x64 ;; esac
 cd "$KIT/../../e2e/ios_pods"
@@ -30,6 +33,9 @@ FLAGS=(
 )
 run timeout "${BAZEL_BUILD_TIMEOUT:-7200}" "${BAZEL[@]}" build "${FLAGS[@]}" "//container:$app"
 IPA=$("${BAZEL[@]}" cquery "${FLAGS[@]}" --output=files "//container:$app" 2>>"$LOG" | grep '\.ipa$' | head -n 1) || die "Bazel names no .ipa for //container:$app"
+# cquery names it from the execution root, and no bazel-out link leads there from the workspace.
+EXECROOT=$("${BAZEL[@]}" info execution_root 2>>"$LOG") || die "Bazel names no execution root"
+IPA=$EXECROOT/$IPA
 rm -rf "$STEP_DIR/Payload" "$STEP_DIR/$app.app"
 run unzip -q "$IPA" -d "$STEP_DIR"
 "${BAZEL[@]}" shutdown

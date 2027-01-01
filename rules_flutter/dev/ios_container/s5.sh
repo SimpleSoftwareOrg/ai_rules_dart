@@ -73,6 +73,7 @@ run swiftc \
   -Xclang-linker -isysroot -Xclang-linker "$SDK" \
   -Xfrontend -enable-cross-import-overlays \
   -external-plugin-path "$TOOLCHAIN_DIR/plugins#$TOOLCHAIN_DIR/bin/OpenAppleMacrosServer" \
+  -parse-as-library \
   -module-name ColorApp \
   -framework UIKit \
   -framework Foundation \
