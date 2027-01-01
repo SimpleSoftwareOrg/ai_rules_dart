@@ -157,13 +157,11 @@ not() { ! "$@"; }
 # ---- Which commit ----
 fresh
 decide "nothing new" "- - - - - -"
-says "one a day" "rules_flutter: v0.50.0 was tagged today"
 day=1
 decide "no commit since the release" "- - - - - -"
 commit
 entry rules_flutter 0.51.0
-decide "no nightly has seen the commit" "- - - - - -"
-says "no nightly" "rules_flutter: no commit since v0.50.0 passed CI and Full with their nightlies"
+decide "no nightly has seen the commit: it waits for none" "rules_flutter v0.51.0 $(head) - - -"
 nightly
 decide "only rules_flutter has changes" "rules_flutter v0.51.0 $(head) - - -"
 decide "the same question gets the same answer" "rules_flutter v0.51.0 $(head) - - -"
@@ -178,9 +176,7 @@ decide "its tag is there, the release runs" "- - - - - -"
 publish rules_flutter 0.51.0
 commit
 nightly
-decide "no second release that day" "- - - - - -"
-day=2
-decide "the next one a day later" "rules_flutter v0.51.0 $(head) - - -"
+decide "a second release on the same day" "rules_flutter v0.51.0 $(head) - - -"
 
 # Last night (2026-12-14): green pushes, a green Dart CI nightly, a red Dart Full nightly.
 fresh
@@ -203,7 +199,7 @@ entry rules_dart 0.45.0
 decide "a red nightly rules out every commit since the last green one" "- - - - - -"
 says "red" "rules_dart: no unreleased Changelog entry up to $(cut -c1-9 "$work/data/base")"
 commit
-decide "a later push does not heal it" "- - - - - -"
+decide "a newer commit with green runs goes" "rules_dart v0.45.0 $(head) - - -"
 run schedule dart-ci dart-full
 decide "a later green nightly does" "rules_dart v0.45.0 $(head) - - -"
 
@@ -252,8 +248,6 @@ for ended in failure cancelled; do
   result=$ended extra="cold/rules_dart-$(head) Dart Full (cold)" run workflow_dispatch dart-full
   decide "a $ended cold dispatch rules out its commit and those before it" "- - - - - -"
   commit
-  decide "a newer commit without nightlies is not proven" "- - - - - -"
-  nightly
   decide "the next proven commit" "rules_dart v0.45.0 $(head) - - -"
   result=$ended extra="main Dart CI (cold)" run workflow_dispatch dart-ci
   decide "a $ended cold dispatch of CI on main" "- - - - - -"
@@ -261,16 +255,15 @@ for ended in failure cancelled; do
   decide "a newer green one" "rules_dart v0.45.0 $(head) - - -"
 done
 
-# The nightlies of CI and Full on two commits (2026-12-13): the older of the two.
+# The nightlies of CI and Full on two commits (2026-12-13): the newer of the two waits for no second one.
 fresh
 day=1
 entry rules_flutter 0.51.0
 commit
-older="$(head)"
 run schedule flutter-ci
 commit
 run schedule flutter-full
-decide "two nightlies on two commits" "rules_flutter v0.51.0 $older - - -"
+decide "two nightlies on two commits" "rules_flutter v0.51.0 $(head) - - -"
 fresh
 day=1
 entry rules_flutter 0.51.0
@@ -299,7 +292,7 @@ release rules_dart 0.45.0
 rm "$work/data/next.rules_dart"
 decide "then the floor" "- - - 0.45.0 - -"
 commit 0.45.0
-decide "the floor is on main, no nightly has seen it" "- - - - - -"
+decide "the floor is on main: rules_flutter goes at once" "rules_flutter v0.51.0 $(head) - - -"
 day=2
 commit
 nightly
@@ -310,7 +303,7 @@ decide "then rules_dart, the same day" "rules_dart v0.46.0 $(head) - - -"
 release rules_dart 0.46.0
 decide "and its floor" "- - - 0.46.0 - -"
 
-# rules_flutter stays red: rules_dart waits 3 days, not for ever.
+# A module that stays red does not hold the other one back, on the same day too.
 fresh
 day=1
 entry rules_dart 0.45.0
@@ -319,29 +312,15 @@ commit
 nightly
 release rules_dart 0.45.0
 commit 0.45.0
-for day in 2 3; do
-  commit
-  run schedule dart-ci dart-full
-  result=failure run schedule flutter-full
-  decide "day $day: rules_dart waits for rules_flutter" "- - - - - -"
-done
-says "waits" "rules_dart: waits for a rules_flutter release with the floor 0.45.0 \(day 2 of 3\)"
-day=4
-decide "day 4: it goes" "rules_dart v0.45.0 $(head) - - -"
-
-# rules_dart stays red with an unreleased change: the same for rules_flutter.
+result=failure run schedule flutter-full
+entry rules_dart 0.46.0
+decide "rules_flutter is red: the next rules_dart goes" "rules_dart v0.46.0 $(head) - - -"
 fresh
 entry rules_dart 0.45.0
 entry rules_flutter 0.51.0
-for day in 1 2; do
-  commit
-  run schedule flutter-ci flutter-full
-  result=failure run schedule dart-full
-  decide "day $day: rules_flutter lets rules_dart go first" "- - - - - -"
-done
-says "waits" "rules_flutter: an unreleased change of rules_dart goes first \(day 2 of 3\)"
-day=3
-decide "day 3: rules_flutter goes" "rules_flutter v0.51.0 $(head) - - -"
+commit
+result=failure run schedule dart-full
+decide "rules_dart is red: rules_flutter goes" "rules_flutter v0.51.0 $(head) - - -"
 
 # ---- No wait is silent for ever ----
 attention() { sed -n 's/^attention=//p' <<<"$out"; }
@@ -354,7 +333,7 @@ for day in 3 6; do
   decide "day $day: red nightlies" "- - - - - -"
   if [ "$day" = 3 ]; then check "day 3: nobody is told yet" test -z "$(attention)"; fi
 done
-late="rules_dart has changes that are on main for more than 5 days without a release: no commit that has them passed CI and Full with their nightlies"
+late="rules_dart has changes that are on main for more than 5 days without a release: no commit that has them passed CI and Full"
 check "day 6: a person is told" test "$(attention)" = "$late"
 day=7
 result=failure nightly
@@ -365,11 +344,11 @@ decide "day 7, no entry" "- - - - - -"
 check "changes without an entry are no matter" test -z "$(attention)"
 fresh
 day=1
-commit 0.45.0
+result=failure commit 0.45.0
 release rules_dart 0.45.0
 entry rules_flutter 0.51.0
 day=7
-decide "rules_flutter never gets its nightly with the floor" "- - - - - -"
+decide "rules_flutter stays red with the floor" "- - - - - -"
 check "it is reported" grep -q "^rules_flutter has changes that are on main for more than 5 days" <<<"$(attention)"
 
 # ---- Releases made by hand ----
