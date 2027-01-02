@@ -1,0 +1,89 @@
+name: Disk Count
+# What a build leaves on disk (#2062), by `bench disk` (rules_dart/tools/perf): three examples, each built from nothing
+# on a runner of its own, against the sizes in rules_dart/tools/perf/data/disk.limits.json. See rules_dart/docs/perf-gate.md,
+# "The disk count".
+# No pull request waits for it, and the merge queue does not run it. It runs on main after a merge that changed the rules
+# or an example, one run at a time with the newest commit next; ci-main-red.yaml opens an issue when it is red. A pull
+# request runs it only when it changes the recorded sizes, so that they are proven before they land. To count another
+# branch: `gh workflow run disk-count.yaml --ref <branch>`.
+on:
+  push:
+    branches: [main]
+    paths:
+      - rules_dart/MODULE.bazel
+      - rules_dart/dart/**
+      - rules_flutter/MODULE.bazel
+      - rules_flutter/flutter/**
+      - rules_flutter/e2e/hello_world/**
+      - examples/flutter_app/**
+      - rules_dart/tools/perf/data/disk.limits.json
+      - rules_dart/tools/perf/lib/src/disk.dart
+      - .github/workflows/disk-count.yaml
+  pull_request:
+    paths:
+      - rules_dart/tools/perf/data/disk.limits.json
+      - rules_dart/tools/perf/lib/src/disk.dart
+      - .github/workflows/disk-count.yaml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: disk-count-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  count:
+    name: Disk count (${{ matrix.example }})
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [linux, android, web]
+    runs-on: ubuntu-latest
+#u|    concurrency:
+#u|      # One slot for all background jobs (nightlies, perf, agents, caches, reports): runner-slots.json gives CI the rest.
+#u|      group: rb-full${{ format('-u{0}-{1}-{2}', github.run_id, github.job, strategy.job-index) }}
+#u|      queue: max
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./rules_flutter/.github/actions/android-ndk
+        with:
+          when: ${{ matrix.example == 'web' && 'never' || 'now' }}
+      - uses: ./rules_flutter/.github/actions/free-disk
+      - name: Enable Linux sandbox user namespaces
+        run: rules_flutter/.github/scripts/enable_linux_sandbox.sh
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          module-root: rules_dart/tools
+          bazelisk-cache: false
+          disk-cache: false
+          external-cache: false
+          repository-cache: false
+          cache-save: false
+      - name: Make repository fetches resilient
+        run: .github/scripts/ci_fetch_resilience.sh
+      - name: Build the example from nothing and count
+        working-directory: rules_dart/tools
+        env:
+          EXAMPLE: ${{ matrix.example }}
+        run: |
+          cp ../.bazelversion .
+          bazel --output_base="$RUNNER_TEMP/tooling" run //perf:bench -- disk \
+            --example="$EXAMPLE" \
+            --bazelrc-line="common --repo_env=ANDROID_HOME=$ANDROID_HOME" \
+            --scratch="$RUNNER_TEMP/count" \
+            --limits="$GITHUB_WORKSPACE/rules_dart/tools/perf/data/disk.limits.json" \
+            --report="$GITHUB_STEP_SUMMARY" \
+            --out="$RUNNER_TEMP/count.jsonl"
+      - name: The end of Bazel's log
+        if: failure()
+        run: tail -n 100 "$RUNNER_TEMP"/count/disk-*/bazel.log
+      - name: Upload the counts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: disk-count-${{ matrix.example }}
+          path: ${{ runner.temp }}/count.jsonl
+          if-no-files-found: warn
+          retention-days: 14

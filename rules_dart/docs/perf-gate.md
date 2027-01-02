@@ -102,6 +102,55 @@ noisy above 14.0, 56 processors)`. `--settle=SECONDS` (default 0: off)
    2,000- and 5,000-library wide analysis, the Flutter plain stock and plugins
    edits) must be taken again on the gate's runner before they can gate.
 
+## The disk count
+
+`bench disk` counts what a build leaves on disk (#2062). It builds one example
+from nothing, with an output base, a download cache and a store of unpacked
+repositories of its own, and adds up the files:
+
+```sh
+cd rules_dart/tools
+bazel run //perf:bench -- disk --example=web --scratch=/a/large/disk \
+  --limits="$PWD/perf/data/disk.limits.json"
+```
+
+| Example   | What is built                                                                   |
+| --------- | ------------------------------------------------------------------------------- |
+| `linux`   | `rules_flutter/e2e/hello_world`: a debug Linux app and its three tests          |
+| `android` | `examples/flutter_app`: a debug APK (set `ANDROID_HOME` and `ANDROID_NDK_HOME`) |
+| `web`     | `examples/flutter_app`: a debug web page of module files                        |
+
+Sizes are file sizes in bytes, 1 MB is 1,000,000. A file with several hard links
+counts once and a symbolic link counts nothing, so what it leads to counts where
+it is. The report has a row for the downloads, one for the unpacked
+repositories, one for the build outputs and one for each kind of output.
+"Identical copies" is the part of the outputs that repeats another output byte
+for byte; it is inside the other rows, not beside them. Bazel's sandbox, logs
+and action cache are one line under the table and in no row.
+
+The count is of the commit. In the repository the table of prebuilt tools is
+empty, so a commit builds the rules' tools from source, which a user of a release
+does not: those outputs have a kind of their own, "the rules' own tools", and the
+compilers they need are among the downloads and the unpacked repositories. To
+count what a user of a release has, unpack its two archives into one folder as
+`rules_dart` and `rules_flutter` and pass `--rules=<that folder>`.
+
+The `Disk Count` workflow counts the three examples on main after a merge that
+changed the rules or an example, each on a hosted runner. No pull request waits
+for it, except one that changes the recorded sizes. A row fails when it is more
+than 5% over its recorded size (`room`) and more than 10 MB (`floor`, for the
+small rows); the message names each row that grew. A row that is as far under its
+recorded size is a warning that asks for the lower size, so that a saving is kept.
+
+To record the sizes again, after a saving or an accepted growth: run the workflow
+on the branch (`gh workflow run disk-count.yaml --ref <branch>`), download the
+three `count.jsonl`, and
+
+```sh
+bazel run //perf:bench -- disk --counts=L.jsonl,A.jsonl,W.jsonl \
+  --limits="$PWD/perf/data/disk.limits.json" --record --how="<commit and run>"
+```
+
 ## The memory gate (nightly)
 
 `dart-memory-gate.yaml` runs every night on `ubuntu-latest` (#1285). It
