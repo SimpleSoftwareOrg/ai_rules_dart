@@ -30,6 +30,26 @@ DartTestSuiteHostInfo = provider(
     },
 )
 
+DartWebTestSuiteInfo = provider(
+    doc = "What `dart_test_group` needs to run a `dart_web_test` in one browser with others.",
+    fields = {
+        "compiler": "str: what compiled the test, `dart2js` or `dartdevc`.",
+        "modules": "File or None: the list of the test's web modules. None with `dart2js`.",
+        "defines": "list of str: the test's `defines`.",
+        "test_path": "str: the test's path as the runner names it.",
+        "main": "File: the test's source, which the runner reads for its annotations.",
+        "package_roots": "File: the packages of the runtime package config.",
+        "packages": "list or depset of `DartPackageInfo`: the records `package_roots` lists.",
+        "project_dir": "str or None: the directory the test runs in, as `RULES_DART_TEST_PROJECT_DIR` names it.",
+        "launcher_env": "dict: the launcher variables that choose the browser, the VM and the runner.",
+        "env": "dict: the test's `env`, with locations expanded.",
+        "env_inherit": "list of str: always empty, as a browser test has no such attribute.",
+        "args": "list of str: the test's `args`.",
+        "has_code_assets": "bool: always false, as a browser loads none.",
+        "runfiles": "runfiles: everything the test needs at run time.",
+    },
+)
+
 DartTestSuiteInfo = provider(
     doc = "What `dart_test_group` needs to run a `dart_test`'s kernel in one `package:test` process with others. " +
           "A `dart_test` returns it when it runs under the `package:test` runner.",

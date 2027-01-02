@@ -62,14 +62,15 @@ int writeWebModulePage(List<String> args, {required StringSink errSink}) {
   if (rootDepth == null || rootDepth < 0) {
     return usage('--root-depth is not a number: ${values['--root-depth']}');
   }
+  final String entry = values['--entry']!;
   final String script;
   try {
     script = webModulePageScript(
-      modules: [
+      files: filesOfProgram([
         for (final (:directory, :url) in modules)
           WebModule.read(directory, name: directory, url: url),
-      ],
-      entry: values['--entry']!,
+      ], entry),
+      entry: entry,
       sdk: (
         moduleLoader: values['--module-loader']!,
         dartSdk: values['--dart-sdk']!,

@@ -17,7 +17,7 @@ _MODE = "//command_line_option:compilation_mode"
 def _runner_impl(ctx):
     return [ctx.attr.library[DartInfo], DefaultInfo(), DartTestRunnerInfo(runner = ctx.file.main, sdk_version = "")]
 
-_runner = rule(
+fake_test_package = rule(
     implementation = _runner_impl,
     doc = "A `package:test` without its real runner: these tests only read the analysis.",
     attrs = {
@@ -159,7 +159,7 @@ def web_test_compiler_test_suite(name):
     Args:
       name: Name of the suite, and prefix of its targets.
     """
-    _runner(
+    fake_test_package(
         name = name + "_package",
         testonly = True,
         library = _FIXTURE + "/test_package",

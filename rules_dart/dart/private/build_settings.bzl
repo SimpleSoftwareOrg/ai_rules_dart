@@ -550,6 +550,17 @@ web_test_deps_transition = transition(
     outputs = _WEB_TEST_DEPS_SETTINGS,
 )
 
+_VM_PRODUCT_SETTING = "//dart/private:vm_product"
+
+# The configuration of a `dart_web_test`. A `dart_test_group` turns the setting
+# off for its VM tests. It means nothing to a browser test, whose modules would
+# be compiled once more for a group. On its own the test keeps its configuration.
+web_test_transition = transition(
+    implementation = lambda _settings, _attr: {_VM_PRODUCT_SETTING: True},
+    inputs = [],
+    outputs = [_VM_PRODUCT_SETTING],
+)
+
 WEB_TEST_COMPILER_ATTR = {
     "_web_test_compiler_setting": attr.label(
         doc = "The `//dart:web_test_compiler` setting.",

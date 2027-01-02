@@ -8,7 +8,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_binary`: Compiles a Dart application (`exe`, `aot-snapshot`, `kernel`, `jit-snapshot`, or `auto`, which picks `exe` or `kernel` from the `//dart:auto_binary_mode` setting).
 - `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
-- `dart_test_group`: Experimental. Runs several `dart_test` files in one `package:test` process.
+- `dart_test_group`: Experimental. Runs several `dart_test` or `dart_web_test` files in one `package:test` process.
 - `dart_web_test`: Runs a `package:test` suite in headless Chrome.
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
@@ -110,7 +110,7 @@ def dart_test(name, **kwargs):
     else:
         _dart_test_from_pubspec(name = name, **kwargs)
 
-def dart_test_group(name, concurrency = 4, tags = None, **kwargs):
+def dart_test_group(name, concurrency = None, tags = None, **kwargs):
     """Experimental. Runs the files of several `dart_test` targets in one `package:test` process.
 
     For full runs of many small files: what a test process costs to start is
@@ -119,25 +119,34 @@ def dart_test_group(name, concurrency = 4, tags = None, **kwargs):
     A file that calls `exit()` or changes `Directory.current` affects the
     others. An edit of one file reruns every file of the group, so keep the
     separate targets for editing: the members stay targets of their own.
+    The members can be `dart_web_test` targets on web modules instead. They
+    run in one browser, one file at a time, and share its IndexedDB and
+    caches. A file that breaks the browser fails the group.
     Use `dart_test_group` only where the suite host does not apply and most runs
     repeat all the tests; otherwise separate `dart_test` targets cost less.
 
     Args:
       name: The target's name.
-      concurrency: Experimental. How many files run at a time. Over 1, the
-        target gets a `cpu:<concurrency>` tag, so Bazel reserves as many CPUs.
+      concurrency: Experimental. How many files run at a time, by default 4. Over
+        1, the target gets a `cpu:<concurrency>` tag, so Bazel reserves as many
+        CPUs. Browser tests take 1. That is the default when one of `tests` is a
+        `dart_web_test` declared above the group in the same package.
       tags: The target's tags.
-      **kwargs: `tests`, the `dart_test` targets, and the common test
+      **kwargs: `tests`, the `dart_test` or `dart_web_test` targets, and the common test
         attributes (`size`, `timeout`, `flaky`). There is no `shard_count`.
     """
     if type(concurrency) == "select":
         fail("dart_test_group %s: `concurrency` takes a number, not `select()`: the `cpu:` tag is written from it" % name)
     tags = tags or []
     tests = kwargs.get("tests")
+    browser = False
     for test in tests if type(tests) == "list" else []:
         member = native.existing_rule(test.removeprefix(":")) if type(test) == "string" else None
         if member and member.get("target_compatible_with"):
             fail("dart_test_group %s: %s has `target_compatible_with`, which would skip the whole group; leave it out" % (name, test))
+        browser = browser or (member != None and member["kind"] == "dart_web_test")
+    if concurrency == None:
+        concurrency = 1 if browser else 4
     if concurrency > 1 and not [tag for tag in tags if tag.startswith("cpu:")]:
         tags = tags + ["cpu:%d" % concurrency]
     _dart_group_test(name = name, concurrency = concurrency, tags = tags, **kwargs)
