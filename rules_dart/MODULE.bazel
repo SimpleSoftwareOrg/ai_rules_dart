@@ -111,6 +111,7 @@ dart.toolchain(dart_version = "3.14.5")
 use_repo(
     dart,
     "dart_chrome_headless_shell_linux64",
+    "dart_chrome_headless_shell_linux_arm64",
     "dart_chrome_headless_shell_mac_arm64",
     "dart_chrome_headless_shell_mac_x64",
     "dart_linux-arm64",

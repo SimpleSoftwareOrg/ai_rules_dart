@@ -220,9 +220,10 @@ def _ios_integration_test(name, package_name, deps, ios_bundle_id, ios_runner_sr
 # `target_compatible_with` of a web test: empty where a headless Chrome is pinned.
 WEB_TEST_COMPATIBLE = select({
     Label("//flutter/private:web_test_on_linux_x86_64"): [],
+    Label("//flutter/private:web_test_on_linux_arm64"): [],
     Label("//flutter/private:web_test_on_macos_arm64"): [],
     Label("//flutter/private:web_test_on_macos_x86_64"): [],
-    "//conditions:default": [Label("//flutter/private:web_integration_test_requires_linux_x86_64_or_macos")],
+    "//conditions:default": [Label("//flutter/private:web_integration_test_requires_linux_or_macos")],
 })
 
 _LINUX = Label("@platforms//os:linux")

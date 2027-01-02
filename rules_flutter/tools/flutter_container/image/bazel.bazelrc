@@ -1,33 +1,42 @@
-# /etc/bazel.bazelrc of the image. `--config=ios_container` builds for the iOS simulator; without it Bazel
-# builds and tests for Linux, as on any other Linux computer.
+# /etc/bazel.bazelrc of the image. `--config=ios_container` builds for the iOS simulator and `--config=macos_container`
+# for macOS; without them Bazel builds and tests for Linux, as on any other Linux computer.
 startup --output_user_root=/cache/bazel
 common --repository_cache=/cache/repositories
 # `bazel test //...` also names apps, some of them for systems that the container does not build for.
 test --build_tests_only
 
-# A Mac to the Apple rules, Linux to everything else; the commands of Xcode are mac_tools/mac_tool.py.
-common:ios_container --inject_repository=flutter_container=/home/builder/flutter_container
-common:ios_container --compilation_mode=dbg
+# iOS simulator apps and macOS apps: a Mac to the Apple rules, Linux to everything else. The commands of Xcode are
+# mac_tools/mac_tool.py.
+common:ios_container --config=apple_container
+common:ios_container --extra_toolchains=@flutter_container//ios:all
 common:ios_container --platforms=@@apple_support+//platforms:ios_sim_arm64
 common:ios_container --ios_multi_cpus=sim_arm64
-common:ios_container --extra_execution_platforms=@@platforms//host,@@apple_support+//platforms:macos_arm64
-common:ios_container --extra_toolchains=@flutter_container//:all
-# The image's own Python: the one that rules_python downloads for a "Mac" does not run here.
-common:ios_container --extra_toolchains=@@rules_python+//python/runtime_env_toolchains:all
-common:ios_container --xcode_version_config=@flutter_container//xcode:xcodes
-# Those steps run here; what they read of Xcode and what they make of it stays on this computer.
-common:ios_container --modify_execution_info=.*=-requires-darwin,.*=+no-remote-cache,.*=+no-remote-exec
-common:ios_container --spawn_strategy=local
-common:ios_container --action_env=PATH=/opt/mac_tools/bin:/usr/local/bin:/usr/bin:/bin
-common:ios_container --host_action_env=PATH=/opt/mac_tools/bin:/usr/local/bin:/usr/bin:/bin
-common:ios_container --action_env=DEVELOPER_DIR=/opt/Xcode.app/Contents/Developer
-common:ios_container --host_action_env=DEVELOPER_DIR=/opt/Xcode.app/Contents/Developer
 common:ios_container --action_env=SDKROOT=/opt/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk
-# The rules want a value for their own tools too; mac_tool.py builds those for Linux and leaves it out.
-common:ios_container --host_action_env=SDKROOT=/
-common:ios_container --action_env=MAC_OS_BUILD
+common:macos_container --config=apple_container
+common:macos_container --platforms=@@apple_support+//platforms:macos_arm64
+common:macos_container --macos_cpus=arm64
+common:macos_container --extra_toolchains=@flutter_container//macos:all
+common:macos_container --action_env=SDKROOT=/opt/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+
+common:apple_container --inject_repository=flutter_container=/home/builder/flutter_container
+common:apple_container --compilation_mode=dbg
+common:apple_container --extra_execution_platforms=@@platforms//host,@@apple_support+//platforms:macos_arm64
+# The image's own Python: the one that rules_python downloads for a "Mac" does not run here.
+common:apple_container --extra_toolchains=@@rules_python+//python/runtime_env_toolchains:all
+common:apple_container --xcode_version_config=@flutter_container//xcode:xcodes
+# Those steps run here; what they read of Xcode and what they make of it stays on this computer.
+common:apple_container --modify_execution_info=.*=-requires-darwin,.*=+no-remote-cache,.*=+no-remote-exec
+common:apple_container --spawn_strategy=local
+common:apple_container --action_env=PATH=/opt/mac_tools/bin:/usr/local/bin:/usr/bin:/bin
+common:apple_container --host_action_env=PATH=/opt/mac_tools/bin:/usr/local/bin:/usr/bin:/bin
+common:apple_container --action_env=DEVELOPER_DIR=/opt/Xcode.app/Contents/Developer
+common:apple_container --host_action_env=DEVELOPER_DIR=/opt/Xcode.app/Contents/Developer
+# The rules want a value for their own tools too; mac_tool.py builds those for Linux.
+common:apple_container --host_action_env=SDKROOT=/
+common:apple_container --action_env=MAC_OS_BUILD
 # The injected repository would be written to the project's MODULE.bazel.lock, and bazel-* links would lead nowhere on the Mac.
-common:ios_container --lockfile_mode=off
+common:apple_container --lockfile_mode=off
 common --experimental_convenience_symlinks=ignore
-# What `container setup` read from the mounted Xcode.
+# What `container` read from the mounted Xcode, Android SDK and the project.
 try-import /home/builder/flutter_container/xcode.bazelrc
+try-import /home/builder/android.bazelrc
