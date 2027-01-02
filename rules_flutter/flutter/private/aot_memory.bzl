@@ -54,8 +54,9 @@ def aot_kernel_resource_set(_os, inputs_size):
     """
     return {"cpu": 1, "memory": min(400 + inputs_size * 3 // 10, 14000)}
 
-# gen_snapshot has one input, the kernel, so its input count says nothing. Bazel takes only a top-level function as
-# `resource_set`, so there is one for each step.
+# gen_snapshot has one input, the kernel, so its input count says nothing; the same holds for the steps of a web compile
+# that read one file (`flutter_web_compile.bzl`). Bazel takes only a top-level function as `resource_set`, so there is
+# one for each step.
 
 def _book_200(_os, _inputs_size):
     return {"cpu": 1, "memory": 200}
@@ -87,6 +88,18 @@ def _book_3200(_os, _inputs_size):
 def _book_4500(_os, _inputs_size):
     return {"cpu": 1, "memory": 4500}
 
+def _book_6500(_os, _inputs_size):
+    return {"cpu": 1, "memory": 6500}
+
+def _book_9000(_os, _inputs_size):
+    return {"cpu": 1, "memory": 9000}
+
+def _book_13000(_os, _inputs_size):
+    return {"cpu": 1, "memory": 13000}
+
+def _book_18000(_os, _inputs_size):
+    return {"cpu": 1, "memory": 18000}
+
 _STEPS = [
     (200, _book_200),
     (300, _book_300),
@@ -97,7 +110,25 @@ _STEPS = [
     (1600, _book_1600),
     (2200, _book_2200),
     (3200, _book_3200),
+    (4500, _book_4500),
+    (6500, _book_6500),
+    (9000, _book_9000),
+    (13000, _book_13000),
 ]
+
+def stepped_resource_set(need):
+    """The `resource_set` that books one CPU and the next step above `need`, 18,000 MB at most.
+
+    Args:
+        need: The memory in MB.
+
+    Returns:
+        A function for `ctx.actions.run(resource_set = ...)`.
+    """
+    for memory, book in _STEPS:
+        if need <= memory:
+            return book
+    return _book_18000
 
 def gen_snapshot_resource_set(source_count):
     """The `resource_set` of a gen_snapshot run: 100 MB and 0.1 MB per source, up to the next step, 4,500 MB at most.
@@ -108,8 +139,4 @@ def gen_snapshot_resource_set(source_count):
     Returns:
         A function for `ctx.actions.run(resource_set = ...)`.
     """
-    need = 100 + source_count // 10
-    for memory, book in _STEPS:
-        if need <= memory:
-            return book
-    return _book_4500
+    return stepped_resource_set(min(100 + source_count // 10, 4500))

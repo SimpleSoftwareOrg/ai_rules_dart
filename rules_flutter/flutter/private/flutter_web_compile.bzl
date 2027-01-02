@@ -1,10 +1,12 @@
 """Flutter web compilation actions (dart2wasm and dart2js).
 
 Compiles Dart source to WASM or JavaScript for web deployment.
-Both `dart compile wasm` and `dart compile js` take .dart source directly,
-not a kernel .dill.
+Both `dart compile wasm` and `dart compile js` take .dart source directly. Only
+where the icon tree shaker reads a kernel of the program does `dart compile js`
+start from that kernel, so that its front end runs once.
 """
 
+load("//flutter/private:aot_memory.bzl", "stepped_resource_set")
 load("//flutter/private:app_entrypoint.bzl", "in_place_roots")
 load("//flutter/private:common.bzl", "flutter_build_mode")
 
@@ -189,6 +191,21 @@ def web_compile_resource_set(_os, inputs_size):
         "cpu": 1,
         "memory": _WEB_COMPILE_MEMORY_FLOOR_MB + int(inputs_size * _WEB_COMPILE_MEMORY_MB_PER_INPUT),
     }
+
+def wasm_opt_resource_set(source_count):
+    """The `resource_set` of a `wasm-opt` run, by the program's source count.
+
+    Its only large input is one module, so its input count says nothing. An
+    app of 2,300 sources (Flutter's included) peaks at 500 MB, 0.7 of what
+    dart2wasm takes for it, and the figure for larger apps follows that ratio.
+
+    Args:
+        source_count: How many Dart sources the module was compiled from.
+
+    Returns:
+        A function for `ctx.actions.run(resource_set = ...)`.
+    """
+    return stepped_resource_set(100 + source_count // 6)
 
 def default_dart2js_optimization_level(mode):
     """The `-O` level a dart2js compile takes in a build mode.
@@ -409,7 +426,7 @@ def make_dart2wasm_request(compile, options, output_wasm, output_mjs, output_sou
         web_guard_tool = compile.web_guard_tool,
     )
 
-def make_dart2js_request(compile, options, renderer, output_dir):
+def make_dart2js_request(compile, options, renderer, output_dir, kernel = None):
     """Builds the dart2js compile request from the gathered values.
 
     Args:
@@ -421,6 +438,9 @@ def make_dart2js_request(compile, options, renderer, output_dir):
             fallback's fixed `"canvaskit"` under a dart2wasm compile).
         output_dir: Output directory (declare_directory). dart2js writes
             main.dart.js and any *.part.js files here.
+        kernel: The directory of a `make_dart2js_cfe_request` with the same
+            options and renderer, to compile from instead of the sources, or
+            None.
 
     Returns:
         The `req` struct `flutter_dart2js_action` takes.
@@ -452,20 +472,22 @@ def make_dart2js_request(compile, options, renderer, output_dir):
         output_recorded_uses = None,
         write_resources = compile.record_uses,
         output_dir = output_dir,
+        kernel = kernel,
         web_compile_tool = compile.web_compile_tool,
         web_compile_inputs = compile.web_compile_inputs,
         web_guard_tool = compile.web_guard_tool,
     )
 
-def make_dart2js_cfe_request(compile, renderer, output_dir):
+def make_dart2js_cfe_request(compile, options, renderer, output_dir):
     """Builds the icon tree-shake kernel request, for a line whose shaker reads the kernel.
 
-    Runs with the frontend defaults (`-O` and minification on "auto", null
-    assertions and frequency_based_minification on), matching what the shipped
-    dart2js program resolves the platform-conditional imports against.
+    The options are the dart2js program's, as `flutter build web` passes them
+    to both halves of its dart2js compile, because that program is compiled
+    from this kernel (`make_dart2js_request`).
 
     Args:
         compile: The `compile` struct the rule implementation gathered.
+        options: The `js_options` struct, as `make_dart2js_request` takes it.
         renderer: Web renderer for this kernel's defines ("canvaskit" or
             "skwasm").
         output_dir: Output tree artifact: the kernel is its `app.dill`, and
@@ -484,11 +506,11 @@ def make_dart2js_cfe_request(compile, renderer, output_dir):
         srcs = compile.srcs,
         package_config = compile.package_config,
         mode = compile.mode,
-        optimization_level = "auto",
-        minify = "auto",
+        optimization_level = options.optimization_level,
+        minify = options.minify,
         strip_wasm = True,
-        native_null_assertions = True,
-        frequency_based_minification = True,
+        native_null_assertions = options.native_null_assertions,
+        frequency_based_minification = options.frequency_based_minification,
         enable_experiments = compile.enable_experiments,
         dump_info = False,
         source_maps = False,
@@ -620,7 +642,7 @@ def _web_guarded_run(ctx, args, req, run):
         args: The `ctx.actions.args()` the compile runs with.
         req: The `req` struct (carries `dart` and `web_guard_tool`).
         run: The invocation struct (read set, inputs, outputs, mnemonic,
-            progress message and sandbox directory).
+            progress message, sandbox directory and resource set).
     """
     executable = req.dart
     arguments = [args]
@@ -645,8 +667,28 @@ def _web_guarded_run(ctx, args, req, run):
         # Each compile reads the whole program, and its memory grows with it:
         # without a booking, `--jobs` runs dart2wasm, dart2js and the worker
         # pools side by side on a machine with room for one of them.
-        resource_set = web_compile_resource_set,
+        resource_set = run.resource_set,
         toolchain = None,
+    )
+
+def _dart2wasm_output_args(args, req):
+    """Append the flags the compile and its `wasm-opt` step share: level, names and source map.
+
+    Args:
+        args: The `ctx.actions.args()` the action runs with, mutated.
+        req: The `req` struct `make_dart2wasm_request` built.
+    """
+    args.add("-O%d" % _dart2wasm_level(req))
+    args.add("--strip-wasm" if (req.mode == "release" and req.strip_wasm) else "--no-strip-wasm")
+    args.add("--minify" if resolve_web_minify(req.minify, req.mode) else "--no-minify")
+    if req.output_source_map == None:
+        args.add("--no-source-maps")
+
+def _dart2wasm_level(req):
+    """The `-O` level of a dart2wasm request in its mode, as an int."""
+    return resolve_web_optimization_level(
+        req.optimization_level,
+        default_dart2wasm_optimization_level(req.mode),
     )
 
 def _dart2wasm_compiler_args(args, req):
@@ -659,14 +701,7 @@ def _dart2wasm_compiler_args(args, req):
     args.add("--extra-compiler-option=--platform=" + req.dart2wasm_platform_dill.path)
     args.add("--packages=" + req.package_config.path)
     args.add_all(web_experiment_flags(req.enable_experiments))
-    args.add("-O%d" % resolve_web_optimization_level(
-        req.optimization_level,
-        default_dart2wasm_optimization_level(req.mode),
-    ))
-    args.add("--strip-wasm" if (req.mode == "release" and req.strip_wasm) else "--no-strip-wasm")
-    args.add("--minify" if resolve_web_minify(req.minify, req.mode) else "--no-minify")
-    if req.output_source_map == None:
-        args.add("--no-source-maps")
+    _dart2wasm_output_args(args, req)
 
     # SkWasm shared memory support.
     if req.renderer == "skwasm":
@@ -690,6 +725,38 @@ def _dart2wasm_compiler_args(args, req):
     for d in web_renderer_defines(req.renderer):
         args.add("-D" + d)
 
+def _wasm_opt_action(ctx, req, module, source_map):
+    """Runs dart2wasm's own `wasm-opt` step over the module it generated.
+
+    Args:
+        ctx: The rule context of the rule implementation that calls this helper.
+        req: The `req` struct `make_dart2wasm_request` built.
+        module: The generated module File. Its basename is the shipped one,
+            which the compiler writes into the module.
+        source_map: The generated source map File beside it, or None.
+    """
+    args = ctx.actions.args()
+    args.add(req.web_compile_tool)
+    args.add("compile")
+    args.add("wasm-opt")
+    _dart2wasm_output_args(args, req)
+    args.add("-o", req.output_wasm)
+    args.add(module)
+    ctx.actions.run(
+        executable = req.dart,
+        arguments = [args],
+        inputs = depset(
+            [module, req.web_compile_tool] + ([source_map] if source_map != None else []) + req.web_compile_inputs,
+            transitive = [req.flutter_sdk_files],
+        ),
+        outputs = [req.output_wasm] + ([req.output_source_map] if source_map != None else []),
+        mnemonic = "FlutterWasmOpt",
+        progress_message = "Optimizing the WASM module of %{label}",
+        env = _sandbox_env(req.dart, req.output_wasm.dirname),
+        resource_set = wasm_opt_resource_set(len(req.srcs)),
+        toolchain = None,
+    )
+
 def flutter_dart2wasm_action(ctx, req):
     """Compiles Dart source to WebAssembly using dart2wasm.
 
@@ -697,6 +764,13 @@ def flutter_dart2wasm_action(ctx, req):
     produced, `output_source_map` (at `<output_wasm>.map`) only when the rule
     asked for source maps. dart2wasm writes the map at `<output_wasm>.map`,
     so `make_dart2wasm_request` already refused a declaration anywhere else.
+
+    From `-O1` up the compile has two actions: dart2wasm up to its generated
+    module, then `wasm-opt` over that module. Most of a release compile is
+    `wasm-opt`, and an edit that leaves the generated module as it was (code
+    the app does not use, a comment that moves no line) does not run it again.
+    Without `web_compile_tool` nothing stops the compiler in between, so it is
+    one action then.
 
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
@@ -712,6 +786,16 @@ def flutter_dart2wasm_action(ctx, req):
     for d in req.defines:
         args.add("-D" + d)
 
+    module = req.output_wasm
+    source_map = req.output_source_map
+    if req.web_compile_tool != None and _dart2wasm_level(req) > 0:
+        unoptimized = ctx.label.name + "_wasm_unoptimized/" + req.output_wasm.basename
+        module = ctx.actions.declare_file(unoptimized)
+        if source_map != None:
+            source_map = ctx.actions.declare_file(unoptimized + ".map")
+        args.add("--unoptimized-output=" + module.path)
+        _wasm_opt_action(ctx, req, module, source_map)
+
     if req.output_recorded_uses != None:
         args.add("--recorded-uses=" + req.output_recorded_uses.path)
     args.add("-o", req.output_wasm)
@@ -720,9 +804,9 @@ def flutter_dart2wasm_action(ctx, req):
     direct_inputs = _web_compile_direct_inputs(req, req.dart2wasm_platform_dill)
     if req.web_compile_tool != None:
         direct_inputs.append(req.web_compile_tool)
-    outputs = [req.output_wasm, req.output_mjs]
-    if req.output_source_map != None:
-        outputs.append(req.output_source_map)
+    outputs = [module, req.output_mjs]
+    if source_map != None:
+        outputs.append(source_map)
     if req.output_recorded_uses != None:
         outputs.append(req.output_recorded_uses)
     _web_guarded_run(
@@ -737,19 +821,23 @@ def flutter_dart2wasm_action(ctx, req):
             mnemonic = "FlutterDart2Wasm",
             progress_message = "Compiling Flutter to WASM %s" % ctx.label,
             env_dir = req.output_wasm.dirname,
+            resource_set = web_compile_resource_set,
         ),
     )
 
-def _dart2js_common_args(args, req):
+def _dart2js_common_args(args, req, from_source = True):
     """Append the flags of a `dart2js` compile.
 
     Args:
         args: The `ctx.actions.args()` the compile runs with, mutated.
         req: The `req` struct `make_dart2js_request` built.
+        from_source: Whether the compile reads sources, whose packages it has
+            to find.
     """
     args.add("--platform-binaries=" + req.dart2js_platform_dill.dirname)
     args.add("--libraries-spec=" + _web_libraries_spec(req.web_sdk_files, req.dart2js_platform_dill))
-    args.add("--packages=" + req.package_config.path)
+    if from_source:
+        args.add("--packages=" + req.package_config.path)
     args.add_all(web_experiment_flags(req.enable_experiments))
     args.add("-O%d" % resolve_web_optimization_level(
         req.optimization_level,
@@ -768,6 +856,43 @@ def _dart2js_mode_args(args, mode):
     if mode == "debug":
         args.add("--enable-asserts")
 
+def dart2js_from_kernel_resource_set(source_count):
+    """The `resource_set` of a dart2js compile that starts from the kernel, by the program's source count.
+
+    The kernel is one file, so the action's input count says nothing, and the
+    compile peaks where the one from source does (710 and 690 MB for an app of
+    2,300 sources): it books what that one books.
+
+    Args:
+        source_count: How many Dart sources the kernel was compiled from.
+
+    Returns:
+        A function for `ctx.actions.run(resource_set = ...)`.
+    """
+    return stepped_resource_set(web_compile_resource_set("", source_count)["memory"])
+
+def _kernel_read_set(ctx, req, scope, transitive_inputs):
+    """`_web_read_set` of a dart2js compile that starts from `req.kernel`.
+
+    It reads no source, so nothing is mounted and the manifest names none: what
+    the sources may import was checked when the kernel was compiled.
+    """
+    if req.web_compile_tool == None and req.web_guard_tool == None:
+        return struct(compile_sources = [], roots = [], manifest = None)
+    manifest = ctx.actions.declare_file(scope + ".web_inputs")
+    content = ctx.actions.args()
+    content.set_param_file_format("multiline")
+    content.add("# allowed-reads")
+    content.add(_kernel_path(req.kernel))
+    content.add(req.dart2js_platform_dill)
+    content.add_all(depset(req.web_sdk_files, transitive = transitive_inputs), expand_directories = False)
+    ctx.actions.write(manifest, content)
+    return struct(compile_sources = [], roots = [], manifest = manifest)
+
+def _kernel_path(kernel):
+    """The path of the kernel in the directory `flutter_dart2js_cfe_action` writes."""
+    return kernel.path + "/app.dill"
+
 def flutter_dart2js_action(ctx, req):
     """Compiles Dart source to JavaScript using dart2js.
 
@@ -778,24 +903,30 @@ def flutter_dart2js_action(ctx, req):
     in the same directory, so unlike dart2wasm they need no separate declared
     output.
 
+    With `req.kernel` the compile starts from the kernel its front end wrote
+    for the icon tree shaker, as `flutter build web` does: the same program,
+    byte for byte, without reading the sources a second time.
+
     Args:
         ctx: The rule context of the rule implementation that calls this helper.
         req: The `req` struct `make_dart2js_request` built.
     """
     transitive_inputs = [req.flutter_sdk_files, depset(req.web_sdk_files)]
-    read_set = _web_read_set(
-        ctx,
-        req,
-        req.output_dir.dirname.split("/")[-1] + "." + req.output_dir.basename,
-        req.dart2js_platform_dill,
-        transitive_inputs,
-    )
+    scope = req.output_dir.dirname.split("/")[-1] + "." + req.output_dir.basename
+    if req.kernel == None:
+        read_set = _web_read_set(ctx, req, scope, req.dart2js_platform_dill, transitive_inputs)
+        program = req.main_dart
+        direct_inputs = _web_compile_direct_inputs(req, req.dart2js_platform_dill)
+    else:
+        read_set = _kernel_read_set(ctx, req, scope, transitive_inputs)
+        program = _kernel_path(req.kernel)
+        direct_inputs = [req.kernel, req.dart2js_platform_dill] + req.web_compile_inputs + list(req.define_files)
 
     args = _web_base_args(ctx, req, read_set, "js")
 
     # Prefer the exec-platform-specific libraries.<platform>.json from web_sdk_files
     # (falling back to web-sdk/libraries.json one level above kernel/).
-    _dart2js_common_args(args, req)
+    _dart2js_common_args(args, req, from_source = req.kernel == None)
     if req.dump_info:
         # Upstream passes this exact stage rather than the older bare
         # `--dump-info`, which now writes a *binary* `.info.data` instead —
@@ -820,9 +951,8 @@ def flutter_dart2js_action(ctx, req):
 
     # Output into the directory — dart2js writes main.dart.js + *.part.js here.
     args.add("-o", req.output_dir.path + "/main.dart.js")
-    args.add(req.main_dart)
+    args.add(program)
 
-    direct_inputs = _web_compile_direct_inputs(req, req.dart2js_platform_dill)
     if req.web_compile_tool != None:
         direct_inputs.append(req.web_compile_tool)
     _web_guarded_run(
@@ -837,6 +967,7 @@ def flutter_dart2js_action(ctx, req):
             mnemonic = "FlutterDart2JS",
             progress_message = "Compiling Flutter to JavaScript %s" % ctx.label,
             env_dir = req.output_dir.path,
+            resource_set = web_compile_resource_set if req.kernel == None else dart2js_from_kernel_resource_set(len(req.srcs)),
         ),
     )
 
@@ -900,5 +1031,6 @@ def flutter_dart2js_cfe_action(ctx, req):
             mnemonic = "FlutterDart2JSCFE",
             progress_message = "Compiling Flutter web icon kernel %s" % ctx.label,
             env_dir = req.output_dir.path,
+            resource_set = web_compile_resource_set,
         ),
     )

@@ -5,7 +5,7 @@ here with a `ctx` that keeps what `ctx.actions.run` gets.
 """
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
-load("//flutter/private:aot_memory.bzl", "aot_kernel_resource_set", "gen_snapshot_resource_set")
+load("//flutter/private:aot_memory.bzl", "aot_kernel_resource_set", "gen_snapshot_resource_set", "stepped_resource_set")
 load("//flutter/private:common.bzl", "HOST_COMPATIBLE")
 load("//flutter/private:flutter_aot_compile.bzl", "flutter_aot_elf_action", "flutter_aot_macho_action", "macho_snapshot_options")
 load("//flutter/private:flutter_aot_target.bzl", "FLUTTER_AOT_TARGET")
@@ -36,6 +36,11 @@ def _formula_test_impl(ctx):
 
     # gen_snapshot's stops near the highest peak that was measured, 4,532 MB.
     asserts.equals(env, 4500, _megabytes(100000))
+
+    # The steps themselves go on, for the web compilers, and end at 18,000 MB.
+    asserts.equals(env, {"cpu": 1, "memory": 4500}, stepped_resource_set(4500)("linux", 1))
+    asserts.equals(env, {"cpu": 1, "memory": 6500}, stepped_resource_set(4501)("linux", 1))
+    asserts.equals(env, {"cpu": 1, "memory": 18000}, stepped_resource_set(100000)("linux", 1))
 
     last = 0
     for count in range(0, 100000, 500):
