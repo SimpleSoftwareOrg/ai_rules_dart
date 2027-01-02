@@ -205,6 +205,22 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. What compiles a `dart_web_test` that does not say so itself (`compiler`).
+# `dart2js` compiles each test with all of its dependencies as one program.
+# `dartdevc` compiles each `dart_library` to a module that all tests share, so
+# an edit compiles one library. Under `-c opt` the setting is not read: that
+# mode tests the code that ships. In `.bazelrc`:
+#   build --@rules_dart//dart:web_test_compiler=dartdevc
+string_flag(
+    name = "web_test_compiler",
+    build_setting_default = "dart2js",
+    values = [
+        "dart2js",
+        "dartdevc",
+    ],
+    visibility = ["//visibility:public"],
+)
+
 # Whether `dart_library` targets eagerly compile and attach their own VM
 # kernel module (`DartKernelInfo` / `.kmod`) for `bazel build //lib:lib`.
 # Defaults to `True`. In Flutter-only workspaces where apps compile with

@@ -22,6 +22,7 @@ import 'device.dart';
 import 'mobile.dart';
 import 'pub.dart';
 import 'scale.dart';
+import 'web.dart';
 
 /// Graph sizes and shapes of the analysis flows.
 const analysisSizes = [2000, 5000];
@@ -394,6 +395,7 @@ List<Flow> catalogue() {
   flows.addAll(analyzeApiFlows());
   flows.addAll(mobileFlows());
   flows.addAll(iosFlows());
+  flows.addAll(webFlows());
   flows.addAll(scaleFlows());
   flows.addAll(app61kFlows());
   flows.addAll(memGateFlows());

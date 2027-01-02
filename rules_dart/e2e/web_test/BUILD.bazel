@@ -24,26 +24,94 @@ dart_analysis_options(
 dart_library(
     name = "web_test_lib",
     package_name = "web_test",
-    srcs = ["lib/dom_helpers.dart"],
+    srcs = [
+        "lib/dom_helpers.dart",
+        "lib/faults.dart",
+        "lib/greeting.dart",
+        "lib/host.dart",
+        "lib/host_browser.dart",
+        "lib/host_other.dart",
+        "lib/late_part.dart",
+    ],
     deps = ["@pub_deps//:web"],
 )
 
-dart_web_test(
-    name = "passing_test",
-    size = "small",
-    main = "test/passing_test.dart",
-    pubspec = "pubspec.yaml",
-    deps = [
-        ":web_test_lib",
-        "@pub_deps//:test",
-        "@pub_deps//:web",
-    ],
-)
+# The tests below run twice: as one program that dart2js compiled, and as web
+# modules. Both must come to the same results.
+TEST_DEPS = [
+    ":web_test_lib",
+    "@pub_deps//:test",
+    "@pub_deps//:web",
+]
+
+[
+    dart_web_test(
+        name = name + suffix,
+        size = "small",
+        compiler = compiler,
+        defines = ["greeting=hello"] if name == "defines_test" else [],
+        main = "test/%s.dart" % name,
+        pubspec = "pubspec.yaml",
+        deps = TEST_DEPS,
+    )
+    for name in [
+        "async_test",
+        "conditional_test",
+        "deferred_test",
+        "defines_test",
+        "failing_test",
+        "passing_test",
+        "report_test",
+        "trace_test",
+    ]
+    for suffix, compiler in [
+        ("", "dart2js"),
+        ("_on_modules", "dartdevc"),
+    ]
+]
 
 dart_web_test(
-    name = "failing_test",
+    name = "maps_test",
     size = "small",
-    main = "test/failing_test.dart",
+    compiler = "dartdevc",
+    main = "test/maps_test.dart",
     pubspec = "pubspec.yaml",
-    deps = ["@pub_deps//:test"],
+    deps = TEST_DEPS,
+)
+
+# What a second web compiler must not change: each test prints what it sees, and
+# `bazel run //perf:compare_tests` (rules_dart/tools) compares two settings.
+[
+    dart_web_test(
+        name = "parity_%s_test" % name,
+        size = "small",
+        srcs = glob(["parity/src/*.dart"]),
+        main = "parity/%s_test.dart" % name,
+        pubspec = "pubspec.yaml",
+        deps = ["@pub_deps//:test"],
+    )
+    for name in [
+        "asserts",
+        "async",
+        "errors",
+        "imports",
+        "interop",
+        "isolates",
+        "numbers",
+        "types",
+    ]
+]
+
+test_suite(
+    name = "parity",
+    tests = [
+        ":parity_asserts_test",
+        ":parity_async_test",
+        ":parity_errors_test",
+        ":parity_imports_test",
+        ":parity_interop_test",
+        ":parity_isolates_test",
+        ":parity_numbers_test",
+        ":parity_types_test",
+    ],
 )

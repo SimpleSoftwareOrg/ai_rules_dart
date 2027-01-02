@@ -227,6 +227,21 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. Leaves `wasm-opt`, about three quarters of the work of a release or profile WASM compile, out of a web
+# app and a web `flutter_integration_test`: for a pull request that only has to know that the app compiles and starts.
+# The dart2wasm action stays the one of the release build, so the two share it in a cache. NOT FOR SHIPPING: the module
+# is about four times as large, and slower. The build says so for each web app, and `flutter_dist` refuses it:
+#
+#   bazel build -c opt //app:web --@rules_flutter//flutter:unoptimized_wasm
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+bool_flag(
+    name = "unoptimized_wasm",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # Experimental. Whether the kernel of a `flutter_test` that tracks widget
 # creation (the default) holds the source text of the packages it links.
 # A failed `assert` in one of them then quotes its condition, and a debugger
@@ -303,6 +318,26 @@ string_flag(
         "auto",
         "core",
         "compiled",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Experimental. What a debug web application compiles with. `same`: what its
+# `compiler` says, one whole-program compile as in a release. `dartdevc`: a
+# JavaScript module per library, as `flutter run -d chrome`, so an edit compiles
+# the edited library alone. Profile and release builds do not read it, and a
+# `flutter_web_bundle` can say it for itself (`debug_compiler`):
+#
+#   build --@rules_flutter//flutter:web_debug_compiler=dartdevc
+#
+# Not in the exec configuration (`scope`): a tool is the same tool for both values.
+string_flag(
+    name = "web_debug_compiler",
+    build_setting_default = "same",
+    scope = "target",
+    values = [
+        "same",
+        "dartdevc",
     ],
     visibility = ["//visibility:public"],
 )

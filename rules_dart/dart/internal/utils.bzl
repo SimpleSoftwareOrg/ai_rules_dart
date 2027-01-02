@@ -133,6 +133,15 @@ load(
     _dart_test_suite_host = "dart_test_suite_host",
 )
 load(
+    "//dart/private:dart_web_module.bzl",
+    _DartWebModuleInfo = "DartWebModuleInfo",
+    _WEB_MODULE_ATTRS = "WEB_MODULE_ATTRS",
+    _dart_web_entry_module = "dart_web_entry_module",
+    _dart_web_module_aspect = "dart_web_module_aspect",
+    _dart_web_module_info = "dart_web_module_info",
+    _library_web_module = "library_web_module",
+)
+load(
     "//dart/private:download.bzl",
     _pinned_download = "pinned_download",
     _pinned_download_and_extract = "pinned_download_and_extract",
@@ -189,6 +198,12 @@ kernel_module_outputs = _kernel_module_outputs
 library_kernel_sources = _library_kernel_sources
 library_kernel_options = _library_kernel_options
 dart_kernel_module_aspect = _dart_kernel_module_aspect
+DartWebModuleInfo = _DartWebModuleInfo
+WEB_MODULE_ATTRS = _WEB_MODULE_ATTRS
+dart_web_entry_module = _dart_web_entry_module
+dart_web_module_aspect = _dart_web_module_aspect
+dart_web_module_info = _dart_web_module_info
+library_web_module = _library_web_module
 find_kernel_module_tools = _find_kernel_module_tools
 kernel_tools_for = _kernel_tools_for
 dep_kernels_or_none = _dep_kernels_or_none

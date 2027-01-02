@@ -251,6 +251,7 @@ Experimental in 1.0.0 (public-api.md marks those that are Starlark names):
 | `embed_test_sources` | `@rules_flutter//flutter:embed_test_sources` | tests quote the conditions of asserts without loading the source of all they link |
 | `analyzer_summaries`, `analyzer_split_summaries` | `@rules_dart//dart:analyzer_summaries`, `@rules_dart//dart:analyzer_split_summaries` | analysis summary optimizations settle (upcoming issues may change or remove them) |
 | What only the suite host reads (`test_suite_host`, itself stable since rules_dart 1.10.0): `suite_host` of `DartTestRunnerInfo` and `dart_test_package`, `kind` of `dart_test_kernel`, `append_base` of `kernel_link_action` | `providers.bzl`, `utils.bzl` | not planned: how the rules build the host may change |
+| `compiler` of `dart_web_test`, and `web_test_compiler` | `@rules_dart//dart:defs.bzl`, `@rules_dart//dart:web_test_compiler` | browser tests on web modules have run in real projects |
 | `analyzer_summary_tool` | `@rules_dart//dart:analyzer_summary_tool` | worker CLI and protocol settle (custom lints remain unsupported) |
 | `flutter_test_group` | `@rules_flutter//flutter:defs.bzl` | #1703 settles its API after field use; Linux and macOS only (Windows refused) |
 | Worker mnemonics and `--worker_extra_flag` tuning options | `rules_dart/README.md`, `dart/consumer_big_module.bazelrc`, `dart/consumer_low_ram.bazelrc` | not planned: worker pools and flags change as optimization work lands |

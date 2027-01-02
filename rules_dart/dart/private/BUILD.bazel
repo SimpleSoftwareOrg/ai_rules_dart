@@ -376,6 +376,20 @@ bzl_library(
 )
 
 bzl_library(
+    name = "dart_web_module",
+    srcs = ["dart_web_module.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_settings",
+        ":dart_kernel",
+        ":kernel_library_state",
+        ":kernel_params",
+        "//dart:providers",
+        "@bazel_skylib//rules:common_settings",
+    ],
+)
+
+bzl_library(
     name = "binary_compile",
     srcs = ["binary_compile.bzl"],
     visibility = ["//visibility:public"],
@@ -563,12 +577,18 @@ bzl_library(
         ":build_settings",
         ":common",
         ":dart_info",
+        ":dart_kernel",
         ":dart_web_application",
+        ":dart_web_module",
+        ":entry_point",
+        ":executable_package",
         ":package_files",
         ":semver",
         ":source_set",
         ":test_package_roots",
+        ":web_modules",
         "//dart:providers",
+        "@bazel_skylib//rules:common_settings",
     ],
 )
 
@@ -584,6 +604,16 @@ bzl_library(
         ":test_runner_info",
         "//dart:providers",
         "@bazel_skylib//rules:common_settings",
+    ],
+)
+
+bzl_library(
+    name = "web_modules",
+    srcs = ["web_modules.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_settings",
+        ":compile_memory",
     ],
 )
 
@@ -622,6 +652,15 @@ config_setting(
 )
 
 config_setting(
+    name = "chrome_headless_shell_linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+    visibility = ["//dart:__subpackages__"],
+)
+
+config_setting(
     name = "chrome_headless_shell_macos_arm64",
     constraint_values = [
         "@platforms//os:macos",
@@ -642,7 +681,7 @@ config_setting(
 constraint_setting(name = "chrome_headless_shell_platform")
 
 constraint_value(
-    name = "chrome_headless_shell_requires_linux_x86_64_or_macos",
+    name = "chrome_headless_shell_requires_linux_or_macos",
     constraint_setting = ":chrome_headless_shell_platform",
     visibility = ["//visibility:public"],
 )

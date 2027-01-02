@@ -10,8 +10,10 @@ import 'test_runner_coverage.dart';
 import 'test_runner_coverage_vm.dart';
 import 'test_runner_group.dart';
 import 'test_runner_packages.dart';
+import 'test_runner_web_modules.dart';
 import 'test_runner_workspace.dart' as staging;
 import 'vm_options.dart';
+import 'web_module_page.dart';
 
 /// Runs a `dart_test`'s pre-compiled kernel with asserts enabled.
 ///
@@ -80,8 +82,12 @@ Future<void> main(List<String> args) async {
   final String? dartKey = env['RULES_DART_DART'];
   final String? dillKey = env['RULES_DART_DILL'];
   final String? precompiledKey = env['RULES_DART_TEST_PRECOMPILED'];
+  final String? webModulesKey = env['RULES_DART_TEST_WEB_MODULES'];
+  final String? programKey = browser
+      ? (webModulesKey ?? precompiledKey)
+      : dillKey;
 
-  if (dartKey == null || (browser ? precompiledKey == null : dillKey == null)) {
+  if (dartKey == null || programKey == null) {
     stderr.writeln('Missing required environment variables.');
     stderr.writeln('  RULES_DART_DART=$dartKey');
     if (browser) {
@@ -103,10 +109,12 @@ Future<void> main(List<String> args) async {
       );
       exit(1);
     }
-    final String precompiled = File(r.rlocation(precompiledKey!)).absolute.path;
-    dill = _testArtifactPath(precompiled, testPath, '.browser_test.dart.js');
+    final String program = File(r.rlocation(programKey)).absolute.path;
+    dill = webModulesKey != null
+        ? program
+        : _testArtifactPath(program, testPath, '.browser_test.dart.js');
   } else {
-    dill = File(r.rlocation(dillKey!)).absolute.path;
+    dill = File(r.rlocation(programKey)).absolute.path;
   }
   final String? dartCliKey = env['RULES_DART_DART_CLI'];
   final String? dartCli = dartCliKey == null || dartCliKey.isEmpty
@@ -120,10 +128,7 @@ Future<void> main(List<String> args) async {
   final List<String>? manifestLines = manifest == null
       ? null
       : File(manifest).readAsLinesSync();
-  final String? workspace = _workspaceName(
-    env,
-    browser ? precompiledKey! : dillKey!,
-  );
+  final String? workspace = _workspaceName(env, programKey);
   final CoverageConfig? coverage = _coverageConfig(env, r);
   final LauncherArgs launcherArgs;
   try {
@@ -192,6 +197,7 @@ Future<void> main(List<String> args) async {
   );
   final _SuiteSource suiteSource = (
     dill: dill,
+    webModules: webModulesKey != null,
     part: part,
     baseDill: baseDill,
     suiteHost: suiteHost,
@@ -476,10 +482,15 @@ Map<String, String> browserTestEnvironment({
   }
   if (Platform.isLinux) {
     final String repoRoot = chromeFile.parent.parent.path;
+    // The libraries of the browser's own architecture.
+    const arm = 'aarch64-linux-gnu';
+    final libDir = Directory('$repoRoot/sysroot/usr/lib/$arm').existsSync()
+        ? arm
+        : 'x86_64-linux-gnu';
     result['LD_LIBRARY_PATH'] = [
       chromeFile.parent.path,
-      '$repoRoot/sysroot/usr/lib/x86_64-linux-gnu',
-      '$repoRoot/sysroot/lib/x86_64-linux-gnu',
+      '$repoRoot/sysroot/usr/lib/$libDir',
+      '$repoRoot/sysroot/lib/$libDir',
       if ((env['LD_LIBRARY_PATH'] ?? '').isNotEmpty) env['LD_LIBRARY_PATH']!,
     ].join(':');
   }
@@ -492,8 +503,12 @@ typedef _SuiteVm = ({String dart, String runner});
 
 /// The suite under run: its precompiled dill, the base dill it extends, the
 /// test source, and the test's workspace-relative path.
+///
+/// With `webModules` the dill is the list of a browser test's compiled modules
+/// (see [layOutWebModules]).
 typedef _SuiteSource = ({
   String dill,
+  bool webModules,
   String? part,
   String? baseDill,
   String? suiteHost,
@@ -524,19 +539,30 @@ Future<int> _runUnderRunner({
   final Map<String, String> env = Platform.environment;
   final bool browser = platform != null && platform.isNotEmpty;
 
-  if (!_isRunnableLayout(
-    dill: source.dill,
-    part: source.part,
-    baseDill: source.baseDill,
-    testPath: source.testPath,
-    platform: platform,
-  )) {
+  if (!source.webModules &&
+      !_isRunnableLayout(
+        dill: source.dill,
+        part: source.part,
+        baseDill: source.baseDill,
+        testPath: source.testPath,
+        platform: platform,
+      )) {
     return 1;
   }
   final Directory tmp = _createScratch(env);
   final String precompiled;
   final File? combined;
-  if (browser) {
+  if (source.webModules) {
+    final String? served = _layOutWebModules(
+      source,
+      workspace.workspace,
+      tmp,
+      debug: debug,
+    );
+    if (served == null) return 1;
+    precompiled = served;
+    combined = null;
+  } else if (browser) {
     final suffix = '/${source.testPath}.browser_test.dart.js';
     final String normalized = source.dill.replaceAll(r'\', '/');
     precompiled = normalized.substring(0, normalized.length - suffix.length);
@@ -651,6 +677,36 @@ Future<int> _runUnderRunner({
     env: env,
   );
   return session == null ? code : await session.finish(code);
+}
+
+/// Lays out the modules of a browser test below [tmp] and returns the directory
+/// to serve, or reports why they make no program and returns `null`.
+String? _layOutWebModules(
+  _SuiteSource source,
+  String? workspace,
+  Directory tmp, {
+  required bool debug,
+}) {
+  final r = Runfiles.create();
+  final directory = Directory(staging.joinPaths(tmp.path, 'precompiled'));
+  try {
+    layOutWebModules(
+      spec: parseWebModulesSpec(File(source.dill).readAsLinesSync()),
+      directory: directory,
+      testPath: source.testPath,
+      locate: (path) => File(
+        r.rlocation(
+          path.startsWith('../') ? path.substring(3) : '$workspace/$path',
+        ),
+      ).absolute.path,
+      // A debugger finds the source map of a script by the script's last line.
+      join: !debug,
+    );
+  } on WebModulePageException catch (e) {
+    stderr.writeln('dart_web_test: $e');
+    return null;
+  }
+  return directory.path;
 }
 
 /// A new directory for one run's scratch files, below `TEST_TMPDIR` where

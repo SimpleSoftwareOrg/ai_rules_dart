@@ -1,0 +1,3 @@
+load("//:toolchains.bzl", "ios_toolchains")
+
+ios_toolchains(name = "toolchains")

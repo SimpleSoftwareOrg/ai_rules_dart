@@ -8,9 +8,9 @@ load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("//flutter:defs.bzl", "flutter_desktop_export", "flutter_dist")
 load("//flutter:ios.bzl", "flutter_symbols_upload")
 load("//flutter:macos.bzl", "flutter_macos_notarize")
-load("//flutter:providers.bzl", "FlutterBundleInfo")
+load("//flutter:providers.bzl", "FlutterBundleInfo", "FlutterWebInfo")
 load("//flutter/private:build_mode.bzl", "BUILD_MODE_ATTR", "BuildModeInfo")
-load("//flutter/private:debug_guard.bzl", "debug_notice", "plain_iphone_error", "ship_refusal", "shown_app")
+load("//flutter/private:debug_guard.bzl", "debug_notice", "plain_iphone_error", "ship_refusal", "shown_app", "unoptimized_wasm_refusal")
 load("//flutter/private:flutter_ios_application.bzl", "flutter_ios_framework")
 load(":apple_bundling.bzl", "fake_application")
 
@@ -68,7 +68,16 @@ _refusal_test = unittest.make(_refusal_test_impl)
 def _app_impl(ctx):
     bundle = ctx.actions.declare_file(ctx.label.name + ".zip")
     ctx.actions.write(bundle, "")
-    return [
+    web_info = []
+    if ctx.attr.platform == "web":
+        web_info = [FlutterWebInfo(
+            is_debug = ctx.attr._build_mode[BuildModeInfo].mode == "debug",
+            package_config = None,
+            version_file = None,
+            # Left out, not False: the provider is public, and a rule of a user may not know the field.
+            **({"unoptimized_wasm": True} if ctx.attr.unoptimized_wasm else {})
+        )]
+    return web_info + [
         DefaultInfo(files = depset([bundle])),
         FlutterBundleInfo(
             platform = ctx.attr.platform,
@@ -87,7 +96,7 @@ def _app_impl(ctx):
 
 _app = rule(
     implementation = _app_impl,
-    attrs = {"platform": attr.string()} | BUILD_MODE_ATTR,
+    attrs = {"platform": attr.string(), "unoptimized_wasm": attr.bool()} | BUILD_MODE_ATTR,
 )
 
 def _command_test_impl(ctx):
@@ -105,6 +114,32 @@ def _command_test_impl(ctx):
         asserts.true(env, "is a debug build" in refusal, refusal)
         asserts.true(env, refusal.endswith("bazel run -c opt //flutter/tests:" + target.label.name), refusal)
     return analysistest.end(env)
+
+def _unoptimized_dist_test_impl(ctx):
+    """A web app without `wasm-opt` says release, and `flutter_dist` refuses it all the same."""
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    written = [
+        json.decode(a.content)
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "FileWrite" and a.content and a.content.startswith("{")
+    ]
+    artifacts = [artifact for config in written for artifact in config.get("artifacts", [])]
+    asserts.equals(env, ["release"], [a["mode"] for a in artifacts])
+    app = target.label.same_package_label(target.label.name.replace("_dist_unoptimized", "_unoptimized_app"))
+    asserts.equals(env, [unoptimized_wasm_refusal(target.label, app)], [a["refusal"] for a in artifacts])
+    for a in artifacts:
+        asserts.true(env, "is not for shipping: --@rules_flutter//flutter:unoptimized_wasm" in a["refusal"], a["refusal"])
+        asserts.true(env, a["refusal"].endswith("bazel run -c opt //flutter/tests:" + target.label.name), a["refusal"])
+    return analysistest.end(env)
+
+_unoptimized_dist_test = analysistest.make(
+    _unoptimized_dist_test_impl,
+    config_settings = {
+        _COMPILATION_MODE: "opt",
+        _FASTBUILD_MODE: "",
+    },
+)
 
 def _make(compilation_mode, fastbuild_mode = ""):
     return analysistest.make(
@@ -182,7 +217,11 @@ def debug_guard_test_suite(name):
     flutter_dist(name = name + "_dist", outputs = {"web": ":" + name + "_web_app"}, tags = ["manual"])
     flutter_dist(name = name + "_dist_variant", outputs = {"android": ":" + name + "_android_app"}, tags = ["manual"])
 
-    tests = [":" + name + "_functions"]
+    _app(name = name + "_unoptimized_app", platform = "web", tags = ["manual"], unoptimized_wasm = True)
+    flutter_dist(name = name + "_dist_unoptimized", outputs = {"web": ":" + name + "_unoptimized_app"}, tags = ["manual"])
+    _unoptimized_dist_test(name = name + "_dist_unoptimized_test", target_under_test = ":" + name + "_dist_unoptimized")
+
+    tests = [":" + name + "_functions", ":" + name + "_dist_unoptimized_test"]
 
     # Whether the command refuses the debug app of a plain build, and of `-c dbg`.
     for command, (plain, dbg) in {

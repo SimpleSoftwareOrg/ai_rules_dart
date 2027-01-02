@@ -59,6 +59,21 @@ flutter_web_app(
     ],
 )
 
+# A debug build of this one compiles each library to a module of JavaScript, as
+# `flutter run -d chrome` does.
+flutter_web_app(
+    name = "app_modules",
+    package_name = "web_example",
+    debug_compiler = "dartdevc",
+    pub_packages = "@deps//packages",
+    pubspec_srcs = _PUBSPEC_SRCS,
+    # The page starts without the network in verify_modules_boot_test.
+    use_local_canvaskit = True,
+    deps = [
+        "@deps//:flutter",
+    ],
+)
+
 # =============================================================================
 # Approach 2: Tier 2 — flutter_web_bundle (explicit control)
 # JS build (dart2js + canvaskit) — legacy, wider browser support
@@ -337,6 +352,23 @@ dart_test(
         "//conditions:default": {"PLAIN_MODE": "other"},
     }),
     main = "test/verify_debug_browsers_test.dart",
+)
+
+# The bundle whose debug build is a module per library starts in Chrome.
+dart_test(
+    name = "verify_modules_boot_test",
+    size = "medium",
+    data = [
+        ":app_modules",
+        "@flutter_chrome_headless_shell//:all_files",
+        "@flutter_chrome_headless_shell//:chrome_headless_shell",
+    ],
+    env = {"CHROME": "$(rlocationpath @flutter_chrome_headless_shell//:chrome_headless_shell)"},
+    main = "test/verify_modules_boot_test.dart",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:linux",
+    ],
 )
 
 dart_test(

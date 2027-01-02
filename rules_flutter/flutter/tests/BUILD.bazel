@@ -181,6 +181,7 @@ load(":unpinned_sdk_test.bzl", "unpinned_sdk_test_suite")
 load(":unused_inputs_test.bzl", "unused_inputs_test_suite")
 load(":validation_test.bzl", "validation_test_suite")
 load(":versions_test.bzl", "versions_test_suite")
+load(":web_debug_modules_test.bzl", "web_debug_modules_test_suite")
 load(":web_test.bzl", "web_test_suite")
 load(":windows_plugin_libs_test.bzl", "windows_plugin_libs_test_suite")
 load(":windows_runner_options_test.bzl", "windows_runner_options_test_suite")
@@ -246,6 +247,8 @@ debug_guard_test_suite(name = "debug_guard_test")
 one_mode_test_suite(name = "one_mode_test")
 
 build_version_defines_test_suite(name = "build_version_defines_test")
+
+web_debug_modules_test_suite(name = "web_debug_modules_test")
 
 android_aar_test_suite(name = "android_aar_test")
 

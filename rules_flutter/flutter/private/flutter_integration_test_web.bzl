@@ -62,8 +62,10 @@ load(
 )
 load(
     "//flutter/private:flutter_web_compile.bzl",
+    "UNOPTIMIZED_WASM_ATTR",
     "flutter_dart2js_action",
     "flutter_dart2wasm_action",
+    "leaves_wasm_unoptimized",
     "make_dart2js_request",
     "make_dart2wasm_request",
     "web_build_mode",
@@ -236,6 +238,7 @@ def _web_integration_test_compile(ctx, setup, entrypoint):
         web_compile_inputs = web_compile_tool_inputs(setup.sdk.dart_vm_files),
         web_guard_tool = ctx.executable._web_guard_tool,
         enable_experiments = ctx.attr.enable_experiments,
+        unoptimized_wasm = leaves_wasm_unoptimized(ctx, setup.mode),
         record_uses = False,
     )
     compile_outputs = []
@@ -398,7 +401,7 @@ def _flutter_integration_test_impl(ctx):
     )
     return _web_integration_test_run(ctx, setup, output_dir)
 
-_INTEGRATION_TEST_ATTRS = dict(COMMON_INTEGRATION_TEST_ATTRS)
+_INTEGRATION_TEST_ATTRS = COMMON_INTEGRATION_TEST_ATTRS | UNOPTIMIZED_WASM_ATTR
 _INTEGRATION_TEST_ATTRS["deps"] = attr.label_list(
     doc = FLUTTER_DEPS_DOC,
     providers = [DartInfo],

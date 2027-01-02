@@ -481,7 +481,7 @@ _web_compatible_windows_x64_test = analysistest.make(
     config_settings = {"//command_line_option:platforms": str(Label("//flutter/platforms:windows_x64"))},
 )
 _WEB_TEST_PLATFORMS = {
-    "linux_arm64": (_web_compatible_linux_arm64_test, False),
+    "linux_arm64": (_web_compatible_linux_arm64_test, True),
     "linux_x64": (_web_compatible_linux_x64_test, True),
     "macos_arm64": (_web_compatible_macos_arm64_test, True),
     "macos_x64": (_web_compatible_macos_x64_test, True),
@@ -808,7 +808,7 @@ def flutter_integration_test_test_suite(name):
             name = name + "_web_compatible_" + platform,
             size = "small",
             target_under_test = ":_it_web_compatible_probe",
-            expected = [] if pinned else ["web_integration_test_requires_linux_x86_64_or_macos"],
+            expected = [] if pinned else ["web_integration_test_requires_linux_or_macos"],
         )
     flutter_integration_test(
         name = "_it_web_user_compatible",
@@ -831,7 +831,7 @@ def flutter_integration_test_test_suite(name):
         tags = ["manual"],
     )
     declared = str(native.existing_rule("_it_web_user_compatible")["target_compatible_with"])
-    for constraint in ("@platforms//os:linux", "web_integration_test_requires_linux_x86_64_or_macos"):
+    for constraint in ("@platforms//os:linux", "web_integration_test_requires_linux_or_macos"):
         if constraint not in declared:
             fail("web flutter_integration_test lacks %s in target_compatible_with: %s" % (constraint, declared))
 

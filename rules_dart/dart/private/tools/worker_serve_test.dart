@@ -118,6 +118,8 @@ _Rig _createRig(
   void Function()? onWrite,
   void Function() onIdle = _noIdleStep,
   Duration clockOffset = Duration.zero,
+  _Clock? clock,
+  _Timers? timers,
 }) {
   final input = StreamController<List<int>>();
   final output = StreamController<List<int>>();
@@ -141,6 +143,8 @@ _Rig _createRig(
     idleDelay: idleDelay,
     onIdle: onIdle,
     clockOffset: clockOffset,
+    clock: (clock ?? _Clock()).now,
+    startTimer: (timers ?? _Timers()).start,
   );
   Future<List<_Answer>> answers() =>
       WorkerFrames(Stream<List<int>>.value(List<int>.of(bytes)))
@@ -166,6 +170,36 @@ _Rig _createRig(
 }
 
 void _noIdleStep() {}
+
+/// A clock that only a test moves.
+final class _Clock {
+  _Clock([DateTime? start]) : _now = start ?? DateTime.utc(2026);
+
+  DateTime _now;
+
+  DateTime now() => _now;
+
+  /// Lets [milliseconds] pass.
+  void pass(int milliseconds) =>
+      _now = _now.add(Duration(milliseconds: milliseconds));
+}
+
+/// The timers a worker started. They end only when a test says so.
+final class _Timers {
+  final List<Duration> delays = [];
+  final List<_FakeTimer> started = [];
+  final List<void Function()> _callbacks = [];
+
+  Timer start(Duration delay, void Function() callback) {
+    delays.add(delay);
+    _callbacks.add(callback);
+    started.add(_FakeTimer());
+    return started.last;
+  }
+
+  /// Ends the last timer, as if its delay had run out.
+  void endLast() => _callbacks.last();
+}
 
 final class _FakeTimer implements Timer {
   bool cancelled = false;
@@ -224,6 +258,7 @@ void _registerSandboxTests() {
     final Directory folder = Directory.systemTemp.createTempSync('sandbox');
     addTearDown(() => folder.deleteSync(recursive: true));
     final DateTime made = folder.statSync().modified;
+    final clock = _Clock(made.add(const Duration(seconds: 1)));
     final arrivals = <DateTime>[];
     final writes = <DateTime>[];
     final _Rig rig = _createRig(
@@ -231,12 +266,13 @@ void _registerSandboxTests() {
         arrivals.add(arrival);
         return (exitCode: 0, output: '');
       },
-      started: DateTime.now(),
+      started: clock.now(),
       sandbox: WorkerSandbox.at(folder),
+      clock: clock,
       onWrite: () {
-        writes.add(DateTime.now());
+        writes.add(clock.now());
         // The program is held up while it writes.
-        sleep(const Duration(milliseconds: 50));
+        clock.pass(50);
       },
     );
     // Each is seen long after it was sent. The third is not even a request.
@@ -246,8 +282,8 @@ void _registerSandboxTests() {
       _framedPayload([0xff]),
       _request(0, ['third']),
     ].indexed) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
       rig.send(sent);
+      clock.pass(50);
       await rig.waitForAnswers(index + 1);
     }
     await rig.finish();
@@ -255,31 +291,33 @@ void _registerSandboxTests() {
       expect(arrivals, everyElement(DateTime.fromMillisecondsSinceEpoch(0)));
       return;
     }
-    expect(arrivals.first, made);
-    expect(arrivals[1].isAfter(writes[0]), isFalse);
-    expect(arrivals[1].isBefore(made), isFalse);
-    expect(arrivals[2].isAfter(writes[2]), isFalse);
-    expect(arrivals[2].isAfter(writes[1]), isTrue);
+    expect(arrivals, [made, writes[0], writes[2]]);
   });
 
   test('a cancelled request that ends late moves nothing', () async {
     final Directory folder = Directory.systemTemp.createTempSync('sandbox');
     addTearDown(() => folder.deleteSync(recursive: true));
     final release = Completer<void>();
+    final clock = _Clock();
     final arrivals = <String, DateTime>{};
-    final _Rig rig = _createRig((Uint8List frame, _, DateTime arrival) async {
-      arrivals[_argumentOf(frame)] = arrival;
-      if (_argumentOf(frame) == 'given up') await release.future;
-      return (exitCode: 0, output: '');
-    }, sandbox: WorkerSandbox.at(folder));
+    final _Rig rig = _createRig(
+      (Uint8List frame, _, DateTime arrival) async {
+        arrivals[_argumentOf(frame)] = arrival;
+        if (_argumentOf(frame) == 'given up') await release.future;
+        return (exitCode: 0, output: '');
+      },
+      sandbox: WorkerSandbox.at(folder),
+      clock: clock,
+    );
     rig
       ..send(_request(1, ['given up']))
       ..send(_request(1, [], cancel: true));
     await rig.waitForAnswers(1);
-    final sent = DateTime.now();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final DateTime sent = clock.now();
+    clock.pass(50);
     release.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await pumpEventQueue();
+    clock.pass(50);
     rig.send(_request(2, ['next']));
     await rig.waitForAnswers(2);
     await rig.finish();
@@ -295,7 +333,7 @@ void _registerIdleTests() {
     output.stream.listen((_) {
       if (!answered.isCompleted) answered.complete();
     });
-    final delays = <Duration>[];
+    final timers = _Timers();
     var idleSteps = 0;
     final Future<void> done = serveWorker(
       input: input.stream,
@@ -304,9 +342,9 @@ void _registerIdleTests() {
       maxConcurrent: 1,
       onIdle: () => idleSteps++,
       startTimer: (Duration delay, void Function() callback) {
-        delays.add(delay);
-        callback();
-        return _FakeTimer();
+        final Timer timer = timers.start(delay, callback);
+        timers.endLast();
+        return timer;
       },
     );
     input.add(_request(1, ['first']));
@@ -314,7 +352,7 @@ void _registerIdleTests() {
     await input.close();
     await done;
     await output.close();
-    expect(delays, [idleCompactDelay]);
+    expect(timers.delays, [idleCompactDelay]);
     expect(idleCompactDelay, const Duration(seconds: 30));
     expect(idleSteps, 1);
   });
@@ -343,26 +381,43 @@ void _registerIdleTests() {
 
   test('the idle step runs once per idle spell, never mid-request', () async {
     var idleSteps = 0;
+    final timers = _Timers();
+    final slowEntered = Completer<void>();
     final release = Completer<void>();
     final _Rig rig = _createRig(
       (Uint8List frame, _, _) async {
-        if (_argumentOf(frame) == 'slow') await release.future;
+        if (_argumentOf(frame) == 'slow') {
+          slowEntered.complete();
+          await release.future;
+        }
         return (exitCode: 0, output: '');
       },
       idleDelay: const Duration(milliseconds: 50),
       onIdle: () => idleSteps++,
+      timers: timers,
     );
     rig.send(_request(1, ['fast']));
     await rig.waitForAnswers(1);
+    await pumpEventQueue();
+    expect(timers.delays, [const Duration(milliseconds: 50)]);
     rig.send(_request(2, ['slow']));
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await slowEntered.future;
+    expect(timers.started.single.cancelled, isTrue);
+    timers.endLast();
     expect(idleSteps, 0, reason: 'a request came before the delay ran out');
     release.complete();
     await rig.waitForAnswers(2);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await pumpEventQueue();
+    expect(timers.started, hasLength(2), reason: 'a delay after the answer');
+    expect(timers.started.last.cancelled, isFalse);
+    timers.endLast();
     expect(idleSteps, 1, reason: 'one step after the last answer');
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(idleSteps, 1, reason: 'no second step without a new request');
+    await pumpEventQueue();
+    expect(
+      timers.started,
+      hasLength(2),
+      reason: 'no second step without a new request',
+    );
     await rig.finish();
   });
 
@@ -387,6 +442,8 @@ void _registerIdleTests() {
 
   test('a request sent during the idle step came at its begin', () async {
     final arrivals = <DateTime>[];
+    final clock = _Clock();
+    final timers = _Timers();
     DateTime? idleFrom;
     late final _Rig rig;
     rig = _createRig(
@@ -394,21 +451,27 @@ void _registerIdleTests() {
         arrivals.add(arrival);
         return (exitCode: 0, output: '');
       },
-      started: DateTime.now(),
+      started: clock.now(),
       sandbox: _noSandbox,
       idleDelay: const Duration(milliseconds: 50),
+      clock: clock,
+      timers: timers,
       onIdle: () {
-        if (idleFrom != null) return;
-        idleFrom = DateTime.now();
+        idleFrom = clock.now();
         rig.send(_request(2, ['sent while idle']));
         // The step holds the program up: the request is seen only after it.
-        sleep(const Duration(milliseconds: 100));
+        clock.pass(100);
       },
     );
     rig.send(_request(1, ['first']));
+    await rig.waitForAnswers(1);
+    await pumpEventQueue();
+    clock.pass(50);
+    timers.endLast();
     await rig.waitForAnswers(2);
     await rig.finish();
-    expect(arrivals.last.isAfter(idleFrom!), isFalse);
+    expect(arrivals, hasLength(2));
+    expect(arrivals.last, idleFrom);
   });
 
   test('compactHeap runs where the runtime exports the VM function', () {
@@ -605,7 +668,7 @@ void _registerCancelInMemoryTests() {
       rig.send(_request(1, const [], cancel: true));
       await rig.waitForAnswers(1);
       rig.send(_request(2, ['second']));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await pumpEventQueue();
       expect(ran, ['first']);
       release.complete();
       final List<_Answer> answers = await rig.finish();
@@ -619,25 +682,29 @@ void _registerCancelInMemoryTests() {
   );
 
   test('a request that waited behind others came when they began', () async {
-    final started = DateTime(2026);
+    final clock = _Clock();
+    final DateTime started = clock.now();
+    clock.pass(1000);
     final arrivals = <String, DateTime>{};
     final begun = <String, DateTime>{};
     final _Rig rig = _createRig(
       maxConcurrent: 1,
       started: started,
       sandbox: _noSandbox,
+      clock: clock,
       (Uint8List frame, _, DateTime arrival) async {
         final String name = _argumentOf(frame);
         arrivals[name] = arrival;
-        begun[name] = DateTime.now();
+        begun[name] = clock.now();
         // Nothing is read meanwhile, as in a compile or a link.
-        sleep(const Duration(milliseconds: 60));
+        clock.pass(60);
         return (exitCode: 0, output: name);
       },
     );
     rig.send(_request(1, ['first']));
     await rig.waitForAnswers(1);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await pumpEventQueue();
+    clock.pass(100);
     rig
       ..send(_request(2, ['second']))
       ..send(_request(3, ['third']))
@@ -646,7 +713,7 @@ void _registerCancelInMemoryTests() {
     expect(arrivals['first'], started);
     expect(arrivals['second']!.isAfter(begun['first']!), isTrue);
     for (final name in ['second', 'third', 'fourth']) {
-      expect(arrivals[name]!.isAfter(begun['second']!), isFalse, reason: name);
+      expect(arrivals[name], begun['second'], reason: name);
     }
   });
 

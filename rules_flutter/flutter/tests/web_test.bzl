@@ -2,10 +2,12 @@
 
 load("@bazel_skylib//lib:unittest.bzl", "analysistest", "asserts", "unittest")
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("//flutter:providers.bzl", "FlutterWebInfo")
 load("//flutter/private:flutter_kernel_module.bzl", "FlutterKernelModuleInfo")
 load("//flutter/private:flutter_web_application.bzl", "flutter_web_bundle")
 load(
     "//flutter/private:flutter_web_compile.bzl",
+    "dart2js_from_kernel_resource_set",
     "default_dart2js_optimization_level",
     "default_dart2wasm_optimization_level",
     "flutter_dart2js_action",
@@ -13,6 +15,7 @@ load(
     "resolve_web_js_fallback",
     "resolve_web_minify",
     "resolve_web_optimization_level",
+    "wasm_opt_resource_set",
     "web_canvaskit_url_defines",
     "web_compile_resource_set",
     "web_mode_defines",
@@ -568,6 +571,76 @@ _profile_flag_web_defines_test = analysistest.make(
     },
 )
 
+def _assert_wasm_opt_step(env, shared_flags):
+    """Asserts that `wasm-opt` is an action of its own over the module dart2wasm generated.
+
+    Args:
+        env: The analysistest env.
+        shared_flags: Flags both actions must state.
+    """
+    compile = _action(env, "FlutterDart2Wasm")
+    opt = _action(env, "FlutterWasmOpt")
+    if compile == None or opt == None:
+        return
+    _assert_argv(env, compile, present = shared_flags)
+    _assert_argv(env, opt, present = ["compile", "wasm-opt"] + shared_flags)
+    compiled = [f for f in compile.outputs.to_list() if f.path.find("_wasm_unoptimized/") >= 0]
+    for f in compiled:
+        asserts.true(env, f in opt.inputs.to_list(), "FlutterWasmOpt does not read %s" % f.path)
+    asserts.equals(
+        env,
+        [f.basename for f in compiled],
+        [f.basename for f in opt.outputs.to_list()],
+        "what is optimized is what was generated, under the same names",
+    )
+    asserts.equals(
+        env,
+        ["--unoptimized-output=" + compiled[0].path],
+        [a for a in compile.argv if a.startswith("--unoptimized-output=")],
+    )
+
+    # An edit of a source must reach `wasm-opt` through the module alone, or it runs after every edit.
+    asserts.equals(env, [], [f.path for f in opt.inputs.to_list() if f.extension == "dart" or f.path.endswith("package_config.json")])
+
+def _wasm_opt_action_test_impl(ctx):
+    """A release build optimizes the generated module in a second action."""
+    env = analysistest.begin(ctx)
+    _assert_wasm_opt_step(env, ["-O2", "--strip-wasm", "--minify", "--no-source-maps"])
+    return analysistest.end(env)
+
+_wasm_opt_action_test = analysistest.make(
+    _wasm_opt_action_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): False},
+)
+
+def _wasm_opt_source_map_test_impl(ctx):
+    """With source maps, the optimizer reads the generated map and writes the shipped one."""
+    env = analysistest.begin(ctx)
+    _assert_wasm_opt_step(env, ["-O2"])
+    opt = _action(env, "FlutterWasmOpt")
+    _assert_argv(env, opt, absent_substrings = ["--no-source-maps"])
+    asserts.equals(env, ["main.dart.wasm", "main.dart.wasm.map"], sorted([f.basename for f in opt.outputs.to_list()]))
+    return analysistest.end(env)
+
+_wasm_opt_source_map_test = analysistest.make(
+    _wasm_opt_source_map_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "opt", str(Label("//flutter:profile")): False},
+)
+
+def _no_wasm_opt_at_level_0_test_impl(ctx):
+    """At `-O0` dart2wasm has no optimizer step, so it writes the shipped module itself."""
+    env = analysistest.begin(ctx)
+    asserts.equals(env, [], [a.mnemonic for a in analysistest.target_actions(env) if a.mnemonic == "FlutterWasmOpt"])
+    compile = _action(env, "FlutterDart2Wasm")
+    _assert_argv(env, compile, absent_substrings = ["--unoptimized-output"])
+    asserts.true(env, any([f.path.endswith("_wasm/main.dart.wasm") for f in compile.outputs.to_list()]))
+    return analysistest.end(env)
+
+_no_wasm_opt_at_level_0_test = analysistest.make(
+    _no_wasm_opt_at_level_0_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "dbg", str(Label("//flutter:profile")): False},
+)
+
 def _wasm_source_map_test_impl(ctx):
     """`source_maps = True` declares main.dart.wasm.map and ships it.
 
@@ -786,6 +859,52 @@ _experiments_test = analysistest.make(
     },
 )
 
+def _js_from_icon_kernel_test_impl(ctx):
+    """On a line whose shaker reads a kernel, dart2js starts from that kernel.
+
+    Its front end runs once, as in `flutter build web`: the kernel carries the
+    options of the dart2js program, and the compile reads no source. On the
+    other line dart2js compiles the sources, and no kernel is made.
+    """
+    env = analysistest.begin(ctx)
+    js = _action(env, "FlutterDart2JS")
+    if js == None:
+        return analysistest.end(env)
+    program = js.argv[-1]
+    sources = [f.path for f in js.inputs.to_list() if "web_fixture" in f.path and f.basename.endswith(".dart")]
+    if flutter_line(ctx).icon_tree_shaker != "const_finder":
+        asserts.true(env, program.endswith(".dart"), "dart2js compiles the sources: %s" % program)
+        asserts.true(env, len(sources) > 0, "the sources are inputs")
+        return analysistest.end(env)
+
+    cfe = _action(env, "FlutterDart2JSCFE")
+    if cfe == None:
+        return analysistest.end(env)
+    kernel = cfe.outputs.to_list()[0]
+    asserts.equals(env, kernel.path + "/app.dill", program)
+    asserts.true(env, kernel in js.inputs.to_list(), "the kernel is an input of the compile")
+    asserts.equals(env, [], sources, "the compile from a kernel declares no source")
+    _assert_argv(env, js, absent_substrings = ["--packages=", "--multi-root="])
+
+    # The flags the front end and the compile have in common say the same.
+    shared = ["-D", "-O", "--minify", "--no-minify", "--native-null-assertions", "--no-native-null-assertions", "--define-file="]
+    flags = [
+        [a for a in action.argv if any([a.startswith(prefix) for prefix in shared])]
+        for action in [cfe, js]
+    ]
+    asserts.true(env, len(flags[0]) > 2, "the front end states its options: %s" % cfe.argv)
+    asserts.equals(env, flags[0], flags[1])
+    return analysistest.end(env)
+
+_js_from_icon_kernel_test = analysistest.make(
+    _js_from_icon_kernel_test_impl,
+    attrs = FLUTTER_LINE_ATTR,
+    config_settings = {
+        "//command_line_option:compilation_mode": "opt",
+        str(Label("//flutter:profile")): False,
+    },
+)
+
 def _web_conditional_icon_test_impl(ctx):
     """The icon tree shaker sees the program the web compilers build.
 
@@ -846,6 +965,60 @@ _web_conditional_icon_test = analysistest.make(
         "//command_line_option:compilation_mode": "opt",
         str(Label("//flutter:profile")): False,
     },
+)
+
+def _unoptimized_wasm_test_impl(ctx):
+    """`//flutter:unoptimized_wasm` ships the module dart2wasm generated, and marks the bundle.
+
+    The dart2wasm action stays the release build's: it writes the same
+    `_wasm_unoptimized/` files, and `-o` still names the shipped module, which
+    is a link to the generated one here.
+    """
+    env = analysistest.begin(ctx)
+    target = analysistest.target_under_test(env)
+    wasm = _action(env, "FlutterDart2Wasm")
+    if wasm == None:
+        return analysistest.end(env)
+    runs = [a for a in analysistest.target_actions(env) if a.mnemonic == "FlutterWasmOpt"]
+    asserts.equals(env, 0, len(runs), "wasm-opt is left out")
+    generated = [f.short_path for f in wasm.outputs.to_list() if "_wasm_unoptimized/main.dart.wasm" in f.short_path]
+    asserts.equals(env, ctx.attr.modules, len(generated), "generated module files: %s" % generated)
+    links = [
+        a
+        for a in analysistest.target_actions(env)
+        if a.mnemonic == "Symlink" and "_wasm/main.dart.wasm" in a.outputs.to_list()[0].short_path
+    ]
+    asserts.equals(env, sorted(generated), sorted([a.inputs.to_list()[0].short_path for a in links]))
+    asserts.true(env, any([a.endswith("_wasm/main.dart.wasm") for a in wasm.argv]), "%s" % wasm.argv)
+    asserts.true(env, target[FlutterWebInfo].unoptimized_wasm, "the bundle is marked")
+    return analysistest.end(env)
+
+_OPT_UNOPTIMIZED = {
+    "//command_line_option:compilation_mode": "opt",
+    str(Label("//flutter:profile")): False,
+    str(Label("//flutter:unoptimized_wasm")): True,
+}
+
+_unoptimized_wasm_test = analysistest.make(
+    _unoptimized_wasm_test_impl,
+    attrs = {"modules": attr.int(doc = "How many files dart2wasm generates: the module, and its map.", default = 1)},
+    config_settings = _OPT_UNOPTIMIZED,
+)
+
+def _not_unoptimized_test_impl(ctx):
+    """A bundle that has no `wasm-opt` run to leave out is not marked."""
+    env = analysistest.begin(ctx)
+    asserts.false(env, analysistest.target_under_test(env)[FlutterWebInfo].unoptimized_wasm)
+    return analysistest.end(env)
+
+_unoptimized_wasm_js_test = analysistest.make(_not_unoptimized_test_impl, config_settings = _OPT_UNOPTIMIZED)
+_unoptimized_wasm_dbg_test = analysistest.make(
+    _not_unoptimized_test_impl,
+    config_settings = _OPT_UNOPTIMIZED | {"//command_line_option:compilation_mode": "dbg"},
+)
+_unoptimized_wasm_default_test = analysistest.make(
+    _not_unoptimized_test_impl,
+    config_settings = {"//command_line_option:compilation_mode": "opt"},
 )
 
 def _dump_info_test_impl(ctx):
@@ -1433,6 +1606,12 @@ def _web_optimization_level_defaults_test_impl(ctx):
         web_compile_resource_set("osx", 30000)["memory"] > web_compile_resource_set("osx", 15000)["memory"],
         "a larger program must book more memory",
     )
+    asserts.equals(env, {"cpu": 1, "memory": 550}, wasm_opt_resource_set(2300)("osx", 1))
+    asserts.true(
+        env,
+        wasm_opt_resource_set(30000)("osx", 1)["memory"] > wasm_opt_resource_set(15000)("osx", 1)["memory"],
+        "the optimizer of a larger program must book more memory",
+    )
 
     asserts.equals(env, False, resolve_web_minify("auto", "debug"))
     asserts.equals(env, False, resolve_web_minify("auto", "profile"))
@@ -1441,6 +1620,7 @@ def _web_optimization_level_defaults_test_impl(ctx):
     asserts.equals(env, ["dart.vm.profile=true"], web_mode_defines("profile"))
     asserts.equals(env, [], web_mode_defines("debug"))
 
+    asserts.equals(env, {"cpu": 1, "memory": 1600}, dart2js_from_kernel_resource_set(2300)("osx", 1))
     return unittest.end(env)
 
 def _web_sdk_repo_rewrite_and_build_test_impl(ctx):
@@ -1852,6 +2032,39 @@ def web_test_suite(name):
         expected_basename = "libraries.windows-x64.json",
     )
 
+    _wasm_opt_action_test(
+        name = name + "_wasm_opt_action",
+        target_under_test = ":_web_fixture",
+    )
+    _wasm_opt_source_map_test(
+        name = name + "_wasm_opt_source_map",
+        target_under_test = ":_web_map_fixture",
+    )
+    _unoptimized_wasm_test(
+        name = name + "_unoptimized_wasm",
+        target_under_test = ":_web_fixture",
+    )
+    _unoptimized_wasm_test(
+        name = name + "_unoptimized_wasm_source_map",
+        modules = 2,
+        target_under_test = ":_web_map_fixture",
+    )
+    _unoptimized_wasm_js_test(
+        name = name + "_unoptimized_wasm_js",
+        target_under_test = ":_web_dump_info_js_fixture",
+    )
+    _unoptimized_wasm_dbg_test(
+        name = name + "_unoptimized_wasm_dbg",
+        target_under_test = ":_web_fixture",
+    )
+    _unoptimized_wasm_default_test(
+        name = name + "_unoptimized_wasm_default",
+        target_under_test = ":_web_fixture",
+    )
+    _no_wasm_opt_at_level_0_test(
+        name = name + "_no_wasm_opt_at_level_0",
+        target_under_test = ":_web_fixture",
+    )
     _wasm_source_map_test(
         name = name + "_wasm_source_map",
         target_under_test = ":_web_map_fixture",
@@ -1921,6 +2134,11 @@ def web_test_suite(name):
         name = name + "_conditional_icon",
         target_under_test = ":_web_cond_fixture",
     )
+    for fixture in ["cond", "js_flags", "dump_info_js"]:
+        _js_from_icon_kernel_test(
+            name = name + "_js_from_icon_kernel_" + fixture,
+            target_under_test = ":_web_%s_fixture" % fixture,
+        )
     _web_no_module_aspect_opt_test(
         name = name + "_no_module_aspect_opt",
         target_under_test = ":_web_cond_fixture",

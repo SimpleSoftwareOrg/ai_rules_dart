@@ -248,6 +248,7 @@
 @rules_dart//dart:defs.bzl dart_wasm_binary attr package_name STRING default=""
 @rules_dart//dart:defs.bzl dart_wasm_binary attr srcs LABEL_LIST default=[]
 @rules_dart//dart:defs.bzl dart_wasm_binary rule
+@rules_dart//dart:defs.bzl dart_web_test attr compiler STRING default="auto" [experimental]
 @rules_dart//dart:defs.bzl dart_web_test attr data LABEL_LIST default=[]
 @rules_dart//dart:defs.bzl dart_web_test attr defines STRING_LIST default=[]
 @rules_dart//dart:defs.bzl dart_web_test attr deps LABEL_LIST default=[]
@@ -565,6 +566,7 @@
 @rules_dart//dart:utils.bzl declare_library_digests param srcs mandatory
 @rules_dart//dart:utils.bzl dep_kernels_or_none function
 @rules_dart//dart:utils.bzl dep_kernels_or_none param deps mandatory
+@rules_dart//dart:utils.bzl dep_kernels_or_none param module_info default=None [experimental]
 @rules_dart//dart:utils.bzl dep_library_digests function
 @rules_dart//dart:utils.bzl dep_library_digests param dep_kernels mandatory
 @rules_dart//dart:utils.bzl derive_lib_root function
@@ -710,6 +712,7 @@
 @rules_dart//dart:utils.bzl library_kernel_info param options mandatory
 @rules_dart//dart:utils.bzl library_kernel_options function
 @rules_dart//dart:utils.bzl library_kernel_options param env_keys default=["*"] [experimental]
+@rules_dart//dart:utils.bzl library_kernel_options param module_info default=None [experimental]
 @rules_dart//dart:utils.bzl library_kernel_options param non_standalone default=False
 @rules_dart//dart:utils.bzl library_kernel_options param opaque mandatory
 @rules_dart//dart:utils.bzl library_kernel_options param rule_deps default=None
@@ -748,6 +751,7 @@
 @rules_dart//dart:utils.bzl modular_executable_tools param compile_flags default=[]
 @rules_dart//dart:utils.bzl modular_executable_tools param ctx mandatory
 @rules_dart//dart:utils.bzl modular_executable_tools param kernel_mode mandatory
+@rules_dart//dart:utils.bzl modular_executable_tools param module_info default=None [experimental]
 @rules_dart//dart:utils.bzl modular_executable_tools param own_defines default=[]
 @rules_dart//dart:utils.bzl modular_executable_tools param own_files mandatory
 @rules_dart//dart:utils.bzl modular_executable_tools param own_record mandatory
@@ -826,6 +830,7 @@ flag @rules_dart//dart:shared_test_part bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
 flag @rules_dart//dart:test_suite_host bool_flag default=True
 flag @rules_dart//dart:vm_options repeatable_string_flag default=[]
+flag @rules_dart//dart:web_test_compiler string_flag default="dart2js" [experimental]
 
 # Output groups (by hand): output_group <rule or macro> <group>
 output_group dart_analyze dart_analyze

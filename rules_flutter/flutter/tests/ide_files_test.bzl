@@ -62,6 +62,7 @@ _COMPILE_MNEMONICS = {
     "FlutterSeedKernel": True,
     "FlutterTestSnapshot": True,
     "FlutterToolKernel": True,
+    "FlutterWasmOpt": True,
     "FlutterWebBundle": True,
     "FlutterWebNativeModules": True,
     "FlutterWindowsBundle": True,

@@ -13,7 +13,7 @@ Load this file from your BUILD files to access the following rules:
 - `dart_binary_bundle`: Packages a `dart_binary` into a standalone folder with `bin/<exe>` and `lib/<libraries>` (and optional `share/<data>`).
 - `dart_test`: Runs a Dart test file using the Dart VM.
 - `dart_test_group`: Experimental. Runs several `dart_test` files in one `package:test` process.
-- `dart_web_test`: Runs a `package:test` suite in headless Chrome (dart2js).
+- `dart_web_test`: Runs a `package:test` suite in headless Chrome.
 - `dart_analysis_options`: An `analysis_options.yaml` plus the packages its `include:` directives resolve against.
 - `dart_analysis_config`: Lists every `dart_analysis_options` for the `dart_analyze` aspect (`//dart:analyze.bzl`), which runs `dart analyze` and the `dart format` check under `bazel test`.
 - `dart_analysis_test`: Runs the `dart_analyze` aspect's checks on named targets `bazel test //...` cannot reach (tagged `manual`, fixtures).
@@ -402,7 +402,7 @@ Outputs `<name>.wasm`, the `<name>.mjs` loader that instantiates it, `<name>.sup
 load("@rules_dart//dart:defs.bzl", "dart_web_test")
 ```
 
-Compiles a `package:test` suite to JavaScript with dart2js and runs it in the pinned headless Chrome, so tests using `package:web` or `dart:js_interop` run without a browser on the machine. `deps` must include `package:test` 1.34.0 or newer directly. Chrome runs with `--no-sandbox`, its pinned runtime libraries and its own profile directory below `TEST_TMPDIR`.
+Compiles a `package:test` suite to JavaScript and runs it in the pinned headless Chrome, so tests using `package:web` or `dart:js_interop` run without a browser on the machine. `deps` must include `package:test` 1.34.0 or newer directly. Chrome runs with `--no-sandbox`, its pinned runtime libraries and its own profile directory below `TEST_TMPDIR`.
 
 ### Attributes
 
@@ -410,8 +410,9 @@ Compiles a `package:test` suite to JavaScript with dart2js and runs it in the pi
 | --- | --- | --- | --- | --- |
 | `name` | `NAME` | Yes | — | A unique name for this target. |
 | `main` | `LABEL` | Yes | — | The Dart test file to run in the browser. Must contain a top-level `main()` function and use `package:test`. |
+| `compiler` | `STRING` | No | `"auto"` | Experimental. What compiles the test to JavaScript: `dart2js` compiles the test and all of its dependencies as one program. `dartdevc`, the compiler of `flutter run -d chrome`, compiles each `dart_library` to a module of its own that all tests share, so an edit compiles one library, not one program for each test. `auto` takes the setting `--@rules_dart//dart:web_test_compiler`, and `dart2js` under `-c opt`. The two compilers differ in a few error texts and types: see "Browser tests" in the testing guide. |
 | `data` | `LABEL_LIST` | No | `[]` | Additional files added to the test's runfiles. |
-| `defines` | `STRING_LIST` | No | `[]` | Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time dart2js compile, so `String.fromEnvironment` resolves to it. |
+| `defines` | `STRING_LIST` | No | `[]` | Dart environment declarations (`key=value`). Each entry becomes a `-Dkey=value` flag on the build-time compile, so `String.fromEnvironment` resolves to it. With `dartdevc` they are the environment of every module of the test, so two tests with equal `defines` share their modules. |
 | `deps` | `LABEL_LIST` | No | `[]` | `dart_library` targets this test depends on. Must include `package:test` directly; `package:test` 1.34.0 or newer is required. |
 | `env` | `STRING_DICT` | No | `{}` | Environment variables set when the test runs. Values expand `$(rlocationpath ...)` and the other location functions for labels in `data`. |
 | `pubspec` | `LABEL` | No | `None` | The project's `pubspec.yaml`. The test runs in its directory, as `dart test` runs a test in its package's. Without it the test runs in the runfiles root of the main repository. |

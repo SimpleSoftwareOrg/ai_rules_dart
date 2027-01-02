@@ -18,16 +18,26 @@ A debug build skips the JS fallback unless `js_fallback` asks for it, as
 
 Both dart2wasm and dart2js take .dart source directly (not kernel .dill),
 so we skip the frontend_server kernel compilation step used by desktop/mobile.
+
+With debug_compiler="dartdevc" a debug build compiles no whole program: each
+library below the app is a module of JavaScript (`flutter_web_module_aspect`),
+and `main.dart.js` loads them, as `flutter run -d chrome` does. The bundle is
+one directory then too, with the modules under `modules/`.
+
+On a line whose icon tree shaker reads a kernel, dart2js's front end writes that
+kernel in an action of its own, and the dart2js compile starts from it.
 """
 
+load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
 load("@rules_dart//dart:providers.bzl", "DartInfo")
 load("@rules_dart//dart:utils.bzl", "collect_packages", "collect_transitive_srcs", "derive_lib_root")
 
 # buildifier: disable=bzl-visibility
-load("@rules_dart//dart/internal:utils.bzl", "dart_analyzable_info_with_package", "dart_package_identity")
+load("@rules_dart//dart/internal:utils.bzl", "MODULAR_KERNEL_TOOLCHAINS", "dart_analyzable_info_with_package", "dart_package_identity")
 load("//flutter:providers.bzl", "FlutterNativeLibraryInfo", "FlutterWebInfo")
 load(
     "//flutter/private:app_entrypoint.bzl",
+    "app_scheme_location",
     "app_scheme_rel_path",
     "package_lib_prefix",
     "records_package_config",
@@ -44,15 +54,26 @@ load(
     "resolve_flutter_sdk_info",
     "sdk_dart_defines",
 )
-load("//flutter/private:debug_guard.bzl", "print_debug_notice")
+load("//flutter/private:debug_guard.bzl", "print_debug_notice", "print_unoptimized_wasm_notice")
 load("//flutter/private:flutter_bundle.bzl", "APP_VERSION_FLAG_ATTRS", "BUNDLE_ATTRS", "app_version", "app_version_outputs", write_web_bundle = "flutter_web_bundle")
 load("//flutter/private:flutter_bundle_info.bzl", "make_flutter_bundle_info")
+load("//flutter/private:flutter_defines_files.bzl", "WEB_DEBUG_COMPILERS", "WEB_DEBUG_COMPILER_ATTR", "web_debug_compiler", "web_modules_transition")
 load("//flutter/private:flutter_info.bzl", "collect_flutter_plugin_deps", "flutter_info_forward_aspect")
 load(
+    "//flutter/private:flutter_kernel_module.bzl",
+    "MODULAR_KERNEL_ATTRS",
+    "TRACKS_MODULES_ATTR",
+    "compile_flutter_web_modules",
+    "flutter_module_tools",
+    "flutter_web_module_aspect",
+)
+load(
     "//flutter/private:flutter_web_compile.bzl",
+    "UNOPTIMIZED_WASM_ATTR",
     "flutter_dart2js_action",
     "flutter_dart2js_cfe_action",
     "flutter_dart2wasm_action",
+    "leaves_wasm_unoptimized",
     "make_dart2js_cfe_request",
     "make_dart2js_request",
     "make_dart2wasm_request",
@@ -62,7 +83,7 @@ load(
     "web_compile_tool_inputs",
     "web_sdk_files_for_dart2js",
 )
-load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "LAYERING_CHECK_TOOLCHAINS", "layering_output_groups")
+load("//flutter/private:layering_check.bzl", "LAYERING_CHECK_ASPECT", "LAYERING_CHECK_ATTRS", "layering_output_groups", "layering_toolchains")
 load("//flutter/private:plugin_registrant.bzl", "WEB_NOOP_REGISTRANT", "generate_dart_plugin_registrant")
 load(
     "//flutter/private:validation.bzl",
@@ -151,7 +172,8 @@ def _web_inject_registrant(ctx, packages, all_srcs):
     """Generates the web plugin registrant, stubbing flutter_web_plugins.
 
     Returns:
-      A `(plugins, registrant, packages, all_srcs)` tuple.
+      A `(plugins, registrant, packages, all_srcs, stub)` tuple. `stub` is the
+      stand-in for `package:flutter_web_plugins` among `all_srcs`, or None.
     """
     plugins = collect_flutter_plugin_deps(ctx.attr.deps).all_plugins
     registrant = generate_dart_plugin_registrant(ctx, plugins, target_platform = "web")
@@ -179,7 +201,8 @@ def _web_inject_registrant(ctx, packages, all_srcs):
         )
         packages = packages + [stub_pkg]
         all_srcs = all_srcs + [web_plugins_stub]
-    return plugins, registrant, packages, all_srcs, registrant != None and not has_real_web_plugins
+        return plugins, registrant, packages, all_srcs, web_plugins_stub
+    return plugins, registrant, packages, all_srcs, None
 
 def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
     """Writes the engine-bootstrap wrapper main and returns the entrypoint.
@@ -189,7 +212,7 @@ def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
     before calling the user's main(). This matches `flutter build web`.
 
     Returns:
-      A struct with `config_file`, `all_srcs` and `entrypoint`.
+      A struct with `config_file`, `all_srcs`, `entrypoint` and `registrant`.
     """
     config_file = records_package_config(ctx, packages)
 
@@ -222,6 +245,7 @@ def _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant):
         config_file = config_file,
         all_srcs = all_srcs,
         entrypoint = entrypoint,
+        registrant = registrant,
     )
 
 def _wasm_options(ctx):
@@ -243,7 +267,7 @@ def _js_options(ctx):
         source_maps = ctx.attr.source_maps,
     )
 
-def _web_compile_wasm(ctx, compile):
+def _web_compile_wasm(ctx, compile, js_kernel):
     """Compiles the primary dart2wasm output, plus the dart2js fallback when asked.
 
     The fallback is skipped when `compile.js_fallback` is False (by default in
@@ -254,6 +278,11 @@ def _web_compile_wasm(ctx, compile):
     names: dart2wasm embeds a sourceMappingURL referencing `<output>.map`
     by name, so the compiled name and the shipped name must be the same
     for the browser to find the map.
+
+    Args:
+        ctx: The rule context.
+        compile: The `compile` struct the rule implementation gathered.
+        js_kernel: The kernel directory the fallback is compiled from, or None.
 
     Returns:
       A `(builds, compile_outputs, compile_copies, dart2js_dirs)` tuple.
@@ -283,6 +312,7 @@ def _web_compile_wasm(ctx, compile):
             _js_options(ctx),
             "canvaskit",
             output_js_fallback_dir,
+            kernel = js_kernel,
         ))
         builds.append(_JS_BUILD)
         dart2js_dirs.append(output_js_fallback_dir)
@@ -298,8 +328,13 @@ def _web_compile_wasm(ctx, compile):
         compile_copies.append({"src": output_wasm_map.path, "dst": "main.dart.wasm.map"})
     return builds, compile_outputs, compile_copies, dart2js_dirs
 
-def _web_compile_js_only(ctx, compile):
+def _web_compile_js_only(ctx, compile, js_kernel):
     """Compiles the JS-only output (tree artifact for deferred loading).
+
+    Args:
+        ctx: The rule context.
+        compile: The `compile` struct the rule implementation gathered.
+        js_kernel: The kernel directory the program is compiled from, or None.
 
     Returns:
       A `(builds, compile_outputs, compile_copies, dart2js_dirs)` tuple.
@@ -310,10 +345,11 @@ def _web_compile_js_only(ctx, compile):
         _js_options(ctx),
         compile.renderer,
         output_js_dir,
+        kernel = js_kernel,
     ))
     return [_JS_BUILD], [], [], [output_js_dir]
 
-def _web_compile_program(ctx, compile):
+def _web_compile_program(ctx, compile, js_kernel):
     """Runs Step 2: compile to WASM (with JS fallback) or JS only.
 
     `web_template` is compiled against `@rules_flutter//flutter:toolchain_type`
@@ -325,20 +361,128 @@ def _web_compile_program(ctx, compile):
     so the compile actions always execute within the Flutter engine's bundled
     `dart-sdk/`.
 
+    Args:
+        ctx: The rule context.
+        compile: The `compile` struct the rule implementation gathered.
+        js_kernel: The kernel directory dart2js compiles from, or None.
+
     Returns:
       A struct with `builds`, `compile_outputs`, `compile_copies` and
       `dart2js_dirs`.
     """
     if ctx.attr.compiler == "dart2wasm":
-        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_wasm(ctx, compile)
+        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_wasm(ctx, compile, js_kernel)
     else:
-        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_js_only(ctx, compile)
+        builds, compile_outputs, compile_copies, dart2js_dirs = _web_compile_js_only(ctx, compile, js_kernel)
     return struct(
         builds = builds,
         compile_outputs = compile_outputs,
         compile_copies = compile_copies,
         dart2js_dirs = dart2js_dirs,
+        modules = None,
     )
+
+# The attributes that say how a whole-program compile works, and each one's value that says nothing.
+_WHOLE_PROGRAM_SETTINGS = {
+    "dump_info": False,
+    "enable_experiments": [],
+    "js_fallback": "auto",
+    "minify_js": "auto",
+    "minify_wasm": "auto",
+    "optimization_level_js": "auto",
+    "optimization_level_wasm": "auto",
+}
+
+def _web_uses_modules(ctx, mode):
+    """Whether this build compiles the app as modules (`debug_compiler`).
+
+    An application that asks for what only a whole-program compile gives keeps
+    its `compiler` where the build setting alone asks for modules, and says so;
+    asking for both in the target fails.
+    """
+    if mode != "debug" or web_debug_compiler(ctx.attr.debug_compiler, ctx.attr._web_debug_compiler[BuildSettingInfo].value) != "dartdevc":
+        return False
+    asks = [name for name, unset in _WHOLE_PROGRAM_SETTINGS.items() if getattr(ctx.attr, name) not in [unset, "false"]]
+    if ctx.attr.renderer == "skwasm":
+        asks.append("renderer")
+    if not asks:
+        return True
+    names = ", ".join(["`%s`" % name for name in asks])
+    if ctx.attr.debug_compiler == "dartdevc":
+        fail("%s: a debug build with `debug_compiler = \"dartdevc\"` has no whole-program compile, which %s set up. Drop one of the two." % (ctx.label, names))
+
+    # buildifier: disable=print
+    print("%s: this debug build compiles the whole program with %s, whatever //flutter:web_debug_compiler says: modules have no %s." % (ctx.label, ctx.attr.compiler, names))
+    return False
+
+def _web_compile_modules(ctx, flutter_sdk_info, wrapped, packages, lib_root, web_plugins_stub, version_defines):
+    """Compiles the app as web modules, and writes the script that loads them.
+
+    Returns:
+      A `_web_compile_program` struct. Its `modules` is the struct
+      `_web_write_bundle` adds to the bundle.
+    """
+    own_files = [ctx.file.main] + [f for f in ctx.files.srcs if f != ctx.file.main]
+    tools = flutter_module_tools(
+        ctx,
+        flutter_sdk_info,
+        own_files,
+        packages,
+        way_out = "`debug_compiler = \"same\"` on this target compiles the whole program with %s instead." % ctx.attr.compiler,
+    )
+    generated = [struct(uri = app_scheme_location(wrapped.registrant).uri, file = wrapped.registrant)]
+    if web_plugins_stub != None:
+        generated.append(struct(uri = "package:flutter_web_plugins/flutter_web_plugins.dart", file = web_plugins_stub))
+    program = compile_flutter_web_modules(
+        ctx,
+        tools,
+        lib_root,
+        packages,
+        wrapped.entrypoint,
+        generated = generated,
+        platform_dill = ctx.file._ddc_outline,
+        version_defines = version_defines,
+    )
+    sdk = {
+        "modules/sdk/" + f.basename: f
+        for f in [ctx.file._ddc_module_loader, ctx.file._ddc_dart_sdk_js, ctx.file._ddc_stack_trace_mapper] +
+                 ([ctx.file._ddc_dart_sdk_js_map] if ctx.attr.source_maps else [])
+    }
+    page = ctx.actions.declare_file(ctx.label.name + "_modules/main.dart.js")
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    args.add(page, format = "--output=%s")
+    args.add("--entry=" + program.entry)
+    args.add("--module-loader=modules/sdk/" + ctx.file._ddc_module_loader.basename)
+    args.add("--dart-sdk=modules/sdk/" + ctx.file._ddc_dart_sdk_js.basename)
+    args.add("--stack-trace-mapper=modules/sdk/" + ctx.file._ddc_stack_trace_mapper.basename)
+    if ctx.attr.native_null_assertions:
+        args.add("--native-non-null-asserts=true")
+    args.add_all(program.modules, map_each = _module_page_arg, expand_directories = False)
+    ctx.actions.run(
+        executable = ctx.executable._web_module_page_tool,
+        arguments = [args],
+        inputs = program.modules,
+        outputs = [page],
+        mnemonic = "FlutterWebModulePage",
+        progress_message = "Writing the script that loads the modules of %{label}",
+        toolchain = None,
+    )
+    return struct(
+        builds = [],
+        compile_outputs = [page],
+        compile_copies = [],
+        dart2js_dirs = [],
+        modules = struct(directories = program.modules, sdk = sdk),
+    )
+
+def _module_bundle_path(module):
+    """Where the bundle holds a module's directory."""
+    return "modules/" + (module.short_path[3:] if module.short_path.startswith("../") else "_main/" + module.short_path)
+
+def _module_page_arg(module):
+    return "--module=%s=%s" % (module.path, _module_bundle_path(module))
 
 def _web_tree_shake_kernel(ctx, compile, renderer):
     """Compiles the icon tree-shake kernel, on a line whose shaker reads one.
@@ -349,14 +493,15 @@ def _web_tree_shake_kernel(ctx, compile, renderer):
     environment, and a `--target flutter` kernel against the VM platform takes
     the VM branch, so a font shaken from it lacks glyphs the shipped program
     draws. `dart compile js --cfe-only` is what stock runs to produce the
-    `app.dill` const_finder reads; it takes the same sources as the shipped
-    program, with the shipped renderer's defines.
+    `app.dill` const_finder reads. As there, it is the front end of the dart2js
+    program where the bundle has one, so its defines are that program's; the
+    kernel of a WASM-only bundle carries the WASM renderer's.
 
     Returns:
       The compile's output directory, whose `app.dill` is the kernel.
     """
     out = ctx.actions.declare_directory(ctx.label.name + "_icon_kernel")
-    flutter_dart2js_cfe_action(ctx, make_dart2js_cfe_request(compile, renderer, out))
+    flutter_dart2js_cfe_action(ctx, make_dart2js_cfe_request(compile, _js_options(ctx), renderer, out))
     return out
 
 def _web_native_module_files(ctx):
@@ -375,7 +520,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
         ctx: The rule context.
         flutter_sdk_info: The resolved Flutter SDK.
         program: The `_web_compile_program` struct (`compile_outputs`,
-            `dart2js_dirs`).
+            `dart2js_dirs`, `modules`).
         build: `struct(mode, renderer, icon_kernel, js_fallback)`.
 
     Returns:
@@ -384,7 +529,7 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
       output group: `bazel build //your:app --output_groups=dump_info`.
     """
     native_module_files = _web_native_module_files(ctx)
-    extra = bool(native_module_files) or ctx.attr.dump_info
+    extra = bool(native_module_files) or ctx.attr.dump_info or program.modules != None
     output_dir = ctx.actions.declare_directory(ctx.label.name + "_web")
     tool_dir = ctx.actions.declare_directory(ctx.label.name + "_web_bundle") if extra else output_dir
     write_web_bundle(
@@ -402,7 +547,8 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
         static_assets_url = ctx.attr.static_assets_url if ctx.attr.static_assets_url != "/" else None,
         pwa_strategy = None if ctx.attr.pwa else "none",
         renderer = build.renderer,
-        wasm = ctx.attr.compiler == "dart2wasm",
+        wasm = ctx.attr.compiler == "dart2wasm" and program.modules == None,
+        ddc = program.modules != None,
         js_fallback = build.js_fallback,
         source_maps = ctx.attr.source_maps,
         web_defines = ctx.attr.web_defines,
@@ -429,20 +575,32 @@ def _web_write_bundle(ctx, flutter_sdk_info, program, build):
                 "src": program.dart2js_dirs[0].path + "/main.dart.js.info.json",
                 "dst": dump_info_file.path,
             })
+        copy_dirs = [{"src": tool_dir.path, "dst": "."}]
+        module_files = depset()
+        if program.modules != None:
+            module_files = depset(program.modules.sdk.values(), transitive = [program.modules.directories])
+            copies += [{"src": f.path, "dst": path} for path, f in program.modules.sdk.items()]
+
+            # The page reads no index, and a map only where `source_maps` asks for them.
+            exclude = ["index.json"] + ([] if ctx.attr.source_maps else ["*.map"])
+
+            # lint-allow: depset-flatten terminal: the application's own bundle lists each module of its closure, once
+            for module in program.modules.directories.to_list():
+                copy_dirs.append({"src": module.path, "dst": _module_bundle_path(module), "exclude": exclude})
         config = ctx.actions.declare_file(ctx.label.name + "_web_bundle_config.json")
         ctx.actions.write(config, json.encode({
             "output_dir": output_dir.path,
             "copies": copies,
-            "copy_dirs": [{"src": tool_dir.path, "dst": "."}],
+            "copy_dirs": copy_dirs,
             "extracts": extracts,
         }))
         ctx.actions.run(
             executable = ctx.executable._bundle_tool,
             arguments = ["--config", config.path],
-            inputs = [tool_dir, config] + native_module_files + program.dart2js_dirs[:1],
+            inputs = depset([tool_dir, config] + native_module_files + program.dart2js_dirs[:1], transitive = [module_files]),
             outputs = [output_dir] + ([dump_info_file] if dump_info_file else []),
-            mnemonic = "FlutterWebNativeModules",
-            progress_message = "Adding the native modules of %s" % ctx.label,
+            mnemonic = "FlutterWebNativeModules" if program.modules == None else "FlutterWebModules",
+            progress_message = "Adding the %smodules of %s" % ("native " if program.modules == None else "", ctx.label),
             toolchain = None,
         )
     output_groups = layering_output_groups(ctx, "dump_info", [dump_info_file] if dump_info_file else [])
@@ -514,6 +672,12 @@ def _flutter_web_bundle_impl(ctx):
     mode = web_build_mode(ctx)
     is_debug = mode == "debug"
     print_debug_notice(ctx, mode)
+    uses_modules = _web_uses_modules(ctx, mode)
+    if uses_modules:
+        renderer = "canvaskit"
+    unoptimized_wasm = not uses_modules and leaves_wasm_unoptimized(ctx, mode)
+    if unoptimized_wasm:
+        print_unoptimized_wasm_notice(ctx)
     shake_icons = ctx.attr.tree_shake_icons and not is_debug
     shake_from_kernel = flutter_sdk_info.line.icon_tree_shaker == "const_finder"
 
@@ -525,12 +689,12 @@ def _flutter_web_bundle_impl(ctx):
     lib_root = sources.lib_root
 
     # Generate web wrapper main with ui_web.bootstrapEngine().
-    _, registrant, packages, all_srcs, stubbed_web_plugins = _web_inject_registrant(ctx, packages, all_srcs)
+    _, registrant, packages, all_srcs, web_plugins_stub = _web_inject_registrant(ctx, packages, all_srcs)
 
     wrapped = _web_write_wrapper(ctx, packages, all_srcs, lib_root, registrant)
     config_file = wrapped.config_file
     dev_package_config = (
-        records_package_config(ctx, sources.packages, filename = ctx.label.name + ".dev_package_config.json") if stubbed_web_plugins else config_file
+        records_package_config(ctx, sources.packages, filename = ctx.label.name + ".dev_package_config.json") if web_plugins_stub else config_file
     )
     all_srcs = wrapped.all_srcs
 
@@ -554,10 +718,21 @@ def _flutter_web_bundle_impl(ctx):
         web_compile_inputs = web_compile_tool_inputs(flutter_sdk_info.dart_vm_files),
         web_guard_tool = ctx.executable._web_guard_tool,
         enable_experiments = ctx.attr.enable_experiments,
+        unoptimized_wasm = unoptimized_wasm,
         record_uses = shake_icons and not shake_from_kernel,
         js_fallback = ctx.attr.compiler == "dart2wasm" and resolve_web_js_fallback(ctx.attr.js_fallback, mode, ctx.attr.dump_info),
     )
-    program = _web_compile_program(ctx, compile)
+
+    # On a line whose shaker reads a kernel, that kernel is the front end's half of the dart2js compile, where there is one.
+    icon_kernel = None
+    js_kernel = None
+    if shake_icons and shake_from_kernel:
+        icon_kernel = _web_tree_shake_kernel(ctx, compile, "canvaskit" if compile.js_fallback else compile.renderer)
+        js_kernel = icon_kernel if ctx.attr.compiler == "dart2js" or compile.js_fallback else None
+    if uses_modules:
+        program = _web_compile_modules(ctx, flutter_sdk_info, wrapped, packages, lib_root, web_plugins_stub, version_defines)
+    else:
+        program = _web_compile_program(ctx, compile, js_kernel)
 
     # Step 3: the web directory, written by the Flutter tool's own code
     # around the compiled program, as `flutter build web` writes it: the
@@ -567,7 +742,6 @@ def _flutter_web_bundle_impl(ctx):
     # against the uses the compilers recorded of the program, or, on a line
     # whose shaker reads the kernel, against a kernel of the program the web
     # compiler's front end writes, as the tool compiles one for dart2js.
-    icon_kernel = _web_tree_shake_kernel(ctx, compile, compile.renderer) if shake_icons and shake_from_kernel else None
     output_dir, output_groups = _web_write_bundle(ctx, flutter_sdk_info, program, struct(
         mode = mode,
         renderer = renderer,
@@ -578,6 +752,7 @@ def _flutter_web_bundle_impl(ctx):
     analyzable_info = _web_analyzable_info(ctx, lib_root)
     web_info = FlutterWebInfo(
         is_debug = is_debug,
+        unoptimized_wasm = unoptimized_wasm,
         package_config = dev_package_config,
         version_file = version_out.json,
     )
@@ -620,7 +795,7 @@ _WEB_APPLICATION_ATTRS["deps"] = attr.label_list(
     providers = [DartInfo],
     aspects = [LAYERING_CHECK_ASPECT, flutter_info_forward_aspect],
 )
-_WEB_APPLICATION_ATTRS.update(LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS)
+_WEB_APPLICATION_ATTRS.update(LAYERING_CHECK_ATTRS | BUNDLE_ATTRS | APP_VERSION_FLAG_ATTRS | UNOPTIMIZED_WASM_ATTR)
 _WEB_APPLICATION_ATTRS["default_flavor"] = attr.string(
     default = "",
     doc = "The `default-flavor` of the project's `pubspec.yaml`: defines " +
@@ -640,9 +815,82 @@ _WEB_APPLICATION_ATTRS["_sky_engine"] = attr.label(
     providers = [DartInfo],
 )
 
+# What a module's compile reads besides the sources (`flutter_kernel_module.bzl`).
+_WEB_APPLICATION_ATTRS.update(MODULAR_KERNEL_ATTRS)
+
+def _flutter_web_bundle_initializer(deps = None, track_widget_creation = None, **_kwargs):
+    # `module_deps` is `deps` on another edge (see `web_modules_transition`), whoever declares the target.
+    return {"module_deps": deps, "tracks_modules": True if track_widget_creation == None else track_widget_creation}
+
 flutter_web_bundle = rule(
     implementation = _flutter_web_bundle_impl,
+    initializer = _flutter_web_bundle_initializer,
     attrs = dict(_WEB_APPLICATION_ATTRS, **{
+        "debug_compiler": attr.string(
+            doc = "Experimental. What a debug build compiles with. \"same\" is what " +
+                  "`compiler` says: one whole-program compile, as in a release. " +
+                  "\"dartdevc\" compiles each library to a module of JavaScript, as " +
+                  "`flutter run -d chrome` does, so that an edit compiles the edited " +
+                  "library alone. In return a clean build and each start of the page " +
+                  "cost more than with dart2wasm. The page renders with CanvasKit, and " +
+                  "a setting of the whole-program compilers (`minify_js`, " +
+                  "`optimization_level_wasm`, `js_fallback`, `dump_info`, " +
+                  "`enable_experiments`, ...) is refused. \"auto\" (default) follows " +
+                  "`--@rules_flutter//flutter:web_debug_compiler`, which is \"same\" " +
+                  "unless you set it; a target with such a setting then keeps " +
+                  "`compiler`. Profile and release builds do not read it.",
+            default = "auto",
+            values = WEB_DEBUG_COMPILERS,
+        ),
+        "module_deps": attr.label_list(
+            doc = "Set to `deps` by the rule; leave it unset. The edge a debug build with " +
+                  "`debug_compiler = \"dartdevc\"` compiles `deps` into web modules on.",
+            providers = [DartInfo],
+            aspects = [flutter_web_module_aspect],
+            cfg = web_modules_transition,
+        ),
+        "tracks_modules": TRACKS_MODULES_ATTR,
+        "_web_debug_compiler": WEB_DEBUG_COMPILER_ATTR,
+        "_ddc_outline": attr.label(
+            doc = "The outline of the web's `dart:` libraries the app's modules compile against.",
+            default = Label("@flutter_web_sdk//:web-sdk/kernel/ddc_outline.dill"),
+            allow_single_file = True,
+            cfg = "exec",
+        ),
+        "_ddc_dart_sdk_js": attr.label(
+            doc = "The web SDK's `dart:` libraries as JavaScript, which the modules load.",
+            default = Label("@flutter_web_sdk//:ddc_dart_sdk_js"),
+            allow_single_file = True,
+            cfg = "exec",
+        ),
+        "_ddc_dart_sdk_js_map": attr.label(
+            doc = "The source map of `_ddc_dart_sdk_js`.",
+            default = Label("@flutter_web_sdk//:ddc_dart_sdk_js_map"),
+            allow_single_file = True,
+            cfg = "exec",
+        ),
+        "_ddc_module_loader": attr.label(
+            doc = "The Dart SDK's loader of compiled modules.",
+            default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/ddc/ddc_module_loader.js"),
+            allow_single_file = True,
+            cfg = "exec",
+        ),
+        "_ddc_stack_trace_mapper": attr.label(
+            doc = "The Dart SDK's script that names Dart sources in a stack trace.",
+            default = Label("@flutter_web_sdk//:dart-sdk/lib/dev_compiler/web/dart_stack_trace_mapper.js"),
+            allow_single_file = True,
+            cfg = "exec",
+        ),
+        "_web_module_page_tool": attr.label(
+            doc = "Tool that writes the script that loads an app's modules.",
+            default = Label("@rules_dart//dart/internal:web_module_page_tool"),
+            executable = True,
+            cfg = "exec",
+        ),
+        "_allowlist_function_transition": attr.label(
+            doc = "Function-transition allowlist the `module_deps` edge's transition requires.",
+            default = "@bazel_tools//tools/allowlists/function_transition_allowlist",
+        ),
         "compiler": attr.string(
             doc = "Web compiler: 'dart2wasm' (default) or 'dart2js'.",
             default = "dart2wasm",
@@ -888,6 +1136,6 @@ build knows which served file is a native module.
         config_common.toolchain_type("@rules_flutter//flutter/private:font_subset_toolchain_type", mandatory = False),
         # The Material icons, and the fallback font a local CanvasKit bundles.
         config_common.toolchain_type("@rules_flutter//flutter/private:material_icons_toolchain_type", mandatory = False),
-    ] + COPY_TO_DIRECTORY_TOOLCHAINS + LAYERING_CHECK_TOOLCHAINS,
+    ] + COPY_TO_DIRECTORY_TOOLCHAINS + layering_toolchains(MODULAR_KERNEL_TOOLCHAINS) + MODULAR_KERNEL_TOOLCHAINS,
     doc = "Builds a Flutter web application (WASM or JS) with all deployment artifacts.",
 )

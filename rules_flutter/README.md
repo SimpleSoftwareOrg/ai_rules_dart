@@ -28,13 +28,13 @@ If you already have a Flutter project, paste the release notes' `MODULE.bazel` b
 ```starlark
 # MODULE.bazel
 bazel_dep(name = "ai_rules_flutter", version = "1.3.0", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.19.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.20.0", repo_name = "rules_dart")
 archive_override(module_name = "ai_rules_flutter", strip_prefix = "rules_flutter-1.3.0",
     integrity = "sha256-Kpz05aZR+EY26oAX3zIcU53inGPwcPlivq8tk+WyoqQ=",
     urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_flutter-v1.3.0/rules_flutter-v1.3.0.tar.gz"])
-archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.19.0",
-    integrity = "sha256-O0ARCsYytRsR62pzT3oKv2sAbqE8RH3ls73Rb1I/JcY=",
-    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.19.0/rules_dart-v1.19.0.tar.gz"])
+archive_override(module_name = "ai_rules_dart", strip_prefix = "rules_dart-1.20.0",
+    integrity = "sha256-IRqMFdnOJKov1lG8Rs2tdBNLubfqAQJqfSQv10urxWc=",
+    urls = ["https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download/rules_dart-v1.20.0/rules_dart-v1.20.0.tar.gz"])
 flutter = use_extension("@rules_flutter//flutter:extensions.bzl", "flutter")
 flutter.toolchain(flutter_version = "3.47.9")
 use_repo(flutter, "flutter_toolchains")
@@ -197,7 +197,7 @@ stays supported, and which platforms are stable, beta or experimental:
 
 ```starlark
 bazel_dep(name = "ai_rules_flutter", version = "<version>", repo_name = "rules_flutter")
-bazel_dep(name = "ai_rules_dart", version = "1.19.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.20.0", repo_name = "rules_dart")
 
 archive_override(
     module_name = "ai_rules_flutter",
@@ -255,12 +255,12 @@ Two extensions cover the rest. A root-registered custom release (an older stable
 
 #### Overriding `rules_dart`
 
-`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.19.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
+`rules_flutter` uses APIs from [`ai_rules_dart`](https://github.com/SimpleSoftwareOrg/ai_rules_dart) (`@rules_dart//dart:defs.bzl` and `@rules_dart//dart:utils.bzl`) that are not in upstream's `rules_dart` releases on the Bazel Central Registry. Its floor is `ai_rules_dart` 1.20.0, released on GitHub under that module name with `repo_name = "rules_dart"`. The `archive_override` pair in [MODULE.bazel](#modulebazel) above is the supported setup; every downloaded byte is verified against its `integrity` hash.
 
 To live at the heads instead of these releases (local development against a checkout of this repository), replace the two `archive_override` blocks with overrides onto your clone, which holds both modules. Because Bzlmod ignores module overrides in non-root modules, the overrides go in your root `MODULE.bazel`:
 
 ```starlark
-bazel_dep(name = "ai_rules_dart", version = "1.19.0", repo_name = "rules_dart")
+bazel_dep(name = "ai_rules_dart", version = "1.20.0", repo_name = "rules_dart")
 
 git_override(
     module_name = "ai_rules_dart",
@@ -922,7 +922,7 @@ What a plain consumer's module graph pulls in, by feature. Floors are what `rule
 
 | Feature | Modules | Notes |
 |---|---|---|
-| Every app | `ai_rules_dart` 1.19.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
+| Every app | `ai_rules_dart` 1.20.0 (repo_name `rules_dart`; the `Mivr` fork release, taken via `archive_override` above), `bazel_skylib`, `platforms`, `package_metadata` | Dart compilation, hooks, codegen. |
 | iOS / macOS bundles | `rules_apple` ≥ 4.5.3, `rules_swift`, `apple_support`, `rules_cc` | 4.5.3 is the proven floor: `e2e/min_versions` pins it exactly and builds both Apple legs. `rules_swift`/`apple_support` float to the graph's maxima (4.5.3 accepts Swift at compatibility level 3). |
 | Android (APK, bundle, AAR) | `rules_kotlin` ≥ 2.3.0, `rules_java` | The app's Android side is built from its pinned Gradle model with AGP's own tools, fetched by the hashes in the pin: no `rules_android`, no `rules_jvm_external`, no Maven lock file and no Go toolchain. `rules_kotlin` compiles the Kotlin of the app and its plugins on the standard library Gradle resolved; 2.3.0 is the oldest release whose compiler reads the Kotlin 2.4.0 of a Flutter 3.47 app, and each workspace declares the release it wants (`e2e/min_versions` builds on the floor). |
 | Repository tools | Resolved inside `rules_flutter` | `rules_flutter_tool_deps` is the ruleset's own isolated `pub.from_lock` hub in rules_dart's `pub` extension, shipped with its plan, so a consumer makes no pub request for it and never names it. |
@@ -1162,7 +1162,7 @@ See [docs/swiftpm-user-guide.md](docs/swiftpm-user-guide.md#macos-plugins).
 
 ### iOS
 
-To keep builds (or an agent that builds) away from the rest of your Mac, build debug apps for the simulator in a container, with no change to the project: [`docs/flutter-container.md`](docs/flutter-container.md).
+To keep builds (or an agent that builds) away from the rest of your Mac, build debug apps for the simulator, Android, macOS and the web in a container, with no change to the project: [`docs/flutter-container.md`](docs/flutter-container.md).
 
 Requires Xcode. Run `flutter create --platforms=ios .` first so `ios/Runner/` exists, and add `flutter_ios_engine` to `use_repo`. Moving an existing Xcode project? See [Migrating an iOS or macOS Xcode project](docs/migrate-ios.md) for where each Xcode setting, flavor, capability, and resource goes in `flutter_ios_app` and `flutter_macos_app`.
 
@@ -2195,7 +2195,17 @@ Unlike the other platforms, the web macro takes `main` and `deps` directly rathe
 | `js_fallback` | Whether the dart2js fallback for browsers without WasmGC is compiled beside the WASM build. `"auto"` (default) compiles it in profile and release and skips it in a debug build, `-c dbg` or no `-c`, as `flutter run -d chrome --wasm` does; `"true"` and `"false"` hold in every mode. The fallback is a second whole-program compile, as costly in time and memory as the WASM one. Without it the app starts in current versions of Chrome, Edge, Firefox and Safari; where it cannot start, the page of a debug build says why. Both need the `flutter.js` of the bundle: in a debug build, a page that loads another one, from a CDN for example, stays blank in Firefox and Safari. |
 | `pwa` | Ship `flutter_service_worker.js` and register it. Defaults to `True`. The worker adds no offline caching. Like `flutter build web`, which [deprecated its caching worker](https://github.com/flutter/flutter/issues/156910), it unregisters itself and reloads its clients, which frees visitors still holding a caching worker from an older deployment. |
 
+**A debug build as modules (experimental).** `debug_compiler = "dartdevc"` on a target, or `build --@rules_flutter//flutter:web_debug_compiler=dartdevc` in `.bazelrc` for every web app, compiles a debug build as `flutter run -d chrome` does: each library becomes a module of JavaScript, and an edit compiles the edited library and your app's entry, not the whole program. The output is still one directory to serve, with the modules under `modules/`. The page renders with CanvasKit. The first build compiles the framework too and costs more than a whole-program debug build; later builds take it from the cache. The page has its price too: each start loads the whole framework as JavaScript, about 15 billion instructions in Chrome for a small app, where a dart2wasm debug build takes 3. An edit is much cheaper to build, and a page that you open anew after it gives a part of that back. A target that sets what only a whole-program compile has (`minify_js`, `optimization_level_wasm`, `js_fallback`, `renderer = "skwasm"`, `dump_info` and the like) keeps its `compiler` under the setting, and the build says so; with `debug_compiler = "dartdevc"` on the same target it fails. Profile and release builds are not affected.
+
 The macro always compiles with dart2wasm and renders with skwasm. Compiler settings such as `optimization_level_wasm` and `minify_wasm` pass through to `flutter_web_bundle`. For dart2js or CanvasKit, use `flutter_web_bundle` directly.
+
+Most of the work of a release WASM compile is `wasm-opt`, the optimizer that runs after dart2wasm. It is an action of its own, `FlutterWasmOpt`, which an edit skips when the generated module stays the same. A pull request that only has to know that the app compiles and starts can leave it out (experimental):
+
+```
+bazel build -c opt //app --@rules_flutter//flutter:unoptimized_wasm
+```
+
+Such a bundle is not for shipping: its module is about four times as large, and slower. The build prints that for each web app, `flutter_dist` refuses it, and a rule of yours that uploads a bundle can read `FlutterWebInfo.unoptimized_wasm`. The dart2wasm action is the one of the release build, so a release after the pull request finds it in a shared cache. The setting changes nothing in a debug build or under dart2js.
 
 The project's `web/` directory, beside its `pubspec.yaml`, is read by the Flutter tool's own code, as `flutter build web` reads it, so raw `flutter create` output works unchanged. `web/index.html` and the optional `web/flutter_bootstrap.js` are templates: `{{flutter_js}}`, `{{flutter_build_config}}`, `$FLUTTER_BASE_HREF` and the other placeholders are substituted, and an unknown placeholder is left in place with a warning. The rest of `web/` is copied into the bundle root. The page title and the manifest are what `web/index.html` and `web/manifest.json` say, and `version.json` comes from the pubspec's `version` or from `build_name` and `build_number`. One project directory holds one web app; to build another from the same package, give it a directory of its own with a `pubspec.yaml` and a `web/`, and point `flutter_web_bundle`'s `pubspec` at it.
 
@@ -2273,7 +2283,7 @@ The gap is desktop-to-desktop and non-macOS-to-Apple AOT:
 - **Debug bundles across desktops:** macOS to Linux x64 works, with the toolchains of the `llvm` module as in `e2e/cross_compile_example`. There is no toolchain for Linux arm64 from another host. For the other pairs the `flutter_application` builds in debug, but the app's C++ runner does not: the runner of a Windows app gets MSVC flags (`/D_WIN32_WINNT=0x0A00`), which `clang++` takes for file names, and the Linux toolchain of `llvm` 0.8.19 does not build on Windows (`unistd.h` is missing).
 - **C build hooks:** a macOS debug kernel on a Linux or Windows host needs an Apple C++ toolchain as soon as a package of the app compiles C in a build hook. Without one the build stops with `No matching toolchains found` for `@bazel_tools//tools/cpp:toolchain_type`.
 - **Linux arm64 and macOS x64 hosts:** debug apps, web apps and tests work. Release and profile apps do not; see [Hosts](../docs/SUPPORT.md#hosts).
-- **iOS and macOS apps build on a Mac only.** On a Mac, debug apps for the iOS simulator also build in a Linux container, with the Mac's own Xcode: see [iOS simulator apps from a container](docs/flutter-container.md). `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (debug kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
+- **iOS and macOS apps build on a Mac only.** On a Mac, debug apps for the iOS simulator and for macOS also build in a Linux container, with the Mac's own Xcode: see [Flutter apps from a container](docs/flutter-container.md). `flutter_ios_app` and `flutter_macos_app` need Xcode and `rules_apple`, so a Linux or Windows host builds their Dart side (debug kernels) but no `.ipa` or `.app`. The `xtool` backend, which assembled them on Linux, was removed in 1.0.0; see [docs/upgrading.md](../docs/upgrading.md).
 
 ### Release builds and permissions
 
@@ -2989,7 +2999,7 @@ flutter_integration_test(
 
 When `main` is omitted and `srcs` lists multiple `*_test.dart` files (for example `srcs = glob(["integration_test/*_test.dart"])`), `flutter_integration_test` compiles them together into one program — importing each file in deterministic sorted path order and wrapping its `main()` in a `group` named after the file — instead of compiling the app, linking native runners, and booting an emulator or simulator once per file. All files in that program share one app process, global variables, plugin state, and window, so any test that depends on a fresh process should stay in its own target. Pass Bazel's `shard_count` attribute to split the suite's test cases across parallel runner shards without recompiling the app (any shard that draws zero cases when `shard_count` exceeds the test count still passes).
 
-For `platform = "web"`, add `flutter_web_sdk` and `flutter_chrome_headless_shell` to `use_repo(flutter, ...)` in `MODULE.bazel`, and add `integration_test: {sdk: flutter}` under `dev_dependencies` in `pubspec.yaml`. The test runner serves the compiled web bundle from `127.0.0.1` on an ephemeral port, launches the hermetic pinned `chrome-headless-shell` binary of the target platform (the `linux64` build with its pinned shared-library closure on Linux, the `mac-arm64` or `mac-x64` build on macOS; `--no-sandbox`, `--disable-dev-shm-usage`), drives the in-app `WidgetTester` suite over a WebSocket channel, and fails the test on any assertion failure, uncaught error, browser crash, or timeout. The test is compatible only with Linux `x86_64` and macOS target platforms (merged with your `target_compatible_with`), so `bazel test //...` elsewhere skips it without downloading the browser, and naming it there fails on the constraint `web_integration_test_requires_linux_x86_64_or_macos`.
+For `platform = "web"`, add `flutter_web_sdk` and `flutter_chrome_headless_shell` to `use_repo(flutter, ...)` in `MODULE.bazel`, and add `integration_test: {sdk: flutter}` under `dev_dependencies` in `pubspec.yaml`. The test runner serves the compiled web bundle from `127.0.0.1` on an ephemeral port, launches the hermetic pinned `chrome-headless-shell` binary of the target platform (the `linux64` or `linux-arm64` build with its pinned shared-library closure on Linux, the `mac-arm64` or `mac-x64` build on macOS; `--no-sandbox`, `--disable-dev-shm-usage`), drives the in-app `WidgetTester` suite over a WebSocket channel, and fails the test on any assertion failure, uncaught error, browser crash, or timeout. The test is compatible only with Linux and macOS target platforms (merged with your `target_compatible_with`), so `bazel test //...` elsewhere skips it without downloading the browser, and naming it there fails on the constraint `web_integration_test_requires_linux_or_macos`.
 
 For `platform = "linux"`, the rule compiles the Linux desktop GTK runner, Dart kernel (or AOT `libapp.so`), bundled `flutter_assets/`, and any transitive native Linux plugins (`flutter_linux_plugin_library`) into a Linux application bundle. At test time, the runner starts a hermetic `Xvfb` virtual display (`@flutter_linux_headless_runtime`, choosing a free display via `-displayfd`) and runs the app against sha256-pinned GTK3, GLib, fontconfig, and Mesa `llvmpipe` software-rasterizer shared libraries — requiring no host X server, `Xvfb`, or GTK installation. The test carries `target_compatible_with = ["@platforms//os:linux"]` (merged with yours), so `bazel test //...` skips it on macOS and Windows.
 
