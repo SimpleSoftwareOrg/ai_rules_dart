@@ -77,6 +77,7 @@ load(":pinned_sources_test.bzl", "pinned_sources_test_suite")
 load(":prebuilt_tools_test.bzl", "prebuilt_tools_test_suite")
 load(":project_staging_test.bzl", "project_staging_test_suite")
 load(":provider_shape_test.bzl", "provider_shape_probe")
+load(":reload_compiler_test.bzl", "reload_compiler_test_suite")
 load(":ruleset_api_reexports_test.bzl", "ruleset_api_reexports_test_suite")
 load(":shared_test_part_test.bzl", "shared_test_part_test_suite")
 load(":snapshot_link_test.bzl", "snapshot_link_test_suite")
@@ -245,6 +246,8 @@ source_set_test_suite(name = "source_set_test")
 kernel_test_suite(name = "kernel_test")
 
 modular_chain_test_suite(name = "modular_chain_test")
+
+reload_compiler_test_suite(name = "reload_compiler_test")
 
 module_compiler_pin_test_suite(name = "module_compiler_pin_test")
 
@@ -586,6 +589,27 @@ dart_test(
     deps = [
         "//dart/runfiles",
         "@ext_pub_deps//:path",
+        "@ext_pub_deps//:test",
+    ],
+)
+
+# The reload compiler (`//dart/private:reload_compiler.bzl`) against the frontend
+# server that the SDK ships. It builds the compiler twice, which takes a minute
+# or two each.
+dart_test(
+    name = "reload_compiler_stock_test",
+    size = "medium",
+    args = [
+        "$(rlocationpath :reload_compiler_test_stock)",
+        "$(rlocationpath :reload_compiler_test_patched)",
+    ],
+    data = [
+        ":reload_compiler_test_patched",
+        ":reload_compiler_test_stock",
+    ],
+    main = "reload_compiler_stock_test.dart",
+    deps = [
+        "//dart/runfiles",
         "@ext_pub_deps//:test",
     ],
 )

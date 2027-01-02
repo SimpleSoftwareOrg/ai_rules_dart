@@ -15,6 +15,7 @@ effectively overriding the default named toolchain due to toolchain resolution p
 load("//dart/private:chrome_headless_shell_repo.bzl", "CHROME_HEADLESS_SHELL_REPOS", "chrome_headless_shell_repo")
 load("//dart/private:module_compiler_repo.bzl", "module_compiler_repositories")
 load("//dart/private:prebuilt_tools.bzl", "prebuilt_pub_scanner", "prebuilt_tools_repo", "prebuilt_tools_repositories", "prebuilt_tools_table")
+load("//dart/private:reload_compiler_repo.bzl", "reload_compiler_repositories")
 load("//dart/private:toolchain_selection.bzl", "select_toolchain_version", "toolchain_name_override_error")
 load("//dart/pub/internal:pub_scanner.bzl", "pub_scanner_repo")
 load("//dart/pub/private:yaml2json.bzl", "yaml2json_repository")
@@ -111,6 +112,11 @@ def _toolchain_extension(module_ctx):
     # built from, behind the `dart_module_compiler` hub. A closure is fetched
     # only when a toolchain of its version is used.
     module_compiler_repositories()
+
+    # The same for the reload compiler, behind the `dart_reload_compiler` hub.
+    # No build fetches a closure while `//dart:reload_compiler` is off (`bazel
+    # fetch --all` and `bazel vendor` fetch every repository).
+    reload_compiler_repositories()
 
     # The pinned `chrome-headless-shell` for web tests (see
     # `//dart/private:chrome_headless_shell_repo.bzl`). One repository per
