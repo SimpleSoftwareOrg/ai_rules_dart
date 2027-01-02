@@ -7152,6 +7152,23 @@ Future<String> use() async => at69(Box69<int>());
       expect(_text('vm/native.excluded'), isNot(contains('dart:ffi')));
     });
 
+    test('leaves out a library with an integer JavaScript does not have', () {
+      _write('wideint/lib/vm.dart', 'int seed = 0x428a2f98d728ae22;\n');
+      _write('wideint/lib/web.dart', 'int seed = 0x428a2f98;\n');
+      _write(
+        'wideint/lib/hash.dart',
+        "export 'vm.dart' if (dart.library.js_interop) 'web.dart';\n",
+      );
+      _compile(_forWeb(_moduleArgs('wideint')));
+      expect(_webFiles('out/wideint.kmod').single.libraries, [
+        'package:wideint/hash.dart',
+        'package:wideint/web.dart',
+      ]);
+      final String why = _text('out/wideint.excluded');
+      expect(why, contains('vm.dart'));
+      expect(why, contains('represented exactly in JavaScript'));
+    });
+
     test('takes no native assets', () {
       _write('native/lib/fine.dart', 'int fine = 1;\n');
       _write('assets.yaml', '');

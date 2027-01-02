@@ -57,11 +57,11 @@
 //
 // Which libraries a module leaves out is decided on the front end's result,
 // not by scanning directives. A library module leaves out a library of its own
-// that imports a `dart:` library the target lacks, one that imports a library
-// no dependency module defines, a `part of` file whose library it does not
-// compile, and every library that imports one of those; it then compiles once
-// more with exactly the libraries it keeps, so the result never depends on the
-// first attempt. Any other error in a library it would keep fails the module,
+// that imports a `dart:` library the target lacks, one with an integer that
+// JavaScript cannot represent, one that imports a library no dependency module
+// defines, a `part of` file whose library it does not compile, and every library
+// that imports one of those; it then compiles once more with exactly the
+// libraries it keeps, so the result never depends on the first attempt. Any other error in a library it would keep fails the module,
 // where the error is. An executable's entry (`--no-drop`) leaves nothing out:
 // it compiles from source whatever it reaches that no module defines, so the
 // genuine error is reported, and any error fails the action.
@@ -5101,7 +5101,8 @@ class Compiler {
   ///
   /// A library cannot stay when the target cannot compile it, whatever its
   /// code: it imports a `dart:` library the target lacks (`dart:html` or
-  /// `dart:ui` on the VM), or a file the request does not declare, or a
+  /// `dart:ui` on the VM), or holds an integer JavaScript cannot represent, or
+  /// imports a file the request does not declare, or a
   /// library its dependency module left out, or it is a `part of` file whose
   /// library is not in the module; and so does every library that imports
   /// one that cannot stay. Each other error is in a library the module
@@ -5199,12 +5200,15 @@ class Compiler {
 
   /// The codes of the front end's errors that leave a library out rather
   /// than fail the module: an import of a `dart:` library the target does
-  /// not have, and a `part of` file whose library this module does not
-  /// compile (a library of another target of the package adopts it).
+  /// not have, a `part of` file whose library this module does not
+  /// compile (a library of another target of the package adopts it), and an
+  /// integer that JavaScript has no number for (code for the VM, which a
+  /// program for the web does not import).
   static const _leftOutCodes = {
     'UnavailableDartLibrary',
     'DeprecatedJsInteropLibraryImport',
     'PartOrphan',
+    'WebLiteralCannotBeRepresentedExactly',
   };
 
   /// The codes of the front end's errors for a part that the library that lists
