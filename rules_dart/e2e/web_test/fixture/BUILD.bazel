@@ -1,7 +1,0 @@
-load("@rules_dart//dart:defs.bzl", "dart_binary")
-
-dart_binary(
-    name = "stock_module",
-    main = "stock_module.dart",
-    visibility = ["//:__subpackages__"],
-)

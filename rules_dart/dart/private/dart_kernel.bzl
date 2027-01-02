@@ -55,6 +55,7 @@ load(
     "EXTRA_DART_DEFINES_ATTR",
     "LIBRARY_VM_MODULES_ATTR",
     "REFUSED_DART_LIBRARIES_ATTR",
+    "WEB_MODULES_WAY_OUT",
     "canonical_dart_defines",
     "executable_dart_defines",
     "library_vm_modules_enabled",
@@ -1843,7 +1844,7 @@ def modular_executable_tools(
         fail("%s compiles as %s modules, and cannot:\n%s" % (
             ctx.label,
             "web" if module_info else "kernel",
-            "\n".join(["  - " + r for r in reasons]),
+            "\n".join(["  - " + r for r in reasons] + ([WEB_MODULES_WAY_OUT] if module_info else [])),
         ))
 
     # The executable's entry compile reads the same closure: hand the one

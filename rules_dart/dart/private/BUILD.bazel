@@ -385,6 +385,7 @@ bzl_library(
         ":kernel_library_state",
         ":kernel_params",
         "//dart:providers",
+        "@bazel_skylib//rules:common_settings",
     ],
 )
 
@@ -576,12 +577,18 @@ bzl_library(
         ":build_settings",
         ":common",
         ":dart_info",
+        ":dart_kernel",
         ":dart_web_application",
+        ":dart_web_module",
+        ":entry_point",
+        ":executable_package",
         ":package_files",
         ":semver",
         ":source_set",
         ":test_package_roots",
+        ":web_modules",
         "//dart:providers",
+        "@bazel_skylib//rules:common_settings",
     ],
 )
 
@@ -604,17 +611,9 @@ bzl_library(
     name = "web_modules",
     srcs = ["web_modules.bzl"],
     visibility = ["//visibility:public"],
-    deps = [":compile_memory"],
-)
-
-bzl_library(
-    name = "web_modules_test_rule",
-    srcs = ["web_modules_test.bzl"],
-    visibility = ["//visibility:public"],
     deps = [
-        ":common",
-        ":dart_web_test",
-        ":web_modules",
+        ":build_settings",
+        ":compile_memory",
     ],
 )
 

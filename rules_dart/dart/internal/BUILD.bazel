@@ -131,10 +131,7 @@ bzl_library(
     name = "web_modules",
     srcs = ["web_modules.bzl"],
     visibility = ["//visibility:public"],
-    deps = [
-        "//dart/private:web_modules",
-        "//dart/private:web_modules_test_rule",
-    ],
+    deps = ["//dart/private:web_modules"],
 )
 
 # The SDK files a page loads before the web modules of a plain Dart program.

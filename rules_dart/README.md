@@ -308,7 +308,9 @@ dart_web_test(
 ```
 
 See [Browser tests](docs/testing.md#browser-tests-dart_web_test) for the
-attributes and how Chrome runs.
+attributes, how Chrome runs, and the
+[web modules](docs/testing.md#web-modules-experimental) that make an edit cheap
+when many tests use the same library.
 
 #### Coverage
 

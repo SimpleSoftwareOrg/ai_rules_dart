@@ -15,6 +15,15 @@ load("//dart/private:executable_package.bzl", "EXECUTABLE_PACKAGE_ATTRS", "execu
 
 visibility(["//dart/tests/..."])
 
+_SETTING = str(Label("//dart:web_test_compiler"))
+
+# What the `deps` edge of an executable on web modules sets.
+_web_modules = transition(
+    implementation = lambda _settings, _attr: {_SETTING: "dartdevc"},
+    inputs = [],
+    outputs = [_SETTING],
+)
+
 def _web_program_impl(ctx):
     own_files = [ctx.file.main] + ctx.files.srcs
     info = dart_web_entry_module(ctx, executable_package(ctx, own_files), own_files)
@@ -25,17 +34,24 @@ _web_program = rule(
     attrs = EXECUTABLE_PACKAGE_ATTRS | WEB_MODULE_ATTRS | {
         "main": attr.label(allow_single_file = [".dart"]),
         "srcs": attr.label_list(allow_files = [".dart"]),
-        "deps": attr.label_list(aspects = [dart_web_module_aspect]),
+        "deps": attr.label_list(
+            aspects = [dart_web_module_aspect],
+            cfg = _web_modules,
+        ),
     },
     toolchains = ["//dart:toolchain_type"] + MODULAR_KERNEL_TOOLCHAINS,
 )
 
 def _web_probe_impl(ctx):
-    return [ctx.attr.dep[p] for p in (DartWebModuleInfo, DartKernelInfo) if p in ctx.attr.dep]
+    dep = ctx.attr.dep[0]
+    return [dep[p] for p in (DartWebModuleInfo, DartKernelInfo) if p in dep]
 
 _web_probe = rule(
     implementation = _web_probe_impl,
-    attrs = {"dep": attr.label(aspects = [dart_web_module_aspect])},
+    attrs = {"dep": attr.label(
+        aspects = [dart_web_module_aspect],
+        cfg = _web_modules,
+    )},
 )
 
 def _program_impl(ctx):
