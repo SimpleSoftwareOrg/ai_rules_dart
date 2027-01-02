@@ -28,7 +28,8 @@ jobs:
           AGAIN: ${{ matrix.again }}
         run: |
           set -euo pipefail
-          sudo rm -rf /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/share/dotnet
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+          sudo rm -rf /opt/hostedtoolcache/CodeQL /usr/share/dotnet
           mkdir -p "$RUNNER_TEMP/r" && cd "$RUNNER_TEMP/r"
           R=https://github.com/SimpleSoftwareOrg/ai_rules_dart/releases/download
           curl -sSfL $R/rules_flutter-v1.19.0/rules_flutter-v1.19.0.tar.gz | tar xz
@@ -48,7 +49,7 @@ jobs:
           printf '%s\n' 'load("@rules_flutter//flutter:defs.bzl", "flutter_test_assets")' 'flutter_test_assets(name = "test_assets", testonly = True, visibility = ["//visibility:public"], deps = ["@deps//:flutter", "@deps//:cupertino_icons", "@deps//:flutter_localized_locales"])' >> ws/BUILD.bazel
           printf '%s\n' 'common --java_runtime_version=remotejdk_25' 'common --tool_java_language_version=25' 'common --tool_java_runtime_version=remotejdk_25' > ws/.bazelrc
           cd ws
-          run() { bazel --output_base="$RUNNER_TEMP/ob" test //modules/... $FLAGS --color=no --curses=no --show_progress_rate_limit=60 --test_output=errors --keep_going "$@" 2>&1 | tail -40; }
+          run() { bazel --output_base="$RUNNER_TEMP/ob" test //modules/... $FLAGS --color=no --curses=no --show_progress_rate_limit=60 --test_output=errors --keep_going "$@" > "$RUNNER_TEMP/log" 2>&1 || { grep -m8 -A12 ERROR "$RUNNER_TEMP/log"; tail -5 "$RUNNER_TEMP/log"; return 1; }; tail -8 "$RUNNER_TEMP/log"; }
           run
           if [ "$AGAIN" = yes ]; then
             python3 "$GITHUB_WORKSPACE/lab/count.py" "$RUNNER_TEMP/ob"
@@ -60,6 +61,7 @@ jobs:
         run: |
           python3 lab/count.py "$RUNNER_TEMP/ob"
           echo; python3 lab/sim.py "$RUNNER_TEMP/ob"
+          B="$RUNNER_TEMP/ob/execroot/_main/bazel-out/k8-fastbuild/bin"; python3 lab/dill.py "$(ls -S "$B"/modules/*/*_test.dill | head -1)" "$(ls -S "$B"/modules/*/*.part.dill | head -1)"
       - uses: actions/upload-artifact@v7
         if: matrix.name == 'released'
         with:
