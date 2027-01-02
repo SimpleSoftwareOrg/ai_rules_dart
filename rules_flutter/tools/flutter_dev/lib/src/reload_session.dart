@@ -178,7 +178,7 @@ final List<Step> reloadSteps = <Step>[
     (
       file: _shapes,
       from: 'describe(Shape shape) => shape.label()',
-      to: "describe(Shape shape, {String end = '!'}) => '\${shape.label()}\$end'",
+      to: r"describe(Shape shape, {String end = '!'}) => '${shape.label()}$end'",
     ),
   ], shows: 'SHAPE square! base'),
   const Step('another default value', <Edit>[
@@ -368,10 +368,10 @@ List<String> treeLines(Object? tree, String workDir) {
       ),
       '',
     );
-    final String at = place == null
+    final at = place == null
         ? ''
         : ' ($file:${place['line']}:${place['column']})';
-    final String preview = node['textPreview'] == null
+    final preview = node['textPreview'] == null
         ? ''
         : ' "${node['textPreview']}"';
     lines.add(
@@ -393,11 +393,12 @@ List<String> treeLines(Object? tree, String workDir) {
 /// Where [stock] and [rules] differ after one step; empty when they are alike.
 List<String> stepDifferences(StepResult stock, StepResult rules) => <String>[
   if (stock.worked != rules.worked)
-    'the reload ${stock.worked ? 'worked' : 'failed'} with stock and '
-        '${rules.worked ? 'worked' : 'failed'} with rules',
+    'the reload ${_outcome(stock)} with stock and ${_outcome(rules)} with rules',
   ..._differences('tree', stock.tree, rules.tree),
   ..._differences('value', stock.values, rules.values),
 ];
+
+String _outcome(StepResult result) => result.worked ? 'worked' : 'failed';
 
 List<String> _differences(String what, List<String> stock, List<String> rules) {
   for (var i = 0; i < stock.length || i < rules.length; i++) {
@@ -536,7 +537,7 @@ Future<List<StepResult>> _session(
     err: err,
   );
   final results = <StepResult>[];
-  Map<String, String> files = sources;
+  var files = sources;
   void check(String name, bool ok, Object? detail) =>
       report.check(compiler, name, ok, detail, err: err);
   try {
@@ -706,8 +707,8 @@ Future<List<String>> _evaluated(String wsUri) async {
             },
           );
           values.add('${value['valueAsString'] ?? value['message']}');
-        } on StateError catch (e) {
-          values.add(e.message);
+        } on Object catch (e) {
+          values.add('$e');
         }
       }
       return values;

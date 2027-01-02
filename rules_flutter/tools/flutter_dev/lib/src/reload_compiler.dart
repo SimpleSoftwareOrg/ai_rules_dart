@@ -18,7 +18,7 @@ import 'package:rules_dart_ide/rules_dart_ide.dart' show BuildOutputs;
 /// The stock tool's option for the file it starts in place of its compile server.
 const String starterOption = '--frontend-server-starter-path';
 
-/// Why a session uses the stock compile server; [failed] when it could have had the rules' one.
+/// Why a session uses the stock compile server; `failed` when it could have had the rules' one.
 typedef StockReason = ({String why, bool failed});
 
 /// The Dart version of the stock SDK at [flutterRoot], or null when it does not say.
@@ -41,8 +41,9 @@ String? sessionReason(Options options, String? dartVersion) {
   if (options.hasOption(starterOption)) {
     return 'the command line names its own ($starterOption)';
   }
-  if (!reloadCompilerVersions.contains(dartVersion))
+  if (!reloadCompilerVersions.contains(dartVersion)) {
     return _noneFor(dartVersion);
+  }
   return null;
 }
 
