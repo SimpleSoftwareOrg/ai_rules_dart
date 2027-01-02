@@ -2,6 +2,8 @@
 
 - `debug_compiler = "dartdevc"`, or the build setting for a target that says nothing, compiles the entry and the
   closure for the front end's target `dartdevc`, writes a script that loads them, and runs no whole-program compile;
+- in one build and one configuration, a target that says so, one that follows the setting and one that tracks no
+  widget creation compile the closure they share: no two actions write one file (Bazel refuses the build otherwise);
 - `debug_compiler = "same"` and the default run the whole-program compile and no module compile;
 - a release and a profile build never compile modules;
 - a target that asks for a setting of the whole-program compilers keeps them under the build setting, and fails
@@ -113,6 +115,7 @@ def web_debug_modules_test_suite(name):
         "target_compatible_with": HOST_COMPATIBLE,
     }
     flutter_web_bundle(name = "_wdm_modules", debug_compiler = "dartdevc", **app)
+    flutter_web_bundle(name = "_wdm_untracked", debug_compiler = "dartdevc", track_widget_creation = False, **app)
     flutter_web_bundle(name = "_wdm_same", debug_compiler = "same", **app)
     flutter_web_bundle(name = "_wdm_auto", **app)
     flutter_web_bundle(name = "_wdm_auto_minified", minify_js = "true", **app)
@@ -123,6 +126,8 @@ def web_debug_modules_test_suite(name):
     for suffix, rule, target in [
         ("modules", _modules_test, "_wdm_modules"),
         ("modules_by_setting", _modules_by_setting_test, "_wdm_auto"),
+        ("modules_beside_setting", _modules_by_setting_test, "_wdm_modules"),
+        ("untracked_beside_setting", _modules_by_setting_test, "_wdm_untracked"),
         ("default", _debug_test, "_wdm_auto"),
         ("same_by_setting", _debug_by_setting_test, "_wdm_same"),
         ("minified_by_setting", _debug_by_setting_test, "_wdm_auto_minified"),

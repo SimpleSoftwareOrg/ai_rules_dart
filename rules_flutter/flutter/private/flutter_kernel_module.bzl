@@ -68,14 +68,12 @@ load(
 load("//flutter/private:constants.bzl", "APP_ENV_KEYS")
 load(
     "//flutter/private:flutter_defines_files.bzl",
-    "WEB_DEBUG_COMPILERS",
     "WEB_DEBUG_COMPILER_ATTR",
     "defines_transition",
     "effective_flavor",
     "entry_dart_env",
     "module_dart_env",
     "sdk_dart_defines",
-    "web_debug_compiler",
 )
 load(
     "//flutter/private:flutter_kernel_tools.bzl",
@@ -165,11 +163,6 @@ _DEBUG_MODULES_ATTR = {
 
 # Present on the aspect whose modules are a web application's: what they compile against.
 _WEB_MODULES_ATTR = {
-    "debug_compiler": attr.string(
-        doc = "The application's `debug_compiler`.",
-        default = WEB_DEBUG_COMPILERS[0],
-        values = WEB_DEBUG_COMPILERS,
-    ),
     "_web_debug_compiler": WEB_DEBUG_COMPILER_ATTR,
     "_web_platform_dill": attr.label(
         doc = "The outline of the web's `dart:` libraries, `dart:ui` among them.",
@@ -1836,7 +1829,7 @@ def _flutter_kernel_module_aspect_impl(target, ctx):
     embed_sources = app and not web and ctx.attr._embed_sources[BuildSettingInfo].value
     if DartInfo not in target or (app and not ctx.attr._debug_modules[BuildSettingInfo].value):
         return _no_flutter_kernel_module()
-    if web and web_debug_compiler(ctx.attr.debug_compiler, ctx.attr._web_debug_compiler[BuildSettingInfo].value) != "dartdevc":
+    if web and ctx.attr._web_debug_compiler[BuildSettingInfo].value != "dartdevc":
         return _no_flutter_kernel_module()
 
     # A target that stands for a library (a merged pub cycle's member, a pub `test` package) is that library's

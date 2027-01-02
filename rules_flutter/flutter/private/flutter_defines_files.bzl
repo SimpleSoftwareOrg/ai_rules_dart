@@ -415,18 +415,24 @@ def web_debug_compiler(attribute, setting):
     return setting if attribute == "auto" else attribute
 
 def _web_modules_impl(settings, attr):
-    if web_debug_compiler(attr.debug_compiler, settings[_WEB_DEBUG_COMPILER]) != "dartdevc":
-        return {}
+    compiler = web_debug_compiler(attr.debug_compiler, settings[_WEB_DEBUG_COMPILER])
+    unchanged = {k: settings[k] for k in _WEB_MODULE_OPTIONS}
+    if compiler != "dartdevc":
+        return {} if compiler == settings[_WEB_DEBUG_COMPILER] else unchanged | {_WEB_DEBUG_COMPILER: compiler}
     if _is_debug(settings) and not attr.profile:
-        return _app_modules_impl(settings, attr)
-    return {k: settings[k] for k in _APP_MODULE_OPTIONS} | {_DEBUG_MODULES: False}
+        return _app_modules_impl(settings, attr) | {_WEB_DEBUG_COMPILER: compiler}
+    return unchanged | {_DEBUG_MODULES: False}
 
-# `flutter_web_bundle.module_deps`: the edge its debug modules compile on, as an application's do. A target that
-# compiles none keeps the configuration of `deps`, so that its closure is analysed once.
+_WEB_MODULE_OPTIONS = _APP_MODULE_OPTIONS + [_WEB_DEBUG_COMPILER]
+
+# `flutter_web_bundle.module_deps`: the edge its debug modules compile on, as an application's do. What the target
+# compiles with becomes the setting below it, which is all the modules' aspect reads: a target that says `dartdevc`
+# and one that follows the setting then have one set of modules in one build, not two that write the same files. A
+# target that compiles none keeps the configuration of `deps`, so that its closure is analysed once.
 web_modules_transition = transition(
     implementation = _web_modules_impl,
-    inputs = [_FASTBUILD_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM, _WEB_DEBUG_COMPILER] + _APP_MODULE_OPTIONS,
-    outputs = _APP_MODULE_OPTIONS,
+    inputs = [_FASTBUILD_MODE, _HOST_PLATFORM, _HOST_CPU, _SHARE, _SHARE_PLATFORM] + _WEB_MODULE_OPTIONS,
+    outputs = _WEB_MODULE_OPTIONS,
 )
 
 def _test_modules_impl(settings, attr):
