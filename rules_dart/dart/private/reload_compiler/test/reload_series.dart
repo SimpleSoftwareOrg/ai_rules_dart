@@ -29,6 +29,8 @@ reload_series COMMAND --platform=FILE [OPTIONS]
                 --program=N          only the program of that number
                 --kind=TEXT          only programs of names.dart, and of their
                                      edits those with TEXT in their name
+                --throws             our part of the compiler throws on purpose
+                                     in every edit, somewhere
                 --show               the programs, and every edit as it is made
                 --shrink             takes out of a fault what it does not need
                 --told               only counts the faults that the compiler
@@ -91,6 +93,7 @@ Future<void> main(List<String> arguments) async {
       show: options.containsKey('show'),
       small: options.containsKey('shrink'),
       kind: options['kind'],
+      throws: options.containsKey('throws'),
     ),
     'cases' => report(
       await runCases(
@@ -123,6 +126,7 @@ Future<int> _series(
   required bool show,
   required bool small,
   required String? kind,
+  required bool throws,
 }) async {
   final counts = Counts();
   final kinds = <String, int>{};
@@ -138,6 +142,7 @@ Future<int> _series(
         number: p,
         edits: edits,
         kind: kind,
+        throws: throws,
         log: show ? stdout.writeln : null,
       );
       if (result.stockFault case final StockFault fault) {
@@ -215,7 +220,8 @@ String _written(Fault fault) {
       final Step step = fault.steps[i - 1];
       text.writeln(
         '======== edit $i: ${step.what}'
-        '${step.restart ? ', restart' : ''}${step.reject ? ', rejected' : ''}',
+        '${step.restart ? ', restart' : ''}${step.reject ? ', rejected' : ''}'
+        '${step.throwsAfter == null ? '' : ', throws after ${step.throwsAfter}'}',
       );
     }
     final Map<String, String> files = program.files;

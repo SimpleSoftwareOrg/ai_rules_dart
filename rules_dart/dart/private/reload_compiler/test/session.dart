@@ -71,14 +71,22 @@ class MessageComparison {
   );
 }
 
+/// Whether the reload compiler throws on purpose.
+bool get isThrowing => NarrowReload.broken?.startsWith('throw') ?? false;
+
 /// Whether the reload compiler has a rule less, and only restarts have to be
 /// right.
-bool get isLess =>
-    NarrowReload.broken != null && NarrowReload.broken != 'throw';
+bool get isLess => NarrowReload.broken != null && !isThrowing;
 
 /// What happens in a session between two compilations.
 class Step {
-  Step(this.files, {this.what = '', this.restart = false, this.reject = false});
+  Step(
+    this.files, {
+    this.what = '',
+    this.restart = false,
+    this.reject = false,
+    this.throwsAfter,
+  });
 
   /// Every file of the program after the edit, by path.
   final Map<String, String> files;
@@ -91,8 +99,17 @@ class Step {
   /// something.
   final bool reject;
 
-  Step withFiles(Map<String, String> files) =>
-      Step(files, what: what, restart: restart, reject: reject);
+  /// How many calls of the compiler to our part of it go well before one
+  /// throws on purpose, or null if none does.
+  final int? throwsAfter;
+
+  Step withFiles(Map<String, String> files) => Step(
+    files,
+    what: what,
+    restart: restart,
+    reject: reject,
+    throwsAfter: throwsAfter,
+  );
 }
 
 /// What the steps of sessions came to.
@@ -289,6 +306,10 @@ class Session {
       compiler.invalidate(paths);
     }
     await stockCompile(_stock);
+    final String? broken = NarrowReload.broken;
+    if (step.throwsAfter case final int calls) {
+      NarrowReload.broken = 'throw $calls';
+    }
     try {
       await _reload.compile();
       // A crash of any kind is what this looks for.
@@ -296,9 +317,12 @@ class Session {
     } catch (error, stack) {
       final List<String> lines = '$stack'.split('\n');
       return 'crash: $error\n${lines.sublist(0, min(12, lines.length)).join('\n')}';
+    } finally {
+      NarrowReload.broken = broken;
     }
     final String? wide = _reload.wide;
-    if (_reload.told != null && (NarrowReload.broken == 'throw' || takesTold)) {
+    if (_reload.told != null &&
+        (isThrowing || step.throwsAfter != null || takesTold)) {
       counts.fell++;
     } else if (_reload.told != null ||
         !takesTold && (wide?.startsWith('no end after') ?? false)) {

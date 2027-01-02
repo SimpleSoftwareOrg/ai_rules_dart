@@ -38,6 +38,18 @@ void main(List<String> arguments) {
     await passes(['cases', '--broken=throw']);
   });
 
+  test('a fault anywhere in the compiler is answered the same way', () async {
+    final String output = await passes(const [
+      'series',
+      '--seed=61',
+      '--seeds=1',
+      '--programs=2',
+      '--edits=30',
+      '--throws',
+    ]);
+    expect(output, isNot(contains(' 0 faults told')));
+  });
+
   test('the comparison sees what is wrong in a program', () async {
     await passes(['comparison']);
   });
