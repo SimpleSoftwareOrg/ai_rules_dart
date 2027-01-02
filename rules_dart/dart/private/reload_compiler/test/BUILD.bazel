@@ -1,0 +1,65 @@
+"""The reload compiler against the stock compiler, over random edits: see README.md."""
+
+load("//dart:defs.bzl", "dart_binary", "dart_test")
+load("//dart/private:reload_compiler_program.bzl", "reload_compiler_program")
+load("//dart/private:reload_compiler_versions.bzl", "RELOAD_COMPILER_LINES", "RELOAD_COMPILER_VERSIONS", "reload_compiler_line")
+
+# The newest SDK version of every line with a reload compiler.
+_VERSIONS = {
+    line: [v for v in RELOAD_COMPILER_VERSIONS if reload_compiler_line(v) == row][0]
+    for line, row in RELOAD_COMPILER_LINES.items()
+}
+
+# The program imports the front end's own libraries, patched, so the rule of the
+# reload compiler builds it, and the Dart rules only start it.
+_LAUNCHERS = [
+    "launcher.dart",
+    "reload_series_test.dart",
+    "run.dart",
+]
+
+[
+    reload_compiler_program(
+        name = "reload_series_" + line,
+        srcs = glob(
+            ["*.dart"],
+            exclude = _LAUNCHERS + ["reload_series.dart"],
+        ),
+        main = "reload_series.dart",
+        version = version,
+    )
+    for line, version in _VERSIONS.items()
+]
+
+[
+    dart_test(
+        name = "reload_series_%s_test" % line,
+        size = "medium",
+        srcs = ["launcher.dart"],
+        args = ["$(rlocationpath :reload_series_%s)" % line],
+        data = [":reload_series_" + line],
+        main = "reload_series_test.dart",
+        shard_count = 4,
+        deps = [
+            "//dart/runfiles",
+            "@ext_pub_deps//:test",
+        ],
+    )
+    for line in _VERSIONS
+]
+
+# The long series, by hand:
+#   bazel run //dart/private/reload_compiler/test:run_3.13 -- series --seed=1000 --seeds=50
+[
+    dart_binary(
+        name = "run_" + line,
+        testonly = True,
+        srcs = ["launcher.dart"],
+        args = ["$(rlocationpath :reload_series_%s)" % line],
+        data = [":reload_series_" + line],
+        main = "run.dart",
+        tags = ["manual"],
+        deps = ["//dart/runfiles"],
+    )
+    for line in _VERSIONS
+]
