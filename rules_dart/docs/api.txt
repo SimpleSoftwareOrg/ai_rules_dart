@@ -379,6 +379,7 @@
 @rules_dart//dart:toolchain.bzl DartSdkInfo field patched_gen_kernel
 @rules_dart//dart:toolchain.bzl DartSdkInfo field prebuilt_tools
 @rules_dart//dart:toolchain.bzl DartSdkInfo field quiet_vm
+@rules_dart//dart:toolchain.bzl DartSdkInfo field reload_compiler [experimental]
 @rules_dart//dart:toolchain.bzl DartSdkInfo field runtime_files
 @rules_dart//dart:toolchain.bzl DartSdkInfo field sdk_root
 @rules_dart//dart:toolchain.bzl DartSdkInfo field target_arch
@@ -393,6 +394,7 @@
 @rules_dart//dart:toolchain.bzl dart_toolchain attr dart LABEL mandatory
 @rules_dart//dart:toolchain.bzl dart_toolchain attr module_compiler LABEL default=None
 @rules_dart//dart:toolchain.bzl dart_toolchain attr prebuilt_tools LABEL_DICT_UNARY default={}
+@rules_dart//dart:toolchain.bzl dart_toolchain attr reload_compiler LABEL default=None [experimental]
 @rules_dart//dart:toolchain.bzl dart_toolchain attr runtime_files LABEL default=None
 @rules_dart//dart:toolchain.bzl dart_toolchain attr sdk_root LABEL mandatory
 @rules_dart//dart:toolchain.bzl dart_toolchain attr target_arch STRING default=""
@@ -825,6 +827,7 @@ flag @rules_dart//dart:jit_snapshot_lock_timeout int_flag default=300
 flag @rules_dart//dart:library_vm_modules bool_flag default=True
 flag @rules_dart//dart:link_modules bool_flag default=True
 flag @rules_dart//dart:refused_dart_libraries refused_dart_libraries_flag default=[]
+flag @rules_dart//dart:reload_compiler bool_flag default=False [experimental]
 flag @rules_dart//dart:shared_test_part bool_flag default=False [experimental]
 flag @rules_dart//dart:test_runner_snapshot bool_flag default=True
 flag @rules_dart//dart:test_suite_host bool_flag default=True

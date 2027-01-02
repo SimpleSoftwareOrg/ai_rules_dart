@@ -905,6 +905,53 @@ bzl_library(
 )
 
 bzl_library(
+    name = "reload_compiler",
+    srcs = ["reload_compiler.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":build_settings",
+        ":module_compiler",
+        ":snapshot_link",
+    ],
+)
+
+bzl_library(
+    name = "reload_compiler_program",
+    srcs = ["reload_compiler_program.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":reload_compiler",
+        ":reload_compiler_versions",
+    ],
+)
+
+bzl_library(
+    name = "reload_compiler_repo",
+    srcs = ["reload_compiler_repo.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":download",
+        ":module_compiler_versions",
+        ":reload_compiler_versions",
+    ],
+)
+
+bzl_library(
+    name = "reload_compiler_versions",
+    srcs = ["reload_compiler_versions.bzl"],
+    visibility = ["//visibility:public"],
+    deps = [":module_compiler_versions"],
+)
+
+# `dart_toolchain` carries the reload compiler only in a build that asks for it
+# (`declare_dart_sdk_toolchains`).
+config_setting(
+    name = "reload_compiler_on",
+    flag_values = {"//dart:reload_compiler": "True"},
+    visibility = ["//visibility:public"],
+)
+
+bzl_library(
     name = "apple_hook_replacements",
     srcs = ["apple_hook_replacements.bzl"],
     visibility = ["//visibility:public"],

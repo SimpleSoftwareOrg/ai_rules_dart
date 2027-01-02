@@ -334,6 +334,21 @@ bool_flag(
     visibility = ["//visibility:public"],
 )
 
+# Experimental. Opt-in: whether the Dart toolchain carries its SDK's reload
+# compiler (`DartSdkInfo.reload_compiler`), which takes the place of the SDK's
+# `frontend_server` in a hot reload session and recompiles only the libraries
+# that can notice an edit. It is built on the user's machine from the sources of
+# the SDK's tag, which are fetched only when this is on. Dart 3.13 has one; for
+# another line the field stays `None`. A rule that hands the reload compiler to
+# a tool turns this on for itself with a transition; `scope = "target"` keeps it
+# out of the configuration of the build's own tools.
+bool_flag(
+    name = "reload_compiler",
+    build_setting_default = False,
+    scope = "target",
+    visibility = ["//visibility:public"],
+)
+
 # Experimental. The worker `dart_analyze` runs on supported SDKs (3.13 to 3.14,
 # bounded by `ANALYZER_MIN_LANGUAGE_VERSION` and
 # `ANALYZER_MAX_LANGUAGE_VERSION`) in both summary and full-source modes:
@@ -465,6 +480,7 @@ bzl_library(
         "//dart/private:chrome_headless_shell_repo",
         "//dart/private:module_compiler_repo",
         "//dart/private:prebuilt_tools",
+        "//dart/private:reload_compiler_repo",
         "//dart/private:toolchain_selection",
         "//dart/pub/internal:pub_scanner",
         "//dart/pub/private:yaml2json",
@@ -502,6 +518,8 @@ bzl_library(
         "//dart/private:module_compiler",
         "//dart/private:module_compiler_versions",
         "//dart/private:prebuilt_tools",
+        "//dart/private:reload_compiler",
+        "//dart/private:reload_compiler_versions",
     ],
 )
 

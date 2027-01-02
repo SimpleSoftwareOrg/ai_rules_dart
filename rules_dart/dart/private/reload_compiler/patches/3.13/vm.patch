@@ -2,18 +2,18 @@
 +++ b/pkg/vm/lib/incremental_compiler.dart
 @@ -10,10 +10,14 @@
  import 'dart:developer';
- 
+
  import 'package:front_end/src/api_unstable/vm.dart';
 +import 'package:front_end/src/base/incremental_compiler.dart' as fe;
 +import 'package:front_end/src/base/narrow_reload.dart';
  import 'package:kernel/class_hierarchy.dart' show ClassHierarchy;
  import 'package:kernel/core_types.dart' show CoreTypes;
  import 'package:kernel/kernel.dart';
- 
+
 +import 'modular/target/vm.dart' show VmTarget;
 +
  const String kDebugProcedureName = ":Eval";
- 
+
  /// Wrapper around [IncrementalKernelGenerator] that keeps track of rejected
 @@ -30,6 +34,13 @@
    CompilerOptions _compilerOptions;
@@ -64,7 +64,7 @@
        task.finish();
      }
    }
- 
+
 +  Future<IncrementalCompilerResult> _compileRound() async {
 +    IncrementalCompilerResult compilerResult = await _generator.computeDelta(
 +      entryPoints: _latestUsedEntryPoints,
@@ -125,6 +125,6 @@
 +        cls.dirty = true;
 +      }
 +    }
- 
+
      _generator = new IncrementalKernelGenerator.fromComponent(
        _compilerOptions,
