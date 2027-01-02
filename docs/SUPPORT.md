@@ -57,7 +57,7 @@ What you build for, and how much it may change. The same words are used for the 
 | Windows apps | beta |
 | Apple-OS build hooks | beta |
 | `flutter_dev` on iOS and macOS | experimental |
-| iOS simulator apps from a container on a Mac ([`flutter-container`](../rules_flutter/docs/flutter-container.md)) | experimental |
+| Debug apps for iOS simulators, Android, macOS and the web, and their tests on Linux, from a container on a Mac ([`flutter-container`](../rules_flutter/docs/flutter-container.md)) | experimental |
 | Add-to-app (Android AARs, iOS xcframeworks) | experimental |
 
 `apple_model` (CocoaPods) is iOS only; macOS hybrid builds are unsupported (see [CocoaPods model limits](../rules_flutter/docs/ios-pods-from-model.md#limits)).
@@ -175,7 +175,8 @@ work (tried once, on 2026-12-24). Release and profile apps stop with `frontend_s
 snapshot`: the host tools Flutter publishes for these two hosts hold that file for the other CPU.
 
 Flutter publishes no Android release compiler (`gen_snapshot` for `android-*-release` and `android-*-profile`) for
-Linux arm64 hosts, so Android release and profile builds need another host, such as Linux x64 or macOS.
+Linux arm64 hosts, so Android release and profile builds need another host, such as Linux x64 or macOS. Debug builds run
+Google's x86-64 `aapt2`, so the kernel must emulate x86-64 (binfmt).
 
 ## When a version changes
 

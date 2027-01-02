@@ -640,6 +640,15 @@ config_setting(
 )
 
 config_setting(
+    name = "chrome_headless_shell_linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+    visibility = ["//dart:__subpackages__"],
+)
+
+config_setting(
     name = "chrome_headless_shell_macos_arm64",
     constraint_values = [
         "@platforms//os:macos",
@@ -660,7 +669,7 @@ config_setting(
 constraint_setting(name = "chrome_headless_shell_platform")
 
 constraint_value(
-    name = "chrome_headless_shell_requires_linux_x86_64_or_macos",
+    name = "chrome_headless_shell_requires_linux_or_macos",
     constraint_setting = ":chrome_headless_shell_platform",
     visibility = ["//visibility:public"],
 )
