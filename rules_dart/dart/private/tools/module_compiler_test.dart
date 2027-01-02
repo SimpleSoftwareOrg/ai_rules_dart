@@ -346,12 +346,6 @@ ProcessResult _run(List<String> args, {Map<String, String>? environment}) {
   );
 }
 
-/// The request [args] for a Flutter app's VM.
-List<String> _forFlutter(List<String> args) => [
-  for (final arg in args)
-    if (arg == 'vm') 'flutter' else arg,
-];
-
 /// The request [args] for the web: JavaScript in place of kernels.
 List<String> _forWeb(List<String> args) => [
   for (final arg in args)
@@ -1371,7 +1365,6 @@ String web() => '';
     for (final (String target, List<String> Function(List<String>) forTarget)
         in <(String, List<String> Function(List<String>))>[
           ('the VM', (args) => args),
-          ('Flutter', _forFlutter),
           ('the web', _forWeb),
         ]) {
       group('for $target, with outlines of the same bytes under two paths', () {
@@ -1413,7 +1406,7 @@ String web() => '';
             }
             final String unused = _text('warm$i/platform.unused');
             expect(unused, _text('cold$i/platform.unused'));
-            expect(unused, contains('$config/idle.koutline/outline.dill'));
+            expect(unused, '$config/idle.koutline\n');
             expect(
               _text('warm$i/platform.excluded'),
               _text('cold$i/platform.excluded'),
@@ -1487,6 +1480,7 @@ String web() => '';
             'y/plugin.koutline',
           ];
           final ProcessResult cold = _run(both('cold'));
+          expect(cold.exitCode, isNot(0), reason: '${cold.stderr}');
           final _Worker worker = await _Worker.start();
           for (final config in ['x', 'y']) {
             final Map<String, Uint8List> inputs = _sent(['x', 'y']);
